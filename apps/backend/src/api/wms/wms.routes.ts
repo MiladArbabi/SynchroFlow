@@ -1,3 +1,7 @@
+import { httpRecountOperationOutcome, httpResolveRecountOperation } from './inventoryRecount.controller.js';
+import { requireProblemCenterRoute, httpProblemCenterAccess, httpProblemCenterMembers, httpChangeProblemCenterAccess, httpRegistrationPreview, httpRegisterExact, httpSettleExact, httpRegistrationOutcome, httpResolveRegistrationSettlementOutcome, httpResolveLegacySettlementOutcome, httpResolveRegistrationOutcome } from './problemBinRegistration.controller.js';
+import { httpPreviewFreeStow, httpMoveFreeStow, httpFreeStowOutcome, httpResolveFreeStowOutcome } from './freeStow.controller.js';
+import { httpGetScanInfo } from './scanInfo.controller.js';
 // apps/backend/src/api/wms/wms.routes.ts
 import { Router } from 'express';
 import { authenticateToken } from '@lasyncro/backend-core/middleware/auth.middleware.js';
@@ -40,7 +44,7 @@ import {
   httpGetProblemBinStatus,
   httpResolveProblemBin,
   httpQuarantineProblemBin,
-  httpGetProblemBinOperationOutcome,
+  httpGetProblemBinOperationOutcome, httpResolveQuarantineOutcome,
   httpGetStowTaskPlacements,
   httpAssignStowTask,
   httpAssignStowLocation,
@@ -115,6 +119,7 @@ import {
   httpClaimRecountTask,
   httpReassignRecountTask,
   httpGetRecountLines,
+  httpGetRecountReviewLines,
   httpRecordRecountLine,
   httpCloseRecountTask,
   httpReviewRecountLine,
@@ -148,6 +153,8 @@ import {
 // Tier enforcement: authenticateToken → requireFt2 → requireTier → requireAction
 // Seat limit is the natural Scale differentiator — no Scale-only routes needed.
 const router = Router();
+router.get('/scan-info', authenticateToken, requireFt2,
+  requireCapability('warehouse.free_scan'), requireAction('wms:read'), httpGetScanInfo);
 router.get(
   '/batches',
   authenticateToken,
@@ -262,9 +269,15 @@ router.get(
   authenticateToken,
   requireFt2,
   requireCapability('warehouse.problem_center'),
-  requireAction('wms:read'),
+  requireProblemCenterRoute('wms:read'),
   httpGetProblemCenterExceptions
 );
+
+// Free Stow has its own operation namespace; assigned Stow routes stay intact.
+router.get('/free-stow/preview', authenticateToken, requireFt2, requireCapability('warehouse.operations'), requireAction('wms:stow:confirm'), httpPreviewFreeStow);
+router.post('/free-stow/placements', authenticateToken, requireFt2, requireCapability('warehouse.operations'), requireAction('wms:stow:confirm'), httpMoveFreeStow);
+router.get('/free-stow/operations/:operationId/outcome', authenticateToken, requireAction('wms:read'), httpFreeStowOutcome);
+router.post('/free-stow/operations/:operationId/resolve-outcome', authenticateToken, requireAction('wms:read'), httpResolveFreeStowOutcome);
 
 router.get(
   '/stow-tasks',
@@ -384,7 +397,7 @@ router.post(
   authenticateToken,
   requireFt2,
   requireCapability('warehouse.operations'),
-  requireAction('wms:problem:resolve'),
+  requireProblemCenterRoute('wms:problem:resolve'),
   httpResolveProblemTask
 );
 
@@ -424,6 +437,17 @@ router.post(
 
 // SF-PROBLEM-BIN Phase A — reporting a problem (wms:exception:report) never
 // grants resolution (wms:problem:resolve, unchanged). Server flag default OFF.
+router.get('/problem-center/access', authenticateToken, requireFt2, requireCapability('warehouse.free_scan'), httpProblemCenterAccess);
+router.get('/problem-center/access/members', authenticateToken, requireFt2, requireCapability('warehouse.operations'), httpProblemCenterMembers);
+router.post('/problem-center/access/:userId', authenticateToken, requireFt2, requireCapability('warehouse.operations'), httpChangeProblemCenterAccess);
+router.delete('/problem-center/access/:userId', authenticateToken, requireFt2, requireCapability('warehouse.operations'), httpChangeProblemCenterAccess);
+router.get('/problem-bin/registration-preview', authenticateToken, requireFt2, requireCapability('warehouse.operations'), requireAction('wms:exception:report'), httpRegistrationPreview);
+router.post('/problem-bin/registrations', authenticateToken, requireFt2, requireCapability('warehouse.operations'), requireAction('wms:exception:report'), httpRegisterExact);
+router.get('/problem-bin/:kind(registrations|registration-resolutions|resolution-operations)/:operationId/outcome', authenticateToken, requireFt2, requireCapability('warehouse.free_scan'), requireAction('wms:exception:report'), httpRegistrationOutcome);
+router.post('/problem-bin/registration-resolutions/:operationId/resolve-outcome', authenticateToken, requireFt2, requireCapability('warehouse.free_scan'), requireAction('wms:exception:report'), httpResolveRegistrationSettlementOutcome);
+router.post('/problem-bin/resolution-operations/:operationId/resolve-outcome', authenticateToken, requireFt2, requireCapability('warehouse.free_scan'), requireAction('wms:exception:report'), httpResolveLegacySettlementOutcome);
+router.post('/problem-bin/registrations/:operationId/resolve-outcome', authenticateToken, requireFt2, requireCapability('warehouse.free_scan'), requireAction('wms:exception:report'), httpResolveRegistrationOutcome);
+router.post('/problem-bin/registrations/:registrationId/:action(release|write-off)', authenticateToken, requireFt2, requireCapability('warehouse.operations'), requireProblemCenterRoute('wms:problem:resolve'), httpSettleExact);
 router.get('/problem-bin/status', authenticateToken, requireFt2,
   requireCapability('warehouse.operations'), requireAction('wms:exception:report'), httpGetProblemBinStatus);
 router.get('/problem-bin/resolve', authenticateToken, requireFt2,
@@ -433,7 +457,9 @@ router.post('/problem-bin/quarantine', authenticateToken, requireFt2,
 // SCAN-ACT-01 RC-01 (#1328) — read-only outcome of the caller's own Free Scan
 // quarantine; available regardless of the write flag.
 router.get('/problem-bin/operations/:deviceEventId/outcome', authenticateToken, requireFt2,
-  requireCapability('warehouse.operations'), requireAction('wms:exception:report'), httpGetProblemBinOperationOutcome);
+  requireCapability('warehouse.free_scan'), requireAction('wms:exception:report'), httpGetProblemBinOperationOutcome);
+router.post('/problem-bin/operations/:deviceEventId/resolve-outcome', authenticateToken, requireFt2,
+  requireCapability('warehouse.free_scan'), requireAction('wms:exception:report'), httpResolveQuarantineOutcome);
 // Stow adapter: task accounting with ordinary placement authorization.
 router.post('/stow-tasks/:taskId/quarantine', authenticateToken, requireFt2,
   requireCapability('warehouse.operations'), requireAction('wms:stow:confirm'), httpQuarantineStow);
@@ -443,9 +469,9 @@ router.post('/stow-tasks/:taskId/quarantine', authenticateToken, requireFt2,
 // the service, re-proved by the 0232 trigger); write-off and designation
 // management keep the LOCKED wms:problem:resolve boundary (owner/admin).
 router.post('/problem-bin/incidents/:taskId/release', authenticateToken, requireFt2,
-  requireCapability('warehouse.operations'), requireAction('wms:exception:report'), httpReleaseProblemBinUnit);
+  requireCapability('warehouse.operations'), requireProblemCenterRoute('wms:exception:report'), httpReleaseProblemBinUnit);
 router.post('/problem-bin/incidents/:taskId/write-off', authenticateToken, requireFt2,
-  requireCapability('warehouse.operations'), requireAction('wms:problem:resolve'), httpWriteOffProblemBinUnit);
+  requireCapability('warehouse.operations'), requireProblemCenterRoute('wms:problem:resolve'), httpWriteOffProblemBinUnit);
 router.get('/problem-solvers', authenticateToken, requireFt2,
   requireCapability('warehouse.operations'), requireAction('wms:problem:resolve'), httpListProblemSolvers);
 router.post('/problem-solvers', authenticateToken, requireFt2,
@@ -544,7 +570,7 @@ router.get(
   authenticateToken,
   requireFt2,
   requireCapability('warehouse.operations'),
-  requireAction('wms:read'),
+  requireProblemCenterRoute('wms:read'),
   httpGetProblemTasks
 );
 
@@ -553,7 +579,7 @@ router.get(
   authenticateToken,
   requireFt2,
   requireCapability('warehouse.problem_center'),
-  requireAction('wms:read'),
+  requireProblemCenterRoute('wms:read'),
   httpFindReplacementForTask
 );
 
@@ -909,6 +935,11 @@ router.delete(
   httpDeleteSenderAddress
 );
 
+// Same-actor evidence survives entitlement/action changes. Active membership is
+// enforced by the service; these routes cannot execute counting mutations.
+router.get('/recount-tasks/:taskId/operations/:operationId', authenticateToken, httpRecountOperationOutcome);
+router.post('/recount-tasks/:taskId/operations/:operationId/resolve', authenticateToken, httpResolveRecountOperation);
+
 // Inventory recount is Core inventory correctness, not an advanced analytics feature.
 // P0-A3-4: the commercial half is the canonical `inventory.core` capability
 // (module `products` + Core+), replacing the legacy raw tier gate.
@@ -919,6 +950,7 @@ router.post(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:create'),
   httpCreateRecountTask
 );
@@ -928,6 +960,7 @@ router.get(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:read'),
   httpListRecountTasks
 );
@@ -937,6 +970,7 @@ router.get(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:read'),
   httpPreviewSuggestedBins
 );
@@ -946,15 +980,28 @@ router.get(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:read'),
   httpGetRecountLines
 );
 
+// RC04-A — owner/admin review data. Same commercial gates; the review action
+// keeps the operator line read (above) blind.
+router.get(
+  '/recount-tasks/:taskId/review-lines',
+  authenticateToken,
+  requireFt2,
+  requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
+  requireAction('wms:recount:review'),
+  httpGetRecountReviewLines
+);
 router.get(
   '/recount-tasks/:taskId/findings',
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:read'),
   httpListRecountFindings
 );
@@ -964,6 +1011,7 @@ router.post(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:count'),
   httpCreateRecountFinding
 );
@@ -973,6 +1021,7 @@ router.post(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:claim'),
   httpClaimRecountTask
 );
@@ -987,6 +1036,7 @@ router.post(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:reassign'),
   httpReassignRecountTask
 );
@@ -996,6 +1046,7 @@ router.post(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:count'),
   httpRecordRecountLine
 );
@@ -1005,6 +1056,7 @@ router.post(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:count'),
   httpSkipRecountLine
 );
@@ -1014,6 +1066,7 @@ router.post(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:count'),
   httpCloseRecountTask
 );
@@ -1025,6 +1078,7 @@ router.post(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:count'),
   httpAddOpeningInventoryLine
 );
@@ -1034,6 +1088,7 @@ router.post(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:count'),
   httpCompleteOpeningInventoryBin
 );
@@ -1043,6 +1098,7 @@ router.post(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:review'),
   httpReviewRecountLine
 );
@@ -1052,6 +1108,7 @@ router.post(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:commit'),
   httpCommitRecountTask
 );
@@ -1065,6 +1122,7 @@ router.get(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:read'),
   httpGetOpeningInventoryProgress
 );
@@ -1076,6 +1134,7 @@ router.post(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:create'),
   httpStartOpeningInventoryReconciliation
 );
@@ -1085,6 +1144,7 @@ router.post(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
   requireAction('wms:recount:commit'),
   httpApproveOpeningInventoryCutover
 );

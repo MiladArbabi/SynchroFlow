@@ -1,3 +1,7 @@
+import type { PendingSettlement } from '../problemBinResolutionRecovery.js';
+import { Alert, Button, Typography } from '@mui/material';
+import ProblemBinResolutionScanFlow from '../components/ProblemBinResolutionScanFlow.js';
+import type { CustodyItem, SettlementRecovery } from '../problemBinResolutionRecovery.js';
 // modules/problem-center/src/ui/pages/ProblemCenterModuleFT2.tsx
 //
 // PROBLEM CENTER V2 — FT2 EXCEPTION WORKSPACE (S4-5 I5)
@@ -45,6 +49,7 @@ export type { ProblemTask, PackDecisionItem, PackDecisionCopy, RecoverySync } fr
 
 export type ProblemCenterData = {
   tasks: ProblemTask[];
+  custody?: CustodyItem[];
   total_unresolved: number;
   /** SAFETY-015 shop-scoped recovery eligibility (absent on older responses). */
   recovery_sync?: RecoverySync | null;
@@ -52,6 +57,8 @@ export type ProblemCenterData = {
 
 export type ProblemCenterModuleFT2Props = {
   data: ProblemCenterData;
+  settlementRecovery?: SettlementRecovery;
+  settlementSuspended?: boolean;
   isLoading: boolean;
   isError: boolean;
   /** A background refetch is in flight (data stays on screen). */
@@ -247,9 +254,11 @@ function timeline(item: QueueItem, now: number): { text: string; t: string }[] {
 }
 
 function ProblemCenterModuleFT2Inner({
-  data, isLoading, isError, isRefreshing = false, updatedAt, onResolve, onRefresh, canResolve = false,
+  data, settlementRecovery, settlementSuspended=false, isLoading, isError, isRefreshing = false, updatedAt, onResolve, onRefresh, canResolve = false,
   currentUserId = null, packDecisions, onPackDecision, packDecisionCopy, onOpenStowTask,
 }: ProblemCenterModuleFT2Props) {
+  const [custodySelection,setCustodySelection] = useState<CustodyItem|null>(null);
+  const currentCustodySelection=data?.custody?.find(item=>item.kind===custodySelection?.kind&&item.id===custodySelection?.id&&item.lasyncro_unit_id===custodySelection?.lasyncro_unit_id&&item.problem_bin_location===custodySelection?.problem_bin_location)??null;
   const split = useMediaQuery('(min-width:900px)', { noSsr: true });
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -262,6 +271,175 @@ function ProblemCenterModuleFT2Inner({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  const [custodyPending,setCustodyPending]=useState(false),[custodyRecoveryError,setCustodyRecoveryError]=useState(''),[custodyRecoveryBusy,setCustodyRecoveryBusy]=useState(false);
+  const custodyRecoveryContext=useRef(settlementRecovery);custodyRecoveryContext.current=settlementRecovery;
+  const custodyRecoveryGuard=useRef(false);
+  const automaticCustodyRecovery=Boolean(settlementRecovery?.resolve);
+  const hasCustodySelection=Boolean(currentCustodySelection&&canResolve);
+  const [custodyRecoveryNotice,setCustodyRecoveryNotice]=useState('');
+  useEffect(()=>{
+    if(automaticCustodyRecovery)return;
+    const refresh=()=>{try{setCustodyPending(canResolve&&!!settlementRecovery?.read());}catch{setCustodyPending(true);setCustodyRecoveryError('Browser recovery unavailable. Do not repeat settlement.');}};
+    refresh();window.addEventListener('storage',refresh);window.addEventListener('focus',refresh);
+    return()=>{window.removeEventListener('storage',refresh);window.removeEventListener('focus',refresh);};
+  },[settlementRecovery,canResolve,currentCustodySelection,automaticCustodyRecovery]);
+
+  useEffect(()=>{
+   const adapter=settlementRecovery;
+   const resolve=adapter?.resolve;
+
+   if(!adapter||!resolve||hasCustodySelection)return;
+
+   let active=true;
+   let observed:PendingSettlement|null=null;
+   let verified:{
+    status:'recorded'|'not_committed';
+    pending:PendingSettlement;
+   }|null=null;
+
+   let completed:string|null=null;
+
+   const current=()=>active&&mounted.current
+    &&custodyRecoveryContext.current?.scopeKey===adapter.scopeKey;
+
+   const same=(a:PendingSettlement|null,b:PendingSettlement|null)=>
+    JSON.stringify(a)===JSON.stringify(b);
+
+   setCustodyRecoveryNotice('');
+
+   const recover=async()=>{
+    if(!current()||custodyRecoveryGuard.current)return;
+
+    let durable:PendingSettlement|null;
+
+    try{
+     durable=adapter.read();
+    }catch{
+     setCustodyPending(true);
+     setCustodyRecoveryError('Browser recovery unavailable. Do not repeat settlement.');
+     return;
+    }
+
+    if(durable&&!same(durable,observed)){
+     observed=durable;
+     verified=null;
+     completed=null;
+     setCustodyRecoveryNotice('');
+    }
+
+    if(durable&&JSON.stringify(durable)===completed){
+     setCustodyPending(false);
+     return;
+    }
+
+    if(!durable&&!observed&&!verified){
+     setCustodyPending(false);
+     setCustodyRecoveryError('');
+     return;
+    }
+
+    setCustodyPending(true);
+
+    if(settlementSuspended)return;
+
+    if(!navigator.onLine){
+     setCustodyRecoveryError('Waiting for connection.');
+     return;
+    }
+
+    custodyRecoveryGuard.current=true;
+    setCustodyRecoveryBusy(true);
+    setCustodyRecoveryError('Verifying settlement. Do not repeat it.');
+
+    try{
+     if(!verified){
+      verified=await resolve({
+       observed:observed??undefined
+      });
+     }
+
+     if(!current())return;
+
+     // No paid custody query after Problem Center access is revoked.
+     if(canResolve){
+      if(!adapter.refreshCustody)
+       throw new Error('Current custody could not be verified.');
+
+      await adapter.refreshCustody();
+     }
+
+     if(!current())return;
+
+     const remaining=adapter.read();
+
+     if(remaining&&(
+      verified.status==='recorded'
+      ||!same(remaining,verified.pending)
+     )){
+      observed=remaining;
+      verified=null;
+      completed=null;
+      return;
+     }
+
+     if(verified.status==='recorded'){
+      setCustodyRecoveryNotice('Settlement confirmed.');
+      observed=null;
+      completed=null;
+      verified=null;
+     }else if(remaining&&same(remaining,verified.pending)){
+      completed=JSON.stringify(remaining);
+      observed=remaining;
+
+      setCustodyRecoveryNotice(canResolve
+       ?'Previous settlement was not recorded. Select current stock to resume.'
+       :'Previous settlement was not recorded. Resume when resolution access returns.');
+     }else{
+      observed=null;
+      verified=null;
+      completed=null;
+      setCustodyRecoveryNotice('Previous settlement was not recorded. Verify current stock.');
+     }
+
+     setCustodyPending(false);
+     setCustodyRecoveryError('');
+    }catch{
+     if(current()){
+      setCustodyPending(true);
+      setCustodyRecoveryError('Settlement confirmation remains pending. Do not repeat it.');
+     }
+    }finally{
+     custodyRecoveryGuard.current=false;
+     if(mounted.current)setCustodyRecoveryBusy(false);
+    }
+   };
+
+   const probe=()=>{void recover();};
+
+   probe();
+
+   window.addEventListener('online',probe);
+   window.addEventListener('storage',probe);
+   window.addEventListener('focus',probe);
+
+   const timer=window.setInterval(probe,5000);
+
+   return()=>{
+    active=false;
+    window.clearInterval(timer);
+    window.removeEventListener('online',probe);
+    window.removeEventListener('storage',probe);
+    window.removeEventListener('focus',probe);
+   };
+  },[settlementRecovery,canResolve,hasCustodySelection,settlementSuspended]);
+
+  const checkCustodyOutcome=async()=>{
+    if(!settlementRecovery||settlementSuspended||custodyRecoveryGuard.current)return;
+    const recovery=settlementRecovery;custodyRecoveryGuard.current=true;setCustodyRecoveryBusy(true);setCustodyRecoveryError('');
+    try{await recovery.check();if(mounted.current&&custodyRecoveryContext.current===recovery){setCustodyPending(!!recovery.read());onRefresh();}}
+    catch(e:unknown){if(mounted.current&&custodyRecoveryContext.current===recovery)setCustodyRecoveryError(e instanceof Error?e.message:'Settlement remains unresolved.');}
+    finally{custodyRecoveryGuard.current=false;if(mounted.current)setCustodyRecoveryBusy(false);}
+  };
   const now = Date.now();
 
   const hasData = data != null;
@@ -553,6 +731,20 @@ function ProblemCenterModuleFT2Inner({
         overflow: split ? 'hidden' : 'visible', boxSizing: 'border-box',
       }}
     >
+      {settlementRecovery&&custodyPending&&!hasCustodySelection&&(automaticCustodyRecovery||canResolve)&&<Alert severity="warning">
+       {automaticCustodyRecovery
+        ?custodyRecoveryError||'Verifying settlement. Do not repeat it.'
+        :'Settlement confirmation pending. Do not repeat it.'}
+       {!automaticCustodyRecovery&&<Button disabled={custodyRecoveryBusy||settlementSuspended} onClick={()=>void checkCustodyOutcome()}>Check settlement outcome</Button>}
+       {!automaticCustodyRecovery&&custodyRecoveryError&&<Typography>{custodyRecoveryError}</Typography>}
+      </Alert>}
+      {automaticCustodyRecovery&&!custodyPending&&!hasCustodySelection&&custodyRecoveryNotice&&
+       <Typography role="status">{custodyRecoveryNotice}</Typography>}
+      {canResolve && settlementRecovery && currentCustodySelection && <ProblemBinResolutionScanFlow key={`${settlementRecovery.scopeKey}:${currentCustodySelection.id}:${currentCustodySelection.mode==='quantity'?`${currentCustodySelection.expected_version}:${currentCustodySelection.representation==='whole_cohort'?currentCustodySelection.cohort_fingerprint:'aggregate'}`:'exact'}`} item={currentCustodySelection} suspended={settlementSuspended} recovery={settlementRecovery} onExit={()=>setCustodySelection(null)} onSettled={onRefresh}/>}
+      {data?.custody && data.custody.length>0 && <Box aria-label="Problem Bin custody" sx={{flex:'none',maxHeight:240,overflow:'auto'}}>{data.custody.map(item=><Box key={`${item.kind}:${item.id}`} sx={{display:'flex',flexWrap:'wrap',gap:1,alignItems:'center',minWidth:0}}><Typography sx={{minWidth:0,overflowWrap:'anywhere'}}>{item.product_title ?? item.lasyncro_unit_id ?? 'Counted stock'}{item.mode==='quantity'&&item.representation==='whole_cohort'?' · Complete cohort':''} · {item.problem_bin_location} · {item.mode==='quantity'?`Original: ${item.original_quantity} · Remaining: ${item.remaining_quantity} · Released: ${item.released_quantity} · Written off: ${item.written_off_quantity}`:'1 unit in custody'}</Typography>{canResolve && settlementRecovery && <Button disabled={automaticCustodyRecovery&&(custodyPending||custodyRecoveryBusy||settlementSuspended||hasCustodySelection)} onClick={()=>{
+       if(automaticCustodyRecovery&&custodyRecoveryGuard.current)return;
+       setCustodySelection(item);
+      }}>Investigate and settle {item.lasyncro_unit_id??item.product_title??'counted stock'}</Button>}</Box>)}</Box>}
       {/* ── HEADER + FILTERS ─────────────────────────────────────── */}
       <Box sx={{ flex: 'none', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '12px 16px' }}>
         <Box component="h1" sx={{ flex: 1, minWidth: 180, m: 0, fontSize: 24, fontWeight: 600, lineHeight: 1.1, letterSpacing: '-0.02em', color: 'var(--ink)' }}>

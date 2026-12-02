@@ -1,3 +1,7 @@
+import type { RecountRecovery } from '../recountPendingRecovery.js';
+import FreeStowSessionPage from './FreeStowSessionPage.js';
+import type { FreeStowRecovery } from '../freeStowPendingRecovery.js';
+import type { ProblemBinRecovery, ProblemBinReason } from '../problemBinPendingRecovery.js';
 import type { PendingPickOperation, PickReceipt } from '../pickPendingRecovery.js';
 // modules/wms/src/ui/pages/WmsModuleFT2.tsx
 import { useState, memo, useCallback, useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
@@ -17,7 +21,7 @@ import {
   Collapse,
   IconButton,
 } from '@mui/material';
-import { ScanBarcode, Package, ChevronDown, ChevronUp, ArrowUp, MoreVertical } from 'lucide-react';
+import { ScanBarcode, Package, ChevronDown, ChevronUp, MoreVertical } from 'lucide-react';
 import { WmsConnectionBadge } from '../components/WmsConnectionBadge.js';
 import PickSessionPage, {
   type LineItem,
@@ -62,7 +66,10 @@ import {
   type RecountPreviewBin,
 } from './recountSelection.js';
 import ProblemBinScanFlow from '../components/ProblemBinScanFlow.js';
+import FreeScanModeDialog, { type FreeScanMode } from '../components/FreeScanModeDialog.js';
+import ScanInfoDialog, { type ScanInfoResponse } from '../components/ScanInfoDialog.js';
 import { RecountEmptyState } from '../components/RecountEmptyState.js';
+import RecountReviewPanel, { type RecountReviewPanelProps } from '../components/RecountReviewPanel.js';
 
 export {
   mapRecountPreviewBinsToCanvas,
@@ -323,11 +330,13 @@ export type WmsModuleFT2Props = {
    */
   onPackFreeScan: (scannedValue: string, expectedOrderId?: string) => Promise<PackFreeScanApiResponse>;
   /**
-   * WMS-OPS-LIFECYCLE-IA-02 — read-only Operations overview Quick Scan
-   * (POST /api/v1/wms/scan/resolve). Identifies, never mutates. Kept separate
+   * Dedicated read-only Scan Info (GET /api/v1/wms/scan-info).
+   * Same narrow projection for every tier. Identifies, never mutates. Kept separate
    * from onPackFreeScan so the two authorities cannot be confused.
    */
-  onOperationsScanResolve?: (scannedValue: string) => Promise<OperationsScanResolution>;
+  onOperationsScanResolve?: (scannedValue: string) => Promise<ScanInfoResponse>;
+  scanInfoScopeKey?: string;
+  isScanInfoContextCurrent?: () => boolean;
   /**
    * Role-derived Operations shell. 'management' (owner/admin, the default) is
    * the five-stage pipeline overview; 'operator' is the task-focused shell.
@@ -367,8 +376,10 @@ export type WmsModuleFT2Props = {
   onQuarantineStow?: (taskId: string, lsu: string, bin: string, eventId: string) => Promise<WmsStowConfirmResult>;
   /** SF-PROBLEM-BIN Phase A — shared Problem Bin quarantine (server-gated). */
   problemBinEnabled?: boolean;
+  freeStowRecovery?: FreeStowRecovery;
+  problemBinRecovery?: ProblemBinRecovery;
   onResolveProblemBin?: (scan: string) => Promise<{ location_code: string }>;
-  onQuarantineProblemBin?: (lsu: string, bin: string, eventId: string) => Promise<ProblemBinQuarantineResult>;
+  onQuarantineProblemBin?: (lsu: string, bin: string, eventId: string, reason: ProblemBinReason) => Promise<ProblemBinQuarantineResult>;
   onConfirmStow?: (
     taskId: string,
     quantityPlaced?: number,
@@ -552,6 +563,8 @@ export type WmsModuleFT2Props = {
       notes?: string;
     }
   ) => Promise<CountingFinding>;
+  recountRecovery?: RecountRecovery;
+  recountRecoveryReadable?: boolean;
   onClaimCountingTask: (taskId: string) => Promise<void>;
   /**
    * RECOUNT-CLAIM-ABANDONED-131: owner/admin explicit recovery for an
@@ -576,6 +589,14 @@ export type WmsModuleFT2Props = {
     }
   ) => Promise<void>;
   onCloseCountingTask: (taskId: string) => Promise<void>;
+  /**
+   * RC04-A — owner/admin review of counts with discrepancies, inside Reconcile
+   * inventory. Omitted means no review entry (fail closed). Backend
+   * wms:recount:review / wms:recount:commit remain the authority.
+   */
+  onFetchRecountReview?: RecountReviewPanelProps['onFetchReview'];
+  onReviewRecountLine?: RecountReviewPanelProps['onReviewLine'];
+  onCommitRecount?: RecountReviewPanelProps['onCommit'];
   /** #1164: opening_inventory discovery — server anchors the line to the task bin. */
   onCreateOpeningLine: CountingSessionPageProps['onCreateOpeningLine'];
   /** #1164: opening_inventory bin settlement — never the generic close. */
@@ -2065,48 +2086,6 @@ function StageEmpty({ children }: { children: ReactNode }) {
 }
 
 /**
- * Operations overview Quick Scan resolution — POST /api/v1/wms/scan/resolve.
- * Read-only: it identifies what was scanned and never creates warehouse
- * evidence. Shapes mirror the resolver's response branches.
- */
-export type OperationsScanResolution =
-  | { type: 'location'; location_code: string; total_variants: number; total_units: number; pending_stow_tasks: number }
-  | { type: 'product'; variant_title: string | null; sku: string | null; stage: string; total_on_hand: number; total_available: number }
-  | { type: 'invoice_scan' | 'order'; external_order_id: string; active_batch: { pick_batch_id: string; status: string } | null }
-  | { type?: undefined };
-
-const SCAN_STAGE_LABELS: Record<string, string> = {
-  receiving: 'Receive',
-  received: 'Received',
-  stow_pending: 'Waiting to put away',
-  stowing: 'Putting away',
-  picking: 'Pick',
-  pick_complete: 'Ready to pack',
-  packing: 'Pack',
-  stowed: 'In stock',
-};
-
-function describeScanResolution(result: OperationsScanResolution): string {
-  switch (result.type) {
-    case 'location':
-      return `Bin ${result.location_code} · ${result.total_units} ${result.total_units === 1 ? 'unit' : 'units'} · ${result.total_variants} ${result.total_variants === 1 ? 'product' : 'products'}`;
-    case 'product': {
-      const name = result.variant_title ?? result.sku ?? 'Product';
-      const stage = SCAN_STAGE_LABELS[result.stage];
-      return `${name}${result.sku && result.variant_title ? ` · ${result.sku}` : ''} · ${result.total_on_hand} on hand${stage ? ` · ${stage}` : ''}`;
-    }
-    case 'invoice_scan':
-    case 'order': {
-      const batch = result.active_batch;
-      const batchStatus = batch ? STATUS_LABELS[batch.status]?.label ?? batch.status : null;
-      return `Order #${result.external_order_id}${batch ? ` · Batch ${batch.pick_batch_id.slice(0, 8).toUpperCase()} · ${batchStatus}` : ''}`;
-    }
-    default:
-      return 'Scanned — no warehouse details available.';
-  }
-}
-
-/**
  * The count task this user may open from a countTaskId: dispatched to them
  * (or unassigned), or already claimed by them. Shared by the session-resolution
  * effect and the GH-1188 render hold so both apply the same usability rule.
@@ -2136,6 +2115,7 @@ function findUsableCountTask(
 }
 
 type ActiveSession =
+  | { type: 'free_stow' }
   | { type: 'pick'; batchId: string; lineItems: LineItem[] }
   | { type: 'pack'; freeScanResult: PackFreeScanResult }
   | {
@@ -2207,6 +2187,8 @@ function WmsModuleFT2Inner({
   onFetchPackOrders,
   onPackFreeScan,
   onOperationsScanResolve,
+  scanInfoScopeKey = 'scan-info',
+  isScanInfoContextCurrent = () => true,
   operationsShell = 'management',
   onConfirmPackScan,
   onReportPackException,
@@ -2224,6 +2206,8 @@ function WmsModuleFT2Inner({
   onConfirmStow,
   onQuarantineStow,
   problemBinEnabled = false,
+  problemBinRecovery,
+  freeStowRecovery,
   onResolveProblemBin,
   onQuarantineProblemBin,
   onFetchStowTasks,
@@ -2268,11 +2252,16 @@ function WmsModuleFT2Inner({
   onFetchCountingLines,
   onFetchCountingFindings,
   onCreateCountingFinding,
+  recountRecovery,
+  recountRecoveryReadable=false,
   onClaimCountingTask,
   onReassignCountingTask,
   onRecordCountingLine,
   onSkipCountingLine,
   onCloseCountingTask,
+  onFetchRecountReview,
+  onReviewRecountLine,
+  onCommitRecount,
   onCreateOpeningLine,
   onCompleteOpening,
   currentUserId,
@@ -2747,7 +2736,12 @@ function WmsModuleFT2Inner({
     }
 
     if (recountLocked) {
-      setActiveSession((session) => session?.type === 'count' ? null : session);
+      setActiveSession((session) =>
+        session?.type==='count'
+        &&!(recountRecovery&&recountRecoveryReadable
+          &&session.task.purpose!=='opening_inventory')
+          ?null:session
+      );
       if (pendingCountTaskId) failOpenCountFocus(pendingCountTaskId);
       return;
     }
@@ -2772,7 +2766,7 @@ function WmsModuleFT2Inner({
     }
 
     failOpenCountFocus(pendingCountTaskId);
-  }, [pendingCountTaskId, recountTasks, currentUserId, recountLocked, recountTasksSettled]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pendingCountTaskId, recountTasks, currentUserId, recountLocked, recountTasksSettled, recountRecovery, recountRecoveryReadable]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (pendingPickBatchId) {
@@ -3045,12 +3039,10 @@ function WmsModuleFT2Inner({
   // Pack execution entry scanner (consequential, onPackFreeScan).
   const [packScanLoading, setPackScanLoading] = useState(false);
   const [packScanError, setPackScanError] = useState<string | null>(null);
-  // Operations overview Quick Scan (read-only, onOperationsScanResolve).
-  const [quickScanLoading, setQuickScanLoading] = useState(false);
-  const [quickScanError, setQuickScanError] = useState<string | null>(null);
-  const [quickScanResult, setQuickScanResult] = useState<string | null>(null);
   const [inventoryChecksExpanded, setInventoryChecksExpanded] = useState(false);
   const [showAllInventoryChecks, setShowAllInventoryChecks] = useState(false);
+  // RC04-A — the count under owner review (EntityDetailModal), if any.
+  const [reviewTaskId, setReviewTaskId] = useState<string | null>(null);
   // WMS-OPS-MODAL-PARITY-01 — View all N opens the stage's full task list in
   // the shared EntityDetailModal; the five-stage board never recomposes.
   // null = no task-list modal open.
@@ -3061,70 +3053,35 @@ function WmsModuleFT2Inner({
   // WMS-OPS-OWNER-1A-ALIGNMENT — management header / Reconcile description seams.
   const managementHeadingId = useId();
   const managementSummaryId = useId();
-  const reconcileDueId = useId();
-  const quickScanLabelId = useId();
-  const quickScanInputRef = useRef<HTMLInputElement>(null);
-  const packEntryInputRef = useRef<HTMLInputElement>(null);
-  const scannerFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scannerOwnedFocusBeforeConsoleRef = useRef(false);
-  const previousOpsConsoleOpenRef = useRef(Boolean(isOpsConsoleOpen));
-  const packErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const freeScanTriggerRef = useRef<HTMLButtonElement>(null);
+  const [freeScanOpen, setFreeScanOpen] = useState(false);
+  const [scanInfoOpen, setScanInfoOpen] = useState(false);
+  const [stowRecoveryState, setStowRecoveryState] = useState<'none' | 'pending' | 'unavailable'>('none');
+  const [problemRecoveryState, setProblemRecoveryState] = useState<'none' | 'pending' | 'unavailable'>('none');
+  const restoreFreeScanFocus = useRef(false);
 
-  // Quick Scan focus belongs to the Operations surface, but an open Ops
-  // Console temporarily owns interaction. Preserve scanner focus ownership
-  // across that transition without unmounting the scanner or stealing focus
-  // from another control.
   useEffect(() => {
-    if (scannerFocusTimerRef.current) {
-      clearTimeout(scannerFocusTimerRef.current);
-      scannerFocusTimerRef.current = null;
-    }
-
-    const consoleOpen = Boolean(isOpsConsoleOpen);
-    const wasConsoleOpen = previousOpsConsoleOpenRef.current;
-    const scanner = quickScanInputRef.current;
-
-    previousOpsConsoleOpenRef.current = consoleOpen;
-
-    if (consoleOpen) {
-      // Capture ownership only on the closed -> open transition. Subsequent
-      // renders while open must not erase the fact that the scanner owned focus.
-      if (!wasConsoleOpen) {
-        const scannerOwnedFocus =
-          scanner !== null && document.activeElement === scanner;
-
-        scannerOwnedFocusBeforeConsoleRef.current = scannerOwnedFocus;
-
-        if (scannerOwnedFocus) scanner.blur();
-      }
-      return;
-    }
-
-    if (activeSession) return;
-
-    // Initial Operations entry keeps the existing scanner autofocus.
-    // Console close restores focus only when the scanner owned it before open.
-    const shouldFocus =
-      !wasConsoleOpen || scannerOwnedFocusBeforeConsoleRef.current;
-
-    if (!shouldFocus) return;
-
-    scannerFocusTimerRef.current = setTimeout(() => {
-      if (!activeSession && !isOpsConsoleOpen) {
-        quickScanInputRef.current?.focus();
-      }
-
-      scannerOwnedFocusBeforeConsoleRef.current = false;
-      scannerFocusTimerRef.current = null;
-    }, 100);
-
-    return () => {
-      if (scannerFocusTimerRef.current) {
-        clearTimeout(scannerFocusTimerRef.current);
-        scannerFocusTimerRef.current = null;
-      }
+    if (!freeScanOpen) return;
+    const refresh = () => {
+      try { setStowRecoveryState(freeStowRecovery?.read() ? 'pending' : 'none'); }
+      catch { setStowRecoveryState('unavailable'); }
+      try { setProblemRecoveryState(problemBinRecovery?.read() ? 'pending' : 'none'); }
+      catch { setProblemRecoveryState('unavailable'); }
     };
-  }, [activeSession, isOpsConsoleOpen]);
+    refresh();
+    window.addEventListener('storage', refresh);
+    window.addEventListener('focus', refresh);
+    return () => { window.removeEventListener('storage', refresh); window.removeEventListener('focus', refresh); };
+  }, [freeScanOpen, problemBinRecovery, freeStowRecovery]);
+
+  useEffect(() => {
+    if (restoreFreeScanFocus.current && !freeScanOpen && !scanInfoOpen && !countDialogOpen && !activeSession && !isOpsConsoleOpen) {
+      restoreFreeScanFocus.current = false;
+      freeScanTriggerRef.current?.focus();
+    }
+  }, [freeScanOpen, scanInfoOpen, countDialogOpen, activeSession, isOpsConsoleOpen]);
+  const packEntryInputRef = useRef<HTMLInputElement>(null);
+  const packErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handlePackFreeScan = async (scannedValue: string) => {
     if (packScanLoading) return;
@@ -3156,29 +3113,6 @@ function WmsModuleFT2Inner({
     } finally {
       setPackScanLoading(false);
       if (packEntryInputRef.current) packEntryInputRef.current.value = '';
-    }
-  };
-
-  // WMS-OPS-LIFECYCLE-IA-02 — the Operations overview Quick Scan only
-  // resolves (POST /wms/scan/resolve). It never enters Pack, claims, scans or
-  // completes anything; consequential scanning lives inside Pack execution.
-  const handleQuickScanResolve = async (scannedValue: string) => {
-    if (quickScanLoading || !onOperationsScanResolve) return;
-    setQuickScanLoading(true);
-    setQuickScanError(null);
-    setQuickScanResult(null);
-    try {
-      const result = await onOperationsScanResolve(scannedValue);
-      setQuickScanResult(describeScanResolution(result ?? {}));
-    } catch (err: any) {
-      setQuickScanError(
-        err?.response?.status === 404
-          ? `Nothing in the warehouse matches ${scannedValue}.`
-          : err?.response?.data?.error ?? err?.message ?? 'Scan failed — try again'
-      );
-    } finally {
-      setQuickScanLoading(false);
-      if (quickScanInputRef.current) quickScanInputRef.current.value = '';
     }
   };
 
@@ -3390,24 +3324,15 @@ function WmsModuleFT2Inner({
     );
   }
 
+  if (activeSession?.type === 'free_stow' && freeStowRecovery) {
+    return <FreeStowSessionPage recovery={freeStowRecovery} onExit={exitSession} suspended={isOpsConsoleOpen} floorZones={pickFloorZones} />;
+  }
+
   // SF-PROBLEM-BIN Phase A — Free Scan Problem Bin: no operational task.
-  if (activeSession?.type === 'problem_bin' && onResolveProblemBin && onQuarantineProblemBin) {
-    return (
-      <Box sx={{ p: { xs: '20px 16px', md: '24px' }, maxWidth: 640, mx: 'auto', width: '100%', boxSizing: 'border-box' }}>
-        <Typography component="h1" sx={{ fontSize: 22, fontWeight: 700, color: 'var(--ink)', letterSpacing: '-0.01em', mb: 0.5 }}>
-          Problem Bin
-        </Typography>
-        <Typography sx={{ fontSize: 13, color: 'var(--ink-3)', mb: 2 }}>
-          Move one exact unit into a Problem Bin. It leaves sellable stock and opens a Problem Center incident.
-        </Typography>
-        <ProblemBinScanFlow<ProblemBinQuarantineResult>
-          onResolveBin={onResolveProblemBin}
-          onQuarantine={onQuarantineProblemBin}
-          onExit={() => exitSession()}
-          exitLabel="Return to Operations"
-        />
-      </Box>
-    );
+  if (activeSession?.type === 'problem_bin' && onResolveProblemBin && onQuarantineProblemBin && problemBinRecovery) {
+    return <ProblemBinScanFlow<ProblemBinQuarantineResult> onResolveBin={onResolveProblemBin} recovery={problemBinRecovery}
+      disabled={isOpsConsoleOpen} floorZones={pickFloorZones} onQuarantine={async()=>{throw new Error('Use registration recovery.');}}
+      onExit={exitSession} exitLabel="Return to Operations" />;
   }
 
   // Active stow session
@@ -3468,7 +3393,9 @@ function WmsModuleFT2Inner({
     );
   }
 
-  if (activeSession?.type === 'count' && !recountLocked) {
+  if (activeSession?.type === 'count'
+    &&(!recountLocked||(recountRecovery&&recountRecoveryReadable
+       &&activeSession.task.purpose!=='opening_inventory'))) {
     return (
       <CountingSessionPage
         task={activeSession.task}
@@ -3476,6 +3403,8 @@ function WmsModuleFT2Inner({
         onFetchLines={onFetchCountingLines}
         onFetchFindings={onFetchCountingFindings}
         onCreateFinding={onCreateCountingFinding}
+        recountRecovery={activeSession.task.purpose==='opening_inventory'
+          ?undefined:recountRecovery}
         onClaimTask={onClaimCountingTask}
         onResolveBarcode={onResolveBarcode}
         onRecordCount={onRecordCountingLine}
@@ -3485,6 +3414,7 @@ function WmsModuleFT2Inner({
         onCompleteOpening={onCompleteOpening}
         openingInventorySpotlight={openingInventorySpotlight}
         onExecutionFocusChange={handleCountExecutionFocusChange}
+        suspended={isOpsConsoleOpen}
       />
     );
   }
@@ -3823,19 +3753,34 @@ function WmsModuleFT2Inner({
 
   // Reconcile inventory — the single management inventory-maintenance entry.
   // Due = canonical open Count tasks, shown even while recount is locked.
-  const reconcileDueCount = countingTasks.length;
+  // RC04-A — counts waiting for an owner decision live in the same Reconcile
+  // reveal. Management only, entitled only, and only when wired (fail closed).
+  const reviewTasks = !isOperatorShell && canManageRecount && !recountLocked && onFetchRecountReview && onReviewRecountLine && onCommitRecount
+    ? (recountTasks ?? []).filter((task) => task.status === 'manual_review')
+    : [];
+  const reconcileDueCount = countingTasks.length + reviewTasks.length;
   const reconcileOpensCountReveal = !recountLocked && reconcileDueCount > 0;
   const handleReconcile = () => {
     if (recountLocked) {
       onRecountUpgrade?.();
       return;
     }
-    if (reconcileDueCount > 0) {
-      if (inventoryChecksExpanded) setShowAllInventoryChecks(false);
-      setInventoryChecksExpanded((value) => !value);
-      return;
-    }
     void openCountDialog();
+  };
+
+  const selectFreeScanMode = (mode: FreeScanMode) => {
+    // Unmount the launcher before a child mounts; never stack modal surfaces.
+    setFreeScanOpen(false);
+    restoreFreeScanFocus.current = true;
+    if (mode === 'stow' && freeStowRecovery) {
+      setActiveSession({ type: 'free_stow' });
+    } else if (mode === 'problem') {
+      if (onResolveProblemBin && onQuarantineProblemBin && problemBinRecovery) setActiveSession({ type: 'problem_bin' });
+    } else if (mode === 'reconcile') {
+      if (!isOperatorShell && canManageRecount) handleReconcile();
+    } else if (mode === 'info' && onOperationsScanResolve) {
+      setScanInfoOpen(true);
+    }
   };
 
   // Operator shell — Current work (claimed / in progress, resumable by this
@@ -4537,6 +4482,21 @@ function WmsModuleFT2Inner({
         </DialogActions>
       </Dialog>
 
+      {freeScanOpen && <FreeScanModeDialog suspended={isOpsConsoleOpen}
+        onClose={() => { restoreFreeScanFocus.current = true; setFreeScanOpen(false); }}
+        onSelect={selectFreeScanMode}
+        stowAvailable={Boolean(freeStowRecovery && (freeStowRecovery.writesEnabled || stowRecoveryState !== 'none'))}
+        reportAvailable={Boolean(onResolveProblemBin && onQuarantineProblemBin && problemBinRecovery &&
+          ((problemBinEnabled && problemBinRecovery.writesEnabled) || problemRecoveryState !== 'none'))}
+        recoveryState={problemRecoveryState}
+        canReconcile={!isOperatorShell && canManageRecount}
+        recountLocked={Boolean(recountLocked)}
+      />}
+      {scanInfoOpen && onOperationsScanResolve && <ScanInfoDialog open suspended={isOpsConsoleOpen}
+        contextKey={scanInfoScopeKey} isContextCurrent={isScanInfoContextCurrent} lookup={onOperationsScanResolve}
+        onClose={() => { restoreFreeScanFocus.current = true; setScanInfoOpen(false); }} />}
+
+
       {/* LOADING */}
       {(isLoading || loadingSession) && (
         <Box sx={{ display: 'flex', justifyContent: 'center', pt: 6 }}>
@@ -4570,9 +4530,7 @@ function WmsModuleFT2Inner({
           pointerEvents: isOpsConsoleOpen ? 'none' : 'auto',
         }}
       >
-        {/* Operator: Quick Scan card (unchanged). Management (WMS-OPS-OWNER-1A):
-            one Warehouse header region — heading, summary, compact Quick Scan
-            and Reconcile. Same scanner node/authority in both shells. */}
+        {/* One Free Scan entry in either Operations shell. Child modes retain their existing authority. */}
         <Box
           component={isOperatorShell ? 'div' : 'section'}
           role={isOperatorShell ? undefined : 'region'}
@@ -4587,7 +4545,7 @@ function WmsModuleFT2Inner({
             }
             : {
               display: 'grid',
-              gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'auto minmax(0, 1fr) auto' },
+              gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) auto' },
               columnGap: 2.5,
               rowGap: 1.25,
               alignItems: 'center',
@@ -4614,221 +4572,30 @@ function WmsModuleFT2Inner({
         </Box>
       )}
 
-      {/* QUICK SCAN — read-only identifier resolution (POST /wms/scan/resolve).
-          Stage-neutral: Operations spans the whole lifecycle. Consequential
-          Pack scanning lives inside Pack execution, never here. */}
-      {/* Operator: the Quick Scan card (unchanged). Management (1a): one 44px
-          group — [icon] [textbox] [Listening] — named by a real, SR-only
-          "Quick scan" label; no visible title, helper or card anatomy. */}
-      <Box
-        sx={isOperatorShell
-          ? {
-            bgcolor: 'var(--surface)',
-            border: '1px solid var(--rule)',
-            borderRadius: '14px',
-            p: '12px 14px',
-            minWidth: 0,
-          }
-          : { minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: { xs: 'stretch', md: 'flex-end' } }}
-      >
-        <Box
-          role={isOperatorShell ? undefined : 'group'}
-          aria-labelledby={isOperatorShell ? undefined : quickScanLabelId}
-          sx={isOperatorShell
-            ? { display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: { xs: 'wrap', md: 'nowrap' } }
-            : {
-              display: 'flex',
-              alignItems: 'center',
-              gap: 1,
-              height: 44,
-              width: '100%',
-              maxWidth: 460,
-              boxSizing: 'border-box',
-              pl: 1.25,
-              pr: 0.75,
-              bgcolor: 'var(--surface)',
-              border: '1px solid',
-              borderColor: quickScanError ? 'var(--critical-border)' : 'var(--rule)',
-              borderRadius: '10px',
-              minWidth: 0,
+      <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap',
+        justifySelf: { xs: 'stretch', md: 'end' } }}>
+        {!isOperatorShell && canManageRecount && reconcileOpensCountReveal && (
+          <Button
+            variant="outlined"
+            aria-expanded={inventoryChecksExpanded}
+            onClick={() => {
+              if (inventoryChecksExpanded) setShowAllInventoryChecks(false);
+              setInventoryChecksExpanded(value => !value);
             }}
-        >
-          <Box sx={{
-            width: isOperatorShell ? 32 : 28, height: isOperatorShell ? 32 : 28, borderRadius: '8px',
-            bgcolor: quickScanError ? 'var(--critical-ghost)' : 'var(--accent-ghost)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            flexShrink: 0,
-          }}>
-            {quickScanLoading
-              ? <CircularProgress size={16} sx={{ color: 'var(--accent-text)' }} />
-              : <ScanBarcode size={18} color={quickScanError ? 'var(--critical-ink)' : 'var(--accent)'} />}
-          </Box>
-          <Typography
-            id={quickScanLabelId}
-            sx={isOperatorShell ? { fontSize: 14, fontWeight: 500, color: 'var(--ink)', flexShrink: 0 } : SR_ONLY_SX}
+            sx={{ minHeight: 44 }}
           >
-            Quick scan
-          </Typography>
-
-          <Box sx={isOperatorShell
-            ? {
-              flex: '1 1 280px',
-              minWidth: 0,
-              bgcolor: 'var(--bg)',
-              border: '1.5px solid',
-              borderColor: quickScanError ? 'var(--critical-border)' : 'var(--accent-border)',
-              borderRadius: '8px',
-              px: 1.5, py: 0.75,
-            }
-            : { flex: '1 1 auto', minWidth: 0 }}>
-            <TextField
-              inputRef={quickScanInputRef}
-              fullWidth
-              variant="standard"
-              placeholder={isOperatorShell
-                ? 'Scan an item or invoice barcode, bin or order number'
-                : 'Scan an item or invoice barcode'}
-              inputProps={isOperatorShell ? undefined : { 'aria-labelledby': quickScanLabelId }}
-              disabled={quickScanLoading}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  const val = quickScanInputRef.current?.value.trim();
-                  if (val) void handleQuickScanResolve(val);
-                }
-              }}
-              autoComplete="off"
-              InputProps={{ disableUnderline: true }}
-              sx={{
-                '& .MuiInputBase-input': {
-                  fontFamily: 'inherit',
-                  fontSize: 15, color: 'var(--ink-3)',
-                  '&::placeholder': { color: 'var(--ink-4)' },
-                },
-              }}
-            />
-          </Box>
-
-          <Box sx={{
-            display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0, flexGrow: 0,
-            border: `1px solid ${quickScanError ? 'var(--critical-border)' : 'var(--accent-border)'}`,
-            borderRadius: '100px', px: 1.375, py: 0.5,
-          }}>
-            <Box sx={{
-              width: 5, height: 5, borderRadius: '50%',
-              bgcolor: quickScanError ? 'var(--critical-ink)' : 'var(--accent)',
-              ...(!quickScanError && !quickScanLoading && {
-                '@keyframes wmsListenPulse': { '0%,100%': { opacity: 1 }, '50%': { opacity: 0.4 } },
-                animation: 'wmsListenPulse 1.6s ease-in-out infinite',
-              }),
-            }} />
-            <Typography sx={{ fontSize: 11.5, fontWeight: 500, color: quickScanError ? 'var(--critical-ink)' : 'var(--accent)' }}>
-              {quickScanLoading ? 'Resolving…' : quickScanError ? 'Hold' : 'Listening'}
-            </Typography>
-          </Box>
-        </Box>
-
-        {quickScanError && (
-          <Alert severity="error" sx={{ mt: 1, py: 0.5, fontSize: 13, borderRadius: '8px' }}>
-            {quickScanError}
-          </Alert>
-        )}
-
-        {quickScanResult && (
-          <Typography role="status" sx={{ mt: 1, fontSize: 13, fontWeight: 500, color: 'var(--ink-2)', fontVariantNumeric: 'tabular-nums' }}>
-            {quickScanResult}
-          </Typography>
-        )}
-
-        {problemBinEnabled && onResolveProblemBin && onQuarantineProblemBin && (
-          <Button size="small" variant="outlined" sx={{ mt: 1, textTransform: 'none' }}
-            onClick={() => setActiveSession({ type: 'problem_bin' })}>
-            Problem Bin
+            Count tasks ({reconcileDueCount})
           </Button>
         )}
-
-        {isOperatorShell && (
-          <Typography sx={{ mt: 0.75, fontSize: 11, fontWeight: 300, color: 'var(--ink-4)' }}>
-            Look up anything in the warehouse · scanner auto-submits · manual entry: press Enter
-          </Typography>
-        )}
+      <Button ref={freeScanTriggerRef} variant="contained" startIcon={<ScanBarcode size={20} />}
+        disabled={isLoading || loadingSession} aria-haspopup="dialog" aria-expanded={freeScanOpen}
+        onClick={() => setFreeScanOpen(true)}
+        sx={{ minHeight: 44, justifySelf: { xs: 'stretch', md: 'end' }, bgcolor: 'var(--accent)', color: 'var(--accent-ink)', fontWeight: 500 }}>
+        Free Scan
+      </Button>
       </Box>
 
-      {!isOperatorShell && canManageRecount && !isLoading && !loadingSession && (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0, justifySelf: { xs: 'start', md: 'end' } }}>
-          <Button
-            variant={reconcileDueCount > 0 ? 'contained' : 'outlined'}
-            data-emphasis={reconcileDueCount > 0 ? 'primary' : 'secondary'}
-            aria-describedby={reconcileDueId}
-            aria-expanded={reconcileOpensCountReveal ? inventoryChecksExpanded : undefined}
-            onClick={handleReconcile}
-            sx={reconcileDueCount > 0
-              ? {
-                height: 44,
-                bgcolor: 'var(--accent)',
-                color: 'var(--accent-ink)',
-                borderRadius: '6px',
-                fontWeight: 600,
-                whiteSpace: 'nowrap',
-                '&:hover': { bgcolor: 'var(--accent-hover)' },
-              }
-              : {
-                height: 44,
-                bgcolor: 'transparent',
-                color: 'var(--ink-2)',
-                borderColor: 'var(--rule)',
-                borderRadius: '6px',
-                fontWeight: 500,
-                whiteSpace: 'nowrap',
-                '&:hover': { bgcolor: 'var(--surface)', borderColor: 'var(--ink-4)' },
-              }}
-          >
-            Reconcile inventory
-          </Button>
-          <Typography
-            id={reconcileDueId}
-            component="span"
-            sx={{
-              fontSize: 12,
-              fontWeight: 500,
-              whiteSpace: 'nowrap',
-              fontVariantNumeric: 'tabular-nums',
-              color: reconcileDueCount > 0 ? 'var(--ink-2)' : 'var(--ink-4)',
-            }}
-          >
-            {`${reconcileDueCount} due`}
-          </Typography>
-
-          {recountLocked && (
-            <Box
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '2px',
-                bgcolor: 'var(--accent-ghost)',
-                border: '1px solid var(--accent-border)',
-                borderRadius: '4px',
-                px: '4px',
-                py: '1px',
-              }}
-            >
-              <ArrowUp size={8} color="var(--accent)" strokeWidth={2.5} />
-              <Typography
-                sx={{
-                  fontSize: 9,
-                  fontWeight: 700,
-                  color: 'var(--accent-text)',
-                  lineHeight: 1.6,
-                }}
-              >
-                Core
-              </Typography>
-            </Box>
-          )}
-        </Box>
-      )}
-
-      {/* Existing bounded Count-task reveal, now entered only through
-          Reconcile inventory while Count work is due. */}
+      {/* Existing Count-task reveal, independently accessible. */}
       {!isOperatorShell && !isLoading && !loadingSession && reconcileOpensCountReveal && inventoryChecksExpanded && (
         <Box
           sx={{
@@ -4839,6 +4606,30 @@ function WmsModuleFT2Inner({
             overflow: 'hidden',
           }}
         >
+          {reviewTasks.map((task) => (
+            <Box
+              key={task.recount_task_id}
+              data-testid={`recount-review-entry-${task.recount_task_id}`}
+              sx={{
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap',
+                px: 2.5, py: 1.25, borderBottom: '1px solid var(--rule)',
+              }}
+            >
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>{task.label}</Typography>
+                <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>Count needs review</Typography>
+              </Box>
+              <Button
+                variant="contained"
+                disableElevation
+                onClick={() => setReviewTaskId(task.recount_task_id)}
+                sx={{ ...WMS_TIER1_ACTION_SX, minHeight: 44, textTransform: 'none', borderRadius: '6px', fontWeight: 600 }}
+              >
+                Review
+              </Button>
+            </Box>
+          ))}
+
           {(showAllInventoryChecks ? countingTasks : countingTasks.slice(0, 4)).map((task) => (
             <CountingTaskCard
               key={task.recount_task_id}
@@ -4953,6 +4744,28 @@ function WmsModuleFT2Inner({
             );
           })}
         </Box>
+      )}
+
+      {/* RC04-A — owner/admin review of a count with discrepancies, inside the
+          Reconcile inventory experience (shared EntityDetailModal). */}
+      {!isLoading && !loadingSession && !isOperatorShell && onFetchRecountReview && onReviewRecountLine && onCommitRecount && (
+        <EntityDetailModal
+          entityId={reviewTaskId}
+          onClose={() => setReviewTaskId(null)}
+          title="Review count"
+          subtitle={reviewTasks.find((task) => task.recount_task_id === reviewTaskId)?.label}
+        >
+          {reviewTaskId && (
+            <RecountReviewPanel
+              key={reviewTaskId}
+              taskId={reviewTaskId}
+              onFetchReview={onFetchRecountReview}
+              onReviewLine={onReviewRecountLine}
+              onCommit={onCommitRecount}
+              onDone={() => setReviewTaskId(null)}
+            />
+          )}
+        </EntityDetailModal>
       )}
 
       {/* WMS-OPS-MODAL-PARITY-01 — full stage task list: the same work-card

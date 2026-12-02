@@ -37,6 +37,9 @@ type Role = 'owner' | 'admin' | 'operator';
 type Tier = 'starter' | 'core' | 'growth' | 'scale';
 
 let mockRole: Role = 'owner';
+let mockFullAccess = true;
+let mockCustody:any[]=[];
+beforeEach(()=>{mockFullAccess=true;mockCustody=[];});
 const mockGet = jest.fn();
 const mockPost = jest.fn();
 
@@ -125,6 +128,8 @@ function arrangeHttp(tier: Tier) {
   mockPost.mockReset();
   mockPost.mockResolvedValue({ data: {} });
   mockGet.mockImplementation((url: string) => {
+    if(url==='/api/v1/wms/problem-center/access')return Promise.resolve({data:{enabled:true,can_access:mockRole!=='operator'||mockFullAccess,can_resolve:mockRole!=='operator'||mockFullAccess,can_manage_access:mockRole!=='operator'}});
+    if(url==='/api/v1/wms/problem-center/access/members')return Promise.resolve({data:{members:[]}});
     if (url === '/api/v1/entitlements/me') {
       return Promise.resolve({
         data: {
@@ -142,7 +147,7 @@ function arrangeHttp(tier: Tier) {
       });
     }
     if (url === '/api/v1/wms/problem-center') {
-      return Promise.resolve({ data: { problem_tasks: TASKS } });
+      return Promise.resolve({ data: { problem_tasks: TASKS, custody:mockCustody } });
     }
     if (PACK_DECISIONS_URL.test(url)) {
       return Promise.resolve({ data: { requests: [], total: 0 } });
@@ -222,8 +227,8 @@ const pageCommerciallyBlocked = () =>
 // E — page role / commercial composition
 // ---------------------------------------------------------------------------
 
-describe('GH-1222 E1 — OPERATOR enters the operational Problem Center', () => {
-  it('E1 EXPECTED RED: operator @ Core — base page is not blocked behind warehouse.problem_center; scoped task pool renders', async () => {
+describe('GH-1222 E1 — AUTHORIZED OPERATOR enters the operational Problem Center', () => {
+  it('E1 EXPECTED RED: authorized operator @ Core — base page is not blocked behind warehouse.problem_center; scoped task pool renders', async () => {
     await renderPage('operator', 'core');
 
     expect(pageCommerciallyBlocked()).toBe(false);
@@ -274,15 +279,13 @@ describe('GH-1222 E2 — OWNER / ADMIN keep management eligibility', () => {
 // ---------------------------------------------------------------------------
 
 describe('GH-1222 F — Problem Center resolution UI role parity', () => {
-  it('F1 EXPECTED RED: operator — task rows visible, but no Resolve CTA and no Discard / Write Off choice', async () => {
+  it('I1 authorized operator independently sees supported write-off decisions without Pack authority', async () => {
     await renderPage('operator', 'growth');
     await waitFor(() => expect(taskRowsVisible()).toBe(true));
-
-    for (const name of ['Missing Widget', 'Cancelled Gadget', 'Defective Gadget']) {
-      expect(decisionControlsFor(name)).toEqual([]);
-      expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Write off' })).toBeNull();
-    }
+    expect(decisionControlsFor('Missing Widget')).toEqual(['Find replacement']);
+    expect(decisionControlsFor('Cancelled Gadget')).toEqual(expect.arrayContaining(['Write off','Discard']));
+    expect(decisionControlsFor('Defective Gadget')).toEqual([]);
+    expect(packDecisionQueries()).toHaveLength(0);
   });
 
   it.each(['owner', 'admin'] as const)(
@@ -304,4 +307,19 @@ describe('GH-1222 F — Problem Center resolution UI role parity', () => {
       expect(within(rowFor('Defective Gadget') as HTMLElement).getByText('Needs investigation')).toBeInTheDocument();
     },
   );
+});
+
+test('I1 standard operator cannot query or render Problem Center or Pack',async()=>{mockFullAccess=false;await renderPage('operator','core');await screen.findByText('Problem Center access is unavailable.');expect(mockGet.mock.calls.some(([url])=>url==='/api/v1/wms/problem-center')).toBe(false);expect(packDecisionQueries()).toHaveLength(0);expect(taskRowsVisible()).toBe(false);});
+
+test('I2C authorized operator settles aggregate custody through the real host with no generic or Pack write',async()=>{
+ localStorage.clear();Object.defineProperty(navigator,'locks',{configurable:true,value:{request:async(_k:any,_o:any,fn:any)=>fn({})}});
+ const id='12345678-1234-4234-8234-123456789abc',variant='22345678-1234-4234-8234-123456789abc';
+ mockCustody=[{id,kind:'registration',mode:'quantity',representation:'aggregate_counted',variant_id:variant,problem_bin_location:'PB',quantity:6,original_quantity:10,remaining_quantity:6,released_quantity:2,written_off_quantity:2,expected_version:4,product_title:'Counted cap'}];
+ await renderPage('operator','core');expect(await screen.findByText(/Original: 10.*Remaining: 6.*Released: 2.*Written off: 2/)).toBeInTheDocument();
+ const baseGet=mockGet.getMockImplementation()!;let release:any;let normalized:any;
+ mockGet.mockImplementation((url:string,...args:any[])=>String(url).includes('/registration-resolutions/')?new Promise(resolve=>{release=()=>{mockCustody=[{...mockCustody[0],remaining_quantity:4,quantity:4,written_off_quantity:4,expected_version:5}];resolve({data:{status:'recorded',operation_identity:normalized.operation_id,operator_id:7,request:normalized,result:{context:'problem_bin_registration_resolution',operation_id:normalized.operation_id,registration_id:id,mode:'quantity',representation:'aggregate_counted',variant_id:variant,problem_bin_location:'PB',destination_location:null,outcome:'written_off',quantity:2,expected_version:4,balance_version:5,original_quantity:10,remaining_quantity:4,released_quantity:2,written_off_quantity:4,count_anchor:'32345678-1234-4234-8234-123456789abc',authority:'problem_center',movement_ids:['42345678-1234-4234-8234-123456789abc']}}});};}):baseGet(url,...args));
+ mockPost.mockImplementation(async(url,body,config)=>{expect(url).toBe(`/api/v1/wms/problem-bin/registrations/${id}/write-off`);expect(config).toEqual(expect.objectContaining({_retry:true}));expect(body).toEqual(expect.objectContaining({mode:'quantity',representation:'aggregate_counted',variant_id:variant,quantity:2,expected_version:4,product_scan:'SKU'}));expect(body).not.toHaveProperty('lasyncro_unit_id');normalized={...body,registration_id:id,action:'write_off'};const {readSettlement}=await import('../../../../modules/problem-center/src/ui/problemBinResolutionRecovery');expect(readSettlement({shopId:1222,userId:7})?.request).toEqual(normalized);return {data:{}};});
+ fireEvent.click(screen.getByRole('button',{name:'Investigate and settle Counted cap'}));fireEvent.change(screen.getByLabelText('Scan Problem Bin code'),{target:{value:'PB-BARCODE'}});fireEvent.change(screen.getByLabelText('Scan product label'),{target:{value:'SKU'}});fireEvent.change(screen.getByLabelText('Settlement quantity'),{target:{value:'2'}});fireEvent.click(screen.getByRole('button',{name:'Confirm quantity write-off'}));
+ await waitFor(()=>expect(release).toBeDefined());expect(screen.getAllByText(/Remaining: 6/).length).toBeGreaterThan(0);await act(async()=>release());
+ await screen.findByText(/Original: 10.*Remaining: 4.*Released: 2.*Written off: 4/);expect(mockPost).toHaveBeenCalledTimes(1);expect(packDecisionQueries()).toHaveLength(0);
 });

@@ -377,6 +377,30 @@ async function startWorkersInternal(): Promise<void> {
     );
   }
 
+  // start RC04-B Shopify recount correction sync worker (default OFF:
+  // SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED must be exactly 'true')
+  try {
+    const recountCorrectionSync = await import('../workers/shopifyRecountCorrectionSync.worker.js');
+    if (stopRequested) return;
+    if (!recountCorrectionSync.isShopifyRecountCorrectionSyncEnabled()) {
+      console.log('[bootstrap/workers] Shopify recount correction sync worker disabled');
+    } else if (typeof recountCorrectionSync.startShopifyRecountCorrectionSyncWorker === 'function') {
+      superviseWorker(
+        'shopify-recount-correction-sync',
+        () => recountCorrectionSync.startShopifyRecountCorrectionSyncWorker()
+      );
+      if (typeof recountCorrectionSync.stopShopifyRecountCorrectionSyncWorker === 'function') {
+        workerStopFns.push(async () => await recountCorrectionSync.stopShopifyRecountCorrectionSyncWorker());
+      }
+      console.log('[bootstrap/workers] Shopify recount correction sync worker started');
+    }
+  } catch (err) {
+    console.warn(
+      '[bootstrap/workers] Shopify recount correction sync worker not available:',
+      err && (err as Error).message ? (err as Error).message : err
+    );
+  }
+
   // start Shopify product reconciliation worker (GH-1262 A2.2 B1)
   try {
     const productReconciliation = await import('../workers/shopifyProductReconciliation.worker.js');
@@ -504,6 +528,8 @@ async function startWorkersInternal(): Promise<void> {
       err && (err as Error).message ? (err as Error).message : err
     );
   }
+  // Explicit local acceptance opt-out; production and all defaults stay enabled.
+  if (process.env.NODE_ENV !== 'development' || process.env.LOCAL_DISABLE_BILLING_RECONCILIATION !== 'true') {
   // start Shopify billing reconciliation worker (BILL-20) — fallback for
   // missed app_subscriptions/update webhook deliveries
   try {
@@ -521,6 +547,7 @@ async function startWorkersInternal(): Promise<void> {
       '[bootstrap/workers] Shopify billing reconciliation worker not available:',
       err && (err as Error).message ? (err as Error).message : err
     );
+  }
   }
   // start margin snapshot integrity worker (FIN-02 hardening — read-only drift detector)
   try {

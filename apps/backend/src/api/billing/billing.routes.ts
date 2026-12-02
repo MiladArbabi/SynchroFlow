@@ -9,35 +9,39 @@ import { Router } from 'express';
 import { authenticateToken } from '@lasyncro/backend-core/middleware/auth.middleware.js';
 import { requireAction } from '../../middleware/require-action.middleware.js';
 import {
-  createCheckoutSession,
-  createSetupSession,
-  createPortalSession,
+  manageShopifyBilling,
   reconcileShopifyBilling,
   getSubscription,
   getUsage,
-  addSeats,
 } from './billing.controller.js';
 
 const router = Router();
+
+// Shopify-first MVP: keep Stripe primitives intact but unavailable to merchant
+// requests. This guard runs before any provider invocation or business write.
+const refuseMerchantStripe: import('express').RequestHandler = (_req, res) => {
+  res.status(409).json({ error: 'SHOPIFY_BILLING_REQUIRED' });
+};
+router.post('/manage', authenticateToken, requireAction('billing:write'), manageShopifyBilling);
 
 // GET  /api/v1/billing/subscription — current subscription state
 router.get('/subscription', authenticateToken, requireAction('billing:read'), getSubscription);
 
 router.get('/usage', authenticateToken, requireAction('billing:read'), getUsage);
 
-// POST /api/v1/billing/checkout — create Stripe Checkout session
-router.post('/checkout', authenticateToken, requireAction('billing:write'), createCheckoutSession);
+// Legacy Stripe checkout — unavailable to merchant requests.
+router.post('/checkout', authenticateToken, requireAction('billing:write'), refuseMerchantStripe);
 
-// POST /api/v1/billing/portal — create Stripe Customer Portal session
-router.post('/portal', authenticateToken, requireAction('billing:read'), createPortalSession);
+// POST /api/v1/billing/portal — owner-only; merchant Stripe route unavailable
+router.post('/portal', authenticateToken, requireAction('billing:write'), refuseMerchantStripe);
 
 // POST /api/v1/billing/shopify/reconcile — reconcile Shopify App Pricing return
 router.post('/shopify/reconcile', authenticateToken, requireAction('billing:write'), reconcileShopifyBilling);
 
-// POST /api/v1/billing/setup-payment-method — save a card, no subscription (SEG-022-B)
-router.post('/setup-payment-method', authenticateToken, requireAction('billing:write'), createSetupSession);
+// Legacy Stripe card setup — unavailable to merchant requests.
+router.post('/setup-payment-method', authenticateToken, requireAction('billing:write'), refuseMerchantStripe);
 
-// POST /api/v1/billing/add-seats — add extra team seats to existing subscription (AUD-C16)
-router.post('/add-seats', authenticateToken, requireAction('billing:write'), addSeats);
+// Legacy Stripe seat purchase — unavailable to merchant requests.
+router.post('/add-seats', authenticateToken, requireAction('billing:write'), refuseMerchantStripe);
 
 export default router;

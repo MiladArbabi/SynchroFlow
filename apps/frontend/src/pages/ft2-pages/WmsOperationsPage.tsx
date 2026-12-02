@@ -1,3 +1,12 @@
+import { createRecountRecovery } from '../wms/recountRecoveryApi';
+import type { RecountRecovery } from '../../../../../modules/wms/src/ui/recountPendingRecovery';
+import { resolvePendingProblemBinOperation, type PendingProblemBinOperation } from '../../../../../modules/wms/src/ui/problemBinPendingRecovery';
+import { resolveProblemBinOutcome } from '../wms/problemBinApi';
+import { previewProblemBinAggregate, identifyProblemBinProduct, previewProblemBinRegistration, registerProblemBinExact, getProblemBinRegistrationOutcome } from '../wms/problemBinApi';
+import { readPendingFreeStow, submitFreeStowOperation, recoverFreeStowOperation, resolvePendingFreeStowOperation, type FreeStowRecovery } from '../../../../../modules/wms/src/ui/freeStowPendingRecovery';
+import { previewFreeStow, placeFreeStow, getFreeStowOutcome, resolveFreeStowOutcome } from '../wms/freeStowApi';
+import { getSessionGeneration } from 'utils/authStore';
+import { readPendingProblemBin, submitProblemBinOperation, recoverProblemBinOperation, type ProblemBinRecovery } from '@lasyncro/wms';
 import { readPendingPick, withPickPendingLock, savePendingPick, clearPendingPick, matchesPickReceipt, pickOutcomeSelector, isUncertainPickOutcome, type PickReceipt } from '@lasyncro/wms';
 /* eslint-disable @typescript-eslint/no-unused-vars */
 // apps/frontend/src/pages/ft2-pages/WmsOperationsPage.tsx
@@ -9,7 +18,7 @@ import {
   useWebPush,
 } from '@lasyncro/wms';
 import { useWms } from '../wms/useWms';
-import { quarantineProblemBinUnit, quarantineStowUnit, resolveProblemBin } from '../wms/problemBinApi';
+import { quarantineProblemBinUnit, quarantineStowUnit, resolveProblemBin, getProblemBinOperationOutcome } from '../wms/problemBinApi';
 import { useSpotlight } from '../../hooks/useSpotlight';
 import useConfig from 'hooks/useConfig';
 import { useReadyToPack } from '../wms/useReadyToPack';
@@ -86,8 +95,10 @@ export default function WmsOperationsPage() {
   const { state: { isOpsConsoleOpen } } = useConfig();
   const [recountUpgradeOpen, setRecountUpgradeOpen] = useState(false);
   const {
-    data, isLoading, isError, refetch, stowTasks, problemBinEnabled = false,
+    data, isLoading, isError, refetch, stowTasks, problemBinEnabled = false, problemBinRegistrationEnabled = false, problemBinAggregateEnabled = false,
     openReceiveJobs, recountTasks, recountLocked, recountTasksSettled,
+    recountRecoveryReadable = !recountLocked,
+    refreshRecountTasks,
     openingInventory = null, refetchOpeningInventory,
   } = useWms();
   const readyToPackQuery = useReadyToPack();
@@ -98,6 +109,290 @@ export default function WmsOperationsPage() {
     (user as { role?: string } | null)?.role ?? 'operator';
   // #1164: AuthContext canonicalizes user.id to the access token's user_id.
   const currentUserId = user?.id ?? null;
+  // Scope tokens invalidate late work even if the account switches away and back.
+  const problemScopeKey = `${user?.shop_id}:${currentUserId}`;
+  const problemScopeRef = useRef({ key: problemScopeKey, token: {} });
+  if (problemScopeRef.current.key !== problemScopeKey) problemScopeRef.current = { key: problemScopeKey, token: {} };
+  const problemHostMounted = useRef(true);
+  useEffect(() => { problemHostMounted.current = true; return () => { problemHostMounted.current = false; }; }, []);
+  const problemAuthGeneration = getSessionGeneration();
+
+  const recountAdmission=useRef({
+    allowed:false,
+    readable:false,
+    tasks:recountTasks,
+    refresh:refreshRecountTasks
+  });
+
+  recountAdmission.current={
+    allowed:Boolean(user)
+      &&recountLocked===false
+      &&['owner','admin','operator'].includes(userRole),
+    readable:Boolean(user)
+      &&recountRecoveryReadable===true
+      &&['owner','admin','operator'].includes(userRole),
+    tasks:recountTasks,
+    refresh:refreshRecountTasks
+  };
+
+  const recountRecovery=useMemo<RecountRecovery>(()=>{
+    const token=problemScopeRef.current.token;
+
+    const current=()=>problemHostMounted.current
+      &&problemScopeRef.current.token===token
+      &&getSessionGeneration()===problemAuthGeneration;
+
+    const adapter=createRecountRecovery(
+      {shopId:Number(user?.shop_id),userId:Number(currentUserId)},
+      problemAuthGeneration,current,
+      ()=>recountAdmission.current.allowed
+    );
+
+    return {
+      ...adapter,
+
+      refreshTask:async taskId=>{
+        if(!current()||!navigator.onLine
+         ||!recountAdmission.current.readable)
+          throw new Error('Count access unavailable.');
+
+        const refresh=recountAdmission.current.refresh;
+
+        if(!refresh)
+          throw new Error('Current count could not be verified.');
+
+        const rows:unknown[]=await refresh();
+
+        if(!current()||!navigator.onLine
+         ||!recountAdmission.current.readable
+         ||!Array.isArray(rows))
+          throw new Error('Current count could not be verified.');
+
+        const matches=rows.filter(
+         (row):row is Record<string,unknown>=>
+          Boolean(row&&typeof row==='object'
+           &&(row as Record<string,unknown>).recount_task_id===taskId)
+        );
+
+        if(matches.length===0)return null;
+        if(matches.length!==1)
+         throw new Error('Current count could not be verified.');
+
+        const task=matches[0];
+
+        if(task.purpose==='opening_inventory')
+         throw new Error('Ordinary count session unavailable.');
+
+        const nullableUser=(value:unknown):value is number|null=>
+         value===null
+         ||(typeof value==='number'
+          &&Number.isSafeInteger(value)&&value>0);
+
+        const nullableGeneration=(value:unknown):value is string|null=>
+         value===null
+         ||(typeof value==='string'
+          &&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value));
+
+        if(typeof task.status!=='string'
+         ||!nullableGeneration(task.claim_generation)
+         ||!nullableUser(task.claimed_by)
+         ||!nullableUser(task.assigned_to))
+          throw new Error('Current count could not be verified.');
+
+        return {
+         recount_task_id:taskId,
+         status:task.status,
+         claim_generation:task.claim_generation,
+         claimed_by:task.claimed_by,
+         assigned_to:task.assigned_to
+        };
+      },
+
+      submit:async(...args)=>{
+        const task=recountAdmission.current.tasks?.find(
+          t=>t.recount_task_id===args[0]
+        );
+
+        if(!current()||!task||task.purpose==='opening_inventory')
+          throw new Error('Ordinary count session unavailable.');
+
+        return adapter.submit(...args);
+      }
+    };
+  },[problemScopeKey,problemAuthGeneration,user?.shop_id,currentUserId]);
+  const problemWriteAccess=useRef({
+    exact:problemBinRegistrationEnabled,
+    quantity:problemBinAggregateEnabled,
+    legacy:problemBinEnabled
+  });
+  problemWriteAccess.current={
+    exact:problemBinRegistrationEnabled,
+    quantity:problemBinAggregateEnabled,
+    legacy:problemBinEnabled
+  };
+  const problemBinRecovery = useMemo<ProblemBinRecovery>(() => {
+    const scope = { shopId: Number(user?.shop_id), userId: Number(currentUserId) };
+    const token = problemScopeRef.current.token;
+    const current = () => problemHostMounted.current && problemScopeRef.current.token === token && getSessionGeneration() === problemAuthGeneration;
+    return {
+      scopeKey: `${problemScopeKey}:${problemAuthGeneration}`,
+      writesEnabled: problemBinRegistrationEnabled,
+      registration: {
+        preview: async (lsu,bin) => { if (!current()) throw new Error('Account changed.'); const r=await previewProblemBinRegistration(lsu,bin); if(!current())throw new Error('Account changed.');return r; },
+        aggregate: problemBinAggregateEnabled?{
+          identify:async scan=>{if(!current())throw new Error('Account changed.');const r=await identifyProblemBinProduct(scan);if(!current())throw new Error('Account changed.');return r;},
+          preview:async(product,source,bin)=>{if(!current())throw new Error('Account changed.');const r=await previewProblemBinAggregate(product,source,bin);if(!current())throw new Error('Account changed.');return r;},
+        }:undefined,
+        submit: async (body,replacement,observe) => {
+          const writable=()=>current()&&navigator.onLine
+            &&problemWriteAccess.current.exact
+            &&(body.mode==='exact'||problemWriteAccess.current.quantity);
+
+          if(!writable())throw new Error('Registration unavailable.');
+
+          const pending:PendingProblemBinOperation={
+            version:2,...scope,context:'free_scan',body
+          };
+
+          await submitProblemBinOperation(
+            pending,
+            async request=>{
+              observe?.(pending);
+              if(!writable())throw new Error('Registration unavailable.');
+              return registerProblemBinExact(request);
+            },
+            getProblemBinRegistrationOutcome,current,
+            replacement?{pending:replacement,resolve:resolveProblemBinOutcome}:undefined
+          );
+        },
+      },
+      read: () => { if (!current()) throw new Error('Account changed. Reopen Problem Bin recovery.'); return readPendingProblemBin(scope); },
+      submit: async (lsu,bin,reason,replacement,observe) => {
+        const writable=()=>current()&&navigator.onLine&&problemWriteAccess.current.legacy;
+        if(!writable())throw new Error('New Problem Bin reports are unavailable.');
+
+        const pending:PendingProblemBinOperation={
+          version:1,...scope,context:'free_scan',body:{
+            device_event_id:crypto.randomUUID(),
+            lasyncro_unit_id:lsu,
+            problem_bin_location:bin,
+            quarantine_reason:reason
+          }
+        };
+
+        await submitProblemBinOperation(
+          pending,
+          async body=>{
+            observe?.(pending);
+            if(!writable())throw new Error('New Problem Bin reports are unavailable.');
+            return quarantineProblemBinUnit(
+              body.lasyncro_unit_id,body.problem_bin_location,
+              body.device_event_id,body.quarantine_reason
+            );
+          },
+          getProblemBinOperationOutcome,current,
+          replacement?{pending:replacement,resolve:resolveProblemBinOutcome}:undefined
+        );
+      },
+      probeConnection: async()=>{
+        if(!current()||!navigator.onLine)
+          throw new Error('Connection unavailable.');
+
+        // Read-only connectivity probe. This ID is never submitted.
+        const id=crypto.randomUUID();
+        const result=await getProblemBinRegistrationOutcome(id) as {
+          status?:string;operation_identity?:string
+        };
+
+        if(!current()||!navigator.onLine
+          ||result?.status!=='unresolved'
+          ||result.operation_identity!==id)
+          throw new Error('Connection could not be verified.');
+      },
+      resolve: options=>resolvePendingProblemBinOperation(
+        scope,resolveProblemBinOutcome,current,
+        {...options,retainNoncommitment:true}
+      ),
+      check: () => recoverProblemBinOperation(scope, readPendingProblemBin(scope)?.version === 2 ? getProblemBinRegistrationOutcome : getProblemBinOperationOutcome, current),
+    };
+  }, [problemScopeKey, user?.shop_id, currentUserId, problemBinEnabled, problemBinRegistrationEnabled, problemBinAggregateEnabled, problemAuthGeneration]);
+
+  const freeStowReadyKey = `${problemScopeKey}:${problemAuthGeneration}`;
+  const [freeStowReadiness,setFreeStowReadiness] = useState<{key:string;enabled:boolean}|null>(null);
+  const freeStowReady = freeStowReadiness?.key === freeStowReadyKey && freeStowReadiness.enabled;
+  const freeStowAccess = useRef(false);
+  freeStowAccess.current = freeStowReady && ['owner','admin','operator'].includes(userRole);
+
+  useEffect(() => {
+    let active = true;
+    let inFlight = false;
+    let retry = true;
+    const probe = async () => {
+      if (!active || inFlight || !retry || !navigator.onLine) return;
+      inFlight = true;
+      try {
+        const result = await previewFreeStow();
+        if (active && getSessionGeneration() === problemAuthGeneration) {
+          setFreeStowReadiness({key:freeStowReadyKey,enabled:result.enabled === true});
+          retry = false;
+        }
+      } catch {
+        if (active) setFreeStowReadiness({key:freeStowReadyKey,enabled:false});
+      } finally { inFlight = false; }
+    };
+    void probe();
+    const online = () => { void probe(); };
+    window.addEventListener('online',online);
+    const timer = window.setInterval(online,5000);
+    return () => {
+      active = false;
+      window.removeEventListener('online',online);
+      window.clearInterval(timer);
+    };
+  },[freeStowReadyKey,problemAuthGeneration]);
+  const freeStowRecovery = useMemo<FreeStowRecovery>(() => {
+    const scope = { shopId: Number(user?.shop_id), userId: Number(currentUserId) };
+    const token = problemScopeRef.current.token;
+    const current = () => problemHostMounted.current && problemScopeRef.current.token === token && getSessionGeneration() === problemAuthGeneration;
+    const allowed = freeStowReady && ['owner', 'admin', 'operator'].includes(userRole);
+    return {
+      scopeKey: `${problemScopeKey}:${problemAuthGeneration}`, writesEnabled: allowed,
+      read: () => { if (!current()) throw new Error('Account changed.'); return readPendingFreeStow(scope); },
+      preview: async input => { if (!current() || !allowed) throw new Error('Free Stow unavailable.'); const result = await previewFreeStow(input); if (!current()) throw new Error('Account changed.'); return result; },
+      probeConnection: async () => {
+        if (!current()) throw new Error('Account changed.');
+        const result = await previewFreeStow();
+        if (!current()) throw new Error('Account changed.');
+        setFreeStowReadiness({key:freeStowReadyKey,enabled:result.enabled === true});
+      },
+      submit: async (body,replacement,observe) => {
+        if (!current() || !freeStowAccess.current || !navigator.onLine) throw new Error('Free Stow unavailable.');
+        const operation_id = crypto.randomUUID();
+        const pending = 'mode' in body
+          ? { version: 2 as const, ...scope, body: { ...body, operation_id } }
+          : { version: 1 as const, ...scope, body: { ...body, operation_id } };
+        const confirmed = await submitFreeStowOperation(pending, async request => {
+          observe?.(pending);
+          if (!current() || !freeStowAccess.current || !navigator.onLine) throw new Error('Free Stow unavailable.');
+          return placeFreeStow(request);
+        }, getFreeStowOutcome, current, replacement
+          ? {pending:replacement,resolve:resolveFreeStowOutcome}
+          : undefined);
+        if (current()) void refetch();
+        return confirmed;
+      },
+      check: () => recoverFreeStowOperation(scope, getFreeStowOutcome, current),
+      resolve: async options => {
+        const outcome = await resolvePendingFreeStowOperation(
+          scope, resolveFreeStowOutcome, current,
+          {...options,retainNoncommitment:true}
+        );
+        if (current() && outcome.status === 'recorded') void refetch();
+        return outcome;
+      },
+    };
+  }, [problemScopeKey, problemAuthGeneration, freeStowReady, userRole, user?.shop_id, currentUserId, refetch]);
+
   const canReleaseBatch = userRole === 'owner' || userRole === 'admin';
   // WMS-OPS-LIFECYCLE-IA-02 — AuthContext user.role is the only role input:
   // owner/admin get the pipeline overview, everyone else the operator shell.
@@ -592,13 +887,9 @@ export default function WmsOperationsPage() {
     return data;
   }, []);
 
-  // WMS-OPS-LIFECYCLE-IA-02 — Operations overview Quick Scan. The canonical
-  // read-only resolver: identifies a product, bin or order and creates no
-  // warehouse evidence. Never /pack/free-scan, which stays inside Pack.
+  // Dedicated Scan Info uses the same safe read projection as Starter.
   const handleOperationsScanResolve = useCallback(async (scannedValue: string) => {
-    const { data } = await axiosInstance.post('/api/v1/wms/scan/resolve', {
-      scanned_value: scannedValue,
-    });
+    const { data } = await axiosInstance.get('/api/v1/wms/scan-info', { params: { scan: scannedValue } });
     return data;
   }, []);
 
@@ -1168,6 +1459,33 @@ export default function WmsOperationsPage() {
     );
   }, []);
 
+  // RC04-A — owner/admin review inside Reconcile inventory. Backend
+  // wms:recount:review / wms:recount:commit are the authority; every write is
+  // followed by a canonical re-read of the task list.
+  const handleFetchRecountReview = useCallback(async (taskId: string) => {
+    const { data } = await axiosInstance.get(`/api/v1/wms/recount-tasks/${taskId}/review-lines`);
+    return data;
+  }, []);
+  const handleReviewRecountLine = useCallback(async (
+    taskId: string,
+    lineId: string,
+    body: { decision: 'accept' | 'recount' | 'escalate'; variance_reason?: string }
+  ) => {
+    try {
+      await axiosInstance.post(`/api/v1/wms/recount-tasks/${taskId}/lines/${lineId}/review`, body);
+    } finally {
+      refetch();
+    }
+  }, [refetch]);
+  const handleCommitRecount = useCallback(async (taskId: string) => {
+    try {
+      const { data } = await axiosInstance.post(`/api/v1/wms/recount-tasks/${taskId}/commit`);
+      return data;
+    } finally {
+      refetch();
+    }
+  }, [refetch]);
+
   // #1164: opening inventory discovery — the server anchors the line to the
   // task's frozen bin, so no location is sent.
   const handleCreateOpeningLine = useCallback(async (
@@ -1369,6 +1687,8 @@ export default function WmsOperationsPage() {
       canReassignReceive={canReassignReceive}
       onFetchReceiveAssignees={handleFetchReceiveAssignees}
       onReassignReceiveJob={handleReassignReceiveJob}
+      recountRecovery={recountRecovery}
+      recountRecoveryReadable={recountRecoveryReadable}
       recountLocked={recountLocked}
       recountTasks={recountTasks}
       recountTasksSettled={recountTasksSettled}
@@ -1384,6 +1704,9 @@ export default function WmsOperationsPage() {
       onRecordCountingLine={handleRecordCountingLine}
       onSkipCountingLine={handleSkipCountingLine}
       onCloseCountingTask={handleCloseCountingTask}
+      onFetchRecountReview={handleFetchRecountReview}
+      onReviewRecountLine={handleReviewRecountLine}
+      onCommitRecount={handleCommitRecount}
       onCreateOpeningLine={handleCreateOpeningLine}
       onCompleteOpening={handleCompleteOpening}
       onCountFinished={handleCountFinished}
@@ -1483,6 +1806,8 @@ export default function WmsOperationsPage() {
       onPrintInvoice={handlePrintInvoice}
       onPackFreeScan={handlePackFreeScan}
       onOperationsScanResolve={handleOperationsScanResolve}
+      scanInfoScopeKey={`${user?.shop_id}:${currentUserId}:${problemAuthGeneration}`}
+      isScanInfoContextCurrent={() => problemHostMounted.current && problemScopeRef.current.key === problemScopeKey && getSessionGeneration() === problemAuthGeneration}
       operationsShell={operationsShell}
       onPrintUnitLabels={handlePrintUnitLabels}
       onConfirmUnitLabelsPrinted={handleConfirmUnitLabelsPrinted}
@@ -1534,7 +1859,9 @@ export default function WmsOperationsPage() {
       onClaimStowTask={handleClaimStowTask}
       onConfirmStow={handleConfirmStow}
       onQuarantineStow={quarantineStowUnit}
-      problemBinEnabled={problemBinEnabled}
+      problemBinEnabled={problemBinRegistrationEnabled}
+      problemBinRecovery={problemBinRecovery}
+      freeStowRecovery={freeStowRecovery}
       onResolveProblemBin={resolveProblemBin}
       onQuarantineProblemBin={quarantineProblemBinUnit}
       onFetchStowTasks={handleFetchStowTasks}

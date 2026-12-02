@@ -1,3 +1,5 @@
+import { assertScanActOperationOpen } from './scanActTerminalNoncommitment.service.js';
+import { requireProblemCenterAccess } from '../permissions/problemCenterAccess.service.js';
 import type { Knex } from 'knex';
 import { v5 as uuidv5 } from 'uuid';
 import { lockStowDestinationHierarchy, assertStowDestinationEligible } from '../wms/stowDestinationEligibility.service.js';
@@ -5,7 +7,6 @@ import { assertStowLocationCapacity, isLocationCapacityEnforced } from '../wms/s
 import { resolveLocationIdentity } from '../wms/locationIdentity.service.js';
 import { problemBinError } from './problemBinQuarantine.service.js';
 export { QUARANTINE_REASONS, type QuarantineReason } from './problemBinQuarantine.service.js';
-import { ACTION_ROLE_MAP } from '../permissions/permissionPolicy.js';
 import { writeAuditLog } from '../audit/operatorAudit.service.js';
 import { enqueueShopSnapshotJob } from '../shop-snapshot/enqueueShopSnapshotJob.js';
 
@@ -45,7 +46,6 @@ const NS = 'b1d6c0de-5e2a-4b8f-8c3a-0f4e7d9a2c61';
 const OPEN_STATUSES = ['open', 'investigating'];
 export const WRITE_OFF_REASONS = ['damaged', 'defective'] as const;
 export type WriteOffReason = (typeof WRITE_OFF_REASONS)[number];
-const MANAGEMENT_ROLES = ACTION_ROLE_MAP['wms:problem:resolve'];
 /** D-3: release lands in a pick or storage bin. Unlike Receive recovery, an
  * unzoned (NULL) legacy bin is not accepted: D-3 named storage zones only. */
 const RELEASE_DESTINATION_ZONES = ['pick', 'storage'];
@@ -63,24 +63,14 @@ export type ProblemBinResolutionInput = {
   | { action: 'write_off'; writeOffReason: WriteOffReason }
 );
 
-type Authority = 'management' | 'problem_solver';
+// problem_solver remains historical evidence; all new decisions use current PC access.
+type Authority = 'management' | 'problem_center';
 
 async function resolveAuthority(
   trx: Knex.Transaction, shopId: number, actorId: number, action: 'release' | 'write_off', custodyReason: string | null
 ): Promise<Authority> {
-  const membership = await trx('shop_memberships')
-    .where({ shop_id: shopId, user_id: actorId }).whereNull('revoked_at').forShare().first('role');
-  if (!membership) throw problemBinError('PROBLEM_BIN_RESOLUTION_FORBIDDEN', 403);
-  if (MANAGEMENT_ROLES.includes(membership.role)) return 'management';
-  if (action !== 'release' || membership.role !== 'operator') throw problemBinError('PROBLEM_BIN_RESOLUTION_FORBIDDEN', 403);
-  const designation = await trx('problem_solver_designations')
-    .where({ shop_id: shopId, user_id: actorId }).whereNull('revoked_at').forShare().first('designation_id');
-  if (!designation) throw problemBinError('PROBLEM_BIN_RESOLUTION_FORBIDDEN', 403);
-  if (custodyReason !== 'routine') {
-    throw problemBinError('PROBLEM_BIN_RESOLUTION_REQUIRES_MANAGEMENT', 403,
-      'This unit was quarantined as damaged or defective — an owner or admin must decide it');
-  }
-  return 'problem_solver';
+  // Historical routine-release designations are evidence, never full PC access.
+  return requireProblemCenterAccess(trx, shopId, actorId);
 }
 
 /** Scan → location row (code or barcode, ambiguity refused), this shop only. */
@@ -99,6 +89,11 @@ export async function resolveProblemBinIncident(trx: Knex.Transaction, input: Pr
 
   // Replay authority first (same event → its committed result, even though the
   // incident is now closed).
+  await requireProblemCenterAccess(trx, shopId, actorId);
+  await assertScanActOperationOpen(
+    trx, shopId, actorId,
+    'problem-bin-legacy-settlement', deviceEventId
+  );
   const prior = await trx('problem_bin_resolution_events').where({ shop_id: shopId, device_event_id: deviceEventId }).first();
   if (prior) {
     if (prior.problem_task_id !== problemTaskId || prior.outcome !== outcome || prior.operator_id !== actorId ||
@@ -235,6 +230,7 @@ export async function resolveProblemBinIncident(trx: Knex.Transaction, input: Pr
 /** Caller must hold wms:problem:resolve (route). Target: an active operator. */
 export async function grantProblemSolver(trx: Knex.Transaction, input: { shopId: number; actorId: number; userId: number }) {
   const { shopId, actorId, userId } = input;
+  await requireProblemCenterAccess(trx, shopId, actorId, true);
   const member = await trx('shop_memberships').where({ shop_id: shopId, user_id: userId }).whereNull('revoked_at')
     .forShare().first('role');
   if (!member) throw problemBinError('PROBLEM_SOLVER_TARGET_NOT_MEMBER', 404);
@@ -260,6 +256,7 @@ export async function grantProblemSolver(trx: Knex.Transaction, input: { shopId:
 
 export async function revokeProblemSolver(trx: Knex.Transaction, input: { shopId: number; actorId: number; userId: number }) {
   const { shopId, actorId, userId } = input;
+  await requireProblemCenterAccess(trx, shopId, actorId, true);
   const now = new Date();
   const rows = await trx('problem_solver_designations').where({ shop_id: shopId, user_id: userId }).whereNull('revoked_at')
     .update({ revoked_at: now, revoked_by: actorId }).returning(['designation_id']);
@@ -270,7 +267,8 @@ export async function revokeProblemSolver(trx: Knex.Transaction, input: { shopId
   return { user_id: userId, revoked: rows.length > 0 };
 }
 
-export async function listProblemSolvers(trx: Knex.Transaction, shopId: number) {
+export async function listProblemSolvers(trx: Knex.Transaction, shopId: number, actorId: number) {
+  await requireProblemCenterAccess(trx, shopId, actorId, true);
   return trx('problem_solver_designations as d')
     .join('shop_memberships as m', function () {
       this.on('m.shop_id', '=', 'd.shop_id').andOn('m.user_id', '=', 'd.user_id');

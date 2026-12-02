@@ -1,3 +1,4 @@
+import { parseRecountRecoveryRequest, readRecountOperationOutcome, resolveRecountOperation } from '../../services/wms/recountOperationRecovery.service.js';
 // apps/backend/src/api/wms/inventoryRecount.controller.ts
 import { Request, Response } from 'express';
 import db, { withTenant } from '@lasyncro/backend-core/db.js';
@@ -25,6 +26,8 @@ import {
 import {
   finalizeFulfillmentReconciliationRecount,
 } from '../../services/wms/fulfillmentReconciliationConflict.service.js';
+import { getReviewLines } from '../../services/wms/inventoryRecount.service.js';
+import { RecountRefusal } from '../../services/wms/recountCorrectionEligibility.service.js';
 
 /**
  * Inventory recount HTTP boundary.
@@ -96,6 +99,17 @@ function recountErrorCode(message: string): string | undefined {
   if (message.includes('different operator')) return 'RECOUNT_OWNERSHIP_CHANGED';
   if (message.includes('RECOUNT_LOCATION_PROTECTED')) return 'RECOUNT_LOCATION_PROTECTED';
   if (message.includes('RECOUNT_LOCATION_INELIGIBLE')) return 'RECOUNT_LOCATION_INELIGIBLE';
+  // RC04-A (F12/F14): stable codes so clients never parse engineering prose.
+  if (message === 'PROBLEM_BIN_NOT_CONFIGURED') return 'PROBLEM_BIN_NOT_CONFIGURED';
+  if (message.includes('already resolved')) return 'RECOUNT_LINE_ALREADY_RESOLVED';
+  if (message.includes('already claimed') || message.includes('not claimable')) return 'RECOUNT_TASK_NOT_CLAIMABLE';
+  if (message.includes('not countable')) return 'RECOUNT_TASK_NOT_COUNTABLE';
+  if (message.includes('not closable')) return 'RECOUNT_TASK_NOT_CLOSABLE';
+  if (message.includes('not yet resolved') || message.includes('not yet counted')) return 'RECOUNT_LINES_UNRESOLVED';
+  if (message.includes('not in review')) return 'RECOUNT_TASK_NOT_IN_REVIEW';
+  if (message.includes('not committable')) return 'RECOUNT_TASK_NOT_COMMITTABLE';
+  if (message.includes('requires a varianceReason') || message.includes('variance_reason is required')) return 'RECOUNT_REASON_REQUIRED';
+  if (message.includes('not found')) return 'RECOUNT_NOT_FOUND';
   return undefined;
 }
 
@@ -104,6 +118,18 @@ function respondRecountError(
   operation: string,
   error: unknown,
 ) {
+  if (error && typeof error === 'object' && 'errorCode' in error && 'statusCode' in error) {
+    return res.status(Number(error.statusCode)).json({ error: error.errorCode, code: error.errorCode });
+  }
+  // RC04-A: typed refusals carry their own code and per-line detail.
+  if (error instanceof RecountRefusal) {
+    console.warn(`[RECOUNT_${operation}_REFUSED]`, { code: error.code, lines: error.lines });
+    return res.status(409).json({
+      error: error.message,
+      code: error.code,
+      ...(error.lines.length ? { lines: error.lines } : {}),
+    });
+  }
   const message = getErrorMessage(error);
   const status = recountErrorStatus(message);
   const code = status !== 500 ? recountErrorCode(message) : undefined;
@@ -266,10 +292,11 @@ export const httpClaimRecountTask = async (req: Request, res: Response) => {
   }
 
   try {
-    await db.transaction(async (trx) => {
+    const claimed = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
 
-      await claimRecountTask(trx, shopId, recountTaskId, userId);
+      const claimed = await claimRecountTask(trx, shopId, recountTaskId, userId, req.body);
+      if (claimed && claimed.replayed) return claimed;
 
       await writeAuditLog(trx, {
         shopId,
@@ -279,11 +306,13 @@ export const httpClaimRecountTask = async (req: Request, res: Response) => {
         entityId: recountTaskId,
         metadata: { claimed_by: userId },
       });
+      return claimed;
     });
 
     return res.status(200).json({
       recount_task_id: recountTaskId,
       status: 'claimed',
+      ...(claimed ?? {}),
     });
   } catch (error) {
     return respondRecountError(res, 'CLAIM', error);
@@ -393,7 +422,10 @@ export const httpRecordRecountLine = async (req: Request, res: Response) => {
 
   const recountTaskId = String(req.params.taskId ?? '');
   const recountLineId = String(req.params.lineId ?? '');
-  const { counted_quantity, count_method, scan_count } = req.body ?? {};
+  const { counted_quantity, count_method, scan_count, correction } = req.body ?? {};
+
+  if (correction !== undefined && correction !== true)
+    return res.status(400).json({ error: 'Invalid correction instruction' });
 
   if (!recountTaskId || !recountLineId) {
     return res.status(400).json({ error: 'taskId and lineId are required' });
@@ -432,7 +464,9 @@ export const httpRecordRecountLine = async (req: Request, res: Response) => {
         countedQuantity: counted_quantity,
         countMethod: count_method,
         scanCount: scan_count,
+        correction,
         countedBy: userId,
+        recovery: req.body,
       });
     });
 
@@ -445,6 +479,9 @@ export const httpRecordRecountLine = async (req: Request, res: Response) => {
      */
     return res.status(200).json({
       recount_line_id: recountLineId,
+      ...('replacement_line_id' in result
+        ? { replacement_line_id: result.replacement_line_id }
+        : {}),
       recorded: true,
     });
   } catch (error) {
@@ -482,7 +519,7 @@ export const httpSkipRecountLine = async (req: Request, res: Response) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
       return skipLine(trx, {
         shopId, recountTaskId, recountLineId,
-        skipReason: skip_reason, notes, skippedBy: userId,
+        skipReason: skip_reason, notes, skippedBy: userId, recovery: req.body,
       });
     });
     return res.status(200).json({ recount_line_id: recountLineId, skip_reason });
@@ -505,9 +542,15 @@ export const httpCloseRecountTask = async (req: Request, res: Response) => {
     const result = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
 
-      const closed = await closeCount(trx, shopId, recountTaskId, userId);
+      const closed = await closeCount(trx, shopId, recountTaskId, userId, req.body);
+      // A receipt replay carries no transaction-local disposition details.
+      if (!('status' in closed)) return closed.acknowledgement;
+      if (closed.replayed) return 'acknowledgement' in closed ? closed.acknowledgement : closed;
 
-      if (closed.status === 'committed') {
+      const auditResult = 'acknowledgement' in closed
+        ? { status: closed.status, unresolved: closed.unresolved, skipped: closed.skipped, contested: closed.contested, replayed: closed.replayed }
+        : closed;
+      if (auditResult.status === 'committed') {
         await finalizeFulfillmentReconciliationRecount(
           trx,
           {
@@ -524,10 +567,10 @@ export const httpCloseRecountTask = async (req: Request, res: Response) => {
         actionType: 'recount_close',
         entityType: 'recount_task',
         entityId: recountTaskId,
-        metadata: closed,
+        metadata: auditResult,
       });
 
-      return closed;
+      return 'acknowledgement' in closed ? closed.acknowledgement : closed;
     });
 
     return res.status(200).json(result);
@@ -651,10 +694,10 @@ export const httpReviewRecountLine = async (req: Request, res: Response) => {
   }
 
   try {
-    await db.transaction(async (trx) => {
+    const reviewed = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
 
-      await reviewLine(trx, {
+      const outcome = await reviewLine(trx, {
         shopId,
         recountTaskId,
         recountLineId,
@@ -664,23 +707,29 @@ export const httpReviewRecountLine = async (req: Request, res: Response) => {
         reviewedBy: userId,
       });
 
-      await writeAuditLog(trx, {
-        shopId,
-        operatorId: userId,
-        actionType: 'recount_line_review',
-        entityType: 'recount_line',
-        entityId: recountLineId,
-        metadata: {
-          recount_task_id: recountTaskId,
-          decision,
-          variance_reason: variance_reason ?? null,
-        },
-      });
+      // RC04-A: an idempotent escalation replay records nothing new.
+      if (!outcome.replayed) {
+        await writeAuditLog(trx, {
+          shopId,
+          operatorId: userId,
+          actionType: 'recount_line_review',
+          entityType: 'recount_line',
+          entityId: recountLineId,
+          metadata: {
+            recount_task_id: recountTaskId,
+            decision,
+            variance_reason: variance_reason ?? null,
+          },
+        });
+      }
+      return outcome;
     });
 
     return res.status(200).json({
       recount_line_id: recountLineId,
       reviewed: true,
+      replayed: reviewed.replayed,
+      ...(reviewed.problem_task_id ? { problem_task_id: reviewed.problem_task_id } : {}),
     });
   } catch (error) {
     return respondRecountError(res, 'REVIEW', error);
@@ -708,14 +757,17 @@ export const httpCommitRecountTask = async (req: Request, res: Response) => {
         userId
       );
 
-      await finalizeFulfillmentReconciliationRecount(
-        trx,
-        {
-          shopId,
-          recountTaskId,
-          resolvedBy: userId,
-        }
-      );
+      // RC04-A: a replay of an already-committed task wrote nothing new.
+      if (!committed.replayed) {
+        await finalizeFulfillmentReconciliationRecount(
+          trx,
+          {
+            shopId,
+            recountTaskId,
+            resolvedBy: userId,
+          }
+        );
+      }
 
       return committed;
     });
@@ -723,6 +775,28 @@ export const httpCommitRecountTask = async (req: Request, res: Response) => {
     return res.status(200).json(result);
   } catch (error) {
     return respondRecountError(res, 'COMMIT', error);
+  }
+};
+
+/**
+ * RC04-A — GET /api/v1/wms/recount-tasks/:taskId/review-lines
+ * Owner/admin review data (route: requireAction('wms:recount:review')).
+ * The operator line read (httpGetRecountLines) stays blind.
+ */
+export const httpGetRecountReviewLines = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const recountTaskId = String(req.params.taskId ?? '');
+  if (!recountTaskId) return res.status(400).json({ error: 'taskId is required' });
+  try {
+    const review = await db.transaction(async (trx) => {
+      await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+      return getReviewLines(trx, shopId, recountTaskId);
+    });
+    return res.status(200).json(review);
+  } catch (error) {
+    return respondRecountError(res, 'REVIEW_READ', error);
   }
 };
 
@@ -843,6 +917,7 @@ export async function httpCreateRecountFinding(req: Request, res: Response) {
         shopId,
         recountTaskId,
         reportedBy: userId,
+        recovery: req.body,
         finding: {
           clientEventId: client_event_id,
           recountLineId: recount_line_id ?? null,
@@ -884,4 +959,35 @@ export async function httpListRecountFindings(req: Request, res: Response) {
   } catch (error) {
     return respondRecountError(res, 'FINDING_LIST', error);
   }
+}
+
+
+/** Own-operation recovery keeps authentication and active membership but grants
+ * no counting authority. GET is explicitly read-only; POST only closes identity. */
+export async function httpRecountOperationOutcome(req: Request, res: Response) {
+  const shopId = req.user?.shopId, actorId = req.user?.userId;
+  if (!shopId || !actorId) return res.status(401).json({ error: 'Unauthorized' });
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const outcome = await db.transaction(async trx => {
+      await trx.raw('SET TRANSACTION READ ONLY');
+      await trx.raw("SELECT set_config('app.current_tenant', ?, true)", [String(shopId)]);
+      return readRecountOperationOutcome(trx, shopId, actorId, String(req.params.taskId), String(req.params.operationId));
+    });
+    return res.json(outcome);
+  } catch (error) { return respondRecountError(res, 'RECOVERY', error); }
+}
+
+export async function httpResolveRecountOperation(req: Request, res: Response) {
+  const shopId = req.user?.shopId, actorId = req.user?.userId;
+  if (!shopId || !actorId) return res.status(401).json({ error: 'Unauthorized' });
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const body = parseRecountRecoveryRequest(req.body);
+    if (body.task_id !== String(req.params.taskId).toLowerCase() || body.operation_id !== String(req.params.operationId).toLowerCase()) {
+      return res.status(400).json({ error: 'RECOUNT_INVALID_RECOVERY_REQUEST' });
+    }
+    const outcome = await withTenant(shopId, trx => resolveRecountOperation(trx, shopId, actorId, body));
+    return res.json(outcome);
+  } catch (error) { return respondRecountError(res, 'RECOVERY', error); }
 }

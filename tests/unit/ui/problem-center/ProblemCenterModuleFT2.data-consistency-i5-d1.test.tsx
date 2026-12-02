@@ -261,3 +261,107 @@ describe('D2 — narrow-width queue readability', () => {
     expect(within(rowFor('SKU-ONLY-01') as HTMLElement).getAllByText('SKU-ONLY-01')).toHaveLength(1);
   });
 });
+
+test('I2C pending settlement remains recoverable when an exhausted lot is absent from custody',async()=>{
+ let saved:any={request:{operation_id:'pending'}};const check=jest.fn().mockRejectedValueOnce(new Error('Unresolved')).mockImplementationOnce(async()=>{saved=null;});
+ const recovery={scopeKey:'7:9',writesEnabled:false,read:()=>saved,submit:jest.fn(),check},onRefresh=jest.fn();
+ render(<ProblemCenterModuleFT2 {...props({data:{tasks:[],custody:[],total_unresolved:0},canResolve:true,onRefresh,settlementRecovery:recovery})}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Check settlement outcome'}));await screen.findByText('Unresolved');expect(recovery.submit).not.toHaveBeenCalled();expect(onRefresh).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button',{name:'Check settlement outcome'}));await waitFor(()=>expect(onRefresh).toHaveBeenCalledTimes(1));expect(check).toHaveBeenCalledTimes(2);expect(recovery.submit).not.toHaveBeenCalled();
+});
+
+
+const settlementCustody={
+ id:'12345678-1234-4234-8234-123456789abc',
+ kind:'registration' as const,
+ lasyncro_unit_id:'LSU-a',
+ problem_bin_location:'PB',
+ quantity:1 as const
+};
+
+const settlementIntent={
+ version:1 as const,shopId:7,userId:9,
+ expectedBin:'PB',kind:'registration' as const,
+ request:{
+  operation_id:settlementCustody.id,
+  registration_id:settlementCustody.id,
+  action:'release' as const,
+  problem_bin_scan:'PB',
+  lasyncro_unit_id:'LSU-a',
+  destination_scan:'DEST'
+ }
+};
+
+test('RC1330 overview recovers then transfers control to selected custody session',async()=>{
+ const recovery={
+  scopeKey:'7:9',
+  read:()=>settlementIntent,
+  submit:jest.fn(),
+  check:jest.fn(),
+  resolve:jest.fn().mockResolvedValue({
+   status:'not_committed',pending:settlementIntent
+  }),
+  refreshCustody:jest.fn().mockResolvedValue([settlementCustody])
+ };
+
+ render(<ProblemCenterModuleFT2 {...props({
+  data:{tasks:[],custody:[settlementCustody],total_unresolved:0},
+  settlementRecovery:recovery
+ })}/>);
+
+ await screen.findByText(
+  'Previous settlement was not recorded. Select current stock to resume.'
+ );
+
+ expect(recovery.resolve).toHaveBeenCalledTimes(1);
+
+ fireEvent.click(screen.getByRole('button',{
+  name:'Investigate and settle LSU-a'
+ }));
+
+ await screen.findByText(
+  'Settlement was not recorded. Confirm the release again.'
+ );
+
+ expect(screen.getByLabelText('Scan release destination')).toHaveValue('DEST');
+
+ fireEvent(window,new Event('focus'));
+ fireEvent(window,new Event('storage'));
+ fireEvent(window,new Event('online'));
+
+ expect(recovery.resolve).toHaveBeenCalledTimes(2);
+ expect(recovery.submit).not.toHaveBeenCalled();
+ expect(recovery.check).not.toHaveBeenCalled();
+ expect(screen.queryByText(
+  'Previous settlement was not recorded. Select current stock to resume.'
+ )).toBeNull();
+});
+
+test('RC1330 revoked overview access verifies own receipt without paid custody lookup',async()=>{
+ let durable:typeof settlementIntent|null=settlementIntent;
+
+ const recovery={
+  scopeKey:'7:9',
+  read:()=>durable,
+  submit:jest.fn(),
+  check:jest.fn(),
+  resolve:jest.fn(async()=>{
+   durable=null;
+   return {status:'recorded' as const,pending:settlementIntent};
+  }),
+  refreshCustody:jest.fn()
+ };
+
+ render(<ProblemCenterModuleFT2 {...props({
+  data:null,canResolve:false,
+  settlementRecovery:recovery
+ })}/>);
+
+ await screen.findByText('Settlement confirmed.');
+
+ expect(recovery.refreshCustody).not.toHaveBeenCalled();
+ expect(recovery.submit).not.toHaveBeenCalled();
+ expect(screen.queryByRole('button',{
+  name:'Check settlement outcome'
+ })).toBeNull();
+});

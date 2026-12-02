@@ -1,3 +1,5 @@
+import { useAuth } from '../../contexts/AuthContext';
+import { getSessionGeneration } from '../../utils/authStore';
 // apps/frontend/src/pages/problem-center/useProblemCenter.ts
 //
 // Fetches problem_center_tasks — all sources: pick, pack, stow, receive, returns.
@@ -27,9 +29,10 @@ export function useProblemCenter(
   refetchInterval?: number,
   options: { includeRecentResolved?: boolean } = {}
 ) {
+  const {user}=useAuth();
   const includeRecentResolved = options.includeRecentResolved === true;
   return useQuery<ProblemCenterData>({
-    queryKey: includeRecentResolved ? ['problem-center', 'recent-resolved'] : ['problem-center'],
+    queryKey: ['problem-center', user?.shop_id, user?.id, getSessionGeneration(), includeRecentResolved],
     enabled,
     refetchInterval,
     staleTime: 0,
@@ -37,7 +40,7 @@ export function useProblemCenter(
       const { data } = includeRecentResolved
         ? await axiosInstance.get('/api/v1/wms/problem-center', { params: { include: 'recent_resolved' } })
         : await axiosInstance.get('/api/v1/wms/problem-center');
-      const raw: RawProblemTask[] = data.problem_tasks ?? [];
+      const raw: RawProblemTask[] = (data.problem_tasks ?? []).filter((t:RawProblemTask)=>!(data.custody ?? []).some((c:any)=>c.kind==='legacy'&&c.id===t.problem_task_id));
       const tasks: ProblemTask[] = raw.map((t) => ({
         problem_task_id:      t.problem_task_id,
         // Older responses did not project the variant; the task id keeps the
@@ -72,9 +75,10 @@ export function useProblemCenter(
       }));
       return {
         tasks,
+        custody: data.custody ?? [],
         total_unresolved: tasks.filter((t) =>
           t.status === 'open' || t.status === 'investigating'
-        ).length,
+        ).length + (data.custody ?? []).length,
         // SAFETY-015: shop-scoped recovery eligibility (display only).
         recovery_sync: data.recovery_sync ?? null,
       };

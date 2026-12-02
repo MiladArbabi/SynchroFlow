@@ -31,7 +31,7 @@ jest.mock('contexts/EntitlementsContext', () => ({
 jest.mock('api/axiosConfig', () => ({
   axiosInstance: {
     get: jest.fn((url: string) => Promise.resolve({ data: url.endsWith('/subscription')
-      ? { tier: mockTier, status: 'active', billing_interval: 'monthly', billing_provider: 'stripe' }
+      ? { tier: mockTier, status: 'active', billing_interval: 'monthly', billing_provider: 'shopify', can_manage_billing: true, billing_eligibility: { eligible: true } }
       : { tier: mockTier, ingested_orders: 0, shipped_orders: 0, period_starts_at: null } })),
   },
 }));

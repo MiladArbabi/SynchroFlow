@@ -1,3 +1,4 @@
+import { useProblemCenterAccess } from '../pages/problem-center/useProblemCenterAccess';
 // apps/frontend/src/components/ProtectedRoute.tsx
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
@@ -33,6 +34,8 @@ function isOperatorAdmitted(pathname: string): boolean {
 export default function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isLoggedIn, isLoading, accessToken, user } = useAuth();
   const location = useLocation();
+  const isProblemCenter = isWithin(location.pathname, '/problem-center');
+  const pcAccess = useProblemCenterAccess(isLoggedIn && isProblemCenter);
 
   if (isLoading) {
     return (
@@ -76,5 +79,7 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
     return <Navigate to="/wms" replace />;
   }
 
+  if (isProblemCenter && !pcAccess.resolved) return <Box role="status">Checking Problem Center access…</Box>;
+  if (isProblemCenter && !pcAccess.canAccess) return <Navigate to="/wms" replace />;
   return <>{children}</>;
 };

@@ -36,3 +36,5 @@ export type { WmsBatch, WmsData, WmsStowTask, WmsModuleFT2Props, PickClaimResult
 
 export * from './pickPendingRecovery.js';
 export { isUncertainPickOutcome } from './pages/PickSessionPage.js';
+
+export * from './problemBinPendingRecovery.js';

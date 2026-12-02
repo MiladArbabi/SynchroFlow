@@ -38,6 +38,67 @@ import {
 import { getOrRotateOpenUsagePeriod } from './usagePeriod.service.js';
 import { applyShopifyBillingState } from '../../services/shopify/applyShopifyBillingState.service.js';
 import { isShopifyPartnerBillingError } from '../../services/shopify/shopifyBillingReconciliation.service.js';
+import { classifyShopifyConnection } from '../../services/shopify/shopifyConnectionState.service.js';
+import { isActionAllowed } from '../../services/permissions/permissionCache.service.js';
+
+/** Merchant navigation is read-only and never selects or migrates a provider. */
+async function canManageBilling(req: Request): Promise<boolean> {
+  const { shopId, userId, actorType, roles } = req.user ?? {};
+  return !!shopId && !!userId && actorType === 'shop_user' && !!roles?.includes('owner')
+    && await isActionAllowed(shopId, 'billing:write', 'owner');
+}
+
+/** One canonical read-only decision for projection and fresh management. */
+async function resolveBillingDestination(shopId: number): Promise<{ url: string } | { error: string }> {
+  return withTenant(shopId, async trx => {
+    const connection = await classifyShopifyConnection(trx, shopId);
+    if (!connection.connected) return { error: 'SHOPIFY_CONNECTION_REQUIRED' };
+    const subscription = await trx('shop_subscriptions').where({ shop_id: shopId }).first('billing_provider');
+    if (subscription?.billing_provider === 'stripe') return { error: 'BILLING_OWNERSHIP_MISMATCH' };
+    if (subscription?.billing_provider !== 'shopify') return { error: 'BILLING_PROVIDER_UNRESOLVED' };
+    const domain = connection.shopDomain;
+    const appHandle = process.env.SHOPIFY_APP_HANDLE?.trim();
+    if (!domain || !/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i.test(domain)
+      || !appHandle || !/^[a-z0-9][a-z0-9-]*$/i.test(appHandle)) {
+      return { error: 'SHOPIFY_BILLING_CONFIGURATION_UNAVAILABLE' };
+    }
+    const storeHandle = domain.slice(0, -'.myshopify.com'.length).toLowerCase();
+    return { url: `https://admin.shopify.com/store/${storeHandle}/charges/${appHandle}/pricing_plans` };
+  }, { readOnly: true, isolationLevel: 'repeatable read' });
+}
+
+async function projectBillingEligibility(req: Request) {
+  const authorized = await canManageBilling(req);
+  if (!authorized) return {
+    can_manage_billing: false,
+    billing_eligibility: { eligible: false, error: 'BILLING_OWNER_REQUIRED' },
+  };
+  try {
+    const result = await resolveBillingDestination(req.user!.shopId!);
+    return {
+      can_manage_billing: true,
+      billing_eligibility: 'url' in result ? { eligible: true } : { eligible: false, error: result.error },
+    };
+  } catch {
+    // A read failure never manufactures commercial eligibility or a destination.
+    return {
+      can_manage_billing: true,
+      billing_eligibility: { eligible: false, error: 'SHOPIFY_BILLING_UNAVAILABLE' },
+    };
+  }
+}
+
+export async function manageShopifyBilling(req: Request, res: Response) {
+  try {
+    if (!await canManageBilling(req)) return res.status(403).json({ error: 'BILLING_OWNER_REQUIRED' });
+    const shopId = req.user!.shopId!;
+    const result = await resolveBillingDestination(shopId);
+    res.setHeader('Cache-Control', 'no-store');
+    return 'url' in result ? res.json(result) : res.status(409).json(result);
+  } catch {
+    return res.status(503).json({ error: 'SHOPIFY_BILLING_UNAVAILABLE' });
+  }
+}
 
 function getStripe(): Stripe {
   const key = process.env.STRIPE_SECRET_KEY;
@@ -448,6 +509,7 @@ export async function getSubscription(req: Request, res: Response) {
         // SHB-03/04: provider drives frontend billing-surface branching
         'billing_provider'
       );
+    res.setHeader('Cache-Control', 'no-store');
     if (!row) {
       return res.json({
         tier: 'starter',
@@ -459,31 +521,13 @@ export async function getSubscription(req: Request, res: Response) {
         canceled_at: null,
         billing_provider: null,
         manage_billing_url: null,
+        ...await projectBillingEligibility(req),
       });
     }
 
-    // SHB-03/04: Shopify-billed shops manage plans on Shopify's hosted
-    // Managed Pricing page — compose the URL server-side so the frontend
-    // never hardcodes the app handle. Requires SHOPIFY_APP_HANDLE env var.
-    let manageBillingUrl: string | null = null;
-    if (row.billing_provider === 'shopify') {
-      const appHandle = process.env.SHOPIFY_APP_HANDLE;
-      const install = await db('shopify_app_installations')
-        .where({ shop_id: shopId })
-        .whereNull('uninstalled_at')
-        .first('shop_domain');
-      if (appHandle && install?.shop_domain) {
-        const storeHandle = install.shop_domain.replace('.myshopify.com', '');
-        manageBillingUrl = `https://admin.shopify.com/store/${storeHandle}/charges/${appHandle}/pricing_plans`;
-      } else {
-        // No silent failure: surface the misconfiguration in logs
-        console.warn('[billing] getSubscription: shopify provider but cannot compose manage_billing_url', {
-          shopId, hasAppHandle: !!appHandle, hasDomain: !!install?.shop_domain,
-        });
-      }
-    }
-
-    return res.json({ ...row, manage_billing_url: manageBillingUrl });
+    // Read access never exposes a subscription-changing destination.
+    // Every navigation obtains fresh owner authority through POST /manage.
+    return res.json({ ...row, manage_billing_url: null, ...await projectBillingEligibility(req) });
   } catch (err: any) {
     console.error('[billing] getSubscription failed', { shopId, err: err.message });
     return res.status(500).json({ error: 'SUBSCRIPTION_FETCH_FAILED' });

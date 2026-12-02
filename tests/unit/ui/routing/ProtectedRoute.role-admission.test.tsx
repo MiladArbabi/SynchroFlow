@@ -13,6 +13,8 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import ProtectedRoute from 'components/ProtectedRoute';
 
+let mockProblemAccess=true;
+jest.mock('../../../../apps/frontend/src/pages/problem-center/useProblemCenterAccess',()=>({useProblemCenterAccess:()=>({resolved:true,canAccess:mockProblemAccess})}));
 let mockRole: 'owner' | 'admin' | 'operator' = 'owner';
 
 jest.mock('contexts/AuthContext', () => ({
@@ -129,3 +131,5 @@ describe('GH-1222 C — OWNER / ADMIN Warehouse admission unchanged', () => {
     }
   );
 });
+
+test('I1 standard operator direct PC route redirects before protected content',()=>{mockRole='operator';mockProblemAccess=false;renderAt('/problem-center');expect(screen.getByTestId('protected-child')).toHaveTextContent('/wms');mockProblemAccess=true;});

@@ -151,6 +151,7 @@ export function resolveNavigation({
             // ModuleTabBar correctly blocks. Resolve each child's visibility
             // the same way the parent is resolved above.
             const resolvedChildren = (item.children ?? [])
+              .filter((child) => child.id !== 'wms-free-scan' || !commercialResolved || !decideCapability('warehouse.operations', commercialContext).allowed)
               .filter((child) => !isOperator || OPERATOR_WAREHOUSE_CHILD_IDS.has(child.id))
               .map((child) => {
                 const childDecision = commercialResolved && child.capabilityId

@@ -313,3 +313,57 @@ describe('SCAN-ACT-01 RC-01 — Problem Bin operation outcome (RED)', () => {
     expect(out?.body).toEqual(unresolved(deviceEventId));
   });
 });
+
+// RC06B: real route, real current subscription and restricted tenant transactions.
+describe('RC06B Starter Scan Info and downgrade boundaries', () => {
+ it('Starter sees only approved physical identity fields and cannot query paid operations or reconcile', async () => {
+  const app = createApp(); const f = await setupStowed(); await tokenFor(f.shopId, f.operatorId);
+  await withTenant(f.shopId, trx => trx('shop_subscriptions').where({shop_id:f.shopId}).update({tier:'starter'}));
+  const token = issueTestToken({shopId:f.shopId,userId:f.operatorId,tier:'starter',roles:['operator']});
+  const out = await request(app).get('/api/v1/wms/scan-info').query({scan:f.lasyncroUnitIds[0]}).set('Authorization', `Bearer ${token}`);
+  expect(out.status).toBe(200);
+  expect(Object.keys(out.body).sort()).toEqual(['matches','status']);
+  expect(out.body.status).toBe('found');
+  expect(Object.keys(out.body.matches[0]).sort()).toEqual(['barcode','image_url','kind','lsu','product_name','sku','variant','variant_id']);
+  expect(out.body.matches[0].kind).toBe('lsu');
+  expect(out.body.matches[0].lsu).toEqual({identity:f.lasyncroUnitIds[0],status:'stowed',location_code:BIN});
+  expect(out.body.matches[0]).not.toHaveProperty('stock');
+  for(const term of ['unit_cost','reserved_quantity','receive_job','order_id','customer','movements']) expect(JSON.stringify(out.body)).not.toContain(term);
+  expect((await request(app).get('/api/v1/wms/batches').set('Authorization',`Bearer ${token}`)).status).toBe(403);
+  expect((await request(app).post('/api/v1/wms/recount-tasks').set('Authorization',`Bearer ${token}`).send({})).status).toBe(403);
+  expect((await request(app).post('/api/v1/wms/problem-bin/quarantine').set('Authorization',`Bearer ${token}`).send({})).status).toBe(403);
+  const other = await createShopWithUser('rc06b-isolation'); const otherToken = await tokenFor(other.shopId,other.operatorId);
+  const hidden = await request(app).get('/api/v1/wms/scan-info').query({scan:f.lasyncroUnitIds[0]}).set('Authorization',`Bearer ${otherToken}`);
+  expect(hidden.status).toBe(200);expect(hidden.body).toEqual({status:'not_found',matches:[]});
+ });
+ it('ambiguous barcodes return explicit approved candidates; Core cannot bypass role or write flag', async () => {
+  const app=createApp(); const f=await setupStowed();const token=await tokenFor(f.shopId,f.operatorId);
+  const barcode=`AMB-${crypto.randomUUID()}`;
+  await withTenant(f.shopId,async trx=>{
+   const v=await trx('variants').where({shop_id:f.shopId,lasyncro_variant_id:f.variantId}).first();
+   await trx('variants').where({shop_id:f.shopId,lasyncro_variant_id:f.variantId}).update({barcode});
+   await trx('variants').insert({shop_id:f.shopId,lasyncro_variant_id:crypto.randomUUID(),lasyncro_product_id:v.lasyncro_product_id,title:'Other',unit_cost:99,barcode,status:'active'});
+   await trx('shop_subscriptions').where({shop_id:f.shopId}).update({tier:'core'});
+  });
+  const out=await request(app).get('/api/v1/wms/scan-info').query({scan:barcode}).set('Authorization',`Bearer ${token}`);
+  expect(out.status).toBe(200);expect(out.body.status).toBe('ambiguous');expect(out.body.matches).toHaveLength(2);
+  expect((await request(app).post('/api/v1/wms/recount-tasks').set('Authorization',`Bearer ${token}`).send({})).status).toBe(403);
+  delete process.env[FLAG];
+  expect((await request(app).post('/api/v1/wms/problem-bin/quarantine').set('Authorization',`Bearer ${token}`).send({})).status).toBe(409);
+ });
+ it('downgrade preserves only same actor receipt GET, never paid writes', async()=>{
+  const app=createApp();const f=await setupStowed();const token=await tokenFor(f.shopId,f.operatorId);const id=crypto.randomUUID();
+  await commitQuarantine(app,f,token,id);
+  const otherId=await addUser(f.shopId,'rc06b-other');await tokenFor(f.shopId,otherId);
+  await withTenant(f.shopId,trx=>trx('shop_subscriptions').where({shop_id:f.shopId}).update({tier:'starter'}));
+  const starter=issueTestToken({shopId:f.shopId,userId:f.operatorId,tier:'starter',roles:['operator']});
+  const other=issueTestToken({shopId:f.shopId,userId:otherId,tier:'starter',roles:['operator']});
+  const before=await state(f.shopId);
+  const own=await request(app).get(OUTCOME(id)).set('Authorization',`Bearer ${starter}`);
+  expect(own.status).toBe(200);expect(own.body.status).toBe('recorded');
+  const hidden=await request(app).get(OUTCOME(id)).set('Authorization',`Bearer ${other}`);
+  expect(hidden.status).toBe(200);expect(hidden.body).toEqual(unresolved(id));
+  expect((await request(app).post('/api/v1/wms/problem-bin/quarantine').set('Authorization',`Bearer ${starter}`).send({})).status).toBe(403);
+  expect(await state(f.shopId)).toEqual(before);
+ });
+});

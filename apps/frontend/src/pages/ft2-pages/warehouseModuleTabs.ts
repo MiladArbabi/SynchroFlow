@@ -21,3 +21,10 @@ export const WAREHOUSE_MODULE_TABS: ModuleTab[] = [
   { id: 'wms-analytics',   label: 'Analytics',      path: '/wms/analytics',   capabilityId: 'warehouse.analytics',      allowedRoles: MANAGEMENT_ROLES },
   { id: 'product-issues',  label: 'Problem Center', path: '/problem-center',  capabilityId: 'warehouse.operations',     allowedRoles: ALL_ROLES },
 ];
+
+/** Presentation aliases only; route and capability authority stay with their owners. */
+export function warehouseNavigationPath(pathname: string, operationsAllowed: boolean): string {
+  if (operationsAllowed && pathname === '/wms/free-scan') return '/wms';
+  if (!operationsAllowed && pathname === '/wms') return '/wms/free-scan';
+  return pathname;
+}

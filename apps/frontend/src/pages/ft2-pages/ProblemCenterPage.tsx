@@ -1,3 +1,14 @@
+import { resolveProblemBinSettlementOutcome } from '../wms/problemBinApi';
+import useConfig from 'hooks/useConfig';
+import { useMemo as useSettlementMemo, useRef } from 'react';
+import { readSettlement, submitSettlement, recoverSettlement,
+ resolvePendingSettlement, type PendingSettlement,
+ type SettlementRecovery, type SettlementRequest, type ExpectedBalance } from '../../../../../modules/problem-center/src/ui/problemBinResolutionRecovery';
+import { getSessionGeneration } from '../../utils/authStore';
+import { useProblemCenterAccess, setProblemCenterAccess } from '../problem-center/useProblemCenterAccess';
+import { useEffect, useState } from 'react';
+import { Button, Alert, Checkbox, FormControlLabel, Typography } from '@mui/material';
+import { EntityDetailModal } from '@lasyncro/shared/ui';
 // apps/frontend/src/pages/ft2-pages/ProblemCenterPage.tsx
 import { useCallback, useMemo } from 'react';
 import { Box } from '@mui/material';
@@ -26,6 +37,7 @@ const PACK_DECISION_COPY: PackDecisionCopy = {
 
 export default function ProblemCenterPage() {
   const navigate = useNavigate();
+  const {state:{isOpsConsoleOpen}}=useConfig();
   // GH-1222: pack approve/hold decisions (wms:batch:release) and problem
   // resolution (wms:problem:resolve) are owner/admin management. The pending
   // pack-decision query never runs for operators, and the module hides
@@ -33,7 +45,133 @@ export default function ProblemCenterPage() {
   const { user } = useAuth();
   const canManage = user?.role === 'owner' || user?.role === 'admin';
 
-  const problems = useProblemCenter(true, PROBLEM_CENTER_POLL_MS, { includeRecentResolved: true });
+  const pcAccess = useProblemCenterAccess();
+  const settlementGeneration=getSessionGeneration();
+  const settlementScope={shopId:Number(user?.shop_id),userId:Number(user?.id)};
+  const settlementKey=`${settlementScope.shopId}:${settlementScope.userId}:${settlementGeneration}`;
+  const settlementContext=useRef(settlementKey);
+  settlementContext.current=settlementKey;
+
+  const settlementIdentity=useRef({key:settlementKey,token:{}});
+  if(settlementIdentity.current.key!==settlementKey)
+   settlementIdentity.current={key:settlementKey,token:{}};
+  const settlementMounted=useRef(true);useEffect(()=>{settlementMounted.current=true;return()=>{settlementMounted.current=false;};},[]);
+  const settlementWriteAccess=useRef({resolve:pcAccess.canResolve,enabled:pcAccess.enabled});settlementWriteAccess.current={resolve:pcAccess.canResolve,enabled:pcAccess.enabled};
+  const settlementRecovery=useSettlementMemo<SettlementRecovery>(()=>{
+   const scope=settlementScope;
+   const token=settlementIdentity.current.token;
+
+   const current=()=>settlementMounted.current
+    &&settlementIdentity.current.token===token
+    &&getSessionGeneration()===settlementGeneration;
+   const config={_retry:true,_sessionGeneration:settlementGeneration} as any;
+   const get=async(p:any)=>{const kind=p.kind==='legacy'?'resolution-operations':'registration-resolutions';const {data}=await axiosInstance.get(`/api/v1/wms/problem-bin/${kind}/${p.request.operation_id}/outcome`,config);return data;};
+   return {
+    scopeKey:settlementKey,
+    writesEnabled:pcAccess.enabled,
+
+    read:()=>{
+     if(!current())throw new Error('Account changed.');
+     return readSettlement(scope);
+    },
+
+    check:()=>recoverSettlement(scope,get,current),
+
+    resolve:options=>resolvePendingSettlement(
+     scope,resolveProblemBinSettlementOutcome,current,
+     {...options,retainNoncommitment:true}
+    ),
+
+    probeConnection:async()=>{
+     if(!current()||!navigator.onLine)
+      throw new Error('Connection unavailable.');
+
+     const id=crypto.randomUUID();
+
+     const {data}=await axiosInstance.get(
+      `/api/v1/wms/problem-bin/registration-resolutions/${id}/outcome`,
+      config
+     );
+
+     if(!current()||!navigator.onLine
+      ||data?.status!=='unresolved'
+      ||data.operation_identity!==id)
+       throw new Error('Connection could not be verified.');
+    },
+
+    submit:async(
+     kind:'legacy'|'registration',
+     request:SettlementRequest,
+     expectedBin:string,
+     expectedBalance?:ExpectedBalance,
+     replacement?:PendingSettlement,
+     observe?:(pending:PendingSettlement)=>void
+    )=>{
+    const writable=()=>current()&&navigator.onLine
+     &&settlementWriteAccess.current.resolve
+     &&(request.mode!=='quantity'||settlementWriteAccess.current.enabled);
+
+    if(!writable())throw new Error('Problem Center access unavailable.');
+
+    const pending:PendingSettlement={
+     version:1,...scope,kind,request,expectedBin,
+     ...(request.mode==='quantity'?{expectedBalance}:{})
+    };
+
+    await submitSettlement(pending,async(p)=>{
+     observe?.(JSON.parse(JSON.stringify(p)));
+
+     if(!writable())
+      throw new Error('Problem Center access unavailable.');
+
+     const r=p.request;
+     const path=p.kind==='legacy'
+      ?`incidents/${r.problem_task_id}`
+      :`registrations/${r.registration_id}`;
+     const body=r.mode==='quantity'?Object.fromEntries(Object.entries(r).filter(([key])=>!['registration_id','action'].includes(key))):p.kind==='legacy'?{device_event_id:r.operation_id,problem_bin_scan:r.problem_bin_scan,lasyncro_unit_id:r.lasyncro_unit_id,...(r.action==='release'?{destination_scan:r.destination_scan}:{write_off_reason:r.write_off_reason})}:{operation_id:r.operation_id,problem_bin_scan:r.problem_bin_scan,lasyncro_unit_id:r.lasyncro_unit_id,...(r.action==='release'?{destination_scan:r.destination_scan}:{write_off_reason:r.write_off_reason})};
+     return axiosInstance.post(`/api/v1/wms/problem-bin/${path}/${r.action==='release'?'release':'write-off'}`,body,config);
+    },get,current,replacement?{
+     pending:replacement,
+     resolve:resolveProblemBinSettlementOutcome
+    }:undefined);
+   }};
+  },[settlementKey,pcAccess.canResolve,pcAccess.enabled]);
+  const [accessMembers,setAccessMembers] = useState<{key:string;members:Array<{user_id:number;grant_id:string|null;display_name?:string}>}>({key:'',members:[]});
+  const [accessOpen,setAccessOpen] = useState(false);
+  const [accessError,setAccessError] = useState('');
+  const [accessSuccess,setAccessSuccess] = useState('');
+  const [accessBusy,setAccessBusy] = useState(false);
+  const [accessFresh,setAccessFresh] = useState(false);
+  const accessGuard=useRef(false);
+  const accessSequence=useRef(0);
+  const accessAuthority=useRef(pcAccess.canManageAccess);accessAuthority.current=pcAccess.canManageAccess;
+  const accessCurrent=()=>settlementMounted.current && settlementContext.current===settlementKey && getSessionGeneration()===settlementGeneration;
+  const refreshMembers = async () => {
+    const sequence=++accessSequence.current;
+    setAccessFresh(false);
+    try {
+      const {data}=await axiosInstance.get('/api/v1/wms/problem-center/access/members',{_retry:true,_sessionGeneration:settlementGeneration} as any);
+      if(accessCurrent() && sequence===accessSequence.current){setAccessMembers({key:settlementKey,members:data.members ?? []});setAccessFresh(true);setAccessError('');return true;}
+    } catch {
+      if(accessCurrent() && sequence===accessSequence.current)setAccessError('Unable to read Problem Center access. Refresh access before making changes.');
+    }
+  };
+  useEffect(()=>{if(pcAccess.canManageAccess)void refreshMembers();else {accessSequence.current++;setAccessFresh(false);setAccessMembers({key:settlementKey,members:[]});}},[pcAccess.canManageAccess,settlementKey]);
+  const changeAccess=async(userId:number,grant:boolean)=>{
+    if(accessGuard.current || !accessFresh || !accessAuthority.current || !accessCurrent() || (grant&&!pcAccess.enabled))return;
+    accessGuard.current=true;setAccessBusy(true);setAccessSuccess('');setAccessError('');setAccessFresh(false);
+    try {
+      await setProblemCenterAccess(userId,grant);
+      if(!accessCurrent())return;
+      const refreshed=await refreshMembers();
+      if(accessCurrent()&&refreshed)setAccessSuccess('Problem Center access updated.');
+    } catch {
+      if(accessCurrent())setAccessError('Unable to change Problem Center access. Refresh access before trying again.');
+    } finally {
+      accessGuard.current=false;if(accessCurrent())setAccessBusy(false);
+    }
+  };
+  const problems = useProblemCenter(pcAccess.canAccess, PROBLEM_CENTER_POLL_MS, { includeRecentResolved: true });
   const packDecisions = usePackDecisions('pending', canManage);
   const { mutateAsync: resolvePackDecision } = useResolvePackDecision();
 
@@ -72,6 +210,26 @@ export default function ProblemCenterPage() {
     [resolvePackDecision],
   );
 
+  const settlementCustodyRecovery=useMemo<SettlementRecovery>(()=>({
+    ...settlementRecovery,
+    refreshCustody:async()=>{
+     settlementRecovery.read();
+
+     if(!settlementWriteAccess.current.resolve)
+      throw new Error('Problem Center access unavailable.');
+
+     const result=await refetchProblems({throwOnError:true});
+
+     settlementRecovery.read();
+
+     if(!settlementWriteAccess.current.resolve
+      ||!result.isSuccess||!Array.isArray(result.data?.custody))
+       throw new Error('Current custody could not be verified.');
+
+     return result.data.custody;
+    }
+  }),[settlementRecovery,refetchProblems]);
+
   const handleRefresh = useCallback(
     () => Promise.all([refetchProblems(), canManage ? refetchDecisions() : Promise.resolve()]),
     [canManage, refetchDecisions, refetchProblems],
@@ -83,6 +241,8 @@ export default function ProblemCenterPage() {
     [navigate],
   );
 
+  if (!pcAccess.resolved) return <Box role="status">Checking Problem Center access…</Box>;
+  if (!pcAccess.canAccess) return <Alert severity="info">Problem Center access is unavailable.</Alert>;
   return (
     // GH-1222: the BASE page is the operational exception queue and follows
     // warehouse.operations (its list/resolve APIs are warehouse.operations).
@@ -95,18 +255,34 @@ export default function ProblemCenterPage() {
       <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100%', '@media (min-width:900px)': { height: '100%' } }}>
         {/* Warehouse-level tab bar — shared definition, see warehouseModuleTabs.ts. */}
         <Box sx={{ flex: 'none' }}>
-          <ModuleTabBar tabs={WAREHOUSE_MODULE_TABS} />
+          <ModuleTabBar tabs={WAREHOUSE_MODULE_TABS.filter(tab=>tab.id!=='product-issues'||pcAccess.canAccess)} />
+          {pcAccess.canManageAccess && <Box sx={{display:'flex',justifyContent:'flex-end',px:2,py:1}}>
+            <Button variant="outlined" sx={{minHeight:44,borderRadius:'6px',color:'var(--accent-text)',borderColor:'var(--accent)'}} onClick={()=>{setAccessOpen(true);setAccessSuccess('');void refreshMembers();}}>Manage Access</Button>
+            <EntityDetailModal entityId={accessOpen&&!isOpsConsoleOpen?'problem-center-access':null} title="Manage Problem Center Access" subtitle="Allow or remove access for each operator" maxWidth="md" onClose={()=>setAccessOpen(false)}
+              footerActions={<Button variant="outlined" disabled={accessBusy} sx={{minHeight:44,color:'var(--accent-text)',borderColor:'var(--accent)',borderRadius:'6px'}} onClick={()=>void refreshMembers()}>Refresh access</Button>}>
+              <Box sx={{display:'grid',gap:2}}>
+                {accessBusy&&<Typography role="status">Updating access…</Typography>}
+                {!accessFresh&&!accessBusy&&!accessError&&<Typography role="status">Checking current access…</Typography>}
+                {accessError&&<Alert severity="error">{accessError}</Alert>}
+                {accessSuccess&&<Alert severity="success">{accessSuccess}</Alert>}
+                {(accessMembers.key===settlementKey?accessMembers.members:[]).map(member=><FormControlLabel key={member.user_id} label={member.display_name??'Operator'} control={<Checkbox checked={Boolean(member.grant_id)} disabled={accessBusy||!accessFresh||(!member.grant_id&&!pcAccess.enabled)} inputProps={{'aria-label':`Problem Center access for ${member.display_name??'Operator'}`}} onChange={()=>void changeAccess(member.user_id,!member.grant_id)}/>}/>)}
+                {accessFresh&&accessMembers.members.length===0&&<Typography>No operators available.</Typography>}
+              </Box>
+            </EntityDetailModal>
+          </Box>}
         </Box>
         <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
           <ProblemCenterModuleFT2
-            data={problems.data ?? null}
+            settlementRecovery={settlementCustodyRecovery}
+            settlementSuspended={isOpsConsoleOpen}
+            data={pcAccess.canAccess ? problems.data ?? null : null}
             isLoading={problems.isLoading}
             isError={problems.isError}
             isRefreshing={problems.isFetching && !problems.isLoading}
             updatedAt={problems.dataUpdatedAt || undefined}
             onResolve={handleResolve}
             onRefresh={handleRefresh}
-            canResolve={canManage}
+            canResolve={pcAccess.canResolve}
             currentUserId={user?.id ?? null}
             packDecisions={decisions}
             onPackDecision={handlePackDecision}

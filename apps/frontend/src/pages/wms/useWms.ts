@@ -111,7 +111,7 @@ export function useWms() {
 
   // SF-PROBLEM-BIN Phase A — server flag (default OFF). Any failure keeps the
   // Free Scan Problem Bin action hidden; the server refuses writes regardless.
-  const { data: problemBinStatus } = useQuery<{ enabled?: boolean }>({
+  const { data: problemBinStatus } = useQuery<{ enabled?: boolean; registration_enabled?: boolean; registration_modes?: string[] }>({
     queryKey: ['wms', 'problem-bin', 'status'],
     queryFn: async () => (await axiosInstance.get('/api/v1/wms/problem-bin/status')).data,
     staleTime: 60_000,
@@ -121,12 +121,31 @@ export function useWms() {
   return {
     data, isLoading, isError,
     problemBinEnabled: problemBinStatus?.enabled === true,
+    problemBinRegistrationEnabled: problemBinStatus?.registration_enabled === true && problemBinStatus.registration_modes?.includes('exact') === true,
+    problemBinAggregateEnabled: problemBinStatus?.registration_enabled === true && problemBinStatus.registration_modes?.includes('quantity') === true,
     stowTasks: stowData ?? [],
     settings: settingsData ?? null,
     // A disabled query still returns its cache; never show it once access is denied.
     openReceiveJobs: receiveJobsAllowed ? receiveJobsData ?? [] : [],
     recountTasks: recountTasksData ?? [],
     recountLocked: !recountEntitled || recountIsError,
+
+    recountRecoveryReadable: recountEntitled === true,
+
+    refreshRecountTasks: async () => {
+      if(!recountEntitled)
+        throw new Error('Count access unavailable.');
+
+      const result=await refetchRecountTasks({
+        throwOnError:true,
+        cancelRefetch:true
+      });
+
+      if(!result.isSuccess||!Array.isArray(result.data))
+        throw new Error('Current count could not be verified.');
+
+      return result.data;
+    },
     /**
      * #1164 — count-task state is definitive: an entitled read has settled
      * (data or error) with no fetch in flight, or entitlements have resolved

@@ -1,3 +1,4 @@
+import { assertScanActOperationOpen } from './scanActTerminalNoncommitment.service.js';
 import type { Knex } from 'knex';
 import { v5 as uuidv5 } from 'uuid';
 import { lockStowDestinationHierarchy, assertStowDestinationEligible } from '../wms/stowDestinationEligibility.service.js';
@@ -99,6 +100,13 @@ export async function quarantineUnitToProblemBin(trx: Knex.Transaction, input: P
   // Replay authority first: a same-event retry waits on the shop lock behind
   // the original and then returns its committed result, even if the context
   // (e.g. the Stow task) has since completed.
+
+  if (contextKind === 'free_scan') {
+    await assertScanActOperationOpen(
+      trx, shopId, actorId,
+      'problem-bin-quarantine', deviceEventId
+    );
+  }
   const prior = await trx('problem_bin_custody_events').where({ shop_id: shopId, device_event_id: deviceEventId }).first();
   if (prior) {
     if (prior.lasyncro_unit_id !== lasyncroUnitId || prior.problem_bin_scan !== problemBinScan ||

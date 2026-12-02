@@ -98,6 +98,14 @@ export async function createStowTask(
     await assertStowDestinationEligible(trx, shopId, locationCode);
   }
 
+  // Coordinate task activation with the existing registration/quantity
+  // variant fence, including destination-less Returns. Never wait here:
+  // callers may already hold workflow/unit/truth locks in the opposite order.
+  // KEY SHARE is retained through commit; an exclusive admission fence wins
+  // by refusing this insert, while a committed task is seen by its recheck.
+  await trx('variants').where({ shop_id: shopId, lasyncro_variant_id: lasyncroVariantId })
+    .forKeyShare().noWait().first('lasyncro_variant_id');
+
   const result = await trx('stow_tasks')
     .insert({
       shop_id: shopId,

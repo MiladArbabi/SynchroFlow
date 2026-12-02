@@ -99,8 +99,9 @@ export function bootstrapNavGroups() {
     group: 'workspace',
     order: 40,
     icon: Warehouse,
-    capabilityId: 'warehouse.operations',
+    capabilityId: 'warehouse.free_scan',
     children: [
+      { id: 'wms-free-scan', title: 'Free Scan', path: '/wms/free-scan', capabilityId: 'warehouse.free_scan' },
       { id: 'wms-operations',  title: 'Operations',     path: '/wms',              capabilityId: 'warehouse.operations' },
       { id: 'floor-planning',  title: 'Floor Planning', path: '/floor-planning',   capabilityId: 'warehouse.floor_planning', parentId: 'warehouse' },
       { id: 'wms-analytics',   title: 'Analytics',      path: '/wms/analytics',    capabilityId: 'warehouse.analytics' },

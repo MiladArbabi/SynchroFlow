@@ -1,3 +1,7 @@
+import { lockStowDestinationHierarchy as lockRecoveryHierarchy } from '../../services/wms/stowDestinationEligibility.service.js';
+import { assertScanActRecoveryRequest, recordScanActNoncommitment } from '../../services/inventory/scanActTerminalNoncommitment.service.js';
+import { registrationEnabled } from '../../services/inventory/problemBinRegistration.service.js';
+import { requireProblemCenterAccess } from '../../services/permissions/problemCenterAccess.service.js';
 import { readPickCommittedOutcome, PickOutcomeReadError } from '../../services/wms/pickCommittedOutcome.service.js';
 import { quarantineStowUnit } from '../../services/wms/stowQuarantine.service.js';
 import { isProblemBinQuarantineEnabled, quarantineUnitToProblemBin, QUARANTINE_REASONS, type QuarantineReason } from '../../services/inventory/problemBinQuarantine.service.js';
@@ -4298,6 +4302,7 @@ export const httpGetProblemCenterExceptions = async (req: Request, res: Response
   try {
     const result = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+      await requireProblemCenterAccess(trx, shopId, Number(req.user?.userId));
 
       const exceptions = await trx('pick_exceptions as pe')
         .leftJoin('order_line_items as oli', 'oli.lasyncro_line_item_id','pe.lasyncro_line_item_id')
@@ -4396,6 +4401,8 @@ export const httpResolveProblemTask = async (req: Request, res: Response) => {
   try {
     const result = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+      await lockStowDestinationHierarchy(trx, shopId);
+      await requireProblemCenterAccess(trx, shopId, userId);
 
       // S4-5 I2: a held Receive unit task is resolved by its own service, which
       // locks unit → task (Addendum A1 D.T4). Its identity is read unlocked here,
@@ -4682,6 +4689,7 @@ export const httpResolveProblemTask = async (req: Request, res: Response) => {
 
     return res.status(200).json(result);
   } catch (err: unknown) {
+    if ((err as {statusCode?:number}).statusCode === 403) return res.status(403).json({code:'PROBLEM_CENTER_ACCESS_FORBIDDEN'});
     if (err instanceof ReceiveHeldResolutionError) {
       if (err.code === 'TASK_NOT_FOUND') return res.status(404).json({ error: 'Problem task not found' });
       if (err.code === 'TASK_ALREADY_RESOLVED') return res.status(409).json({ error: 'Task already resolved' });
@@ -5783,6 +5791,7 @@ export const httpGetProblemTasks = async (req: Request, res: Response) => {
   try {
     const tasks = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+      await requireProblemCenterAccess(trx, shopId, userId);
 
       let query = trx('problem_center_tasks as pct')
         .join('variants as v', 'v.lasyncro_variant_id', 'pct.lasyncro_variant_id')
@@ -5890,11 +5899,26 @@ export const httpGetProblemTasks = async (req: Request, res: Response) => {
       // SAFETY-015: shop-scoped recovery eligibility, read in the same tenant
       // transaction. Display only — the resolve endpoint re-checks under locks.
       const sync = await evaluateRecoverySyncEligibility(trx, shopId);
-      return { rows: await query, recoverySync: { available: sync.available, reason: sync.reason } };
+      const custody: Array<Record<string,unknown>> = [];
+      {
+        const registrations = await trx('problem_bin_registration_operations as r').leftJoin('problem_bin_registration_balances as b',function(){this.on('b.shop_id','r.shop_id').andOn('b.registration_id','r.operation_id');}).where({'r.shop_id':shopId}).where(function(){
+          this.where(function(){this.whereNotNull('r.lasyncro_unit_id').whereNotExists(trx('problem_bin_registration_resolutions as x').select(trx.raw('1')).whereRaw('x.shop_id=r.shop_id AND x.registration_id=r.operation_id'));})
+            .orWhere(function(){this.whereNull('r.lasyncro_unit_id').whereRaw("r.request->>'representation' IN('aggregate_counted','whole_cohort')").where('b.remaining_quantity','>',0);});
+        }).select('r.operation_id','r.lasyncro_unit_id','r.result','b.original_quantity','b.remaining_quantity','b.released_quantity','b.written_off_quantity','b.version');
+        for (const r of registrations) custody.push(r.lasyncro_unit_id===null?{
+          id:r.operation_id,kind:'registration',mode:'quantity',representation:r.result.representation,variant_id:r.result.variant_id,
+          ...(r.result.representation==='whole_cohort'?{member_ids:r.result.member_ids,cohort_fingerprint:r.result.cohort_fingerprint,settlement_scope:'whole_cohort'}:{}),problem_bin_location:r.result.problem_bin_location,
+          quantity:r.remaining_quantity,original_quantity:r.original_quantity,remaining_quantity:r.remaining_quantity,released_quantity:r.released_quantity,written_off_quantity:r.written_off_quantity,expected_version:r.version,product_title:r.result.product_title,
+        }:{id:r.operation_id,kind:'registration',lasyncro_unit_id:r.lasyncro_unit_id,problem_bin_location:r.result.problem_bin_location,quantity:1,product_title:r.result.product_title});
+        const legacy = await trx('problem_bin_custody_events as e').join('problem_center_tasks as t',function(){this.on('t.shop_id','e.shop_id').andOn('t.problem_task_id','e.problem_task_id');}).where({'e.shop_id':shopId}).whereIn('t.status',['open','investigating']).select('t.problem_task_id','e.lasyncro_unit_id','e.problem_bin_location');
+        for (const r of legacy) custody.push({id:r.problem_task_id,kind:'legacy',lasyncro_unit_id:r.lasyncro_unit_id,problem_bin_location:r.problem_bin_location,quantity:1});
+      }
+      return { rows: await query, custody, recoverySync: { available: sync.available, reason: sync.reason } };
     });
 
-    return res.json({ problem_tasks: tasks.rows, recovery_sync: tasks.recoverySync });
+    return res.json({ problem_tasks: tasks.rows, custody: tasks.custody, recovery_sync: tasks.recoverySync });
   } catch (err: unknown) {
+    if ((err as {statusCode?:number}).statusCode === 403) return res.status(403).json({code:'PROBLEM_CENTER_ACCESS_FORBIDDEN'});
     console.error('[PROBLEM_CENTER_FETCH_FAILED]', { shopId, error: getErrorMessage(err) });
     return res.status(500).json({ error: `Failed to fetch problem tasks: ${getErrorMessage(err)}` });
   }
@@ -5913,6 +5937,7 @@ export const httpFindReplacementForTask = async (req: Request, res: Response) =>
   try {
     const result = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+      await requireProblemCenterAccess(trx, shopId, Number(req.user?.userId));
 
       const task = await trx('problem_center_tasks as pct')
         .where({ 'pct.problem_task_id': taskId, 'pct.shop_id': shopId })
@@ -5941,6 +5966,7 @@ export const httpFindReplacementForTask = async (req: Request, res: Response) =>
 
     return res.json(result);
   } catch (err: unknown) {
+    if ((err as {statusCode?:number}).statusCode === 403) return res.status(403).json({code:'PROBLEM_CENTER_ACCESS_FORBIDDEN'});
     console.error('[REPLACEMENT_FINDER_FAILED]', { shopId, taskId, error: getErrorMessage(err) });
     return res.status(500).json({ error: `Replacement finder failed: ${getErrorMessage(err)}` });
   }
@@ -6752,11 +6778,11 @@ async function runProblemBinWrite(res: Response, shopId: number, logContext: Rec
 /** Read-only: lets clients show the action only when the server allows it. */
 export const httpGetProblemBinStatus = async (req: Request, res: Response) => {
   if (!req.user?.shopId || !req.user?.userId) return res.status(401).json({ error: 'Unauthorized' });
-  return res.status(200).json({ enabled: isProblemBinQuarantineEnabled() });
+  return res.status(200).json({ enabled: isProblemBinQuarantineEnabled(), registration_enabled: registrationEnabled(), registration_modes: registrationEnabled() ? ['exact','quantity'] : [] });
 };
 
 export const httpResolveProblemBin = async (req: Request, res: Response) => {
-  if (!isProblemBinQuarantineEnabled()) return res.status(409).json(PROBLEM_BIN_DISABLED);
+  if (!registrationEnabled() && !isProblemBinQuarantineEnabled()) return res.status(409).json(PROBLEM_BIN_DISABLED);
   const shopId = req.user?.shopId;
   if (!shopId || !req.user?.userId) return res.status(401).json({ error: 'Unauthorized' });
   const scan = req.query.scan;
@@ -6906,7 +6932,7 @@ export const httpListProblemSolvers = async (req: Request, res: Response) => {
   const shopId = req.user?.shopId;
   if (!shopId || !req.user?.userId) return res.status(401).json({ error: 'Unauthorized' });
   return runProblemBinResolution(res, shopId, { action: 'list_problem_solvers' },
-    async (trx) => ({ problem_solvers: await listProblemSolvers(trx, shopId) }));
+    async (trx) => ({ problem_solvers: await listProblemSolvers(trx, shopId, Number(req.user?.userId)) }));
 };
 
 export const httpGrantProblemSolver = async (req: Request, res: Response) => {
@@ -6927,4 +6953,104 @@ export const httpRevokeProblemSolver = async (req: Request, res: Response) => {
   if (!Number.isInteger(userId) || userId <= 0) return res.status(400).json({ error: 'userId must be a positive integer.' });
   return runProblemBinResolution(res, shopId, { action: 'revoke_problem_solver', userId },
     (trx) => revokeProblemSolver(trx, { shopId, actorId, userId }));
+};
+
+
+/** RC1330 — resolve only the caller's own legacy Free Scan operation. */
+export const httpResolveQuarantineOutcome = async (
+  req: Request,
+  res: Response
+) => {
+  const shopId = req.user?.shopId;
+  const actorId = req.user?.userId;
+
+  if (!shopId || !actorId) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  const id = String(req.params.deviceEventId);
+  const parsed = parseQuarantineBody(req.body);
+
+  if (!UUID_RE.test(id) || !parsed || parsed.eventId !== id ||
+      Object.keys(req.body).sort().join(',') !==
+      'device_event_id,lasyncro_unit_id,problem_bin_location,quarantine_reason') {
+    return res.status(400).json({
+      code: 'INVALID_RECOVERY_REQUEST'
+    });
+  }
+
+  const body = {
+    device_event_id: parsed.eventId,
+    lasyncro_unit_id: parsed.lsu,
+    problem_bin_location: parsed.bin,
+    quarantine_reason: parsed.reason
+  };
+
+  res.setHeader('Cache-Control', 'no-store');
+
+  try {
+    const result = await db.transaction(async trx => {
+      await trx.raw(
+        "SELECT set_config('app.current_tenant', ?, true)",
+        [String(shopId)]
+      );
+
+      await lockRecoveryHierarchy(trx, shopId);
+
+      const member = await trx('shop_memberships')
+        .where({ shop_id: shopId, user_id: actorId })
+        .whereNull('revoked_at')
+        .forShare().first('role');
+
+      if (!member ||
+          !['owner', 'admin', 'operator'].includes(member.role)) {
+        throw Object.assign(new Error('RECOVERY_FORBIDDEN'), {
+          statusCode: 403,
+          errorCode: 'RECOVERY_FORBIDDEN'
+        });
+      }
+
+      const recorded = await trx('problem_bin_custody_events')
+        .where({
+          shop_id: shopId,
+          operator_id: actorId,
+          device_event_id: id,
+          context_kind: 'free_scan'
+        }).first();
+
+      if (recorded) {
+        assertScanActRecoveryRequest({
+          device_event_id: recorded.device_event_id,
+          lasyncro_unit_id: recorded.lasyncro_unit_id,
+          problem_bin_location: recorded.problem_bin_scan,
+          quarantine_reason: recorded.quarantine_reason
+        }, body);
+
+        return {
+          status: 'recorded',
+          operation_identity: id,
+          operator_id: actorId,
+          result: recorded.result
+        };
+      }
+
+      await recordScanActNoncommitment(
+        trx, shopId, actorId,
+        'problem-bin-quarantine', id, body
+      );
+
+      return {
+        status: 'not_committed',
+        operation_identity: id,
+        operator_id: actorId,
+        request: body
+      };
+    });
+
+    return res.json(result);
+  } catch (error: any) {
+    return res.status(error.statusCode ?? 500).json({
+      code: error.errorCode ?? 'SCAN_ACT_RECOVERY_UNCONFIRMED'
+    });
+  }
 };

@@ -28,6 +28,7 @@
 //     ROLE_FORBIDDEN                    -> no billing / upgrade CTA
 //   Legacy `requiredTier` prop stays supported for non-migrated P0-A3 callers.
 
+import { useAuth } from '../contexts/AuthContext';
 import React, { useEffect } from 'react';
 import {
   Box, Button, Dialog, DialogContent, IconButton,
@@ -57,6 +58,8 @@ const FALLBACK_TIER_LABEL = 'Growth';
 const BILLING_URL = '/settings/billing';
 
 export interface UpgradePromptProps {
+  /** Contextual discovery: billing navigation does not promise mode availability. */
+  initiationPolicy?: 'free-scan-pending-shopify';
   /** Legacy caller shape — required for non-migrated P0-A3 callers. Ignored when `decision` is present. */
   requiredTier?: string;
   /** Canonical AccessDecision (P0-A2B). When present, authoritative — supersedes `requiredTier`. */
@@ -679,6 +682,7 @@ export const UpgradePrompt: React.FC<UpgradePromptProps> = ({
   children,
   open = false,
   onClose,
+  initiationPolicy,
 }) => {
   const resolvedMode = mode === 'overlay' ? 'teased' : mode;
   const denial = resolveDenial({ decision, requiredTier });
@@ -691,12 +695,19 @@ export const UpgradePrompt: React.FC<UpgradePromptProps> = ({
     return <RoleForbiddenLocked />;
   }
 
+  if (initiationPolicy === 'free-scan-pending-shopify' && denial.kind === 'MODULE') {
+    return <FreeScanUpgradeHold open={open} onClose={onClose} mode={resolvedMode} featureName={featureName} />;
+  }
   if (denial.kind === 'MODULE') {
     if (resolvedMode === 'modal') {
       return <ModuleDenialModal featureName={featureName} open={open} onClose={onClose} />;
     }
     // teased/locked without a tier step — inline denial, no fabricated tier.
     return <ModuleDenialLocked featureName={featureName} featureBlurb={featureBlurb} />;
+  }
+
+  if (initiationPolicy === 'free-scan-pending-shopify') {
+    return <FreeScanUpgradeHold open={open} onClose={onClose} mode={resolvedMode} featureName={featureName} tierLabel={denial.tierLabel} />;
   }
 
   const tierLabel = denial.tierLabel!;
@@ -738,3 +749,17 @@ export const UpgradePrompt: React.FC<UpgradePromptProps> = ({
 };
 
 export default UpgradePrompt;
+
+/** The billing page resolves authority; this link alone never starts a purchase. */
+function FreeScanUpgradeHold({open,onClose,mode,featureName,tierLabel}: {open:boolean;onClose?:()=>void;mode:string;featureName?:string;tierLabel?:string}) {
+ const {user}=useAuth();
+ const content=<Box sx={{p:3}}>
+  <Typography variant="h6">{featureName ?? 'This mode'}{tierLabel ? ` — ${tierLabel} required` : ' is unavailable on your plan'}</Typography>
+  <Typography>Mode availability is not confirmed. Changing plans does not guarantee access to this mode.</Typography>
+  {user?.role === 'owner'
+   ? <Button component="a" href={BILLING_URL}>Review Shopify billing</Button>
+   : <Typography>Contact your shop owner about plan access.</Typography>}
+ </Box>;
+ if(mode==='modal') return <Dialog open={open} onClose={onClose}><IconButton aria-label="close" onClick={onClose}><X size={16}/></IconButton>{content}</Dialog>;
+ return content;
+}

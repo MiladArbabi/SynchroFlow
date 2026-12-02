@@ -1,3 +1,4 @@
+import { getSessionGeneration } from '../../utils/authStore';
 /* eslint-disable @typescript-eslint/no-unused-vars */
 // apps/frontend/src/pages/account-settings/BillingSettings.tsx
 //
@@ -28,6 +29,20 @@ import { useEntitlements } from '../../contexts/EntitlementsContext';
 import { useCapStatus } from '../../hooks/useCapStatus';
 import { useAuth } from '../../contexts/AuthContext';
 import { useBillingUsage, type BillingUsageData } from '../../hooks/useBillingUsage';
+
+function billingFailure(error: unknown): { message: string; connectionRequired: boolean } {
+  const code = (error as { response?: { data?: { error?: string } } })?.response?.data?.error;
+  if (code === 'BILLING_OWNER_REQUIRED' || code === 'ACTION_FORBIDDEN' || code === 'NO_ROLE_ASSIGNED') {
+    return { message: 'Contact your shop owner to manage the subscription.', connectionRequired: false };
+  }
+  if (code === 'SHOPIFY_CONNECTION_REQUIRED') {
+    return { message: 'Connect or reconnect Shopify before managing your subscription.', connectionRequired: true };
+  }
+  if (code === 'BILLING_OWNERSHIP_MISMATCH' || code === 'BILLING_PROVIDER_UNRESOLVED') {
+    return { message: 'Billing ownership could not be confirmed. Please contact support.', connectionRequired: false };
+  }
+  return { message: 'Unable to open Shopify billing. Please try again or contact support.', connectionRequired: false };
+}
 
 // ─────────────────────────────────────────────
 // Static plan metadata (aligns with design system)
@@ -104,6 +119,8 @@ interface SubscriptionData {
   // SHB-03/04: provider + backend-composed Shopify Managed Pricing URL
   billing_provider?: 'stripe' | 'shopify' | null;
   manage_billing_url?: string | null;
+  can_manage_billing?: boolean;
+  billing_eligibility?: { eligible: boolean; error?: string };
 }
 
 type UsageData = BillingUsageData;
@@ -694,6 +711,11 @@ function BillingToggle({
 // ─────────────────────────────────────────────
 
 const BillingSettings: React.FC = () => {
+  const { user } = useAuth();
+  return <BillingSettingsContent key={`${user?.shop_id}:${user?.id}:${user?.role}:${getSessionGeneration()}`} />;
+};
+
+const BillingSettingsContent: React.FC = () => {
   const { tier: currentTier, refresh: refreshEntitlements } = useEntitlements();
   const { user } = useAuth();
   const currency: BillingCurrency = 'USD';
@@ -706,11 +728,58 @@ const BillingSettings: React.FC = () => {
   const [openingPortal, setOpPortal]    = useState(false);
   const planCardsRef                    = useRef<HTMLDivElement>(null);
   const billingEntryRedirectedRef       = useRef(false);
-  const canSeeBillingUsage = user?.role === 'owner';
+  const isOwner = user?.role === 'owner';
+  const canSeeBillingUsage = isOwner;
+  const canManage = isOwner && sub?.can_manage_billing === true && sub.billing_eligibility?.eligible === true;
+  const [connectionRequired, setConnectionRequired] = useState(false);
+  const mounted = useRef(true);
+  const generation = getSessionGeneration();
+  const current = () => mounted.current && generation === getSessionGeneration();
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const handleBillingFailure = (err: unknown) => {
+    const code = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
+    const definitive = code && [
+      'SHOPIFY_CONNECTION_REQUIRED', 'BILLING_OWNERSHIP_MISMATCH', 'BILLING_PROVIDER_UNRESOLVED',
+      'SHOPIFY_BILLING_CONFIGURATION_UNAVAILABLE', 'BILLING_OWNER_REQUIRED', 'ACTION_FORBIDDEN', 'NO_ROLE_ASSIGNED',
+    ].includes(code);
+    if (definitive) {
+      // Only a fresh authoritative projection may restore purchase controls.
+      setSub(previous => previous ? { ...previous, billing_eligibility: { eligible: false, error: code } } : previous);
+    }
+    const failure = billingFailure(err);
+    setConnectionRequired(failure.connectionRequired);
+    setError(failure.message);
+  };
+
+  const openShopifyBilling = async () => {
+    if (!canManage || openingPortal) return;
+    setOpPortal(true);
+    setError(null);
+    setConnectionRequired(false);
+    try {
+      const { data } = await axiosInstance.post('/api/v1/billing/manage');
+      if (!current()) return;
+      const url = new URL(data.url);
+      if (url.protocol !== 'https:' || url.hostname !== 'admin.shopify.com' || url.port || url.username || url.password
+        || !/^\/store\/[a-z0-9][a-z0-9-]*\/charges\/[a-z0-9][a-z0-9-]*\/pricing_plans$/i.test(url.pathname)
+        || url.search || url.hash) throw new Error('Invalid billing destination');
+      __billingSettingsTestHooks.navigateSameTab(url.toString());
+    } catch (err) {
+      if (!current()) return;
+      handleBillingFailure(err);
+    } finally {
+      if (current()) setOpPortal(false);
+    }
+  };
   const { data: usage } = useBillingUsage({ enabled: canSeeBillingUsage });
 
   useEffect(() => {
     let cancelled = false;
+    if (!isOwner) { setLoading(false); return; }
 
     const cleanBillingEntryParam = () => {
       const params = new URLSearchParams(window.location.search);
@@ -725,14 +794,14 @@ const BillingSettings: React.FC = () => {
 
     const loadSubscription = async (commit: boolean): Promise<SubscriptionData> => {
       const r = await axiosInstance.get('/api/v1/billing/subscription');
-      if (commit && !cancelled) {
+      if (commit && !cancelled && current()) {
         setSub(r.data);
       }
       return r.data;
     };
 
-    const handleRequiredBillingEntry = (subscription: SubscriptionData, required: boolean) => {
-      if (!required || cancelled) return;
+    const handleRequiredBillingEntry = async (subscription: SubscriptionData, required: boolean) => {
+      if (!required || cancelled || !current()) return;
 
       if (
         subscription.billing_provider !== 'shopify' ||
@@ -743,23 +812,26 @@ const BillingSettings: React.FC = () => {
         return;
       }
 
-      if (!subscription.manage_billing_url) {
-        cleanBillingEntryParam();
-        setError('Unable to open Shopify billing — please contact support.');
-        return;
-      }
-
-      if (billingEntryRedirectedRef.current) return;
+      if (subscription.can_manage_billing !== true || subscription.billing_eligibility?.eligible !== true || billingEntryRedirectedRef.current) return;
       billingEntryRedirectedRef.current = true;
       cleanBillingEntryParam();
-      __billingSettingsTestHooks.navigateSameTab(subscription.manage_billing_url);
+      // The protected endpoint rechecks authority and connection; never trust a GET URL.
+      const { data } = await axiosInstance.post('/api/v1/billing/manage');
+      if (cancelled || !current()) return;
+      const url = new URL(data.url);
+      if (url.protocol !== 'https:' || url.hostname !== 'admin.shopify.com' || url.port || url.username || url.password
+        || !/^\/store\/[a-z0-9][a-z0-9-]*\/charges\/[a-z0-9][a-z0-9-]*\/pricing_plans$/i.test(url.pathname)
+        || url.search || url.hash) throw new Error('Invalid billing destination');
+      __billingSettingsTestHooks.navigateSameTab(url.toString());
     };
 
     const reconcileShopifyReturn = async (planHandle: string) => {
       await axiosInstance.post('/api/v1/billing/shopify/reconcile', {
         expected_plan_handle: planHandle,
       });
+      if (cancelled || !current()) return;
       await refreshEntitlements();
+      if (cancelled || !current()) return;
 
       const params = new URLSearchParams(window.location.search);
       params.delete('plan_handle');
@@ -780,13 +852,13 @@ const BillingSettings: React.FC = () => {
           await reconcileShopifyReturn(planHandle);
         }
         const subscription = await loadSubscription(true);
-        handleRequiredBillingEntry(subscription, billingEntryRequired);
-      } catch {
-        if (!cancelled) {
-          setError('Failed to load billing information.');
+        await handleRequiredBillingEntry(subscription, billingEntryRequired);
+      } catch (error) {
+        if (!cancelled && current()) {
+          handleBillingFailure(error);
         }
       } finally {
-        if (!cancelled) {
+        if (!cancelled && current()) {
           setLoading(false);
         }
       }
@@ -797,99 +869,15 @@ const BillingSettings: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [refreshEntitlements]);
+  }, [refreshEntitlements, isOwner]);
 
   const handleUpgrade = async (tierId: string) => {
-    // SHB-03/04: plan changes for Shopify-billed shops happen on Shopify's
-    // hosted pricing page — never Stripe checkout.
-    if (sub?.billing_provider === 'shopify') {
-      if (sub.manage_billing_url) {
-        window.open(sub.manage_billing_url, '_blank', 'noopener');
-      } else {
-        console.error('[BillingSettings] shopify-billed but manage_billing_url missing');
-        setError('Unable to open Shopify billing — please contact support.');
-      }
-      return;
-    }
-
-    if (sub?.billing_provider !== 'stripe') {
-      setError('Billing setup is incomplete. Please contact support.');
-      return;
-    }
-
+    if (!canManage) return;
     setUpgrading(tierId);
-    try {
-      const { data } = await axiosInstance.post('/api/v1/billing/checkout', {
-        tier: tierId, interval: 'monthly',
-      });
-      if (data.url) window.location.href = data.url;
-    } catch (err) {
-      const code = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
-      if (code === 'APP_STORE_MERCHANT') {
-        setError("Plan changes for Shopify-billed stores are managed through Shopify.");
-      } else if (code === 'SELF_SERVE_USD_ONLY') {
-        setError('New self-service plan purchases are currently available in USD monthly billing only.');
-      } else {
-        setError('Failed to start checkout. Please try again.');
-      }
-      setUpgrading(null);
-    }
+    await openShopifyBilling();
+    if (current()) setUpgrading(null);
   };
-
-  const handlePortal = async () => {
-    // SHB-03/04: subscription management (cancel/downgrade/plan change) for
-    // Shopify-billed shops lives on Shopify's hosted pricing page.
-    if (sub?.billing_provider === 'shopify') {
-      if (sub.manage_billing_url) {
-        window.open(sub.manage_billing_url, '_blank', 'noopener');
-      } else {
-        console.error('[BillingSettings] shopify-billed but manage_billing_url missing');
-        setError('Unable to open Shopify billing — please contact support.');
-      }
-      return;
-    }
-
-    if (sub?.billing_provider !== 'stripe') {
-      setError('Billing setup is incomplete. Please contact support.');
-      return;
-    }
-
-    setOpPortal(true);
-    try {
-      const { data } = await axiosInstance.post('/api/v1/billing/portal');
-      if (data.url) window.location.href = data.url;
-    } catch (err) {
-      // NO_STRIPE_CUSTOMER = trial user, no payment added yet — direct to checkout
-      // APP_STORE_MERCHANT = Stripe portal endpoint is not valid for Shopify-billed stores
-      const code = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
-      if (code === 'NO_STRIPE_CUSTOMER') {
-        setOpPortal(false);
-        setError('No billing account yet — add a payment method first.');
-      } else if (code === 'APP_STORE_MERCHANT') {
-        setOpPortal(false);
-        setError('This store is billed through Shopify. Manage your plan through Shopify.');
-      } else {
-        setError('Failed to open billing portal.');
-        setOpPortal(false);
-      }
-    }
-  };
-
-  const handleSetupBilling = async () => {
-    if (sub?.billing_provider !== 'stripe') {
-      setError('Billing setup is incomplete. Please contact support.');
-      return;
-    }
-
-    setOpPortal(true);
-    try {
-      const { data } = await axiosInstance.post('/api/v1/billing/setup-payment-method');
-      if (data.url) window.location.href = data.url;
-    } catch {
-      setError('Failed to start billing setup.');
-      setOpPortal(false);
-    }
-  };
+  const handlePortal = openShopifyBilling;
 
 
   if (loading) {
@@ -904,14 +892,25 @@ const BillingSettings: React.FC = () => {
   const nextTierId = NEXT_TIER[tier];
   // SHB-03/04: Shopify-billed shops manage plans exclusively on Shopify's
   // hosted Managed Pricing page — all Stripe CTAs retarget or hide.
-  const isShopifyBilled  = sub?.billing_provider === 'shopify';
-  const manageBillingUrl = sub?.manage_billing_url ?? null;
-  const isStripeBilled = sub?.billing_provider === 'stripe';
-  const billingProviderKnown = isShopifyBilled || isStripeBilled;
-  const canOpenManageBilling =
-    (isShopifyBilled && Boolean(manageBillingUrl)) ||
-    (isStripeBilled && Boolean(sub?.current_period_start));
-  const shouldSetupStripeBilling = isStripeBilled && !sub?.current_period_start;
+  const canOpenManageBilling = canManage && !openingPortal;
+
+  if (isOwner && !sub) {
+    return <Box sx={{ p: 2.5 }}><Alert severity="error">{error ?? 'Unable to load billing information. Please try again.'}</Alert></Box>;
+  }
+  if (!isOwner || sub?.can_manage_billing !== true) {
+    return <Box sx={{ p: 2.5 }}><Alert severity="info">Contact your shop owner to manage the subscription.</Alert></Box>;
+  }
+
+  if (!canManage) {
+    const eligibilityError = sub?.billing_eligibility?.error;
+    const failure = eligibilityError
+      ? billingFailure({ response: { data: { error: eligibilityError } } })
+      : { message: 'Billing eligibility could not be confirmed. Please try again or contact support.', connectionRequired: false };
+    return <Box sx={{ p: 2.5 }}>
+      <Alert severity="info">{failure.message}</Alert>
+      {failure.connectionRequired && <Button component="a" href="/settings/connections">Connect Shopify</Button>}
+    </Box>;
+  }
 
   const periodLabel = usage?.period_starts_at && usage.period_ends_at
     ? `${fmtShortDate(usage.period_starts_at)} – ${fmtShortDate(usage.period_ends_at)}, ${new Date(usage.period_ends_at).getFullYear()}`
@@ -929,28 +928,18 @@ const BillingSettings: React.FC = () => {
         <Alert severity="error" onClose={() => setError(null)}>{error}</Alert>
       )}
 
-      {sub && !billingProviderKnown && (
-        <Alert severity="info">
-          Billing setup incomplete. Plan management will appear once your billing provider is confirmed.
-        </Alert>
-      )}
-
-      {isStripeBilled && !sub?.current_period_start && (
-        <Alert severity="info">
-          Billing setup incomplete. Set up billing before managing a Stripe billing account.
-        </Alert>
-      )}
+      {connectionRequired && <Button component="a" href="/settings/connections">Connect Shopify</Button>}
 
       {/* Plan header — status-aware */}
       {sub && (
         <PlanHeader
           sub={sub}
           currentTier={tier}
-          onPortal={shouldSetupStripeBilling ? handleSetupBilling : handlePortal}
+          onPortal={handlePortal}
           openingPortal={openingPortal}
           onUpgrade={handleUpgrade}
-          manageLabel={shouldSetupStripeBilling ? 'Set up billing' : 'Manage billing'}
-          manageDisabled={!canOpenManageBilling && !shouldSetupStripeBilling}
+          manageLabel="Manage billing"
+          manageDisabled={!canOpenManageBilling}
         />
       )}
 
@@ -1069,24 +1058,9 @@ const BillingSettings: React.FC = () => {
         </Box>
       </Box>
 
-      {/* SHB-18: Shopify-billed shops cancel via plan change on the hosted
-          pricing page or by uninstalling (Shopify auto-voids the charge).
-          Apps-settings URL derived from manage_billing_url — same store handle. */}
-      {isShopifyBilled && manageBillingUrl && (
-        <Typography sx={{ fontSize: 11.5, fontWeight: 300, color: 'text.secondary', textAlign: 'center', pb: 1 }}>
-          Your subscription is billed through Shopify. To cancel, switch plans via Manage Billing or uninstall laSyncro from your{' '}
-          <Box
-            component="a"
-            href={manageBillingUrl.replace(/\/charges\/.*$/, '/settings/apps')}
-            target="_blank"
-            rel="noopener"
-            sx={{ color: 'var(--accent-text)', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}
-          >
-            store's app settings
-          </Box>
-          {' '}— billing stops automatically.
-        </Typography>
-      )}
+      <Typography sx={{ fontSize: 11.5, color: 'text.secondary', textAlign: 'center', pb: 1 }}>
+        Plan selection and cancellation are managed through Shopify.
+      </Typography>
     </Box>
     </Box>
   );

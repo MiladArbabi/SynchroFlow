@@ -25,6 +25,7 @@ import type { AccessDecision, CapabilityId } from '@lasyncro/commercial-policy';
 import { Popper, Paper, ClickAwayListener, Divider } from '@mui/material';
 import { useTheme, alpha } from '@mui/material/styles';
 import { useAuth } from '../../contexts/AuthContext';
+import { warehouseNavigationPath } from '../../pages/ft2-pages/warehouseModuleTabs';
 import { useCommercialAccess } from '../../runtime/commercialContext';
 import { axiosInstance } from '../../api/axiosConfig';
 import { ThemeToggle } from '../../components/ThemeToggle';
@@ -44,7 +45,7 @@ interface SidenavProps {
 const SidenavContent: React.FC<SidenavProps> = ({ sidenavState, isFt2Ready }) => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { pathname } = location;
+
   const { groups } = useResolvedNavigation();
   const moduleHealth = useModuleHealth();
   const theme = useTheme();
@@ -56,7 +57,11 @@ const SidenavContent: React.FC<SidenavProps> = ({ sidenavState, isFt2Ready }) =>
   const {
     context: commercialContext,
     isResolved: isCommercialResolved,
+    decide,
   } = useCommercialAccess();
+  const pathname = isCommercialResolved
+    ? warehouseNavigationPath(location.pathname, decide('warehouse.operations')?.allowed === true)
+    : location.pathname;
   const {
     subscriptionStatus,
     billingProvider,

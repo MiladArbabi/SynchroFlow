@@ -17,6 +17,7 @@ export type CapabilityId =
   | 'alerts.inbox'
   | 'orders.core'
   | 'orders.live_map'
+  | 'warehouse.free_scan'
   | 'warehouse.operations'
   | 'returns.intake'
   | 'returns.core'
@@ -39,6 +40,7 @@ export const CAPABILITY_REQUIREMENTS: Readonly<Record<CapabilityId, AccessRequir
   'alerts.inbox':             { moduleId: 'alerts' },
   'orders.core':              { moduleId: 'order-nexus', minimumTier: 'core' },
   'orders.live_map':          { moduleId: 'order-nexus', minimumTier: 'growth' },
+  'warehouse.free_scan':      { moduleId: 'products' },
   'warehouse.operations':     { moduleId: 'wms', minimumTier: 'core' },
   'returns.intake':           { moduleId: 'returns', minimumTier: 'core' },
   'returns.core':             { moduleId: 'returns', minimumTier: 'core' },

@@ -2,6 +2,8 @@
 // apps/frontend/src/layouts/AppLayout/TopnavbarContent.tsx
 import React, { useState } from "react";
 import { useLocation, Link as RouterLink, useNavigate } from "react-router-dom";
+import { useCommercialAccess } from '../../runtime/commercialContext';
+import { warehouseNavigationPath } from '../../pages/ft2-pages/warehouseModuleTabs';
 import { getBreadcrumbLabel } from "runtime/registerNav";
 import {
   Box, Typography, Breadcrumbs as MuiBreadcrumbs,
@@ -78,7 +80,9 @@ const TopnavbarContent: React.FC<TopnavbarContentProps> = ({ onToggleSidenav, mo
   // ISS-095/DEC-04: breadcrumb resolves against the registered nav tree
   // (title + optional parentId), not by splitting/capitalizing the URL.
   // Falls back to the raw path segment if a route isn't registered in nav.
-  const crumb = getBreadcrumbLabel(location.pathname);
+  const { decide, isResolved } = useCommercialAccess();
+  const breadcrumbPath = isResolved ? warehouseNavigationPath(location.pathname, decide('warehouse.operations')?.allowed === true) : location.pathname;
+  const crumb = getBreadcrumbLabel(breadcrumbPath);
   const fallbackLabel = location.pathname.split("/").filter(Boolean).pop() ?? "";
   const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 

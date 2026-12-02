@@ -55,6 +55,7 @@ jest.mock('api/axiosConfig', () => ({
               status: 'active',
               billing_interval: 'monthly',
               billing_provider: 'shopify',
+              can_manage_billing: true, billing_eligibility: { eligible: true },
               manage_billing_url: 'https://admin.shopify.com/store/test/charges',
             }
           : {
@@ -65,12 +66,13 @@ jest.mock('api/axiosConfig', () => ({
             },
       }),
     ),
-    post: jest.fn(() =>
+    post: jest.fn((url: string) =>
       Promise.resolve({
-        data: {
+        data: url.endsWith('/manage') ? { url: 'https://admin.shopify.com/store/test/charges/lasyncro/pricing_plans' } : {
           tier: 'core',
           status: 'active',
           billing_provider: 'shopify',
+              can_manage_billing: true, billing_eligibility: { eligible: true },
           authoritative_plan_handle: 'core',
           expected_plan_handle: 'growth',
         },
@@ -93,6 +95,7 @@ describe('MON-REM-01B-4 — BillingSettings Shopify App Pricing return reconcili
               status: 'active',
               billing_interval: 'monthly',
               billing_provider: 'shopify',
+              can_manage_billing: true, billing_eligibility: { eligible: true },
               manage_billing_url: 'https://admin.shopify.com/store/test/charges',
             }
           : {
@@ -159,6 +162,7 @@ describe('MON-REM-01B-4 — BillingSettings Shopify App Pricing return reconcili
               status: 'canceled',
               billing_interval: 'monthly',
               billing_provider: 'shopify',
+              can_manage_billing: true, billing_eligibility: { eligible: true },
               manage_billing_url: 'https://admin.shopify.com/store/test/charges/app-pricing',
             }
           : {
@@ -173,9 +177,9 @@ describe('MON-REM-01B-4 — BillingSettings Shopify App Pricing return reconcili
     render(<BillingSettings />);
 
     await waitFor(() => {
-      expect(assignSpy).toHaveBeenCalledWith('https://admin.shopify.com/store/test/charges/app-pricing');
+      expect(assignSpy).toHaveBeenCalledWith('https://admin.shopify.com/store/test/charges/lasyncro/pricing_plans');
     });
-    expect(mockedAxios.post).not.toHaveBeenCalled();
+    expect(mockedAxios.post).toHaveBeenCalledWith('/api/v1/billing/manage');
     expect(window.location.search).not.toContain('billing_entry');
   });
 
@@ -200,6 +204,7 @@ describe('MON-REM-01B-4 — BillingSettings Shopify App Pricing return reconcili
               status: 'canceled',
               billing_interval: 'monthly',
               billing_provider: 'shopify',
+              can_manage_billing: true, billing_eligibility: { eligible: true },
               manage_billing_url: null,
             }
           : {
@@ -211,10 +216,12 @@ describe('MON-REM-01B-4 — BillingSettings Shopify App Pricing return reconcili
       }),
     );
 
+    mockedAxios.post.mockRejectedValueOnce({ response: { data: { error: 'SHOPIFY_BILLING_CONFIGURATION_UNAVAILABLE' } } });
     render(<BillingSettings />);
 
-    expect(await screen.findByText('Unable to open Shopify billing — please contact support.')).toBeInTheDocument();
+    expect(await screen.findByText('Unable to open Shopify billing. Please try again or contact support.')).toBeInTheDocument();
     expect(assignSpy).not.toHaveBeenCalled();
-    expect(mockedAxios.post).not.toHaveBeenCalled();
+    expect(mockedAxios.post).toHaveBeenCalledWith('/api/v1/billing/manage');
+    expect(mockedAxios.post.mock.calls).toHaveLength(1);
   });
 });

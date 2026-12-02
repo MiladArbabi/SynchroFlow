@@ -1,3 +1,6 @@
+import type {
+ RecountRecovery,RecountAction,PendingRecount
+} from '../recountPendingRecovery.js';
 // modules/wms/src/ui/pages/CountingSessionPage.tsx
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -23,7 +26,9 @@ import {
 } from 'lucide-react';
 import {
   DecisionConfirmationModal, SpotlightCoachMark } from '@lasyncro/shared/ui';
+import { ReceiveCta } from '../components/receive/ReceiveSessionShell.js';
 import { WmsSessionBrief } from '../components/WmsSessionBrief.js';
+import { recountErrorCode, recountErrorMessage } from '../components/recountErrorCopy.js';
 
 // WMS-CTA-CONSISTENCY-34: canonical Tier-1 commit/workflow-action treatment —
 // same token pair already used by the Reconcile-inventory and Create-count
@@ -129,6 +134,7 @@ export type CountingOpeningLine = Pick<
 >;
 
 export type CountingSessionPageProps = {
+  recountRecovery?: RecountRecovery;
   task: CountingTask;
   onComplete: (finishedLabel?: string) => void;
   onFetchLines: (taskId: string) => Promise<CountingLine[]>;
@@ -185,7 +191,21 @@ export type CountingSessionPageProps = {
    * not shell ownership. Session exit owns clearing focus.
    */
   onExecutionFocusChange?: (focused: boolean) => void;
+  /**
+   * RC04-A — the Ops Console is open over this session. The scanner surface is
+   * withdrawn and every handler is inert; session state is preserved and the
+   * scanner returns, focused, when the console closes.
+   */
+  suspended?: boolean;
 };
+
+// RC04-A (F21): the approved 44px minimum touch target for every session
+// control, including portalled dialogs, at every width (OD4: counting is a
+// floor/scanner workflow). Scoped to this session; shared tier styles are
+// unchanged for Pick and Opening Inventory.
+const COUNT_TOUCH_SX = {
+  '& .MuiButton-root, & .MuiInputBase-root': { minHeight: 44 },
+} as const;
 
 type Phase = 'brief' | 'location' | 'bin';
 
@@ -388,13 +408,25 @@ function errorMessage(error: unknown, fallback: string): string {
     return OWNERSHIP_CHANGED_MESSAGE;
   }
 
-  if (response?.error) return response.error;
-  if (error instanceof Error && error.message) return error.message;
+  // RC04-A (F14): contextual copy by stable code; engineering prose never
+  // reaches the operator.
+  if (response) return recountErrorMessage(error, fallback);
+  // Non-HTTP failures keep their inherited behaviour: a host callback's own
+  // message is shown unless it is engineering text or a transport error.
+  if (
+    error instanceof Error &&
+    error.message &&
+    !/^\s*\[|RECOUNT_|failed:|^Network Error$/.test(error.message) &&
+    !(error as { request?: unknown }).request
+  ) {
+    return error.message;
+  }
   return fallback;
 }
 
 export default function CountingSessionPage({
-  task,
+  task:incomingTask,
+  recountRecovery:providedRecovery,
   onComplete,
   onFetchLines,
   onFetchFindings,
@@ -408,7 +440,93 @@ export default function CountingSessionPage({
   onCompleteOpening,
   openingInventorySpotlight,
   onExecutionFocusChange,
+  suspended:externallySuspended = false,
 }: CountingSessionPageProps) {
+  const recovery=incomingTask.purpose==='opening_inventory'
+   ?undefined:providedRecovery;
+
+  const [claimReceipt,setClaimReceipt]=useState<{
+   taskId:string;
+   scopeKey:string;
+   previousGeneration:string|null;
+   generation:string;
+  }|null>(null);
+
+  const task:CountingTask=(
+   recovery&&claimReceipt
+   &&claimReceipt.scopeKey===recovery.scopeKey
+   &&claimReceipt.taskId===incomingTask.recount_task_id
+   &&incomingTask.status==='dispatched'
+   &&claimReceipt.previousGeneration===incomingTask.claim_generation
+  )?{
+   ...incomingTask,
+   status:'claimed',
+   claim_generation:claimReceipt.generation
+  }:incomingTask;
+
+  const recountObserved=useRef<PendingRecount|null>(null);
+  const recountClosed=useRef<PendingRecount|null>(null);
+
+  const recountVerified=useRef<
+   Awaited<ReturnType<RecountRecovery['resolve']>>|null
+  >(null);
+
+  const automaticRecovery=Boolean(recovery?.refreshTask);
+
+  const sameRecount=(a:PendingRecount|null,b:PendingRecount|null)=>
+   JSON.stringify(a)===JSON.stringify(b);
+
+  const recountConnection=useRef(
+   automaticRecovery&&!navigator.onLine
+  );
+
+  const recountEpoch=useRef(0);
+
+  const [recountPaused,setRecountPaused]=useState(
+   recountConnection.current
+  );
+
+  const [recountStopped,setRecountStopped]=useState('');
+  const [recountGuidance,setRecountGuidance]=useState('');
+
+  const pauseRecount=()=>{
+   recountEpoch.current++;
+   recountConnection.current=true;
+   setRecountPaused(true);
+  };
+
+  const resumeRecount=()=>{
+   recountConnection.current=false;
+   setRecountPaused(false);
+  };
+  const recountInFlight=useRef(false);
+  const recountMounted=useRef(true);
+
+  const [recountBlocked,setRecountBlocked]=useState(()=>{
+   try{return Boolean(recovery?.read());}
+   catch{return Boolean(recovery);}
+  });
+
+  const recountLatest=useRef({
+   recovery,taskId:task.recount_task_id,
+   generation:task.claim_generation,externallySuspended
+  });
+
+  recountLatest.current={
+   recovery,taskId:task.recount_task_id,
+   generation:task.claim_generation,externallySuspended
+  };
+
+  const suspended=externallySuspended
+   ||Boolean(recovery&&(
+    recountBlocked||recountPaused||recountStopped
+   ));
+
+  useEffect(()=>{
+   recountMounted.current=true;
+   return()=>{recountMounted.current=false;};
+  },[]);
+
   const theme = useTheme();
   const locationInputRef = useRef<HTMLInputElement>(null);
   const scanInputRef = useRef<HTMLInputElement>(null);
@@ -423,12 +541,28 @@ export default function CountingSessionPage({
   const [lines, setLines] = useState<CountingLine[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [localError, setError] = useState<string | null>(null);
+  const normalRecountConfirmation =
+    submitting && recountInFlight.current &&
+    !recountPaused && !recountStopped;
+
+  const error=recovery&&recountBlocked&&!normalRecountConfirmation
+   ?'Count confirmation remains pending. Do not repeat the operation.'
+   :localError;
+  const [notice, setNotice] = useState<string | null>(null);
 
   const [locationInput, setLocationInput] = useState('');
   const [scanInput, setScanInput] = useState('');
   const [scanTally, setScanTally] = useState<Record<string, number>>({});
   const [emptyBinConfirmOpen, setEmptyBinConfirmOpen] = useState(false);
+  const [quantityTarget, setQuantityTarget] = useState<CountingLine | null>(null);
+  const [quantityInput, setQuantityInput] = useState('');
+  useEffect(() => {
+    setQuantityTarget(null);
+    setQuantityInput('');
+  }, [task.recount_task_id, task.claim_generation]);
+  const quantityValue = /^\d+$/.test(quantityInput.trim()) ? Number(quantityInput.trim()) : NaN;
+  const quantityValid = Number.isSafeInteger(quantityValue) && quantityValue >= 0 && quantityValue <= 2147483647;
   const tallyStorageKey = useMemo(
     () => scanTallyStorageKey(task.recount_task_id, task.claim_generation),
     [task.recount_task_id, task.claim_generation]
@@ -580,6 +714,8 @@ export default function CountingSessionPage({
   };
 
   useEffect(() => {
+    let cancelled=false;
+
     void (async () => {
       setLoading(true);
       setError(null);
@@ -603,6 +739,8 @@ export default function CountingSessionPage({
       try {
         const loaded = await onFetchLines(task.recount_task_id);
         const loadedFindings = await onFetchFindings(task.recount_task_id);
+
+        if(cancelled)return;
 
         setLines(loaded);
         setFindings(loadedFindings);
@@ -642,6 +780,7 @@ export default function CountingSessionPage({
           );
         }
       } catch (loadError) {
+        if(cancelled)return;
         setError(
           errorMessage(
             loadError,
@@ -649,9 +788,11 @@ export default function CountingSessionPage({
           )
         );
       } finally {
-        setLoading(false);
+        if(!cancelled)setLoading(false);
       }
     })();
+
+    return()=>{cancelled=true;};
   }, [task.recount_task_id, onFetchLines, onFetchFindings, tallyStorageKey, verifiedLocationKey, openingBinCode]);
 
   useEffect(() => {
@@ -668,14 +809,613 @@ export default function CountingSessionPage({
     setScanInput('');
   }, [openingBinReviewReady]);
 
+
+  const refreshRecountFence=()=>{
+   if(!recovery||recountInFlight.current)return;
+
+   try{
+    const pending=recovery.read();
+
+    if(pending&&sameRecount(pending,recountClosed.current)){
+     setRecountBlocked(false);
+     return;
+    }
+
+    if(pending&&!sameRecount(pending,recountObserved.current)){
+     recountObserved.current=pending;
+     recountVerified.current=null;
+     recountClosed.current=null;
+    }
+
+    setRecountBlocked(Boolean(
+     pending||recountObserved.current||recountVerified.current
+    ));
+   }catch{
+    setRecountBlocked(true);
+   }
+  };
+
+  useEffect(()=>{
+   if(!recovery)return;
+
+   refreshRecountFence();
+
+   window.addEventListener('storage',refreshRecountFence);
+   window.addEventListener('focus',refreshRecountFence);
+
+   return()=>{
+    window.removeEventListener('storage',refreshRecountFence);
+    window.removeEventListener('focus',refreshRecountFence);
+   };
+  },[recovery]);
+
+  const recountReady=()=>{
+   if(!recovery)return true;
+
+   if(suspended||recountInFlight.current
+    ||recountConnection.current)return false;
+
+   if(!navigator.onLine){
+    if(automaticRecovery)pauseRecount();
+    else setError('Waiting for connection.');
+    return false;
+   }
+
+   try{
+    const pending=recovery.read();
+
+    if(pending&&sameRecount(pending,recountClosed.current))
+     return true;
+
+    if(pending&&!sameRecount(pending,recountObserved.current)){
+     recountObserved.current=pending;
+     recountVerified.current=null;
+     recountClosed.current=null;
+    }
+
+    if(pending||recountObserved.current||recountVerified.current){
+     setRecountBlocked(true);
+     return false;
+    }
+
+    return true;
+   }catch{
+    setRecountBlocked(true);
+    return false;
+   }
+  };
+
+  const submitOrdinary=async(
+   action:RecountAction,
+   payload:Record<string,unknown>
+  )=>{
+   if(!recovery||!recountReady())
+    throw new Error('Count operation unavailable.');
+
+   const adapter=recovery;
+   const taskId=task.recount_task_id;
+   const generation=task.claim_generation;
+
+   const current=()=>recountMounted.current
+    &&recountLatest.current.recovery===adapter
+    &&recountLatest.current.taskId===taskId
+    &&recountLatest.current.generation===generation;
+
+   recountInFlight.current=true;
+   setRecountGuidance('');
+
+   const started=recountEpoch.current;
+
+   try{
+    const result=await adapter.submit(
+     taskId,action,generation,payload,
+     recountClosed.current??undefined,
+     pending=>{
+      if(!current())throw new Error('Count session changed.');
+
+      recountObserved.current=pending;
+      recountClosed.current=null;
+      recountVerified.current=null;
+      setRecountBlocked(true);
+
+      if(recountLatest.current.externallySuspended
+       ||recountEpoch.current!==started
+       ||!navigator.onLine)
+        throw new Error('Count interrupted.');
+     }
+    );
+
+    if(!current()||result.action!==action)
+     throw new Error('Count session changed.');
+
+    const remaining=adapter.read();
+
+    recountObserved.current=remaining;
+    recountClosed.current=null;
+    recountVerified.current=null;
+    setRecountBlocked(Boolean(remaining));
+
+    return result;
+   }catch(error){
+    if(current()){
+     const transport=error as {
+      isAxiosError?:boolean;response?:unknown;code?:string
+     };
+
+     if(automaticRecovery&&(
+      !navigator.onLine||recountEpoch.current!==started
+      ||(transport?.isAxiosError&&!transport.response
+         &&transport.code!=='ERR_CANCELED')
+     ))pauseRecount();
+
+     recountClosed.current=null;
+
+     try{
+      const durable=adapter.read();
+
+      if(durable)recountObserved.current=durable;
+
+      setRecountBlocked(Boolean(
+       durable||recountObserved.current
+      ));
+     }catch{
+      setRecountBlocked(true);
+     }
+    }
+
+    throw error;
+   }finally{
+    recountInFlight.current=false;
+   }
+  };
+
+
+  const recoverRecount=async()=>{
+   const adapter=recovery;
+
+   if(!adapter?.refreshTask
+    ||recountInFlight.current
+    ||recountStopped
+    ||recountLatest.current.externallySuspended
+    ||!navigator.onLine)return;
+
+   recountInFlight.current=true;
+
+   const taskId=task.recount_task_id;
+   const generation=task.claim_generation;
+   const started=recountEpoch.current;
+
+   // scopeKey is the existing shop:actor:session-generation contract.
+   const actor=Number(adapter.scopeKey.split(':')[1]);
+
+   const contextCurrent=()=>recountMounted.current
+    &&recountLatest.current.recovery===adapter
+    &&recountLatest.current.taskId===taskId;
+
+   const current=()=>contextCurrent()
+    &&recountLatest.current.generation===generation
+    &&!recountLatest.current.externallySuspended
+    &&recountEpoch.current===started
+    &&navigator.onLine;
+
+   const stop=(message:string)=>{
+    setRecountStopped(message);
+    setRecountBlocked(true);
+    setNotice(null);
+   };
+
+   try{
+    if(!Number.isSafeInteger(actor)||actor<=0)
+     throw new Error('Count identity unavailable.');
+
+    const durable=adapter.read();
+
+    if(durable&&!sameRecount(durable,recountObserved.current)){
+     recountObserved.current=durable;
+     recountVerified.current=null;
+     recountClosed.current=null;
+    }
+
+    const observed=recountObserved.current;
+
+    if(observed&&!recountVerified.current){
+     const verified=await adapter.resolve(observed);
+
+     if(!contextCurrent())return;
+
+     // Preserve the receipt even if connection drops during the refresh.
+     recountVerified.current=verified;
+    }
+
+    if(!current())return;
+
+    const outcome=recountVerified.current;
+    const pending=outcome?.pending;
+    const request=pending?.request;
+    const ownTask=request?.task_id===taskId;
+
+    if(pending&&pending.userId!==actor)
+     throw new Error('Count identity changed.');
+
+    const remaining=adapter.read();
+
+    if(remaining&&(
+     !pending||!sameRecount(remaining,pending)
+    )){
+     recountObserved.current=remaining;
+     recountVerified.current=null;
+     recountClosed.current=null;
+     setRecountBlocked(true);
+     return;
+    }
+
+    if(outcome?.status==='recorded'&&ownTask&&request){
+     const result=outcome.result;
+
+     const sameGeneration=result.action==='claim'
+      ?request.claim_generation===generation
+       ||result.result.claim_generation===generation
+      :request.claim_generation===generation;
+
+     if(result.action!==request.action||!sameGeneration){
+      stop('Count ownership changed. Return to Warehouse.');
+      return;
+     }
+    }
+
+    // Finishing is confirmed only by its invariant receipt.
+    // A completed task may legitimately disappear from the active list.
+    if(outcome?.status==='recorded'
+     &&ownTask&&outcome.result.action==='finish'){
+     sessionStorage.removeItem(
+      scanTallyStorageKey(taskId,request!.claim_generation)
+     );
+     sessionStorage.removeItem(
+      verifiedLocationStorageKey(taskId,request!.claim_generation)
+     );
+
+     recountObserved.current=null;
+     recountVerified.current=null;
+     recountClosed.current=null;
+
+     setScanTally({});
+     setRecountBlocked(false);
+     resumeRecount();
+
+     onComplete(task.label);
+     return;
+    }
+
+    // Never restore another task's terminally closed operation here.
+    if(outcome?.status==='not_committed'&&!ownTask&&remaining){
+     stop('A previous count must be resumed before starting this count.');
+     return;
+    }
+
+    const freshLines=await onFetchLines(taskId);
+
+    if(!current())return;
+
+    const freshFindings=await onFetchFindings(taskId);
+
+    if(!current())return;
+
+    const freshTask=await adapter.refreshTask(taskId);
+
+    if(!current())return;
+
+    const latestFence=adapter.read();
+
+    if(!sameRecount(latestFence,remaining)){
+     recountObserved.current=latestFence??pending??null;
+     recountVerified.current=null;
+     recountClosed.current=null;
+     setRecountBlocked(true);
+     return;
+    }
+
+    const expectedGeneration=
+     outcome?.status==='recorded'
+      &&ownTask&&outcome.result.action==='claim'
+       ?outcome.result.result.claim_generation
+       :generation;
+
+    const claimable=task.status==='dispatched'
+     &&!(outcome?.status==='recorded'
+          &&ownTask&&outcome.result.action==='claim');
+
+    const eligible=Boolean(freshTask
+     &&freshTask.recount_task_id===taskId
+     &&freshTask.claim_generation===expectedGeneration
+     &&(
+      claimable
+       ?freshTask.status==='dispatched'
+        &&freshTask.claimed_by===null
+        &&(freshTask.assigned_to===null
+           ||freshTask.assigned_to===actor)
+       :['claimed','counting'].includes(freshTask.status)
+        &&freshTask.claimed_by===actor
+        &&expectedGeneration!==null
+     ));
+
+    if(!eligible){
+     stop('Count ownership changed. Return to Warehouse.');
+     return;
+    }
+
+    if(!Array.isArray(freshLines)||!Array.isArray(freshFindings))
+     throw new Error('Current count could not be verified.');
+
+    setLines(freshLines);
+    setFindings(freshFindings);
+
+    const tallyKey=scanTallyStorageKey(
+     taskId,expectedGeneration
+    );
+
+    const locationKey=verifiedLocationStorageKey(
+     taskId,expectedGeneration
+    );
+
+    const restored=filterTallyForUnresolvedLines(
+     readScanTally(tallyKey),freshLines
+    );
+
+    setScanTally(restored);
+    persistScanTally(tallyKey,restored);
+
+    setError(null);
+    setNotice(null);
+    setRecountGuidance('');
+
+    if(outcome?.status==='recorded'){
+     recountObserved.current=null;
+     recountVerified.current=null;
+     recountClosed.current=null;
+
+     if(ownTask){
+      const recorded=outcome.result;
+
+      if(recorded.action==='claim'){
+       setClaimReceipt({
+        taskId,
+        scopeKey:adapter.scopeKey,
+        previousGeneration:request!.claim_generation,
+        generation:recorded.result.claim_generation
+       });
+
+       if(generation!==expectedGeneration)setLoading(true);
+      }
+
+      if(recorded.action==='count'){
+       setQuantityTarget(null);
+       setQuantityInput('');
+       setNotice('Count confirmed.');
+      }
+
+      if(recorded.action==='skip'){
+       setSkipTargetId(null);
+       setSkipReason(null);
+       setSkipNotes('');
+       setNotice('Skipped item confirmed.');
+      }
+
+      if(recorded.action==='finding'){
+       setFindingDraft(null);
+       setFindingQuantity('1');
+       setFindingNotes('');
+       setNotice('Finding confirmed.');
+      }
+     }
+
+    }else if(outcome?.status==='not_committed'
+     &&ownTask&&pending&&request
+     &&latestFence&&sameRecount(latestFence,pending)){
+
+     // A terminal receipt permits replacement, not blind repetition.
+     recountClosed.current=latestFence;
+     recountObserved.current=latestFence;
+     recountVerified.current=null;
+
+     const p=request.payload;
+
+     const line=freshLines.find(
+      l=>l.recount_line_id===p.line_id
+     );
+
+     const targetBin=request.action==='finding'
+      ?String(p.location_code)
+      :line?.location_code;
+
+     const validLocation=Boolean(targetBin
+      &&freshLines.some(l=>l.location_code===targetBin));
+
+     const restoreLocation=()=>{
+      if(!targetBin)return;
+
+      setActiveBinCode(targetBin);
+
+      if(sessionStorage.getItem(locationKey)===targetBin){
+       setPhase('bin');
+      }else{
+       sessionStorage.removeItem(locationKey);
+       setLocationInput('');
+       setPhase('location');
+      }
+     };
+
+     setQuantityTarget(null);
+     setQuantityInput('');
+     setSkipTargetId(null);
+     setSkipReason(null);
+     setSkipNotes('');
+     setFindingDraft(null);
+     setFindingQuantity('1');
+     setFindingNotes('');
+
+     if(request.claim_generation===generation){
+      if(request.action==='claim'){
+       setPhase('brief');
+      }
+
+      if(request.action==='count'
+       &&line&&validLocation&&(
+        p.correction===true
+          ?Boolean(line.counted_at)
+          :!isResolved(line)
+       )){
+       restoreLocation();
+
+       if(p.count_method==='bin_quantity'){
+        setQuantityTarget(line);
+        setQuantityInput(String(p.counted_quantity));
+       }else{
+        const next={
+         ...restored,
+         [line.recount_line_id]:Number(p.counted_quantity)
+        };
+
+        setScanTally(next);
+        persistScanTally(tallyKey,next);
+       }
+      }
+
+      if(request.action==='skip'
+       &&line&&!isResolved(line)&&validLocation){
+       restoreLocation();
+       setSkipTargetId(line.recount_line_id);
+       setSkipReason(p.skip_reason as CountingSkipReason);
+       setSkipNotes(String(p.notes??''));
+      }
+
+      if(request.action==='finding'&&validLocation){
+       const unexpected=p.finding_type==='unexpected_item';
+
+       const matches=unexpected
+        ?p.line_id===null
+        :Boolean(line
+         &&line.lasyncro_variant_id===p.lasyncro_variant_id
+         &&line.location_code===p.location_code
+         &&(line.counted_quantity==null
+            ||Number(p.quantity)<=line.counted_quantity));
+
+       if(matches){
+        restoreLocation();
+
+        setFindingDraft({
+         client_event_id:String(p.client_event_id),
+         line:unexpected?null:line!,
+         lasyncro_variant_id:String(p.lasyncro_variant_id),
+         location_code:String(p.location_code),
+         finding_type:p.finding_type as CountingFindingType
+        });
+
+        setFindingQuantity(String(p.quantity));
+        setFindingNotes(String(p.notes??''));
+       }
+      }
+     }
+
+     setRecountGuidance(
+      'Previous action was not recorded. Verify the count and confirm again.'
+     );
+
+    }else if(outcome?.status==='not_committed'){
+     // Another tab removed the old fence. Do not resurrect its inputs.
+     recountObserved.current=null;
+     recountVerified.current=null;
+     recountClosed.current=null;
+
+     setQuantityTarget(null);
+     setQuantityInput('');
+     setSkipTargetId(null);
+     setSkipReason(null);
+     setSkipNotes('');
+     setFindingDraft(null);
+     setFindingQuantity('1');
+     setFindingNotes('');
+
+     setRecountGuidance('Count refreshed. Verify current stock.');
+    }
+
+    setRecountBlocked(false);
+    resumeRecount();
+
+   }catch{
+    if(contextCurrent()){
+     // Failed reads cannot reopen the scanner or imply completion.
+     setRecountBlocked(true);
+    }
+   }finally{
+    recountInFlight.current=false;
+   }
+  };
+
+  const recoverRecountRef=useRef(recoverRecount);
+  recoverRecountRef.current=recoverRecount;
+
+  useEffect(()=>{
+   if(!automaticRecovery)return;
+
+   const offline=()=>pauseRecount();
+
+   window.addEventListener('offline',offline);
+
+   if(!navigator.onLine)offline();
+
+   return()=>window.removeEventListener('offline',offline);
+  },[automaticRecovery]);
+
+  useEffect(()=>{
+   if(!automaticRecovery||externallySuspended
+    ||recountStopped||(!recountBlocked&&!recountPaused))return;
+
+   const probe=()=>{void recoverRecountRef.current();};
+
+   probe();
+
+   window.addEventListener('online',probe);
+   window.addEventListener('storage',probe);
+
+   const timer=window.setInterval(probe,5000);
+
+   return()=>{
+    window.removeEventListener('online',probe);
+    window.removeEventListener('storage',probe);
+    window.clearInterval(timer);
+   };
+  },[
+   automaticRecovery,externallySuspended,
+   recountBlocked,recountPaused,recountStopped
+  ]);
+
   const handleStart = async () => {
-    if (submitting || loading) return;
+    if (submitting || loading || !recountReady()) return;
 
     setSubmitting(true);
     setError(null);
 
     try {
       if (task.status === 'dispatched') {
+        if(recovery){
+          const result=await submitOrdinary('claim',{});
+
+          if(result.action!=='claim')
+            throw new Error('Claim could not be verified.');
+
+          setLoading(true);
+
+          setClaimReceipt({
+            taskId:task.recount_task_id,
+            scopeKey:recovery.scopeKey,
+            previousGeneration:task.claim_generation,
+            generation:result.result.claim_generation
+          });
+
+          // Re-enter through the existing generation-scoped loader.
+          return;
+        }
+
         await onClaimTask(task.recount_task_id);
       }
 
@@ -712,7 +1452,7 @@ export default function CountingSessionPage({
   const autoStartedForRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (loading) return;
+    if (loading || (recovery && suspended)) return;
 
     // #1164 / GH-1201 — assignment is not execution. A dispatched task
     // (Opening Inventory or ordinary) stays on its Brief until the operator
@@ -723,9 +1463,10 @@ export default function CountingSessionPage({
     if (autoStartedForRef.current === task.recount_task_id) return;
     autoStartedForRef.current = task.recount_task_id;
     void handleStart();
-  }, [loading, task.recount_task_id, task.status, isOpening]);
+  }, [loading, task.recount_task_id, task.status, isOpening, recovery, suspended]);
 
   const handleLocation = () => {
+    if (!recountReady()) return;
     if (!activeBin) {
       setError('No location is active. Return to Warehouse and try again.');
       return;
@@ -746,13 +1487,15 @@ export default function CountingSessionPage({
   // quantity. The scan only identifies which row the operator is standing in
   // front of and moves focus into that row's input.
   const handleScan = async () => {
+    if (!recountReady()) return;
     const scanned = scanInput.trim();
 
     if (
+      suspended ||
       !activeBin ||
       !scanned ||
       submitting ||
-      openingBinReviewReady
+      openingBinReviewReady || quantityTarget !== null
     ) {
       return;
     }
@@ -760,8 +1503,21 @@ export default function CountingSessionPage({
     setSubmitting(true);
     setError(null);
 
+    const scanEpoch=recountEpoch.current;
+
     try {
       const resolved = await onResolveBarcode(scanned);
+
+      if(automaticRecovery&&(
+       !recountMounted.current
+       ||recountConnection.current
+       ||recountLatest.current.externallySuspended
+       ||recountLatest.current.taskId!==task.recount_task_id
+       ||recountLatest.current.generation!==task.claim_generation
+       ||recountLatest.current.recovery!==recovery
+       ||scanEpoch!==recountEpoch.current
+       ||!navigator.onLine
+      ))return;
 
       if (!resolved) {
         setError('Barcode not recognised. Try again.');
@@ -820,6 +1576,16 @@ export default function CountingSessionPage({
       setScanInput('');
       setTimeout(() => scanInputRef.current?.focus(), 50);
     } catch (scanError) {
+      const transport=scanError as {
+       isAxiosError?:boolean;response?:unknown;code?:string
+      };
+
+      if(automaticRecovery&&(
+       !navigator.onLine
+       ||(transport?.isAxiosError&&!transport.response
+          &&transport.code!=='ERR_CANCELED')
+      ))pauseRecount();
+
       setError(
         errorMessage(scanError, 'Barcode could not be resolved. Try again.')
       );
@@ -830,9 +1596,10 @@ export default function CountingSessionPage({
 
   const handleResolveLine = async (
     line: CountingLine,
-    quantity: number
+    quantity: number,
+    method: 'unit_scan' | 'bin_quantity' = 'unit_scan'
   ): Promise<boolean> => {
-    if (submitting) return false;
+    if (submitting || suspended || !recountReady()) return false;
 
     if (!Number.isSafeInteger(quantity) || quantity < 0) {
       setError('Enter a valid whole-number quantity.');
@@ -841,20 +1608,44 @@ export default function CountingSessionPage({
 
     setSubmitting(true);
     setError(null);
+    setNotice(null);
 
     try {
-      await onRecordCount(task.recount_task_id, line.recount_line_id, {
-        counted_quantity: quantity,
-        count_method: 'unit_scan',
-      });
+      let replacementLineId = line.recount_line_id;
+
+      if(recovery){
+        const correction = !isOpening &&
+          method === 'bin_quantity' && Boolean(line.counted_at);
+
+        const result = await submitOrdinary('count',{
+          line_id:line.recount_line_id,
+          counted_quantity:quantity,
+          count_method:method,
+          ...(correction ? { correction: true } : {})
+        });
+
+        if(correction){
+          if(result.action !== 'count' ||
+             !result.result.replacement_line_id)
+            throw new Error('Count correction could not be verified.');
+
+          replacementLineId = result.result.replacement_line_id;
+        }
+      }else{
+        await onRecordCount(task.recount_task_id, line.recount_line_id, {
+          counted_quantity: quantity,
+          count_method: method,
+        });
+      }
 
       setLines((previous) =>
         previous.map((entry) =>
           entry.recount_line_id === line.recount_line_id
             ? {
                 ...entry,
+                recount_line_id: replacementLineId,
                 counted_quantity: quantity,
-                count_method: 'unit_scan',
+                count_method: method,
                 counted_at: new Date().toISOString(),
                 skip_reason: null,
                 skipped_at: null,
@@ -867,6 +1658,24 @@ export default function CountingSessionPage({
       setTimeout(() => scanInputRef.current?.focus(), 50);
       return true;
     } catch (countError) {
+      // RC04-A (F12): the response may be lost after the server saved the
+      // count. The server's lines are the authority — never a blind retry.
+      const code = recountErrorCode(countError);
+      if (isOpening && code !== 'RECOUNT_OWNERSHIP_CHANGED') {
+        try {
+          const fresh = await onFetchLines(task.recount_task_id);
+          const saved = fresh.find((entry) => entry.recount_line_id === line.recount_line_id);
+          if (saved && saved.counted_quantity !== null && saved.counted_quantity !== undefined) {
+            setLines(fresh);
+            clearLineScanTally(line.recount_line_id);
+            setNotice('Count already saved.');
+            setTimeout(() => scanInputRef.current?.focus(), 50);
+            return true;
+          }
+        } catch {
+          // Fall through to the contextual failure below.
+        }
+      }
       setError(
         errorMessage(
           countError,
@@ -879,8 +1688,32 @@ export default function CountingSessionPage({
     }
   };
 
+  const canConfirmAtLocation = (locationCode: string) =>
+    !recovery || (phase === 'bin' && activeBinCode === locationCode);
+
+  const handleConfirmQuantity = async () => {
+    if (!recountReady()) return;
+    if (!quantityTarget || !quantityValid || suspended || submitting
+      || !canConfirmAtLocation(quantityTarget.location_code)) return;
+    if (await handleResolveLine(quantityTarget, quantityValue, 'bin_quantity')) {
+      setQuantityTarget(null);
+      setQuantityInput('');
+    }
+  };
+
   const handleFinishBin = async () => {
+    if (!recountReady()) return;
     if (!activeBin || submitting) return;
+
+    if (!isOpening && activeBin.lines.some(
+      (line) => !isResolved(line) &&
+        (scanTally[line.recount_line_id] ?? 0) <= 0
+    )) {
+      setError(
+        "Some products haven't been counted. Count them or select None Here."
+      );
+      return;
+    }
 
     for (const line of activeBin.lines) {
       if (isResolved(line)) continue;
@@ -895,6 +1728,7 @@ export default function CountingSessionPage({
   };
 
   const handleSkip = async () => {
+    if (!recountReady()) return;
     if (!skipTargetId || !skipReason || submitting) return;
 
     if (skipReason === 'other' && !skipNotes.trim()) {
@@ -906,10 +1740,18 @@ export default function CountingSessionPage({
     setError(null);
 
     try {
-      await onSkipLine(task.recount_task_id, skipTargetId, {
-        skip_reason: skipReason,
-        ...(skipNotes.trim() ? { notes: skipNotes.trim() } : {}),
-      });
+      const params={
+        skip_reason:skipReason,
+        ...(skipNotes.trim()?{notes:skipNotes.trim()}:{})
+      };
+
+      if(recovery){
+        await submitOrdinary('skip',{
+          line_id:skipTargetId,...params
+        });
+      }else{
+        await onSkipLine(task.recount_task_id,skipTargetId,params);
+      }
 
       setLines((previous) =>
         previous.map((entry) =>
@@ -940,6 +1782,7 @@ export default function CountingSessionPage({
   };
 
   const handleNextBin = () => {
+    if (!recountReady()) return;
     if (!activeBin) return;
 
     const currentIndex = bins.findIndex(
@@ -963,7 +1806,9 @@ export default function CountingSessionPage({
   };
 
   const handleSaveFinding = async () => {
-    if (!findingDraft || submitting) return;
+    if (!recountReady()) return;
+    if (!findingDraft || submitting
+      || !canConfirmAtLocation(findingDraft.location_code)) return;
 
     const rawQuantity = findingQuantity.trim();
 
@@ -992,7 +1837,7 @@ export default function CountingSessionPage({
     setError(null);
 
     try {
-      const created = await onCreateFinding(task.recount_task_id, {
+      const params = {
         client_event_id: findingDraft.client_event_id,
         recount_line_id: findingDraft.line?.recount_line_id ?? null,
         lasyncro_variant_id: findingDraft.lasyncro_variant_id,
@@ -1000,7 +1845,24 @@ export default function CountingSessionPage({
         finding_type: findingDraft.finding_type,
         quantity,
         ...(findingNotes.trim() ? { notes: findingNotes.trim() } : {}),
-      });
+      };
+
+      let created:CountingFinding;
+
+      if(recovery){
+        const {recount_line_id,...payload}=params;
+
+        const result=await submitOrdinary('finding',{
+          ...payload,line_id:recount_line_id
+        });
+
+        if(result.action!=='finding')
+          throw new Error('Finding could not be verified.');
+
+        created=result.result;
+      }else{
+        created=await onCreateFinding(task.recount_task_id,params);
+      }
 
       setFindings((previous) => [...previous, created]);
       setFindingDraft(null);
@@ -1021,6 +1883,7 @@ export default function CountingSessionPage({
   };
 
   const handleFinish = async () => {
+    if (!recountReady()) return;
     if (unresolvedLines.length > 0 || submitting) return;
 
     setSubmitting(true);
@@ -1030,7 +1893,11 @@ export default function CountingSessionPage({
       // The operator session deliberately ignores review/variance details.
       // Blind counting ends with a simple acknowledgement that the task
       // reached the server.
-      await onCloseTask(task.recount_task_id);
+      if(recovery){
+        await submitOrdinary('finish',{});
+      }else{
+        await onCloseTask(task.recount_task_id);
+      }
       sessionStorage.removeItem(tallyStorageKey);
       sessionStorage.removeItem(verifiedLocationKey);
       setScanTally({});
@@ -1086,6 +1953,35 @@ export default function CountingSessionPage({
     setEmptyBinConfirmOpen(false);
     void handleCompleteOpening();
   };
+
+  // RC04-A (F15): resuming from the Ops Console returns focus to the scanner
+  // for the current phase.
+  useEffect(() => {
+    if (suspended) return;
+    const target = phase === 'bin' ? scanInputRef : phase === 'location' ? locationInputRef : null;
+    if (target) setTimeout(() => target.current?.focus(), 50);
+  }, [suspended]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // RC04-A (F15): the Ops Console owns input while open. Hooks above keep
+  // every piece of session state; nothing here can receive a scan.
+  if (externallySuspended) return null;
+
+  if(recovery&&(
+    recountPaused||recountStopped||
+    (recountBlocked&&!normalRecountConfirmation)
+  )){
+    return (
+      <Box sx={{p:3,maxWidth:720,mx:'auto'}}>
+        <Alert severity="warning" role="status">
+          {recountStopped||(!navigator.onLine
+            ?'Waiting for connection. Count preserved.'
+            :recountBlocked
+             ?'Verifying count confirmation. Do not repeat the operation.'
+             :'Verifying current count.')}
+        </Alert>
+      </Box>
+    );
+  }
 
   if (loading) {
     return (
@@ -1195,6 +2091,7 @@ export default function CountingSessionPage({
         key={line.recount_line_id}
         sx={{
           display: 'flex',
+          flexWrap: 'wrap',
           alignItems: 'center',
           gap: 1.25,
           py: 0.75,
@@ -1235,6 +2132,9 @@ export default function CountingSessionPage({
               lineHeight: 1.35,
               color: 'var(--ink)',
               whiteSpace: 'nowrap',
+              flexWrap: 'wrap',
+              width: { xs: '100%', sm: 'auto' },
+              justifyContent: 'flex-end',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
             }}
@@ -1263,6 +2163,22 @@ export default function CountingSessionPage({
           >
             {line.counted_quantity}
           </Typography>
+        )}
+
+        {counted && !isOpening && recovery && (
+          <Button
+            size="small"
+            variant="text"
+            disabled={submitting}
+            onClick={() => {
+              setError(null);
+              setQuantityInput(String(line.counted_quantity));
+              setQuantityTarget(line);
+            }}
+            sx={{ color: 'var(--accent)', fontSize: 11 }}
+          >
+            Edit quantity
+          </Button>
         )}
 
         {counted && Number(line.counted_quantity) > 0 && (
@@ -1335,7 +2251,9 @@ export default function CountingSessionPage({
                 textAlign: 'right',
               }}
             >
-              {scanTally[line.recount_line_id] ?? 0}
+              {!isOpening && (scanTally[line.recount_line_id] ?? 0) === 0
+                ? 'Not counted'
+                : (scanTally[line.recount_line_id] ?? 0)}
             </Typography>
 
             {(scanTally[line.recount_line_id] ?? 0) === 0 && (
@@ -1347,6 +2265,22 @@ export default function CountingSessionPage({
                 sx={{ ...WMS_TIER1_ACTION_SX, minWidth: 'auto', px: 0.75, fontSize: 11 }}
               >
                 None here
+              </Button>
+            )}
+
+            {!isOpening && (
+              <Button
+                size="small"
+                variant="text"
+                disabled={submitting || (scanTally[line.recount_line_id] ?? 0) > 0}
+                onClick={() => {
+                  setError(null);
+                  setQuantityInput('');
+                  setQuantityTarget(line);
+                }}
+                sx={{ minWidth: 'auto', px: 0.75, fontSize: 11 }}
+              >
+                Enter quantity
               </Button>
             )}
 
@@ -1371,7 +2305,7 @@ export default function CountingSessionPage({
   };
 
   return (
-    <Box sx={{ p: '30px 24px', maxWidth: 720, mx: 'auto' }}>
+    <Box sx={{ p: '30px 24px', maxWidth: 720, mx: 'auto', ...COUNT_TOUCH_SX }}>
       <Box sx={{ mb: 3 }}>
         <Typography
           sx={{ fontSize: 12, fontWeight: 600, color: 'var(--accent-text)', mb: 0.5 }}
@@ -1410,9 +2344,21 @@ export default function CountingSessionPage({
         </Box>
       )}
 
-      {error && (
+      {error && quantityTarget === null && (
         <Alert severity="error" sx={{ mb: 2, borderRadius: '10px' }}>
           {error}
+        </Alert>
+      )}
+
+      {recountGuidance&&!error&&(
+        <Alert severity="info" sx={{mb:2,borderRadius:'10px'}}>
+          {recountGuidance}
+        </Alert>
+      )}
+
+      {notice && !error && (
+        <Alert severity="success" role="status" sx={{ mb: 2, borderRadius: '10px' }}>
+          {notice}
         </Alert>
       )}
 
@@ -1639,6 +2585,7 @@ export default function CountingSessionPage({
                   </Typography>
                 </Box>
 
+                {isOpening && (
                 <Button
                   variant="text"
                   size="small"
@@ -1648,6 +2595,7 @@ export default function CountingSessionPage({
                 >
                   Leave count
                 </Button>
+                )}
               </Box>
 
               {/* RECOUNT-LEAVE-SEMANTICS-138: tally and verified-location
@@ -1710,7 +2658,7 @@ export default function CountingSessionPage({
                     if (event.key === 'Enter') void handleScan();
                   }}
                   placeholder="Scan product barcode"
-                  disabled={submitting || activeBinComplete}
+                  disabled={submitting || activeBinComplete || quantityTarget !== null}
                   autoComplete="off"
                   inputProps={{ autoComplete: 'off' }}
                   sx={{ mb: 1.25 }}
@@ -1721,6 +2669,12 @@ export default function CountingSessionPage({
                 {activeBin.lines.map(renderRow)}
               </Box>
 
+              <Box sx={isOpening ? {} : {
+                display: 'flex',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 1.5
+              }}>
               {isOpening ? (
                 activeBinLinesResolved ? (
                   <Button
@@ -1777,10 +2731,57 @@ export default function CountingSessionPage({
                   Done With This Bin
                 </Button>
               )}
+              {!isOpening && (
+                <Button
+                  variant="outlined"
+                  onClick={() => onComplete()}
+                  disabled={submitting}
+                  sx={{
+                    mt: 2,
+                    minHeight: 44,
+                    color: 'var(--accent)',
+                    borderColor: 'var(--accent)',
+                    textTransform: 'none'
+                  }}
+                >
+                  Leave count
+                </Button>
+              )}
+              </Box>
             </Box>
           )}
         </Box>
       )}
+
+      <Dialog
+        open={quantityTarget !== null && canConfirmAtLocation(quantityTarget.location_code)}
+        onClose={() => { if (!submitting) { setQuantityTarget(null); setError(null); } }}
+        fullWidth
+        maxWidth="xs"
+        PaperProps={{ sx: COUNT_TOUCH_SX }}
+      >
+        <DialogTitle>Enter physical count</DialogTitle>
+        <DialogContent>
+          <Typography sx={{ mb: 1 }}>
+            {quantityTarget?.product_title ?? 'Product'} · {quantityTarget?.sku ?? 'No SKU'} · {quantityTarget?.location_code}
+          </Typography>
+          <Typography sx={{ mb: 2 }}>Count every item present. Enter 0 if none are here.</Typography>
+          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          <TextField
+            autoFocus fullWidth label="Quantity counted" value={quantityInput}
+            disabled={submitting}
+            onChange={(event) => setQuantityInput(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Enter') void handleConfirmQuantity(); }}
+            inputProps={{ inputMode: 'numeric', pattern: '[0-9]*', autoComplete: 'off' }}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={submitting} onClick={() => { setQuantityTarget(null); setError(null); }}>Cancel</Button>
+          <ReceiveCta disabled={!quantityValid || submitting} onClick={() => void handleConfirmQuantity()}>
+            Confirm quantity
+          </ReceiveCta>
+        </DialogActions>
+      </Dialog>
 
       <DecisionConfirmationModal
         open={emptyBinConfirmOpen}
@@ -1799,7 +2800,8 @@ export default function CountingSessionPage({
       />
 
       <Dialog
-        open={findingDraft !== null}
+        open={findingDraft !== null && canConfirmAtLocation(findingDraft.location_code)}
+        PaperProps={{ sx: COUNT_TOUCH_SX }}
         onClose={() => {
           if (!submitting) {
             setFindingDraft(null);
@@ -1923,6 +2925,7 @@ export default function CountingSessionPage({
 
       <Dialog
         open={skipTargetId !== null}
+        PaperProps={{ sx: COUNT_TOUCH_SX }}
         onClose={() => {
           if (!submitting) setSkipTargetId(null);
         }}
