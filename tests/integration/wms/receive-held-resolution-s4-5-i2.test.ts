@@ -512,22 +512,30 @@ describe('S4-5 I2 — lock order (A1 D.T4)', () => {
 async function raceOnUnitLock(j: Job, unitIndex: number, start: () => Promise<request.Response>[]) {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
-  let locked!: () => void;
-  const holding = new Promise<void>((r) => { locked = r; });
+  let locked!: (pid: number) => void;
+  const holding = new Promise<number>((r) => { locked = r; });
   const holder = withTenant(j.shop.shopId, async (trx) => {
+    const pid = Number((await trx.raw('SELECT pg_backend_pid() AS pid')).rows[0].pid);
     await trx('inventory_units').where({ shop_id: j.shop.shopId, lasyncro_unit_id: j.heldIds[unitIndex] }).forUpdate().first('status');
-    locked();
+    locked(pid);
     await gate;
   });
-  await holding;
+  const holderPid = await holding;
 
+  // Real blocking relationships, not query text: the resolve route takes the
+  // shop hierarchy advisory lock (1305) before the unit row lock, so the first
+  // request waits on the held unit row and the second waits behind the first.
+  // Count every backend transitively blocked by the unit-lock holder.
   const pending = Promise.all(start());
   let waiting = 0;
   for (let i = 0; i < 100 && waiting < 2; i += 1) {
     await new Promise((r) => setTimeout(r, 100));
     const row = await withTenant(j.shop.shopId, (trx) => trx.raw(
-      `SELECT count(*)::int AS n FROM pg_stat_activity
-        WHERE wait_event_type = 'Lock' AND query ILIKE '%inventory_units%' AND query ILIKE '%for update%'`));
+      `WITH RECURSIVE blocked(pid) AS (
+         SELECT a.pid FROM pg_stat_activity a WHERE ?::int = ANY(pg_blocking_pids(a.pid))
+         UNION
+         SELECT a.pid FROM pg_stat_activity a JOIN blocked b ON b.pid = ANY(pg_blocking_pids(a.pid)))
+       SELECT count(*)::int AS n FROM blocked`, [holderPid]));
     waiting = row.rows[0].n;
   }
   release();

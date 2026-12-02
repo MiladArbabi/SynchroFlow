@@ -305,14 +305,16 @@ test('opposite transfers preserve both LSUs and sorted truth locking',async()=>{
  const s=await state(f);expect(s.truth.reduce((n,r)=>n+Number(r.on_hand_quantity),0)).toBe(2);expect(s.units.map(u=>u.current_location_code).sort()).toEqual(['A','B']);
 });
 test('recount creation overlaps movement under the shared hierarchy lock',async()=>{
- const f=await fixture();const body=await envelope(f);const owner=await addUser(f.shopId,'counter','owner');const ownerToken=await tokenFor(f.shopId,owner,['owner']);let calls:Promise<any>[]=[];
+ // Two stowed units at A keep the counting scope non-empty whichever request wins the shared hierarchy lock.
+ const f=await fixture(2);const body=await envelope(f);const owner=await addUser(f.shopId,'counter','owner');const ownerToken=await tokenFor(f.shopId,owner,['owner']);let calls:Promise<any>[]=[];
  await withTenant(f.shopId,async trx=>{
   const pid=Number((await trx.raw('SELECT pg_backend_pid() AS pid')).rows[0].pid);await trx.raw('SELECT pg_advisory_xact_lock(1305, ?)',[f.shopId]);
   calls=[Promise.resolve(request(app).post('/api/v1/wms/recount-tasks').set('Authorization',`Bearer ${ownerToken}`).send({scope:'location',location_code:'A'})),Promise.resolve(post(f,body))];await blockedBy(trx,pid,2);
  });
  const [count,movement]=await Promise.all(calls);expect(count.status).toBe(201);expect([200,409]).toContain(movement.status);
- const s=await state(f);expect(s.truth.reduce((n,r)=>n+Number(r.on_hand_quantity),0)).toBe(1);
+ const s=await state(f);expect(s.truth.reduce((n,r)=>n+Number(r.on_hand_quantity),0)).toBe(2);
  if(movement.status===409)expect(s.receipts).toHaveLength(0);
+ else{expect(s.receipts).toHaveLength(1);expect(s.units.find(u=>u.lasyncro_unit_id===body.lasyncro_unit_id)!.current_location_code).toBe('B');}
 });
 
 // RC02B: raw aggregate stock is only setup; admission evidence is produced by
@@ -327,20 +329,31 @@ async function aggregateFixture(quantity=5) {
   await trx('warehouses').insert({shop_id:shop.shopId,warehouse_id:warehouseId,name:'Quantity warehouse',root_location_code:rootCode,is_default:true,active:true});
   for(const code of [rootCode,'A','B'])await trx('warehouse_locations').insert({shop_id:shop.shopId,warehouse_id:warehouseId,location_code:code,type:code===rootCode?'warehouse':'bin',zone_type:code===rootCode?null:'pick',parent_location_code:code===rootCode?null:rootCode,active:true,max_capacity:code==='B'?5:null});
   await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
-  for(const [code,n] of [['A',quantity],['B',0]] as const){
+  // B receives positive opening stock that is then counted to zero through the real Recount routes.
+  for(const [code,n] of [['A',quantity],['B',1]] as const){
    await trx('inventory_truth').insert({shop_id:shop.shopId,lasyncro_variant_id:variantId,location_code:code,on_hand_quantity:n,available_quantity:n,reserved_quantity:0,committed_quantity:0,last_evaluated_at:new Date()});
    await trx('inventory_movements').insert({shop_id:shop.shopId,lasyncro_variant_id:variantId,lasyncro_inventory_movement_id:crypto.randomUUID(),device_event_id:crypto.randomUUID(),movement_type:'opening_balance',quantity_delta:n,location_code:code,reference_type:'test_seed',reference_id:crypto.randomUUID(),platform:'wms',triggered_by:'test_seed',occurred_at:new Date()});
   }
  });
  const f={...shop,token,variantId,productId,warehouseId,rootCode,barcode,lsp};
- for(const [code,n] of [['A',quantity],['B',0]] as const){
+ // A matching count anchors each aggregate representation; B's positive opening stock is then
+ // counted to zero and the variance accepted through owner review before it commits.
+ for(const [code,n,review] of [['A',quantity,false],['B',1,false],['B',0,true]] as const){
   const created=await request(app).post('/api/v1/wms/recount-tasks').set('Authorization',`Bearer ${token}`).send({scope:'location',location_code:code});expect(created.status).toBe(201);
   const id=created.body.task.recount_task_id;
-  expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/claim`).set('Authorization',`Bearer ${token}`).send({})).status).toBe(200);
+  const recountClaim=await request(app).post(`/api/v1/wms/recount-tasks/${id}/claim`).set('Authorization',`Bearer ${token}`).send({operation_id:crypto.randomUUID(),claim_generation:null});expect(recountClaim.status).toBe(200);const recountGeneration=recountClaim.body.claim_generation;expect(typeof recountGeneration).toBe('string');
   const line=await withTenant(f.shopId,trx=>trx('inventory_recount_lines').where({shop_id:f.shopId,recount_task_id:id,lasyncro_variant_id:variantId}).first());expect(line).toBeDefined();
-  expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/lines/${line.recount_line_id}/count`).set('Authorization',`Bearer ${token}`).send({counted_quantity:n,count_method:'bin_quantity'})).status).toBe(200);
-  const closed=await request(app).post(`/api/v1/wms/recount-tasks/${id}/close`).set('Authorization',`Bearer ${token}`).send({});expect(closed.status).toBe(200);expect(closed.body.status).toBe('committed');
+  expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/lines/${line.recount_line_id}/count`).set('Authorization',`Bearer ${token}`).send({counted_quantity:n,count_method:'bin_quantity',operation_id:crypto.randomUUID(),claim_generation:recountGeneration})).status).toBe(200);
+  const closed=await request(app).post(`/api/v1/wms/recount-tasks/${id}/close`).set('Authorization',`Bearer ${token}`).send({operation_id:crypto.randomUUID(),claim_generation:recountGeneration});expect(closed.status).toBe(200);
+  const taskStatus=async()=>(await withTenant(f.shopId,trx=>trx('inventory_recount_tasks').where({shop_id:f.shopId,recount_task_id:id}).first('status'))).status;
+  if(review){
+   expect(await taskStatus()).toBe('manual_review');
+   expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/lines/${line.recount_line_id}/review`).set('Authorization',`Bearer ${token}`).send({decision:'accept',variance_reason:'count_error'})).status).toBe(200);
+   expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/commit`).set('Authorization',`Bearer ${token}`).send({})).status).toBe(200);
+  }
+  expect(await taskStatus()).toBe('committed');
  }
+ expect((await withTenant(f.shopId,trx=>trx('inventory_truth').where({shop_id:f.shopId,lasyncro_variant_id:variantId}).orderBy('location_code').select('location_code','on_hand_quantity','available_quantity'))).filter(r=>r.location_code!==rootCode)).toEqual([{location_code:'A',on_hand_quantity:quantity,available_quantity:quantity},{location_code:'B',on_hand_quantity:0,available_quantity:0}]);
  return f;
 }
 async function quantityEnvelope(f:{token:string;barcode?:string},quantity:number,source='A',destination='B',scan=f.barcode!) {

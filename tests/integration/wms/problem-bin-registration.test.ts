@@ -186,11 +186,31 @@ test('legacy exact custody retains its receipt bytes; granted operator write-off
  expect(await withTenant(f.shopId,trx=>trx('problem_bin_custody_events').where({shop_id:f.shopId}).first())).toEqual(before);
  const out=await request(app).get(`/api/v1/wms/problem-bin/resolution-operations/${operation}/outcome`).set(auth(f.owner));expect(out.status).toBe(200);expect(out.body.request).toMatchObject({operation_id:operation,problem_task_id:legacy.problem_task_id,action:'write_off',problem_bin_scan:PB_BARCODE});expect(out.body.result.authority).toBe('management');
 });
-test('aggregate payload and active assigned Stow ownership are refused without registration effects',async()=>{
+// Owner-ratified (SF-INTEGRATION-COMBINED-MIGRATION-REHEARSAL-001 F2): an already-stowed, independently
+// eligible LSU may be registered while sibling units await Stow; outstanding task-owned stock stays protected.
+const pendingInboundStow=(f:Fixture)=>withTenant(f.shopId,async trx=>{const unit=await trx('inventory_units').where({shop_id:f.shopId,lasyncro_unit_id:f.lsus[0]}).first();const [row]=await trx('stow_tasks').insert({shop_id:f.shopId,lasyncro_variant_id:f.variantId,receive_job_line_id:unit.receive_job_line_id,quantity:1,location_code:A2,status:'pending',trigger:'inbound_stock'}).returning('*');return row;});
+const stowTask=(f:Fixture,id:string)=>withTenant(f.shopId,trx=>trx('stow_tasks').where({shop_id:f.shopId,stow_task_id:id}).first());
+test('aggregate payload is refused without registration effects',async()=>{
  const f=await createFixture(1),body=await registrationBody(f);const before=await state(f);
  expect((await historicalRegistration(f, {...body,mode:'quantity',quantity:1})).status).toBe(400);expect(await state(f)).toEqual(before);
- await withTenant(f.shopId,async trx=>{const unit=await trx('inventory_units').where({shop_id:f.shopId,lasyncro_unit_id:f.lsus[0]}).first();await trx('stow_tasks').insert({shop_id:f.shopId,lasyncro_variant_id:f.variantId,receive_job_line_id:unit.receive_job_line_id,quantity:1,location_code:A2,status:'pending',trigger:'inbound_stock'});});
- await expect(tx(f,trx=>registerExactUnit(trx,f.shopId,f.operatorId,body))).rejects.toThrow();expect(await state(f)).toEqual(before);
+});
+test('outstanding task-owned stock (unstowed unit with pending inbound Stow) is refused without registration effects',async()=>{
+ const f=await createFixture(1,true,true),body=await registrationBody(f);const task=await pendingInboundStow(f);const before=await state(f);
+ await expect(tx(f,trx=>registerExactUnit(trx,f.shopId,f.operatorId,body))).rejects.toMatchObject({errorCode:'FREE_STOW_ASSIGNED_STOW_REQUIRED'});
+ expect(await state(f)).toEqual(before);expect(await stowTask(f,task.stow_task_id)).toEqual(task);
+});
+test('already-stowed eligible LSU registers while a sibling awaits Stow, with zero accounting mutations',async()=>{
+ const f=await createFixture(1),body=await registrationBody(f);const task=await pendingInboundStow(f);const before=await state(f);
+ await tx(f,trx=>registerExactUnit(trx,f.shopId,f.operatorId,body));
+ const after=await state(f);
+ expect(after.registrations).toHaveLength(before.registrations.length+1);
+ expect(after.units[0].lasyncro_unit_id).toBe(body.lasyncro_unit_id);expect(after.units[0].current_location_code).not.toBe(before.units[0].current_location_code);
+ const totals=(rows:any[])=>['on_hand_quantity','available_quantity','reserved_quantity','committed_quantity'].map(k=>rows.reduce((n,r)=>n+Number(r[k]),0));
+ expect(totals(after.truth)).toEqual(totals(before.truth));
+ const added=after.movements.filter((m:any)=>!before.movements.some((b:any)=>b.lasyncro_inventory_movement_id===m.lasyncro_inventory_movement_id));
+ expect(added.reduce((n:number,m:any)=>n+Number(m.quantity_delta),0)).toBe(0);
+ expect(after.settlements).toEqual(before.settlements);expect(after.incidents).toEqual(before.incidents);
+ expect(await stowTask(f,task.stow_task_id)).toEqual(task);
 });
 
 // I2A AUTHORING ONLY. Recount authority is established through real routes;
@@ -210,10 +230,10 @@ async function countedRegistrationFixture(counted=true) {
  if(!counted)return {...f,aggregateVariantId:variantId,sku,source};
  const create=await request(app).post('/api/v1/wms/recount-tasks').set(auth(f.owner)).send({scope:'location',location_code:source});expect(create.status).toBe(201);
  const id=create.body.task.recount_task_id;
- expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/claim`).set(auth(f.owner)).send({})).status).toBe(200);
+ const recountClaim=await request(app).post(`/api/v1/wms/recount-tasks/${id}/claim`).set(auth(f.owner)).send({operation_id:crypto.randomUUID(),claim_generation:null});expect(recountClaim.status).toBe(200);const recountGeneration=recountClaim.body.claim_generation;expect(typeof recountGeneration).toBe('string');
  const line=await withTenant(f.shopId,trx=>trx('inventory_recount_lines').where({shop_id:f.shopId,recount_task_id:id,lasyncro_variant_id:variantId}).first());expect(line).toBeDefined();
- expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/lines/${line.recount_line_id}/count`).set(auth(f.owner)).send({counted_quantity:5,count_method:'bin_quantity'})).status).toBe(200);
- const close=await request(app).post(`/api/v1/wms/recount-tasks/${id}/close`).set(auth(f.owner)).send({});expect(close.status).toBe(200);expect(close.body.status).toBe('committed');
+ expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/lines/${line.recount_line_id}/count`).set(auth(f.owner)).send({counted_quantity:5,count_method:'bin_quantity',operation_id:crypto.randomUUID(),claim_generation:recountGeneration})).status).toBe(200);
+ const close=await request(app).post(`/api/v1/wms/recount-tasks/${id}/close`).set(auth(f.owner)).send({operation_id:crypto.randomUUID(),claim_generation:recountGeneration});expect(close.status).toBe(200);expect((await withTenant(f.shopId,trx=>trx('inventory_recount_tasks').where({shop_id:f.shopId,recount_task_id:id}).first('status'))).status).toBe('committed');
  return {...f,aggregateVariantId:variantId,sku,source};
 }
 type AggregateFixture=Awaited<ReturnType<typeof countedRegistrationFixture>>;
@@ -331,18 +351,33 @@ test('I2A raw aggregate totals and labelled exact inventory never become counted
  expect(await aggregateState(f)).toEqual(before);
 });
 
+// Authorized Recount workflow helper: create, claim, count and finish with per-operation identities.
+// A variance on aggregate stock is accepted only through owner review after a prior matching count anchored it.
+async function recountLocation(f:{shopId:number;owner:string},variantId:string,location:string,counted:number,review:boolean){
+ const create=await request(app).post('/api/v1/wms/recount-tasks').set(auth(f.owner)).send({scope:'location',location_code:location});expect(create.status).toBe(201);const id=create.body.task.recount_task_id;
+ const recountClaim=await request(app).post(`/api/v1/wms/recount-tasks/${id}/claim`).set(auth(f.owner)).send({operation_id:crypto.randomUUID(),claim_generation:null});expect(recountClaim.status).toBe(200);const recountGeneration=recountClaim.body.claim_generation;expect(typeof recountGeneration).toBe('string');
+ const line=await withTenant(f.shopId,trx=>trx('inventory_recount_lines').where({shop_id:f.shopId,recount_task_id:id,lasyncro_variant_id:variantId}).first());expect(line).toBeDefined();
+ expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/lines/${line.recount_line_id}/count`).set(auth(f.owner)).send({counted_quantity:counted,count_method:'bin_quantity',operation_id:crypto.randomUUID(),claim_generation:recountGeneration})).status).toBe(200);
+ expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/close`).set(auth(f.owner)).send({operation_id:crypto.randomUUID(),claim_generation:recountGeneration})).status).toBe(200);
+ const status=async()=>(await withTenant(f.shopId,trx=>trx('inventory_recount_tasks').where({shop_id:f.shopId,recount_task_id:id}).first('status'))).status;
+ if(review){
+  expect(await status()).toBe('manual_review');
+  expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/lines/${line.recount_line_id}/review`).set(auth(f.owner)).send({decision:'accept',variance_reason:'count_error'})).status).toBe(200);
+  expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/commit`).set(auth(f.owner)).send({})).status).toBe(200);
+ }
+ expect(await status()).toBe('committed');
+}
 // I2B authoring only: all executions require a separately accepted disposable DB.
 async function countedReleaseDestination(f:AggregateFixture) {
  await withTenant(f.shopId,async trx=>{
   await trx.raw(`SET LOCAL "synchroflow.projection"='true'`);
-  await trx('inventory_truth').insert({shop_id:f.shopId,lasyncro_variant_id:f.aggregateVariantId,location_code:A2,on_hand_quantity:0,available_quantity:0,reserved_quantity:0,committed_quantity:0,last_evaluated_at:new Date()});
-  await trx('inventory_movements').insert({shop_id:f.shopId,lasyncro_variant_id:f.aggregateVariantId,lasyncro_inventory_movement_id:crypto.randomUUID(),device_event_id:crypto.randomUUID(),movement_type:'opening_balance',quantity_delta:0,location_code:A2,reference_type:'test_seed',reference_id:crypto.randomUUID(),platform:'wms',triggered_by:'test_seed',occurred_at:new Date()});
+  // Legitimate positive opening stock with a matching ledger row; the real Recount workflow below anchors it, then counts it to zero.
+  await trx('inventory_truth').insert({shop_id:f.shopId,lasyncro_variant_id:f.aggregateVariantId,location_code:A2,on_hand_quantity:1,available_quantity:1,reserved_quantity:0,committed_quantity:0,last_evaluated_at:new Date()});
+  await trx('inventory_movements').insert({shop_id:f.shopId,lasyncro_variant_id:f.aggregateVariantId,lasyncro_inventory_movement_id:crypto.randomUUID(),device_event_id:crypto.randomUUID(),movement_type:'opening_balance',quantity_delta:1,location_code:A2,reference_type:'test_seed',reference_id:crypto.randomUUID(),platform:'wms',triggered_by:'test_seed',occurred_at:new Date()});
  });
- const create=await request(app).post('/api/v1/wms/recount-tasks').set(auth(f.owner)).send({scope:'location',location_code:A2});expect(create.status).toBe(201);const id=create.body.task.recount_task_id;
- expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/claim`).set(auth(f.owner)).send({})).status).toBe(200);
- const line=await withTenant(f.shopId,trx=>trx('inventory_recount_lines').where({shop_id:f.shopId,recount_task_id:id,lasyncro_variant_id:f.aggregateVariantId}).first());expect(line).toBeDefined();
- expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/lines/${line.recount_line_id}/count`).set(auth(f.owner)).send({counted_quantity:0,count_method:'bin_quantity'})).status).toBe(200);
- const close=await request(app).post(`/api/v1/wms/recount-tasks/${id}/close`).set(auth(f.owner)).send({});expect(close.status).toBe(200);expect(close.body.status).toBe('committed');
+ await recountLocation(f,f.aggregateVariantId,A2,1,false);
+ await recountLocation(f,f.aggregateVariantId,A2,0,true);
+ expect(await withTenant(f.shopId,trx=>trx('inventory_truth').where({shop_id:f.shopId,lasyncro_variant_id:f.aggregateVariantId,location_code:A2}).first('on_hand_quantity','available_quantity'))).toEqual({on_hand_quantity:0,available_quantity:0});
 }
 async function aggregateSettlementFixture() {
  const f=await countedRegistrationFixture();await countedReleaseDestination(f);
@@ -622,7 +657,7 @@ test.each(['release','write-off'] as const)('F2 exact %s OFF refuses unsettled a
  await tx(f,trx=>registerExactUnit(trx,f.shopId,f.operatorId,second));
  await withTenant(f.shopId,trx=>changeProblemCenterAccess(trx,f.shopId,f.ownerId,f.solverId,true));
  expect(await withTenant(f.shopId,trx=>requireProblemCenterAccess(trx,f.shopId,f.solverId))).toBe('problem_center');
- const settled={operation_id:crypto.randomUUID(),registration_id:first.operation_id,action:'write_off' as const,lasyncro_unit_id:first.lasyncro_unit_id,problem_bin_scan:PB,write_off_reason:'damaged' as const};
+ const settled={operation_id:crypto.randomUUID(),registration_id:first.operation_id,action:'release' as const,lasyncro_unit_id:first.lasyncro_unit_id,problem_bin_scan:PB,destination_scan:A2};
  await tx(f,trx=>settleExactRegistration(trx,f.shopId,f.solverId,settled));
  const snapshot=async()=>({...await state(f),audit:await withTenant(f.shopId,trx=>trx('operator_audit_log').where({shop_id:f.shopId}).orderBy('id')),balances:await withTenant(f.shopId,trx=>trx('problem_bin_registration_balances').where({shop_id:f.shopId}).orderBy('registration_id')),members:await withTenant(f.shopId,trx=>trx('problem_bin_registration_members').where({shop_id:f.shopId}).orderBy('unit_id'))});
  const before=await snapshot(),operation=crypto.randomUUID(),body={operation_id:operation,problem_bin_scan:PB_BARCODE,lasyncro_unit_id:second.lasyncro_unit_id,...(action==='release'?{destination_scan:A2}:{write_off_reason:'damaged'})};

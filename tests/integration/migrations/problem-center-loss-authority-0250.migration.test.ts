@@ -37,7 +37,7 @@ async function fixture(trx: Knex.Transaction) {
   await trx('problem_center_access_grants').insert({ shop_id: shop, user_id: actors.operator, granted_by: actors.owner });
   const product = crypto.randomUUID(), variant = crypto.randomUUID();
   await trx('products').insert({ shop_id: shop, lasyncro_product_id: product, title: 'Loss guard fixture', status: 'active', product_type: 'physical' });
-  await trx('variants').insert({ shop_id: shop, lasyncro_product_id: product, lasyncro_variant_id: variant, sku: tag, title: 'Fixture', status: 'active' });
+  await trx('variants').insert({ shop_id: shop, lasyncro_product_id: product, lasyncro_variant_id: variant, sku: tag, title: 'Fixture', status: 'active', unit_cost: '5.00' });
   const task = { shop_id: shop, source: 'receive', lasyncro_variant_id: variant, quantity: 1, exception_type: 'over_delivery' };
   return { shop, actors, task };
 }
@@ -144,4 +144,38 @@ it('M4: membership writer contention produces 55P03, never a definitive loss ref
     await writer('shop_memberships').where({ shop_id: member.shop_id, user_id: member.user_id }).forUpdate().first();
     await expect(resolver.raw('SELECT public.require_problem_center_loss_management(?,?)', [member.shop_id, member.user_id])).rejects.toMatchObject({ code: '55P03' });
   } finally { await resolver.rollback(); await writer.rollback(); }
+});
+
+
+it('M5: restricted runtime role enforces loss refusal and permits management plus ordinary operator decisions without side effects', async () => {
+  await rollback(async trx => {
+    const f = await fixture(trx);
+    // Positive control: a permitted, non-loss record exists before the role switch.
+    const [existing] = await trx('problem_center_tasks').insert({ ...f.task }).returning('problem_task_id');
+    await trx.raw('SET LOCAL ROLE sf_app');
+    expect((await trx.raw('SELECT current_user AS role')).rows[0].role).toBe('sf_app');
+    const observed = [...TABLES, 'inventory_truth', 'inventory_movements', 'operator_audit_log', 'problem_bin_physical_presence'];
+    const before = await Promise.all(observed.map(t => trx(t).where({ shop_id: f.shop })));
+    // The restricted session observes tenant rows, so the zero-mutation snapshot is not vacuous.
+    expect(before[observed.indexOf('problem_center_tasks')].map((r: { problem_task_id: string }) => r.problem_task_id)).toEqual([existing.problem_task_id]);
+    expect(await trx('variants').where({ shop_id: f.shop }).count({ n: '*' }).first()).toEqual({ n: '1' });
+    expect(await trx('problem_center_access_grants').where({ shop_id: f.shop, user_id: f.actors.operator }).count({ n: '*' }).first()).toEqual({ n: '1' });
+    await expectRefused(trx, s => s('problem_center_tasks').insert({ ...f.task, status: 'resolved', resolution_action: 'discard', resolved_by: f.actors.operator }));
+    await expectRefused(trx, s => s('problem_bin_resolution_events').insert({ shop_id: f.shop, operator_id: f.actors.operator, outcome: 'written_off', authority: 'management' }));
+    await expectRefused(trx, s => s('problem_bin_registration_resolutions').insert({ shop_id: f.shop, operator_id: f.actors.operator, request: { action: 'write_off' }, result: { outcome: 'written_off' } }));
+    await expectRefused(trx, s => s('receive_held_recovery_events').insert({ shop_id: f.shop, recorded_by: f.actors.operator, outcome: 'discarded' }));
+    expect(await Promise.all(observed.map(t => trx(t).where({ shop_id: f.shop })))).toEqual(before);
+    const [management] = await trx('problem_center_tasks').insert({ ...f.task, status: 'resolved', resolution_action: 'discard', resolved_by: f.actors.owner }).returning('problem_task_id');
+    const [ordinary] = await trx('problem_center_tasks').insert({ ...f.task, status: 'investigating', resolution_action: 'find_replacement', resolved_by: f.actors.operator }).returning('problem_task_id');
+    // The permitted decisions are visible to the same restricted session, with no other rows added.
+    const visible = await trx('problem_center_tasks').where({ shop_id: f.shop }).orderBy('problem_task_id').select('problem_task_id', 'status', 'resolution_action', 'resolved_by');
+    expect(visible.map(r => r.problem_task_id).sort()).toEqual([existing.problem_task_id, management.problem_task_id, ordinary.problem_task_id].sort());
+    expect(visible.find(r => r.problem_task_id === management.problem_task_id)).toMatchObject({ status: 'resolved', resolution_action: 'discard', resolved_by: f.actors.owner });
+    expect(visible.find(r => r.problem_task_id === ordinary.problem_task_id)).toMatchObject({ status: 'investigating', resolution_action: 'find_replacement', resolved_by: f.actors.operator });
+    for (const t of observed.filter(t => t !== 'problem_center_tasks')) expect(await trx(t).where({ shop_id: f.shop })).toEqual(before[observed.indexOf(t)]);
+    // Tenant isolation control: under a foreign tenant context the same session sees none of these rows.
+    await trx.raw("SELECT set_config('app.current_tenant', ?, true)", [String(f.shop + 1_000_000)]);
+    expect(await trx('problem_center_tasks').where({ shop_id: f.shop })).toEqual([]);
+    expect(await trx('variants').where({ shop_id: f.shop })).toEqual([]);
+  });
 });
