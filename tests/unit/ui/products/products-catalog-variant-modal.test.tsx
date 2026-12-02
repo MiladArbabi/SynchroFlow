@@ -13,6 +13,15 @@ const mockIsometricCanvas = jest.fn((props: Record<string, unknown>) => (
   <div data-testid="isometric-canvas" data-focused-bins={JSON.stringify(props.focusedBins)} />
 ));
 
+// Owner-ratified financial visibility: these ledger/detail contracts are the
+// owner/admin view by default; operator cases set mockAuthRole explicitly.
+let mockAuthRole: string | undefined = 'owner';
+jest.mock('contexts/AuthContext', () => {
+  const R = jest.requireActual('react');
+  return { AuthContext: R.createContext({ get user() { return mockAuthRole ? { role: mockAuthRole } : null; } }) };
+});
+beforeEach(() => { mockAuthRole = 'owner'; });
+
 jest.mock('pages/products/useProductsCatalog', () => ({
   useProductsCatalog: () => mockUseProductsCatalog(),
 }));
@@ -420,5 +429,27 @@ describe('VariantDetailModalBody compact placement', () => {
     );
 
     expect(screen.getByText(/all current quantities are zero/)).toBeInTheDocument();
+  });
+});
+
+describe('Owner-ratified financial visibility — Item detail', () => {
+  it('operators see no Cost section, unit cost or Edit cost', () => {
+    mockAuthRole = 'operator';
+    renderVariantBody({ unit_cost: undefined, cost_state: undefined });
+    expect(screen.queryByText('Cost')).toBeNull();
+    expect(screen.queryByText('Unit cost')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit cost' })).toBeNull();
+    expect(screen.getByText('Identity')).toBeInTheDocument();
+    expect(screen.getByText('Inventory')).toBeInTheDocument();
+  });
+
+  it('Edit cost follows authorization, not cost availability: owner/admin can enter a missing cost', () => {
+    for (const role of ['owner', 'admin']) {
+      mockAuthRole = role;
+      const { unmount } = renderVariantBody({ unit_cost: null, cost_state: 'missing' });
+      expect(screen.getByText('Missing cost')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Edit cost' })).toBeEnabled();
+      unmount();
+    }
   });
 });

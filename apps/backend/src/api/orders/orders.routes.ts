@@ -196,6 +196,7 @@ router.get(
 router.get(
   '/:id/profitability',
   authenticateToken,
+  requireAction('finances:sensitive:read'),
   ordersController.httpGetOrderProfitability
 );
 

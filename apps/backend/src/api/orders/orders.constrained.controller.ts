@@ -3,6 +3,18 @@ import { currentFulfillmentSlaSql } from '../../services/orders/fulfillmentSla.s
 
 import { Request, Response } from 'express';
 import db from '@lasyncro/backend-core/db.js';
+import { isActionAllowed } from '../../services/permissions/permissionCache.service.js';
+
+/** Owner-ratified financial visibility: fails closed; same per-role check as requireAction. */
+async function canReadSensitiveFinances(req: Request): Promise<boolean> {
+  const shopId = req.user?.shopId;
+  const roles = req.user?.roles;
+  if (!shopId || !Array.isArray(roles) || roles.length === 0) return false;
+  for (const role of roles) {
+    if (await isActionAllowed(shopId, 'finances:sensitive:read', role)) return true;
+  }
+  return false;
+}
 
 /**
  * GET /api/v1/orders/constrained
@@ -243,8 +255,10 @@ export const httpGetConstrainedOrders = async (
       return query;
     });
 
+    // G8: margin is owner/admin only; selling price (revenue) stays operational.
+    const marginVisible = await canReadSensitiveFinances(req);
     return res.status(200).json({
-      data: rows,
+      data: marginVisible ? rows : rows.map((r: Record<string, unknown>) => ({ ...r, gross_margin: null, margin_pct: null })),
       pagination: {
         page,
         limit,

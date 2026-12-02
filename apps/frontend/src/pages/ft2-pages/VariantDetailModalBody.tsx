@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { Box, Button, Typography, TextField } from '@mui/material';
 import { useQueryClient } from '@tanstack/react-query';
 import { axiosInstance } from 'api/axiosConfig';
 import type { CatalogVariant } from '../products/useProductsCatalog';
 import { useVariantWarehouseBins, type VariantWarehouseBin } from '../floor-planning/useVariantWarehouseBins';
 import { useCommercialAccess } from '../../runtime/commercialContext';
+import { AuthContext } from 'contexts/AuthContext';
 
 function uniqueBins(bins: VariantWarehouseBin[]) {
   const byCode = new Map<string, number>();
@@ -76,6 +77,11 @@ export function VariantDetailModalBody({ variant }: { variant: CatalogVariant })
   const binsQuery = useVariantWarehouseBins(variant.lasyncro_variant_id, placementAllowed);
   const bins = useMemo(() => uniqueBins(binsQuery.data?.bins ?? []), [binsQuery.data?.bins]);
   const [editingCost, setEditingCost] = useState(false);
+  // Owner-ratified: cost visibility and cost entry follow explicit authorization,
+  // not cost availability, so owner/admin can still enter a missing cost.
+  // Fails closed: no auth context means no financial visibility.
+  const role = useContext(AuthContext)?.user?.role;
+  const canViewFinancials = role === 'owner' || role === 'admin';
   const section = { minWidth: 0, p: 1.75, border: '0.5px solid var(--rule)', borderRadius: '8px' };
   const heading = { fontSize: 13, fontWeight: 500, mb: 1 };
   const inventoryValue = (value: number | null | undefined) => variant.has_inventory_record ? value ?? '—' : '—';
@@ -100,11 +106,11 @@ export function VariantDetailModalBody({ variant }: { variant: CatalogVariant })
       {!variant.has_inventory_record && <Typography sx={{ fontSize: 12, mt: 1 }}>Not received. No inventory record exists for this variant yet.</Typography>}
       {variant.has_inventory_record && variant.on_hand_quantity === 0 && variant.available_quantity === 0 && variant.sellable_quantity === 0 && <Typography sx={{ fontSize: 12, mt: 1 }}>Inventory exists; all current quantities are zero.</Typography>}
     </Box>
-    <Box sx={section}>
+    {canViewFinancials && <Box sx={section}>
       <Typography sx={heading}>Cost</Typography>
       <Fact label="Unit cost" value={costState === 'present' ? variant.unit_cost ?? '—' : costState === 'missing' ? 'Missing cost' : 'Unavailable'} />
       {editingCost ? <CostEditor key={variant.lasyncro_variant_id} variant={variant} onClose={() => setEditingCost(false)} /> : <Button onClick={() => setEditingCost(true)}>Edit cost</Button>}
-    </Box>
+    </Box>}
     <Box sx={section}>
       <Typography sx={heading}>Placement</Typography>
       {!isResolved ? <Typography sx={{ fontSize: 12 }}>Placement availability is still resolving.</Typography> : !placementAllowed ?

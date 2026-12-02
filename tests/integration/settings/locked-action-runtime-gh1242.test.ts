@@ -86,6 +86,9 @@ const POLICY: ReadonlyArray<{
     action: 'orders:shipping-address:write',
     roles: ['owner', 'admin'],
   },
+  // SF-INTEGRATION-FINANCIAL-AUTHORIZATION: owner-ratified financial boundaries.
+  { action: 'finances:sensitive:read', roles: ['owner', 'admin'] },
+  { action: 'products:cost:write', roles: ['owner', 'admin'] },
 ];
 
 const ALL_ROLES: Role[] = ['owner', 'admin', 'operator'];
@@ -286,7 +289,8 @@ describe('GH-1242 — immutable locked-action runtime policy', () => {
     // SF-PACK-B2-1-ORDER-SESSION: +1 (wms:pack:assign forbids operator).
     // SF-PACK-B2-1-LABEL-SAFETY: +1 (wms:label:reconcile forbids operator).
     // SF-PACK-B2-1 H1: +1 (wms:writeback:resolve forbids operator).
-    expect(expected).toHaveLength(18);
+    // SF-INTEGRATION-FINANCIAL-AUTHORIZATION: +2 (finances:sensitive:read, products:cost:write forbid operator).
+    expect(expected).toHaveLength(20);
     expect(actual).toEqual(expected);
   });
 
@@ -307,7 +311,8 @@ describe('GH-1242 — immutable locked-action runtime policy', () => {
     // SF-PACK-B2-1-ORDER-SESSION: +2 (wms:pack:assign admits owner and admin).
     // SF-PACK-B2-1-LABEL-SAFETY: +2 (wms:label:reconcile admits owner and admin).
     // SF-PACK-B2-1 H1: +2 (wms:writeback:resolve admits owner and admin).
-    expect(expected).toHaveLength(24);
+    // SF-INTEGRATION-FINANCIAL-AUTHORIZATION: +4 (both financial actions admit owner and admin).
+    expect(expected).toHaveLength(28);
     expect(actual).toEqual(expected);
   });
 

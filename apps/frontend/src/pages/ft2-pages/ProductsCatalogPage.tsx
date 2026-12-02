@@ -1,5 +1,5 @@
 // Canonical Items ledger. The legacy filename remains an import compatibility boundary.
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { Box, Button, Typography, TextField, Menu, MenuItem, Dialog, DialogTitle, DialogContent } from '@mui/material';
 import { useSearchParams } from 'react-router-dom';
 import useConfig from 'hooks/useConfig';
@@ -8,6 +8,7 @@ import type { FT2DateRange } from '@lasyncro/ui-ft2';
 import { useProductsCatalog, type CatalogVariant } from '../products/useProductsCatalog';
 import { VariantDetailModalHost } from './VariantDetailModalHost';
 import { CsvUploadRow } from '../../components/CostEntryPanel';
+import { AuthContext } from 'contexts/AuthContext';
 
 export function itemCostState(item: CatalogVariant) {
   return item.cost_state ?? (item.unit_cost === undefined ? 'unavailable' : item.unit_cost === null || item.unit_cost <= 0 ? 'missing' : 'present');
@@ -23,6 +24,10 @@ const control = { fontFamily: 'inherit', fontSize: 12, textTransform: 'none' as 
 export default function ProductsCatalogPage(_props: { range: FT2DateRange; onChange: (range: FT2DateRange) => void }) {
   const { state: { isOpsConsoleOpen } } = useConfig();
   const query = useProductsCatalog();
+  // Owner-ratified: unit cost, missing-cost triage and cost import are owner/admin only.
+  // Fails closed: no auth context means no financial visibility.
+  const role = useContext(AuthContext)?.user?.role;
+  const canViewFinancials = role === 'owner' || role === 'admin';
   const [params, setParams] = useSearchParams();
   const [bulkAnchor, setBulkAnchor] = useState<HTMLElement | null>(null);
   const [filtersAnchor, setFiltersAnchor] = useState<HTMLElement | null>(null);
@@ -30,7 +35,8 @@ export default function ProductsCatalogPage(_props: { range: FT2DateRange; onCha
   const variants = query.data?.variants ?? [];
   const variantId = params.get('variant');
   const search = params.get('search') ?? '';
-  const filter = params.get('filter') ?? 'all';
+  const requestedFilter = params.get('filter') ?? 'all';
+  const filter = !canViewFinancials && requestedFilter === 'missing-cost' ? 'all' : requestedFilter;
   const update = (key: string, value: string, resetPage = false) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value); else next.delete(key);
@@ -55,7 +61,8 @@ export default function ProductsCatalogPage(_props: { range: FT2DateRange; onCha
   const pages = Math.max(1, Math.ceil(filtered.length / 10));
   const requestedPage = Number(params.get('page'));
   const page = Math.min(pages, Math.max(1, Number.isFinite(requestedPage) ? Math.floor(requestedPage) : 1));
-  const choices = [['all', 'All'], ['identity-issues', 'Identity issues'], ['missing-cost', 'Missing cost'], ['not-received', 'Not received'], ['missing-sku', 'Missing SKU']];
+  const choices = [['all', 'All'], ['identity-issues', 'Identity issues'], ['missing-cost', 'Missing cost'], ['not-received', 'Not received'], ['missing-sku', 'Missing SKU']]
+    .filter(([key]) => canViewFinancials || key !== 'missing-cost');
   // Inventory / Shipping state anatomy; retain domain grouping rather than
   // PulseCard's severity sorting. Rows only filter the existing ledger.
   const stateGroups = [
@@ -68,7 +75,7 @@ export default function ProductsCatalogPage(_props: { range: FT2DateRange; onCha
       { label: 'Missing SKU', value: variants.filter(v => !v.sku?.trim()).length, selection: 'missing-sku' },
     ] },
     { label: 'Setup', rows: [
-      { label: 'Missing cost', value: variants.filter(v => itemCostState(v) === 'missing').length, selection: 'missing-cost' },
+      ...(canViewFinancials ? [{ label: 'Missing cost', value: variants.filter(v => itemCostState(v) === 'missing').length, selection: 'missing-cost' }] : []),
       { label: 'Not received', value: variants.filter(v => !v.has_inventory_record).length, selection: 'not-received' },
     ] },
   ];
@@ -80,12 +87,12 @@ export default function ProductsCatalogPage(_props: { range: FT2DateRange; onCha
           <Box sx={{ display: 'flex', gap: 1, p: 1.5 }}>
             <TextField size="small" placeholder="Search item, SKU, barcode…" inputProps={{ 'aria-label': 'Search item, SKU, barcode' }} value={search} onChange={e => update('search', e.target.value, true)} sx={{ flex: 1, minWidth: 0 }} />
             <Button sx={control} onClick={e => setFiltersAnchor(e.currentTarget)}>Filters</Button>
-            <Button sx={control} onClick={e => setBulkAnchor(e.currentTarget)}>Bulk ▾</Button>
+            {canViewFinancials && <Button sx={control} onClick={e => setBulkAnchor(e.currentTarget)}>Bulk ▾</Button>}
           </Box>
           <Menu anchorEl={filtersAnchor} open={Boolean(filtersAnchor)} onClose={() => setFiltersAnchor(null)}>
             {choices.map(([key, label]) => <MenuItem key={key} selected={filter === key} onClick={() => { update('filter', key, true); setFiltersAnchor(null); }}>{label}</MenuItem>)}
           </Menu>
-          <Menu anchorEl={bulkAnchor} open={Boolean(bulkAnchor)} onClose={() => setBulkAnchor(null)}>
+          <Menu anchorEl={bulkAnchor} open={canViewFinancials && Boolean(bulkAnchor)} onClose={() => setBulkAnchor(null)}>
             <MenuItem onClick={() => { setBulkAnchor(null); setImportOpen(true); }}>Import costs CSV</MenuItem>
           </Menu>
           <Box role="group" aria-label="Item filters" sx={{ px: 1.5, pb: 1, display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
@@ -104,8 +111,8 @@ export default function ProductsCatalogPage(_props: { range: FT2DateRange; onCha
             {query.isLoading ? <Typography sx={{ p: 2 }}>Loading catalog…</Typography> : query.isError ?
               <Box sx={{ p: 2 }}><Typography role="alert">Items are temporarily unavailable.</Typography><Button onClick={() => void query.refetch()}>Retry</Button></Box> :
               <Box component="table" sx={{ width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse', fontSize: 12, '& th, & td': { p: '10px 8px', textAlign: 'left', overflowWrap: 'anywhere', borderBottom: '0.5px solid var(--rule)' }, '& th': { fontWeight: 500, color: 'var(--ink-3)', bgcolor: 'var(--surface)', position: 'sticky', top: 0 } }}>
-                <colgroup><col style={{ width: '25%' }} /><col style={{ width: '23%' }} /><col style={{ width: '11%' }} /><col style={{ width: '11%' }} /><col style={{ width: '13%' }} /><col style={{ width: '17%' }} /></colgroup>
-                <thead><tr>{['Item', 'Identity', 'On hand', 'Available', 'Unit cost', 'Signal'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+                <colgroup><col style={{ width: '25%' }} /><col style={{ width: '23%' }} /><col style={{ width: '11%' }} /><col style={{ width: '11%' }} />{canViewFinancials && <col style={{ width: '13%' }} />}<col style={{ width: '17%' }} /></colgroup>
+                <thead><tr>{['Item', 'Identity', 'On hand', 'Available', ...(canViewFinancials ? ['Unit cost'] : []), 'Signal'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
                 <tbody>{filtered.slice((page - 1) * 10, page * 10).map(v => <tr key={v.lasyncro_variant_id}>
                   <td><Button sx={{ ...control, p: 0, textAlign: 'left', display: 'flex', gap: 1, justifyContent: 'flex-start', width: '100%' }} onClick={() => update('variant', v.lasyncro_variant_id)}>
                     {v.image_url && <img src={v.image_url} alt="" width={28} height={28} style={{ objectFit: 'cover', borderRadius: 4 }} />}
@@ -113,7 +120,7 @@ export default function ProductsCatalogPage(_props: { range: FT2DateRange; onCha
                   </Button></td>
                   <td>{v.sku || 'No SKU'}<Typography sx={{ fontSize: 10, color: 'var(--ink-4)' }}>{[v.barcode, v.lasyncro_barcode].filter(Boolean).join(' · ')}</Typography></td>
                   <td>{v.has_inventory_record ? v.on_hand_quantity ?? '—' : '—'}</td><td>{v.has_inventory_record ? v.available_quantity ?? '—' : '—'}</td>
-                  <td>{itemCostState(v) === 'present' ? v.unit_cost : itemCostState(v) === 'missing' ? 'Missing' : '—'}</td><td><Box component="span" sx={{ fontSize: 12, color: itemSignals(v).length ? 'var(--warning-ink)' : 'var(--ink-4)' }}>{itemSignals(v).join(' · ') || '—'}</Box></td>
+                  {canViewFinancials && <td>{itemCostState(v) === 'present' ? v.unit_cost : itemCostState(v) === 'missing' ? 'Missing' : '—'}</td>}<td><Box component="span" sx={{ fontSize: 12, color: itemSignals(v).length ? 'var(--warning-ink)' : 'var(--ink-4)' }}>{itemSignals(v).join(' · ') || '—'}</Box></td>
                 </tr>)}</tbody>
               </Box>}
             {query.isSuccess && !filtered.length && <Typography sx={{ p: 2 }}>No matching items.</Typography>}
@@ -152,7 +159,7 @@ export default function ProductsCatalogPage(_props: { range: FT2DateRange; onCha
         </Box>
       } />
     </Box>
-    <Dialog open={importOpen} onClose={() => setImportOpen(false)} maxWidth="sm" fullWidth><DialogTitle>Import costs CSV</DialogTitle><DialogContent>{importOpen && <CsvUploadRow />}<Button onClick={() => setImportOpen(false)}>Close</Button></DialogContent></Dialog>
+    <Dialog open={canViewFinancials && importOpen} onClose={() => setImportOpen(false)} maxWidth="sm" fullWidth><DialogTitle>Import costs CSV</DialogTitle><DialogContent>{importOpen && <CsvUploadRow />}<Button onClick={() => setImportOpen(false)}>Close</Button></DialogContent></Dialog>
     <VariantDetailModalHost variantId={variantId} onClose={closeDetail} />
   </>;
 }

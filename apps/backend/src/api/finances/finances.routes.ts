@@ -5,6 +5,7 @@ import { httpGetMargin } from './finances.margin.controller.js';
 import { httpGetSkuMargin } from './finances.margin.sku.controller.js';
 import { authenticateToken } from '@lasyncro/backend-core/middleware/auth.middleware.js';
 import { requireFt2 } from '../../middleware/require-ft2.middleware.js';
+import { requireAction } from '../../middleware/require-action.middleware.js';
 import { httpGetMarginTrend } from './finances.margin.trend.controller.js';
 import { httpGetFinancesIntelligence } from './finances.intelligence.controller.js';
 
@@ -13,7 +14,7 @@ import { httpGetFinancesIntelligence } from './finances.intelligence.controller.
  /**
   * FT2 read-only exposure for Finances.
   */
- router.get('/ft2', authenticateToken, requireFt2, financesFt2Controller);
+ router.get('/ft2', authenticateToken, requireFt2, requireAction('finances:sensitive:read'), financesFt2Controller);
 
  /**
  * Finances — Epistemic (Additive)
@@ -24,6 +25,7 @@ import { httpGetFinancesIntelligence } from './finances.intelligence.controller.
 router.get(
   '/epistemic',
   authenticateToken,
+  requireAction('finances:sensitive:read'),
   financesEpistemicController
 );
 
@@ -36,6 +38,7 @@ router.get(
   '/margin',
   authenticateToken,
   requireFt2,
+  requireAction('finances:sensitive:read'),
   httpGetMargin
 );
 
@@ -48,6 +51,7 @@ router.get(
   '/margin/sku',
   authenticateToken,
   requireFt2,
+  requireAction('finances:sensitive:read'),
   httpGetSkuMargin
 );
 
@@ -60,6 +64,7 @@ router.get(
   '/margin/trend',
   authenticateToken,
   requireFt2,
+  requireAction('finances:sensitive:read'),
   httpGetMarginTrend
 );
 
@@ -72,6 +77,7 @@ router.get(
   '/intelligence',
   authenticateToken,
   requireFt2,
+  requireAction('finances:sensitive:read'),
   httpGetFinancesIntelligence
 );
 

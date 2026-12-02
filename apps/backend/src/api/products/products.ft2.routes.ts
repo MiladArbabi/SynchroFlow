@@ -5,6 +5,7 @@ import { getProductsOperatorSummaryHandler } from './products.operator.controlle
 import { authenticateToken } from '@lasyncro/backend-core/middleware/auth.middleware.js';
 import { requireFt2 } from '../../middleware/require-ft2.middleware.js';
 import { requireCapability } from '../../middleware/require-entitlement.middleware.js';
+import { requireAction } from '../../middleware/require-action.middleware.js';
 import { httpPatchVariantCost, httpGetVariantCosts, httpBulkUpdateVariantCosts } from './products.cost.controller.js';
 import { getProductsWmsReadinessHandler } from './products.wms-readiness.controller.js';
 import { getProductsCatalogHandler } from './products.catalog.controller.js';
@@ -73,6 +74,7 @@ router.patch(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireAction('products:cost:write'),
   httpPatchVariantCost
 );
 
@@ -86,6 +88,7 @@ router.get(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireAction('finances:sensitive:read'),
   httpGetVariantCosts
 );
 
@@ -98,6 +101,7 @@ router.post(
   authenticateToken,
   requireFt2,
   requireCapability('inventory.core'),
+  requireAction('products:cost:write'),
   httpBulkUpdateVariantCosts
 );
 

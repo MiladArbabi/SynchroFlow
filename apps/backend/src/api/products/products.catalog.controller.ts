@@ -8,6 +8,19 @@
 
 import { Request, Response } from 'express';
 import db, { withTenant } from '@lasyncro/backend-core/db.js';
+import { isActionAllowed } from '../../services/permissions/permissionCache.service.js';
+
+/** Owner-ratified financial visibility: fails closed; same per-role check as requireAction. */
+async function canReadSensitiveFinances(req: Request): Promise<boolean> {
+  const shopId = req.user?.shopId;
+  const roles = req.user?.roles;
+  if (!shopId || !Array.isArray(roles) || roles.length === 0) return false;
+  for (const role of roles) {
+    if (await isActionAllowed(shopId, 'finances:sensitive:read', role)) return true;
+  }
+  return false;
+}
+
 
 export async function getProductsCatalogHandler(
   req: Request,
@@ -60,13 +73,15 @@ export async function getProductsCatalogHandler(
 
     // PostgreSQL SUM(integer) is bigint and numeric costs arrive as strings.
     // The Items wire contract exposes numbers while retaining absent truth.
-    res.status(200).json({ variants: rows.map(row => ({
+    // Owner-ratified: purchase cost and cost coverage are owner/admin only.
+    const costVisible = await canReadSensitiveFinances(req);
+    res.status(200).json({ variants: rows.map(({ unit_cost, cost_state, ...row }) => ({
       ...row,
+      ...(costVisible ? { unit_cost: unit_cost == null ? null : Number(unit_cost), cost_state } : {}),
       on_hand_quantity: row.on_hand_quantity == null ? null : Number(row.on_hand_quantity),
       available_quantity: row.available_quantity == null ? null : Number(row.available_quantity),
       reserved_quantity: row.reserved_quantity == null ? null : Number(row.reserved_quantity),
       sellable_quantity: row.sellable_quantity == null ? null : Number(row.sellable_quantity),
-      unit_cost: row.unit_cost == null ? null : Number(row.unit_cost),
     })) });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';

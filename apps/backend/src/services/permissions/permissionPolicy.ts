@@ -114,6 +114,12 @@ export const ACTION_ROLE_MAP: Record<string, string[]> = {
   // ── SHOPIFY BILLING ────────────────────────────────────────
   'shopify-billing:read':     ['owner', 'admin'],
   'shopify-billing:write':    ['owner'],
+  // ── FINANCIAL AUTHORITY (SF-INTEGRATION-FINANCIAL-AUTHORIZATION) ──────────
+  // Independent owner/admin boundaries: viewing purchase/landed cost, margin,
+  // revenue analytics and profitability is separate from editing product cost.
+  // Selling prices, order values/totals and invoices stay operator-visible.
+  'finances:sensitive:read':  ['owner', 'admin'],
+  'products:cost:write':      ['owner', 'admin'],
 };
 
 export const LOCKED_ACTIONS = new Set([
@@ -137,4 +143,7 @@ export const LOCKED_ACTIONS = new Set([
   // GH-1223: ratified owner/admin Orders write boundaries — never configurable.
   'orders:execute',
   'orders:shipping-address:write',
+  // SF-INTEGRATION-FINANCIAL-AUTHORIZATION: owner-ratified financial boundaries — never configurable.
+  'finances:sensitive:read',
+  'products:cost:write',
 ]);

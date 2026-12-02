@@ -6211,9 +6211,22 @@ async function resolveQuickScanUnit(
 }
 
 // Read-only scanner. The unit result is opt-in for existing clients.
+/** Owner-ratified financial visibility: fails closed; same per-role check as requireAction. */
+async function canReadSensitiveFinances(req: Request): Promise<boolean> {
+  const shopId = req.user?.shopId;
+  const roles = req.user?.roles;
+  if (!shopId || !Array.isArray(roles) || roles.length === 0) return false;
+  for (const role of roles) {
+    if (await isActionAllowed(shopId, 'finances:sensitive:read', role)) return true;
+  }
+  return false;
+}
+
 export const httpScanResolve = async (req: Request, res: Response) => {
   const shopId = req.user?.shopId;
   if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
+  // Owner-ratified: purchase cost is owner/admin only; identification is unchanged.
+  const costVisible = await canReadSensitiveFinances(req);
 
   const { scanned_value, include_unit } = req.body;
   if (typeof scanned_value !== 'string' || !scanned_value.trim()) {
@@ -6358,7 +6371,7 @@ export const httpScanResolve = async (req: Request, res: Response) => {
           lasyncro_variant_id: lasyncroVariantId,
           variant_title: variant?.title ?? null,
           sku: variant?.sku ?? null,
-          unit_cost: variant?.unit_cost ?? null,
+          ...(costVisible ? { unit_cost: variant?.unit_cost ?? null } : {}),
           stage,
           inventory,
           total_on_hand: inventory.reduce((s: number, i: { on_hand_quantity: number }) => s + i.on_hand_quantity, 0),

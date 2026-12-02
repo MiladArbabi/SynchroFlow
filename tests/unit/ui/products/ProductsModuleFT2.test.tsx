@@ -167,6 +167,31 @@ describe('ProductsModuleFT2 — live intelligence map layout', () => {
     );
   }
 
+  // Owner-ratified financial visibility (no-map branch renders the inventory pulse).
+  function renderNoMap(canViewFinancials?: boolean) {
+    const fin = { ...operatorSummary, finances: { ...operatorSummary.finances, stocked_out_margin_variants: [] } };
+    return render(
+      <MemoryRouter>
+        <ProductsModuleFT2
+          {...baseProps}
+          operatorSummary={fin as ProductsModuleFT2Props['operatorSummary']}
+          {...(canViewFinancials === undefined ? {} : { canViewFinancials })}
+        />
+      </MemoryRouter>
+    );
+  }
+
+  it('hides the Margin at risk tile unless financial visibility is explicitly granted', () => {
+    const { unmount } = renderNoMap(false);
+    expect(screen.queryByText('Margin at risk')).toBeNull();
+    unmount();
+    const r2 = renderNoMap();
+    expect(screen.queryByText('Margin at risk')).toBeNull();
+    r2.unmount();
+    renderNoMap(true);
+    expect(screen.getByText('Margin at risk')).toBeInTheDocument();
+  });
+
   it('renders the supplied map surface beside an accessible Inventory state region with the six canonical states', () => {
     renderWithMap();
 

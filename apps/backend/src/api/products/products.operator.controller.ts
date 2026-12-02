@@ -1,6 +1,7 @@
 // apps/backend/src/api/products/products.operator.controller.ts
 import { Request, Response } from 'express';
 import { getProductsOperatorSummary } from '../../services/products-operator/ProductsOperatorSummary.provider.js';
+import { isActionAllowed } from '../../services/permissions/permissionCache.service.js';
 import {
   FT2DateRangePreset,
   resolveFt2PeriodFromPreset,
@@ -8,6 +9,17 @@ import {
 } from '@lasyncro/backend-core/utils/ft2Period.js';
 import { isValidTier } from '@lasyncro/backend-core/config/tiers.js';
 import { tierDataWindowSince } from '@lasyncro/backend-core/utils/tierDataWindow.js';
+
+/** Owner-ratified financial visibility: fails closed; same per-role check as requireAction. */
+async function canReadSensitiveFinances(req: Request): Promise<boolean> {
+  const shopId = req.user?.shopId;
+  const roles = req.user?.roles;
+  if (!shopId || !Array.isArray(roles) || roles.length === 0) return false;
+  for (const role of roles) {
+    if (await isActionAllowed(shopId, 'finances:sensitive:read', role)) return true;
+  }
+  return false;
+}
 
 /**
  * GET /api/v1/modules/products/operator-summary
@@ -62,7 +74,13 @@ export async function getProductsOperatorSummaryHandler(
       : period;
     const summary = await getProductsOperatorSummary({ shopId, period: clampedPeriod });
 
-    res.status(200).json(summary);
+    // Owner-ratified: margin-at-risk and cost coverage are owner/admin only.
+    // Dead capital and inventory value are unit_cost x available_quantity valuations.
+    res.status(200).json((await canReadSensitiveFinances(req)) ? summary : {
+      ...summary,
+      finances: null,
+      demand: summary.demand ? { ...summary.demand, dead_capital_value: null, total_inventory_value: null } : summary.demand,
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     console.error('[PRODUCTS_OPERATOR_SUMMARY_FAILED]', { error: message });

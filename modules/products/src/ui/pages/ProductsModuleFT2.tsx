@@ -203,6 +203,8 @@ export interface ProductsModuleFT2DataProps {
   dependency?: unknown;
   supplyCounts?: unknown;
   currency?: CurrencyContext;
+  /** Owner-ratified financial visibility. Defaults to hidden (fail closed). */
+  canViewFinancials?: boolean;
 }
 
 export type ProductsModuleFT2Props = ProductsModuleFT2DataProps;
@@ -601,6 +603,7 @@ export default function ProductsModuleFT2(props: ProductsModuleFT2Props) {
     operatorSummary, currency, onExport, mapContent,
     inventoryState, suppressInventoryState = false,
     inventoryStateStatus = 'ready', onRetryInventoryState,
+    canViewFinancials = false,
   } = props;
 
   const fmt$ = (n: number | null | undefined): string =>
@@ -616,7 +619,7 @@ export default function ProductsModuleFT2(props: ProductsModuleFT2Props) {
 
   // PULSE-02A: PulseCard owns severity ordering and token colors.
   // This page only maps authoritative inventory facts to their operational tone.
-  const inventoryPulseRows: PulseCardRowData[] = [
+  const allInventoryPulseRows: PulseCardRowData[] = [
     {
       id: 'ready-to-sell',
       label: 'Ready to sell',
@@ -664,6 +667,9 @@ export default function ProductsModuleFT2(props: ProductsModuleFT2Props) {
         : 'neutral',
     },
   ];
+  const inventoryPulseRows = canViewFinancials
+    ? allInventoryPulseRows
+    : allInventoryPulseRows.filter(row => row.id !== 'margin-at-risk' && row.id !== 'dead-capital');
 
   return (
     <Box sx={{ p: { xs: 2, md: '24px 40px' }, minHeight: '100%', bgcolor: 'var(--bg)' }}>
@@ -810,7 +816,7 @@ export default function ProductsModuleFT2(props: ProductsModuleFT2Props) {
                 })
                 .slice(0, 4)
                 .map(v => {
-                  const fin = os.finances?.stocked_out_margin_variants.find(f => f.lasyncro_variant_id === v.lasyncro_variant_id);
+                  const fin = !canViewFinancials ? undefined : os.finances?.stocked_out_margin_variants.find(f => f.lasyncro_variant_id === v.lasyncro_variant_id);
                   return (
                     <ActionRow
                       key={v.lasyncro_variant_id}
@@ -862,7 +868,7 @@ export default function ProductsModuleFT2(props: ProductsModuleFT2Props) {
               )}
 
               {/* Priority 5: dead capital */}
-              {os.demand && os.demand.dead_capital_value > 0 && (
+              {canViewFinancials && os.demand && os.demand.dead_capital_value > 0 && (
                 <ActionRow
                   dot="optimize"
                   label={`${fmt$(os.demand.dead_capital_value)} in non-moving stock`}

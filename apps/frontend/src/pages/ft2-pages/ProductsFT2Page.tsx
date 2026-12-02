@@ -13,7 +13,7 @@
 //   /products/wms-readiness → WMS Readiness (pickability, variance, shrinkage)
 
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Box, Typography } from '@mui/material';
 import { ModuleTabBar } from '../../components/ModuleTabBar';
@@ -41,6 +41,7 @@ import { useFloorPlanning } from '../floor-planning/useFloorPlanning';
 import { hasOperationalFloor } from '../floor-planning/operationalFloor';
 import { useWarehouseGridOccupancy } from '../floor-planning/useWarehouseGrid';
 import useConfig from 'hooks/useConfig';
+import { AuthContext } from 'contexts/AuthContext';
 import { parentInventoryInspection } from '../floor-planning/parentInventoryInspection';
 
 const __DEV__ = import.meta.env.DEV;
@@ -174,11 +175,13 @@ function InventoryIntelligenceView({
   operatorQuery,
   currency,
   onExport,
+  canViewFinancials,
 }: {
   snapshotQuery: ReturnType<typeof useProductsFt2Snapshot>;
   operatorQuery: ReturnType<typeof useProductsOperatorSummary>;
   currency: CurrencyContext;
   onExport: () => void | Promise<void>;
+  canViewFinancials: boolean;
 }) {
   const navigate = useNavigate();
 
@@ -473,6 +476,7 @@ function InventoryIntelligenceView({
       onRetryInventoryState={() => { void operatorQuery.refetch(); }}
       suppressInventoryState={isOpsConsoleOpen}
       onExport={onExport}
+      canViewFinancials={canViewFinancials}
     />
   );
 }
@@ -502,6 +506,10 @@ export default function ProductsFT2Page() {
   const [exportDrawerOpen, setExportDrawerOpen] = useState(false);
   const { displayCurrency, locale, tier } = useEntitlements();
   const { rates } = useExchangeRates();
+  // Owner-ratified: costs, margins and cost entry are owner/admin only (backend enforces).
+  // Fails closed: no auth context means no financial visibility.
+  const role = useContext(AuthContext)?.user?.role;
+  const canViewFinancials = role === 'owner' || role === 'admin';
 
   // P0-A3-4: the Inventory management subtree is owned by `inventory.core`.
   // LifecycleRouteHost mounts this component at `/inventory/*`, so ONE gate here
@@ -522,12 +530,13 @@ export default function ProductsFT2Page() {
             operatorQuery={operatorQuery}
             currency={{ displayCurrency, locale, rates }}
             onExport={async () => setExportDrawerOpen(true)}
+            canViewFinancials={canViewFinancials}
           />
         } />
 
         <Route path="/items"          element={<ProductsCatalogPage range={range} onChange={setRange} />} />
         <Route path="/catalog"        element={<LegacyItemsRedirect />} />
-        <Route path="/costs"          element={<LegacyItemsRedirect defaultFilter="missing-cost" />} />
+        <Route path="/costs"          element={<LegacyItemsRedirect defaultFilter={canViewFinancials ? 'missing-cost' : undefined} />} />
         <Route path="/data-quality"   element={<LegacyDataQualityRedirect />} />
         <Route path="*"               element={<Navigate to="/inventory" replace />} />
       </Routes>

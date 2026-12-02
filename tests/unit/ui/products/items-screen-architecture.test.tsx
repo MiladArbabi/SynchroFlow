@@ -17,6 +17,15 @@ const mockIsometricCanvas = jest.fn((props: Record<string, unknown>) => (
   <div data-testid="isometric-canvas" data-focused-bins={JSON.stringify(props.focusedBins)} />
 ));
 
+// Owner-ratified financial visibility: these ledger/detail contracts are the
+// owner/admin view by default; operator cases set mockAuthRole explicitly.
+let mockAuthRole: string | undefined = 'owner';
+jest.mock('contexts/AuthContext', () => {
+  const R = jest.requireActual('react');
+  return { AuthContext: R.createContext({ get user() { return mockAuthRole ? { role: mockAuthRole } : null; } }) };
+});
+beforeEach(() => { mockAuthRole = 'owner'; });
+
 jest.mock('pages/products/useProductsCatalog', () => ({
   useProductsCatalog: () => mockUseProductsCatalog(),
 }));
@@ -427,5 +436,49 @@ describe('GH-1208 Items visual correction behavior', () => {
     expect(within(quick).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('Not yet received')).toBeInTheDocument();
     expect(screen.getByText('Charcoal / M')).toBeInTheDocument();
+  });
+});
+
+describe('Owner-ratified financial visibility — operator Items ledger', () => {
+  beforeEach(() => { mockAuthRole = 'operator'; });
+
+  it('hides the Unit cost column, Missing cost triage and cost import from operators', () => {
+    renderCatalog('/inventory/catalog');
+    expect(screen.queryByText(/^Unit cost$/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Missing cost/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Bulk/ })).toBeNull();
+    expect(screen.queryByText('Import costs CSV')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    expect(screen.queryByRole('menuitem', { name: 'Missing cost' })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: 'Not received' })).toBeInTheDocument();
+  });
+
+  it('keeps operational columns for operators', () => {
+    renderCatalog('/inventory/catalog');
+    for (const label of [/^Item$/i, /^Identity$/i, /^On[ -]hand$/i, /^Available$/i, /^Signal$/i]) {
+      expect(screen.queryAllByText(label).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('treats a direct missing-cost filter URL as All for operators', () => {
+    renderCatalog('/inventory/catalog?filter=missing-cost');
+    expect(within(screen.getByRole('group', { name: 'Item filters' })).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('redirects a direct legacy Costs URL to plain Items for operators', async () => {
+    renderInventory('/inventory/costs?search=merino#cost');
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/inventory/items?search=merino#cost'));
+  });
+
+  it('fails closed without an authenticated session', () => {
+    mockAuthRole = undefined;
+    renderCatalog('/inventory/catalog');
+    expect(screen.queryByText(/^Unit cost$/i)).toBeNull();
+  });
+
+  it('admin keeps the owner financial view', () => {
+    mockAuthRole = 'admin';
+    renderCatalog('/inventory/catalog');
+    expect(screen.queryAllByText(/^Unit cost$/i).length).toBeGreaterThan(0);
   });
 });
