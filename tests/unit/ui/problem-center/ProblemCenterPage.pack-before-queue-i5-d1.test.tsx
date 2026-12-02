@@ -110,6 +110,11 @@ function arrangeHttp(problemCenterResponses: Deferred[]) {
         },
       });
     }
+    // Scan & Act access gate (GET /problem-center/access, problemBinRegistration.controller):
+    // owner/admin hold 'management' authority; the operator here holds an access grant.
+    if (url === '/api/v1/wms/problem-center/access') {
+      return Promise.resolve({ data: { enabled: true, can_access: true, can_resolve: true, can_manage_access: mockRole !== 'operator' } });
+    }
     if (url === PROBLEM_CENTER_URL) {
       const next = problemCenterResponses.shift();
       return next ? next.promise : new Promise(() => {});

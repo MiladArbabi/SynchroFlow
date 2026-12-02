@@ -170,12 +170,17 @@ function countTasks() {
     line_count: 1, counted_count: 0,
   }));
 }
-// WMS-OPS-OWNER-1A-ALIGNMENT — Reconcile inventory is the single management
-// inventory-maintenance entry; with Count work due it opens the Count reveal.
+// Pack × Scan & Act integration — due Count work is revealed by the header's
+// "Count tasks (N)" control; Reconcile Inventory moved into the Free Scan launcher.
 function revealCountTasks(root: HTMLElement = document.body) {
-  const reconcile = within(root).getByRole('button', { name: /^reconcile inventory$/i });
-  if (reconcile.getAttribute('aria-expanded') !== 'true') fireEvent.click(reconcile);
-  return reconcile;
+  const control = within(root).getByRole('button', { name: /^count tasks \(\d+\)$/i });
+  if (control.getAttribute('aria-expanded') !== 'true') fireEvent.click(control);
+  return control;
+}
+function openReconcileFromFreeScan() {
+  fireEvent.click(screen.getByRole('button', { name: /^free scan$/i }));
+  const launcher = screen.getByRole('dialog', { name: 'Free Scan' });
+  fireEvent.click(within(launcher).getByRole('button', { name: 'Reconcile Inventory' }));
 }
 
 // ── Ratified-IA harness: real page, role from AuthContext, URL observed ──
@@ -617,10 +622,10 @@ describe('G — canonical Ops Console state preserves the real Quick Scan', () =
   // WMS-OPS-OWNER-1A-VISUAL-PARITY-02 — superseded "suppresses visibility":
   // Operations stays visibly present underneath the Console overlay (same
   // nodes, same geometry); only interaction is withdrawn via a shared inert root.
-  it('open Console keeps Quick Scan and Reconcile mounted and visible underneath, under one inert Operations ancestor', () => {
+  it('open Console keeps Quick Scan and Free Scan mounted and visible underneath, under one inert Operations ancestor', () => {
     renderOperations();
     const input = scanner();
-    const reconcile = screen.getByRole('button', { name: /^reconcile inventory$/i });
+    const reconcile = screen.getByRole('button', { name: /^free scan$/i });
     toggleConsole();
     expect(input).toBeInTheDocument();
     expect(reconcile).toBeInTheDocument();
@@ -631,7 +636,7 @@ describe('G — canonical Ops Console state preserves the real Quick Scan', () =
     expect(inertRoot!.contains(reconcile)).toBe(true);
     toggleConsole();
     expect(scanner()).toBe(input);
-    expect(screen.getByRole('button', { name: /^reconcile inventory$/i })).toBe(reconcile);
+    expect(screen.getByRole('button', { name: /^free scan$/i })).toBe(reconcile);
     expect(input.closest('[inert]')).toBeNull();
     expect(input).toBeVisible();
     expect(input).toBeEnabled();
@@ -663,6 +668,23 @@ describe('G — canonical Ops Console state preserves the real Quick Scan', () =
     toggleConsole();
     act(() => { jest.advanceTimersByTime(150); });
     expect(focus).not.toHaveBeenCalled();
+    expect(input).not.toHaveFocus();
+  });
+
+  // Integration review (scanner focus ownership): the pending initial autofocus
+  // must not pull focus out of a surface that already owns it — here the Free
+  // Scan launcher the user opened before the timer fired.
+  it('pending scanner autofocus never steals focus from an open Free Scan launcher', () => {
+    jest.useFakeTimers();
+    renderOperations();
+    const input = scanner();
+    fireEvent.click(screen.getByRole('button', { name: /^free scan$/i }));
+    const launcher = screen.getByRole('dialog', { name: 'Free Scan' });
+    const tile = within(launcher).getByRole('button', { name: 'Scan Info' });
+    tile.focus();
+    expect(tile).toHaveFocus();
+    act(() => { jest.advanceTimersByTime(150); });
+    expect(tile).toHaveFocus();
     expect(input).not.toHaveFocus();
   });
 
@@ -844,28 +866,33 @@ describe('SF-QUICK-SCAN-ENTITY-MODAL-001 — Quick Scan results open in the shar
   });
 });
 
-describe('H — Reconcile inventory preserves Count and reconciliation authority outside the lifecycle', () => {
-  it('Reconcile inventory is the single management inventory-maintenance control, outside every lifecycle stage', () => {
+describe('H — inventory maintenance preserves Count and reconciliation authority outside the lifecycle', () => {
+  it('Free Scan is the single management inventory-maintenance entry and Count tasks sit outside every lifecycle stage', () => {
     renderOperationsAs('owner', lifecycleWms({ recountTasks: countTasks() }), readyOrders);
     expect(screen.queryByRole('button', { name: /^inventory checks\b/i })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /^reconcile inventory$/i })).toHaveLength(1);
-    const reconcile = screen.getByRole('button', { name: /^reconcile inventory$/i });
-    for (const name of STAGES) expect(stageRegion(name).contains(reconcile)).toBe(false);
+    expect(screen.queryByRole('button', { name: /^reconcile inventory$/i })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^free scan$/i })).toHaveLength(1);
+    const freeScan = screen.getByRole('button', { name: /^free scan$/i });
+    const count = screen.getByRole('button', { name: /^count tasks \(6\)$/i });
+    for (const name of STAGES) {
+      expect(stageRegion(name).contains(freeScan)).toBe(false);
+      expect(stageRegion(name).contains(count)).toBe(false);
+    }
   });
 
-  it('Count due: Reconcile opens the bounded Count reveal with full count and reset after collapse', () => {
+  it('Count due: Count tasks opens the bounded Count reveal with full count and reset after collapse', () => {
     render(<WmsModuleFT2 {...baseProps({ canManageRecount: true, recountTasks: countTasks() })} />);
-    const reconcile = revealCountTasks();
-    expect(reconcile).toHaveAccessibleDescription(/\b6 due\b/i);
+    const control = revealCountTasks();
+    expect(control).toHaveAccessibleName('Count tasks (6)');
     expect(screen.getAllByRole('button', { name: /^start count$/i })).toHaveLength(4);
     fireEvent.click(screen.getByText('See 2 more'));
     expect(screen.getAllByRole('button', { name: /^start count$/i })).toHaveLength(6);
-    fireEvent.click(reconcile);
-    fireEvent.click(reconcile);
+    fireEvent.click(control);
+    fireEvent.click(control);
     expect(screen.getAllByRole('button', { name: /^start count$/i })).toHaveLength(4);
   });
 
-  it('Count due: Start count via Reconcile still enters the exact task without a reconciliation write', async () => {
+  it('Count due: Start count via Count tasks still enters the exact task without a reconciliation write', async () => {
     const props = baseProps({ canManageRecount: true, recountTasks: countTasks(), onCountSessionEnter: jest.fn(),
       onFetchCountingLines: jest.fn().mockResolvedValue([]), onFetchCountingFindings: jest.fn().mockResolvedValue([]),
     });
@@ -876,12 +903,10 @@ describe('H — Reconcile inventory preserves Count and reconciliation authority
     expect(props.onCreateCountingTask).not.toHaveBeenCalled();
   });
 
-  it('locked: the unified Reconcile control keeps upgrade gating and makes no Count or reconciliation requests', () => {
+  it('locked: Reconcile Inventory in Free Scan keeps upgrade gating and makes no Count or reconciliation requests', () => {
     const props = baseProps({ canManageRecount: true, recountLocked: true, recountTasks: countTasks(), onRecountUpgrade: jest.fn() });
     render(<WmsModuleFT2 {...props} />);
-    const reconcile = screen.getByRole('button', { name: /^reconcile inventory$/i });
-    expect(reconcile).toHaveAccessibleDescription(/\b6 due\b/i);
-    fireEvent.click(reconcile);
+    openReconcileFromFreeScan();
     expect(props.onRecountUpgrade).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: /^start count$/i })).not.toBeInTheDocument();
     expect(props.onFetchCountingPreview).not.toHaveBeenCalled();
@@ -889,10 +914,13 @@ describe('H — Reconcile inventory preserves Count and reconciliation authority
     expect(props.onCreateCountingTask).not.toHaveBeenCalled();
   });
 
-  it('0 due: unlocked Reconcile retains its preview action without creating a task merely on open', async () => {
+  it('0 due: unlocked Reconcile Inventory retains its preview action without creating a task merely on open', async () => {
     const props = baseProps({ canManageRecount: true, recountTasks: [], onFetchCountingPreview: jest.fn().mockResolvedValue([]), onFetchCountingAssignees: jest.fn().mockResolvedValue([]) });
     render(<WmsModuleFT2 {...props} />);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^reconcile inventory$/i })); });
+    expect(screen.queryByRole('button', { name: /^count tasks/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^free scan$/i }));
+    const launcher = screen.getByRole('dialog', { name: 'Free Scan' });
+    await act(async () => { fireEvent.click(within(launcher).getByRole('button', { name: 'Reconcile Inventory' })); });
     expect(props.onFetchCountingPreview).toHaveBeenCalledTimes(1);
     expect(props.onFetchCountingAssignees).toHaveBeenCalledTimes(1);
     expect(props.onCreateCountingTask).not.toHaveBeenCalled();

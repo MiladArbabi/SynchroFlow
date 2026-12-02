@@ -3388,7 +3388,10 @@ function WmsModuleFT2Inner({
     if (!shouldFocus) return;
 
     scannerFocusTimerRef.current = setTimeout(() => {
-      if (!activeSession && !isOpsConsoleOpen) {
+      // Only claim focus nobody owns: Scan & Act's Free Scan restoration and
+      // any open dialog keep theirs.
+      const unowned = document.activeElement === null || document.activeElement === document.body;
+      if (!activeSession && !isOpsConsoleOpen && unowned) {
         quickScanInputRef.current?.focus();
       }
 

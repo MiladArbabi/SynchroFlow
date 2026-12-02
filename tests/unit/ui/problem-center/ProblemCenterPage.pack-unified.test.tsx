@@ -59,6 +59,11 @@ function arrange() {
       return Promise.resolve({ data: { shopId: 1, modules: [], flags: [], tier: 'growth', trialEndsAt: null, subscriptionStatus: 'active',
         displayCurrency: 'USD', locale: 'en-US', billingCurrency: 'USD', billingProvider: 'shopify' } });
     }
+    // Scan & Act access gate (GET /problem-center/access, problemBinRegistration.controller):
+    // owner/admin hold 'management' authority; the operator here holds an access grant.
+    if (url === '/api/v1/wms/problem-center/access') {
+      return Promise.resolve({ data: { enabled: true, can_access: true, can_resolve: true, can_manage_access: mockRole !== 'operator' } });
+    }
     if (url === '/api/v1/wms/problem-center') return Promise.resolve({ data: JSON.parse(JSON.stringify(projection)) });
     if (/decision-requests/.test(url)) return Promise.resolve({ data: { requests: [], total: 0 } });
     return Promise.resolve({ data: {} });
@@ -201,6 +206,9 @@ it('polling does not reset scanner input or focus', async () => {
     lines: [{ ...S3.lines[0], lasyncro_line_item_id: 'line-m', exception_type: 'short_pick', defect_units: [], replacement_required: 1, replacement_acquired: 0 }] };
   projection = { problem_tasks: [UNRELATED], pack_cycles: [MISSING] };
   mockGet.mockImplementation((url: string) => {
+    if (url === '/api/v1/wms/problem-center/access') {
+      return Promise.resolve({ data: { enabled: true, can_access: true, can_resolve: true, can_manage_access: mockRole !== 'operator' } });
+    }
     if (url === '/api/v1/wms/problem-center') return Promise.resolve({ data: JSON.parse(JSON.stringify(projection)) });
     if (/replacement/.test(url)) return Promise.resolve({ data: { outstanding_quantity: 1, product: { title: 'K', sku: 'K', barcode: 'B' },
       open_sources: [{ source_exception_id: 's', exception_type: 'short_pick', deficit: 1, acquired: 0, allowed_kinds: ['replacement_missing'] }],

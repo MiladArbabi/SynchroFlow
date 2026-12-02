@@ -107,7 +107,11 @@ function renderAs(role: 'owner' | 'admin' | 'operator', wms: Record<string, unkn
 const STAGES = ['Receive', 'Put away', 'Pick', 'Pack', 'Ship'] as const;
 const stageRegion = (name: string) => screen.getByRole('region', { name: new RegExp(`^${name}$`, 'i') });
 const scanner = () => screen.getByPlaceholderText(/scan an item or invoice barcode/i);
-const reconcile = () => screen.getByRole('button', { name: /^reconcile inventory$/i });
+// Pack × Scan & Act integration: the management inventory-maintenance entry is
+// Free Scan (its launcher holds Reconcile Inventory); due Count work is the
+// separate "Count tasks (N)" control. Both live in the Warehouse header.
+const freeScan = () => screen.getByRole('button', { name: /^free scan$/i });
+const countTasksControl = () => screen.queryByRole('button', { name: /^count tasks \(\d+\)$/i });
 const header = () => screen.getByRole('region', { name: /^warehouse$/i });
 const board = () => screen.getByRole('region', { name: /^(warehouse )?pipeline$/i });
 function isScrollContainer(node: Element) {
@@ -136,14 +140,19 @@ describe('fixture sanity — existing canonical stage grain (owned by lifecycle-
 });
 
 describe('A — compact Owner header composition', () => {
-  it.each(['owner', 'admin'] as const)('%s: one Warehouse header holds the heading, Quick Scan, Listening state and Reconcile', (role) => {
+  it.each(['owner', 'admin'] as const)('%s: one Warehouse header holds the heading, Quick Scan, Listening state, Free Scan and Count tasks', (role) => {
     renderAs(role);
     const composition = header();
     expect(within(composition).getByRole('heading', { name: /^warehouse$/i })).toBeInTheDocument();
     expect(composition).toContainElement(scanner());
     expect(within(composition).getByText(/^listening$/i)).toBeInTheDocument();
-    expect(composition).toContainElement(reconcile());
-    for (const name of STAGES) expect(stageRegion(name).contains(reconcile())).toBe(false);
+    expect(screen.getAllByRole('button', { name: /^free scan$/i })).toHaveLength(1);
+    expect(composition).toContainElement(freeScan());
+    expect(composition).toContainElement(countTasksControl());
+    for (const name of STAGES) {
+      expect(stageRegion(name).contains(freeScan())).toBe(false);
+      expect(stageRegion(name).contains(countTasksControl())).toBe(false);
+    }
   });
 
   it('default Owner overview has no Warehouse control shell and no Inventory checks dropdown', () => {
@@ -164,20 +173,18 @@ describe('B — operational summary', () => {
   });
 });
 
-describe('C — Reconcile stays outside the lifecycle with due-aware emphasis', () => {
-  it('0 due: available, states "0 due", secondary emphasis, and render creates no count task', () => {
+describe('C — inventory maintenance stays outside the lifecycle and is due-aware', () => {
+  it('0 due: no Count tasks control, Free Scan stays available, and render creates no count task', () => {
     renderAs('owner', ownerWms({ recountTasks: [] }));
-    const control = reconcile();
-    expect(control).toBeEnabled();
-    expect(control).toHaveAccessibleDescription(/\b0 due\b/i);
-    expect(control).toHaveAttribute('data-emphasis', 'secondary');
+    expect(countTasksControl()).not.toBeInTheDocument();
+    expect(freeScan()).toBeEnabled();
     expect(axiosInstance.post).not.toHaveBeenCalled();
     expect(axiosInstance.patch).not.toHaveBeenCalled();
   });
 
   it('>0 due: exposes the canonical open count-task total', () => {
     renderAs('owner');
-    expect(reconcile()).toHaveAccessibleDescription(new RegExp(`\\b${OPEN_COUNT_TASKS} due\\b`, 'i'));
+    expect(countTasksControl()).toHaveAccessibleName(`Count tasks (${OPEN_COUNT_TASKS})`);
   });
 });
 
@@ -235,7 +242,7 @@ describe('B — management Quick Scan is one compact 44px control', () => {
     for (const label of within(composition).queryAllByText(/^quick scan$/i)) expect(isVisuallyHidden(label)).toBe(true);
     expect(within(composition).queryByText(/look up anything in the warehouse/i)).not.toBeInTheDocument();
     expect(getComputedStyle(group).height).toBe('44px');
-    expect(getComputedStyle(reconcile()).height).toBe('44px');
+    expect(getComputedStyle(freeScan()).minHeight).toBe('44px');
   });
 
   it('operator control: existing operator scanner presentation is unchanged', () => {
@@ -395,7 +402,7 @@ describe('G — safe compact work-card layout family', () => {
 });
 
 describe('H — scan balance', () => {
-  it('44px scanner is width-capped, Listening never grows or shrinks, Reconcile matches at 44px', () => {
+  it('44px scanner is width-capped, Listening never grows or shrinks, header controls match at 44px', () => {
     renderAs('owner');
     const group = within(header()).getByRole('group', { name: /^quick scan$/i });
     const style = getComputedStyle(group);
@@ -406,7 +413,8 @@ describe('H — scan balance', () => {
     const pill = within(group).getByText(/^listening$/i).parentElement as HTMLElement;
     expect(['', '0']).toContain(getComputedStyle(pill).flexGrow);
     expect(getComputedStyle(pill).flexShrink).toBe('0');
-    expect(getComputedStyle(reconcile()).height).toBe('44px');
+    expect(getComputedStyle(freeScan()).minHeight).toBe('44px');
+    expect(getComputedStyle(countTasksControl() as HTMLElement).minHeight).toBe('44px');
   });
 });
 

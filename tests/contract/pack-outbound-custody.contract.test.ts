@@ -127,6 +127,9 @@ function harness(options: {
     inspectRegistration,
     assertProblemBinBacking,
     writeAuditLog: async () => undefined,
+    // Scan & Act terminal-noncommitment guard (composed into registerExactUnit):
+    // the operation is open; the guard itself is covered by Scan & Act's suites.
+    assertScanActOperationOpen: async () => undefined,
     uuidv5: (value: string) => value,
     NS: 'namespace'
   };

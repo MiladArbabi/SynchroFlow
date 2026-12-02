@@ -29,11 +29,13 @@ function openLauncher() {
   return screen.getByRole('dialog', { name: 'Free Scan' });
 }
 beforeEach(() => localStorage.clear());
+const quickScan = () => screen.getByPlaceholderText('Scan an item or invoice barcode');
 
 test('one dashboard entry opens exactly four ordered modes without placeholders', () => {
   render(<WmsModuleFT2 {...props()} />);
   expect(screen.getAllByRole('button', { name: 'Free Scan' })).toHaveLength(1);
-  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  // Integration: Pack's read-only Quick Scan is retained on the dashboard; it is the only textbox.
+  expect(screen.getAllByRole('textbox')).toEqual([quickScan()]);
   expect(screen.queryByRole('button', { name: /Problem Bin|Reconcile inventory/i })).not.toBeInTheDocument();
   const dialog = openLauncher();
   const tiles = within(dialog).getByRole('list', { name: 'Free Scan modes' });
@@ -63,7 +65,9 @@ test('Scan Info handoff closes launcher, focuses scanner and uses only the exist
   expect(p.onConfirmStow).not.toHaveBeenCalled();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Free Scan' })).toHaveFocus());
-  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  // Scan Info's scanner is gone; only the retained Quick Scan remains, and it did not take focus.
+  expect(screen.getAllByRole('textbox')).toEqual([quickScan()]);
+  expect(quickScan()).not.toHaveFocus();
 });
 
 test('Reconcile Inventory closes launcher before existing management setup opens', async () => {

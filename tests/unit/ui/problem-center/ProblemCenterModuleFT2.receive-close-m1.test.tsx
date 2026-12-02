@@ -29,6 +29,8 @@ import { receiveUnitActions, taskToItem } from '../../../../modules/problem-cent
 
 const mockGet = jest.fn();
 jest.mock('api/axiosConfig', () => ({ axiosInstance: { get: (...a: unknown[]) => mockGet(...a) } }));
+// useProblemCenter keys its query by the authenticated shop/user (Scan & Act session scoping).
+jest.mock('contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 7, shop_id: 1, role: 'owner' } }) }));
 
 import { useProblemCenter } from 'pages/problem-center/useProblemCenter';
 
