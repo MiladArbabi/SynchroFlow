@@ -6,6 +6,23 @@ import { resolveTier } from '../../middleware/require-entitlement.middleware.js'
 import { standardContextForTier } from '@lasyncro/commercial-policy';
 import { resolveCommercialActionContext } from '../../services/alerts/resolveCommercialActionContext.js';
 import { resolveAlertAction, type AlertAction, type AlertActionInput } from '../../services/alerts/alertActionResolver.js';
+import { isActionAllowed } from '../../services/permissions/permissionCache.service.js';
+
+/** Owner-ratified financial visibility: fails closed; same per-role check as requireAction. */
+async function canReadSensitiveFinances(req: Request): Promise<boolean> {
+  const shopId = req.user?.shopId;
+  const roles = req.user?.roles;
+  if (!shopId || !Array.isArray(roles) || roles.length === 0) return false;
+  for (const role of roles) {
+    if (await isActionAllowed(shopId, 'finances:sensitive:read', role)) return true;
+  }
+  return false;
+}
+
+/** Stock reorder alerts store revenue_impact = unit_cost x suggested qty (purchase spend). */
+function isCostDerivedImpact(alert: { category?: unknown; alert_type?: unknown }): boolean {
+  return alert.category === 'stock_reorder' || alert.alert_type === 'stockout_risk';
+}
 
 /**
  * ALERTS CONTROLLER
@@ -117,7 +134,10 @@ export const httpGetAlerts = async (req: Request, res: Response) => {
 
     // STOCK-PROTECT-03 Slice 3A: resolved ONCE per request, not per row.
     const commercialContext = resolveCommercialActionContext(standardContextForTier(resolveTier(req)));
-    const data = alerts.map((alert) => withStockProtectionAction(alert, commercialContext));
+    const costVisible = await canReadSensitiveFinances(req);
+    const data = alerts
+      .map((alert) => (costVisible || !isCostDerivedImpact(alert) ? alert : { ...alert, revenue_impact: null }))
+      .map((alert) => withStockProtectionAction(alert, commercialContext));
 
     return res.status(200).json({
       data,

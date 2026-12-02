@@ -31,7 +31,7 @@ export type DemandSummary = {
   warning_reorder_count: number;
   stockout_count: number;
   avg_days_of_stock: number | null;
-  total_inventory_value: number;
+  total_inventory_value: number | null;
 };
 
 export type DemandData = {

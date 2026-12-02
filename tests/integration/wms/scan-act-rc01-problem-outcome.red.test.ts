@@ -331,7 +331,7 @@ describe('RC06B Starter Scan Info and downgrade boundaries', () => {
   expect(out.body.status).toBe('found');
   expect(Object.keys(out.body.matches[0]).sort()).toEqual(['barcode','image_url','kind','lsu','product_name','sku','variant','variant_id']);
   expect(out.body.matches[0].kind).toBe('lsu');
-  expect(out.body.matches[0].lsu).toEqual({identity:f.lasyncroUnitIds[0],status:'stowed',location_code:BIN});
+  expect(out.body.matches[0].lsu).toEqual({identity:f.lasyncroUnitIds[0],status:'stowed',location_code:BIN,receive:null,order:null});
   expect(out.body.matches[0]).not.toHaveProperty('stock');
   for(const term of ['unit_cost','reserved_quantity','receive_job','order_id','customer','movements']) expect(JSON.stringify(out.body)).not.toContain(term);
   expect((await request(app).get('/api/v1/wms/batches').set('Authorization',`Bearer ${token}`)).status).toBe(403);

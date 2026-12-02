@@ -76,7 +76,7 @@ import {
 import ProblemBinPresenceFlow, { type PhysicalPresenceAdapter } from '../components/ProblemBinPresenceFlow.js';
 import ProblemBinScanFlow from '../components/ProblemBinScanFlow.js';
 import FreeScanModeDialog, { type FreeScanMode } from '../components/FreeScanModeDialog.js';
-import ScanInfoDialog, { type ScanInfoResponse } from '../components/ScanInfoDialog.js';
+import ScanInfoDialog, { ScanEntityPresentation, scanMatchKindLabel, scanMatchName, type ScanEntityRenderer, type ScanInfoResponse } from '../components/ScanInfoDialog.js';
 import { RecountEmptyState } from '../components/RecountEmptyState.js';
 import RecountReviewPanel, { type RecountReviewPanelProps } from '../components/RecountReviewPanel.js';
 
@@ -365,6 +365,14 @@ export type WmsModuleFT2Props = {
    * never mutates.
    */
   onScanInfoLookup?: (scannedValue: string) => Promise<ScanInfoResponse>;
+  /**
+   * SF-INTEGRATION-SCAN-INFO-UNIFICATION — Quick Scan's ambiguity-aware opt-in
+   * on the same shared identification (POST /wms/scan/resolve, identify:true).
+   * Every match is returned; LSU matches carry only the authorized action.
+   */
+  onQuickScanIdentify?: (scannedValue: string) => Promise<ScanInfoResponse>;
+  /** Host-rendered canonical entity detail for both Quick Scan and Scan Info. */
+  renderScanEntity?: ScanEntityRenderer;
   scanInfoScopeKey?: string;
   isScanInfoContextCurrent?: () => boolean;
   /**
@@ -2178,6 +2186,7 @@ export type OperationsScanResolution =
   | { type: 'product'; variant_title: string | null; sku: string | null; stage: string; total_on_hand: number; total_available: number }
   | { type: 'invoice_scan' | 'order'; external_order_id: string; active_batch: { pick_batch_id: string; status: string } | null }
   | { type: 'unresolved' }
+  | { type: 'identified'; result: ScanInfoResponse }
   | QuickScanUnit;
 
 type QuickScanUnit = {
@@ -2231,7 +2240,7 @@ function QuickScanRow({ label, children }: { label: string; children: ReactNode 
   );
 }
 
-function quickScanHeader(result: OperationsScanResolution): { title: string; subtitle?: string } {
+function quickScanHeader(result: OperationsScanResolution, selected: number | null = null): { title: string; subtitle?: string } {
   switch (result.type) {
     case 'unit': {
       const status = UNIT_STATUS_LABELS[result.status] ?? result.status.replace(/_/g, ' ');
@@ -2249,6 +2258,12 @@ function quickScanHeader(result: OperationsScanResolution): { title: string; sub
     case 'invoice_scan':
     case 'order':
       return { title: `Order #${result.external_order_id}`, subtitle: 'Order' };
+    case 'identified': {
+      const match = result.result.matches.length === 1 ? result.result.matches[0] : selected != null ? result.result.matches[selected] : undefined;
+      return match
+        ? { title: scanMatchName(match), subtitle: scanMatchKindLabel(match) }
+        : { title: `${result.result.matches.length} matches`, subtitle: 'Choose one' };
+    }
     default:
       return { title: 'No match' };
   }
@@ -2415,6 +2430,8 @@ function WmsModuleFT2Inner({
   onPackFreeScan,
   onOperationsScanResolve,
   onScanInfoLookup,
+  onQuickScanIdentify,
+  renderScanEntity,
   scanInfoScopeKey = 'scan-info',
   isScanInfoContextCurrent = () => true,
   operationsShell = 'management',
@@ -3297,6 +3314,7 @@ function WmsModuleFT2Inner({
   const [quickScanLoading, setQuickScanLoading] = useState(false);
   const [quickScanError, setQuickScanError] = useState<string | null>(null);
   const [quickScanResult, setQuickScanResult] = useState<OperationsScanResolution | null>(null);
+  const [quickScanSelected, setQuickScanSelected] = useState<number | null>(null);
   const [inventoryChecksExpanded, setInventoryChecksExpanded] = useState(false);
   const [showAllInventoryChecks, setShowAllInventoryChecks] = useState(false);
   // RC04-A — the count under owner review (EntityDetailModal), if any.
@@ -3490,12 +3508,22 @@ function WmsModuleFT2Inner({
   // resolves (POST /wms/scan/resolve). It never enters Pack, claims, scans or
   // completes anything; consequential scanning lives inside Pack execution.
   const handleQuickScanResolve = async (scannedValue: string) => {
-    if (quickScanLoading || quickScanResult || !onOperationsScanResolve) return;
+    if (quickScanLoading || quickScanResult || (!onOperationsScanResolve && !onQuickScanIdentify)) return;
     setQuickScanLoading(true);
     setQuickScanError(null);
     setQuickScanResult(null);
+    setQuickScanSelected(null);
     try {
-      const result = await onOperationsScanResolve(scannedValue);
+      if (onQuickScanIdentify) {
+        const identified = await onQuickScanIdentify(scannedValue);
+        if (!identified || identified.status === 'not_found' || identified.matches.length === 0) {
+          setQuickScanError(`Nothing in the warehouse matches ${scannedValue}.`);
+        } else {
+          setQuickScanResult({ type: 'identified', result: identified });
+        }
+        return;
+      }
+      const result = await onOperationsScanResolve!(scannedValue);
       setQuickScanResult(result ?? { type: 'unresolved' });
     } catch (err: any) {
       setQuickScanError(
@@ -3513,12 +3541,19 @@ function WmsModuleFT2Inner({
   // back to the scanner; entering a workflow closes it without refocusing.
   const dismissQuickScanResult = () => {
     setQuickScanResult(null);
+    setQuickScanSelected(null);
     setTimeout(() => {
       if (!activeSessionRef.current && !isOpsConsoleOpen) quickScanInputRef.current?.focus();
     }, 0);
   };
 
-  const quickScanAction = quickScanResult?.type === 'unit' ? quickScanResult.action : null;
+  // Only the explicitly selected (or sole) match's authorized action is offered.
+  const identifiedMatch = quickScanResult?.type === 'identified'
+    ? (quickScanResult.result.matches.length === 1 ? quickScanResult.result.matches[0]
+      : quickScanSelected != null ? quickScanResult.result.matches[quickScanSelected] : undefined)
+    : undefined;
+  const quickScanAction = quickScanResult?.type === 'unit' ? quickScanResult.action
+    : identifiedMatch?.kind === 'lsu' ? identifiedMatch.action ?? null : null;
   let openQuickScanUnit: (() => void) | undefined;
   if (quickScanAction?.type === 'stow' && onStowSessionEnter) {
     openQuickScanUnit = () => {
@@ -5026,6 +5061,7 @@ function WmsModuleFT2Inner({
       />}
       {scanInfoOpen && onScanInfoLookup && <ScanInfoDialog open suspended={isOpsConsoleOpen}
         contextKey={scanInfoScopeKey} isContextCurrent={isScanInfoContextCurrent} lookup={onScanInfoLookup}
+        renderEntity={renderScanEntity}
         onClose={() => { restoreFreeScanFocus.current = true; setScanInfoOpen(false); }} />}
 
 
@@ -5255,8 +5291,8 @@ function WmsModuleFT2Inner({
           entityId={quickScanResult ? 'quick-scan-result' : null}
           onClose={dismissQuickScanResult}
           maxWidth="md"
-          title={quickScanResult ? quickScanHeader(quickScanResult).title : ''}
-          subtitle={quickScanResult ? quickScanHeader(quickScanResult).subtitle : undefined}
+          title={quickScanResult ? quickScanHeader(quickScanResult, quickScanSelected).title : ''}
+          subtitle={quickScanResult ? quickScanHeader(quickScanResult, quickScanSelected).subtitle : undefined}
           footerActions={openQuickScanUnit && quickScanAction ? (
             <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
               <Button variant="contained" disableElevation onClick={openQuickScanUnit} sx={{ textTransform: 'none', minHeight: 44 }}>
@@ -5265,7 +5301,10 @@ function WmsModuleFT2Inner({
             </Box>
           ) : undefined}
         >
-          {quickScanResult && <QuickScanResultBody result={quickScanResult} />}
+          {quickScanResult?.type === 'identified'
+            ? <ScanEntityPresentation result={quickScanResult.result} selected={quickScanSelected}
+              onSelect={setQuickScanSelected} renderEntity={renderScanEntity} mode="action" />
+            : quickScanResult && <QuickScanResultBody result={quickScanResult} />}
         </EntityDetailModal>
 
         {isOperatorShell && (

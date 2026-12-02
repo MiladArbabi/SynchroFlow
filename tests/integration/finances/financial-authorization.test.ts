@@ -262,6 +262,57 @@ describe('G1/G2/G7: operational reads stay available with financial fields redac
     expect(op.body.demand.stockout_count).toEqual(owner.body.demand.stockout_count);
   });
 
+  it('D2 demand redacts unit_cost and total_inventory_value for operators and keeps planning signals', async () => {
+    // Demand counts stock only at an active pickable location.
+    await withTenant(SHOP_ID, async (trx) => {
+      const warehouseId = crypto.randomUUID();
+      const root = `WH-${SHOP_ID}-FA`;
+      await trx('warehouses').insert({ shop_id: SHOP_ID, warehouse_id: warehouseId, name: 'FA', root_location_code: root, is_default: true, active: true });
+      await trx('warehouse_locations').insert([
+        { shop_id: SHOP_ID, warehouse_id: warehouseId, location_code: root, type: 'warehouse', parent_location_code: null, zone_type: null, active: true },
+        { shop_id: SHOP_ID, warehouse_id: warehouseId, location_code: 'FA-A', type: 'bin', parent_location_code: root, zone_type: 'pick', active: true },
+      ]);
+      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+      await trx('inventory_truth').insert({ shop_id: SHOP_ID, lasyncro_variant_id: COSTED_VARIANT, location_code: 'FA-A', on_hand_quantity: 4, reserved_quantity: 0, committed_quantity: 0, available_quantity: 4, last_evaluated_at: new Date() });
+    });
+    const op = await request(app).get('/api/v1/modules/demand').set(as('operator'));
+    expect(op.status).toBe(200);
+    expect(op.body.variants.length).toBeGreaterThan(0);
+    expect(op.body.summary.total_inventory_value).toBeNull();
+    for (const v of op.body.variants) expect(v.unit_cost).toBeNull();
+    for (const role of ['owner', 'admin'] as const) {
+      const full = await request(app).get('/api/v1/modules/demand').set(as(role));
+      expect(full.status).toBe(200);
+      const costed = full.body.variants.find((v: { lasyncro_variant_id: string }) => v.lasyncro_variant_id === COSTED_VARIANT);
+      expect(costed.unit_cost).toBe(7.5);
+      expect(full.body.summary.total_inventory_value).toBe(30);
+      const strip = (b: any) => ({ ...b, computed_at: undefined, variants: b.variants.map((v: any) => ({ ...v, unit_cost: null })), summary: { ...b.summary, total_inventory_value: null } });
+      expect(strip(full.body)).toEqual({ ...op.body, computed_at: undefined });
+    }
+  });
+
+  it('A1 stock reorder alert revenue_impact (cost x qty) is null for operators; other alerts and owner values intact', async () => {
+    const reorderKey = `demand:stockout_risk:${COSTED_VARIANT}:fa`;
+    const slaKey = `fa:sla:${ORDER_ID}`;
+    await withTenant(SHOP_ID, (trx) => trx('alerts').insert([
+      { shop_id: SHOP_ID, alert_key: reorderKey, source: 'demand', alert_type: 'stockout_risk', severity: 'critical',
+        title: 'Reorder', message: 'Reorder soon', entity_id: COSTED_VARIANT, entity_type: 'variant', revenue_impact: '75.00',
+        is_active: true, category: 'stock_reorder', audience: 'all' },
+      { shop_id: SHOP_ID, alert_key: slaKey, source: 'orders', alert_type: 'sla_breach', severity: 'warning',
+        title: 'SLA', message: 'SLA risk', entity_id: ORDER_ID, entity_type: 'order', revenue_impact: '40.00',
+        is_active: true, category: 'fulfillment', audience: 'all' },
+    ]));
+    const pick = (body: any, key: string) => body.data.find((a: { alert_key: string }) => a.alert_key === key);
+    const op = await request(app).get('/api/v1/alerts').set(as('operator'));
+    expect(op.status).toBe(200);
+    expect(pick(op.body, reorderKey)).toMatchObject({ revenue_impact: null, title: 'Reorder', message: 'Reorder soon' });
+    expect(Number(pick(op.body, slaKey).revenue_impact)).toBe(40);
+    for (const role of ['owner', 'admin'] as const) {
+      const full = await request(app).get('/api/v1/alerts').set(as(role));
+      expect(Number(pick(full.body, reorderKey).revenue_impact)).toBe(75);
+    }
+  });
+
   it('S4 G6 unchanged: operator order details keep selling prices and order totals', async () => {
     const op = await request(app).get(`/api/v1/orders/${ORDER_ID}`).set(as('operator'));
     const owner = await request(app).get(`/api/v1/orders/${ORDER_ID}`).set(as('owner'));

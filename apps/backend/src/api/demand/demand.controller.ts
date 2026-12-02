@@ -3,6 +3,18 @@
 import { Request, Response } from 'express';
 import { computeDemandIntelligence } from '../../services/demand/demandIntelligence.service.js';
 import { withTenant } from '@lasyncro/backend-core/db.js';
+import { isActionAllowed } from '../../services/permissions/permissionCache.service.js';
+
+/** Owner-ratified financial visibility: fails closed; same per-role check as requireAction. */
+async function canReadSensitiveFinances(req: Request): Promise<boolean> {
+  const shopId = req.user?.shopId;
+  const roles = req.user?.roles;
+  if (!shopId || !Array.isArray(roles) || roles.length === 0) return false;
+  for (const role of roles) {
+    if (await isActionAllowed(shopId, 'finances:sensitive:read', role)) return true;
+  }
+  return false;
+}
 import {
   resolveEffectivePolicy,
   upsertStockProtectionPolicy,
@@ -28,7 +40,13 @@ export const httpGetDemand = async (req: Request, res: Response) => {
     if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
 
     const result = await computeDemandIntelligence(shopId);
-    return res.status(200).json(result);
+    if (await canReadSensitiveFinances(req)) return res.status(200).json(result);
+    // Purchase cost and its valuation are owner/admin only; planning signals stay.
+    return res.status(200).json({
+      ...result,
+      variants: result.variants.map(v => ({ ...v, unit_cost: null })),
+      summary: { ...result.summary, total_inventory_value: null },
+    });
 
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';

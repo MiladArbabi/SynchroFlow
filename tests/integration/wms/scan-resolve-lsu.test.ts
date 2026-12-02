@@ -166,3 +166,93 @@ it('offers Pack only for a picked unit with exact custody and an eligible order'
   const unrelated = await scan(shop.token, shop.unrelated.lsu).expect(expectResolved);
   expect(unrelated.body).toMatchObject({ status: 'picked', order: null, action: null });
 });
+
+// ── Scan Info custody authorization (SF-INTEGRATION-SCAN-INFO-UNIFICATION, Option A) ──
+async function pickExact(shop: Awaited<ReturnType<typeof fixture>>) {
+  const batchId = crypto.randomUUID();
+  await withTenant(shop.shopId, async (trx) => {
+    const now = new Date();
+    const lineId = crypto.randomUUID();
+    const scanId = crypto.randomUUID();
+    await trx('order_line_items').insert({ lasyncro_line_item_id: lineId, lasyncro_order_id: shop.orderId,
+      lasyncro_product_id: shop.productId, lasyncro_variant_id: shop.variantId, title: 'Lamp', quantity: 1,
+      unit_price: '5.00', line_total: '5.00', created_at: now, updated_at: now });
+    await trx('pick_batches').insert({ pick_batch_id: batchId, shop_id: shop.shopId, status: 'pick_complete',
+      release_trigger: 'manual', max_line_items: 10, total_line_items: 1, total_units: 1, released_at: now });
+    await trx('pick_batch_orders').insert({ shop_id: shop.shopId, pick_batch_id: batchId, lasyncro_order_id: shop.orderId });
+    await trx('order_warehouse_status').insert({ lasyncro_order_id: shop.orderId,
+      pick_batch_id: batchId, status: 'picked', status_updated_at: now });
+    await trx('pick_scan_log').insert({ scan_id: scanId, shop_id: shop.shopId, pick_batch_id: batchId,
+      lasyncro_line_item_id: lineId, lasyncro_variant_id: shop.variantId, location_code: shop.bin,
+      quantity_confirmed: 1, status: 'confirmed', scanned_by: shop.userId, scanned_at: now });
+    await trx('pick_scan_unit_lineage').insert({ scan_id: scanId, shop_id: shop.shopId, lasyncro_unit_id: shop.exact.lsu });
+    await trx('inventory_units').where({ shop_id: shop.shopId, lasyncro_unit_id: shop.exact.lsu })
+      .update({ status: 'picked', current_location_code: null });
+  });
+  return batchId;
+}
+async function asStarter(shop: Awaited<ReturnType<typeof fixture>>) {
+  await withTenant(shop.shopId, (trx) => trx('shop_subscriptions').where({ shop_id: shop.shopId }).update({ tier: 'starter' }));
+  // Token deliberately claims 'growth': custody must follow the authoritative DB decision, not the JWT tier.
+  return issueTestToken({ shopId: shop.shopId, userId: shop.userId, roles: ['operator'], tier: 'growth' });
+}
+async function custodySnapshot(shopId: number) {
+  return withTenant(shopId, async (trx) => {
+    const out: Record<string, string[]> = {};
+    for (const table of ['inventory_units', 'inventory_movements', 'inventory_truth', 'stow_tasks', 'pick_batches',
+      'pack_order_sessions', 'receive_jobs', 'orders']) {
+      out[table] = (await trx(table).where({ shop_id: shopId }).select('*')).map((r) => JSON.stringify(r)).sort();
+    }
+    return out;
+  });
+}
+const scanInfo = (token: string, value: string) =>
+  request(app).get('/api/v1/wms/scan-info').query({ scan: value }).set('Authorization', `Bearer ${token}`);
+const identify = (token: string, value: string) =>
+  request(app).post(PATH).set('Authorization', `Bearer ${token}`).send({ scanned_value: value, identify: true });
+const lsuOf = (response: request.Response) => response.body.matches.find((m: { kind: string }) => m.kind === 'lsu');
+
+it('C1 Starter Scan Info on a received LSU keeps identity/status/location but no receive custody identifiers', async () => {
+  const shop = await fixture();
+  const token = await asStarter(shop);
+  const before = await custodySnapshot(shop.shopId);
+  const out = await scanInfo(token, shop.exact.lsu);
+  expect(out.status).toBe(200);
+  expect(lsuOf(out).lsu).toEqual({ identity: shop.exact.lsu, status: 'received', location_code: shop.root, receive: null, order: null });
+  expect(JSON.stringify(out.body)).not.toContain(shop.exact.jobId);
+  expect(lsuOf(out)).not.toHaveProperty('action');
+  // Existing capability denial: Starter still cannot reach the operations resolver.
+  expect((await identify(token, shop.exact.lsu)).status).toBe(403);
+  expect(await custodySnapshot(shop.shopId)).toEqual(before);
+});
+
+it('C2 Starter Scan Info on a picked LSU excludes order, external order and pick batch identifiers', async () => {
+  const shop = await fixture();
+  const batchId = await pickExact(shop);
+  const token = await asStarter(shop);
+  const before = await custodySnapshot(shop.shopId);
+  const out = await scanInfo(token, shop.exact.lsu);
+  expect(out.status).toBe(200);
+  expect(lsuOf(out).lsu).toEqual({ identity: shop.exact.lsu, status: 'picked', location_code: null, receive: null, order: null });
+  for (const id of [shop.orderId, shop.externalOrderId, batchId]) expect(JSON.stringify(out.body)).not.toContain(id);
+  expect(await custodySnapshot(shop.shopId)).toEqual(before);
+});
+
+it('C3 authorized users get identical non-null custody through Scan Info and Quick Scan identify; Scan Info has no action', async () => {
+  const shop = await fixture();
+  const received = shop.unrelated.lsu;
+  const batchId = await pickExact(shop);
+  const before = await custodySnapshot(shop.shopId);
+  for (const [lsu, expected] of [
+    [received, { status: 'received', receive: { receive_job_id: shop.unrelated.jobId, status: 'closed' }, order: null }],
+    [shop.exact.lsu, { status: 'picked', order: { lasyncro_order_id: shop.orderId, external_order_id: shop.externalOrderId, pick_batch_id: batchId } }],
+  ] as const) {
+    const viaInfo = await scanInfo(shop.token, lsu);
+    const viaQuick = await identify(shop.token, lsu);
+    expect({ info: viaInfo.status, quick: viaQuick.status }).toEqual({ info: 200, quick: 200 });
+    expect(lsuOf(viaInfo).lsu).toMatchObject(expected);
+    expect(lsuOf(viaInfo).lsu).toEqual(lsuOf(viaQuick).lsu);
+    expect(lsuOf(viaInfo)).not.toHaveProperty('action');
+  }
+  expect(await custodySnapshot(shop.shopId)).toEqual(before);
+});

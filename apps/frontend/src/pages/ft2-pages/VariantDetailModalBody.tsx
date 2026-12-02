@@ -69,7 +69,37 @@ function LabelPrint({ variantId, enabled }: { variantId: string; enabled: boolea
   </Box>;
 }
 
-export function VariantDetailModalBody({ variant }: { variant: CatalogVariant }) {
+/** Exact physical unit (LSU) shown inside the canonical Product detail. */
+export interface PhysicalUnitDetail {
+  identity: string; status: string; location_code: string | null;
+  receive?: { receive_job_id: string; status: string } | null;
+  order?: { lasyncro_order_id: string; external_order_id: string | null; pick_batch_id: string } | null;
+}
+const UNIT_STATUS: Record<string, string> = {
+  received: 'Received', stowed: 'In stock', picked: 'Picked', packed: 'Packed', shipped: 'Shipped',
+  held: 'On hold', quarantined: 'In Problem Bin', lost: 'Missing', discarded: 'Discarded', written_off: 'Written off',
+};
+
+const unitSection = { minWidth: 0, p: 1.75, border: '0.5px solid var(--rule)', borderRadius: '8px' };
+/** The exact scanned unit, never derived from aggregate variant inventory. */
+export function PhysicalUnitSection({ unit }: { unit: PhysicalUnitDetail }) {
+  return <Box role="region" aria-label="Physical unit" sx={{ ...unitSection, gridColumn: '1 / -1' }}>
+    <Typography sx={{ fontSize: 13, fontWeight: 500, mb: 1 }}>Physical unit</Typography>
+    <Fact label="Exact LSU" value={unit.identity} />
+    <Fact label="Unit status" value={UNIT_STATUS[unit.status] ?? unit.status.replace(/_/g, ' ')} />
+    <Fact label="Recorded unit location" value={unit.location_code ?? 'No location recorded'} />
+    {unit.receive && <Fact label="Receive custody" value={`Receive · ${unit.receive.status.replace(/_/g, ' ')}`} />}
+    {unit.order && <Fact label="Associated order" value={unit.order.external_order_id ? `Order #${unit.order.external_order_id}` : 'Order linked'} />}
+  </Box>;
+}
+
+export function VariantDetailModalBody({ variant, physicalUnit, readOnly = false }: {
+  variant: CatalogVariant;
+  /** Scanned exact LSU: its own identity, status, custody and location. */
+  physicalUnit?: PhysicalUnitDetail;
+  /** Read-only inspection (Scan Info): no cost editing or label printing. */
+  readOnly?: boolean;
+}) {
   const { decide, isResolved } = useCommercialAccess();
   // Placement uses the existing floor-planning fact endpoint and its capability.
   // It does not acquire floor geometry or require the Intelligence map capability.
@@ -87,18 +117,19 @@ export function VariantDetailModalBody({ variant }: { variant: CatalogVariant })
   const inventoryValue = (value: number | null | undefined) => variant.has_inventory_record ? value ?? '—' : '—';
   const costState = variant.cost_state ?? (variant.unit_cost === undefined ? 'unavailable' : variant.unit_cost === null ? 'missing' : 'present');
   return <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>
+    {physicalUnit && <PhysicalUnitSection unit={physicalUnit} />}
     <Box sx={section}>
       <Typography sx={heading}>Identity</Typography>
       <Typography sx={{ fontSize: 13 }}>{variant.product_title ?? 'Unknown product'}</Typography>
-      <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', mb: 1 }}>{variant.variant_title ?? 'Default variant'}</Typography>
+      <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', mb: 1 }}>{variant.variant_title && variant.variant_title !== 'Default Title' ? variant.variant_title : 'Default variant'}</Typography>
       <Fact label="SKU" value={variant.sku || 'No SKU'} />
       <Fact label="External barcode" value={variant.barcode || '—'} />
       <Fact label="LaSyncro LSP identity" value={variant.lasyncro_barcode || '—'} />
       <Fact label="Scan identity" value={variant.scan_identity_issue === true ? 'Identity issue' : variant.scan_identity_issue === false ? 'LSP established' : 'Unavailable'} />
-      <LabelPrint key={variant.lasyncro_variant_id} variantId={variant.lasyncro_variant_id} enabled={placementAllowed} />
+      {!readOnly && <LabelPrint key={variant.lasyncro_variant_id} variantId={variant.lasyncro_variant_id} enabled={placementAllowed} />}
     </Box>
     <Box sx={section}>
-      <Typography sx={heading}>Inventory</Typography>
+      <Typography sx={heading}>{physicalUnit ? 'Variant inventory (all units)' : 'Inventory'}</Typography>
       <Fact label="On hand" value={inventoryValue(variant.on_hand_quantity)} />
       <Fact label="Available" value={inventoryValue(variant.available_quantity)} />
       {variant.reserved_quantity != null && <Fact label="Reserved" value={inventoryValue(variant.reserved_quantity)} />}
@@ -109,7 +140,7 @@ export function VariantDetailModalBody({ variant }: { variant: CatalogVariant })
     {canViewFinancials && <Box sx={section}>
       <Typography sx={heading}>Cost</Typography>
       <Fact label="Unit cost" value={costState === 'present' ? variant.unit_cost ?? '—' : costState === 'missing' ? 'Missing cost' : 'Unavailable'} />
-      {editingCost ? <CostEditor key={variant.lasyncro_variant_id} variant={variant} onClose={() => setEditingCost(false)} /> : <Button onClick={() => setEditingCost(true)}>Edit cost</Button>}
+      {readOnly ? null : editingCost ? <CostEditor key={variant.lasyncro_variant_id} variant={variant} onClose={() => setEditingCost(false)} /> : <Button onClick={() => setEditingCost(true)}>Edit cost</Button>}
     </Box>}
     <Box sx={section}>
       <Typography sx={heading}>Placement</Typography>

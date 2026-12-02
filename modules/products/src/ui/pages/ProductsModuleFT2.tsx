@@ -76,8 +76,8 @@ export interface ProductsModuleFT2DataProps {
       critical_reorder_count: number;
       warning_reorder_count: number;
       stockout_count: number;
-      total_inventory_value: number;
-      dead_capital_value: number;
+      total_inventory_value: number | null;
+      dead_capital_value: number | null;
       avg_days_of_stock: number | null;
       reorder_now: Array<{
         lasyncro_variant_id: string;
@@ -662,7 +662,7 @@ export default function ProductsModuleFT2(props: ProductsModuleFT2Props) {
       id: 'dead-capital',
       label: 'Dead capital',
       value: os?.demand ? fmt$(os.demand.dead_capital_value) : '—',
-      tone: os?.demand && os.demand.dead_capital_value > 0
+      tone: os?.demand && (os.demand.dead_capital_value ?? 0) > 0
         ? 'warning'
         : 'neutral',
     },
@@ -868,7 +868,7 @@ export default function ProductsModuleFT2(props: ProductsModuleFT2Props) {
               )}
 
               {/* Priority 5: dead capital */}
-              {canViewFinancials && os.demand && os.demand.dead_capital_value > 0 && (
+              {canViewFinancials && os.demand && (os.demand.dead_capital_value ?? 0) > 0 && (
                 <ActionRow
                   dot="optimize"
                   label={`${fmt$(os.demand.dead_capital_value)} in non-moving stock`}

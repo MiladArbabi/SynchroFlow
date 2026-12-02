@@ -93,7 +93,7 @@ describe('RC05 real-route safe Scan Info',()=>{
  });
  it('exact LSU includes its own recorded status/null location and never variant-wide quantity',async()=>{
   const f=await fixture();await unit(f);await quantity(f,'A',5);const before=await state(f);const out=await get(f.token,f.lsu);
-  const {kind,lsu,...product}=out.body.matches[0];expect(kind).toBe('lsu');safe(product,false);expect(lsu).toEqual({identity:f.lsu,status:'received',location_code:null});expect(await state(f)).toEqual(before);
+  const {kind,lsu,...product}=out.body.matches[0];expect(kind).toBe('lsu');safe(product,false);expect(lsu).toEqual({identity:f.lsu,status:'received',location_code:null,receive:null,order:null});expect(await state(f)).toEqual(before);
  });
  it('location codes/overrides return safe contents once, independent of LSU counts',async()=>{
   const f=await fixture();await unit(f);await quantity(f,'A',3);await quantity(f,'B',2);const before=await state(f);

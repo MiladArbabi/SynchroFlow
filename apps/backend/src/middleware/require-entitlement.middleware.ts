@@ -118,7 +118,7 @@ export function requireTier(minimumTier: Tier) {
  * exports.column_selection) build on — never re-evaluate
  * CAPABILITY_REQUIREMENTS/evaluateAccess independently.
  */
-async function resolveCapabilityDecision(
+export async function resolveCapabilityDecision(
   req: Request,
   capabilityId: CapabilityId,
 ): Promise<{ decision: AccessDecision; currentTier: Tier }> {

@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Alert, Box, CircularProgress, TextField, Typography } from '@mui/material';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Alert, Box, Button, CircularProgress, TextField, Typography } from '@mui/material';
 import { Package } from 'lucide-react';
 import { EntityDetailModal } from '@lasyncro/shared/ui';
 
@@ -12,15 +12,31 @@ interface ProductInfo {
   variant_id: string; product_name: string | null; variant: string | null;
   image_url: string | null; sku: string | null; barcode: string | null;
 }
+/** Exact physical unit. Receive/order custody only from the Quick Scan opt-in. */
+export interface ScanInfoUnit {
+  identity: string; status: string; location_code: string | null;
+  receive?: { receive_job_id: string; status: string } | null;
+  order?: { lasyncro_order_id: string; external_order_id: string | null; pick_batch_id: string } | null;
+}
+export type ScanUnitAction = { type: 'stow'; task_id: string } | { type: 'pack'; batch_id: string; order_id: string };
 export type ScanInfoMatch =
   | (ProductInfo & { kind: 'product'; stock: ScanInfoStock })
-  | (ProductInfo & { kind: 'lsu'; lsu: { identity: string; status: string; location_code: string | null } })
-  | { kind: 'location'; location_code: string; contents: (ProductInfo & { stock: ScanInfoStock })[] };
+  | (ProductInfo & { kind: 'lsu'; lsu: ScanInfoUnit; action?: ScanUnitAction | null })
+  | { kind: 'location'; location_code: string; contents: (ProductInfo & { stock: ScanInfoStock })[] }
+  | { kind: 'order'; lasyncro_order_id: string; external_order_id: string | null; via: 'invoice' | 'external_order'; wms_barcode: string | null; fulfillment_status: string | null };
 export interface ScanInfoResponse { status: 'found' | 'ambiguous' | 'not_found'; matches: ScanInfoMatch[] }
+/**
+ * Canonical entity presentation supplied by the host (modules cannot import
+ * app pages): Product/LSU -> Variant detail, Order -> Order detail. Return
+ * null to use this module's own view. 'readOnly' = Scan Info (no edits or
+ * consequential actions); 'action' = Quick Scan.
+ */
+export type ScanEntityRenderer = (match: ScanInfoMatch, mode: 'action' | 'readOnly') => ReactNode | null;
 export interface ScanInfoDialogProps {
   open: boolean; onClose: () => void; suspended?: boolean;
   contextKey: string; isContextCurrent: () => boolean;
   lookup: (scan: string) => Promise<ScanInfoResponse>;
+  renderEntity?: ScanEntityRenderer;
 }
 
 function ProductImage({ src, name }: { src: string | null; name: string }) {
@@ -52,12 +68,17 @@ function StockInfo({ stock }: { stock: ScanInfoStock }) {
     </Typography>)}
   </Box>;
 }
-function Result({ match }: { match: ScanInfoMatch }) {
-  if (match.kind === 'location') return <Box>
+/** Canonical location detail (recorded contents with stock certainty). */
+export function ScanLocationDetail({ match }: { match: Extract<ScanInfoMatch, { kind: 'location' }> }) {
+  return <Box>
     <Typography>Recorded location: {match.location_code}</Typography>
     {match.contents.length === 0 && <Alert severity="info">No recorded contents. Physical quantity is unknown.</Alert>}
     {match.contents.map(product => <Box key={product.variant_id} sx={{ mt: 2 }}><ProductIdentity product={product} /><StockInfo stock={product.stock} /></Box>)}
   </Box>;
+}
+function Result({ match }: { match: ScanInfoMatch }) {
+  if (match.kind === 'location') return <ScanLocationDetail match={match} />;
+  if (match.kind === 'order') return <Typography>Order #{match.external_order_id ?? match.lasyncro_order_id.slice(0, 8).toUpperCase()}</Typography>;
   return <Box><ProductIdentity product={match} />
     {match.kind === 'product' ? <StockInfo stock={match.stock} /> : <Box>
       <Typography>Exact LSU: {match.lsu.identity}</Typography>
@@ -67,12 +88,58 @@ function Result({ match }: { match: ScanInfoMatch }) {
   </Box>;
 }
 
+export function scanMatchKindLabel(match: ScanInfoMatch): string {
+  return match.kind === 'product' ? 'Product / variant' : match.kind === 'lsu' ? 'Exact LSU'
+    : match.kind === 'order' ? (match.via === 'invoice' ? 'Order (invoice)' : 'Order') : 'Warehouse location';
+}
+export function scanMatchName(match: ScanInfoMatch): string {
+  if (match.kind === 'location') return match.location_code;
+  if (match.kind === 'order') return `Order #${match.external_order_id ?? match.lasyncro_order_id.slice(0, 8).toUpperCase()}`;
+  const name = match.product_name ?? 'Product';
+  const variant = match.variant && match.variant !== 'Default Title' ? ` · ${match.variant}` : '';
+  return match.kind === 'lsu' ? `${match.lsu.identity} · ${name}${variant}` : `${name}${variant}`;
+}
+
+/**
+ * The ONE scan entity presentation shared by Quick Scan and Scan Info.
+ * Several matches -> explicit selection (never auto-chosen); one match ->
+ * the canonical entity detail.
+ */
+export function ScanEntityPresentation({ result, selected, onSelect, renderEntity, mode }: {
+  result: ScanInfoResponse; selected: number | null; onSelect: (index: number | null) => void;
+  renderEntity?: ScanEntityRenderer; mode: 'action' | 'readOnly';
+}) {
+  if (result.status === 'not_found' || result.matches.length === 0) return <Typography role="status">Identifier not found.</Typography>;
+  const index = result.matches.length === 1 ? 0 : selected;
+  if (index == null || !result.matches[index]) {
+    return <Box>
+      <Alert severity="warning">Multiple matches. Choose the one you scanned.</Alert>
+      <Box role="list" aria-label="Scan matches" sx={{ display: 'grid', gap: 1, mt: 2 }}>
+        {result.matches.map((match, i) => <Box key={`${match.kind}:${i}`} role="listitem">
+          <Button fullWidth variant="outlined" onClick={() => onSelect(i)}
+            sx={{ justifyContent: 'flex-start', textTransform: 'none', textAlign: 'left' }}>
+            {scanMatchKindLabel(match)}: {scanMatchName(match)}
+          </Button>
+        </Box>)}
+      </Box>
+    </Box>;
+  }
+  const match = result.matches[index];
+  const canonical = match.kind === 'location' ? null : renderEntity?.(match, mode) ?? null;
+  return <Box>
+    {result.matches.length > 1 && <Button onClick={() => onSelect(null)} sx={{ textTransform: 'none', mb: 1 }}>Back to {result.matches.length} matches</Button>}
+    <Typography variant="subtitle2">{scanMatchKindLabel(match)}</Typography>
+    {canonical ?? <Result match={match} />}
+  </Box>;
+}
+
 export default function ScanInfoDialog(props: ScanInfoDialogProps) {
   // Each entry/context owns a separate request lifetime; suspension preserves it.
   return props.open ? <ScanInfoSession key={props.contextKey} {...props} /> : null;
 }
-function ScanInfoSession({ lookup, onClose, suspended = false, isContextCurrent }: ScanInfoDialogProps) {
+function ScanInfoSession({ lookup, onClose, suspended = false, isContextCurrent, renderEntity }: ScanInfoDialogProps) {
   const [value, setValue] = useState('');
+  const [selected, setSelected] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ScanInfoResponse | null>(null);
   const [error, setError] = useState('');
@@ -124,6 +191,7 @@ function ScanInfoSession({ lookup, onClose, suspended = false, isContextCurrent 
     setWaiting(false);
     setBusy(true);
     setResult(null);
+    setSelected(null);
     setError('');
 
     try {
@@ -229,12 +297,9 @@ function ScanInfoSession({ lookup, onClose, suspended = false, isContextCurrent 
         onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void submit(); } }} />
       {busy && <CircularProgress aria-label="Looking up identifier" size={20} sx={{ mt: 2 }} />}
       {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
-      {result?.status === 'not_found' && <Typography role="status">Identifier not found.</Typography>}
-      {result?.status === 'ambiguous' && <Alert severity="warning">Multiple matches. Use a more specific identifier.</Alert>}
-      {result?.matches.map((match, index) => <Box key={`${match.kind}:${index}`} sx={{ mt: 2 }}>
-        <Typography variant="subtitle2">{match.kind === 'product' ? 'Product / variant' : match.kind === 'lsu' ? 'Exact LSU' : 'Warehouse location'}</Typography>
-        <Result match={match} />
-      </Box>)}
+      {result && <Box sx={{ mt: 2 }}>
+        <ScanEntityPresentation result={result} selected={selected} onSelect={setSelected} renderEntity={renderEntity} mode="readOnly" />
+      </Box>}
     </EntityDetailModal>
   </Box>;
 }

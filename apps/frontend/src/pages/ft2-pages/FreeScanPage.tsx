@@ -9,6 +9,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { axiosInstance } from '../../api/axiosConfig';
 import { UpgradePrompt } from '../../components/UpgradePrompt';
 import ScanInfoDialog, { type ScanInfoResponse } from '../../../../../modules/wms/src/ui/components/ScanInfoDialog';
+import { renderCanonicalScanEntity } from './VariantDetailModalHost';
 import FreeScanModeDialog from '../../../../../modules/wms/src/ui/components/FreeScanModeDialog';
 import { readPendingProblemBin, resolvePendingProblemBinOperation } from '../../../../../modules/wms/src/ui/problemBinPendingRecovery';
 import { getProblemBinRegistrationOutcome, getProblemBinOperationOutcome, recoverRecordedPhysicalPresence, resolveProblemBinOutcome } from '../wms/problemBinApi';
@@ -308,7 +309,7 @@ function StarterScan(){
   {launcher&&<FreeScanModeDialog onClose={close} onSelect={mode=>{setLauncher(false);if(mode==='info')setInfo(true);else setLocked(mode==='problem'?'Register into Problem Bin':'Reconcile Inventory');}}
    commerciallyLocked reportAvailable={false} recoveryState={report.status} canReconcile={user?.role==='owner'||user?.role==='admin'} recountLocked/>}
   {locked&&<UpgradePrompt decision={decide('warehouse.operations')} initiationPolicy="free-scan-pending-shopify" mode="modal" open featureName={locked} onClose={close}/>}
-  {info&&<ScanInfoDialog open onClose={close} contextKey={`${user?.shop_id}:${user?.id}:${generation}`} isContextCurrent={current} lookup={lookupInfo}/>}
+  {info&&<ScanInfoDialog open onClose={close} contextKey={`${user?.shop_id}:${user?.id}:${generation}`} isContextCurrent={current} lookup={lookupInfo} renderEntity={renderCanonicalScanEntity}/>}
 
  </Box>;
 }

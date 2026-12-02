@@ -12,6 +12,7 @@ import { resolveActiveProblemBin } from '../../services/wms/receiveHeldCustody.s
 import { assertStowDestinationEligible, lockStowDestinationHierarchy, StowDestinationEligibilityError } from '../../services/wms/stowDestinationEligibility.service.js';
 import { LocationCapacityExceededError } from '../../services/wms/stowLocationCapacity.service.js';
 import { resolveLocationIdentity, LocationIdentityAmbiguousError } from '../../services/wms/locationIdentity.service.js';
+import { describeUnit, findUnit, identifyScan, legacyExternalOrder, legacyInvoiceOrder, legacyProductVariant } from '../../services/wms/scanIdentification.service.js';
 import {
   PICK_DESTINATION_SQL,
   PickLocationMismatchError,
@@ -98,7 +99,7 @@ import {
 } from '../../services/wms/batchCancellation.service.js';
 import { resolveBarcode } from '../../services/wms/barcodeResolution.service.js';
 import { generateUnitLabelsForLine } from '../../services/wms/unitLabelPdf.service.js';
-import { computeCoverage, markLabelsPrinted, resolveUnitBarcode } from '../../services/wms/inventoryUnit.service.js';
+import { computeCoverage, markLabelsPrinted } from '../../services/wms/inventoryUnit.service.js';
 import { getLiveActivity } from '../../services/wms/liveActivity.service.js';
 import {
   confirmPickScan,
@@ -6074,14 +6075,10 @@ export const httpSetOrderPriority = async (req: Request, res: Response) => {
 // ─────────────────────────────────────────
 // POST /api/v1/wms/scan/resolve
 // ─────────────────────────────────────────
-type QuickScanUnitAction =
-  | { type: 'stow'; task_id: string }
-  | { type: 'pack'; batch_id: string; order_id: string };
-
 async function resolveQuickScanUnit(
   trx: Knex.Transaction, shopId: number, scannedValue: string, user: NonNullable<Request['user']>,
 ) {
-  const unit = await resolveUnitBarcode(trx, shopId, scannedValue);
+  const unit = await findUnit(trx, shopId, scannedValue);
   if (!unit) return null;
 
   const catalog = await trx('variants as v')
@@ -6090,108 +6087,8 @@ async function resolveQuickScanUnit(
     })
     .where({ 'v.shop_id': shopId, 'v.lasyncro_variant_id': unit.lasyncro_variant_id })
     .first('v.lasyncro_product_id', 'p.title as product_title', 'v.title as variant_title', 'v.sku', 'v.image_url');
-
-  const roles = user.roles ?? [];
-  const userId = Number(user.userId);
-  const allowed = async (action: string) => {
-    for (const role of roles) if (await isActionAllowed(shopId, action, role)) return true;
-    return false;
-  };
-  let action: QuickScanUnitAction | null = null;
-  let receive: { receive_job_id: string; status: string; inspection_complete: boolean } | null = null;
-  let order: { lasyncro_order_id: string; external_order_id: string | null; pick_batch_id: string } | null = null;
-
-  if (unit.receive_job_line_id && ['received', 'held'].includes(unit.status)) {
-    receive = await trx('receive_job_lines as rjl')
-      .join('receive_jobs as rj', function () {
-        this.on('rj.receive_job_id', '=', 'rjl.receive_job_id').andOn('rj.shop_id', '=', 'rjl.shop_id');
-      })
-      .where({ 'rjl.shop_id': shopId, 'rjl.receive_job_line_id': unit.receive_job_line_id,
-        'rjl.lasyncro_variant_id': unit.lasyncro_variant_id })
-      .first('rj.receive_job_id', 'rj.status', 'rjl.inspection_complete') ?? null;
-
-    if (unit.status === 'received' && receive?.inspection_complete && Number.isSafeInteger(userId) && userId > 0) {
-      const tasks = await trx('stow_tasks')
-        .where({ shop_id: shopId, receive_job_line_id: unit.receive_job_line_id,
-          lasyncro_variant_id: unit.lasyncro_variant_id, trigger: 'inbound_stock' })
-        .whereIn('status', ['pending', 'in_progress'])
-        .whereRaw('quantity > quantity_placed + quantity_excepted')
-        .select('stow_task_id', 'status', 'assigned_operator_id', 'claimed_by').limit(2);
-      const task = tasks.length === 1 ? tasks[0] : null;
-      const owned = task?.status === 'in_progress' && Number(task.claimed_by) === userId;
-      const claimable = task?.status === 'pending' && task.claimed_by == null &&
-        (task.assigned_operator_id == null || Number(task.assigned_operator_id) === userId);
-      if (task && (owned || (claimable && await allowed('wms:stow:claim'))) && await allowed('wms:stow:confirm')) {
-        action = { type: 'stow', task_id: task.stow_task_id };
-      }
-    }
-  }
-
-  if (['picked', 'packed', 'shipped'].includes(unit.status)) {
-    const pickCustody = (table: 'pick_scan_unit_lineage' | 'pick_scan_unit_settlement') => trx(`${table} as u`)
-      .join('pick_scan_log as psl', function () {
-        this.on('psl.scan_id', '=', 'u.scan_id').andOn('psl.shop_id', '=', 'u.shop_id');
-      })
-      .where({ 'u.shop_id': shopId, 'u.lasyncro_unit_id': unit.lasyncro_unit_id,
-        'psl.lasyncro_variant_id': unit.lasyncro_variant_id, 'psl.status': 'confirmed' })
-      .distinct('psl.lasyncro_line_item_id', 'psl.pick_batch_id').limit(2);
-    const [exact, settled, replacements] = await Promise.all([
-      pickCustody('pick_scan_unit_lineage'),
-      pickCustody('pick_scan_unit_settlement').whereNull('u.released_at'),
-      process.env.PACK_EXCEPTION_CYCLES_ENABLED === 'true'
-        ? trx('pack_replacement_acquisition_units as au')
-          .join('pack_replacement_acquisitions as a', function () {
-            this.on('a.shop_id', '=', 'au.shop_id').andOn('a.operation_id', '=', 'au.operation_id');
-          })
-          .where({ 'au.shop_id': shopId, 'au.lasyncro_unit_id': unit.lasyncro_unit_id,
-            'a.lasyncro_variant_id': unit.lasyncro_variant_id })
-          .distinct('a.lasyncro_line_item_id', 'a.pick_batch_id').limit(2)
-        : [],
-    ]);
-    const custody = new Map([...exact, ...settled, ...replacements].map((row) =>
-      [JSON.stringify([row.pick_batch_id, row.lasyncro_line_item_id]), row]));
-    if (custody.size === 1) {
-      const [link] = custody.values();
-      const context = await trx('order_line_items as oli')
-        .join('orders as o', 'o.lasyncro_order_id', 'oli.lasyncro_order_id')
-        .join('pick_batch_orders as pbo', function () {
-          this.on('pbo.lasyncro_order_id', '=', 'o.lasyncro_order_id').andOn('pbo.shop_id', '=', 'o.shop_id');
-        })
-        .join('pick_batches as pb', function () {
-          this.on('pb.pick_batch_id', '=', 'pbo.pick_batch_id').andOn('pb.shop_id', '=', 'pbo.shop_id');
-        })
-        .leftJoin('external_order_identity_map as eim', function () {
-          this.on('eim.lasyncro_order_id', '=', 'o.lasyncro_order_id').andOn('eim.shop_id', '=', 'o.shop_id');
-        })
-        .leftJoin('order_warehouse_status as ows', 'ows.lasyncro_order_id', 'o.lasyncro_order_id')
-        .leftJoin('order_fulfillment_status as ofs', 'ofs.lasyncro_order_id', 'o.lasyncro_order_id')
-        .where({ 'o.shop_id': shopId, 'oli.lasyncro_line_item_id': link.lasyncro_line_item_id,
-          'oli.lasyncro_variant_id': unit.lasyncro_variant_id, 'pb.pick_batch_id': link.pick_batch_id })
-        .first('o.lasyncro_order_id', 'eim.external_order_id', 'pb.pick_batch_id', 'pb.status as batch_status',
-          'pb.packed_by', 'ows.status as warehouse_status', 'ofs.status as fulfillment_status');
-
-      if (context) {
-        const { lasyncro_order_id, external_order_id, pick_batch_id } = context;
-        order = { lasyncro_order_id, external_order_id: external_order_id ?? null, pick_batch_id };
-        if (unit.status === 'picked' && userId > 0 && ['pick_complete', 'packing'].includes(context.batch_status) &&
-            ['picked', 'packing'].includes(context.warehouse_status) && context.fulfillment_status !== 'cancelled' &&
-            await allowed('wms:pack:scan')) {
-          const sessions = trx('pack_order_sessions').where({ shop_id: shopId, pick_batch_id });
-          const [active, hasOrderSessions, eligibility] = await Promise.all([
-            sessions.clone().where({ lasyncro_order_id, status: 'active' }).first('operator_id'),
-            sessions.clone().first('id'),
-            getOrderPackEligibility(trx, { shopId, pickBatchId: pick_batch_id, lasyncroOrderId: lasyncro_order_id }),
-          ]);
-          const holder = active?.operator_id ?? (!hasOrderSessions && context.batch_status === 'packing' ? context.packed_by : null);
-          const line = eligibility?.lines.find((entry) => entry.lasyncroLineItemId === link.lasyncro_line_item_id);
-          if ((holder == null || Number(holder) === userId) && eligibility?.packable &&
-              line && line.packedQuantity < line.packableQuantity) {
-            action = { type: 'pack', batch_id: pick_batch_id, order_id: lasyncro_order_id };
-          }
-        }
-      }
-    }
-  }
+  // Shared identification: exact unit detail and the one authorized action.
+  const detail = await describeUnit(trx, shopId, unit, user);
 
   return {
     type: 'unit',
@@ -6204,9 +6101,9 @@ async function resolveQuickScanUnit(
     image_url: catalog?.image_url ?? null,
     status: unit.status,
     current_location_code: unit.current_location_code,
-    receive: receive && { receive_job_id: receive.receive_job_id, status: receive.status },
-    order,
-    action,
+    receive: detail.receive,
+    order: detail.order,
+    action: detail.action,
   };
 }
 
@@ -6228,13 +6125,23 @@ export const httpScanResolve = async (req: Request, res: Response) => {
   // Owner-ratified: purchase cost is owner/admin only; identification is unchanged.
   const costVisible = await canReadSensitiveFinances(req);
 
-  const { scanned_value, include_unit } = req.body;
+  const { scanned_value, include_unit, identify } = req.body;
   if (typeof scanned_value !== 'string' || !scanned_value.trim()) {
     return res.status(400).json({ error: 'scanned_value required' });
   }
   const exactUnit = include_unit === true && scanned_value.startsWith('LSU-');
 
   try {
+    // Web opt-in: ambiguity-aware identification (every match, explicit
+    // selection by the client). LSU matches carry only the authorized action;
+    // nothing is executed. The legacy shape below is unchanged for mobile.
+    if (identify === true) {
+      const identified = await withTenant(shopId, (trx) => identifyScan(trx, shopId, scanned_value, { actionsFor: req.user! }), {
+        isolationLevel: 'repeatable read',
+        readOnly: true,
+      });
+      return res.json(identified);
+    }
     if (exactUnit) {
       const unit = await withTenant(shopId, (trx) => resolveQuickScanUnit(trx, shopId, scanned_value, req.user!), {
         isolationLevel: 'repeatable read',
@@ -6287,23 +6194,8 @@ export const httpScanResolve = async (req: Request, res: Response) => {
       }
 
       // ── 2. Try product barcode / SKU ─────────────────────────────────────
-      const variantIdentity = await trx('external_product_identity_map')
-        .where({ shop_id: shopId })
-        .where(function () {
-          this.where('barcode', scanned_value)
-            .orWhere('external_sku', scanned_value);
-        })
-        .first();
-
-      // Also try barcode_print_jobs (laSyncro-generated barcodes)
-      const printJobMatch = !variantIdentity
-        ? await trx('barcode_print_jobs')
-            .where({ shop_id: shopId, barcode_value: scanned_value })
-            .first()
-        : null;
-
-      const lasyncroVariantId = variantIdentity?.lasyncro_variant_id
-        ?? printJobMatch?.lasyncro_variant_id;
+      // Shared identification service, legacy (mobile) matching semantics.
+      const lasyncroVariantId = await legacyProductVariant(trx, shopId, scanned_value);
 
       if (lasyncroVariantId) {
         const variant = await trx('variants')
@@ -6385,18 +6277,7 @@ export const httpScanResolve = async (req: Request, res: Response) => {
       }
 
       // ── 3. Try WMS barcode (LSO-XXXXXXXX invoice scan) ────────────────────
-      const wmsOrder = await trx('orders as o')
-        .join('external_order_identity_map as eim', 'eim.lasyncro_order_id', 'o.lasyncro_order_id')
-        .where({ 'o.shop_id': shopId, 'o.wms_barcode': scanned_value })
-        .select(
-          'o.lasyncro_order_id',
-          'eim.external_order_id',
-          'o.wms_barcode',
-          'o.total_price',
-          'o.currency',
-          'o.order_created_at',
-        )
-        .first();
+      const wmsOrder = await legacyInvoiceOrder(trx, shopId, scanned_value);
       if (wmsOrder) {
         const lineItems = await trx('order_line_items as oli')
           .leftJoin('variants as v', 'v.lasyncro_variant_id', 'oli.lasyncro_variant_id')
@@ -6422,9 +6303,7 @@ export const httpScanResolve = async (req: Request, res: Response) => {
       }
 
       // ── 4. Try order external ID (Shopify order ID scan) ──────────────────
-      const orderIdentity = await trx('external_order_identity_map')
-        .where({ shop_id: shopId, external_order_id: scanned_value })
-        .first();
+      const orderIdentity = await legacyExternalOrder(trx, shopId, scanned_value);
 
       if (orderIdentity) {
         const order = await trx('orders as o')

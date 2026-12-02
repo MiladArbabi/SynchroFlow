@@ -54,8 +54,8 @@ export type ProductsOperatorSummary = {
     critical_reorder_count: number;
     warning_reorder_count: number;
     stockout_count: number;
-    total_inventory_value: number;
-    dead_capital_value: number;
+    total_inventory_value: number | null;
+    dead_capital_value: number | null;
     avg_days_of_stock: number | null;
     reorder_now: Array<{
       lasyncro_variant_id: string;

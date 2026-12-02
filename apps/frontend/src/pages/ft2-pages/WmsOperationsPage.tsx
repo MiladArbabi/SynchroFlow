@@ -52,6 +52,7 @@ import { alertDeepLink } from '../alerts/alertDeepLink';
 import { buildHistoryRows, buildNowRows } from '../../components/OpsConsole/opsConsoleModel';
 import { useHistory } from '../operations/useHistory';
 import { EntityDetailModal } from '@lasyncro/shared/ui';
+import { renderCanonicalScanEntity } from './VariantDetailModalHost';
 
 /** WMS-OPS-NEEDS-ATTENTION-01 — Operations shows a bounded slice of Ops Console NOW. */
 const NEEDS_ATTENTION_VISIBLE_LIMIT = 3;
@@ -833,6 +834,17 @@ export default function WmsOperationsPage() {
     const { data } = await axiosInstance.post('/api/v1/wms/scan/resolve', {
       scanned_value: scannedValue,
       include_unit: true,
+    });
+    return data;
+  }, []);
+
+  // SF-INTEGRATION-SCAN-INFO-UNIFICATION — Quick Scan's explicit web opt-in:
+  // every match from the shared identification service, LSU matches with
+  // only their authorized action. Mobile keeps the legacy shape.
+  const handleQuickScanIdentify = useCallback(async (scannedValue: string) => {
+    const { data } = await axiosInstance.post('/api/v1/wms/scan/resolve', {
+      scanned_value: scannedValue,
+      identify: true,
     });
     return data;
   }, []);
@@ -1818,6 +1830,8 @@ export default function WmsOperationsPage() {
       onPackFreeScan={handlePackFreeScan}
       onOperationsScanResolve={handleOperationsScanResolve}
       onScanInfoLookup={handleScanInfoLookup}
+      onQuickScanIdentify={handleQuickScanIdentify}
+      renderScanEntity={renderCanonicalScanEntity}
       scanInfoScopeKey={`${user?.shop_id}:${currentUserId}:${problemAuthGeneration}`}
       isScanInfoContextCurrent={() => problemHostMounted.current && problemScopeRef.current.key === problemScopeKey && getSessionGeneration() === problemAuthGeneration}
       operationsShell={operationsShell}

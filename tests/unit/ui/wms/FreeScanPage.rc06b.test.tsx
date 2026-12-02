@@ -1,6 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 let mockPaidAccess=false;
 beforeEach(()=>{
  mockPaidAccess=false;
@@ -12,7 +13,7 @@ const mockOperations=jest.fn(()=> <div>Paid Operations mounted</div>);
 jest.mock('../../../../apps/frontend/src/pages/ft2-pages/WmsOperationsPage',()=>({__esModule:true,default:(props:any)=>mockOperations(props)}));
 jest.mock('../../../../apps/frontend/src/components/ModuleTabBar',()=>({ModuleTabBar:()=>null}));
 jest.mock('runtime/commercialContext', () => ({ useCommercialAccess: () => ({ isResolved:true, decide:(id:string) => ({allowed:id==='warehouse.free_scan'||(mockPaidAccess&&id==='warehouse.operations'),reason:id==='warehouse.free_scan'?'ALLOWED':'TIER_TOO_LOW',requiredTier:'core'}) }) }));
-jest.mock('contexts/AuthContext', () => ({useAuth:()=>({user:{id:9,shop_id:7,role:'admin'}})}));
+jest.mock('contexts/AuthContext', () => ({useAuth:()=>({user:{id:9,shop_id:7,role:'admin'}}),AuthContext:require('react').createContext({user:{id:9,shop_id:7,role:'admin'}})}));
 jest.mock('contexts/EntitlementsContext', () => ({ useEntitlements:()=>({tier:'starter',billingCurrency:'USD'}) }));
 jest.mock('api/axiosConfig',()=>({axiosInstance:{get:jest.fn(),post:jest.fn()}}));
 jest.mock('../../../../apps/frontend/src/analytics/adapter',()=>({sendEvent:jest.fn()}));
@@ -20,8 +21,12 @@ import { axiosInstance } from 'api/axiosConfig';
 import WmsFT2Page from 'pages/ft2-pages/WmsFT2Page';
 import FreeScanPage from 'pages/ft2-pages/FreeScanPage';
 test('Starter discovers all modes, scans only narrow endpoint and cannot initiate upgrades',async()=>{
- (axiosInstance.get as jest.Mock).mockResolvedValue({data:{status:'found',matches:[{kind:'product',variant_id:'v1',product_name:'Widget',variant:'Blue',sku:'SKU',barcode:'123',image_url:null,stock:{state:'positive',quantity:2,locations:[{quantity:2,location_code:'BIN'}]}}]}});
- render(<MemoryRouter><FreeScanPage/></MemoryRouter>);
+ const scanBody={status:'found',matches:[{kind:'product',variant_id:'v1',product_name:'Widget',variant:'Blue',sku:'SKU',barcode:'123',image_url:null,stock:{state:'positive',quantity:2,locations:[{quantity:2,location_code:'BIN'}]}}]};
+ // The canonical Product detail (VariantDetailModalBody) reads the inventory.core catalog, a read-only
+ // products-module endpoint with no tier minimum; it is the only GET allowed besides /scan-info.
+ (axiosInstance.get as jest.Mock).mockImplementation((url:string)=>Promise.resolve({data:url==='/api/v1/wms/scan-info'?scanBody:{variants:[{lasyncro_variant_id:'v1',lasyncro_product_id:'p1',product_title:'Widget',variant_title:'Blue',sku:'SKU',barcode:'123',lasyncro_barcode:null,image_url:null,has_inventory_record:true,on_hand_quantity:2,available_quantity:2,reserved_quantity:0,sellable_quantity:2,unit_cost:null,cost_state:'unavailable',scan_identity_issue:false}]}}));
+ const qc=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ render(<QueryClientProvider client={qc}><MemoryRouter><FreeScanPage/></MemoryRouter></QueryClientProvider>);
  fireEvent.click(screen.getByRole('button',{name:'Free Scan'}));
  expect(screen.getAllByRole('listitem')).toHaveLength(4);
  expect(screen.getByRole('button',{name:'Free Stow'})).toBeDisabled();
@@ -34,11 +39,16 @@ test('Starter discovers all modes, scans only narrow endpoint and cannot initiat
  fireEvent.click(screen.getByRole('button',{name:'Scan Info'}));
  const input=screen.getByRole('textbox',{name:'Scan Info barcode'});
  fireEvent.change(input,{target:{value:'123'}});fireEvent.keyDown(input,{key:'Enter'});
- await waitFor(()=>expect(screen.getByText('Widget')).toBeInTheDocument());
+ await waitFor(()=>expect(screen.getAllByText('Widget').length).toBeGreaterThan(0));
  expect(input).toHaveValue('');
  await waitFor(()=>expect(input).toHaveFocus());
- expect(axiosInstance.get).toHaveBeenCalledTimes(1);
+ const getUrls=(axiosInstance.get as jest.Mock).mock.calls.map(c=>c[0]);
+ expect(getUrls.filter(u=>u==='/api/v1/wms/scan-info')).toHaveLength(1);
+ expect(getUrls.every(u=>u==='/api/v1/wms/scan-info'||u==='/api/v1/modules/products/items')).toBe(true);
  expect(axiosInstance.get).toHaveBeenCalledWith('/api/v1/wms/scan-info',expect.objectContaining({params:{scan:'123'}}));
+ expect(axiosInstance.post).not.toHaveBeenCalled();
+ // Scan Info is strictly read-only even for owner/admin: no cost edit, no label print, no workflow action.
+ expect(screen.queryByRole('button',{name:/edit cost|print|open order in pack|put-away/i})).not.toBeInTheDocument();
 });
 
 test('direct Starter warehouse route never mounts paid Operations',async()=>{

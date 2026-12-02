@@ -481,6 +481,7 @@ export function OrderDetailModalBody({
   onFooterReady,
   onPriorityFlag,
   onClose,
+  readOnly = false,
 }: {
   orderId: string;
   onTitleReady: (title: string) => void;
@@ -506,6 +507,11 @@ export function OrderDetailModalBody({
   onPriorityFlag?: (orderIds: string[], flagged: boolean) => Promise<void>;
   /** OV-22: called before navigate so the Dialog unmounts before the new route mounts. */
   onClose?: () => void;
+  /**
+   * Read-only inspection (Quick Scan / Scan Info): the order's own decision,
+   * address, priority and handoff actions are not offered.
+   */
+  readOnly?: boolean;
 }) {
   const { data, isLoading, isError, error } = useOrderDecision(orderId);
   const navigate = useNavigate();
@@ -1087,8 +1093,8 @@ export function OrderDetailModalBody({
   }, [urgencySubtitle, onSubtitleReady]);
 
   useEffect(() => {
-    onFooterReady(footerContent);
-  }, [footerContent, onFooterReady]);
+    onFooterReady(readOnly ? null : footerContent);
+  }, [footerContent, onFooterReady, readOnly]);
 
   if (isLoading || detailQuery.isLoading) {
     return (
@@ -1402,7 +1408,7 @@ export function OrderDetailModalBody({
                   </Box>
                   {exc.resolved ? (
                     <Typography sx={{ fontSize: 11, fontWeight: 600, color: 'var(--good-ink)' }}>Resolved</Typography>
-                  ) : (
+                  ) : readOnly ? null : (
                     // GH-1238: closure needs canonical recovery evidence, which
                     // lives in Problem Center — a truthful handoff, not a
                     // direct close of the exception from here.
