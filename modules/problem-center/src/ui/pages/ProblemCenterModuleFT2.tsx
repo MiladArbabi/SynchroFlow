@@ -81,6 +81,11 @@ export type ProblemCenterModuleFT2Props = {
    * requireAction('wms:problem:resolve') remains authoritative.
    */
   canResolve?: boolean;
+  /**
+   * Owner/admin loss decisions (Discard, Write off). Omitted means hidden (fail
+   * closed). Advisory only — the backend's 403 ACTION_FORBIDDEN is authoritative.
+   */
+  canDecideLoss?: boolean;
   currentUserId?: number | null;
   /** Pending pack decision requests (owner/admin only — never fetched for operators). */
   packDecisions?: PackDecisionItem[];
@@ -292,7 +297,7 @@ function timeline(item: QueueItem, now: number): { text: string; t: string }[] {
 }
 
 function ProblemCenterModuleFT2Inner({
-  data, settlementRecovery, settlementSuspended=false, isLoading, isError, isRefreshing = false, updatedAt, onResolve, onRefresh, canResolve = false,
+  data, settlementRecovery, settlementSuspended=false, isLoading, isError, isRefreshing = false, updatedAt, onResolve, onRefresh, canResolve = false, canDecideLoss = false,
   currentUserId = null, packDecisions, onPackDecision, packDecisionCopy, onOpenStowTask,
   packCycles, renderPackCycleDetail, selectionLocked = false, onStartShortageRecovery, onReturnToPack,
 }: ProblemCenterModuleFT2Props) {
@@ -488,13 +493,13 @@ function ProblemCenterModuleFT2Inner({
   const allItems = useMemo(() => {
     if (data == null) return [];
     const opts = {
-      canResolve, currentUserId,
+      canResolve, canDecideLoss, currentUserId,
       canStartShortageRecovery: !!onStartShortageRecovery,
       recoverySync: data.recovery_sync ?? null
     };
     // One entry per Pack cycle; only the tasks a cycle claims are folded into it.
     return buildQueue(data.tasks, packCycles ?? [], packDecisions ?? [], opts, packDecisionCopy);
-  }, [data, packCycles, packDecisions, packDecisionCopy, canResolve, currentUserId, onStartShortageRecovery]);
+  }, [data, packCycles, packDecisions, packDecisionCopy, canResolve, canDecideLoss, currentUserId, onStartShortageRecovery]);
 
   const visible = useMemo(() => filterAndSort(allItems, filters), [allItems, filters]);
   // Actions are submitted only for an item visible in the CURRENT queue.
@@ -848,7 +853,7 @@ function ProblemCenterModuleFT2Inner({
       </Alert>}
       {automaticCustodyRecovery&&!custodyPending&&!hasCustodySelection&&custodyRecoveryNotice&&
        <Typography role="status">{custodyRecoveryNotice}</Typography>}
-      {canResolve && settlementRecovery && currentCustodySelection && <ProblemBinResolutionScanFlow key={`${settlementRecovery.scopeKey}:${currentCustodySelection.id}:${currentCustodySelection.mode==='quantity'?`${currentCustodySelection.expected_version}:${currentCustodySelection.representation==='whole_cohort'?currentCustodySelection.cohort_fingerprint:'aggregate'}`:'exact'}`} item={currentCustodySelection} suspended={settlementSuspended} recovery={settlementRecovery} onExit={()=>setCustodySelection(null)} onSettled={onRefresh}/>}
+      {canResolve && settlementRecovery && currentCustodySelection && <ProblemBinResolutionScanFlow key={`${settlementRecovery.scopeKey}:${currentCustodySelection.id}:${currentCustodySelection.mode==='quantity'?`${currentCustodySelection.expected_version}:${currentCustodySelection.representation==='whole_cohort'?currentCustodySelection.cohort_fingerprint:'aggregate'}`:'exact'}`} item={currentCustodySelection} suspended={settlementSuspended} canDecideLoss={canDecideLoss} recovery={settlementRecovery} onExit={()=>setCustodySelection(null)} onSettled={onRefresh}/>}
       {data?.custody && data.custody.length>0 && <Box aria-label="Problem Bin custody" sx={{flex:'none',maxHeight:240,overflow:'auto'}}>{data.custody.map(item=><Box key={`${item.kind}:${item.id}`} sx={{display:'flex',flexWrap:'wrap',gap:1,alignItems:'center',minWidth:0}}><Typography sx={{minWidth:0,overflowWrap:'anywhere'}}>{item.product_title ?? item.lasyncro_unit_id ?? 'Counted stock'}{item.mode==='quantity'&&item.representation==='whole_cohort'?' · Complete cohort':''} · {item.problem_bin_location} · {item.mode==='quantity'?`Original: ${item.original_quantity} · Remaining: ${item.remaining_quantity} · Released: ${item.released_quantity} · Written off: ${item.written_off_quantity}`:'1 unit in custody'}</Typography>{item.mode !== 'quantity' && item.registered_problem_bin_location && (
         <Typography>Registered Problem Bin: {item.registered_problem_bin_location}</Typography>
       )}{canResolve && settlementRecovery && <Button disabled={automaticCustodyRecovery&&(custodyPending||custodyRecoveryBusy||settlementSuspended||hasCustodySelection)} onClick={()=>{

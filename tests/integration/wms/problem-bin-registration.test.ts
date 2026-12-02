@@ -149,15 +149,19 @@ test('standard operator registers exact custody without an incident, then author
  const release=await request(app).post(`/api/v1/wms/problem-bin/registrations/${body.operation_id}/release`).set(auth(f.solver)).send(settle);expect(release.status).toBe(200);
  const settled=await state(f);expect(settled.settlements).toHaveLength(1);expect(settled.units[0].status).toBe('stowed');expect(settled.units[0].current_location_code).toBe(A2);expect(settled.incidents).toHaveLength(0);
  expect(settled.truth.reduce((n,r)=>n+Number(r.on_hand_quantity),0)).toBe(before.truth.reduce((n,r)=>n+Number(r.on_hand_quantity),0));
- expect((await request(app).post(`/api/v1/wms/problem-bin/registrations/${body.operation_id}/write-off`).set(auth(f.solver)).send({operation_id:crypto.randomUUID(),problem_bin_scan:PB,lasyncro_unit_id:body.lasyncro_unit_id,write_off_reason:'damaged'})).status).toBe(409);
+ const refused=await request(app).post(`/api/v1/wms/problem-bin/registrations/${body.operation_id}/write-off`).set(auth(f.solver)).send({operation_id:crypto.randomUUID(),problem_bin_scan:PB,lasyncro_unit_id:body.lasyncro_unit_id,write_off_reason:'damaged'});expect([refused.status,refused.body.code]).toEqual([403,'ACTION_FORBIDDEN']);expect(await state(f)).toEqual(settled);
 });
-test('authorized operator writes off; outcome survives revocation, Starter and disabled writes',async()=>{
+// SF-INTEGRATION-RESOLUTION-AUTHORIZATION-IMPLEMENT-001: supersedes the granted-operator write-off contract; write-off is owner/admin only.
+test('exact write-off: granted operator is refused 403 ACTION_FORBIDDEN without effects; admin writes off and its outcome survives Starter and disabled writes',async()=>{
  const f=await createFixture(1),body=await registrationBody(f);await tx(f,trx=>registerExactUnit(trx,f.shopId,f.operatorId,body));
  await withTenant(f.shopId,trx=>changeProblemCenterAccess(trx,f.shopId,f.adminId,f.solverId,true));
+ const refusedBody={operation_id:crypto.randomUUID(),problem_bin_scan:PB,lasyncro_unit_id:body.lasyncro_unit_id,write_off_reason:'defective'};
+ const unchanged=await state(f);const refused=await request(app).post(`/api/v1/wms/problem-bin/registrations/${body.operation_id}/write-off`).set(auth(f.solver)).send(refusedBody);
+ expect(refused.status).toBe(403);expect(refused.body.code).toBe('ACTION_FORBIDDEN');expect(await state(f)).toEqual(unchanged);
  const settlement={operation_id:crypto.randomUUID(),registration_id:body.operation_id,action:'write_off' as const,lasyncro_unit_id:body.lasyncro_unit_id,problem_bin_scan:PB,write_off_reason:'defective' as const};
- await tx(f,trx=>settleExactRegistration(trx,f.shopId,f.solverId,settlement));
- await withTenant(f.shopId,async trx=>{await changeProblemCenterAccess(trx,f.shopId,f.ownerId,f.solverId,false);await trx('shop_subscriptions').where({shop_id:f.shopId}).update({tier:'starter'});});process.env.PROBLEM_BIN_REGISTRATION_ENABLED='false';
- try {const r=await request(app).get(`/api/v1/wms/problem-bin/registration-resolutions/${settlement.operation_id}/outcome`).set(auth(f.solver));expect(r.status).toBe(200);expect(r.body.request).toEqual(settlement);expect(r.body.result.remaining_quantity).toBe(0);expect((await state(f)).units[0].status).toBe('written_off');}
+ const settled=await tx(f,trx=>settleExactRegistration(trx,f.shopId,f.adminId,settlement));expect(settled).toMatchObject({authority:'management',outcome:'written_off'});
+ await withTenant(f.shopId,async trx=>{await trx('shop_subscriptions').where({shop_id:f.shopId}).update({tier:'starter'});});process.env.PROBLEM_BIN_REGISTRATION_ENABLED='false';
+ try {const r=await request(app).get(`/api/v1/wms/problem-bin/registration-resolutions/${settlement.operation_id}/outcome`).set(auth(f.admin));expect(r.status).toBe(200);expect(r.body.request).toEqual(settlement);expect(r.body.result.remaining_quantity).toBe(0);expect((await state(f)).units[0].status).toBe('written_off');}
  finally {process.env.PROBLEM_BIN_REGISTRATION_ENABLED='true';}
 });
 test('changed custody, identity and protected ownership refuse without partial writes',async()=>{
@@ -170,14 +174,17 @@ test('cross-tenant/actor outcomes are indistinguishable unresolved and receipts 
  await expect(withTenant(f.shopId,trx=>trx('problem_bin_registration_operations').where({shop_id:f.shopId}).update({result:{}}))).rejects.toThrow();
 });
 
-test('legacy exact custody retains its receipt bytes and gains independent authorized-operator write-off',async()=>{
+// SF-INTEGRATION-RESOLUTION-AUTHORIZATION-IMPLEMENT-001: supersedes the granted-operator write-off contract; write-off is owner/admin only.
+test('legacy exact custody retains its receipt bytes; granted operator write-off is refused and owner write-off succeeds',async()=>{
  const f=await createFixture(1);const oldFlag=process.env.PROBLEM_BIN_QUARANTINE_ENABLED;process.env.PROBLEM_BIN_QUARANTINE_ENABLED='true';
  let legacy:any;try{legacy=await tx(f,trx=>quarantineUnitToProblemBin(trx,{shopId:f.shopId,actorId:f.operatorId,lasyncroUnitId:f.lsus[0],problemBinScan:PB,deviceEventId:crypto.randomUUID(),quarantineReason:'routine'}));}finally{if(oldFlag===undefined)delete process.env.PROBLEM_BIN_QUARANTINE_ENABLED;else process.env.PROBLEM_BIN_QUARANTINE_ENABLED=oldFlag;}
  const before=await withTenant(f.shopId,trx=>trx('problem_bin_custody_events').where({shop_id:f.shopId}).first());
  await withTenant(f.shopId,trx=>changeProblemCenterAccess(trx,f.shopId,f.ownerId,f.solverId,true));
- const operation=crypto.randomUUID();const r=await request(app).post(`/api/v1/wms/problem-bin/incidents/${legacy.problem_task_id}/write-off`).set(auth(f.solver)).send({device_event_id:operation,problem_bin_scan:PB_BARCODE,lasyncro_unit_id:f.lsus[0],write_off_reason:'damaged'});expect(r.status).toBe(200);
+ const unchanged=await state(f);const denied=await request(app).post(`/api/v1/wms/problem-bin/incidents/${legacy.problem_task_id}/write-off`).set(auth(f.solver)).send({device_event_id:crypto.randomUUID(),problem_bin_scan:PB_BARCODE,lasyncro_unit_id:f.lsus[0],write_off_reason:'damaged'});
+ expect(denied.status).toBe(403);expect(denied.body.code).toBe('ACTION_FORBIDDEN');expect(await state(f)).toEqual(unchanged);
+ const operation=crypto.randomUUID();const r=await request(app).post(`/api/v1/wms/problem-bin/incidents/${legacy.problem_task_id}/write-off`).set(auth(f.owner)).send({device_event_id:operation,problem_bin_scan:PB_BARCODE,lasyncro_unit_id:f.lsus[0],write_off_reason:'damaged'});expect(r.status).toBe(200);
  expect(await withTenant(f.shopId,trx=>trx('problem_bin_custody_events').where({shop_id:f.shopId}).first())).toEqual(before);
- const out=await request(app).get(`/api/v1/wms/problem-bin/resolution-operations/${operation}/outcome`).set(auth(f.solver));expect(out.status).toBe(200);expect(out.body.request).toMatchObject({operation_id:operation,problem_task_id:legacy.problem_task_id,action:'write_off',problem_bin_scan:PB_BARCODE});expect(out.body.result.authority).toBe('problem_center');
+ const out=await request(app).get(`/api/v1/wms/problem-bin/resolution-operations/${operation}/outcome`).set(auth(f.owner));expect(out.status).toBe(200);expect(out.body.request).toMatchObject({operation_id:operation,problem_task_id:legacy.problem_task_id,action:'write_off',problem_bin_scan:PB_BARCODE});expect(out.body.result.authority).toBe('management');
 });
 test('aggregate payload and active assigned Stow ownership are refused without registration effects',async()=>{
  const f=await createFixture(1),body=await registrationBody(f);const before=await state(f);
@@ -347,7 +354,9 @@ type SettlementFixture=Awaited<ReturnType<typeof aggregateSettlementFixture>>;
 function settlementBody(f:SettlementFixture,quantity:number,expected_version:number) {
  return {operation_id:crypto.randomUUID(),mode:'quantity',representation:'aggregate_counted',variant_id:f.aggregateVariantId,problem_bin_scan:PB_BARCODE,product_scan:f.sku,quantity,expected_version};
 }
-const aggregateSettle=(f:SettlementFixture,body:Record<string,unknown>,action='release',registrationId=f.registration.operation_id)=>request(app).post(`/api/v1/wms/problem-bin/registrations/${registrationId}/${action}`).set(auth(f.operator)).send(body);
+// Each action is sent by its authorized actor: release by the granted operator,
+// write-off by the owner (loss decisions are owner/admin only).
+const aggregateSettle=(f:SettlementFixture,body:Record<string,unknown>,action='release',registrationId=f.registration.operation_id)=>request(app).post(`/api/v1/wms/problem-bin/registrations/${registrationId}/${action}`).set(auth(action==='write-off'?f.owner:f.operator)).send(body);
 async function settlementState(f:SettlementFixture) {return {...await aggregateState(f),settlements:await withTenant(f.shopId,trx=>trx('problem_bin_registration_resolutions').where({shop_id:f.shopId}).orderBy('operation_id'))};}
 test('I2B separate partial release/write-off/full release conserve lot totals and historical receipts',async()=>{
  const f=await aggregateSettlementFixture(),before=await settlementState(f);
@@ -381,21 +390,22 @@ test('I2B one lot cannot borrow another lot remaining balance',async()=>{
  expect((await aggregateSettle(sf,{...settlementBody(sf,2,0),write_off_reason:'damaged'},'write-off')).status).toBe(200);
  const after=await settlementState(sf);expect(after.balances.find(r=>r.registration_id===a.operation_id)?.remaining_quantity).toBe(0);expect(after.balances.find(r=>r.registration_id===b.operation_id)?.remaining_quantity).toBe(3);
 });
+// SF-INTEGRATION-RESOLUTION-AUTHORIZATION-IMPLEMENT-001: own-outcome recovery after revocation is proven on the operator's release.
 test('I2B revoked authority and disabled writes deny mutation while GET-only recovery remains immutable',async()=>{
- const f=await aggregateSettlementFixture(),body={...settlementBody(f,1,0),write_off_reason:'damaged'};
- const saved=await aggregateSettle(f,body,'write-off');expect(saved.status).toBe(200);
+ const f=await aggregateSettlementFixture(),body={...settlementBody(f,1,0),destination_scan:A2};
+ const saved=await aggregateSettle(f,body);expect(saved.status).toBe(200);
  await withTenant(f.shopId,async trx=>{await changeProblemCenterAccess(trx,f.shopId,f.ownerId,f.operatorId,false);await trx('shop_subscriptions').where({shop_id:f.shopId}).update({tier:'starter'});});
  process.env.PROBLEM_BIN_REGISTRATION_ENABLED='false';try{
-  const before=await settlementState(f);const out=await request(app).get(`/api/v1/wms/problem-bin/registration-resolutions/${body.operation_id}/outcome`).set(auth(f.operator));expect(out.status).toBe(200);expect(out.headers['cache-control']).toBe('no-store');expect(out.body.result).toEqual(saved.body);expect(out.body.request).toEqual({...body,registration_id:f.registration.operation_id,action:'write_off'});
+  const before=await settlementState(f);const out=await request(app).get(`/api/v1/wms/problem-bin/registration-resolutions/${body.operation_id}/outcome`).set(auth(f.operator));expect(out.status).toBe(200);expect(out.headers['cache-control']).toBe('no-store');expect(out.body.result).toEqual(saved.body);expect(out.body.request).toEqual({...body,registration_id:f.registration.operation_id,action:'release'});
   const foreign=await request(app).get(`/api/v1/wms/problem-bin/registration-resolutions/${body.operation_id}/outcome`).set(auth(f.owner));expect(foreign.body).toEqual({status:'unresolved',operation_identity:body.operation_id});
-  expect((await aggregateSettle(f,{...settlementBody(f,1,1),write_off_reason:'damaged'},'write-off')).status).toBe(403);expect(await settlementState(f)).toEqual(before);
+  expect((await aggregateSettle(f,{...settlementBody(f,1,1),destination_scan:A2})).status).toBe(403);expect(await settlementState(f)).toEqual(before);
  }finally{process.env.PROBLEM_BIN_REGISTRATION_ENABLED='true';}
 });
 test('I2B later transaction failure rolls back inventory, balance and receipt; direct balance edits remain forbidden',async()=>{
  const f=await aggregateSettlementFixture(),before=await settlementState(f);
  await expect(tx(f,async trx=>{
   const {settleAggregateRegistration}=await import('api-src/services/inventory/problemBinRegistrationResolution.service');
-  await settleAggregateRegistration(trx,f.shopId,f.operatorId,{...settlementBody(f,2,0),registration_id:f.registration.operation_id,action:'write_off',write_off_reason:'damaged'} as any);
+  await settleAggregateRegistration(trx,f.shopId,f.ownerId,{...settlementBody(f,2,0),registration_id:f.registration.operation_id,action:'write_off',write_off_reason:'damaged'} as any);
   await trx('problem_bin_registration_balances').where({shop_id:f.shopId,registration_id:f.registration.operation_id}).update({remaining_quantity:0,written_off_quantity:5,version:2});
  })).rejects.toThrow();expect(await settlementState(f)).toEqual(before);
  await expect(withTenant(f.shopId,trx=>trx('problem_bin_registration_balances').where({shop_id:f.shopId}).update({remaining_quantity:0,written_off_quantity:5,version:1}))).rejects.toThrow();expect(await settlementState(f)).toEqual(before);
@@ -412,20 +422,21 @@ test('I2B release/write-off overlap visibly blocks and only one expected-version
   const {settleAggregateRegistration}=await import('api-src/services/inventory/problemBinRegistrationResolution.service');
   await settleAggregateRegistration(first,f.shopId,f.operatorId,{...settlementBody(f,3,0),registration_id:f.registration.operation_id,action:'release',destination_scan:A2} as any);
   const pid=Number((await second.raw('SELECT pg_backend_pid() AS pid')).rows[0].pid);
-  const attempt=settleAggregateRegistration(second,f.shopId,f.operatorId,{...settlementBody(f,3,0),registration_id:f.registration.operation_id,action:'write_off',write_off_reason:'defective'} as any).then(()=>({ok:true}),error=>({ok:false,error}));
+  const attempt=settleAggregateRegistration(second,f.shopId,f.ownerId,{...settlementBody(f,3,0),registration_id:f.registration.operation_id,action:'write_off',write_off_reason:'defective'} as any).then(()=>({ok:true}),error=>({ok:false,error}));
   let observed=false;for(let i=0;i<500;i++){const wait=await systemQuery(db.raw('SELECT cardinality(pg_blocking_pids(?)) AS n',[pid]));if(Number(wait.rows[0].n)>0){observed=true;break;}}expect(observed).toBe(true);
   await first.commit();expect((await attempt).ok).toBe(false);await second.rollback();const after=await settlementState(f);expect(after.settlements).toHaveLength(1);expect(after.balances[0]).toMatchObject({remaining_quantity:2,released_quantity:3,written_off_quantity:0,version:1});
  }finally{if(!first.isCompleted())await first.rollback();if(!second.isCompleted())await second.rollback();}
 });
+// SF-INTEGRATION-RESOLUTION-AUTHORIZATION-IMPLEMENT-001: supersedes the granted-operator write-off contract; write-off is owner/admin only.
 test('I2B authority locks visibly serialize a settlement with revocation',async()=>{
  const f=await aggregateSettlementFixture(),writer=await db.transaction(),revoker=await db.transaction();
  try{
   for(const trx of [writer,revoker]){await trx.raw("SELECT set_config('app.current_tenant',?,true)",[String(f.shopId)]);await trx.raw(`SET LOCAL "synchroflow.projection"='true'`);}
   const {settleAggregateRegistration}=await import('api-src/services/inventory/problemBinRegistrationResolution.service');
-  await settleAggregateRegistration(writer,f.shopId,f.operatorId,{...settlementBody(f,1,0),registration_id:f.registration.operation_id,action:'write_off',write_off_reason:'damaged'} as any);
+  await settleAggregateRegistration(writer,f.shopId,f.operatorId,{...settlementBody(f,1,0),registration_id:f.registration.operation_id,action:'release',destination_scan:A2} as any);
   const pid=Number((await revoker.raw('SELECT pg_backend_pid() AS pid')).rows[0].pid);const revoke=changeProblemCenterAccess(revoker,f.shopId,f.ownerId,f.operatorId,false);
   let observed=false;for(let i=0;i<500;i++){const wait=await systemQuery(db.raw('SELECT cardinality(pg_blocking_pids(?)) AS n',[pid]));if(Number(wait.rows[0].n)>0){observed=true;break;}}expect(observed).toBe(true);
-  await writer.commit();await revoke;await revoker.commit();const before=await settlementState(f);expect((await aggregateSettle(f,{...settlementBody(f,1,1),write_off_reason:'damaged'},'write-off')).status).toBe(403);expect(await settlementState(f)).toEqual(before);
+  await writer.commit();await revoke;await revoker.commit();const before=await settlementState(f);const late=await aggregateSettle(f,{...settlementBody(f,1,1),destination_scan:A2});expect(late.status).toBe(403);expect(late.body.code).toBe('PROBLEM_CENTER_ACCESS_FORBIDDEN');expect(await settlementState(f)).toEqual(before);
  }finally{if(!writer.isCompleted())await writer.rollback();if(!revoker.isCompleted())await revoker.rollback();}
 });
 
@@ -513,7 +524,8 @@ async function cohortSettlementFixture(split = false) {
 }
 type CohortSettlementFixture=Awaited<ReturnType<typeof cohortSettlementFixture>>;
 function cohortSettlementBody(f:CohortSettlementFixture) {return {operation_id:crypto.randomUUID(),mode:'quantity',representation:'whole_cohort',variant_id:f.variantId,problem_bin_scan:PB,product_scan:f.productScan,quantity:3,expected_version:0,member_ids:f.registration.member_ids,cohort_fingerprint:f.registration.cohort_fingerprint};}
-const cohortSettle=(f:CohortSettlementFixture,body:Record<string,unknown>,action='release',token=f.solver)=>request(app).post(`/api/v1/wms/problem-bin/registrations/${f.registration.operation_id}/${action}`).set(auth(token)).send(body);
+// Release by the granted operator; write-off by the owner (owner/admin only).
+const cohortSettle=(f:CohortSettlementFixture,body:Record<string,unknown>,action='release',token=action==='write-off'?f.owner:f.solver)=>request(app).post(`/api/v1/wms/problem-bin/registrations/${f.registration.operation_id}/${action}`).set(auth(token)).send(body);
 test('I3B independent authorized operator releases every immutable member and historical receipt survives re-registration',async()=>{
  const f=await cohortSettlementFixture(),body={...cohortSettlementBody(f),destination_scan:A2},before=await cohortState(f);
  const r=await cohortSettle(f,body);expect(r.status).toBe(200);expect(r.body).toMatchObject({representation:'whole_cohort',quantity:3,original_quantity:3,remaining_quantity:0,released_quantity:3,written_off_quantity:0,balance_version:1,member_ids:body.member_ids,cohort_fingerprint:body.cohort_fingerprint});
@@ -546,8 +558,9 @@ test('I3B capacity, mixed backing and reserved custody refuse before settlement'
  const reserved=await cohortSettlementFixture(),rb={...cohortSettlementBody(reserved),write_off_reason:'damaged'};await withTenant(reserved.shopId,async trx=>{await trx.raw(`SET LOCAL "synchroflow.projection"='true'`);await trx('inventory_truth').where({shop_id:reserved.shopId,lasyncro_variant_id:reserved.variantId,location_code:PB}).update({reserved_quantity:1,available_quantity:2});});before=await cohortState(reserved);expect((await cohortSettle(reserved,rb,'write-off')).status).toBe(409);expect(await cohortState(reserved)).toEqual(before);
 });
 test('I3B revoked access and flag OFF deny writes while own request-bound GET remains historical',async()=>{
- const f=await cohortSettlementFixture(),body={...cohortSettlementBody(f),write_off_reason:'damaged'};const r=await cohortSettle(f,body,'write-off');expect(r.status).toBe(200);
- await withTenant(f.shopId,async trx=>{await changeProblemCenterAccess(trx,f.shopId,f.ownerId,f.solverId,false);await trx('shop_subscriptions').where({shop_id:f.shopId}).update({tier:'starter'});});process.env.PROBLEM_BIN_REGISTRATION_ENABLED='false';try{const before=await cohortState(f),url=`/api/v1/wms/problem-bin/registration-resolutions/${body.operation_id}/outcome`;const own=await request(app).get(url).set(auth(f.solver));expect(own.status).toBe(200);expect(own.headers['cache-control']).toBe('no-store');expect(own.body.request).toEqual({...body,registration_id:f.registration.operation_id,action:'write_off'});expect(own.body.result).toEqual(r.body);expect((await request(app).get(url).set(auth(f.operator))).body).toEqual({status:'unresolved',operation_identity:body.operation_id});expect((await cohortSettle(f,{...body,operation_id:crypto.randomUUID()},'write-off')).status).not.toBe(200);expect(await cohortState(f)).toEqual(before);}finally{process.env.PROBLEM_BIN_REGISTRATION_ENABLED='true';}
+ // Own-outcome recovery after revocation is proven on the granted operator's release (write-off is owner/admin only).
+ const f=await cohortSettlementFixture(),body={...cohortSettlementBody(f),destination_scan:A2};const r=await cohortSettle(f,body);expect(r.status).toBe(200);
+ await withTenant(f.shopId,async trx=>{await changeProblemCenterAccess(trx,f.shopId,f.ownerId,f.solverId,false);await trx('shop_subscriptions').where({shop_id:f.shopId}).update({tier:'starter'});});process.env.PROBLEM_BIN_REGISTRATION_ENABLED='false';try{const before=await cohortState(f),url=`/api/v1/wms/problem-bin/registration-resolutions/${body.operation_id}/outcome`;const own=await request(app).get(url).set(auth(f.solver));expect(own.status).toBe(200);expect(own.headers['cache-control']).toBe('no-store');expect(own.body.request).toEqual({...body,registration_id:f.registration.operation_id,action:'release'});expect(own.body.result).toEqual(r.body);expect((await request(app).get(url).set(auth(f.operator))).body).toEqual({status:'unresolved',operation_identity:body.operation_id});expect((await cohortSettle(f,{...body,operation_id:crypto.randomUUID()})).status).not.toBe(200);expect(await cohortState(f)).toEqual(before);}finally{process.env.PROBLEM_BIN_REGISTRATION_ENABLED='true';}
 });
 test('I3B late failure rolls back truth, ledger, every member, balance and settlement receipt',async()=>{
  const f=await cohortSettlementFixture(),body={...cohortSettlementBody(f),registration_id:f.registration.operation_id,action:'write_off',write_off_reason:'damaged'},before=await cohortState(f);
@@ -560,11 +573,12 @@ test('I3B concurrent release/write-off visibly serializes and only one complete 
  const pid=Number((await loser.raw('SELECT pg_backend_pid() AS pid')).rows[0].pid);const attempt=settleCohortRegistration(loser,f.shopId,f.ownerId,{...cohortSettlementBody(f),registration_id:f.registration.operation_id,action:'write_off',write_off_reason:'damaged'} as any).then(()=>({ok:true}),error=>({ok:false,error}));let observed=false;for(let i=0;i<500;i++){if(Number((await systemQuery(db.raw('SELECT cardinality(pg_blocking_pids(?)) AS n',[pid]))).rows[0].n)>0){observed=true;break;}}expect(observed).toBe(true);await writer.commit();expect((await attempt).ok).toBe(false);await loser.rollback();const after=await cohortState(f);expect(after.settlements).toHaveLength(1);expect(after.balances[0]).toMatchObject({remaining_quantity:0,released_quantity:3,written_off_quantity:0,version:1});expect(after.units.every(u=>u.status==='stowed'&&u.current_location_code===A2)).toBe(true);
  }finally{if(!writer.isCompleted())await writer.rollback();if(!loser.isCompleted())await loser.rollback();}
 });
+// SF-INTEGRATION-RESOLUTION-AUTHORIZATION-IMPLEMENT-001: supersedes the granted-operator write-off contract; write-off is owner/admin only.
 test('I3B authorization locks visibly serialize settlement and grant revocation',async()=>{
  const f=await cohortSettlementFixture(),writer=await db.transaction(),revoker=await db.transaction();try{
  for(const trx of [writer,revoker]){await trx.raw("SELECT set_config('app.current_tenant',?,true)",[String(f.shopId)]);await trx.raw(`SET LOCAL "synchroflow.projection"='true'`);}
- const {settleCohortRegistration}=await import('api-src/services/inventory/problemBinRegistrationResolution.service');await settleCohortRegistration(writer,f.shopId,f.solverId,{...cohortSettlementBody(f),registration_id:f.registration.operation_id,action:'write_off',write_off_reason:'damaged'} as any);
- const pid=Number((await revoker.raw('SELECT pg_backend_pid() AS pid')).rows[0].pid);const revoke=changeProblemCenterAccess(revoker,f.shopId,f.ownerId,f.solverId,false);let observed=false;for(let i=0;i<500;i++){if(Number((await systemQuery(db.raw('SELECT cardinality(pg_blocking_pids(?)) AS n',[pid]))).rows[0].n)>0){observed=true;break;}}expect(observed).toBe(true);await writer.commit();await revoke;await revoker.commit();const before=await cohortState(f);expect((await cohortSettle(f,{...cohortSettlementBody(f),write_off_reason:'damaged'},'write-off')).status).toBe(403);expect(await cohortState(f)).toEqual(before);
+ const {settleCohortRegistration}=await import('api-src/services/inventory/problemBinRegistrationResolution.service');await settleCohortRegistration(writer,f.shopId,f.solverId,{...cohortSettlementBody(f),registration_id:f.registration.operation_id,action:'release',destination_scan:A2} as any);
+ const pid=Number((await revoker.raw('SELECT pg_backend_pid() AS pid')).rows[0].pid);const revoke=changeProblemCenterAccess(revoker,f.shopId,f.ownerId,f.solverId,false);let observed=false;for(let i=0;i<500;i++){if(Number((await systemQuery(db.raw('SELECT cardinality(pg_blocking_pids(?)) AS n',[pid]))).rows[0].n)>0){observed=true;break;}}expect(observed).toBe(true);await writer.commit();await revoke;await revoker.commit();const before=await cohortState(f);const late=await cohortSettle(f,{...cohortSettlementBody(f),destination_scan:A2});expect(late.status).toBe(403);expect(late.body.code).toBe('PROBLEM_CENTER_ACCESS_FORBIDDEN');expect(await cohortState(f)).toEqual(before);
  }finally{if(!writer.isCompleted())await writer.rollback();if(!revoker.isCompleted())await revoker.rollback();}
 });
 test('I3B direct forged partial receipt, direct balance edit and unreceipted member exit are rejected',async()=>{
@@ -1250,26 +1264,28 @@ test('RC1330 legacy settlement closes delayed release without custody effects',
   }
 );
 
-test('RC1330 legacy settlement recovers committed write-off after grant revocation',
+// SF-INTEGRATION-RESOLUTION-AUTHORIZATION-IMPLEMENT-001: a granted operator can no
+// longer write off, so own-outcome recovery after revocation is proven on release.
+test('RC1330 legacy settlement recovers committed release after grant revocation',
   async () => {
     const { f, legacy } = await rc1330LegacySettlementFixture();
 
     const body = {
       operation_id: crypto.randomUUID(),
       problem_task_id: legacy.problem_task_id,
-      action: 'write_off',
+      action: 'release',
       problem_bin_scan: PB,
       lasyncro_unit_id: f.lsus[0],
-      write_off_reason: 'damaged'
+      destination_scan: A2
     };
 
     const written = await request(app)
-      .post(`/api/v1/wms/problem-bin/incidents/${legacy.problem_task_id}/write-off`)
+      .post(`/api/v1/wms/problem-bin/incidents/${legacy.problem_task_id}/release`)
       .set(auth(f.solver)).send({
         device_event_id: body.operation_id,
         problem_bin_scan: PB,
         lasyncro_unit_id: f.lsus[0],
-        write_off_reason: 'damaged'
+        destination_scan: A2
       });
 
     expect(written.status).toBe(200);

@@ -24,11 +24,13 @@ import { enqueueShopSnapshotJob } from '../shop-snapshot/enqueueShopSnapshotJob.
  *              with no location, incident resolved ('write_off').
  *              Damaged / defective only; missing units are S3.
  *
- * Authority (decided here, re-proved by the 0232 event trigger):
- *   management      the actor's active role holds the LOCKED
- *                   wms:problem:resolve (owner/admin): release or write off.
- *   problem_solver  an active operator with an active per-member designation:
- *                   release ONLY, and only a unit quarantined as 'routine'.
+ * Authority (decided here in resolveAuthority):
+ *   management      owner/admin (LOCKED wms:problem:resolve): release or write off.
+ *   problem_center  an active operator with a current Problem Center grant:
+ *                   release ONLY; write-off is refused 403 ACTION_FORBIDDEN.
+ *   problem_solver  historical per-member designation: evidence only, never authority.
+ * A database-level re-proof of the write-off boundary is a separate, not yet
+ * authorized additive guard (SF-INTEGRATION-RESOLUTION-AUTHORIZATION-IMPLEMENT-001 §6).
  *
  * Truth rows are written in canonical projection form
  * (available = max(0, on_hand − reserved)) so rebuildInventoryProjection
@@ -66,11 +68,27 @@ export type ProblemBinResolutionInput = {
 // problem_solver remains historical evidence; all new decisions use current PC access.
 type Authority = 'management' | 'problem_center';
 
+/**
+ * SF-INTEGRATION-RESOLUTION-AUTHORIZATION-IMPLEMENT-001 — loss decisions
+ * (write-off, discard) are owner/admin only. A granted Problem Center operator
+ * keeps ordinary resolution and release; only the loss decision is refused,
+ * with the 403 ACTION_FORBIDDEN that requireAction uses for the LOCKED
+ * wms:problem:resolve action. Callers invoke it inside the consequential
+ * transaction, after the shared membership/grant locks, before any write.
+ */
+export function assertLossDecisionAuthority(authority: Authority): void {
+  if (authority !== 'management') {
+    throw Object.assign(problemBinError('ACTION_FORBIDDEN', 403), { action: 'wms:problem:resolve' });
+  }
+}
+
 async function resolveAuthority(
-  trx: Knex.Transaction, shopId: number, actorId: number, action: 'release' | 'write_off', custodyReason: string | null
+  trx: Knex.Transaction, shopId: number, actorId: number, action: 'release' | 'write_off'
 ): Promise<Authority> {
   // Historical routine-release designations are evidence, never full PC access.
-  return requireProblemCenterAccess(trx, shopId, actorId);
+  const authority = await requireProblemCenterAccess(trx, shopId, actorId);
+  if (action === 'write_off') assertLossDecisionAuthority(authority);
+  return authority;
 }
 
 /** Scan → location row (code or barcode, ambiguity refused), this shop only. */
@@ -133,7 +151,7 @@ export async function resolveProblemBinIncident(trx: Knex.Transaction, input: Pr
   const scannedBin = await scannedLocation(trx, shopId, problemBinScan);
   if (scannedBin?.location_code !== bin) throw problemBinError('PROBLEM_BIN_SCAN_MISMATCH');
 
-  const authority = await resolveAuthority(trx, shopId, actorId, action, custody.quarantine_reason ?? null);
+  const authority = await resolveAuthority(trx, shopId, actorId, action);
 
   let destination: string | null = null;
   if (input.action === 'release') {

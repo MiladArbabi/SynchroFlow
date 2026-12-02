@@ -4,6 +4,7 @@ import { assertRegistrationHierarchy, assertProblemBinBacking, registrationEnabl
 import type { Knex } from 'knex';
 import { v5 as uuidv5 } from 'uuid';
 import { requireProblemCenterAccess } from '../permissions/problemCenterAccess.service.js';
+import { assertLossDecisionAuthority } from './problemBinResolution.service.js';
 import { resolveLocationIdentity } from '../wms/locationIdentity.service.js';
 import { lockStowDestinationHierarchy, assertStowDestinationEligible } from '../wms/stowDestinationEligibility.service.js';
 import { assertStowLocationCapacity, isLocationCapacityEnforced } from '../wms/stowLocationCapacity.service.js';
@@ -21,6 +22,9 @@ export async function settleExactRegistration(trx: Knex.Transaction, shopId: num
     if (prior.operator_id !== actorId || Object.keys(prior.request).length !== Object.keys(body).length || Object.entries(body).some(([k,v])=>prior.request[k]!==v)) throw problemBinError('PROBLEM_BIN_REPLAY_CONFLICT');
     return prior.result;
   }
+  // Replay of this actor's own receipt writes nothing; every NEW loss decision
+  // needs current owner/admin authority, before any read-for-write or write.
+  if (body.action === 'write_off') assertLossDecisionAuthority(authority);
   const reg = await trx('problem_bin_registration_operations').where({shop_id:shopId,operation_id:body.registration_id}).first();
   if (!reg || reg.lasyncro_unit_id !== body.lasyncro_unit_id) throw problemBinError('PROBLEM_BIN_REGISTRATION_NOT_FOUND',404);
   if (reg.result.custody_basis === 'outbound') {
@@ -102,6 +106,8 @@ export async function settleAggregateRegistration(trx:Knex.Transaction,shopId:nu
  await assertScanActOperationOpen(trx,shopId,actorId,'problem-bin-registration-settlement',body.operation_id);
  const prior=await trx('problem_bin_registration_resolutions').where({shop_id:shopId,operation_id:body.operation_id}).first();
  if(prior){if(prior.operator_id!==actorId||Object.keys(prior.request).length!==Object.keys(body).length||Object.entries(body).some(([k,v])=>prior.request[k]!==v))throw problemBinError('PROBLEM_BIN_REPLAY_CONFLICT');return prior.result;}
+ // Replay writes nothing; a NEW loss decision needs current owner/admin authority.
+ if(body.action==='write_off')assertLossDecisionAuthority(authority);
  const reg=await trx('problem_bin_registration_operations').where({shop_id:shopId,operation_id:body.registration_id}).first();
  if(!reg||reg.lasyncro_unit_id!==null||reg.request.representation!=='aggregate_counted'||reg.result.variant_id!==body.variant_id)throw problemBinError('PROBLEM_BIN_REGISTRATION_NOT_FOUND',404);
  const balance=await trx('problem_bin_registration_balances').where({shop_id:shopId,registration_id:body.registration_id}).forUpdate().first();
@@ -194,6 +200,8 @@ export async function settleCohortRegistration(trx:Knex.Transaction,shopId:numbe
  await assertScanActOperationOpen(trx,shopId,actorId,'problem-bin-registration-settlement',body.operation_id);
  const prior=await trx('problem_bin_registration_resolutions').where({shop_id:shopId,operation_id:body.operation_id}).first();
  if(prior){if(prior.operator_id!==actorId||Object.keys(prior.request).length!==Object.keys(body).length||Object.entries(body).some(([k,v])=>JSON.stringify(prior.request[k])!==JSON.stringify(v)))throw problemBinError('PROBLEM_BIN_REPLAY_CONFLICT');return prior.result;}
+ // Replay writes nothing; a NEW loss decision needs current owner/admin authority.
+ if(body.action==='write_off')assertLossDecisionAuthority(authority);
  const reg=await trx('problem_bin_registration_operations').where({shop_id:shopId,operation_id:body.registration_id}).first();
  if(!reg||reg.lasyncro_unit_id!==null||reg.request.representation!=='whole_cohort'||reg.result.variant_id!==body.variant_id)throw problemBinError('PROBLEM_BIN_REGISTRATION_NOT_FOUND',404);
  const balance=await trx('problem_bin_registration_balances').where({shop_id:shopId,registration_id:body.registration_id}).forUpdate().first();

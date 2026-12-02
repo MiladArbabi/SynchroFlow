@@ -63,6 +63,8 @@ function renderModule(tasks: ProblemTask[], recoverySync: RecoverySync | null, o
     onRefresh: jest.fn().mockResolvedValue(undefined),
     onOpenStowTask: jest.fn(),
     canResolve: true,
+    // Owner/admin harness: loss decisions (Discard, Write off) are management-only.
+    canDecideLoss: true,
     currentUserId: 7,
     ...over,
   };

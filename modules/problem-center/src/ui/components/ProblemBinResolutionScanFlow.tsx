@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Box,Button,TextField,Typography} from '@mui/material';
-import {completeSettlementCohort} from '../problemBinResolutionRecovery.js';
+import {completeSettlementCohort,isLossAuthorizationRefusal} from '../problemBinResolutionRecovery.js';
 import type {CustodyItem,SettlementRecovery,PendingSettlement} from '../problemBinResolutionRecovery.js';
 function sameCustody(a:CustodyItem,b:CustodyItem):boolean{
  if(a.id!==b.id||a.kind!==b.kind
@@ -65,7 +65,14 @@ function matchesIntent(p:PendingSettlement,item:CustodyItem):boolean{
 const samePending=(a:PendingSettlement|null,b:PendingSettlement|null)=>
  JSON.stringify(a)===JSON.stringify(b);
 
-export default function ProblemBinResolutionScanFlow({item,recovery,onExit,onSettled,suspended=false}:{item:CustodyItem;recovery:SettlementRecovery;onExit:()=>void;onSettled:()=>unknown;suspended?:boolean}) {
+const LOSS_REFUSED='Only an owner or admin can write off stock. Nothing was written off.';
+
+/**
+ * canDecideLoss: owner/admin loss authority (Write off). Omitted means hidden
+ * (fail closed). Advisory only: the server's 403 ACTION_FORBIDDEN is authoritative.
+ * Release stays available to every Problem Center resolver.
+ */
+export default function ProblemBinResolutionScanFlow({item,recovery,onExit,onSettled,suspended=false,canDecideLoss=false}:{item:CustodyItem;recovery:SettlementRecovery;onExit:()=>void;onSettled:()=>unknown;suspended?:boolean;canDecideLoss?:boolean}) {
  const [bin,setBin]=useState(''),[unit,setUnit]=useState(''),[destination,setDestination]=useState(''),[reason,setReason]=useState<'damaged'|'defective'>('damaged');
  const [quantity,setQuantity]=useState(0);const aggregate=item.mode==='quantity';
  const cohort=item.mode==='quantity'&&item.representation==='whole_cohort';
@@ -397,6 +404,7 @@ export default function ProblemBinResolutionScanFlow({item,recovery,onExit,onSet
    requireCurrent();
    if(action==='check')await recovery.check();else {
     if(!writesEnabled)throw new Error('New settlements are unavailable.');
+    if(action==='write_off'&&!canDecideLoss)throw new Error(LOSS_REFUSED);
     if(!bin.trim()||!unit.trim()||(!aggregate&&unit!==item.lasyncro_unit_id))throw new Error(aggregate?'Verify the Problem Bin and product label.':'Verify the exact Problem Bin and unit.');
     if(aggregate&&!quantityValid)throw new Error(cohort?'Confirm the complete outstanding cohort quantity. Partial settlement is not allowed.':'Enter a positive quantity within remaining custody.');
     if(action==='release'&&!destination.trim())throw new Error('Scan a release destination.');
@@ -417,7 +425,12 @@ export default function ProblemBinResolutionScanFlow({item,recovery,onExit,onSet
        &&transport.code!=='ERR_CANCELED')
    ))pause();
 
-   if(mounted.current){const server=(e as {response?:{data?:{error?:unknown}}})?.response?.data?.error;const code=(e as {response?:{data?:{code?:string}}})?.response?.data?.code;setError(cohort&&code&&/COHORT|LOT_MISMATCH|BALANCE_STALE/.test(code)?'Cohort membership or custody changed. Do not repeat settlement. Check its outcome, then refresh outstanding custody before verifying again.':typeof server==='string'?server:e instanceof Error?e.message:'Unable to confirm settlement.');}}
+   // Definitive refusal: submitSettlement already released this exact pending
+   // submission, so the flow is not fenced and Release stays usable.
+   const refused=action==='write_off'&&isLossAuthorizationRefusal(e);
+   if(refused&&mounted.current){observed.current=null;closed.current=null;}
+
+   if(mounted.current){const server=(e as {response?:{data?:{error?:unknown}}})?.response?.data?.error;const code=(e as {response?:{data?:{code?:string}}})?.response?.data?.code;setError(refused?LOSS_REFUSED:cohort&&code&&/COHORT|LOT_MISMATCH|BALANCE_STALE/.test(code)?'Cohort membership or custody changed. Do not repeat settlement. Check its outcome, then refresh outstanding custody before verifying again.':typeof server==='string'?server:e instanceof Error?e.message:'Unable to confirm settlement.');}}
   finally{guard.current=false;if(mounted.current){setBusy(false);refresh();}}
  };
  return <Box aria-hidden={suspended||undefined} inert={suspended?true:undefined} aria-label="Verify Problem Bin settlement" sx={{p:2,display:'grid',gap:2,minWidth:0,minHeight:0,...(aggregate?{maxHeight:{xs:'none',md:'65vh'},overflowY:'auto',flexShrink:1}: {})}}>
@@ -436,8 +449,8 @@ export default function ProblemBinResolutionScanFlow({item,recovery,onExit,onSet
    <TextField inputRef={destinationInput} label="Scan release destination" value={destination} disabled={busy||suspended} onChange={e=>setDestination(e.target.value)} />
    {aggregate&&<TextField label="Settlement quantity" type="number" value={quantity} disabled={busy||suspended||!writesEnabled} inputProps={{min:0,max:item.remaining_quantity,step:1}} onChange={e=>setQuantity(Number(e.target.value))}/>}
    <Button disabled={busy||suspended||!writesEnabled||(aggregate&&!quantityValid)} onClick={()=>void run('release')}>{cohort?'Release complete cohort':aggregate?'Release verified quantity':'Release verified unit'}</Button>
-   <label>Write-off reason<select aria-label="Write-off reason" disabled={busy||suspended} value={reason} onChange={e=>setReason(e.target.value as 'damaged'|'defective')}><option value="damaged">Damaged</option><option value="defective">Defective</option></select></label>
-   <Button disabled={busy||suspended||!writesEnabled||(aggregate&&!quantityValid)} onClick={()=>void run('write_off')}>{cohort?'Write off complete cohort':aggregate?'Confirm quantity write-off':'Confirm write-off of verified unit'}</Button>
+   {canDecideLoss&&<><label>Write-off reason<select aria-label="Write-off reason" disabled={busy||suspended} value={reason} onChange={e=>setReason(e.target.value as 'damaged'|'defective')}><option value="damaged">Damaged</option><option value="defective">Defective</option></select></label>
+   <Button disabled={busy||suspended||!writesEnabled||(aggregate&&!quantityValid)} onClick={()=>void run('write_off')}>{cohort?'Write off complete cohort':aggregate?'Confirm quantity write-off':'Confirm write-off of verified unit'}</Button></>}
   </>}
   {!writesEnabled&&!pending&&<Alert severity="info">New settlements are unavailable. Existing outcomes can still be checked.</Alert>}
   {error&&(!automatic||(!pending&&!paused&&!stale))&&<Alert severity="error">{error}</Alert>}<Button onClick={onExit}>Back to Problem Center</Button>

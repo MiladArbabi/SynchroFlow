@@ -102,9 +102,11 @@ describe('composition checksums and dependency order', () => {
   const root = join(__dirname, '../../../../apps/backend');
   const sha = (p: string) => createHash('sha256').update(readFileSync(join(root, p))).digest('hex');
 
-  it('shared service equals the verified sequence b9a0 → b9df → 2cb6', () => {
+  // SF-INTEGRATION-RESOLUTION-AUTHORIZATION-IMPLEMENT-001 advances 2cb6 → 1751:
+  // assertLossDecisionAuthority (write-off owner/admin only) in resolveAuthority.
+  it('shared service equals the verified sequence b9a0 → b9df → 2cb6 → 1751', () => {
     expect(sha('src/services/inventory/problemBinResolution.service.ts'))
-      .toBe('2cb62c4cfc01b28b69fef9648feef938782cb363b6079b57ae8328f90c54c4e1');
+      .toBe('1751a6c0f916d58b36b3215ccd083e54e1c25f0ef47f327f95c94c414b3800b8');
   });
   it('imported RC1330 artifacts are byte-identical', () => {
     expect(sha('src/services/inventory/scanActTerminalNoncommitment.service.ts'))

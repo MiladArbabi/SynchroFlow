@@ -10,7 +10,14 @@ import { settleExactRegistration, settleAggregateRegistration, parseAggregateSet
 import { requireProblemCenterAccess, changeProblemCenterAccess } from '../../services/permissions/problemCenterAccess.service.js';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const scan = (x: unknown): x is string => typeof x === 'string' && x.length > 0 && x.length <= 255 && x.trim() === x;
-export function requireProblemCenterRoute(fallbackAction: string) {
+/**
+ * Route admission: owner/admin, or an operator with a current Problem Center
+ * grant. Takes no action argument: it never checked one, and passing e.g.
+ * 'wms:problem:resolve' misread as a management-only gate. Loss decisions
+ * (write-off, discard) are enforced in the consequential transaction by
+ * assertLossDecisionAuthority (problemBinResolution.service.ts).
+ */
+export function requireProblemCenterRoute() {
  return async(req:Request,res:Response,next:NextFunction)=>{
   try { await inProblemBinTransaction(req,(trx,s,a)=>requireProblemCenterAccess(trx,s,a)); return next(); }
   catch { return res.status(403).json({code:'PROBLEM_CENTER_ACCESS_FORBIDDEN'}); }

@@ -478,7 +478,15 @@ function receiveInventory(t: ProblemTask, state: OperationalState): InventoryNot
   return { text: 'Held · not in inventory', tone: 'muted', track: track(false, false) };
 }
 
-export type BuildOptions = { canStartShortageRecovery?: boolean; canResolve: boolean; currentUserId?: number | null; recoverySync?: RecoverySync | null };
+/**
+ * canResolve: ordinary Problem Center resolution (owner/admin or a granted operator).
+ * canDecideLoss: owner/admin loss decisions (discard, write off). Omitted means
+ * hidden (fail closed); the backend's 403 ACTION_FORBIDDEN stays authoritative.
+ */
+export type BuildOptions = { canStartShortageRecovery?: boolean; canResolve: boolean; canDecideLoss?: boolean; currentUserId?: number | null; recoverySync?: RecoverySync | null };
+
+/** Loss decisions reserved to owner/admin. */
+export const LOSS_DECISION_ACTIONS: readonly ResolutionAction[] = ['discard', 'write_off'];
 
 export function taskToItem(t: ProblemTask, opts: BuildOptions): QueueItem {
   const offered = isReceiveUnitTask(t)
@@ -492,11 +500,13 @@ export function taskToItem(t: ProblemTask, opts: BuildOptions): QueueItem {
 
   const state = taskState(t, offered);
   const stage = STAGE_OF_SOURCE[t.source] ?? 'inventory';
+  // Ordinary resolution needs canResolve; a loss decision additionally needs canDecideLoss.
+  const permitted = opts.canResolve
+    ? offered.filter((a) => opts.canDecideLoss === true || !LOSS_DECISION_ACTIONS.includes(a))
+    : [];
   const decisionActions = startShortage
     ? [resolveActionSpec(t, 'start_shortage_recovery', 0)]
-    : opts.canResolve
-      ? offered.map((a, i) => resolveActionSpec(t, a, i, opts.recoverySync))
-      : [];
+    : permitted.map((a, i) => resolveActionSpec(t, a, i, opts.recoverySync));
   const actions: ItemAction[] = [...decisionActions];
   if ((state === 'awaiting_stow' || state === 'stow_in_progress') && t.recovery_stow_task_id) {
     actions.unshift({
@@ -507,7 +517,7 @@ export function taskToItem(t: ProblemTask, opts: BuildOptions): QueueItem {
       hint: 'Scan an eligible storage bin, then this exact unit. A generic product barcode is not accepted.',
     });
   }
-  const awaitingManager = !startShortage && !opts.canResolve && offered.length > 0;
+  const awaitingManager = !startShortage && offered.length > 0 && permitted.length === 0;
   const first = actions.find((a) => !(a.kind === 'resolve' && a.unavailable));
   const next =
     state === 'recovered' ? `Recovered at ${t.recovery_stow_location_code ?? 'storage'}`

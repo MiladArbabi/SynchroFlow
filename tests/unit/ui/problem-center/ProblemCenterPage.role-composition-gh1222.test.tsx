@@ -279,11 +279,16 @@ describe('GH-1222 E2 — OWNER / ADMIN keep management eligibility', () => {
 // ---------------------------------------------------------------------------
 
 describe('GH-1222 F — Problem Center resolution UI role parity', () => {
-  it('I1 authorized operator independently sees supported write-off decisions without Pack authority', async () => {
+  // SF-INTEGRATION-RESOLUTION-AUTHORIZATION-IMPLEMENT-001: supersedes the blanket
+  // "authorized operator sees write-off" contract. A granted operator keeps
+  // ordinary resolution; Discard and Write off are owner/admin loss decisions.
+  it('I1 authorized operator keeps ordinary resolution but not loss decisions, without Pack authority', async () => {
     await renderPage('operator', 'growth');
     await waitFor(() => expect(taskRowsVisible()).toBe(true));
     expect(decisionControlsFor('Missing Widget')).toEqual(['Find replacement']);
-    expect(decisionControlsFor('Cancelled Gadget')).toEqual(expect.arrayContaining(['Write off','Discard']));
+    expect(decisionControlsFor('Cancelled Gadget')).toEqual(['Re-stow', 'Quarantine']);
+    expect(decisionControlsFor('Cancelled Gadget')).not.toEqual(expect.arrayContaining(['Write off']));
+    expect(decisionControlsFor('Cancelled Gadget')).not.toEqual(expect.arrayContaining(['Discard']));
     expect(decisionControlsFor('Defective Gadget')).toEqual([]);
     expect(packDecisionQueries()).toHaveLength(0);
   });
@@ -311,15 +316,28 @@ describe('GH-1222 F — Problem Center resolution UI role parity', () => {
 
 test('I1 standard operator cannot query or render Problem Center or Pack',async()=>{mockFullAccess=false;await renderPage('operator','core');await screen.findByText('Problem Center access is unavailable.');expect(mockGet.mock.calls.some(([url])=>url==='/api/v1/wms/problem-center')).toBe(false);expect(packDecisionQueries()).toHaveLength(0);expect(taskRowsVisible()).toBe(false);});
 
-test('I2C authorized operator settles aggregate custody through the real host with no generic or Pack write',async()=>{
+// SF-INTEGRATION-RESOLUTION-AUTHORIZATION-IMPLEMENT-001: Write off is an owner/admin
+// loss decision. A granted operator keeps Release in the same real host.
+test('I2C authorized operator sees Release but not Write off in the real host Scan Flow',async()=>{
+ localStorage.clear();Object.defineProperty(navigator,'locks',{configurable:true,value:{request:async(_k:any,_o:any,fn:any)=>fn({})}});
+ mockCustody=[{id:'12345678-1234-4234-8234-123456789abc',kind:'registration',mode:'quantity',representation:'aggregate_counted',variant_id:'22345678-1234-4234-8234-123456789abc',problem_bin_location:'PB',quantity:6,original_quantity:10,remaining_quantity:6,released_quantity:2,written_off_quantity:2,expected_version:4,product_title:'Counted cap'}];
+ await renderPage('operator','core');await screen.findByText(/Original: 10.*Remaining: 6/);
+ fireEvent.click(screen.getByRole('button',{name:'Investigate and settle Counted cap'}));
+ expect(screen.getByRole('button',{name:'Release verified quantity'})).toBeInTheDocument();
+ expect(screen.queryByRole('button',{name:'Confirm quantity write-off'})).toBeNull();
+ expect(screen.queryByLabelText('Write-off reason')).toBeNull();
+ expect(mockPost).not.toHaveBeenCalled();
+});
+
+test('I2C owner settles aggregate write-off through the real host with no generic write',async()=>{
  localStorage.clear();Object.defineProperty(navigator,'locks',{configurable:true,value:{request:async(_k:any,_o:any,fn:any)=>fn({})}});
  const id='12345678-1234-4234-8234-123456789abc',variant='22345678-1234-4234-8234-123456789abc';
  mockCustody=[{id,kind:'registration',mode:'quantity',representation:'aggregate_counted',variant_id:variant,problem_bin_location:'PB',quantity:6,original_quantity:10,remaining_quantity:6,released_quantity:2,written_off_quantity:2,expected_version:4,product_title:'Counted cap'}];
- await renderPage('operator','core');expect(await screen.findByText(/Original: 10.*Remaining: 6.*Released: 2.*Written off: 2/)).toBeInTheDocument();
+ await renderPage('owner','core');expect(await screen.findByText(/Original: 10.*Remaining: 6.*Released: 2.*Written off: 2/)).toBeInTheDocument();
  const baseGet=mockGet.getMockImplementation()!;let release:any;let normalized:any;
  mockGet.mockImplementation((url:string,...args:any[])=>String(url).includes('/registration-resolutions/')?new Promise(resolve=>{release=()=>{mockCustody=[{...mockCustody[0],remaining_quantity:4,quantity:4,written_off_quantity:4,expected_version:5}];resolve({data:{status:'recorded',operation_identity:normalized.operation_id,operator_id:7,request:normalized,result:{context:'problem_bin_registration_resolution',operation_id:normalized.operation_id,registration_id:id,mode:'quantity',representation:'aggregate_counted',variant_id:variant,problem_bin_location:'PB',destination_location:null,outcome:'written_off',quantity:2,expected_version:4,balance_version:5,original_quantity:10,remaining_quantity:4,released_quantity:2,written_off_quantity:4,count_anchor:'32345678-1234-4234-8234-123456789abc',authority:'problem_center',movement_ids:['42345678-1234-4234-8234-123456789abc']}}});};}):baseGet(url,...args));
  mockPost.mockImplementation(async(url,body,config)=>{expect(url).toBe(`/api/v1/wms/problem-bin/registrations/${id}/write-off`);expect(config).toEqual(expect.objectContaining({_retry:true}));expect(body).toEqual(expect.objectContaining({mode:'quantity',representation:'aggregate_counted',variant_id:variant,quantity:2,expected_version:4,product_scan:'SKU'}));expect(body).not.toHaveProperty('lasyncro_unit_id');normalized={...body,registration_id:id,action:'write_off'};const {readSettlement}=await import('../../../../modules/problem-center/src/ui/problemBinResolutionRecovery');expect(readSettlement({shopId:1222,userId:7})?.request).toEqual(normalized);return {data:{}};});
  fireEvent.click(screen.getByRole('button',{name:'Investigate and settle Counted cap'}));fireEvent.change(screen.getByLabelText('Scan Problem Bin code'),{target:{value:'PB-BARCODE'}});fireEvent.change(screen.getByLabelText('Scan product label'),{target:{value:'SKU'}});fireEvent.change(screen.getByLabelText('Settlement quantity'),{target:{value:'2'}});fireEvent.click(screen.getByRole('button',{name:'Confirm quantity write-off'}));
  await waitFor(()=>expect(release).toBeDefined());expect(screen.getAllByText(/Remaining: 6/).length).toBeGreaterThan(0);await act(async()=>release());
- await screen.findByText(/Original: 10.*Remaining: 4.*Released: 2.*Written off: 4/);expect(mockPost).toHaveBeenCalledTimes(1);expect(packDecisionQueries()).toHaveLength(0);
+ await screen.findByText(/Original: 10.*Remaining: 4.*Released: 2.*Written off: 4/);expect(mockPost).toHaveBeenCalledTimes(1);expect(mockPost.mock.calls.every(([url])=>String(url).includes('/problem-bin/registrations/'))).toBe(true);
 });

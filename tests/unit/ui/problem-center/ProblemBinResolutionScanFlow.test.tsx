@@ -4,7 +4,7 @@ import Flow from '../../../../modules/problem-center/src/ui/components/ProblemBi
 const item={id:'12345678-1234-4234-8234-123456789abc',kind:'registration' as const,lasyncro_unit_id:'LSU-a',problem_bin_location:'PB',quantity:1 as const};
 test('physical unit mismatch cannot submit; valid write-off is independent and only receipt success closes',async()=>{
  const submit=jest.fn().mockResolvedValue(undefined),onExit=jest.fn(),onSettled=jest.fn();
- render(<Flow item={item} recovery={{scopeKey:'7:9',read:()=>null,submit,check:jest.fn()}} onExit={onExit} onSettled={onSettled}/>);
+ render(<Flow canDecideLoss item={item} recovery={{scopeKey:'7:9',read:()=>null,submit,check:jest.fn()}} onExit={onExit} onSettled={onSettled}/>);
  fireEvent.change(screen.getByLabelText('Scan Problem Bin code'),{target:{value:'PB-BARCODE'}});
  fireEvent.change(screen.getByLabelText('Scan exact unit label'),{target:{value:'LSU-other'}});
  fireEvent.click(screen.getByRole('button',{name:'Confirm write-off of verified unit'}));await screen.findByText('Verify the exact Problem Bin and unit.');expect(submit).not.toHaveBeenCalled();expect(onExit).not.toHaveBeenCalled();
@@ -13,7 +13,7 @@ test('physical unit mismatch cannot submit; valid write-off is independent and o
 });
 test('uncertain settlement remains fenced and check never submits another disposition',async()=>{
  let pending:any=null;const submit=jest.fn(async()=>{pending={request:{}};throw new Error('Lost response');}),check=jest.fn().mockRejectedValue(new Error('Unresolved')),onExit=jest.fn();
- render(<Flow item={item} recovery={{scopeKey:'7:9',read:()=>pending,submit,check}} onExit={onExit} onSettled={jest.fn()}/>);
+ render(<Flow canDecideLoss item={item} recovery={{scopeKey:'7:9',read:()=>pending,submit,check}} onExit={onExit} onSettled={jest.fn()}/>);
  fireEvent.change(screen.getByLabelText('Scan Problem Bin code'),{target:{value:'PB'}});fireEvent.change(screen.getByLabelText('Scan exact unit label'),{target:{value:'LSU-a'}});fireEvent.change(screen.getByLabelText('Scan release destination'),{target:{value:'DEST'}});fireEvent.click(screen.getByRole('button',{name:'Release verified unit'}));
  fireEvent.click(await screen.findByRole('button',{name:'Check settlement outcome'}));await screen.findByText('Unresolved');expect(submit).toHaveBeenCalledTimes(1);expect(check).toHaveBeenCalledTimes(1);expect(onExit).not.toHaveBeenCalled();expect(screen.queryByLabelText('Scan exact unit label')).toBeNull();
 });
@@ -27,7 +27,7 @@ test('Console suspension fences scanner and disposition controls, then restores 
 
 test('I2C aggregate settlement uses selected remaining/version, explicit Q and independent dispositions',async()=>{
  const aggregate:any={id:item.id,kind:'registration',mode:'quantity',representation:'aggregate_counted',variant_id:'22345678-1234-4234-8234-123456789abc',problem_bin_location:'PB',quantity:3,original_quantity:5,remaining_quantity:3,released_quantity:1,written_off_quantity:1,expected_version:2,product_title:'Counted cap'};
- const submit=jest.fn().mockResolvedValue(undefined),onExit=jest.fn();render(<Flow item={aggregate} recovery={{scopeKey:'7:9',read:()=>null,submit,check:jest.fn()}} onExit={onExit} onSettled={jest.fn()}/>);
+ const submit=jest.fn().mockResolvedValue(undefined),onExit=jest.fn();render(<Flow canDecideLoss item={aggregate} recovery={{scopeKey:'7:9',read:()=>null,submit,check:jest.fn()}} onExit={onExit} onSettled={jest.fn()}/>);
  expect(screen.getByText(/Original: 5.*Remaining: 3.*Released: 1.*Written off: 1/)).toBeInTheDocument();
  fireEvent.change(screen.getByLabelText('Scan Problem Bin code'),{target:{value:'PB-BARCODE'}});fireEvent.change(screen.getByLabelText('Scan product label'),{target:{value:'SKU'}});
  const q=screen.getByLabelText('Settlement quantity');expect(q).toHaveValue(0);expect(screen.getByRole('button',{name:'Confirm quantity write-off'})).toBeDisabled();
@@ -37,7 +37,7 @@ test('I2C aggregate settlement uses selected remaining/version, explicit Q and i
 
 test('I2C full release uses exactly remaining custody and refuses an excessive quantity',async()=>{
  const aggregate:any={id:item.id,kind:'registration',mode:'quantity',representation:'aggregate_counted',variant_id:'22345678-1234-4234-8234-123456789abc',problem_bin_location:'PB',quantity:3,original_quantity:5,remaining_quantity:3,released_quantity:2,written_off_quantity:0,expected_version:1};
- const submit=jest.fn().mockResolvedValue(undefined);render(<Flow item={aggregate} recovery={{scopeKey:'full',read:()=>null,submit,check:jest.fn()}} onExit={jest.fn()} onSettled={jest.fn()}/>);
+ const submit=jest.fn().mockResolvedValue(undefined);render(<Flow canDecideLoss item={aggregate} recovery={{scopeKey:'full',read:()=>null,submit,check:jest.fn()}} onExit={jest.fn()} onSettled={jest.fn()}/>);
  fireEvent.change(screen.getByLabelText('Scan Problem Bin code'),{target:{value:'PB'}});fireEvent.change(screen.getByLabelText('Scan product label'),{target:{value:'SKU'}});fireEvent.change(screen.getByLabelText('Scan release destination'),{target:{value:'DEST'}});
  fireEvent.change(screen.getByLabelText('Settlement quantity'),{target:{value:'4'}});expect(screen.getByRole('button',{name:'Release verified quantity'})).toBeDisabled();expect(submit).not.toHaveBeenCalled();
  fireEvent.change(screen.getByLabelText('Settlement quantity'),{target:{value:'3'}});fireEvent.click(screen.getByRole('button',{name:'Release verified quantity'}));
@@ -46,7 +46,7 @@ test('I2C full release uses exactly remaining custody and refuses an excessive q
 
 test('I3C cohort only permits full membership and current version after physical verification',async()=>{
  const ids=['12345678-1234-4234-8234-123456789abc','22345678-1234-4234-8234-123456789abc'];const cohort:any={id:item.id,kind:'registration',mode:'quantity',representation:'whole_cohort',variant_id:'32345678-1234-4234-8234-123456789abc',member_ids:ids,cohort_fingerprint:'c'.repeat(64),problem_bin_location:'PB',quantity:2,original_quantity:2,remaining_quantity:2,released_quantity:0,written_off_quantity:0,expected_version:0};
- const submit=jest.fn().mockResolvedValue(undefined);render(<Flow item={cohort} recovery={{scopeKey:'i3c',read:()=>null,submit,check:jest.fn()}} onExit={jest.fn()} onSettled={jest.fn()}/>);
+ const submit=jest.fn().mockResolvedValue(undefined);render(<Flow canDecideLoss item={cohort} recovery={{scopeKey:'i3c',read:()=>null,submit,check:jest.fn()}} onExit={jest.fn()} onSettled={jest.fn()}/>);
  fireEvent.change(screen.getByLabelText('Scan Problem Bin code'),{target:{value:'PB'}});fireEvent.change(screen.getByLabelText('Scan product label'),{target:{value:'SKU'}});fireEvent.change(screen.getByLabelText('Scan release destination'),{target:{value:'DEST'}});
  const q=screen.getByLabelText('Settlement quantity');expect(q).toHaveValue(0);fireEvent.change(q,{target:{value:'1'}});expect(screen.getByRole('button',{name:'Release complete cohort'})).toBeDisabled();expect(screen.getByRole('button',{name:'Write off complete cohort'})).toBeDisabled();
  fireEvent.change(q,{target:{value:'2'}});fireEvent.click(screen.getByRole('button',{name:'Release complete cohort'}));await waitFor(()=>expect(submit).toHaveBeenCalledTimes(1));expect(submit).toHaveBeenCalledWith('registration',expect.objectContaining({representation:'whole_cohort',quantity:2,expected_version:0,member_ids:ids,cohort_fingerprint:'c'.repeat(64),action:'release'}),'PB',expect.objectContaining({remaining_quantity:2,expected_version:0}));
@@ -54,7 +54,7 @@ test('I3C cohort only permits full membership and current version after physical
 
 test('I3C whole-cohort write-off stays pending after membership refusal and checks never POST',async()=>{
  const ids=['12345678-1234-4234-8234-123456789abc','22345678-1234-4234-8234-123456789abc'];const cohort:any={id:item.id,kind:'registration',mode:'quantity',representation:'whole_cohort',variant_id:'variant',member_ids:ids,cohort_fingerprint:'c'.repeat(64),problem_bin_location:'PB',quantity:2,original_quantity:2,remaining_quantity:2,released_quantity:0,written_off_quantity:0,expected_version:0};
- let pending:any=null;const submit=jest.fn(async(_kind,r)=>{pending={request:r};throw {response:{data:{code:'PROBLEM_BIN_COHORT_MEMBERSHIP_CHANGED',error:'Changed'}}};});const check=jest.fn().mockRejectedValue(new Error('Still pending')),onExit=jest.fn();render(<Flow item={cohort} recovery={{scopeKey:'cohort-write-off',read:()=>pending,submit,check}} onExit={onExit} onSettled={jest.fn()}/>);
+ let pending:any=null;const submit=jest.fn(async(_kind,r)=>{pending={request:r};throw {response:{data:{code:'PROBLEM_BIN_COHORT_MEMBERSHIP_CHANGED',error:'Changed'}}};});const check=jest.fn().mockRejectedValue(new Error('Still pending')),onExit=jest.fn();render(<Flow canDecideLoss item={cohort} recovery={{scopeKey:'cohort-write-off',read:()=>pending,submit,check}} onExit={onExit} onSettled={jest.fn()}/>);
  fireEvent.change(screen.getByLabelText('Scan Problem Bin code'),{target:{value:'PB'}});fireEvent.change(screen.getByLabelText('Scan product label'),{target:{value:'SKU'}});fireEvent.change(screen.getByLabelText('Settlement quantity'),{target:{value:'2'}});fireEvent.click(screen.getByRole('button',{name:'Write off complete cohort'}));await screen.findByText(/Cohort membership or custody changed/);expect(submit).toHaveBeenCalledWith('registration',expect.objectContaining({action:'write_off',representation:'whole_cohort',quantity:2,member_ids:ids}),'PB',expect.any(Object));expect(onExit).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'Check settlement outcome'}));await screen.findByText('Still pending');expect(submit).toHaveBeenCalledTimes(1);expect(check).toHaveBeenCalledTimes(1);
 });
 
@@ -92,7 +92,7 @@ test('RC1330 restores closed settlement only after fresh custody and explicit co
 
  const onExit=jest.fn(),onSettled=jest.fn();
 
- render(<Flow item={item} recovery={adapter}
+ render(<Flow canDecideLoss item={item} recovery={adapter}
   onExit={onExit} onSettled={onSettled}/>);
 
  await screen.findByText(
@@ -130,7 +130,7 @@ test('RC1330 recorded recovery confirms without resubmitting disposition',async(
   return {status:'recorded',pending:interrupted};
  });
 
- render(<Flow item={item} recovery={adapter}
+ render(<Flow canDecideLoss item={item} recovery={adapter}
   onExit={onExit} onSettled={onSettled}/>);
 
  await waitFor(()=>expect(onSettled).toHaveBeenCalledTimes(1));
@@ -147,7 +147,7 @@ test('RC1330 disappeared custody cannot restore a closed settlement',async()=>{
 
  const onSettled=jest.fn();
 
- render(<Flow item={item} recovery={adapter}
+ render(<Flow canDecideLoss item={item} recovery={adapter}
   onExit={jest.fn()} onSettled={onSettled}/>);
 
  await screen.findByText(
@@ -168,7 +168,7 @@ test('RC1330 obsolete cross-tab closure resets rather than restores old inputs',
   return {status:'not_committed',pending:interrupted};
  });
 
- render(<Flow item={item} recovery={adapter}
+ render(<Flow canDecideLoss item={item} recovery={adapter}
   onExit={jest.fn()} onSettled={jest.fn()}/>);
 
  await screen.findByText('Custody refreshed. Verify the current stock.');
@@ -189,7 +189,7 @@ test('RC1330 offline settlement resumes only after fresh server custody',async()
 
  const {adapter}=automaticSettlement(null);
 
- const view=render(<Flow item={item} recovery={adapter}
+ const view=render(<Flow canDecideLoss item={item} recovery={adapter}
   onExit={jest.fn()} onSettled={jest.fn()}/>);
 
  try{
@@ -288,7 +288,7 @@ test.each([false,true])(
  async cohort=>{
   const {custody,pending,adapter}=countedRecovery(cohort);
 
-  render(<Flow item={custody} recovery={adapter}
+  render(<Flow canDecideLoss item={custody} recovery={adapter}
    onExit={jest.fn()} onSettled={jest.fn()}/>);
 
   await screen.findByText(
@@ -332,7 +332,7 @@ test.each([false,true])(
 
   adapter.refreshCustody.mockResolvedValue([changed]);
 
-  render(<Flow item={custody} recovery={adapter}
+  render(<Flow canDecideLoss item={custody} recovery={adapter}
    onExit={jest.fn()} onSettled={jest.fn()}/>);
 
   await screen.findByText(

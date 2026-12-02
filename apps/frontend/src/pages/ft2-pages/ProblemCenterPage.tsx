@@ -371,6 +371,9 @@ export default function ProblemCenterPage() {
             onResolve={handleResolve}
             onRefresh={handleRefresh}
             canResolve={pcAccess.canResolve}
+            // can_manage_access is the server's management authority (owner/admin), the
+            // same predicate that authorizes discard / write-off.
+            canDecideLoss={pcAccess.canManageAccess}
             currentUserId={user?.id ?? null}
             packDecisions={decisions}
             onPackDecision={handlePackDecision}

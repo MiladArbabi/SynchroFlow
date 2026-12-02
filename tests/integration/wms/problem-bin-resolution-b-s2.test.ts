@@ -5,7 +5,8 @@
 // ratified canonical Problem Center contract (migration 0236
 // problem_center_authority; service b9a0→b9df). Management keeps its authority;
 // operators are authorized only by a current Problem Center grant, within the
-// canonical settlement scope (release and write-off); revoked grants and
+// canonical settlement scope (release; write-off is owner/admin only per
+// SF-INTEGRATION-RESOLUTION-AUTHORIZATION-IMPLEMENT-001); revoked grants and
 // revoked memberships are enforced; legacy problem-solver designations remain
 // recorded history but no longer confer independent authority. Every inventory,
 // custody, accounting, guard, concurrency, tenant and migration assertion is
@@ -355,7 +356,9 @@ describe('S2 A/D — canonical Problem Center authority and legacy designation h
     expect(await snapshot(f)).toEqual(before);
   });
 
-  it('A2: a granted operator settles within the canonical scope (release and write-off); access is per member', async () => {
+  // SF-INTEGRATION-RESOLUTION-AUTHORIZATION-IMPLEMENT-001: supersedes the granted-operator
+  // write-off contract. Release stays operator scope; write-off is owner/admin only.
+  it('A2: a granted operator releases but cannot write off (403 ACTION_FORBIDDEN); access is per member; owner writes off', async () => {
     const f = await createFixture();
     await pcAccess(f, f.solverId, true);
     const routine = await quarantine(f, 0, 'routine');
@@ -366,10 +369,14 @@ describe('S2 A/D — canonical Problem Center authority and legacy designation h
     // Another operator of the same shop gains nothing from someone else's grant.
     const other = await writeOff(f, f.operator, damaged, 1);
     expect([other.status, other.body.code]).toEqual([403, 'PROBLEM_CENTER_ACCESS_FORBIDDEN']);
+    const unchanged = await snapshot(f);
+    const refused = await writeOff(f, f.solver, damaged, 1);
+    expect([refused.status, refused.body.code]).toEqual([403, 'ACTION_FORBIDDEN']);
+    expect(await snapshot(f)).toEqual(unchanged);
     const before = await snapshot(f);
-    const w = await writeOff(f, f.solver, damaged, 1);
+    const w = await writeOff(f, f.owner, damaged, 1);
     expect(w.status).toBe(200);
-    expect(w.body).toMatchObject({ outcome: 'written_off', authority: 'problem_center' });
+    expect(w.body).toMatchObject({ outcome: 'written_off', authority: 'management' });
     // Accounting unchanged: one damage debit from the Problem Bin, unit written off.
     const after = await snapshot(f);
     expect(onHand(after)).toBe(onHand(before) - 1);

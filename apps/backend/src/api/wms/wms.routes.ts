@@ -338,7 +338,7 @@ router.get(
   authenticateToken,
   requireFt2,
   requireCapability('warehouse.problem_center'),
-  requireProblemCenterRoute('wms:read'),
+  requireProblemCenterRoute(),
   httpGetProblemCenterExceptions
 );
 
@@ -458,15 +458,16 @@ router.post(
 // The recovery path this hands off to (/stow-tasks/:taskId/claim|confirm) is
 // starter, so this is the only gate on the chain.
 //
-// GH-1222: the commercial gate stays operational, but the DECISION to
-// resolve/discard/write_off is management authority (wms:problem:resolve,
-// owner/admin). Operators keep exception reporting via wms:exception:report.
+// Problem Center access (owner/admin, or an operator with a current grant)
+// resolves ordinary incidents. The loss decisions discard / write_off are
+// owner/admin only, enforced inside the resolution transaction (403
+// ACTION_FORBIDDEN) — SF-INTEGRATION-RESOLUTION-AUTHORIZATION-IMPLEMENT-001.
 router.post(
   '/problem-center/:taskId/resolve',
   authenticateToken,
   requireFt2,
   requireCapability('warehouse.operations'),
-  requireProblemCenterRoute('wms:problem:resolve'),
+  requireProblemCenterRoute(),
   httpResolveProblemTask
 );
 
@@ -574,7 +575,7 @@ router.get('/problem-bin/:kind(registrations|registration-resolutions|resolution
 router.post('/problem-bin/registration-resolutions/:operationId/resolve-outcome', authenticateToken, requireFt2, requireCapability('warehouse.free_scan'), requireAction('wms:exception:report'), httpResolveRegistrationSettlementOutcome);
 router.post('/problem-bin/resolution-operations/:operationId/resolve-outcome', authenticateToken, requireFt2, requireCapability('warehouse.free_scan'), requireAction('wms:exception:report'), httpResolveLegacySettlementOutcome);
 router.post('/problem-bin/registrations/:operationId/resolve-outcome', authenticateToken, requireFt2, requireCapability('warehouse.free_scan'), requireAction('wms:exception:report'), httpResolveRegistrationOutcome);
-router.post('/problem-bin/registrations/:registrationId/:action(release|write-off)', authenticateToken, requireFt2, requireCapability('warehouse.operations'), requireProblemCenterRoute('wms:problem:resolve'), httpSettleExact);
+router.post('/problem-bin/registrations/:registrationId/:action(release|write-off)', authenticateToken, requireFt2, requireCapability('warehouse.operations'), requireProblemCenterRoute(), httpSettleExact);
 router.get('/problem-bin/status', authenticateToken, requireFt2,
   requireCapability('warehouse.operations'), requireAction('wms:exception:report'), httpGetProblemBinStatus);
 router.get('/problem-bin/resolve', authenticateToken, requireFt2,
@@ -590,13 +591,13 @@ router.post('/stow-tasks/:taskId/quarantine', authenticateToken, requireFt2,
   requireCapability('warehouse.operations'), requireAction('wms:stow:confirm'), httpQuarantineStow);
 
 // SF-PROBLEM-BIN Phase B S2 — barcode-verified resolution. Release admits
-// owner/admin and designated problem-solver operators (decided per member in
-// the service, re-proved by the 0232 trigger); write-off and designation
-// management keep the LOCKED wms:problem:resolve boundary (owner/admin).
+// owner/admin and operators with a current Problem Center grant; write-off is
+// owner/admin only, enforced in the service (403 ACTION_FORBIDDEN). Designation
+// management keeps the LOCKED wms:problem:resolve boundary (owner/admin).
 router.post('/problem-bin/incidents/:taskId/release', authenticateToken, requireFt2,
-  requireCapability('warehouse.operations'), requireProblemCenterRoute('wms:exception:report'), httpReleaseProblemBinUnit);
+  requireCapability('warehouse.operations'), requireProblemCenterRoute(), httpReleaseProblemBinUnit);
 router.post('/problem-bin/incidents/:taskId/write-off', authenticateToken, requireFt2,
-  requireCapability('warehouse.operations'), requireProblemCenterRoute('wms:problem:resolve'), httpWriteOffProblemBinUnit);
+  requireCapability('warehouse.operations'), requireProblemCenterRoute(), httpWriteOffProblemBinUnit);
 router.get('/problem-solvers', authenticateToken, requireFt2,
   requireCapability('warehouse.operations'), requireAction('wms:problem:resolve'), httpListProblemSolvers);
 router.post('/problem-solvers', authenticateToken, requireFt2,
@@ -695,7 +696,7 @@ router.get(
   authenticateToken,
   requireFt2,
   requireCapability('warehouse.operations'),
-  requireProblemCenterRoute('wms:read'),
+  requireProblemCenterRoute(),
   httpGetProblemTasks
 );
 
@@ -713,7 +714,7 @@ router.get(
   authenticateToken,
   requireFt2,
   requireCapability('warehouse.problem_center'),
-  requireProblemCenterRoute('wms:read'),
+  requireProblemCenterRoute(),
   httpFindReplacementForTask
 );
 

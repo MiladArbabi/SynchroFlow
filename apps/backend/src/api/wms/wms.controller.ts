@@ -6,7 +6,7 @@ import { readPickCommittedOutcome, PickOutcomeReadError } from '../../services/w
 import { quarantineStowUnit } from '../../services/wms/stowQuarantine.service.js';
 import { isProblemBinQuarantineEnabled, problemBinError, QUARANTINE_REASONS, type QuarantineReason } from '../../services/inventory/problemBinQuarantine.service.js';
 import { registrationEnabled, parseExactRegistration, inspectRegistration, registerExactUnit } from '../../services/inventory/problemBinRegistration.service.js';
-import { resolveProblemBinIncident, grantProblemSolver, revokeProblemSolver, listProblemSolvers, WRITE_OFF_REASONS, type WriteOffReason } from '../../services/inventory/problemBinResolution.service.js';
+import { resolveProblemBinIncident, grantProblemSolver, revokeProblemSolver, listProblemSolvers, assertLossDecisionAuthority, WRITE_OFF_REASONS, type WriteOffReason } from '../../services/inventory/problemBinResolution.service.js';
 import { resolveActiveProblemBin } from '../../services/wms/receiveHeldCustody.service.js';
 import { assertStowDestinationEligible, lockStowDestinationHierarchy, StowDestinationEligibilityError } from '../../services/wms/stowDestinationEligibility.service.js';
 import { LocationCapacityExceededError } from '../../services/wms/stowLocationCapacity.service.js';
@@ -5082,6 +5082,45 @@ export const httpRegisterPackOutboundProblemBin = async (req: Request, res: Resp
   }
 };
 
+/**
+ * Read-only receipt replay for a Receive-held loss decision (discard/write_off).
+ * Requires exact historical operation, actor and payload identity, without locks and
+ * without writes, so recovering a recorded receipt never needs current loss
+ * authority and never creates a mutation. Returns null when there is nothing
+ * to replay; the caller then refuses the NEW decision.
+ */
+async function readReceiveHeldLossReplay(
+  trx: Knex.Transaction,
+  shopId: number,
+  identity: { problem_task_id: string; lasyncro_unit_id: string },
+  action: 'discard' | 'write_off',
+  deviceEventId: string | null,
+  actorId: number,
+  notes: string | null
+) {
+  if (!deviceEventId) return null;
+  const task = await trx('problem_center_tasks')
+    .where({ shop_id: shopId, problem_task_id: identity.problem_task_id })
+    .first('source', 'lasyncro_unit_id', 'resolution_action', 'resolution_notes');
+  if (!task || task.source !== 'receive' || task.lasyncro_unit_id !== identity.lasyncro_unit_id) return null;
+  const outcome = await trx('receive_held_recovery_events')
+    .where({ shop_id: shopId, problem_task_id: identity.problem_task_id })
+    .first('outcome', 'device_event_id', 'recorded_by', 'shop_id', 'problem_task_id', 'lasyncro_unit_id');
+  if (!outcome || outcome.outcome !== 'discarded' || task.resolution_action !== action
+    || deviceEventId !== outcome.device_event_id || outcome.recorded_by !== actorId
+    || outcome.shop_id !== shopId || outcome.problem_task_id !== identity.problem_task_id
+    || outcome.lasyncro_unit_id !== identity.lasyncro_unit_id
+    || (task.resolution_notes ?? null) !== notes) return null;
+  return {
+    problem_task_id: identity.problem_task_id,
+    resolution_action: action,
+    status: 'resolved',
+    resolved: true,
+    replayed: true,
+    device_event_id: outcome.device_event_id,
+  };
+}
+
 export const httpResolveProblemTask = async (req: Request, res: Response) => {
   const shopId = req.user?.shopId;
   const userId = req.user?.userId;
@@ -5108,12 +5147,29 @@ export const httpResolveProblemTask = async (req: Request, res: Response) => {
     const result = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
       await lockStowDestinationHierarchy(trx, shopId);
-      await requireProblemCenterAccess(trx, shopId, userId);
+      const authority = await requireProblemCenterAccess(trx, shopId, userId);
 
       // S4-5 I2: a held Receive unit task is resolved by its own service, which
       // locks unit → task (Addendum A1 D.T4). Its identity is read unlocked here,
       // before the generic task-first lock below is ever taken.
       const receiveHeld = await readReceiveHeldTaskIdentity(trx, shopId, String(taskId));
+
+      // Loss decisions are owner/admin only, for every incident kind (Receive
+      // held units included). Granted operators keep ordinary resolution
+      // (re_stow, quarantine, replacement). Same order as G2/G3: an exact replay
+      // of an already recorded loss receipt is returned read-only; every NEW
+      // loss decision needs current owner/admin authority before any locked
+      // read or write.
+      if ((action === 'discard' || action === 'write_off') && authority !== 'management') {
+        const replay = receiveHeld
+          ? await readReceiveHeldLossReplay(trx, shopId, receiveHeld, action,
+              typeof device_event_id === 'string' ? device_event_id : null, userId,
+              typeof resolution_notes === 'string' ? resolution_notes.trim() || null : null)
+          : null;
+        if (replay) return replay;
+        assertLossDecisionAuthority(authority);
+      }
+
       if (receiveHeld) {
         return resolveReceiveHeldTask(trx, {
           shopId,
@@ -5414,7 +5470,11 @@ export const httpResolveProblemTask = async (req: Request, res: Response) => {
 
     return res.status(200).json(result);
   } catch (err: unknown) {
-    if ((err as {statusCode?:number}).statusCode === 403) return res.status(403).json({code:'PROBLEM_CENTER_ACCESS_FORBIDDEN'});
+    const refusal = err as { statusCode?: number; errorCode?: string; action?: string };
+    if (refusal.statusCode === 403 && refusal.errorCode === 'ACTION_FORBIDDEN') {
+      return res.status(403).json({ error: 'ACTION_FORBIDDEN', code: 'ACTION_FORBIDDEN', action: refusal.action });
+    }
+    if (refusal.statusCode === 403) return res.status(403).json({code:'PROBLEM_CENTER_ACCESS_FORBIDDEN'});
     if (err instanceof ReceiveHeldResolutionError) {
       if (err.code === 'TASK_NOT_FOUND') return res.status(404).json({ error: 'Problem task not found' });
       if (err.code === 'TASK_ALREADY_RESOLVED') return res.status(409).json({ error: 'Task already resolved' });
@@ -7944,7 +8004,7 @@ export const httpReleaseProblemBinUnit = async (req: Request, res: Response) => 
     shopId, actorId: userId, problemTaskId: taskId, action: 'release', destinationScan, ...body }));
 };
 
-/** Damaged/defective write-off (management only; route + service + DB trigger). */
+/** Damaged/defective write-off (owner/admin only; enforced in resolveProblemBinIncident). */
 export const httpWriteOffProblemBinUnit = async (req: Request, res: Response) => {
   const shopId = req.user?.shopId;
   const userId = req.user?.userId;

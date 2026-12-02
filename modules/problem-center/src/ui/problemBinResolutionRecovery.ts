@@ -154,9 +154,26 @@ export async function submitSettlement(
 
   if(!current())throw fail();
 
-  await post(JSON.parse(JSON.stringify(immutable)));
+  try{
+   await post(JSON.parse(JSON.stringify(immutable)));
+  }catch(e){
+   // A definitive server refusal of a NEW loss decision proves nothing was
+   // recorded (the server replays an existing receipt before it checks loss
+   // authority), so only that exact pending submission is released. Every
+   // other failure is uncertain and keeps the fence; nothing is resent.
+   if(immutable.request.action==='write_off'&&isLossAuthorizationRefusal(e))
+    clearSettlement(immutable);
+   throw e;
+  }
   await confirm(immutable,get,current);
  });
+}
+
+/** HTTP 403 ACTION_FORBIDDEN: the server refused a loss decision (owner/admin only). */
+export function isLossAuthorizationRefusal(e:unknown):boolean{
+ const response=(e as {response?:{status?:unknown;data?:{code?:unknown;error?:unknown}}}|null)?.response;
+ return response?.status===403
+  &&(response.data?.code==='ACTION_FORBIDDEN'||response.data?.error==='ACTION_FORBIDDEN');
 }
 export async function recoverSettlement(s:{shopId:number;userId:number},get:(p:PendingSettlement)=>Promise<any>,current:()=>boolean) {
  return lock(s,async()=>{const p=readSettlement(s);if(!p)throw fail();await confirm(p,get,current);});
