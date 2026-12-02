@@ -47,7 +47,8 @@ export type ProblemResolutionAction =
   | 'discard'
   | 'write_off'
   | 'quarantine'
-  | 'find_replacement';
+  | 'find_replacement'
+  | 'transfer_to_recount';
 
 export const PROBLEM_RESOLUTION_ACTIONS: readonly ProblemResolutionAction[] = [
   're_stow',
@@ -55,6 +56,7 @@ export const PROBLEM_RESOLUTION_ACTIONS: readonly ProblemResolutionAction[] = [
   'write_off',
   'quarantine',
   'find_replacement',
+  'transfer_to_recount',
 ];
 
 export interface ProblemTaskEvidence {
@@ -90,7 +92,8 @@ export function isOutsideTruthIncident(task: Pick<ProblemTaskEvidence, 'source' 
 
 /**
  * Read-only. Caller must hold the task row lock and have the tenant context
- * set; this function never writes.
+ * set; this function never writes (it may take FOR SHARE order locks, see
+ * findActivePackCycleOwner).
  */
 export async function evaluateProblemResolutionEligibility(
   trx: Knex.Transaction,
@@ -98,6 +101,9 @@ export async function evaluateProblemResolutionEligibility(
   task: ProblemTaskEvidence,
   action: ProblemResolutionAction
 ): Promise<ProblemResolutionEligibility> {
+  // SF-PACK-CYCLE-AUTHORITY-GUARD-001: an active Pack cycle owns its tasks.
+  if (await findActivePackCycleOwner(trx, shopId, task)) return deny('pack_cycle_owned');
+
   if (isOutsideTruthIncident(task)) {
     if (!OUTSIDE_TRUTH_ACTIONS.has(action)) return deny('action_not_supported_for_incident');
     if (!task.source_exception_id) return deny('missing_system_evidence');
@@ -126,7 +132,106 @@ export async function evaluateProblemResolutionEligibility(
       : deny('action_not_supported_for_incident');
   }
 
+  if (action === 'transfer_to_recount') {
+    const target = await findCancelledShortageRecountTarget(trx, shopId, task);
+    return target ? { eligible: true, basis: 'no_stock_effect' } : deny('order_not_cancelled_or_missing_evidence');
+  }
+
   return deny('action_not_supported_for_incident');
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * SF-PACK-CYCLE-AUTHORITY-GUARD-001 — the active Pack exception cycle that owns
+ * this task, or null.
+ *
+ * Owned = a PENDING pack_decision_requests row of the same tenant and order
+ * whose exception_cycle_id is the order's CURRENT pack_verification_epoch and
+ * whose source_exception_ids contain the task's source Pick exception, while the
+ * order is not cancelled. Such a task is changed only by the Pack atomic
+ * resolution (and, once cancelled, by the recount handoff). The 0246 trigger
+ * already blocks terminal closure; this refuses the generic writes it allows
+ * (open ↔ investigating) with a deterministic reason.
+ *
+ * Concurrency: cycle creation/linking, atomic resolution and epoch rotation
+ * all take order_warehouse_status FOR UPDATE. This takes FOR SHARE on the
+ * same rows, so the ownership read below runs after any in-flight cycle change
+ * commits, and no cycle can be created or rotated until this transaction ends.
+ * Source exception → order is immutable, so it is read before the lock.
+ */
+export async function findActivePackCycleOwner(
+  trx: Knex.Transaction,
+  shopId: number,
+  task: ProblemTaskEvidence
+): Promise<{ orderId: string; cycleId: string } | null> {
+  if (task.source !== 'pick' && task.source !== 'pack') return null;
+  const ids = [...new Set([task.source_pick_exception_id, task.source_exception_id]
+    .filter((id): id is string => typeof id === 'string' && UUID_RE.test(id)))];
+  if (ids.length === 0) return null;
+
+  const orderIds: string[] = (await trx('pick_exceptions as pe')
+    .join('order_line_items as oli', 'oli.lasyncro_line_item_id', 'pe.lasyncro_line_item_id')
+    .join('orders as o', 'o.lasyncro_order_id', 'oli.lasyncro_order_id')
+    .where({ 'pe.shop_id': shopId, 'o.shop_id': shopId })
+    .whereIn('pe.pick_exception_id', ids)
+    .distinct('oli.lasyncro_order_id')
+    .orderBy('oli.lasyncro_order_id'))
+    .map((r: { lasyncro_order_id: string }) => r.lasyncro_order_id);
+  if (orderIds.length === 0) return null;
+
+  await trx('order_warehouse_status')
+    .whereIn('lasyncro_order_id', orderIds)
+    .orderBy('lasyncro_order_id')
+    .forShare()
+    .select('lasyncro_order_id');
+
+  const owner = await trx('pack_decision_requests as d')
+    .join('order_warehouse_status as w', 'w.lasyncro_order_id', 'd.lasyncro_order_id')
+    .where({ 'd.shop_id': shopId, 'd.status': 'pending' })
+    .whereIn('d.lasyncro_order_id', orderIds)
+    .whereNotNull('d.exception_cycle_id')
+    .whereRaw('d.exception_cycle_id = w.pack_verification_epoch')
+    .whereRaw("w.status::text <> 'cancelled'")
+    // node-postgres serializes the JS array as one PostgreSQL array literal.
+    .whereRaw('d.source_exception_ids && ?::uuid[]', [ids])
+    .first('d.lasyncro_order_id', 'd.exception_cycle_id');
+  return owner ? { orderId: owner.lasyncro_order_id, cycleId: owner.exception_cycle_id } : null;
+}
+
+const RECOUNT_HANDOFF_TYPES = ['item_missing', 'missing_item', 'short_pick'];
+
+/**
+ * SF-PACK-CANCELLATION-CLOSURE-001 — a shortage incident of an order that is
+ * authoritatively cancelled (warehouse AND fulfillment status) no longer has a
+ * fulfillment requirement, but its physical discrepancy still needs
+ * investigation. The only closure is a handoff to a recount of the incident's
+ * reserved location: nothing is found, settled or written off. Read-only.
+ */
+export async function findCancelledShortageRecountTarget(
+  trx: Knex.Transaction,
+  shopId: number,
+  task: ProblemTaskEvidence
+): Promise<{ locationCode: string; orderId: string } | null> {
+  if (!(task.source === 'pick' || task.source === 'pack') ||
+      !RECOUNT_HANDOFF_TYPES.includes(task.exception_type) ||
+      !task.source_pick_exception_id) return null;
+  const row = await trx('pick_exceptions as pe')
+    .join('order_line_items as oli', 'oli.lasyncro_line_item_id', 'pe.lasyncro_line_item_id')
+    .join('orders as o', 'o.lasyncro_order_id', 'oli.lasyncro_order_id')
+    .join('order_warehouse_status as ows', 'ows.lasyncro_order_id', 'oli.lasyncro_order_id')
+    .join('order_fulfillment_status as ofs', 'ofs.lasyncro_order_id', 'oli.lasyncro_order_id')
+    .join('pick_reservation_allocations as pra', function () {
+      this.on('pra.allocation_id', '=', 'pe.reservation_allocation_id').andOn('pra.shop_id', '=', 'pe.shop_id');
+    })
+    .where({
+      'pe.shop_id': shopId, 'o.shop_id': shopId,
+      'pe.pick_exception_id': task.source_pick_exception_id,
+      'pe.resolved': false, 'ows.status': 'cancelled', 'ofs.status': 'cancelled',
+    })
+    .whereRaw('pe.lasyncro_variant_id = ?', [task.lasyncro_variant_id])
+    .first('pra.location_code', 'oli.lasyncro_order_id');
+  return row ? { locationCode: String(row.location_code), orderId: String(row.lasyncro_order_id) } : null;
 }
 
 // ── Generic incident creation (POST /wms/problem-center) ────────────────────

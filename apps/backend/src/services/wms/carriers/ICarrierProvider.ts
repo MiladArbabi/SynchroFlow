@@ -36,7 +36,88 @@ export interface GenerateLabelInput {
   weightGrams?: number;
   orderNumber: string;
   senderAddress: SenderAddress | null;
+  /**
+   * SF-PACK-B2-1-LABEL-SAFETY (0236): the durable purchase-attempt id. Providers send it as their
+   * client reference (Shippo transaction `metadata`, Sendcloud v3 `external_reference_id`) so an
+   * uncertain outcome can be reconciled by lookup instead of by repurchase.
+   */
+  purchaseReference?: string;
+  /**
+   * Called once, immediately BEFORE the paid purchase request is sent, with the provider identifier
+   * the purchase will use (Shippo: the selected rate id). If it rejects, the provider must not purchase.
+   */
+  onBeforePurchase?: (ref: { providerRateId: string }) => Promise<void>;
 }
+
+/**
+ * Classified purchase failure. `definitive` = the provider certainly did not purchase a label
+ * (failure strictly before the paid request, or a documented pre-purchase refusal); `uncertain` =
+ * a label may exist. Any other thrown error is treated as `uncertain` by the orchestrator (fail closed).
+ */
+export class CarrierPurchaseError extends Error {
+  constructor(
+    message: string,
+    readonly outcome: 'definitive' | 'uncertain',
+    readonly detail: Record<string, unknown> = {},
+  ) {
+    super(message);
+    this.name = 'CarrierPurchaseError';
+  }
+}
+
+export interface ReconcileLabelInput {
+  purchaseReference: string;
+  providerRateId: string | null;
+  providerObjectId: string | null;
+  attemptCreatedAt: Date;
+}
+
+/**
+ * Result of a lookup-only reconciliation. `not_found` never means "not purchased": the orchestrator
+ * maps it to manual reconciliation, never to an automatic repurchase.
+ */
+export type CarrierReconcileResult =
+  | { status: 'found'; result: GenerateLabelResult; providerObjectId: string | null }
+  | { status: 'pending'; detail: Record<string, unknown> }
+  | { status: 'not_found'; detail: Record<string, unknown> };
+
+/**
+ * CORRECTION-005 (D7): provider-specific prerequisites checked BEFORE a purchase attempt is created.
+ * A non-null result is refused with HTTP 422 and no attempt row, no provider request.
+ */
+export interface PurchasePreflightRefusal {
+  code: 'LABEL_SENDER_ADDRESS_MISSING' | 'LABEL_RECIPIENT_PHONE_MISSING' | 'LABEL_CARRIER_CREDENTIALS_MISSING';
+  message: string;
+}
+
+/**
+ * CORRECTION-005 (D3): carrier evidence offered for a human resolution that would re-open purchasing.
+ *   provider_refund       — the carrier refunded the label bought for this attempt
+ *   provider_cancellation — the carrier cancelled the shipment created for this attempt
+ *   provider_no_label     — the carrier authoritatively states that no label was bought for this attempt
+ */
+export type ResolutionEvidenceKind = 'provider_refund' | 'provider_cancellation' | 'provider_no_label';
+export const RESOLUTION_EVIDENCE_KINDS: readonly ResolutionEvidenceKind[] = ['provider_refund', 'provider_cancellation', 'provider_no_label'];
+
+export interface ResolutionEvidenceInput {
+  kind: ResolutionEvidenceKind;
+  /** Provider object the human found (refund id, shipment id, transaction id). */
+  reference: string;
+  attemptId: string;
+  providerRateId: string | null;
+  providerObjectId: string | null;
+  /** Tracking number already recorded for this attempt's label, if any. */
+  trackingNumber: string | null;
+}
+
+/**
+ * Only `confirmed` authorizes the resolution. `not_confirmed` and `unsupported` (no documented, verified provider
+ * signal for this kind) keep the attempt blocked. A lookup failure throws and also keeps it blocked.
+ */
+export type ResolutionEvidenceResult =
+  | { status: 'confirmed'; detail: Record<string, unknown> }
+  | { status: 'not_confirmed'; detail: Record<string, unknown> }
+  | { status: 'unsupported'; detail: Record<string, unknown> };
 
 export interface GenerateLabelResult {
   carrierCode: string;
@@ -78,10 +159,21 @@ export interface CarrierCredentials {
 
 export interface ICarrierProvider {
   readonly carrierCode: string;
+  /** Provider API recorded on purchase attempts (0236). */
+  readonly providerApi: 'shippo' | 'sendcloud_v3' | 'sendcloud_v2';
   generateLabel(
     input: GenerateLabelInput,
     credentials: CarrierCredentials
   ): Promise<GenerateLabelResult>;
+  /** Lookup-only reconciliation of an earlier purchase attempt. Never purchases. */
+  reconcileLabel?(
+    input: ReconcileLabelInput,
+    credentials: CarrierCredentials
+  ): Promise<CarrierReconcileResult>;
+  /** D7: prerequisites checked before any attempt is created. Null = ready. */
+  preflight?(input: GenerateLabelInput, credentials: CarrierCredentials): PurchasePreflightRefusal | null;
+  /** D3: read-only verification of human-offered carrier evidence. Never purchases, refunds or cancels. */
+  verifyResolutionEvidence?(input: ResolutionEvidenceInput, credentials: CarrierCredentials): Promise<ResolutionEvidenceResult>;
 }
 
 export interface ICarrierTrackingProvider {

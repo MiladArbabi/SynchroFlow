@@ -15,7 +15,12 @@ export async function httpGetPackedHandoffQueue(req: Request, res: Response) {
     const orders = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
 
+      // SAFE-CUTOVER-009 (D3/D9): a label voided by an owner/admin (refunded/cancelled) is never the current label.
       const latestTracking = trx('order_shipment_tracking')
+        .whereNotExists(function voidedLabel() {
+          this.select(trx.raw('1')).from('carrier_label_purchase_attempts as a')
+            .whereRaw('a.shipment_tracking_id = order_shipment_tracking.id').andWhere('a.state', 'voided');
+        })
         .distinctOn('lasyncro_order_id')
         .orderBy('lasyncro_order_id')
         .orderBy('created_at', 'desc')

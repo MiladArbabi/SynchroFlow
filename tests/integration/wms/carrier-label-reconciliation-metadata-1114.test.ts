@@ -176,6 +176,15 @@ async function fetchShipmentRow(shopId: number, shipmentTrackingId: string) {
   return withTenant(shopId, (trx) => trx('order_shipment_tracking').where({ id: shipmentTrackingId }).first());
 }
 
+// SF-PACK-B2-1-CARRIER-PURCHASE-GUARD-027: this suite exercises paid-purchase behaviour, so it enables the
+// deployment switch (default OFF) for this file only and restores the previous value afterwards.
+const GUARD_027_SWITCH = process.env.CARRIER_LABEL_PURCHASE_ENABLED;
+beforeAll(() => { process.env.CARRIER_LABEL_PURCHASE_ENABLED = 'true'; });
+afterAll(() => {
+  if (GUARD_027_SWITCH === undefined) delete process.env.CARRIER_LABEL_PURCHASE_ENABLED;
+  else process.env.CARRIER_LABEL_PURCHASE_ENABLED = GUARD_027_SWITCH;
+});
+
 describe('#1114 label orchestration — Shippo canonical carrier metadata persistence', () => {
   let originalFetch: typeof global.fetch;
 

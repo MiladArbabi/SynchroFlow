@@ -41,6 +41,20 @@ import { Knex } from 'knex';
  * The packable ceiling per line is therefore min(ordered, physically picked).
  * Missing quantity is never fabricated into Pack evidence, and closure never
  * demands a scan for a unit that does not exist.
+ *
+ * IDENTITY EVIDENCE (SF-PACK-LSU-ENFORCEMENT-01, UQ-01 Option D)
+ * --------------------------------------------------------------
+ * HOW the packable quantity must be verified follows physical identity
+ * evidence from this batch/line's Pick custody — never the mere existence of
+ * an inventory_units row:
+ *   - a unit LSU-scanned at Pick (pick_scan_unit_lineage) is LSU-required;
+ *   - a unit settled by count at Pick (active pick_scan_unit_settlement) whose
+ *     label was physically acknowledged (label_printed_at) is LSU-required;
+ *   - a settled unit with no label evidence, and product-only Pick quantity,
+ *     is generic-eligible (verified product barcode + quantity, UQ-07).
+ * An exact Pack scan of a generic-eligible settled LSU is accepted and draws
+ * on the generic allowance, so the LSU-required units always remain the ones
+ * that must be scanned individually.
  */
 
 export type PackEligibilityStatus =
@@ -68,6 +82,20 @@ export interface PackEligibilityLine {
   packableQuantity: number;
   /** Ordered quantity that has no physical evidence behind it. */
   deficitQuantity: number;
+  /** Option D: Pick-custody units of this line that require an individual LSU scan at Pack. */
+  lsuRequiredQuantity: number;
+  /** LSU-required units already individually verified at Pack. */
+  lsuVerifiedQuantity: number;
+  /** LSU-required units still outstanding (bounded by the packable ceiling). */
+  lsuOutstandingQuantity: number;
+  /** Quantity confirmed generically (product barcode or manual fallback). */
+  genericPackedQuantity: number;
+  /**
+   * Quantity that may still be confirmed WITHOUT an individual LSU scan:
+   * the generic allowance minus generic confirmations and exact scans of
+   * generic-eligible settled units.
+   */
+  genericRemainingQuantity: number;
 }
 
 export interface OrderPackEligibility {
@@ -100,6 +128,11 @@ interface EvidenceRow {
   picked_quantity: string | number;
   packed_quantity: string | number;
   has_fulfillment_exception: boolean;
+  pack_exception_epoch: string | null;
+  lsu_required_quantity: string | number;
+  lsu_verified_quantity: string | number;
+  exact_other_quantity: string | number;
+  generic_packed_quantity: string | number;
 }
 
 interface DecisionRow {
@@ -118,15 +151,55 @@ async function loadBatchEvidence(
   trx: Knex.Transaction,
   scope: BatchScope
 ): Promise<EvidenceRow[]> {
+  // Replacement acquisitions exist only with exception cycles (0246); the
+  // legacy query path is unchanged when cycles are disabled.
+  const cycles = process.env.PACK_EXCEPTION_CYCLES_ENABLED === 'true';
+  const acquisitionCustody = cycles ? `
+      UNION ALL
+      SELECT a.lasyncro_line_item_id, au.lasyncro_unit_id, au.exact_scanned AS exact_at_pick
+      FROM pack_replacement_acquisition_units au
+      JOIN pack_replacement_acquisitions a
+        ON a.shop_id = au.shop_id AND a.operation_id = au.operation_id
+      WHERE a.shop_id = ? AND a.pick_batch_id = ?` : '';
   const result = await trx.raw(
     `
+    WITH custody AS (
+      -- Pick custody of this batch: exact LSU scans (lineage) and active
+      -- quantity settlements. Released settlements are no longer custody.
+      SELECT psl.lasyncro_line_item_id, pul.lasyncro_unit_id, TRUE AS exact_at_pick
+      FROM pick_scan_unit_lineage pul
+      JOIN pick_scan_log psl ON psl.scan_id = pul.scan_id AND psl.shop_id = pul.shop_id
+      WHERE psl.shop_id = ? AND psl.pick_batch_id = ? AND psl.status = 'confirmed'
+      UNION ALL
+      SELECT psl.lasyncro_line_item_id, pus.lasyncro_unit_id, FALSE AS exact_at_pick
+      FROM pick_scan_unit_settlement pus
+      JOIN pick_scan_log psl ON psl.scan_id = pus.scan_id AND psl.shop_id = pus.shop_id
+      WHERE psl.shop_id = ? AND psl.pick_batch_id = ? AND psl.status = 'confirmed'
+        AND pus.released_at IS NULL
+      ${acquisitionCustody}
+    ),
+    required AS (
+      -- UQ-01 Option D: LSU-required = scanned at Pick, or settled with an
+      -- acknowledged physical label. Never inferred from row existence.
+      SELECT DISTINCT c.lasyncro_line_item_id, c.lasyncro_unit_id
+      FROM custody c
+      LEFT JOIN inventory_units iu
+        ON iu.shop_id = ? AND iu.lasyncro_unit_id = c.lasyncro_unit_id
+      WHERE c.exact_at_pick OR iu.label_printed_at IS NOT NULL
+    )
     SELECT
       pbo.lasyncro_order_id,
       oli.lasyncro_line_item_id,
       oli.lasyncro_variant_id,
       oli.quantity AS ordered_quantity,
+      to_jsonb(ows)->>'pack_verification_epoch' AS pack_exception_epoch,
       COALESCE(pick.qty, 0) AS picked_quantity,
       COALESCE(pack.qty, 0) AS packed_quantity,
+      COALESCE(pack.generic_qty, 0) AS generic_packed_quantity,
+      COALESCE(pack.exact_required, 0) AS lsu_verified_quantity,
+      COALESCE(pack.exact_other, 0) AS exact_other_quantity,
+      (SELECT COUNT(*) FROM required r
+        WHERE r.lasyncro_line_item_id = oli.lasyncro_line_item_id)::int AS lsu_required_quantity,
       EXISTS (
         SELECT 1
         FROM pick_exceptions pe
@@ -138,6 +211,7 @@ async function loadBatchEvidence(
     FROM pick_batch_orders pbo
     JOIN order_line_items oli
       ON oli.lasyncro_order_id = pbo.lasyncro_order_id
+    LEFT JOIN order_warehouse_status ows ON ows.lasyncro_order_id = pbo.lasyncro_order_id
     LEFT JOIN LATERAL (
       SELECT SUM(psl.quantity_confirmed)::int AS qty
       FROM pick_scan_log psl
@@ -147,17 +221,34 @@ async function loadBatchEvidence(
         AND psl.status = 'confirmed'
     ) pick ON TRUE
     LEFT JOIN LATERAL (
-      SELECT SUM(pkl.quantity_confirmed)::int AS qty
+      SELECT
+        SUM(pkl.quantity_confirmed)::int AS qty,
+        SUM(pkl.quantity_confirmed) FILTER (WHERE pkl.lasyncro_unit_id IS NULL)::int AS generic_qty,
+        COUNT(*) FILTER (WHERE pkl.lasyncro_unit_id IS NOT NULL AND EXISTS (
+          SELECT 1 FROM required r
+          WHERE r.lasyncro_line_item_id = pkl.lasyncro_line_item_id
+            AND r.lasyncro_unit_id = pkl.lasyncro_unit_id))::int AS exact_required,
+        COUNT(*) FILTER (WHERE pkl.lasyncro_unit_id IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM required r
+          WHERE r.lasyncro_line_item_id = pkl.lasyncro_line_item_id
+            AND r.lasyncro_unit_id = pkl.lasyncro_unit_id))::int AS exact_other
       FROM pack_scan_log pkl
       WHERE pkl.shop_id = pbo.shop_id
         AND pkl.pick_batch_id = pbo.pick_batch_id
         AND pkl.lasyncro_line_item_id = oli.lasyncro_line_item_id
         AND pkl.status = 'confirmed'
+        AND (to_jsonb(pkl)->>'verification_epoch') IS NOT DISTINCT FROM (to_jsonb(ows)->>'pack_verification_epoch')
     ) pack ON TRUE
     WHERE pbo.shop_id = ?
       AND pbo.pick_batch_id = ?
     `,
-    [scope.shopId, scope.pickBatchId]
+    [
+      scope.shopId, scope.pickBatchId,
+      scope.shopId, scope.pickBatchId,
+      ...(cycles ? [scope.shopId, scope.pickBatchId] : []),
+      scope.shopId,
+      scope.shopId, scope.pickBatchId,
+    ]
   );
 
   return result.rows as EvidenceRow[];
@@ -196,11 +287,223 @@ function classifyDecisions(decisions: DecisionRow[]): PackEligibilityStatus {
   return 'authorization_required';
 }
 
+interface ResolvedCycleRow {
+  lasyncro_order_id: string;
+  cycle_id: string;
+  outcome: 'full' | 'partial';
+  result: any;
+}
+
+/**
+ * One additional batch-level query, only for exception-cycle orders.
+ * Ordinary Pack orders retain their existing query path.
+ */
+async function loadResolvedCycles(
+  trx: Knex.Transaction,
+  scope: BatchScope,
+  evidence: EvidenceRow[]
+): Promise<ResolvedCycleRow[]> {
+  if (process.env.PACK_EXCEPTION_CYCLES_ENABLED !== 'true') {
+    return [];
+  }
+
+  const orderIds = [...new Set(
+    evidence
+      .filter(row => row.pack_exception_epoch != null)
+      .map(row => row.lasyncro_order_id)
+  )];
+
+  if (!orderIds.length) return [];
+
+  return trx('pack_order_resolution_events as e')
+    .where({
+      'e.shop_id': scope.shopId,
+      'e.pick_batch_id': scope.pickBatchId
+    })
+    .whereIn('e.lasyncro_order_id', orderIds)
+    .whereRaw(`NOT EXISTS (
+      SELECT 1 FROM pack_decision_requests d
+      WHERE d.shop_id = e.shop_id
+        AND d.pick_batch_id = e.pick_batch_id
+        AND d.lasyncro_order_id = e.lasyncro_order_id
+        AND (
+          d.status = 'pending'
+          OR (
+            d.exception_cycle_id = e.cycle_id
+            AND (
+              d.status <> 'approved'
+              OR d.resolution_evidence->>'operation_id'
+                 IS DISTINCT FROM e.operation_id::text
+            )
+          )
+        )
+    )`)
+    .select(
+      'e.lasyncro_order_id',
+      'e.cycle_id',
+      'e.outcome',
+      'e.result'
+    );
+}
+
+/**
+ * Interpret authoritative physical resolution evidence.
+ * Never grant additional quantity from a closure boolean.
+ */
+function projectResolvedCycle(
+  evidence: EvidenceRow[],
+  history: ResolvedCycleRow[]
+) {
+  if (!evidence.length) return null;
+
+  // Fresh verification: the current epoch must be the resumption epoch
+  // minted by exactly one committed resolution of this order.
+  const epoch = evidence[0].pack_exception_epoch;
+  const current = history.filter(r =>
+    r.result?.resumptionEpoch != null &&
+    r.result.resumptionEpoch === epoch
+  );
+  if (current.length !== 1) return null;
+  const resolution = current[0];
+
+  if (evidence.some(row =>
+    row.pack_exception_epoch !== resolution.result.resumptionEpoch
+  )) return null;
+
+  const result = resolution.result;
+
+  if (
+    !result ||
+    !['full', 'partial'].includes(resolution.outcome) ||
+    result.outcome !== resolution.outcome ||
+    result.cycleId !== resolution.cycle_id ||
+    result.orderId !== resolution.lasyncro_order_id ||
+    !Array.isArray(result.targets) ||
+    !Array.isArray(result.outboundDispositions) ||
+    result.targets.length !== evidence.length
+  ) return null;
+
+  const damaged = new Map<string, number>();
+  const units = new Set<string>();
+
+  // Written-off units accumulate across every committed cycle of the order;
+  // a later cycle must never resurrect an earlier write-off.
+  for (const prior of history) {
+    if (
+      prior.lasyncro_order_id !== resolution.lasyncro_order_id ||
+      !Array.isArray(prior.result?.outboundDispositions)
+    ) return null;
+  }
+
+  for (const [disposition, cycleId] of history.flatMap(prior =>
+    (prior.result.outboundDispositions as any[]).map(d =>
+      [d, prior.cycle_id] as const))) {
+    if (
+      !disposition ||
+      disposition.custody_basis !== 'outbound' ||
+      disposition.cycle_id !== cycleId ||
+      disposition.order_id !== resolution.lasyncro_order_id ||
+      !['usable', 'damaged'].includes(disposition.disposition) ||
+      typeof disposition.lasyncro_unit_id !== 'string' ||
+      !disposition.lasyncro_unit_id ||
+      units.has(disposition.lasyncro_unit_id) ||
+      !evidence.some(row =>
+        row.lasyncro_line_item_id === disposition.line_item_id &&
+        row.lasyncro_variant_id === disposition.variant_id
+      )
+    ) return null;
+
+    units.add(disposition.lasyncro_unit_id);
+
+    if (disposition.disposition === 'damaged') {
+      damaged.set(
+        disposition.line_item_id,
+        (damaged.get(disposition.line_item_id) ?? 0) + 1
+      );
+    }
+  }
+
+  // Acquired replacement/located units accumulate across committed cycles.
+  const acquired = new Map<string, number>();
+  for (const prior of history) {
+    const list = prior.result?.acquisitions ?? [];
+    if (!Array.isArray(list)) return null;
+    for (const a of list) {
+      const q = Number(a?.quantity);
+      if (!Number.isSafeInteger(q) || q <= 0 || a.cycleId !== prior.cycle_id) return null;
+      acquired.set(a.lineId, (acquired.get(a.lineId) ?? 0) + q);
+    }
+  }
+
+  const targets = new Map<string, {
+    quantity: number;
+    lsuRequired: number;
+  }>();
+
+  for (const row of evidence) {
+    const matches = result.targets.filter(
+      (t: any) => t.lineId === row.lasyncro_line_item_id
+    );
+
+    if (matches.length !== 1) return null;
+
+    const target = matches[0];
+    const ordered = Number(row.ordered_quantity);
+    const picked = Number(row.picked_quantity);
+    const required = Number(row.lsu_required_quantity);
+    const writtenOff = damaged.get(row.lasyncro_line_item_id) ?? 0;
+    const gained = acquired.get(row.lasyncro_line_item_id) ?? 0;
+
+    if (
+      ![ordered, picked, required, target.approvedTarget,
+        target.remainingDeficit].every(Number.isSafeInteger) ||
+      ordered <= 0 ||
+      picked < 0 ||
+      picked > ordered ||
+      required < writtenOff ||
+      required > picked + gained ||
+      (target.acquiredQuantity ?? 0) !== gained ||
+      target.approvedTarget !== picked + gained - writtenOff ||
+      target.approvedTarget < 0 ||
+      target.approvedTarget > ordered ||
+      target.remainingDeficit !== ordered - target.approvedTarget ||
+      (resolution.outcome === 'full' &&
+       target.approvedTarget !== ordered)
+    ) return null;
+
+    targets.set(row.lasyncro_line_item_id, {
+      quantity: target.approvedTarget,
+      lsuRequired: required - writtenOff
+    });
+  }
+
+  if (![...targets.values()].some(t => t.quantity > 0)) {
+    return null;
+  }
+
+  if (
+    resolution.outcome === 'partial' &&
+    !evidence.some(row =>
+      targets.get(row.lasyncro_line_item_id)!.quantity <
+      Number(row.ordered_quantity)
+    )
+  ) return null;
+
+  return {
+    status: resolution.outcome === 'full'
+      ? 'full_pack' as const
+      : 'approved_partial' as const,
+    targets
+  };
+}
+
 function buildOrderEligibility(
   lasyncroOrderId: string,
   evidence: EvidenceRow[],
-  decisions: DecisionRow[]
+  decisions: DecisionRow[],
+  history: ResolvedCycleRow[] = []
 ): OrderPackEligibility {
+  const restored = projectResolvedCycle(evidence, history);
   const rawLines = evidence.map((row) => {
     const orderedQuantity = Number(row.ordered_quantity);
     const pickedQuantity = Number(row.picked_quantity);
@@ -220,9 +523,15 @@ function buildOrderEligibility(
      * capped by the ordered quantity, so an over-pick never authorises
      * shipping more than the customer bought.
      */
-    const physicallyAvailable = row.has_fulfillment_exception
-      ? Math.min(orderedQuantity, pickedQuantity)
-      : orderedQuantity;
+    const restoredLine = restored?.targets.get(
+      row.lasyncro_line_item_id
+    );
+
+    const physicallyAvailable = restoredLine
+      ? restoredLine.quantity
+      : row.has_fulfillment_exception
+        ? Math.min(orderedQuantity, pickedQuantity)
+        : orderedQuantity;
 
     return {
       lasyncroLineItemId: row.lasyncro_line_item_id,
@@ -232,36 +541,60 @@ function buildOrderEligibility(
       packedQuantity,
       physicallyAvailable,
       deficitQuantity: orderedQuantity - physicallyAvailable,
+      lsuRequired: restoredLine?.lsuRequired ??
+        Number(row.lsu_required_quantity),
+      lsuVerified: Number(row.lsu_verified_quantity),
+      exactOther: Number(row.exact_other_quantity),
+      genericPacked: Number(row.generic_packed_quantity),
     };
   });
 
   const hasDeficit = rawLines.some((l) => l.deficitQuantity > 0);
 
-  const status: PackEligibilityStatus = hasDeficit
-    ? classifyDecisions(decisions)
-    : 'full_pack';
+  // Until atomic, custody-backed resolution is integrated, EVERY new-cycle order stays blocked.
+  // Legacy approval booleans cannot authorize it, even when Pick quantity appears complete.
+  const exceptionCycleBlocked = evidence.some(row => row.pack_exception_epoch != null);
+  const status: PackEligibilityStatus = exceptionCycleBlocked
+    ? restored?.status ?? 'authorization_required'
+    : hasDeficit
+      ? classifyDecisions(decisions)
+      : 'full_pack';
 
   const packable = status === 'full_pack' || status === 'approved_partial';
 
-  const lines: PackEligibilityLine[] = rawLines.map((l) => ({
-    lasyncroLineItemId: l.lasyncroLineItemId,
-    lasyncroVariantId: l.lasyncroVariantId,
-    orderedQuantity: l.orderedQuantity,
-    pickedQuantity: l.pickedQuantity,
-    packedQuantity: l.packedQuantity,
+  const lines: PackEligibilityLine[] = rawLines.map((l) => {
     // A non-authorized order exposes no packable surface at all.
-    packableQuantity: packable ? l.physicallyAvailable : 0,
-    deficitQuantity: l.deficitQuantity,
-  }));
+    const packableQuantity = packable ? l.physicallyAvailable : 0;
+    // Only as many LSU-required units as the line may actually ship are owed.
+    const lsuTarget = Math.min(l.lsuRequired, packableQuantity);
+    const genericAllowance = Math.max(0, packableQuantity - l.lsuRequired);
+    return {
+      lasyncroLineItemId: l.lasyncroLineItemId,
+      lasyncroVariantId: l.lasyncroVariantId,
+      orderedQuantity: l.orderedQuantity,
+      pickedQuantity: l.pickedQuantity,
+      packedQuantity: l.packedQuantity,
+      packableQuantity,
+      deficitQuantity: l.deficitQuantity,
+      lsuRequiredQuantity: l.lsuRequired,
+      lsuVerifiedQuantity: l.lsuVerified,
+      lsuOutstandingQuantity: Math.max(0, lsuTarget - l.lsuVerified),
+      genericPackedQuantity: l.genericPacked,
+      genericRemainingQuantity: Math.max(0, genericAllowance - l.genericPacked - l.exactOther),
+    };
+  });
 
   return {
     lasyncroOrderId,
     status,
     packable,
     hasDeficit,
-    // Closure never waits on a unit that does not physically exist.
+    // Closure never waits on a unit that does not physically exist, and never
+    // closes while an LSU-required unit is still unverified (Option D).
     packEvidenceComplete:
-      packable && lines.every((l) => l.packedQuantity >= l.packableQuantity),
+      packable && lines.every(
+        (l) => l.packedQuantity >= l.packableQuantity && l.lsuOutstandingQuantity === 0
+      ),
     lines,
   };
 }
@@ -280,6 +613,10 @@ export async function getBatchPackEligibility(
     loadBatchDecisions(trx, scope),
   ]);
 
+  const resolutions = await loadResolvedCycles(
+    trx, scope, evidence
+  );
+
   const byOrder = new Map<string, EvidenceRow[]>();
   for (const row of evidence) {
     const bucket = byOrder.get(row.lasyncro_order_id) ?? [];
@@ -294,7 +631,8 @@ export async function getBatchPackEligibility(
       buildOrderEligibility(
         orderId,
         rows,
-        decisions.filter((d) => d.lasyncro_order_id === orderId)
+        decisions.filter((d) => d.lasyncro_order_id === orderId),
+        resolutions.filter(r => r.lasyncro_order_id === orderId)
       )
     );
   }

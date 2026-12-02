@@ -395,8 +395,10 @@ describe('GH-1145 R0-1 — pending-batch cancellation releases current reservati
     });
     expect(await batchAllocations(ctx.shopId, ctx.batchA)).toEqual([]);
     expect(await batchMembers(ctx.shopId, ctx.batchA)).toEqual([...ctx.orderIds].sort());
+    // F2: Shopify fulfillment leaves the physical line status untouched (physical-only). Ownership is still
+    // legitimately zero: the Shopify-evidence removals consumed every allocation, and cancellation accounts for them.
     expect((await shopStateSnapshot(ctx.shopId, ctx.orderIds)).lineStates.map((l: any) => l.status))
-      .toEqual(['shipped', 'shipped']);
+      .toEqual(['awaiting_pick', 'awaiting_pick']);
 
     const cancel = await postCancelBatch(ctx.token, ctx.batchA);
 

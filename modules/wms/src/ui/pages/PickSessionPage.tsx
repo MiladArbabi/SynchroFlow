@@ -187,6 +187,10 @@ export interface ReportPackExceptionParams {
   quantity_required: number;
   quantity_found: number;
   notes?: string;
+  /** SF-PACK-UI-INTEGRATION-001 — cycle initiation (exact defect LSU or linked Pick shortage). */
+  device_event_id?: string;
+  lasyncro_unit_id?: string;
+  source_exception_id?: string;
 }
 
 export interface CreateProblemTaskParams {

@@ -276,13 +276,12 @@ describe('FULFILLMENT-PHYSICAL-TIME-01', () => {
             fulfilledAt
           )
         )
-      ).resolves.toBeUndefined();
+      ).resolves.toStrictEqual({ excess: [] }); // C5 outcome: complete path, no cancelled-after-removal excess
 
       expect(await fulfillmentRemovals(fixture)).toHaveLength(0);
 
-      expect(await warehouseLineStatus(fixture)).toMatchObject({
-        status: 'shipped',
-      });
+      // F2: a Shopify fulfillment never writes the physical line status (physical-only; set by shipment).
+      expect(await warehouseLineStatus(fixture)).toBeUndefined();
     }
   );
 
@@ -331,7 +330,7 @@ describe('FULFILLMENT-PHYSICAL-TIME-01', () => {
             fulfilledAt
           )
         )
-      ).resolves.toBeUndefined();
+      ).resolves.toStrictEqual({ excess: [] }); // C5 outcome: complete path, no cancelled-after-removal excess
 
       const rows = await fulfillmentRemovals(fixture);
 
@@ -406,13 +405,12 @@ describe('FULFILLMENT-PHYSICAL-TIME-01', () => {
             fulfilledAt
           )
         )
-      ).resolves.toBeUndefined();
+      ).resolves.toStrictEqual({ excess: [] }); // C5 outcome: complete path, no cancelled-after-removal excess
 
       expect(await fulfillmentRemovals(fixture)).toHaveLength(0);
 
-      expect(await warehouseLineStatus(fixture)).toMatchObject({
-        status: 'shipped',
-      });
+      // F2: a Shopify fulfillment never writes the physical line status (physical-only; set by shipment).
+      expect(await warehouseLineStatus(fixture)).toBeUndefined();
 
       const openingBalanceMovements = await withTenant(
         fixture.shopId,
@@ -462,7 +460,7 @@ describe('FULFILLMENT-PHYSICAL-TIME-01', () => {
             fulfilledAt
           )
         )
-      ).resolves.toBeUndefined();
+      ).resolves.toStrictEqual({ excess: [] }); // C5 outcome: complete path, no cancelled-after-removal excess
 
       const rows = await fulfillmentRemovals(fixture);
 
@@ -472,9 +470,8 @@ describe('FULFILLMENT-PHYSICAL-TIME-01', () => {
         quantity_delta: -1,
       });
 
-      expect(await warehouseLineStatus(fixture)).toMatchObject({
-        status: 'shipped',
-      });
+      // F2: a Shopify fulfillment never writes the physical line status (physical-only; set by shipment).
+      expect(await warehouseLineStatus(fixture)).toBeUndefined();
     }
   );
 
@@ -523,7 +520,7 @@ describe('FULFILLMENT-PHYSICAL-TIME-01', () => {
             fulfilledAt
           )
         )
-      ).resolves.toBeUndefined();
+      ).resolves.toStrictEqual({ excess: [] }); // C5 outcome: complete path, no cancelled-after-removal excess
 
       const rows = await fulfillmentRemovals(fixture);
 
@@ -533,9 +530,8 @@ describe('FULFILLMENT-PHYSICAL-TIME-01', () => {
         quantity_delta: -1,
       });
 
-      expect(await warehouseLineStatus(fixture)).toMatchObject({
-        status: 'shipped',
-      });
+      // F2: a Shopify fulfillment never writes the physical line status (physical-only; set by shipment).
+      expect(await warehouseLineStatus(fixture)).toBeUndefined();
     }
   );
 

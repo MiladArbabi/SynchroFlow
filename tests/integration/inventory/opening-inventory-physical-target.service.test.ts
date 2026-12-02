@@ -93,6 +93,7 @@ const REQUIRED_EXPORTS = [
   'resolveOpeningInventoryParticipatingWarehouse',
   'buildOpeningInventoryPhysicalTarget',
   'assertOpeningInventoryPhysicalReadiness',
+  'listOpeningInventoryAbsentLevelExclusions',
 ] as const;
 
 type ReadinessReason =
@@ -120,6 +121,11 @@ type PhysicalTargetService = {
     shopId: number,
     warehouseId: string
   ) => Promise<unknown>;
+  listOpeningInventoryAbsentLevelExclusions: (
+    trx: any,
+    shopId: number,
+    warehouseId: string
+  ) => Promise<string[]>;
 };
 
 /**
@@ -225,6 +231,17 @@ function reasons(...codes: ReadinessReason[]): string[] {
   return [...codes].sort();
 }
 
+async function readAbsentLevelExclusions(fixture: Fixture): Promise<string[]> {
+  const service = loadPhysicalTargetService();
+  return withTenant(fixture.shopId, (trx) =>
+    service.listOpeningInventoryAbsentLevelExclusions(
+      trx,
+      fixture.shopId,
+      fixture.warehouseId
+    )
+  );
+}
+
 function expectedTarget(quantities: Record<string, number>): TargetRow[] {
   return Object.keys(quantities)
     .sort()
@@ -256,6 +273,9 @@ type Fixture = {
 type FixtureOptions = {
   // 'literal' is the production bootstrap shape (WH-{shopId}-ROOT).
   root?: 'literal' | 'nonLiteral';
+  // CUTOVER-ELIGIBILITY-CLOSURE: give v3 a PRESENT opening level (default: absent).
+  // onHand null = the provider reports no usable on_hand quantity.
+  v3Level?: { tracked: boolean; active: boolean; onHand: number | null };
 };
 
 const A1 = 'A1';
@@ -309,15 +329,25 @@ async function insertVariant(
   return { productId, variantId };
 }
 
-function locationReader(fixture: {
-  shopId: number;
-  unmappedItemGid: string;
-}): OpeningInventoryLocationPageReader {
+function locationReader(
+  fixture: {
+    shopId: number;
+    unmappedItemGid: string;
+  },
+  v3Level?: FixtureOptions['v3Level']
+): OpeningInventoryLocationPageReader {
   const level = (itemGid: string, onHand: number) => ({
     isActive: true,
     item: { id: itemGid, tracked: true, variant: null },
     quantities: [{ name: 'on_hand', quantity: onHand }],
   });
+  const v3Node = v3Level
+    ? [{
+        isActive: v3Level.active,
+        item: { id: `gid://shopify/InventoryItem/${fixture.shopId}003`, tracked: v3Level.tracked, variant: null },
+        quantities: v3Level.onHand === null ? [] : [{ name: 'on_hand', quantity: v3Level.onHand }],
+      }]
+    : [];
 
   return async ({ variables }) => ({
     data: {
@@ -331,6 +361,7 @@ function locationReader(fixture: {
             level(`gid://shopify/InventoryItem/${fixture.shopId}002`, SHOPIFY_ON_HAND_V2),
             // Unmapped item at zero: provider evidence with a NULL variant.
             level(fixture.unmappedItemGid, 0),
+            ...v3Node,
           ],
         },
       },
@@ -537,7 +568,7 @@ async function createCountedFixture(
       createdBy: fixture.ownerId,
       assignedTo: fixture.operatorId,
     },
-    { readLocationPage: locationReader(fixture) }
+    { readLocationPage: locationReader(fixture, options.v3Level) }
   );
 
   const taskFor = (locationCode: string) => {
@@ -1035,8 +1066,10 @@ async function readTruthRows(fixture: Fixture) {
   );
 }
 
+// v3 is snapshot-known without a Shopify level at the mapped Location and has no
+// W-owned stock: the absent-level exclusion removes it (see C15).
 function baselineTarget(fixture: Fixture): TargetRow[] {
-  return expectedTarget({ [fixture.v1]: 5, [fixture.v2]: 1, [fixture.v3]: 0 });
+  return expectedTarget({ [fixture.v1]: 5, [fixture.v2]: 1 });
 }
 
 // ─── fixture preconditions (must pass in RED) ──────────────────────────────
@@ -1437,7 +1470,7 @@ describe('GH-1179 RED-C current physical target + local readiness', () => {
 
     expect(await readinessReasons(f)).toEqual([]);
     expect(await readTarget(f)).toEqual(
-      expectedTarget({ [f.v1]: 6, [f.v2]: 1, [f.v3]: 0 })
+      expectedTarget({ [f.v1]: 6, [f.v2]: 1 })
     );
   });
 
@@ -1610,7 +1643,7 @@ describe('GH-1179 RED-C current physical target + local readiness', () => {
 
     // Opening count was V1=5; frozen Shopify on_hand was 9; current is 6 + 2.
     expect(await readTarget(f)).toEqual(
-      expectedTarget({ [f.v1]: 8, [f.v2]: 1, [f.v3]: 0 })
+      expectedTarget({ [f.v1]: 8, [f.v2]: 1 })
     );
   });
 
@@ -1644,7 +1677,7 @@ describe('GH-1179 RED-C current physical target + local readiness', () => {
     const target = await readTarget(f);
 
     expect(target).toEqual(
-      expectedTarget({ [f.v1]: 5, [f.v2]: 1, [f.v3]: 0, [v4]: 0 })
+      expectedTarget({ [f.v1]: 5, [f.v2]: 1, [v4]: 0 })
     );
     for (const row of target) {
       expect(typeof row.targetQuantity).toBe('number');
@@ -1676,18 +1709,172 @@ describe('GH-1179 RED-C current physical target + local readiness', () => {
     expect(await readTarget(f)).toEqual(baselineTarget(f));
   });
 
-  it('C15 — a snapshot-known variant with no W truth is an explicit 0; NULL snapshot variants are never keys', async () => {
+  // SF-PACK-B2-1-CUTOVER-ABSENT-LEVEL: revised C15 contract. A snapshot-known
+  // variant WITHOUT a Shopify level at the mapped Location and with no W-owned
+  // stock is not a key (nothing to correct, nothing to publish).
+  it('C15 — a snapshot-known variant with no Shopify level and no W truth is excluded; NULL snapshot variants are never keys', async () => {
     const f = await createCountedFixture();
 
     const target = await readTarget(f);
 
     expect(target.map((row) => row.lasyncroVariantId)).toEqual(
-      [f.v1, f.v2, f.v3].sort()
+      [f.v1, f.v2].sort()
     );
-    expect(target.find((row) => row.lasyncroVariantId === f.v3)).toEqual({
-      lasyncroVariantId: f.v3,
-      targetQuantity: 0,
-    });
+    expect(target.find((row) => row.lasyncroVariantId === f.v3)).toBeUndefined();
+    expect(await readAbsentLevelExclusions(f)).toEqual([f.v3]);
+  });
+
+  it('C15B — absent Shopify level with explicit zero W truth rows is still excluded', async () => {
+    const f = await createCountedFixture();
+    await seedTruth(f, [
+      { locationCode: A1, variantId: f.v3, onHand: 0 },
+      { locationCode: A2, variantId: f.v3, onHand: 0 },
+    ]);
+
+    expect(await readTarget(f)).toEqual(baselineTarget(f));
+    expect(await readAbsentLevelExclusions(f)).toEqual([f.v3]);
+  });
+
+  it('C15C — absent Shopify level with positive W truth stays a key (generation must reject it)', async () => {
+    const f = await createCountedFixture();
+    await seedTruth(f, [{ locationCode: A1, variantId: f.v3, onHand: 2 }]);
+
+    expect(await readTarget(f)).toEqual(
+      expectedTarget({ [f.v1]: 5, [f.v2]: 1, [f.v3]: 2 })
+    );
+    expect(await readAbsentLevelExclusions(f)).toEqual([]);
+  });
+
+  it('C15D — absent Shopify level with offsetting nonzero W truth (sum 0) is NOT excluded', async () => {
+    const f = await createCountedFixture();
+    await seedTruth(f, [
+      { locationCode: A1, variantId: f.v3, onHand: 2 },
+      { locationCode: A2, variantId: f.v3, onHand: -2 },
+    ]);
+
+    expect(await readTarget(f)).toEqual(
+      expectedTarget({ [f.v1]: 5, [f.v2]: 1, [f.v3]: 0 })
+    );
+    expect(await readAbsentLevelExclusions(f)).toEqual([]);
+    expect(await readinessReasons(f)).toContain('NEGATIVE');
+  });
+
+  it('C15E — a variant WITH a Shopify level and zero W truth stays an explicit 0', async () => {
+    const f = await createCountedFixture();
+    await seedTruth(f, [{ locationCode: A1, variantId: f.v2, onHand: 0 }]);
+
+    expect(await readTarget(f)).toEqual(
+      expectedTarget({ [f.v1]: 5, [f.v2]: 0 })
+    );
+    // Only the absent-level fixture variant v3 is excluded; v2 (level present) is kept.
+    expect(await readAbsentLevelExclusions(f)).toEqual([f.v3]);
+  });
+
+  it('C15F — another warehouse\'s positive truth for the absent variant does not keep it in W\'s target', async () => {
+    const f = await createCountedFixture();
+    await createSecondWarehouse(f);
+    await seedTruth(f, [{ locationCode: 'B1', variantId: f.v3, onHand: 4 }]);
+
+    expect(await readTarget(f)).toEqual(baselineTarget(f));
+    expect(await readAbsentLevelExclusions(f)).toEqual([f.v3]);
+  });
+
+  // ── CUTOVER-ELIGIBILITY-CLOSURE: present but untracked / inactive levels ──
+  it('C15G — present UNTRACKED level with confirmed zero on_hand and no W truth is excluded', async () => {
+    const f = await createCountedFixture({ v3Level: { tracked: false, active: true, onHand: 0 } });
+    expect(await readTarget(f)).toEqual(baselineTarget(f));
+    expect(await readAbsentLevelExclusions(f)).toEqual([f.v3]);
+  });
+
+  it('C15H — present INACTIVE level with confirmed zero on_hand and zero W truth rows is excluded', async () => {
+    const f = await createCountedFixture({ v3Level: { tracked: true, active: false, onHand: 0 } });
+    await seedTruth(f, [{ locationCode: A1, variantId: f.v3, onHand: 0 }]);
+    expect(await readTarget(f)).toEqual(baselineTarget(f));
+    expect(await readAbsentLevelExclusions(f)).toEqual([f.v3]);
+  });
+
+  it('C15I — untracked level with POSITIVE W truth stays a key (generation must reject it)', async () => {
+    const f = await createCountedFixture({ v3Level: { tracked: false, active: true, onHand: 0 } });
+    await seedTruth(f, [{ locationCode: A1, variantId: f.v3, onHand: 2 }]);
+    expect(await readTarget(f)).toEqual(expectedTarget({ [f.v1]: 5, [f.v2]: 1, [f.v3]: 2 }));
+    expect(await readAbsentLevelExclusions(f)).toEqual([]);
+  });
+
+  it('C15J — untracked level holding NONZERO Shopify on_hand is not excluded (provider discrepancy preserved)', async () => {
+    const f = await createCountedFixture({ v3Level: { tracked: false, active: true, onHand: 4 } });
+    expect(await readTarget(f)).toEqual(expectedTarget({ [f.v1]: 5, [f.v2]: 1, [f.v3]: 0 }));
+    expect(await readAbsentLevelExclusions(f)).toEqual([]);
+  });
+
+  it('C15K — an UNKNOWN on_hand quantity never reaches the snapshot: opening start fails closed (SHOPIFY_ON_HAND_MISSING)', async () => {
+    // Upstream guarantee: a present level without a usable on_hand rejects the
+    // whole opening snapshot, so the exclusion predicate (on_hand = 0) can never
+    // see NULL for a present level. (The predicate also refuses NULL by itself.)
+    await expect(
+      createCountedFixture({ v3Level: { tracked: false, active: true, onHand: null } })
+    ).rejects.toThrow(/SHOPIFY_ON_HAND_MISSING/);
+  });
+
+  it('C15L — untracked zero level with offsetting nonzero W truth (sum 0) is not excluded', async () => {
+    const f = await createCountedFixture({ v3Level: { tracked: false, active: true, onHand: 0 } });
+    await seedTruth(f, [
+      { locationCode: A1, variantId: f.v3, onHand: 2 },
+      { locationCode: A2, variantId: f.v3, onHand: -2 },
+    ]);
+    expect(await readTarget(f)).toEqual(expectedTarget({ [f.v1]: 5, [f.v2]: 1, [f.v3]: 0 }));
+    expect(await readAbsentLevelExclusions(f)).toEqual([]);
+  });
+
+  it('C15M — an ACTIVE + TRACKED zero level is still an explicit 0 key', async () => {
+    const f = await createCountedFixture({ v3Level: { tracked: true, active: true, onHand: 0 } });
+    expect(await readTarget(f)).toEqual(expectedTarget({ [f.v1]: 5, [f.v2]: 1, [f.v3]: 0 }));
+    expect(await readAbsentLevelExclusions(f)).toEqual([]);
+  });
+
+  // ── CUTOVER-IDENTITY-IMPLEMENT: nonphysical (e.g. gift_card) zero exclusion ──
+  const setProductType = (f: Fixture, variantId: string, productType: string) =>
+    withTenant(f.shopId, (trx) =>
+      trx('products').where({ shop_id: f.shopId, lasyncro_product_id: f.productByVariant[variantId] }).update({ product_type: productType })
+    );
+
+  it('C15N — NONPHYSICAL variant with a present active+tracked zero level and no W stock is excluded', async () => {
+    const f = await createCountedFixture({ v3Level: { tracked: true, active: true, onHand: 0 } });
+    await setProductType(f, f.v3, 'gift_card');
+    expect(await readTarget(f)).toEqual(baselineTarget(f));
+    expect(await readAbsentLevelExclusions(f)).toEqual([f.v3]);
+  });
+
+  it('C15O — NONPHYSICAL variant whose Shopify level holds NONZERO on_hand stays a key', async () => {
+    const f = await createCountedFixture({ v3Level: { tracked: true, active: true, onHand: 4 } });
+    await setProductType(f, f.v3, 'gift_card');
+    expect(await readTarget(f)).toEqual(expectedTarget({ [f.v1]: 5, [f.v2]: 1, [f.v3]: 0 }));
+    expect(await readAbsentLevelExclusions(f)).toEqual([]);
+  });
+
+  it('C15P — NONPHYSICAL variant with POSITIVE W stock stays a key', async () => {
+    const f = await createCountedFixture({ v3Level: { tracked: true, active: true, onHand: 0 } });
+    await setProductType(f, f.v3, 'gift_card');
+    await seedTruth(f, [{ locationCode: A1, variantId: f.v3, onHand: 2 }]);
+    expect(await readTarget(f)).toEqual(expectedTarget({ [f.v1]: 5, [f.v2]: 1, [f.v3]: 2 }));
+    expect(await readAbsentLevelExclusions(f)).toEqual([]);
+  });
+
+  it('C15Q — NONPHYSICAL zero variant WITHOUT snapshot evidence stays a key (no confirmed Shopify zero)', async () => {
+    const f = await createCountedFixture();
+    const v5 = await createLooseVariant(f, 'V5');
+    await setProductType(f, v5, 'gift_card');
+    await seedTruth(f, [{ locationCode: A1, variantId: v5, onHand: 0 }]);
+    expect(await readTarget(f)).toEqual(expectedTarget({ [f.v1]: 5, [f.v2]: 1, [v5]: 0 }));
+    expect(await readAbsentLevelExclusions(f)).toEqual([f.v3]);
+  });
+
+  it('C15R — a PHYSICAL archived/draft product variant is never excluded by the nonphysical rule', async () => {
+    const f = await createCountedFixture({ v3Level: { tracked: true, active: true, onHand: 0 } });
+    await withTenant(f.shopId, (trx) =>
+      trx('products').where({ shop_id: f.shopId, lasyncro_product_id: f.productByVariant[f.v3] }).update({ status: 'archived' })
+    );
+    expect(await readTarget(f)).toEqual(expectedTarget({ [f.v1]: 5, [f.v2]: 1, [f.v3]: 0 }));
+    expect(await readAbsentLevelExclusions(f)).toEqual([]);
   });
 
   it('C16 — an inactive W-owned location still contributes and does not block', async () => {
@@ -1710,7 +1897,7 @@ describe('GH-1179 RED-C current physical target + local readiness', () => {
     await seedTruth(f, [{ locationCode: 'A3', variantId: f.v1, onHand: 2 }]);
 
     expect(await readTarget(f)).toEqual(
-      expectedTarget({ [f.v1]: 7, [f.v2]: 1, [f.v3]: 0 })
+      expectedTarget({ [f.v1]: 7, [f.v2]: 1 })
     );
     expect(await readinessReasons(f)).toEqual([]);
   });

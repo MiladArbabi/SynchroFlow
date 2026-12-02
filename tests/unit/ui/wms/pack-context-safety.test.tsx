@@ -63,7 +63,7 @@ it('active Pack session supplies A as expected context for subsequent LSU and LS
   // A mock accepting arbitrary arguments is assignable to the current one-arg
   // production prop. The RED checks call evidence without changing its type.
   const scan = jest.fn().mockResolvedValue(initial);
-  render(<PackSessionPage initialFreeScanResult={initial} onPackFreeScan={scan}
+  render(<PackSessionPage labelPurchasingEnabled initialFreeScanResult={initial} onPackFreeScan={scan}
     onPackCountConfirm={jest.fn()} onPrintInvoice={jest.fn().mockResolvedValue(undefined)}
     onPrintLabel={jest.fn().mockResolvedValue(undefined)} onCreateProblemTask={jest.fn()}
     onComplete={jest.fn()} />);
@@ -87,9 +87,13 @@ function renderAdapter() {
 
 it('HTTP adapter forwards active expected order as a constraint alongside the scanned barcode', async () => {
   renderAdapter();
+  post.mockResolvedValueOnce({ data: { ...initial, type: 'order_opened', pack_session: {
+    id: 'issued-session', generation: 1, operator_id: 3, lasyncro_order_id: ORDER_A, pick_batch_id: 'batch-a', custody_ack_required: false,
+  } } });
+  await mockModuleProps.current!.onOpenPackOrder('batch-a', ORDER_A);
   await mockModuleProps.current!.onPackFreeScan('LSU-B', ORDER_A);
   expect(post).toHaveBeenCalledWith('/api/v1/wms/pack/free-scan', {
-    scanned_value: 'LSU-B', expected_lasyncro_order_id: ORDER_A,
+    scanned_value: 'LSU-B', expected_lasyncro_order_id: ORDER_A, pack_session_id: 'issued-session',
   });
 });
 

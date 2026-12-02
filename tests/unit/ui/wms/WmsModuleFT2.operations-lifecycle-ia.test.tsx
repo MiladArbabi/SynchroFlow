@@ -713,6 +713,54 @@ describe('QUICK-SCAN-AUTHORITY-01 — overview Quick Scan resolves read-only via
     /\/wms\/batch\/[^/]+\/ship/,
   ];
 
+  it.each([
+    { action: { type: 'stow', task_id: 'ia-stow-1' }, button: 'Open put-away task', route: 'stowTaskId', id: 'ia-stow-1' },
+    { action: { type: 'pack', batch_id: READY_ID, order_id: 'order-ready-1' }, button: 'Open order in Pack', route: 'packOrderId', id: 'order-ready-1' },
+  ])('renders an LSU and waits for explicit navigation to $route', async ({ action, button, route, id }) => {
+    const post = jest.mocked(axiosInstance.post);
+    post.mockResolvedValueOnce({ data: {
+      type: 'unit', lasyncro_unit_id: 'LSU-READY1', product_title: 'Floor lamp', variant_title: 'Blue',
+      sku: 'LAMP-1', image_url: 'https://example.test/lamp.png', status: action.type === 'stow' ? 'received' : 'picked',
+      current_location_code: 'A-1', order: action.type === 'pack' ? { external_order_id: '801' } : null,
+      action,
+    } });
+    renderOperationsAs('operator', lifecycleWms(), readyOrders);
+    await act(async () => {
+      fireEvent.change(scanner(), { target: { value: 'LSU-READY1' } });
+      fireEvent.keyDown(scanner(), { key: 'Enter' });
+    });
+    expect(screen.getByText('Floor lamp')).toBeInTheDocument();
+    expect(screen.getByText('Blue · LAMP-1')).toBeInTheDocument();
+    expect(screen.getByText('Location A-1')).toBeInTheDocument();
+    if (action.type === 'pack') expect(screen.getByText('Order #801')).toBeInTheDocument();
+    expect(lastSearch).toBe('');
+    expect(post.mock.calls).toEqual([[READ_ONLY_RESOLVE, { scanned_value: 'LSU-READY1', include_unit: true }]]);
+    expect(mockSubmitScan).not.toHaveBeenCalled();
+    expect(axiosInstance.patch).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    await waitFor(() => expect(param(route)).toBe(id));
+    if (action.type === 'pack') expect(param('packBatchId')).toBe(READY_ID);
+    expect(post.mock.calls.some(([url]) => url.endsWith('/pack/free-scan'))).toBe(false);
+  });
+
+  it('renders a unit with sparse catalog data and no authorized workflow', async () => {
+    jest.mocked(axiosInstance.post).mockResolvedValueOnce({ data: {
+      type: 'unit', lasyncro_unit_id: 'LSU-READY1', product_title: null, variant_title: null,
+      sku: null, image_url: null, status: 'held', current_location_code: null, order: null, action: null,
+    } });
+    renderOperationsAs('operator', lifecycleWms(), readyOrders);
+    await act(async () => {
+      fireEvent.change(scanner(), { target: { value: 'LSU-READY1' } });
+      fireEvent.keyDown(scanner(), { key: 'Enter' });
+    });
+    expect(screen.getByText('LSU-READY1 · On hold')).toBeInTheDocument();
+    expect(screen.getByText('No location recorded')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /open put-away task|open order in pack/i })).toBeNull();
+    expect(lastSearch).toBe('');
+    expect(axiosInstance.post).toHaveBeenCalledTimes(1);
+  });
+
   it('scanning on the overview calls the resolver and no consequential Pick/Pack/Ship endpoint', async () => {
     renderOperationsAs('owner', lifecycleWms(), readyOrders);
     const input = scanner();
@@ -730,6 +778,69 @@ describe('QUICK-SCAN-AUTHORITY-01 — overview Quick Scan resolves read-only via
     expect(urls.filter((url) => url !== READ_ONLY_RESOLVE)).toEqual([]);
     expect(mockSubmitScan).not.toHaveBeenCalled();
     expect(axiosInstance.patch).not.toHaveBeenCalled();
+  });
+});
+
+describe('SF-QUICK-SCAN-ENTITY-MODAL-001 — Quick Scan results open in the shared EntityDetailModal', () => {
+  async function scan(value: string, data: unknown, role: 'operator' | 'owner' = 'operator') {
+    jest.mocked(axiosInstance.post).mockResolvedValueOnce({ data });
+    renderOperationsAs(role, lifecycleWms(), readyOrders);
+    await act(async () => {
+      fireEvent.change(scanner(), { target: { value } });
+      fireEvent.keyDown(scanner(), { key: 'Enter' });
+    });
+    return screen.getByRole('dialog');
+  }
+
+  it.each([
+    ['unit', { type: 'unit', lasyncro_unit_id: 'LSU-M1', product_title: 'Floor lamp', variant_title: 'Default Title', sku: 'LAMP-1', image_url: null, status: 'stowed', current_location_code: 'A-1', order: null, action: null }, 'Floor lamp', ['LAMP-1', 'Location A-1']],
+    ['product', { type: 'product', variant_title: 'Blue', sku: 'LAMP-1', stage: 'stowed', total_on_hand: 4, total_available: 3 }, 'Blue', ['LAMP-1', '4', '3', 'In stock']],
+    ['location', { type: 'location', location_code: 'A-1', total_variants: 2, total_units: 5, pending_stow_tasks: 0 }, 'Bin A-1', ['5 units', '2 products']],
+    ['order', { type: 'order', external_order_id: '801', active_batch: { pick_batch_id: '7f3c1a2b-0000-4000-8000-000000000001', status: 'picking' } }, 'Order #801', []],
+  ])('%s opens the modal with authoritative identity and no inline result', async (_type, data, title, texts) => {
+    const dialog = await scan('X-1', data);
+    expect(within(dialog).getByText(title)).toBeInTheDocument();
+    for (const text of texts) expect(within(dialog).getByText(text)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/default title/i)).toBeNull();
+    expect(within(dialog).queryByText(/7F3C1A2B|7f3c1a2b/)).toBeNull();
+    // No inline result outside the modal.
+    expect(screen.getAllByRole('status').every((node) => dialog.contains(node) || !/lamp|bin a-1|order #801/i.test(node.textContent ?? ''))).toBe(true);
+    expect(axiosInstance.post).toHaveBeenCalledTimes(1);
+    expect(axiosInstance.patch).not.toHaveBeenCalled();
+    expect(mockSubmitScan).not.toHaveBeenCalled();
+  });
+
+  it('product with only Default Title falls back to SKU identity', async () => {
+    const dialog = await scan('SKU-1', { type: 'product', variant_title: 'Default Title', sku: 'LAMP-1', stage: 'stowed', total_on_hand: 1, total_available: 1 });
+    expect(within(dialog).queryByText(/default title/i)).toBeNull();
+    expect(within(dialog).getAllByText('LAMP-1').length).toBeGreaterThan(0);
+  });
+
+  it('suspends Quick Scan while open and restores scanner focus on dismissal', async () => {
+    await scan('LSU-M1', { type: 'unresolved' }, 'owner');
+    expect(scanner()).toBeDisabled();
+    fireEvent.keyDown(scanner(), { key: 'Enter' });
+    expect(axiosInstance.post).toHaveBeenCalledTimes(1);
+    jest.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      act(() => { jest.runOnlyPendingTimers(); });
+    } finally {
+      jest.useRealTimers();
+    }
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(scanner()).not.toBeDisabled();
+    expect(document.activeElement).toBe(scanner());
+    expect(lastSearch).toBe('');
+  });
+
+  it('workflow entry requires the explicit action and closes the modal first', async () => {
+    await scan('LSU-M1', { type: 'unit', lasyncro_unit_id: 'LSU-M1', product_title: 'Floor lamp', variant_title: null, sku: null, image_url: null, status: 'received', current_location_code: null, order: null, action: { type: 'stow', task_id: 'ia-stow-1' } });
+    expect(lastSearch).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Open put-away task' }));
+    await waitFor(() => expect(param('stowTaskId')).toBe('ia-stow-1'));
+    await waitFor(() => expect(screen.queryByText('Floor lamp')).toBeNull());
+    expect(axiosInstance.post).toHaveBeenCalledTimes(1);
   });
 });
 

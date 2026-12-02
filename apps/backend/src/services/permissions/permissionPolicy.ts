@@ -27,6 +27,17 @@ export const ACTION_ROLE_MAP: Record<string, string[]> = {
   'wms:pick:assign':          ['owner', 'admin'],
   'wms:pick:scan':           ['owner', 'admin', 'operator'],
   'wms:pack:scan':            ['owner', 'admin', 'operator'],
+  // SF-PACK-B2-1-ORDER-SESSION (r6 B2-D8, OD-2/OD-4): AUTHORIZE a named operator to
+  // take over a Pack order early — owner/admin, LOCKED, independent of
+  // wms:pick:assign. It never transfers ownership by itself; the named operator
+  // (possibly the owner/admin themselves) initiates the takeover.
+  'wms:pack:assign':          ['owner', 'admin'],
+  // SF-PACK-B2-1-LABEL-SAFETY (0236): manually reconcile an uncertain carrier-label purchase —
+  // owner/admin, LOCKED. It decides whether a paid label exists, so it is never configurable.
+  'wms:label:reconcile':      ['owner', 'admin'],
+  // SF-PACK-B2-1 H1 (0241): resolve an uncertain Shopify fulfillment writeback (evidence reconcile or audited
+  // acknowledgement) — owner/admin, LOCKED. It decides whether LaSyncro may ever tell Shopify again.
+  'wms:writeback:resolve':    ['owner', 'admin'],
   'wms:returns:scan':         ['owner', 'admin', 'operator'],
   'wms:stow:claim':           ['owner', 'admin', 'operator'],
   'wms:stow:confirm':         ['owner', 'admin', 'operator'],
@@ -117,6 +128,12 @@ export const LOCKED_ACTIONS = new Set([
   'wms:problem:resolve',
   // SF-PICK-ASSIGN-01: Pick assignment and idle recovery — never configurable.
   'wms:pick:assign',
+  // SF-PACK-B2-1-ORDER-SESSION: Pack order takeover authority — never configurable.
+  'wms:pack:assign',
+  // SF-PACK-B2-1-LABEL-SAFETY: carrier-label purchase reconciliation — never configurable.
+  'wms:label:reconcile',
+  // SF-PACK-B2-1 H1: Shopify writeback resolution — never configurable.
+  'wms:writeback:resolve',
   // GH-1223: ratified owner/admin Orders write boundaries — never configurable.
   'orders:execute',
   'orders:shipping-address:write',

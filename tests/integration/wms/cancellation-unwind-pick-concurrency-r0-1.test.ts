@@ -412,7 +412,7 @@ async function collectState(ctx: Fixture) {
   };
 }
 
-function assertEffectiveOwnership(ctx: Fixture, post: Awaited<ReturnType<typeof collectState>>) {
+function assertEffectiveOwnership(ctx: Fixture, post: Awaited<ReturnType<typeof collectState>>, releasedResidual = 0) {
   const effective = post.allocations.reduce((total, allocation) => {
     expect(allocation.lasyncro_variant_id).toBe(ctx.variantId);
     expect(allocation.location_code).toBe(ctx.locationCode);
@@ -423,7 +423,7 @@ function assertEffectiveOwnership(ctx: Fixture, post: Awaited<ReturnType<typeof 
     expect(outstanding).toBeGreaterThanOrEqual(0);
     return total + outstanding;
   }, 0);
-  expect(post.truth.reserved).toBe(effective);
+  expect(post.truth.reserved).toBe(effective - releasedResidual);
   expect(post.truth.available).toBe(post.truth.onHand - post.truth.reserved);
   expect(post.scanLog.filter(scan => scan.status === 'confirmed')).toEqual([{
     reservation_allocation_id: ctx.targetAllocation.allocation_id,
@@ -499,7 +499,22 @@ describe('GH-1145 R0-1 RED — pick outcome vs order-cancellation unwind lock or
     expect(interleaving.cancel).toEqual({ committed: true, value: undefined });
     expect(interleaving.pick.committed && interleaving.pick.value.status).not.toBe(500);
     expect([interleaving.pick, interleaving.cancel].some((o) => !o.committed && o.code === '40P01')).toBe(false);
-    assertEffectiveOwnership(ctx, post);
+    // OWNER-AUTHORIZED CONTRACT REALIGNMENT (SF-PACK-POSTGRESQL-CERTIFICATION-001):
+    // cancellation releases the short-picked allocation's unpicked residual
+    // exactly once (reservation only), leaves on-hand unchanged, credits only
+    // the physically picked unit, and writes nothing off.
+    assertEffectiveOwnership(ctx, post, 1);
+    const residualReleases = post.ledger.filter(row => row.movement_type === 'reservation_release'
+      && row.reference_type === 'pick_reservation_allocation' && row.reference_id === ctx.targetAllocation.allocation_id);
+    expect(residualReleases).toEqual([expect.objectContaining({ quantity_delta: -1 })]);
+    const writeOffs = await withTenant(ctx.shopId, trx => trx('inventory_movements')
+      .where({ shop_id: ctx.shopId, lasyncro_variant_id: ctx.variantId })
+      .whereIn('movement_type', ['shrinkage', 'damage', 'reconciliation_correction']).select('movement_type'));
+    expect(writeOffs).toEqual([]);
+    const cancelTasks = await withTenant(ctx.shopId, trx => trx('problem_center_tasks')
+      .where({ shop_id: ctx.shopId, exception_type: 'order_cancelled', source_exception_id: ctx.target.orderId })
+      .select('quantity'));
+    expect(cancelTasks.map((t: any) => Number(t.quantity))).toEqual([1]);
     const shortPickMovements = post.ledger.filter(row => row.reference_type === 'pick_exception');
     expect(shortPickMovements.filter(row => row.movement_type === 'pick_removal'))
       .toEqual([expect.objectContaining({ quantity_delta: -1 })]);

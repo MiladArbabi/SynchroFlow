@@ -503,6 +503,7 @@ export async function resolveUnitBarcode(
   ean: string | null;
   upc: string | null;
   shopify_barcode: string | null;
+  receive_job_line_id: string | null;
 } | null> {
   return trx('inventory_units')
     .where({ shop_id: shopId, lasyncro_unit_id: lasyncroUnitId })
@@ -514,7 +515,8 @@ export async function resolveUnitBarcode(
       'current_location_code',
       'ean',
       'upc',
-      'shopify_barcode'
+      'shopify_barcode',
+      'receive_job_line_id'
     )
     .first() ?? null;
 }

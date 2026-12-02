@@ -1,13 +1,22 @@
 // tests/integration/wms/shipped-order-commercial-enforcement.test.ts
 //
 // MON-ALLOW-04 — regression contract for shipped-order commercial
-// enforcement at WMS pack-complete.
+// enforcement.
 //
-// Endpoint under test: POST /api/v1/wms/batch/:batchId/pack-complete
-// (httpCompletePack, apps/backend/src/api/wms/wms.controller.ts). This is
-// the ONLY place shipped-order allowance/cap/overage decisions are made —
-// POST /batch/:batchId/ship (confirmShipment.service.ts) performs physical
-// status transitions only and contains no commercial logic.
+// SF-PACK-COMMERCIAL-B1: commercial decisions moved from batch-level
+// pack-complete to per-ORDER Pack closure. The single authority is
+// meterPackedOrder (apps/backend/src/services/billing/packOrderMetering
+// .service.ts), called by closeOrderPackIfComplete in the closing
+// transaction; its HTTP routes are covered end to end by
+// pack-commercial-b1-order-metering.test.ts. Here the commercial cases drive
+// that authority directly on this minimal fixture (which has no real Pick
+// evidence), then call POST /batch/:batchId/pack-complete, which must
+// complete the batch WITHOUT any further metering. PACK-COMPLETE-GUARD-01
+// keeps proving the legacy endpoint's physical-evidence guard. Ship
+// (confirmShipment.service.ts) contains no commercial logic.
+//
+// Historical (pre-B1) notes on source lines below refer to the former
+// batch-level implementation; the semantics are unchanged per order.
 //
 // Every assertion here traces to a specific source line proven during the
 // read-only preflight for this slice:
@@ -37,6 +46,8 @@ import { createApp } from 'api-src/bootstrap/express';
 import db, { withTenant, systemTransaction, setTenantContext } from '@lasyncro/backend-core/db.js';
 import { createTenantShop } from '@lasyncro/backend-core/services/pre-tenant.service.js';
 import { issueTestToken } from '../../unit/helpers/auth';
+import { meterPackedOrder } from 'api-src/services/billing/packOrderMetering.service';
+import { dispatchPackCommitEffects, newPackCommitEffects } from 'api-src/services/wms/packScan.service';
 
 const mockDispatchNotification = jest.fn().mockResolvedValue(undefined);
 jest.mock('api-src/services/notifications/notificationDispatch.service', () => ({
@@ -332,6 +343,41 @@ async function packComplete(shopId: number, userId: number, batchId: string) {
     .send({});
 }
 
+/**
+ * SF-PACK-COMMERCIAL-B1 — meter the fixture's single packed order through the
+ * authoritative per-order service (as its Pack closure does, then dispatching
+ * post-commit effects), then prove legacy pack-complete completes the batch
+ * and never meters again.
+ */
+async function meterThenComplete(shopId: number, userId: number, batchId: string) {
+  const member = await withTenant(shopId, (trx) =>
+    trx('pick_batch_orders').where({ shop_id: shopId, pick_batch_id: batchId }).first('lasyncro_order_id'));
+  expect(member?.lasyncro_order_id).toBeTruthy();
+  const effects = newPackCommitEffects();
+  const metering = await withTenant(shopId, (trx) => meterPackedOrder(trx, {
+    shopId, pickBatchId: batchId, lasyncroOrderId: member.lasyncro_order_id, occurredAt: new Date(),
+  }));
+  expect(metering.metered).toBe(true);
+  if (metering.metered && metering.notification) effects.billingNotifications.push(metering.notification);
+  dispatchPackCommitEffects(shopId, effects);
+
+  const usagePeriod = await withTenant(shopId, (trx) =>
+    trx('shop_usage_metrics').where({ shop_id: shopId }).whereNull('period_ends_at').first('id'));
+  const meteredState = {
+    usage: await readShippedOrders(shopId, Number(usagePeriod.id)),
+    events: await countBillingOverageEvents(shopId),
+    outbox: await countBillingOverageOutboxRows(shopId),
+  };
+  const res = await packComplete(shopId, userId, batchId);
+  expect({
+    status: res.status,
+    usage: await readShippedOrders(shopId, Number(usagePeriod.id)),
+    events: await countBillingOverageEvents(shopId),
+    outbox: await countBillingOverageOutboxRows(shopId),
+  }).toEqual({ status: 200, ...meteredState });
+  return res;
+}
+
 describe('Shipped-order commercial enforcement (MON-REM-01B-2)', () => {
   // Paid-tier commercial invariant:
   //
@@ -349,7 +395,7 @@ describe('Shipped-order commercial enforcement (MON-REM-01B-2)', () => {
           allowOverage: false,
         });
 
-      const res = await packComplete(shopId, userId, batchId);
+      const res = await meterThenComplete(shopId, userId, batchId);
 
       expect(res.status).toBe(200);
       expect(await readShippedOrders(shopId, usagePeriodId)).toBe(2000);
@@ -375,7 +421,7 @@ describe('Shipped-order commercial enforcement (MON-REM-01B-2)', () => {
           stripeCustomerId,
         });
 
-      const res = await packComplete(shopId, userId, batchId);
+      const res = await meterThenComplete(shopId, userId, batchId);
 
       expect(res.status).toBe(200);
       expect(await readShippedOrders(shopId, usagePeriodId)).toBe(2001);
@@ -394,7 +440,7 @@ describe('Shipped-order commercial enforcement (MON-REM-01B-2)', () => {
     });
   });
 
-  describe('GH-1127: pack-complete creates owner billing usage threshold alert', () => {
+  describe('GH-1127: order metering creates owner billing usage threshold alert', () => {
     it('1499 -> 1500 persists the 75% threshold artifact with usage advancement', async () => {
       mockDispatchNotification.mockClear();
       const { shopId, userId, batchId, usagePeriodId } =
@@ -406,7 +452,7 @@ describe('Shipped-order commercial enforcement (MON-REM-01B-2)', () => {
           stripeCustomerId: 'cus_test_fixture_threshold',
         });
 
-      const res = await packComplete(shopId, userId, batchId);
+      const res = await meterThenComplete(shopId, userId, batchId);
 
       expect(res.status).toBe(200);
       expect(await readShippedOrders(shopId, usagePeriodId)).toBe(1500);
@@ -451,7 +497,7 @@ describe('Shipped-order commercial enforcement (MON-REM-01B-2)', () => {
           stripeCustomerId,
         });
 
-      const res = await packComplete(shopId, userId, batchId);
+      const res = await meterThenComplete(shopId, userId, batchId);
 
       expect(res.status).toBe(200);
       expect(await readShippedOrders(shopId, usagePeriodId)).toBe(7501);
@@ -477,7 +523,7 @@ describe('Shipped-order commercial enforcement (MON-REM-01B-2)', () => {
           stripeCustomerId,
         });
 
-      const res = await packComplete(shopId, userId, batchId);
+      const res = await meterThenComplete(shopId, userId, batchId);
 
       expect(res.status).toBe(200);
       expect(await readShippedOrders(shopId, usagePeriodId)).toBe(20001);
@@ -507,7 +553,7 @@ describe('Shipped-order commercial enforcement (MON-REM-01B-2)', () => {
           stripeCustomerId: undefined,
         });
 
-      const res = await packComplete(shopId, userId, batchId);
+      const res = await meterThenComplete(shopId, userId, batchId);
 
       expect(res.status).toBe(200);
       expect(await readShippedOrders(shopId, usagePeriodId)).toBe(2001);
@@ -536,7 +582,7 @@ describe('Shipped-order commercial enforcement (MON-REM-01B-2)', () => {
           billingProvider: 'shopify',
         });
 
-      const res = await packComplete(shopId, userId, batchId);
+      const res = await meterThenComplete(shopId, userId, batchId);
 
       expect(res.status).toBe(200);
       expect(await readShippedOrders(shopId, usagePeriodId)).toBe(7501);

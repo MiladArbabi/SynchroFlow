@@ -170,6 +170,13 @@ export interface ShopifyItemIdentity {
   lasyncroVariantId: string;
   externalVariantId: string | null;
   relevant: boolean;
+  /**
+   * Opening-inventory CUTOVER target eligibility only (CUTOVER-IDENTITY-IMPLEMENT):
+   * an ACTIVE variant of a PHYSICAL product whose product status is active,
+   * archived or draft. Never used for snapshot absence, cohort, commercial or
+   * fulfillment decisions — those keep using `relevant`.
+   */
+  openingTargetEligible: boolean;
 }
 
 export interface ShopifyIdentityRow {
@@ -242,6 +249,9 @@ export function identityFingerprint(rows: ShopifyIdentityRow[]): string {
  * variant must carry an inventory item identity, and each one absent from the
  * Location enumeration is recorded as explicit not-present evidence.
  */
+// Product lifecycle states whose PHYSICAL stock may be an opening-cutover target.
+const OPENING_TARGET_PRODUCT_STATUSES = new Set(['active', 'archived', 'draft']);
+
 export function buildShopifyItemIdentities(
   rows: ShopifyIdentityRow[]
 ): Map<string, ShopifyItemIdentity> {
@@ -255,6 +265,10 @@ export function buildShopifyItemIdentities(
       row.variant_status === 'active' &&
       row.product_status === 'active' &&
       row.product_type === 'physical';
+    const openingTargetEligible =
+      row.variant_status === 'active' &&
+      row.product_type === 'physical' &&
+      OPENING_TARGET_PRODUCT_STATUSES.has(String(row.product_status));
     const itemGid = normalizeShopifyGid(
       'InventoryItem',
       row.external_inventory_item_id
@@ -285,6 +299,8 @@ export function buildShopifyItemIdentities(
         existing?.externalVariantId ??
         (row.external_variant_id ? String(row.external_variant_id) : null),
       relevant: Boolean(existing?.relevant) || relevant,
+      openingTargetEligible:
+        Boolean(existing?.openingTargetEligible) || openingTargetEligible,
     });
   }
 

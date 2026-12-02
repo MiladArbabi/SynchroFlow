@@ -301,15 +301,19 @@ async function fixture() {
   const complete = await request(app).post(`/api/v1/wms/batch/${batchId}/pick-complete`)
     .set(auth(f.token)).send({ pick_claim_generation: claim.body.pick_claim_generation });
   expect({ status: complete.status, body: complete.body }).toMatchObject({ status: 200 });
-  const packClaim = await request(app).post(`/api/v1/wms/batch/${batchId}/pack/claim`)
+  // SF-PACK-B2-1 (B2-S1): batch-level Pack claim is retired (410). Pack starts per order through an
+  // explicit order session; every Pack write then presents that session (OD-3).
+  const openPack = await request(app).post(`/api/v1/wms/batch/${batchId}/pack/orders/${order.orderId}/open`)
     .set(auth(f.token)).send({});
-  expect({ status: packClaim.status, body: packClaim.body }).toMatchObject({ status: 200 });
+  expect({ status: openPack.status, body: openPack.body }).toMatchObject({ status: 200 });
+  const packSessionId = openPack.body.pack_session?.id as string;
+  expect(packSessionId).toBeTruthy();
   const beforePack = await state(f);
   expect(beforePack.batch.status).toBe('packing');
-  const packB = await freeScan(f, f.unitB);
+  const packB = await freeScan(f, f.unitB, packSessionId);
   const afterPackB = await state(f);
   capture('exact_pack_B', f, afterPackB, packB);
-  const packD = await freeScan(f, f.unitD);
+  const packD = await freeScan(f, f.unitD, packSessionId);
   const afterPackD = await state(f);
   capture('unrelated_same_variant_D', f, afterPackD, packD);
   return { f, beforePick, afterPick, beforePack, packB, afterPackB, packD, afterPackD };
@@ -320,9 +324,9 @@ type Fixture = {
   lineItemId: string; variantId: string;
   unitA: string; unitB: string; unitC: string; unitD: string;
 };
-function freeScan(f: Fixture, unitId: string) {
+function freeScan(f: Fixture, unitId: string, packSessionId: string) {
   return request(app).post('/api/v1/wms/pack/free-scan').set(auth(f.token)).send({
-    scanned_value: unitId, expected_lasyncro_order_id: f.orderId,
+    scanned_value: unitId, expected_lasyncro_order_id: f.orderId, pack_session_id: packSessionId,
   });
 }
 async function state(f: Fixture) {
@@ -362,6 +366,8 @@ function capture(stage: string, f: Fixture, s: State, response: any) {
   }));
 }
 
+// Scoped so its Pick→Pack fixture runs only for A–C; the SF-STOW-B1 Pick-only tests below never depend on Pack.
+describe('B2 — PICK-UNIT-LINEAGE-01 bulk Pick lineage through Pack', () => {
 let evidence: Awaited<ReturnType<typeof fixture>>;
 beforeAll(async () => { evidence = await fixture(); });
 
@@ -405,6 +411,7 @@ it('C — unrelated same-variant LSU-D has no order attribution and cannot enter
   expect(afterPackD.packScans.filter(r => r.lasyncro_unit_id === f.unitD)).toEqual([]);
   expect(packD.status >= 400 && packD.status < 500).toBe(true);
   expect(afterPackD).toEqual(afterPackB);
+});
 });
 
 // ── SF-STOW-B1: legacy (unallocated) Pick LSU eligibility ────────────────────

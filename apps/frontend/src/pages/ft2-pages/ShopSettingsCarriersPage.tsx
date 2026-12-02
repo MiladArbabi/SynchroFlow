@@ -5,7 +5,7 @@
 // Carrier Pickup Time (CPT) + Carrier Integration (WM-38)
 
 import { useState, useEffect } from 'react';
-import { Box, TextField, Typography, Switch, Skeleton, FormControl, Select, MenuItem } from '@mui/material';
+import { Alert, Box, TextField, Typography, Switch, Skeleton, FormControl, Select, MenuItem } from '@mui/material';
 import { Clock, Truck, Eye, EyeOff } from 'lucide-react';
 import { axiosInstance } from 'api/axiosConfig';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -158,8 +158,9 @@ function usePatchWmsSettings() {
   });
 }
 
+// UX-CORRECTION-029: label_purchasing_enabled is the server's read-only 027 switch. Anything but `true` = unavailable.
 function useCarrierSettings() {
-  return useQuery<{ carriers: CarrierRow[] }>({
+  return useQuery<{ carriers: CarrierRow[]; label_purchasing_enabled?: boolean }>({
     queryKey: ['carrier-settings'],
     queryFn: async () => {
       const { data } = await axiosInstance.get('/api/v1/wms/carrier-settings');
@@ -385,9 +386,20 @@ function useSetDefaultSenderAddress() {
 
 // ─── SECTION: SENDER ADDRESS ─────────────────────────────────
 
+/** CORRECTION-005 (D6): carriers whose label purchase needs the shop's DEFAULT sender address. */
+const SENDER_REQUIRED_CARRIERS: Record<string, string> = { sendcloud: 'Sendcloud', shippo: 'Shippo' };
+
 function SenderAddressSection() {
   const pal = useAppTheme();
   const { data, isLoading } = useSenderAddresses();
+  const { data: carrierData, isLoading: carriersLoading } = useCarrierSettings();
+  const carriersNeedingSender = (carrierData?.carriers ?? [])
+    .filter(c => c.is_active && SENDER_REQUIRED_CARRIERS[c.carrier_code])
+    .map(c => SENDER_REQUIRED_CARRIERS[c.carrier_code]);
+  const hasDefaultSender = (data?.addresses ?? []).some(a => a.is_default);
+  // 029: only meaningful when SynchroFlow can buy labels; otherwise nothing is "blocked" by the sender address.
+  const senderBlocksLabels = !isLoading && !carriersLoading && carrierData?.label_purchasing_enabled === true
+    && carriersNeedingSender.length > 0 && !hasDefaultSender;
   const { mutate: create, isPending: creating } = useCreateSenderAddress();
   const { mutate: remove } = useDeleteSenderAddress();
 
@@ -453,8 +465,14 @@ function SenderAddressSection() {
     <SettingsCard
       icon={<Truck size={16} />}
       title="Sender address"
-      description="Where your labels ship from. Required by some carriers (Shippo) to generate a label — Sendcloud uses the address configured in your Sendcloud account instead."
+      description="Where your labels ship from. Shippo and Sendcloud labels use your default sender address."
     >
+      {senderBlocksLabels && (
+        <Alert severity="warning" role="alert" sx={{ mb: 1.5, fontSize: 12 }}>
+          Shipping labels are blocked: {carriersNeedingSender.join(' and ')} needs a default sender address. Add one below
+          (or mark an existing address as default) — until then label requests are refused and nothing is bought.
+        </Alert>
+      )}
       {isLoading ? (
         <Skeleton height={60} sx={{ borderRadius: '6px' }} />
       ) : (
@@ -637,6 +655,8 @@ type CarrierDef = {
   authMode: 'two-key' | 'single-token';
   credentialsHint: string;
   webhookHint: string;
+  /** UX-CORRECTION-029: hint while SynchroFlow label buying is unavailable (no live-tracking claim). */
+  webhookHintUnavailable: string;
   buildWebhookUrl: (rawToken: string) => string;
   showWebhookSecret: boolean;
 };
@@ -650,6 +670,7 @@ const CARRIERS: CarrierDef[] = [
     authMode: 'two-key',
     credentialsHint: 'Enter your Sendcloud API credentials. Found in Sendcloud → Settings → Integrations → API.',
     webhookHint: 'Register this URL in Sendcloud → Settings → Webhooks to get live parcel status in Outbound.',
+    webhookHintUnavailable: 'Optional for now: Sendcloud parcel updates apply only to labels bought in SynchroFlow, which isn’t available yet.',
     buildWebhookUrl: (rawToken) => `${API_BASE_URL}/api/v1/webhooks/carriers/sendcloud/tracking/${rawToken}`,
     showWebhookSecret: true,
   },
@@ -659,6 +680,7 @@ const CARRIERS: CarrierDef[] = [
     authMode: 'single-token',
     credentialsHint: 'Enter your Shippo API token. Found in Shippo → API configuration → Developer keys.',
     webhookHint: 'Paste this URL into Shippo → API configuration → Webhooks → Create webhook (Event Type: Track Updated).',
+    webhookHintUnavailable: 'Optional for now: Shippo tracking updates apply only to labels bought in SynchroFlow, which isn’t available yet.',
     buildWebhookUrl: (rawToken) => `${API_BASE_URL}/api/v1/webhooks/carriers/shippo/tracking?token=${rawToken}`,
     showWebhookSecret: false,
   },
@@ -682,6 +704,7 @@ function SingleCarrierCard({ carrier }: { carrier: CarrierDef }) {
 
   const connected = data?.carriers?.find(c => c.carrier_code === carrier.code);
   const returnLabel = wmsSettings?.include_return_label ?? false;
+  const purchasing = data?.label_purchasing_enabled === true; // 029: fail closed
 
   const canConnect = carrier.authMode === 'two-key'
     ? publicKey.trim() && privateKey.trim()
@@ -706,9 +729,11 @@ function SingleCarrierCard({ carrier }: { carrier: CarrierDef }) {
     <SettingsCard
       icon={<Truck size={16} />}
       title={carrier.label}
-      description={carrier.code === 'sendcloud'
-        ? 'Connect your shipping provider to generate labels at pack time and pass tracking numbers to Shopify.'
-        : `Connect ${carrier.label} to generate labels and get live tracking, using your own ${carrier.label} account.`}
+      description={!purchasing
+        ? `Save your ${carrier.label} account details for when label buying is available. SynchroFlow does not buy ${carrier.label} labels or track ${carrier.label} parcels yet.`
+        : carrier.code === 'sendcloud'
+          ? 'Connect your shipping provider to generate labels at pack time and pass tracking numbers to Shopify.'
+          : `Connect ${carrier.label} to generate labels and get live tracking, using your own ${carrier.label} account.`}
     >
       {isLoading || wmsLoading ? (
         <Skeleton height={80} sx={{ borderRadius: '6px' }} />
@@ -725,7 +750,9 @@ function SingleCarrierCard({ carrier }: { carrier: CarrierDef }) {
             </Box>
             <InlineConfirm
               open={confirmingDisconnect}
-              message={`Disconnect ${carrier.label}? Label generation will stop working until reconnected.`}
+              message={purchasing
+                ? `Disconnect ${carrier.label}? Label generation will stop working until reconnected.`
+                : `Disconnect ${carrier.label}? Its saved account details are removed.`}
               confirmLabel="Disconnect"
               destructive
               onConfirm={handleDisconnect}
@@ -749,7 +776,7 @@ function SingleCarrierCard({ carrier }: { carrier: CarrierDef }) {
 
           <WebhookIntegrationSection
             carrierCode={carrier.code}
-            registrationHint={carrier.webhookHint}
+            registrationHint={purchasing ? carrier.webhookHint : carrier.webhookHintUnavailable}
             buildUrl={carrier.buildWebhookUrl}
             showSecretField={carrier.showWebhookSecret}
           />
@@ -806,8 +833,17 @@ function SingleCarrierCard({ carrier }: { carrier: CarrierDef }) {
 }
 
 function CarrierIntegrationSection() {
+  const { data, isLoading } = useCarrierSettings();
   return (
     <>
+      {!isLoading && data?.label_purchasing_enabled !== true && (
+        // UX-CORRECTION-029 (AC6): carrier configuration stays available; buying labels does not.
+        <Alert severity="info" data-testid="label-purchasing-unavailable" sx={{ mb: 2, fontSize: 13 }}>
+          Buying shipping labels in SynchroFlow isn&apos;t available yet. You can save carrier account details below, but
+          SynchroFlow won&apos;t buy labels or track parcels until label buying is turned on. Create shipping labels in
+          Shopify or your carrier&apos;s tool.
+        </Alert>
+      )}
       {CARRIERS.map(carrier => <SingleCarrierCard key={carrier.code} carrier={carrier} />)}
     </>
   );

@@ -141,12 +141,61 @@ export interface OpeningInventoryPhysicalTargetRow {
 /**
  * Keys = non-null snapshot variants ∪ variants with W-owned truth rows (zero
  * rows included). Orphan rows and other warehouses never contribute.
+ *
+ * INELIGIBLE-LEVEL EXCLUSION (SF-PACK-B2-1-CUTOVER-ABSENT-LEVEL and
+ * -CUTOVER-ELIGIBILITY-CLOSURE): a variant is NOT a key when BOTH hold:
+ *   - every complete-snapshot line for it is explicitly non-correctable at the
+ *     mapped Shopify Location: either no inventory level
+ *     (inventory_level_present = false), or a present level that is untracked
+ *     or inactive (tracked IS FALSE OR inventory_level_active IS FALSE) with a
+ *     confirmed on_hand of exactly 0 (an unknown/NULL quantity never qualifies), and
+ *   - every W-owned truth row for it is exactly 0 (or it has none).
+ * There is no correctable Shopify level and no local stock to publish. Any
+ * nonzero W-owned truth keeps the key, so positive local stock is still
+ * rejected by generation (absent / inactive / untracked target). Fresh provider
+ * changes are still guarded: generation rejects nonzero or unusable on_hand
+ * outside the target and freezes a zero item as provider_only_zero (with its
+ * level flags); final convergence rejects flag changes and flags unknown items.
+ * NONPHYSICAL ZERO EXCLUSION (CUTOVER-IDENTITY-IMPLEMENT): a variant of a
+ * non-'physical' product (e.g. gift_card) is also not a key when every W-owned
+ * truth row is 0 AND the complete snapshot has line(s) for it that are all
+ * absent or present with a confirmed on_hand of 0. Nonzero stock on either side,
+ * or no snapshot evidence, keeps the key, so generation's identity gate still
+ * rejects it.
+ * Generation and execution share this function, so their target and
+ * fingerprint stay identical.
  */
 export async function buildOpeningInventoryPhysicalTarget(
   trx: Knex.Transaction,
   shopId: number,
   warehouseId: string
 ): Promise<OpeningInventoryPhysicalTargetRow[]> {
+  return (await readOpeningInventoryPhysicalTargetCandidates(trx, shopId, warehouseId))
+    .filter((row) => !row.absentLevelExcluded)
+    .map(({ lasyncroVariantId, targetQuantity }) => ({ lasyncroVariantId, targetQuantity }));
+}
+
+/**
+ * Variant ids removed from the physical target by the ineligible-level
+ * exclusion (absent, or untracked/inactive with confirmed zero), sorted. Same
+ * predicate and transaction snapshot as the target itself; used to record the
+ * exclusion as generation evidence.
+ */
+export async function listOpeningInventoryAbsentLevelExclusions(
+  trx: Knex.Transaction,
+  shopId: number,
+  warehouseId: string
+): Promise<string[]> {
+  return (await readOpeningInventoryPhysicalTargetCandidates(trx, shopId, warehouseId))
+    .filter((row) => row.absentLevelExcluded)
+    .map((row) => row.lasyncroVariantId);
+}
+
+async function readOpeningInventoryPhysicalTargetCandidates(
+  trx: Knex.Transaction,
+  shopId: number,
+  warehouseId: string
+): Promise<Array<OpeningInventoryPhysicalTargetRow & { absentLevelExcluded: boolean }>> {
   const snapshot = await readCompleteSnapshot(trx, shopId);
 
   if (String(snapshot.warehouse_id) !== String(warehouseId)) {
@@ -166,26 +215,63 @@ export async function buildOpeningInventoryPhysicalTarget(
        WHERE it.shop_id = ?
          AND wl.warehouse_id = ?
      ),
-     universe AS (
-       SELECT lasyncro_variant_id FROM owned
-       UNION
-       SELECT l.lasyncro_variant_id
+     snapshot_variants AS (
+       SELECT l.lasyncro_variant_id,
+              bool_and(
+                l.inventory_level_present IS FALSE
+                OR (
+                  l.inventory_level_present IS TRUE
+                  AND l.on_hand_quantity = 0
+                  AND (l.tracked IS FALSE OR l.inventory_level_active IS FALSE)
+                )
+              ) AS level_absent,
+              bool_and(
+                l.inventory_level_present IS FALSE
+                OR (l.inventory_level_present IS TRUE AND l.on_hand_quantity = 0)
+              ) AS shopify_zero_or_absent
        FROM ${SNAPSHOT_LINES} l
        WHERE l.shop_id = ?
          AND l.snapshot_id = ?
          AND l.lasyncro_variant_id IS NOT NULL
+       GROUP BY l.lasyncro_variant_id
+     ),
+     universe AS (
+       SELECT lasyncro_variant_id FROM owned
+       UNION
+       SELECT lasyncro_variant_id FROM snapshot_variants
+     ),
+     nonphysical AS (
+       SELECT v.lasyncro_variant_id
+       FROM variants v
+       JOIN products p
+         ON p.lasyncro_product_id = v.lasyncro_product_id
+        AND p.shop_id = v.shop_id
+       WHERE v.shop_id = ?
+         AND p.product_type IS DISTINCT FROM 'physical'
      )
      SELECT u.lasyncro_variant_id,
-            COALESCE(SUM(o.on_hand_quantity), 0)::bigint AS target_quantity
+            COALESCE(SUM(o.on_hand_quantity), 0)::bigint AS target_quantity,
+            (COALESCE(bool_and(o.on_hand_quantity = 0), true)
+              AND (
+                COALESCE(bool_and(sv.level_absent), false)
+                OR (
+                  bool_or(np.lasyncro_variant_id IS NOT NULL)
+                  AND COALESCE(bool_and(sv.shopify_zero_or_absent), false)
+                )
+              )) AS absent_level_excluded
      FROM universe u
      LEFT JOIN owned o
        ON o.lasyncro_variant_id = u.lasyncro_variant_id
+     LEFT JOIN snapshot_variants sv
+       ON sv.lasyncro_variant_id = u.lasyncro_variant_id
+     LEFT JOIN nonphysical np
+       ON np.lasyncro_variant_id = u.lasyncro_variant_id
      GROUP BY u.lasyncro_variant_id`,
-    [shopId, warehouseId, shopId, snapshot.snapshot_id]
+    [shopId, warehouseId, shopId, snapshot.snapshot_id, shopId]
   );
 
   return result.rows
-    .map((row: { lasyncro_variant_id: string; target_quantity: string | number }) => {
+    .map((row: { lasyncro_variant_id: string; target_quantity: string | number; absent_level_excluded: boolean }) => {
       const targetQuantity = Number(row.target_quantity);
 
       if (!Number.isSafeInteger(targetQuantity)) {
@@ -197,6 +283,7 @@ export async function buildOpeningInventoryPhysicalTarget(
       return {
         lasyncroVariantId: String(row.lasyncro_variant_id),
         targetQuantity,
+        absentLevelExcluded: row.absent_level_excluded === true,
       };
     })
     .sort((a: OpeningInventoryPhysicalTargetRow, b: OpeningInventoryPhysicalTargetRow) =>

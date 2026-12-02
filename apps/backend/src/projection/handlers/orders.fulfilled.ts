@@ -5,11 +5,9 @@
  * ----------------------------------------
  * Mechanical extraction from projection.engine.ts.
  *
- * IMPORTANT:
- * - No behavioral changes.
- * - No cleanup.
- * - No determinism fixes.
- * - No side-effect removal.
+ * SF-PACK-B2-1-FULFILLMENT-INTEGRITY-033: fulfillment truth is LINE-ACCURATE. Shopify fulfillment line
+ * identities and quantities are recorded in the 0238 per-line ledger; order status, line status and physical
+ * removal derive from it. A single event never implies whole-order fulfillment.
  *
  * This file preserves:
  * - Missing aggregate emission
@@ -29,6 +27,18 @@ import {
 } from '../../services/wms/fulfillmentPhysicalRemoval.service.js';
 import { createFulfillmentReconciliationConflict }
   from '../../services/wms/fulfillmentReconciliationConflict.service.js';
+import {
+  type FulfillmentRemovalExcess,
+  type FulfillmentRefulfilledAfterReconciliation,
+} from '../../services/wms/fulfillmentPhysicalRemoval.service.js';
+import {
+  flagFulfillmentEvidenceAnomaly,
+  flagPhysicalCommercialMismatch,
+  readLineFulfillmentStates,
+  recordFulfillmentDiscrepancy,
+  toLedgerStatus,
+  upsertShopifyFulfillmentLedger,
+} from '../../services/fulfillment/shopifyFulfillmentLedger.service.js';
 
 const ORDERS_PROJECTION = 'orders_projection';
 
@@ -72,7 +82,53 @@ async function isLasyncroFulfillmentEcho(
       warehouseStatus?.shopify_fulfillment_id
     );
 
-  return writtenId !== null && writtenId === incomingId;
+  if (writtenId !== null && writtenId === incomingId) {
+    return true;
+  }
+
+  /**
+   * F3 (0240): every Shopify fulfillment LaSyncro created for this order is an echo, not only the first one kept
+   * in the legacy single slot above. Tenant-scoped by RLS and the caller's order.
+   */
+  const writebackIds: unknown[] = await trx('shopify_fulfillment_writebacks')
+    .where({ lasyncro_order_id: lasyncroOrderId })
+    .whereIn('state', ['succeeded', 'reconciled_created']) // H1: evidence-reconciled LaSyncro fulfillments are echoes too
+    .pluck('shopify_fulfillment_id');
+
+  return writebackIds.some((id) => normalizeShopifyFulfillmentId(id) === incomingId);
+}
+
+/** Shopify-fulfilled quantity per line that came from LaSyncro's own writeback fulfillments (legacy slot + 0240). */
+async function lasyncroEchoQuantityByLine(
+  trx: Knex.Transaction,
+  shopId: number,
+  lasyncroOrderId: string
+): Promise<Map<string, number>> {
+  const legacy = await trx('order_warehouse_status')
+    .where({ lasyncro_order_id: lasyncroOrderId })
+    .first('shopify_fulfillment_id');
+  const writebackIds: unknown[] = await trx('shopify_fulfillment_writebacks')
+    .where({ lasyncro_order_id: lasyncroOrderId })
+    .whereIn('state', ['succeeded', 'reconciled_created']) // H1: evidence-reconciled LaSyncro fulfillments are echoes too
+    .pluck('shopify_fulfillment_id');
+  const echoIds = new Set(
+    [legacy?.shopify_fulfillment_id, ...writebackIds]
+      .map((id) => normalizeShopifyFulfillmentId(id))
+      .filter((id): id is string => id !== null)
+  );
+  const byLine = new Map<string, number>();
+  if (echoIds.size === 0) return byLine;
+
+  const rows = await trx('order_line_shopify_fulfillments')
+    .where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId, fulfillment_status: 'success' })
+    .whereNotNull('lasyncro_line_item_id')
+    .select('shopify_fulfillment_id', 'lasyncro_line_item_id', 'quantity');
+  for (const row of rows) {
+    if (!echoIds.has(normalizeShopifyFulfillmentId(row.shopify_fulfillment_id) ?? '')) continue;
+    const lineId = String(row.lasyncro_line_item_id);
+    byLine.set(lineId, (byLine.get(lineId) ?? 0) + Number(row.quantity));
+  }
+  return byLine;
 }
 
 export async function handleOrdersFulfilled({
@@ -198,73 +254,475 @@ export async function handleOrdersFulfilled({
   };
 
   /**
-   * STATUS NORMALIZATION (HYBRID — EXTERNAL + INTERNAL)
-   * ---------------------------------------------------
-   * Accepts:
-   * - external execution states (Shopify)
-   * - internal domain states (already normalized)
-   */
-  const statusMap: Record<string, string> = {
-    success: 'fulfilled',
-    failure: 'failed',
-  };
-
-  const allowedStatuses = new Set([
-    'pending',
-    'processing',
-    'partially_fulfilled',
-    'fulfilled',
-    'cancelled',
-    'failed',
-  ]);
-
-  let normalizedStatus = statusMap[payload.status] ?? payload.status;
-
-  /**
-   * FINAL VALIDATION
-   */
-  if (!allowedStatuses.has(normalizedStatus)) {
-    console.error('[FULFILLMENT_STATUS_UNMAPPED_FATAL]', {
-      eventId: domain_event_id,
-      externalStatus: payload.status,
-      normalizedStatus,
-    });
-
-    throw new Error(
-      `[FULFILLMENT_STATUS_UNMAPPED] status=${payload.status}`
-    );
-  }
-
-   const status = normalizedStatus as
-    | 'pending'
-    | 'processing'
-    | 'partially_fulfilled'
-    | 'fulfilled'
-    | 'cancelled'
-    | 'failed';
-  /**
-   * DOMAIN STATE FLAGS (CRITICAL)
-   * -----------------------------
-   * Prevents coupling logic to raw string comparisons.
+   * SF-PACK-B2-1-FULFILLMENT-INTEGRITY-033 — LINE-ACCURATE FULFILLMENT (contract 031 C1–C8)
+   * --------------------------------------------------------------------------------------
+   * Three mutually exclusive evidence shapes:
    *
-   * Ensures:
-   * - consistent semantics
-   * - safe future expansion (partial fulfillment, etc.)
+   * 1. Line-level event (a Shopify Fulfillment with line_items): recorded in the 0238 per-line ledger; order status,
+   *    line status and physical removal are recomputed from authoritative per-line quantities.
+   * 2. Backfill event (':backfill', order-level status only, C7): 'fulfilled' keeps the complete-order semantics;
+   *    'partially_fulfilled' records the status only and flags reconciliation — no line or inventory effect.
+   * 3. Any other event without line identity: flagged, NO effect. Never falls back to "all order lines".
    */
-  const isFulfilled = status === 'fulfilled';
+  const lineItems: unknown[] | null =
+    Array.isArray(payload.line_items) ? payload.line_items : null;
 
-  if (!allowedStatuses.has(status)) {
-    console.error('[FULFILLMENT_STATUS_ENUM_VIOLATION]', {
-      eventId: domain_event_id,
-      status,
+  if (!isBackfillEvent && lineItems === null) {
+    await flagFulfillmentEvidenceAnomaly(trx, {
+      shopId: domainEvent.shop_id,
+      lasyncroOrderId,
+      reason: 'fulfillment_line_identity_missing',
+      sourceKey: String(domain_event_id),
+      occurredAt: canonicalEventTime,
+      detail: { eventId: domain_event_id, status: payload.status },
     });
-
-    throw new Error(
-      `[FULFILLMENT_STATUS_ENUM_INVALID] status=${status}`
-    );
+    return;
   }
 
   const fulfillmentTimestamp = canonicalEventTime;
+
+  let isFulfilled = false;
+  /** Revenue-unit fulfilled quantity per variant; null = whole order (complete backfill). */
+  let fulfilledByVariant: Map<string, number> | null = null;
+  let allowRevenueRegression = false;
+
+  if (lineItems === null) {
+    /**
+     * C7 BACKFILL (order-level status only)
+     */
+    const backfillStatusMap: Record<string, string> = {
+      success: 'fulfilled',
+      failure: 'failed',
+    };
+
+    const allowedBackfillStatuses = new Set([
+      'pending',
+      'processing',
+      'partially_fulfilled',
+      'fulfilled',
+      'cancelled',
+      'failed',
+    ]);
+
+    const normalizedStatus = backfillStatusMap[payload.status] ?? payload.status;
+
+    if (!allowedBackfillStatuses.has(normalizedStatus)) {
+      console.error('[FULFILLMENT_STATUS_UNMAPPED_FATAL]', {
+        eventId: domain_event_id,
+        externalStatus: payload.status,
+        normalizedStatus,
+      });
+
+      throw new Error(
+        `[FULFILLMENT_STATUS_UNMAPPED] status=${payload.status}`
+      );
+    }
+
+    await orderFulfillmentIngestionService.ingestStatus(
+      {
+        lasyncroOrderId,
+        shopId: domainEvent.shop_id,
+        status: normalizedStatus as any,
+        canonicalEventTime,
+      },
+      trx
+    );
+
+    if (normalizedStatus === 'partially_fulfilled') {
+      await flagFulfillmentEvidenceAnomaly(trx, {
+        shopId: domainEvent.shop_id,
+        lasyncroOrderId,
+        reason: 'fulfillment_backfill_partial',
+        sourceKey: String(domainEvent.external_event_id ?? domain_event_id),
+        occurredAt: canonicalEventTime,
+        detail: { eventId: domain_event_id },
+      });
+    }
+
+    isFulfilled = normalizedStatus === 'fulfilled';
+  } else {
+    /**
+     * C6 STATUS MAPPING — every documented Shopify fulfillment status is recorded; only 'success' counts.
+     */
+    const ledgerStatus = toLedgerStatus(payload.status);
+
+    if (!ledgerStatus) {
+      if (payload.status === 'partially_fulfilled') {
+        // An order-level state on a fulfillment: refuse to guess which units it covers.
+        await flagFulfillmentEvidenceAnomaly(trx, {
+          shopId: domainEvent.shop_id,
+          lasyncroOrderId,
+          reason: 'fulfillment_status_unsupported',
+          sourceKey: String(domain_event_id),
+          occurredAt: canonicalEventTime,
+          detail: { eventId: domain_event_id, status: payload.status },
+        });
+        return;
+      }
+
+      console.error('[FULFILLMENT_STATUS_UNMAPPED_FATAL]', {
+        eventId: domain_event_id,
+        externalStatus: payload.status,
+      });
+
+      throw new Error(
+        `[FULFILLMENT_STATUS_UNMAPPED] status=${payload.status}`
+      );
+    }
+
+    const shopifyFulfillmentId =
+      normalizeShopifyFulfillmentId(payload.id) ??
+      `domain_event:${domain_event_id}`;
+
+    const payloadUpdatedAt =
+      payload.updated_at ? new Date(payload.updated_at) : null;
+    const sourceEventTime =
+      payloadUpdatedAt && !Number.isNaN(payloadUpdatedAt.getTime())
+        ? payloadUpdatedAt
+        : canonicalEventTime;
+
+    /**
+     * C1 + C2 — per-line ledger (idempotent; newest observation per fulfillment wins).
+     */
+    const ledger = await upsertShopifyFulfillmentLedger(trx, {
+      shopId: domainEvent.shop_id,
+      lasyncroOrderId,
+      shopifyFulfillmentId,
+      status: ledgerStatus,
+      lineItems,
+      sourceEventTime,
+      sourceDomainEventId: domain_event_id,
+    });
+
+    if (ledger.unmapped.length > 0 || ledger.invalid > 0) {
+      await flagFulfillmentEvidenceAnomaly(trx, {
+        shopId: domainEvent.shop_id,
+        lasyncroOrderId,
+        reason: 'fulfillment_line_unmapped',
+        sourceKey: shopifyFulfillmentId,
+        occurredAt: canonicalEventTime,
+        detail: {
+          eventId: domain_event_id,
+          unmapped: ledger.unmapped,
+          invalid: ledger.invalid,
+        },
+      });
+    }
+
+    /**
+     * C3 — authoritative per-line fulfilled quantities.
+     */
+    const lineStates = await readLineFulfillmentStates(
+      trx,
+      domainEvent.shop_id,
+      lasyncroOrderId
+    );
+
+    const usableLines = lineStates.filter(
+      (line) => line.orderedQuantity > 0 && line.lasyncroVariantId
+    );
+
+    for (const line of usableLines) {
+      if (line.rawEffective > line.orderedQuantity) {
+        await recordFulfillmentDiscrepancy(trx, {
+          shopId: domainEvent.shop_id,
+          sourceDomainEventId: domain_event_id,
+          lasyncroOrderId,
+          lasyncroLineItemId: line.lasyncroLineItemId,
+          lasyncroVariantId: line.lasyncroVariantId!,
+          type: 'fulfillment_overfulfilled',
+          quantity: line.rawEffective - line.orderedQuantity,
+          occurredAt: canonicalEventTime,
+          candidateLocations: [],
+        });
+      }
+    }
+
+    /**
+     * C4 — order fulfillment status from per-line quantities. Never inferred from one event.
+     */
+    const allLinesFulfilled =
+      usableLines.length > 0 &&
+      usableLines.every((line) => line.effective >= line.orderedQuantity);
+    const anyUnitFulfilled =
+      usableLines.some((line) => line.effective > 0);
+
+    const currentStatus = (
+      await trx('order_fulfillment_status')
+        .where({ lasyncro_order_id: lasyncroOrderId })
+        .first('status')
+    )?.status as string | undefined;
+
+    const warehouseConfirmedShipment =
+      (
+        await trx('order_warehouse_status')
+          .where({ lasyncro_order_id: lasyncroOrderId })
+          .first('status')
+      )?.status === 'shipped';
+
+    /**
+     * W1 (owner-ratified): commercial fulfillment is Shopify's. Ledger-backed decreases (cancelled fulfillments)
+     * re-open revenue demand and regress the commercial status even after a warehouse-confirmed shipment; the
+     * physical facts (order_warehouse_status 'shipped', stock) are never touched by this path. The gap between
+     * physical and commercial fulfillment is surfaced below instead.
+     */
+    allowRevenueRegression = true;
+
+    if (allLinesFulfilled) {
+      await orderFulfillmentIngestionService.ingestStatus(
+        {
+          lasyncroOrderId,
+          shopId: domainEvent.shop_id,
+          status: 'fulfilled',
+          canonicalEventTime,
+        },
+        trx
+      );
+    } else if (anyUnitFulfilled) {
+      if (currentStatus === 'fulfilled') {
+        // Authorized by the 0239 trigger only with per-line ledger evidence of a partial fulfillment.
+        await orderFulfillmentIngestionService
+          .regressFulfilledToPartialFromShopifyEvidence(
+            { lasyncroOrderId, canonicalEventTime },
+            trx
+          );
+      } else {
+        await orderFulfillmentIngestionService.ingestStatus(
+          {
+            lasyncroOrderId,
+            shopId: domainEvent.shop_id,
+            status: 'partially_fulfilled',
+            canonicalEventTime,
+          },
+          trx
+        );
+      }
+    } else if (
+      (currentStatus === 'fulfilled' || currentStatus === 'partially_fulfilled') &&
+      usableLines.some((line) => line.hasLedgerEvidence)
+    ) {
+      /**
+       * CONTRACT GAP (033 CD-1): every fulfillment of this order is now cancelled/failed, but the owner has only
+       * authorized fulfilled → partially_fulfilled. The status is left unchanged and the discrepancy is surfaced.
+       */
+      await flagFulfillmentEvidenceAnomaly(trx, {
+        shopId: domainEvent.shop_id,
+        lasyncroOrderId,
+        reason: 'fulfillment_zero_after_cancellation',
+        sourceKey: String(domain_event_id),
+        occurredAt: canonicalEventTime,
+        detail: { eventId: domain_event_id, currentStatus },
+      });
+    }
+
+    if (warehouseConfirmedShipment && !allLinesFulfilled && usableLines.some((line) => line.hasLedgerEvidence)) {
+      // Physically shipped but Shopify fulfills less: surface it (idempotent per commercial state); change nothing.
+      await flagPhysicalCommercialMismatch(trx, {
+        shopId: domainEvent.shop_id,
+        lasyncroOrderId,
+        occurredAt: canonicalEventTime,
+        trigger: 'shopify_fulfillment_after_physical_shipment',
+      });
+    }
+
+    isFulfilled = allLinesFulfilled;
+
+    /**
+     * F3: units Shopify reports through LaSyncro's OWN writeback fulfillments left the warehouse through LaSyncro's
+     * shipment, never through an outside channel. They are excluded from the physical-removal target of EVERY
+     * event (not only the echo event itself), so a later foreign fulfillment can never remove them a second time.
+     */
+    const echoQuantityByLine = await lasyncroEchoQuantityByLine(trx, domainEvent.shop_id, lasyncroOrderId);
+    const lineTargets = new Map<string, number>(
+      usableLines
+        .filter((line) => line.hasLedgerEvidence)
+        .map((line) => [
+          line.lasyncroLineItemId,
+          Math.max(0, line.effective - (echoQuantityByLine.get(line.lasyncroLineItemId) ?? 0)),
+        ])
+    );
+
+    /**
+     * C5 — physical removal of newly fulfilled, not yet accounted-for units only.
+     */
+    const lasyncroEcho = await isLasyncroFulfillmentEcho(
+      trx,
+      lasyncroOrderId,
+      payload.id
+    );
+
+    if (lasyncroEcho) {
+      debugLog('[FULFILLMENT_LASYNCRO_ECHO_PHYSICAL_SKIP]', {
+        eventId: domain_event_id,
+        lasyncroOrderId,
+        shopifyFulfillmentId: payload.id,
+      });
+    } else if (lineTargets.size > 0) {
+      let excess: FulfillmentRemovalExcess[] = [];
+      let refulfilledAfterReconciliation: FulfillmentRefulfilledAfterReconciliation[] = [];
+
+      try {
+        // Savepoint: a conflict on a later line rolls back earlier lines' physical writes (see below).
+        await trx.transaction(async (physicalTrx) => {
+          const outcome = await applyFulfillmentPhysicalRemoval(
+            physicalTrx,
+            domainEvent.shop_id,
+            lasyncroOrderId,
+            canonicalEventTime,
+            lineTargets
+          );
+          excess = outcome.excess;
+          refulfilledAfterReconciliation = outcome.refulfilledAfterReconciliation ?? [];
+        });
+      } catch (error) {
+        if (!(error instanceof FulfillmentPhysicalLocationConflict)) {
+          throw error;
+        }
+
+        await createFulfillmentReconciliationConflict(trx, {
+          shopId: domainEvent.shop_id,
+          sourceDomainEventId: domain_event_id,
+          lasyncroOrderId,
+          occurredAt: canonicalEventTime,
+          conflict: error,
+        });
+      }
+
+      for (const item of excess) {
+        await recordFulfillmentDiscrepancy(trx, {
+          shopId: domainEvent.shop_id,
+          sourceDomainEventId: domain_event_id,
+          lasyncroOrderId,
+          lasyncroLineItemId: item.lasyncroLineItemId,
+          lasyncroVariantId: item.lasyncroVariantId,
+          type: 'fulfillment_cancelled_after_removal',
+          quantity: item.quantity,
+          eventTotal: item.eventTotal,
+          occurredAt: canonicalEventTime,
+          candidateLocations: item.locations,
+        });
+      }
+
+      // M3-A: a re-fulfillment after a recount reconciled the line's earlier removal — ambiguous ownership, never
+      // removed or claimed; surfaced once per new fulfillment event.
+      for (const item of refulfilledAfterReconciliation) {
+        await recordFulfillmentDiscrepancy(trx, {
+          shopId: domainEvent.shop_id,
+          sourceDomainEventId: domain_event_id,
+          lasyncroOrderId,
+          lasyncroLineItemId: item.lasyncroLineItemId,
+          lasyncroVariantId: item.lasyncroVariantId,
+          type: 'refulfilled_after_reconciliation',
+          quantity: item.quantity,
+          eventTotal: item.eventTotal,
+          occurredAt: canonicalEventTime,
+          candidateLocations: item.locations,
+        });
+      }
+    }
+
+    /**
+     * C4 line status (F2, owner-ratified): order_line_item_warehouse_status is PHYSICAL-only. Shopify-fulfilled
+     * quantities per line live in order_line_shopify_fulfillments (the ledger above); a Shopify fulfillment never
+     * marks a physical line shipped. Physical shipment is written only by confirmShipment (operator/carrier).
+     */
+
+    fulfilledByVariant = new Map<string, number>();
+    for (const line of usableLines) {
+      const variantId = line.lasyncroVariantId!;
+      fulfilledByVariant.set(
+        variantId,
+        (fulfilledByVariant.get(variantId) ?? 0) + line.effective
+      );
+    }
+  }
+
+  /**
+   * AGGREGATE MUTATION (RETURNING VERSION — CRITICAL FIX)
+   * ----------------------------------------------------
+   * MUST return the incremented version to avoid stale reads.
+   */
+  const [updatedOrder] = await trx('orders')
+    .where({ lasyncro_order_id: lasyncroOrderId })
+    .update({
+      order_updated_at: fulfillmentTimestamp,
+      aggregate_version: trx.raw('aggregate_version + 1'),
+    })
+    .returning(['aggregate_version']);
+
+  if (lineItems === null && isFulfilled) {
+    /**
+     * C7 complete backfill: historical complete-order semantics (every line, full ordered quantity).
+     */
+    const lasyncroEcho = await isLasyncroFulfillmentEcho(
+      trx,
+      lasyncroOrderId,
+      payload.id
+    );
+
+    if (lasyncroEcho) {
+      debugLog('[FULFILLMENT_LASYNCRO_ECHO_PHYSICAL_SKIP]', {
+        eventId: domain_event_id,
+        lasyncroOrderId,
+        shopifyFulfillmentId: payload.id,
+      });
+    } else {
+      try {
+        /**
+         * PHYSICAL APPLICATION SAVEPOINT
+         * ------------------------------
+         * A nested Knex transaction maps to a PostgreSQL savepoint. Any
+         * physical writes made before the diagnostic are rolled back before
+         * the outer projection transaction records the reconciliation issue.
+         */
+        await trx.transaction(async (physicalTrx) => {
+          await applyFulfillmentPhysicalRemoval(
+            physicalTrx,
+            domainEvent.shop_id,
+            lasyncroOrderId,
+            canonicalEventTime
+          );
+        });
+      } catch (error) {
+        if (
+          !(error instanceof FulfillmentPhysicalLocationConflict)
+        ) {
+          throw error;
+        }
+
+        await createFulfillmentReconciliationConflict(
+          trx,
+          {
+            shopId: domainEvent.shop_id,
+            sourceDomainEventId: domain_event_id,
+            lasyncroOrderId,
+            occurredAt: canonicalEventTime,
+            conflict: error,
+          }
+        );
+      }
+    }
+
+    await trx('order_revenue_units')
+      .where({ lasyncro_order_id: lasyncroOrderId })
+      .update({ fulfilled_quantity: trx.raw('quantity') });
+  }
+
+  if (fulfilledByVariant) {
+    /**
+     * REV-HARD-05 (line-accurate): demand stays open for every unit Shopify has not fulfilled. A decrease
+     * (cancelled fulfillment) re-opens demand, including after a warehouse-confirmed shipment (W1: Shopify owns it).
+     */
+    for (const [variantId, fulfilled] of fulfilledByVariant) {
+      await trx('order_revenue_units')
+        .where({ lasyncro_order_id: lasyncroOrderId, lasyncro_variant_id: variantId })
+        .update({
+          fulfilled_quantity: allowRevenueRegression
+            ? trx.raw('LEAST(quantity, ?)', [fulfilled])
+            : trx.raw('GREATEST(fulfilled_quantity, LEAST(quantity, ?))', [fulfilled]),
+        });
+    }
+  }
 
   /**
    * SIDE-EFFECT INTENT HOLDER
@@ -283,131 +741,6 @@ export async function handleOrdersFulfilled({
       }
     | undefined;
 
-    /**
-     * MONOTONIC GUARD (CRITICAL)
-     * ---------------------------
-     * Prevents regression:
-     * e.g. fulfilled → pending
-     *
-     * Without this:
-     * - last event wins
-     * - fulfillment collapses to pending
-     */
-    const precedence: Record<string, number> = {
-      pending: 0,
-      processing: 1,
-      partially_fulfilled: 2,
-      fulfilled: 3,
-      cancelled: 4,
-      failed: 5,
-    };
-
-    /**
-     * FULFILLMENT INGESTION (SOURCE OF TRUTH)
-     * ---------------------------------------
-     * Replaces all direct projection writes.
-     *
-     * Guarantees:
-     * - monotonic enforcement
-     * - history consistency
-     * - execution trigger emission
-     */
-    await orderFulfillmentIngestionService.ingestStatus(
-      {
-        lasyncroOrderId,
-        shopId: domainEvent.shop_id,
-        status,
-        canonicalEventTime,
-      },
-      trx
-    );
-
-    debugLog('[FULFILLMENT_INGESTION_COMPLETED]', {
-      lasyncroOrderId,
-      status,
-      eventTime: canonicalEventTime,
-    });
-
-    /**
-     * AGGREGATE MUTATION (RETURNING VERSION — CRITICAL FIX)
-     * ----------------------------------------------------
-     * MUST return the incremented version to avoid stale reads.
-     *
-     * Prevents:
-     * - reconciliation using outdated aggregate_version
-     * - version drift between projection and reconciliation
-     */
-    const [updatedOrder] = await trx('orders')
-      .where({ lasyncro_order_id: lasyncroOrderId })
-      .update({
-        order_updated_at: fulfillmentTimestamp,
-        aggregate_version: trx.raw('aggregate_version + 1'),
-      })
-      .returning(['aggregate_version']);
-
-    /**
-     * REV-HARD-05 — only a genuinely fulfilled state consumes all demand.
-     * Pending/processing/partial updates must preserve remaining quantity
-     * so inventory constraints continue to reflect unfulfilled units.
-     */
-    if (isFulfilled) {
-      const lasyncroEcho =
-        await isLasyncroFulfillmentEcho(
-          trx,
-          lasyncroOrderId,
-          payload.id
-        );
-
-      if (lasyncroEcho) {
-        debugLog('[FULFILLMENT_LASYNCRO_ECHO_PHYSICAL_SKIP]', {
-          eventId: domain_event_id,
-          lasyncroOrderId,
-          shopifyFulfillmentId: payload.id,
-        });
-      } else {
-        try {
-          /**
-           * PHYSICAL APPLICATION SAVEPOINT
-           * ------------------------------
-           * applyFulfillmentPhysicalRemoval may have already touched earlier
-           * lines before a later line proves ambiguous.
-           *
-           * A nested Knex transaction maps to a PostgreSQL savepoint. Any
-           * physical writes made before the diagnostic are rolled back before
-           * the outer projection transaction records the reconciliation issue.
-           */
-          await trx.transaction(async (physicalTrx) => {
-            await applyFulfillmentPhysicalRemoval(
-              physicalTrx,
-              domainEvent.shop_id,
-              lasyncroOrderId,
-              canonicalEventTime
-            );
-          });
-        } catch (error) {
-          if (
-            !(error instanceof FulfillmentPhysicalLocationConflict)
-          ) {
-            throw error;
-          }
-
-          await createFulfillmentReconciliationConflict(
-            trx,
-            {
-              shopId: domainEvent.shop_id,
-              sourceDomainEventId: domain_event_id,
-              lasyncroOrderId,
-              occurredAt: canonicalEventTime,
-              conflict: error,
-            }
-          );
-        }
-      }
-
-      await trx('order_revenue_units')
-        .where({ lasyncro_order_id: lasyncroOrderId })
-        .update({ fulfilled_quantity: trx.raw('quantity') });
-    }
 
     if (!updatedOrder?.aggregate_version) {
       console.error('[AGGREGATE_VERSION_UPDATE_FAILED_FATAL]', {

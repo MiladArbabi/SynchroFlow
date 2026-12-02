@@ -20,6 +20,7 @@ beforeAll(() => {
   process.env.API_URL = process.env.API_URL || 'https://api.test';
   process.env.JWT_SECRET = process.env.JWT_SECRET || 'test_jwt_secret';
 });
+afterAll(async () => { await db.destroy(); });
 
 // ── provisioning (same pattern as pick-exception-allocation-1049.test.ts) ────
 
@@ -273,11 +274,15 @@ async function fixture() {
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-function freeScan(f: Fixture, scannedValue: string, expectedOrderId?: string) {
-  return request(app).post('/api/v1/wms/pack/free-scan').set(auth(f.token)).send({
-    scanned_value: scannedValue,
-    ...(expectedOrderId === undefined ? {} : { expected_lasyncro_order_id: expectedOrderId }),
+const packSessions = new Map<string, string>();
+async function freeScan(f: Fixture, scannedValue: string, expectedOrderId?: string) {
+  const orderId = expectedOrderId ?? ([f.a, f.b].find((o) => o.unitId === scannedValue || o.barcode === scannedValue)?.orderId);
+  const res = await request(app).post('/api/v1/wms/pack/free-scan').set(auth(f.token)).send({
+    scanned_value: scannedValue, ...(expectedOrderId === undefined ? {} : { expected_lasyncro_order_id: expectedOrderId }),
+    pack_session_id: packSessions.get(`${f.batchId}:${orderId}`),
   });
+  if (res.status === 200 && res.body.pack_session?.id) packSessions.set(`${f.batchId}:${res.body.lasyncro_order_id}`, res.body.pack_session.id);
+  return res;
 }
 
 // Full persisted rows include ownership/activity, packed_at, shipped_at and
@@ -317,7 +322,7 @@ async function state(f: Fixture) {
 async function acquireA(f: Fixture) {
   const acquired = await freeScan(f, f.a.unitId);
   expect({ status: acquired.status, body: acquired.body }).toMatchObject({
-    status: 200, body: { type: 'unit_resolved', lasyncro_order_id: f.a.orderId, auto_claimed: true },
+    status: 200, body: { type: 'unit_resolved', lasyncro_order_id: f.a.orderId, auto_claimed: false, session_started: true },
   });
   const acquiredState = await state(f);
   expect(acquiredState.batch).toMatchObject({ status: 'packing', units_packed: 1, packed_by: f.userId });
@@ -342,41 +347,57 @@ async function expectRefusedWithoutMutation(f: Fixture, barcode: string, before:
   // mutations in the RED output instead of stopping at the first status check.
   expect({ deliberate4xx: response.status >= 400 && response.status < 500, state: after })
     .toEqual({ deliberate4xx: true, state: before });
+  return { response, after };
 }
 
 it('wrong LSU with active A refuses B before any Pack mutation', async () => {
   const f = await fixture();
   const before = await acquireA(f);
   expect(before.ows.find((row: any) => row.lasyncro_order_id === f.b.orderId))
-    .toMatchObject({ status: 'packing', packed_at: null });
+    .toMatchObject({ status: 'picked', packed_at: null });
   await expectRefusedWithoutMutation(f, f.b.unitId, before);
 });
 
-it('wrong LSO with active A refuses closure of independently verified B', async () => {
+it('wrong LSO with active A is refused for independently verified, auto-packed B', async () => {
   const f = await fixture();
   await acquireA(f);
-  // Independent acquisition establishes real contents evidence for B; it does
-  // not close B or change the active-A context supplied by the refused request.
+  // Independent acquisition establishes real contents evidence for B. Under
+  // SF-PACK-UX-01 that final verified contents scan closes B on the server
+  // (no LSO scan), and with A already closed it completes the batch. It does
+  // not change the active-A context supplied by the refused request below.
   const verifyB = await freeScan(f, f.b.unitId);
   expect({ status: verifyB.status, body: verifyB.body }).toMatchObject({
-    status: 200, body: { type: 'unit_resolved', lasyncro_order_id: f.b.orderId },
+    status: 200,
+    body: { type: 'unit_resolved', lasyncro_order_id: f.b.orderId, order_packed: true, batch_complete: true },
   });
   const before = await state(f);
-  expect(before.batch).toMatchObject({ status: 'packing', units_packed: 2, pack_completed_at: null });
-  expect(before.ows.find((row: any) => row.lasyncro_order_id === f.b.orderId))
-    .toMatchObject({ status: 'packing', packed_at: null });
+  expect(before.batch).toMatchObject({ status: 'pack_complete', units_packed: 2 });
+  expect(before.batch.pack_completed_at).not.toBeNull();
+  const bBefore = before.ows.find((row: any) => row.lasyncro_order_id === f.b.orderId);
+  expect(bBefore).toMatchObject({ status: 'packed' });
+  expect(bBefore.packed_at).not.toBeNull();
   expect(before.packScans).toHaveLength(2);
-  await expectRefusedWithoutMutation(f, f.b.barcode, before);
+
+  // Real wrong-order LSO with active-A context; full before/after equality is
+  // asserted inside the helper (no persisted state change of any kind).
+  const { response, after } = await expectRefusedWithoutMutation(f, f.b.barcode, before);
+  expect({ status: response.status, body: response.body }).toMatchObject({
+    status: 409, body: { error: 'pack_context_mismatch' },
+  });
+  expect(after.ows.find((row: any) => row.lasyncro_order_id === f.b.orderId)).toEqual(bBefore);
+  expect(after.batch).toEqual(before.batch);
+  expect(after.batch).toMatchObject({ status: 'pack_complete' });
 });
 
-it('matching A context permits its LSO after context-free initial acquisition', async () => {
+it('matching A context refuses a closed-session LSO replay without any new Pack effect', async () => {
   const f = await fixture();
   const before = await acquireA(f);
   const response = await freeScan(f, f.a.barcode, f.a.orderId);
   expect({ status: response.status, body: response.body }).toMatchObject({
-    status: 200, body: { type: 'packed', lasyncro_order_id: f.a.orderId, batch_complete: false },
+    status: 409, body: { error: 'PACK_ORDER_ALREADY_PACKED' },
   });
   const after = await state(f);
+  expect(after).toEqual(before);
   expect(after.ows.find((row: any) => row.lasyncro_order_id === f.a.orderId)?.status).toBe('packed');
   expect(after.ows.find((row: any) => row.lasyncro_order_id === f.b.orderId))
     .toEqual(before.ows.find((row: any) => row.lasyncro_order_id === f.b.orderId));

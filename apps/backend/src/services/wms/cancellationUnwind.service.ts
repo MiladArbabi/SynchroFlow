@@ -192,7 +192,7 @@ export async function unwindCancelledOrder(
       )
       .forUpdate();
 
-  const scannedRows = unwindLineIds.length === 0
+  const scanRows = unwindLineIds.length === 0
     ? []
     : await trx('pick_scan_log')
       .where({
@@ -201,10 +201,40 @@ export async function unwindCancelledOrder(
       })
       .whereIn('lasyncro_line_item_id', unwindLineIds)
       .whereNotNull('reservation_allocation_id')
-      .pluck('reservation_allocation_id');
+      .select('reservation_allocation_id', 'lasyncro_line_item_id', 'quantity_confirmed');
 
   const scanned = new Set<string>(
-    scannedRows.map((id: unknown) => String(id))
+    scanRows.map((row: any) => String(row.reservation_allocation_id))
+  );
+
+  // SF-PACK-CANCELLATION-CLOSURE-001 — physically picked quantity per line,
+  // from confirmed Pick scans of still-owned allocations. A short pick's scan
+  // carries only the units found; its missing slot is NOT physical custody.
+  const ownedAllocationIds = new Set<string>(
+    lockedAllocations.map((a: any) => String(a.allocation_id))
+  );
+  const pickedByLine = new Map<string, number>();
+  for (const row of scanRows) {
+    if (!ownedAllocationIds.has(String(row.reservation_allocation_id))) continue;
+    const lineId = String(row.lasyncro_line_item_id);
+    pickedByLine.set(lineId, (pickedByLine.get(lineId) ?? 0) + Number(row.quantity_confirmed));
+  }
+
+  // 4b. Pack exception recovery custody (acquired, written-off, quarantined).
+  // Read under the order anchor, so a concurrent acquisition or resolution
+  // either committed before this read or will see the cancelled order and
+  // refuse. Quarantined diverted units recover through their own cancelled-
+  // order disposition (packOutboundDisposition), never through this task.
+  const recovery = await loadPackRecoveryCustody(trx, shopId, lasyncroOrderId, unwindLineIds);
+
+  // 4c. Residual reservations of short-picked, still-owned allocations.
+  // Cancellation ends the fulfillment requirement, so the unpicked residual
+  // is released (reservation only: on-hand is untouched, nothing is written
+  // off). The allocation-scoped key is shared with Pick, located recovery and
+  // loss settlement, so the residual is released at most once by any path.
+  // The missing discrepancy itself stays open for investigation.
+  const residualReleases = await planResidualReleases(
+    trx, shopId, lockedAllocations.filter((a: any) => scanned.has(String(a.allocation_id)))
   );
 
   // 5. Release still-owned unscanned allocations, variant + location order.
@@ -216,7 +246,15 @@ export async function unwindCancelledOrder(
       return left < right ? -1 : left > right ? 1 : 0;
     });
 
-  for (const allocation of releasable) {
+  const releaseItems = [
+    ...releasable.map((a: any) => ({ allocation: a, quantity: Number(a.quantity), deleteAllocation: true })),
+    ...residualReleases.map((r) => ({ allocation: r.allocation, quantity: r.quantity, deleteAllocation: false })),
+  ].sort((x, y) => {
+    const key = (a: any) => `${a.lasyncro_variant_id}\u0000${a.location_code}\u0000${a.allocation_id}`;
+    return key(x.allocation) < key(y.allocation) ? -1 : key(x.allocation) > key(y.allocation) ? 1 : 0;
+  });
+
+  for (const { allocation, quantity, deleteAllocation } of releaseItems) {
     const releasedAt = new Date();
 
     const insertedRelease = await trx('inventory_movements')
@@ -225,7 +263,7 @@ export async function unwindCancelledOrder(
         lasyncro_variant_id: allocation.lasyncro_variant_id,
         shop_id: shopId,
         movement_type: 'reservation_release',
-        quantity_delta: -Number(allocation.quantity),
+        quantity_delta: -quantity,
         location_code: allocation.location_code,
         reference_type: 'pick_reservation_allocation',
         reference_id: allocation.allocation_id,
@@ -246,7 +284,7 @@ export async function unwindCancelledOrder(
       .returning('lasyncro_inventory_movement_id');
 
     if (insertedRelease.length === 1) {
-      const releasedQuantity = Number(allocation.quantity);
+      const releasedQuantity = quantity;
 
       const updatedTruthRows = await trx('inventory_truth')
         .where({
@@ -275,12 +313,15 @@ export async function unwindCancelledOrder(
       }
     }
 
-    await trx('pick_reservation_allocations')
-      .where({
-        shop_id: shopId,
-        allocation_id: allocation.allocation_id,
-      })
-      .delete();
+    // Scanned allocations are retained: pick_scan_log references them.
+    if (deleteAllocation) {
+      await trx('pick_reservation_allocations')
+        .where({
+          shop_id: shopId,
+          allocation_id: allocation.allocation_id,
+        })
+        .delete();
+    }
   }
 
   // 6. Per-line retention / Problem Center / status, on already-locked rows.
@@ -300,7 +341,21 @@ export async function unwindCancelledOrder(
       (a: any) => String(a.lasyncro_line_item_id) === line.lasyncro_line_item_id
     );
 
+    // Only physically recoverable stock is credited (via re_stow).
+    const retainedQty = physicalRetainedQuantity({
+      pickedQuantity: pickedByLine.get(line.lasyncro_line_item_id) ?? 0,
+      ...(recovery.get(line.lasyncro_line_item_id) ?? EMPTY_RECOVERY),
+    });
+
     if (allocations.length === 0) {
+      if (retainedQty > 0 && (status === null || RETAIN_STATUSES.includes(status))) {
+        await raiseProblemTask(trx, {
+          shopId,
+          lasyncroOrderId,
+          lasyncroVariantId: line.lasyncro_variant_id,
+          quantity: retainedQty,
+        });
+      }
       await markLineCancelled(trx, shopId, line.lasyncro_line_item_id);
       continue;
     }
@@ -323,10 +378,6 @@ export async function unwindCancelledOrder(
       });
     }
 
-    const retainedQty = allocations
-      .filter((a: any) => scanned.has(String(a.allocation_id)))
-      .reduce((sum: number, a: any) => sum + Number(a.quantity), 0);
-
     if (retainedQty > 0 && (status === null || RETAIN_STATUSES.includes(status))) {
       await raiseProblemTask(trx, {
         shopId,
@@ -340,6 +391,117 @@ export async function unwindCancelledOrder(
   }
 
   await detachCancelledOrderFromBatch(trx, shopId, lasyncroOrderId, scope.memberBatchId);
+}
+
+/**
+ * Physically recoverable quantity for one cancelled line:
+ *   picked (confirmed Pick scan quantity — short picks count only units found)
+ *   + acquired (located originals and replacements: real stock removed from a bin)
+ *   − written off (committed resolutions; already out of stock, no second credit)
+ *   − quarantined (diverted units still in Problem Bin custody; they recover
+ *     through their own cancelled-order disposition)
+ * Unlocated missing units never appear (they were never picked), and a
+ * missing loss settled as shrinkage is likewise outside the picked quantity.
+ * A negative balance is evidence corruption and fails closed.
+ */
+export interface PhysicalRetentionEvidence {
+  pickedQuantity: number;
+  acquiredQuantity: number;
+  writtenOffQuantity: number;
+  quarantinedQuantity: number;
+}
+
+const EMPTY_RECOVERY = { acquiredQuantity: 0, writtenOffQuantity: 0, quarantinedQuantity: 0 };
+
+export function physicalRetainedQuantity(e: PhysicalRetentionEvidence): number {
+  const values = [e.pickedQuantity, e.acquiredQuantity, e.writtenOffQuantity, e.quarantinedQuantity];
+  if (values.some((n) => !Number.isSafeInteger(n) || n < 0)) {
+    throw new Error('[CANCEL_UNWIND] PACK_RECOVERY_EVIDENCE_INVALID');
+  }
+  const retained = e.pickedQuantity + e.acquiredQuantity - e.writtenOffQuantity - e.quarantinedQuantity;
+  if (retained < 0) throw new Error('[CANCEL_UNWIND] PACK_RECOVERY_EVIDENCE_INVALID');
+  return retained;
+}
+
+/** Unpicked residual of each scanned allocation (allocation − every release). */
+async function planResidualReleases(
+  trx: Knex.Transaction,
+  shopId: number,
+  allocations: any[]
+): Promise<{ allocation: any; quantity: number }[]> {
+  const out: { allocation: any; quantity: number }[] = [];
+  for (const allocation of allocations) {
+    const exceptions = await trx('pick_exceptions')
+      .where({ shop_id: shopId, reservation_allocation_id: allocation.allocation_id })
+      .pluck('pick_exception_id');
+    const released = await trx('inventory_movements')
+      .where({
+        shop_id: shopId,
+        movement_type: 'reservation_release',
+        lasyncro_variant_id: allocation.lasyncro_variant_id,
+        location_code: allocation.location_code,
+      })
+      .where((q: Knex.QueryBuilder) => q
+        .where({ reference_type: 'pick_reservation_allocation', reference_id: allocation.allocation_id })
+        .orWhere((e: Knex.QueryBuilder) => e.where({ reference_type: 'pick_exception' }).whereIn('reference_id', exceptions)))
+      .sum({ q: 'quantity_delta' })
+      .first();
+    const residual = Number(allocation.quantity) + Number(released?.q ?? 0);
+    if (!Number.isSafeInteger(residual) || residual < 0) {
+      throw new Error(`[CANCEL_UNWIND] RESIDUAL_RESERVATION_INVALID allocation=${allocation.allocation_id}`);
+    }
+    if (residual > 0) out.push({ allocation, quantity: residual });
+  }
+  return out;
+}
+
+async function loadPackRecoveryCustody(
+  trx: Knex.Transaction,
+  shopId: number,
+  lasyncroOrderId: string,
+  lineIds: string[]
+): Promise<Map<string, typeof EMPTY_RECOVERY>> {
+  const out = new Map<string, typeof EMPTY_RECOVERY>();
+  if (process.env.PACK_EXCEPTION_CYCLES_ENABLED !== 'true' || lineIds.length === 0) return out;
+  const bump = (lineId: string, key: keyof typeof EMPTY_RECOVERY, q: number) => {
+    if (!lineIds.includes(lineId)) return;
+    const row = out.get(lineId) ?? { ...EMPTY_RECOVERY };
+    row[key] += q;
+    out.set(lineId, row);
+  };
+
+  // Immutable rows (sf_app has no UPDATE grant, so no row lock). Every
+  // acquisition writer holds the same orders anchor this unwind holds.
+  const acquired = await trx('pack_replacement_acquisitions')
+    .where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId })
+    .whereIn('lasyncro_line_item_id', lineIds)
+    .orderBy('operation_id')
+    .select('lasyncro_line_item_id', 'quantity');
+  for (const a of acquired) bump(String(a.lasyncro_line_item_id), 'acquiredQuantity', Number(a.quantity));
+
+  const resolutions = await trx('pack_order_resolution_events')
+    .where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId })
+    .select('result');
+  for (const r of resolutions) {
+    for (const d of r.result?.outboundDispositions ?? []) {
+      if (d?.disposition === 'damaged') bump(String(d.line_item_id), 'writtenOffQuantity', 1);
+    }
+  }
+
+  const quarantined = await trx('problem_bin_registration_operations as r')
+    .where({ 'r.shop_id': shopId })
+    .whereRaw("r.result->>'custody_basis' = 'outbound'")
+    .whereRaw("r.result->>'order_id' = ?", [lasyncroOrderId])
+    .whereNotExists(
+      trx('problem_bin_registration_resolutions as z')
+        .select(trx.raw('1'))
+        .whereRaw('z.shop_id = r.shop_id')
+        .whereRaw('z.registration_id = r.operation_id')
+    )
+    .select(trx.raw("r.result->>'line_item_id' AS line_item_id"));
+  for (const q of quarantined) bump(String(q.line_item_id), 'quarantinedQuantity', 1);
+
+  return out;
 }
 
 /**
@@ -430,7 +592,7 @@ async function markLineCancelled(
  * returnJobs.service.ts:402 and :497). Do not re-invent — the sequence is
  * per-shop and must stay monotonic.
  */
-async function raiseProblemTask(
+export async function raiseProblemTask(
   trx: Knex.Transaction,
   input: {
     shopId: number;
@@ -438,7 +600,7 @@ async function raiseProblemTask(
     lasyncroVariantId: string;
     quantity: number;
   }
-): Promise<void> {
+): Promise<string> {
   const { shopId, lasyncroOrderId, lasyncroVariantId, quantity } = input;
 
   const seqResult = await trx.raw(
@@ -456,7 +618,7 @@ async function raiseProblemTask(
 
   const probLabel = `PROB-${shopId}-${String(seqRow.prob_label_sequence).padStart(4, '0')}`;
 
-  await trx('problem_center_tasks').insert({
+  const [inserted] = await trx('problem_center_tasks').insert({
     shop_id: shopId,
     status: 'open',
     source: 'pick',
@@ -468,7 +630,7 @@ async function raiseProblemTask(
     exception_type: 'order_cancelled',
     problem_bin_location: seqRow.problem_bin_location,
     notes: probLabel,
-  });
+  }).returning('problem_task_id');
 
   console.info('[CANCEL_UNWIND_PROBLEM_TASK_RAISED]', {
     shopId,
@@ -477,4 +639,6 @@ async function raiseProblemTask(
     quantity,
     probLabel,
   });
+
+  return String(inserted?.problem_task_id ?? inserted);
 }

@@ -249,24 +249,61 @@ function problemCenterTasks(f: Fixture) {
     .set(auth(f.token));
 }
 
-function claimPack(f: Fixture) {
-  return request(app).post(`/api/v1/wms/batch/${f.batchId}/pack/claim`).set(auth(f.token)).send({});
+async function claimPack(f: Fixture) {
+  // Real per-order starts: the deficient order is decision-only, never Pack-authorized.
+  const healthy = await openPackOrder(f, f.healthy.orderId);
+  await openPackOrder(f, f.affected.orderId);
+  return healthy;
 }
 
-function packScan(f: Fixture, orderId: string, lineItemId: string, variantId: string, quantity: number) {
+/**
+ * SF-PACK-B2-1 (contract r6 §L2.11; DECISION-ACCESS-CORRECTION-001) — setup only.
+ * Pack ownership is per order: opening an order returns its session, and every
+ * consequential Pack write presents it (B2-S11). A Pick-deficit order opens as a
+ * decision-only session. Helpers send a session only for an order opened here,
+ * so tests that never open an order send exactly what they sent before.
+ */
+const packSessions = new Map<string, string>();
+const sessionFor = (f: Fixture, orderId?: string) =>
+  (orderId ? packSessions.get(`${f.batchId}:${orderId}`) : undefined);
+
+async function openPackOrder(f: Fixture, orderId: string) {
+  const res = await request(app).post(`/api/v1/wms/batch/${f.batchId}/pack/orders/${orderId}/open`)
+    .set(auth(f.token)).send({});
+  if (res.status === 200 && typeof res.body?.pack_session?.id === 'string') {
+    packSessions.set(`${f.batchId}:${orderId}`, res.body.pack_session.id);
+  }
+  return res;
+}
+
+/**
+ * Generic Pack (count) scan. SF-PACK-LSU-ENFORCEMENT-01 / UQ-07: the generic
+ * channel requires a product barcode, resolved server-side — the variant's
+ * real barcode is sent so every refusal below is the authorization/evidence
+ * gate under test, never a missing barcode. Lines whose units were LSU-scanned
+ * at Pick are verified by exact LSU free-scan (UQ-01 Option D rule 2).
+ */
+async function packScan(f: Fixture, orderId: string, lineItemId: string, variantId: string, quantity: number) {
+  const variant = await withTenant(f.shopId, (trx) =>
+    trx('variants').where({ shop_id: f.shopId, lasyncro_variant_id: variantId }).first('barcode'));
   return request(app).post('/api/v1/wms/pack/scan').set(auth(f.token)).send({
     pick_batch_id: f.batchId,
     lasyncro_order_id: orderId,
     lasyncro_line_item_id: lineItemId,
     lasyncro_variant_id: variantId,
     quantity_confirmed: quantity,
+    scanned_value: variant?.barcode,
+    pack_session_id: sessionFor(f, orderId),
   });
 }
 
-function freeScan(f: Fixture, scannedValue: string) {
-  return request(app).post('/api/v1/wms/pack/free-scan').set(auth(f.token)).send({
-    scanned_value: scannedValue,
+async function freeScan(f: Fixture, scannedValue: string, orderId?: string) {
+  const resolvedOrderId = orderId ?? ([f.healthy, f.affected].find((o) => o.unitId === scannedValue || o.barcode === scannedValue)?.orderId);
+  const res = await request(app).post('/api/v1/wms/pack/free-scan').set(auth(f.token)).send({
+    scanned_value: scannedValue, pack_session_id: sessionFor(f, resolvedOrderId),
   });
+  if (res.status === 200 && res.body.pack_session?.id) packSessions.set(`${f.batchId}:${res.body.lasyncro_order_id}`, res.body.pack_session.id);
+  return res;
 }
 
 function completePack(f: Fixture) {
@@ -286,6 +323,7 @@ function raiseDecision(
     lasyncro_line_item_id: lineItemId,
     exception_type: exceptionType,
     question,
+    pack_session_id: sessionFor(f, orderId),
   });
 }
 
@@ -603,6 +641,8 @@ it('A — a pick-deficient order is withheld from ready-to-pack, stays in its ba
 it('B — an owner hold/reject decision holds the order in its batch and never requeues it to Order Pool or Blocked Orders', async () => {
   const f = await fixture();
 
+  // Setup (r6): the deficit order is opened as a decision-only session first.
+  await openPackOrder(f, f.affected.orderId);
   const raised = await raiseDecision(
     f, f.affected.orderId, f.affected.shortLineItemId, 'hold_and_requeue'
   );
@@ -828,6 +868,8 @@ it('F — an invoice scan cannot close the parcel for an unauthorized deficient 
 it('G — approved partial shipment authorizes exactly the physically picked quantity and never fabricates the missing units', async () => {
   const f = await fixture();
 
+  // Setup (r6): the deficit order is opened as a decision-only session first.
+  await openPackOrder(f, f.affected.orderId);
   const raised = await raiseDecision(
     f, f.affected.orderId, f.affected.shortLineItemId, 'ship_partial'
   );
@@ -841,7 +883,9 @@ it('G — approved partial shipment authorizes exactly the physically picked qua
   expect(resolved.status).toBe(200);
   expect(resolved.body.request).toMatchObject({ status: 'approved', partial_shipment: true });
 
-  expect((await claimPack(f)).status).toBe(200);
+  // Retargeted (r6 B2-S1; the batch claim is retired): the same order session
+  // resumes now that the order is authorized.
+  expect((await openPackOrder(f, f.affected.orderId)).status).toBe(200);
 
   // Authorization never exceeds physical Pick evidence: 1 unit was picked,
   // 3 were ordered.
@@ -851,10 +895,9 @@ it('G — approved partial shipment authorizes exactly the physically picked qua
   expectFailClosed(overScan);
   expect(scansForOrder(await state(f), f.affected.orderId)).toEqual([]);
 
-  // The authorized partial quantity packs normally.
-  expect(
-    (await packScan(f, f.affected.orderId, f.affected.fullLineItemId, f.affected.fullVariantId, 1)).status
-  ).toBe(201);
+  // The authorized partial quantity packs normally. The full line's unit was
+  // LSU-scanned at Pick, so Pack verifies that exact LSU (Option D rule 2).
+  expect((await freeScan(f, f.affected.unitId, f.affected.orderId)).status).toBe(200);
   expect(
     (await packScan(f, f.affected.orderId, f.affected.shortLineItemId, f.affected.shortVariantId, 1)).status
   ).toBe(201);
@@ -868,9 +911,15 @@ it('G — approved partial shipment authorizes exactly the physically picked qua
     expect.objectContaining({ quantity_confirmed: 1, status: 'confirmed' }),
   ]);
 
-  // Closure must not demand an impossible scan for the missing units.
-  const close = await freeScan(f, f.affected.barcode);
-  expect(close.status).toBe(200);
+  // Closure must not demand an impossible scan for the missing units: the last
+  // authorized contents scan already closed Pack (SF-PACK-UX-01 auto-closure).
+  expect(owsFor(afterScans, f.affected.orderId)).toBe('packed');
+  // Retargeted (r6 §L2.11 UX distinction; RED S16): a legacy invoice scan of a
+  // packed order answers "Order already packed." (409) with zero writes,
+  // instead of the pre-r6 200 no-op.
+  const close = await freeScan(f, f.affected.barcode, f.affected.orderId);
+  expect({ status: close.status, error: close.body?.error })
+    .toEqual({ status: 409, error: 'PACK_ORDER_ALREADY_PACKED' });
   expect(owsFor(await state(f), f.affected.orderId)).toBe('packed');
 });
 
@@ -883,11 +932,14 @@ it('H — the batch cannot reach pack_complete while a member order still carrie
 
   expect((await claimPack(f)).status).toBe(200);
 
-  // Healthy work completes normally.
-  expect(
-    (await packScan(f, f.healthy.orderId, f.healthy.lineItemId, f.healthy.variantId, 1)).status
-  ).toBe(201);
-  expect((await freeScan(f, f.healthy.barcode)).status).toBe(200);
+  // Healthy work completes normally (its unit was LSU-scanned at Pick, so Pack
+  // verifies that exact LSU — Option D rule 2).
+  expect((await freeScan(f, f.healthy.unitId)).status).toBe(200);
+  const beforeReplay = await state(f);
+  const replay = await freeScan(f, f.healthy.barcode);
+  expect({ status: replay.status, error: replay.body.error })
+    .toEqual({ status: 409, error: 'PACK_ORDER_ALREADY_PACKED' });
+  expect(await state(f)).toEqual(beforeReplay);
 
   // The deficient order is never authorized — no pack_decision_requests row.
   await packScan(f, f.affected.orderId, f.affected.fullLineItemId, f.affected.fullVariantId, 1);

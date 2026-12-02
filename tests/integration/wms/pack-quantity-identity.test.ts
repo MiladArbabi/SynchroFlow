@@ -310,12 +310,17 @@ async function fixture() {
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-function freeScan(f: Fixture, scannedValue: string, active = true) {
-  return request(app).post('/api/v1/wms/pack/free-scan').set(auth(f.token)).send({
-    scanned_value: scannedValue,
-    ...(active ? { expected_lasyncro_order_id: f.orderId } : {}),
+const packSessions = new Map<string, string>();
+async function freeScan(f: Fixture, scannedValue: string, active = true) {
+  const orderId = f.orderId;
+  const res = await request(app).post('/api/v1/wms/pack/free-scan').set(auth(f.token)).send({
+    scanned_value: scannedValue, ...(active ? { expected_lasyncro_order_id: f.orderId } : {}),
+    pack_session_id: packSessions.get(`${f.batchId}:${orderId}`),
   });
+  if (res.status === 200 && res.body.pack_session?.id) packSessions.set(`${f.batchId}:${res.body.lasyncro_order_id}`, res.body.pack_session.id);
+  return res;
 }
+
 async function readOrder(f: Fixture) {
   const response = await request(app).get(`/api/v1/wms/batch/${f.batchId}/orders`).set(auth(f.token));
   expect(response.status).toBe(200);
@@ -367,7 +372,7 @@ async function firstScan(f: Fixture) {
   const after = await state(f);
   capture('first_exact_lsu', f, after, response);
   expect({ status: response.status, body: response.body }).toMatchObject({
-    status: 200, body: { type: 'unit_resolved', lasyncro_order_id: f.orderId, auto_claimed: true },
+    status: 200, body: { type: 'unit_resolved', lasyncro_order_id: f.orderId, auto_claimed: false, session_started: true },
   });
   expect(packedQuantity(after)).toBe(1);
   expect(packedQuantity(after)).toBeLessThanOrEqual(pickedQuantity(after));

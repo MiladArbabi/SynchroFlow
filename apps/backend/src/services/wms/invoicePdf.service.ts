@@ -50,7 +50,7 @@ export interface InvoiceLineItem {
 
 export interface InvoiceShop {
   name: string;
-  shop_domain: string;
+  shop_domain: string | null;
   base_currency: string;
 }
 
@@ -134,7 +134,10 @@ export async function generateInvoicePdf(
 
   // ── Sender info (left) ───────────────────────────────────────────────────────
   drawText(page, shop.name, MARGIN, y, fontBold, 11);
-  drawText(page, shop.shop_domain, MARGIN, y - 14, fontRegular, 8, GREY);
+  const shopDomain = shop.shop_domain?.trim();
+  if (shopDomain) {
+    drawText(page, shopDomain, MARGIN, y - 14, fontRegular, 8, GREY);
+  }
 
   // ── Receiver info (right) ────────────────────────────────────────────────────
   const receiverX = MARGIN + COL_WIDTH / 2;
@@ -313,7 +316,9 @@ export async function generateInvoicePdf(
   });
   drawText(
     page,
-    `Thank you for your order. For returns or queries, contact ${shop.shop_domain}`,
+    shopDomain
+      ? `Thank you for your order. For returns or queries, contact ${shopDomain}`
+      : 'Thank you for your order.',
     MARGIN,
     footerY,
     fontRegular,

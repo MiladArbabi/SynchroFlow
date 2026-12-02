@@ -11,6 +11,8 @@ const knexConfig = (await import(
 
 import knex, { type Knex } from 'knex';
 import { execSync } from 'child_process';
+import { resolveHistoricalConvergence } from './historicalMigrationConvergence.js';
+import { HISTORICAL_CONVERGENCE_PLANS } from './historicalMigrationPlans.js';
 
 /**
  * MIGRATION RUNNER WITH CHECKSUM ENFORCEMENT
@@ -63,7 +65,11 @@ async function validateChecksums(connection: Knex): Promise<void> {
   }
 }
 
-function assertProtectedOrder(files: string[], completed: string[]): string[] {
+function assertProtectedOrder(
+  files: string[],
+  completed: string[],
+  historicalTail = false
+): string[] {
   const boundaryIndex = files.indexOf(RECONNECT_BOUNDARY);
   const correctionIndex = files.indexOf(RECONNECT_CORRECTION);
   const laterCompleted = completed.filter(file => file > RECONNECT_CORRECTION);
@@ -82,10 +88,110 @@ function assertProtectedOrder(files: string[], completed: string[]): string[] {
       (laterCompleted.length > 0 &&
         (!completed.includes(RECONNECT_CORRECTION) ||
           completed.indexOf(laterCompleted[0]) < completed.indexOf(RECONNECT_CORRECTION))) ||
-      laterCompleted.some((file, index) => file !== laterFiles[index])) {
+      (!historicalTail &&
+        laterCompleted.some((file, index) => file !== laterFiles[index]))) {
     throw new Error('[PROTECTED_MIGRATION_TAIL_INVALID] unsupported migration ordering');
   }
   return [RECONNECT_BOUNDARY, RECONNECT_CORRECTION].filter(file => !completed.includes(file));
+}
+
+async function resolveMigrationOrder(
+  connection: Knex,
+  files: string[],
+  completed: string[]
+): Promise<{
+  protectedPending: string[];
+  pendingTail: string[];
+  planId: string | null;
+}> {
+  const laterFiles = files.filter(file => file > RECONNECT_CORRECTION);
+  const laterCompleted = completed.filter(file => file > RECONNECT_CORRECTION);
+  const divergent = laterCompleted.some(
+    (file, index) => file !== laterFiles[index]
+  );
+
+  const protectedPending = assertProtectedOrder(
+    files, completed, divergent
+  );
+
+  if (!divergent) {
+    // An explicit convergence request must never silently
+    // fall through to ordinary chronological execution.
+    if (process.env.SF_HISTORICAL_CONVERGENCE_PLAN !== undefined) {
+      throw new Error('[HISTORICAL_CONVERGENCE_HISTORY_MISMATCH]');
+    }
+    return {
+      protectedPending,
+      pendingTail: laterFiles.filter(file => !completed.includes(file)),
+      planId: null
+    };
+  }
+
+  const refuse = (): never => {
+    throw new Error('[HISTORICAL_CONVERGENCE_TARGET_NOT_ADMITTED]');
+  };
+
+  if (protectedPending.length !== 0) refuse();
+
+  // Divergent histories require explicit admission.
+  // Shared development remains disabled pending verified target identity.
+  const requestedPlan = process.env.SF_HISTORICAL_CONVERGENCE_PLAN;
+
+  if (
+    (env !== 'development' && env !== 'test') ||
+    requestedPlan !== 'isolated_pack_validation'
+  ) refuse();
+
+  const config = knexConfig[env].connection;
+
+  if (
+    !config ||
+    !['127.0.0.1', 'localhost', '::1'].includes(config.host) ||
+    Number(config.port) !== 55432 ||
+    config.database !== 'synchroflow_test_pack_b21'
+  ) refuse();
+
+  const identity = await connection.raw(`
+    SELECT current_database() AS database,
+           system_identifier::text AS cluster
+    FROM pg_catalog.pg_control_system()
+  `);
+
+  if (
+    identity.rows.length !== 1 ||
+    identity.rows[0].database !== 'synchroflow_test_pack_b21' ||
+    identity.rows[0].cluster !== '7712883809973899303'
+  ) refuse();
+
+  if (!(await connection.schema.withSchema('public')
+    .hasTable('migration_checksums'))) {
+    throw new Error('[HISTORICAL_CONVERGENCE_CHECKSUM_LEDGER_MISSING]');
+  }
+
+  const checksums = await connection('public.migration_checksums')
+    .select('name', 'checksum');
+
+  const artifactChecksums = new Map(
+    files.map(name => [
+      name, hashFile(path.join(MIGRATIONS_DIR, name))
+    ])
+  );
+
+  const result = resolveHistoricalConvergence({
+    files,
+    completed,
+    checksums,
+    artifactChecksums,
+    plans: HISTORICAL_CONVERGENCE_PLANS.filter(
+      plan => plan.id === requestedPlan
+    )
+  });
+
+  return {
+    protectedPending,
+    pendingTail: result.pending,
+    planId: result.planId
+  };
 }
 
 function assertNoTransactionControl(sql: string): void {
@@ -113,7 +219,7 @@ async function migrateWithProtectedTail(files: string[]): Promise<void> {
   const completed = await db.schema.withSchema('public').hasTable('knex_migrations')
     ? (await db('public.knex_migrations').select('name').orderBy('id')).map(row => row.name as string)
     : [];
-  assertProtectedOrder(files, completed);
+  const initialOrder = await resolveMigrationOrder(db, files, completed);
   // An evolution may never be applied without its predecessor. Checked before
   // any migration (including the historic pre-0212 batch) can run.
   for (const [index, name] of SECURITY_EVOLUTIONS.entries()) {
@@ -135,7 +241,9 @@ async function migrateWithProtectedTail(files: string[]): Promise<void> {
   // Knex 3.3.0 Migrator.before() bounds the historic batch strictly before 0212.
   // Unlike unrestricted latest(), its mixed transaction policy cannot commit
   // 0212 separately. Preserve that historic policy on the pre-boundary files.
-  await db.migrate.before({ name: RECONNECT_BOUNDARY });
+  if (initialOrder.planId === null) {
+    await db.migrate.before({ name: RECONNECT_BOUNDARY });
+  }
 
   const modules = new Map<string, {
     config?: { transaction?: boolean };
@@ -175,7 +283,10 @@ async function migrateWithProtectedTail(files: string[]): Promise<void> {
     }
     await trx('public.knex_migrations_lock').update({ is_locked: 1 });
     const applied = await trx('public.knex_migrations').select('name').orderBy('id');
-    const pending = assertProtectedOrder(files, applied.map(row => row.name as string));
+    const order = await resolveMigrationOrder(
+      trx, files, applied.map(row => row.name as string)
+    );
+    const pending = order.protectedPending;
     await validateChecksums(trx);
     if (!(await trx.schema.withSchema('public').hasTable('migration_checksums'))) {
       throw new Error('[PROTECTED_MIGRATION_TAIL_INVALID] checksum ledger missing');
@@ -210,10 +321,14 @@ async function migrateWithProtectedTail(files: string[]): Promise<void> {
     // stored value and is checked again before the enclosing COMMIT.
     const ledger = (await trx('public.knex_migrations').select('name').orderBy('id'))
       .map(row => row.name as string);
-    for (const name of ledger) {
-      await trx('public.migration_checksums').insert({
-        name, checksum: hashFile(path.join(MIGRATIONS_DIR, name)),
-      }).onConflict('name').ignore();
+    // Never manufacture missing historical checksum evidence
+    // for an admitted divergent history.
+    if (order.planId === null) {
+      for (const name of ledger) {
+        await trx('public.migration_checksums').insert({
+          name, checksum: hashFile(path.join(MIGRATIONS_DIR, name)),
+        }).onConflict('name').ignore();
+      }
     }
     await validateChecksums(trx);
     await securityFor(ledger)(migrationConnection);
@@ -261,8 +376,8 @@ async function reconnectCatalogSnapshot(connection: Knex): Promise<string> {
 async function migrateAfterCorrection(
   files: string[], securityFor: SecurityFor
 ): Promise<void> {
-  for (const name of files.filter(file => file > RECONNECT_CORRECTION)) {
-    await db.transaction(async trx => {
+  while (true) {
+    const migrated = await db.transaction(async trx => {
       await trx.raw('LOCK TABLE public.knex_migrations_lock IN EXCLUSIVE MODE');
       const lockRows = await trx('public.knex_migrations_lock').select('is_locked').forUpdate();
       if (lockRows.length !== 1 || lockRows[0].is_locked !== 0) {
@@ -271,13 +386,17 @@ async function migrateAfterCorrection(
       await trx('public.knex_migrations_lock').update({ is_locked: 1 });
       const completed = (await trx('public.knex_migrations').select('name').orderBy('id'))
         .map(row => row.name as string);
-      if (assertProtectedOrder(files, completed).length !== 0) {
+      const order = await resolveMigrationOrder(trx, files, completed);
+      if (order.protectedPending.length !== 0) {
         throw new Error('[PROTECTED_MIGRATION_TAIL_INVALID] correction must commit first');
       }
       await validateChecksums(trx);
       // Before 0216 this is the original 0215 contract, including for 0216 itself.
       await securityFor(completed)(trx);
-      if (!completed.includes(name)) {
+      // Select the next migration from the authoritative ledger
+      // while holding the existing migration lock.
+      const name = order.pendingTail[0];
+      if (name !== undefined) {
         const migration = await import(pathToFileURL(path.join(MIGRATIONS_DIR, name)).href);
         if ((migration.config?.transaction !== undefined && migration.config.transaction !== true) ||
             typeof migration.up !== 'function' || typeof migration.down !== 'function') {
@@ -318,10 +437,12 @@ async function migrateAfterCorrection(
         await validateChecksums(trx);
         const registered = (await trx('public.knex_migrations').select('name').orderBy('id'))
           .map(row => row.name as string);
-        assertProtectedOrder(files, registered);
+        await resolveMigrationOrder(trx, files, registered);
       }
       await trx('public.knex_migrations_lock').update({ is_locked: 0 });
+      return name !== undefined;
     });
+    if (!migrated) break;
   }
 }
 

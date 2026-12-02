@@ -246,6 +246,57 @@ export class OrderFulfillmentIngestionService {
         .onConflict(['lasyncro_order_id', 'status', 'event_occurred_at'])
         .ignore();
   }
+
+  /**
+   * SOURCE-SPECIFIC REGRESSION: fulfilled → partially_fulfilled
+   * (SF-PACK-B2-1-FULFILLMENT-INTEGRITY-033, owner decision on contract 031 C4)
+   * -----------------------------------------------------------------------
+   * The only permitted downgrade. Callable only by the Shopify fulfillment projector after it recomputed per-line
+   * fulfilled quantities from the 0238 ledger and found that a fulfillment cancellation left some units unfulfilled.
+   * The caller MUST have already ruled out an independently confirmed warehouse shipment.
+   *
+   * Applies only when the current status is exactly 'fulfilled'. fulfilled_at is cleared so a later re-fulfillment
+   * records its own completion time instead of the cancelled one.
+   */
+  async regressFulfilledToPartialFromShopifyEvidence(
+    input: {
+      lasyncroOrderId: string;
+      canonicalEventTime: Date;
+    },
+    executor: Knex | Knex.Transaction = db
+  ): Promise<boolean> {
+    const { lasyncroOrderId, canonicalEventTime } = input;
+
+    /**
+     * The 0239 monotonic trigger silently keeps the old row (RETURN OLD) when the regression is not backed by
+     * Shopify ledger evidence. The row count is still 1 then, so the persisted status decides — history is only
+     * appended when the regression actually took effect.
+     */
+    const updated = await executor('order_fulfillment_status')
+      .where({ lasyncro_order_id: lasyncroOrderId, status: 'fulfilled' })
+      .update({
+        status: 'partially_fulfilled',
+        status_updated_at: canonicalEventTime,
+        fulfilled_at: null,
+      })
+      .returning('status');
+
+    if (!updated.some((row: { status: string }) => row.status === 'partially_fulfilled')) {
+      return false;
+    }
+
+    await executor('order_fulfillment_history')
+      .insert({
+        lasyncro_fulfillment_event_id: crypto.randomUUID(),
+        lasyncro_order_id: lasyncroOrderId,
+        status: 'partially_fulfilled',
+        event_occurred_at: canonicalEventTime,
+      })
+      .onConflict(['lasyncro_order_id', 'status', 'event_occurred_at'])
+      .ignore();
+
+    return true;
+  }
 }
 
 export default new OrderFulfillmentIngestionService();

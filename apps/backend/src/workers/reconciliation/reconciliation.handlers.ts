@@ -16,6 +16,7 @@ import type { Decision } from '../../domain/decision/Decision.js';
 // Command Bus (single decision authority)
 // CRITICAL: Reconciliation must not create decisions directly
 import { dispatchCommand } from '../../domain/command/command.bus.js';
+import { isOrderBeyondShipRecommendation } from '../../services/orders/shipRecommendationGate.js';
 
 /**
  * ARCHITECTURAL RULE — DECISION AUTHORITY
@@ -501,10 +502,8 @@ export async function reconcileOrderFulfillment(
      * Fetched separately — order_fulfillment_status is a distinct
      * projection table, not part of the risk snapshot.
      */
-    const fulfillmentStatus = await trx('order_fulfillment_status')
-      .where({ lasyncro_order_id: lasyncroOrderId })
-      .first();
-    const isAlreadyFulfilled = fulfillmentStatus?.status === 'fulfilled';
+    // SF-PACK-B2-1 W1: commercially fulfilled OR fully physically shipped (see isOrderBeyondShipRecommendation).
+    const isAlreadyFulfilled = await isOrderBeyondShipRecommendation(trx, lasyncroOrderId);
 
     // Holds reused decisions ONLY (new decisions are created via Command Bus)
     let decisions: Decision[] | undefined;

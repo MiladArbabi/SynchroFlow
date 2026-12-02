@@ -26,13 +26,45 @@ import type {
   CarrierTrackingObservationInput,
   ProviderTrackingResult,
   ICarrierTrackingProvider,
+  ReconcileLabelInput,
+  CarrierReconcileResult,
 } from './ICarrierProvider.js';
 
 const SENDCLOUD_API_BASE = 'https://panel.sendcloud.sc/api/v2';
 const SENDCLOUD_TRACKING_API_BASE = 'https://panel.sendcloud.sc/api/v3';
 
+/**
+ * SF-PACK-B2-1-LABEL-SAFETY (R1): Sendcloud v3 (sendcloudV3.carrier.service.ts) is used for every NEW
+ * label purchase. This v2 service is retained for tracking reads and for lookup-only reconciliation of
+ * v2-era purchase attempts; carrierLabel.service.ts never routes a new purchase here.
+ */
 export class SendcloudCarrierService implements ICarrierProvider, ICarrierTrackingProvider {
   readonly carrierCode = 'sendcloud';
+  readonly providerApi = 'sendcloud_v2' as const;
+
+  /** Lookup-only (GET /api/v2/parcels?external_reference=). Never purchases. */
+  async reconcileLabel(input: ReconcileLabelInput, credentials: CarrierCredentials): Promise<CarrierReconcileResult> {
+    if (!credentials.publicKey || !credentials.privateKey) throw new Error('[SENDCLOUD] Missing public/private key credentials');
+    const auth = 'Basic ' + Buffer.from(`${credentials.publicKey}:${credentials.privateKey}`).toString('base64');
+    const res = await fetch(`${SENDCLOUD_API_BASE}/parcels?external_reference=${encodeURIComponent(input.purchaseReference)}`, {
+      method: 'GET', headers: { Authorization: auth }, signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) throw new Error(`[SENDCLOUD] Reconciliation lookup HTTP ${res.status}`);
+    const body: any = await res.json();
+    const parcel = (Array.isArray(body?.parcels) ? body.parcels : []).find((p: any) => p?.external_reference === input.purchaseReference);
+    if (!parcel) return { status: 'not_found', detail: { api: 'v2' } };
+    if (!parcel.tracking_number && !parcel.label?.label_printer) return { status: 'pending', detail: { api: 'v2', parcelStatus: parcel.status ?? null } };
+    return {
+      status: 'found',
+      providerObjectId: parcel.id != null ? String(parcel.id) : null,
+      result: {
+        carrierCode: this.carrierCode, trackingNumber: parcel.tracking_number ?? null, trackingUrl: parcel.tracking_url ?? null,
+        labelUrl: parcel.label?.label_printer ?? null, labelPdf: null,
+        shippingCostExclVat: parcel.price != null ? Number(parcel.price) : null, shippingCostCurrency: parcel.currency ?? null,
+        carrierZone: parcel.carrier?.name ?? null,
+      },
+    };
+  }
 
   async generateLabel(
   input: GenerateLabelInput,

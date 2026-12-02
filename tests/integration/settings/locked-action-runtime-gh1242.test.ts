@@ -75,6 +75,12 @@ const POLICY: ReadonlyArray<{
   { action: 'wms:problem:resolve', roles: ['owner', 'admin'] },
   // SF-PICK-ASSIGN-01: Pick assignment / idle recovery boundary.
   { action: 'wms:pick:assign', roles: ['owner', 'admin'] },
+  // SF-PACK-B2-1-ORDER-SESSION (r5 B2-D8): Pack order takeover authorization boundary.
+  { action: 'wms:pack:assign', roles: ['owner', 'admin'] },
+  // SF-PACK-B2-1-LABEL-SAFETY (0236): carrier-label purchase reconciliation boundary.
+  { action: 'wms:label:reconcile', roles: ['owner', 'admin'] },
+  // SF-PACK-B2-1 H1 (0241): Shopify writeback resolution boundary.
+  { action: 'wms:writeback:resolve', roles: ['owner', 'admin'] },
   { action: 'orders:execute', roles: ['owner', 'admin'] },
   {
     action: 'orders:shipping-address:write',
@@ -277,7 +283,10 @@ describe('GH-1242 — immutable locked-action runtime policy', () => {
     }
 
     // SF-PICK-ASSIGN-01: +1 (wms:pick:assign forbids operator).
-    expect(expected).toHaveLength(15);
+    // SF-PACK-B2-1-ORDER-SESSION: +1 (wms:pack:assign forbids operator).
+    // SF-PACK-B2-1-LABEL-SAFETY: +1 (wms:label:reconcile forbids operator).
+    // SF-PACK-B2-1 H1: +1 (wms:writeback:resolve forbids operator).
+    expect(expected).toHaveLength(18);
     expect(actual).toEqual(expected);
   });
 
@@ -295,7 +304,10 @@ describe('GH-1242 — immutable locked-action runtime policy', () => {
     }
 
     // SF-PICK-ASSIGN-01: +2 (wms:pick:assign admits owner and admin).
-    expect(expected).toHaveLength(18);
+    // SF-PACK-B2-1-ORDER-SESSION: +2 (wms:pack:assign admits owner and admin).
+    // SF-PACK-B2-1-LABEL-SAFETY: +2 (wms:label:reconcile admits owner and admin).
+    // SF-PACK-B2-1 H1: +2 (wms:writeback:resolve admits owner and admin).
+    expect(expected).toHaveLength(24);
     expect(actual).toEqual(expected);
   });
 

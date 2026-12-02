@@ -519,7 +519,9 @@ async function seedTruth(
 async function makeCountedReady(
   fixture: Fixture,
   targetQuantity = 3,
-  openingShopifyOnHand = 11
+  openingShopifyOnHand = 11,
+  // CUTOVER-ELIGIBILITY-CLOSURE: extra opening-snapshot levels (e.g. untracked/inactive).
+  extraStartNodes: any[] = []
 ): Promise<void> {
   const startReader:
     OpeningInventoryLocationPageReader =
@@ -534,6 +536,7 @@ async function makeCountedReady(
                 endCursor: null,
               },
               nodes: [
+                ...extraStartNodes,
                 {
                   id:
                     `gid://shopify/InventoryLevel/` +
@@ -609,6 +612,89 @@ async function makeCountedReady(
   await seedTruth(fixture, {
     quantity: targetQuantity,
   });
+}
+
+// SF-PACK-B2-1-CUTOVER-ABSENT-LEVEL: a second mapped variant whose Shopify item
+// has NO level at the mapped Location in the opening snapshot (seed BEFORE
+// makeCountedReady so the snapshot records it as absent). No truth rows.
+async function seedAbsentLevelVariant(
+  fixture: Fixture
+): Promise<{ variantId: string; itemGid: string; variantGid: string }> {
+  const variantId = crypto.randomUUID();
+  const itemRaw = `${fixture.shopId}0077`;
+  const variantGid = `gid://shopify/ProductVariant/${fixture.shopId}0078`;
+  await withTenant(fixture.shopId, async (trx) => {
+    const base = await trx('variants')
+      .where({ shop_id: fixture.shopId, lasyncro_variant_id: fixture.variantId })
+      .first('lasyncro_product_id');
+    await trx('variants').insert({
+      lasyncro_variant_id: variantId,
+      lasyncro_product_id: base.lasyncro_product_id,
+      shop_id: fixture.shopId,
+      sku: `D-ABSENT-${variantId.slice(0, 8)}`,
+      title: 'Slice D absent-level variant',
+      unit_cost: '1.00',
+      status: 'active',
+    });
+    await trx('external_product_identity_map').insert({
+      id: crypto.randomUUID(),
+      lasyncro_variant_id: variantId,
+      shop_id: fixture.shopId,
+      platform: 'shopify',
+      external_product_id: `gid://shopify/Product/${fixture.shopId}0079`,
+      external_variant_id: variantGid,
+      external_inventory_item_id: itemRaw,
+      external_sku: `D-ABSENT-${variantId.slice(0, 8)}`,
+    });
+  });
+  return { variantId, itemGid: `gid://shopify/InventoryItem/${itemRaw}`, variantGid };
+}
+
+// CUTOVER-ELIGIBILITY-CLOSURE: opening-snapshot node for the seeded second variant
+// with an explicit (possibly untracked / inactive) Location level.
+function extraStartNode(
+  fixture: Fixture,
+  extra: { itemGid: string; variantGid: string },
+  level: { tracked: boolean; active: boolean; onHand: number }
+) {
+  return {
+    id: `gid://shopify/InventoryLevel/${fixture.shopId}077`,
+    isActive: level.active,
+    item: { id: extra.itemGid, tracked: level.tracked, variant: { id: extra.variantGid } },
+    quantities: [{ name: 'on_hand', quantity: level.onHand }],
+  };
+}
+
+// CUTOVER-IDENTITY-IMPLEMENT: set the fixture's main product/variant lifecycle fields.
+async function setMainIdentity(
+  fixture: Fixture,
+  values: { productStatus?: string; productType?: string; variantStatus?: string }
+): Promise<void> {
+  await withTenant(fixture.shopId, async (trx) => {
+    const v = await trx('variants')
+      .where({ shop_id: fixture.shopId, lasyncro_variant_id: fixture.variantId })
+      .first('lasyncro_product_id');
+    const productPatch: Record<string, string> = {};
+    if (values.productStatus) productPatch.status = values.productStatus;
+    if (values.productType) productPatch.product_type = values.productType;
+    if (Object.keys(productPatch).length) {
+      await trx('products').where({ shop_id: fixture.shopId, lasyncro_product_id: v.lasyncro_product_id }).update(productPatch);
+    }
+    if (values.variantStatus) {
+      await trx('variants').where({ shop_id: fixture.shopId, lasyncro_variant_id: fixture.variantId }).update({ status: values.variantStatus });
+    }
+  });
+}
+
+const mainLevelPage = (fixture: Fixture, onHand: number) =>
+  pageReader([providerPage({ fixture, levels: [{ itemGid: fixture.itemGid, variantGid: fixture.variantGid, onHand }] })]);
+
+async function absentLineInSnapshot(fixture: Fixture, variantId: string) {
+  return withTenant(fixture.shopId, (trx) =>
+    trx('opening_inventory_shopify_snapshot_lines')
+      .where({ shop_id: fixture.shopId, lasyncro_variant_id: variantId })
+      .first('inventory_level_present', 'on_hand_quantity')
+  );
 }
 
 async function generationState(
@@ -1567,6 +1653,404 @@ describe(
         expect(
           state.generations
         ).toHaveLength(0);
+      }
+    );
+
+    it(
+      'D10B — zero local stock + absent Shopify level is excluded: generation freezes without it and records the exclusion',
+      async () => {
+        const create = requireGenerationCreator();
+        const fixture = await createFixture();
+        const absent = await seedAbsentLevelVariant(fixture);
+        await makeCountedReady(fixture, 3, 3);
+        expect(await absentLineInSnapshot(fixture, absent.variantId)).toMatchObject({
+          inventory_level_present: false,
+          on_hand_quantity: null,
+        });
+
+        const info = jest.spyOn(console, 'info');
+        try {
+          await create(
+            { shopId: fixture.shopId, actingUserId: fixture.ownerId, acceptPhysicalTruth: true },
+            {
+              readLocationPage: pageReader([
+                providerPage({
+                  fixture,
+                  levels: [{ itemGid: fixture.itemGid, variantGid: fixture.variantGid, onHand: 3 }],
+                }),
+              ]),
+            }
+          );
+          const state = await generationState(fixture.shopId);
+          expect(state.generations).toHaveLength(1);
+          expect(state.generations[0].status).toBe('frozen');
+          expect(state.entries.map((e: any) => e.shopify_inventory_item_gid)).toEqual([fixture.itemGid]);
+          expect(state.entries[0].disposition).toBe('no_op');
+          expect(state.entries.some((e: any) => e.lasyncro_variant_id === absent.variantId)).toBe(false);
+          expect(state.batches).toHaveLength(0);
+          const logged = info.mock.calls.find(
+            (c) => c[0] === '[OPENING_CUTOVER_GENERATION_ABSENT_LEVEL_EXCLUDED]'
+          );
+          expect(logged?.[1]).toMatchObject({
+            shopId: fixture.shopId,
+            generationId: state.generations[0].generation_id,
+            warehouseId: fixture.warehouseId,
+            lasyncroVariantIds: [absent.variantId],
+          });
+        } finally {
+          info.mockRestore();
+        }
+      }
+    );
+
+    it(
+      'D10C — positive local stock for a snapshot-absent variant is still rejected (not present at the mapped Location)',
+      async () => {
+        const create = requireGenerationCreator();
+        const fixture = await createFixture();
+        const absent = await seedAbsentLevelVariant(fixture);
+        await makeCountedReady(fixture, 3, 3);
+        await withTenant(fixture.shopId, (trx) =>
+          trx('inventory_truth').insert({
+            shop_id: fixture.shopId,
+            lasyncro_variant_id: absent.variantId,
+            location_code: fixture.a1,
+            on_hand_quantity: 2,
+            reserved_quantity: 0,
+            committed_quantity: 0,
+            available_quantity: 2,
+            last_evaluated_at: new Date(),
+          })
+        );
+
+        await expect(
+          create(
+            { shopId: fixture.shopId, actingUserId: fixture.ownerId, acceptPhysicalTruth: true },
+            {
+              readLocationPage: pageReader([
+                providerPage({
+                  fixture,
+                  levels: [{ itemGid: fixture.itemGid, variantGid: fixture.variantGid, onHand: 3 }],
+                }),
+              ]),
+            }
+          )
+        ).rejects.toThrow(/not present at the mapped Shopify Location/);
+        expect((await generationState(fixture.shopId)).generations).toHaveLength(0);
+      }
+    );
+
+    it(
+      'D10D — a snapshot-absent excluded item that appears at generation with positive on_hand is rejected',
+      async () => {
+        const create = requireGenerationCreator();
+        const fixture = await createFixture();
+        const absent = await seedAbsentLevelVariant(fixture);
+        await makeCountedReady(fixture, 3, 3);
+
+        await expect(
+          create(
+            { shopId: fixture.shopId, actingUserId: fixture.ownerId, acceptPhysicalTruth: true },
+            {
+              readLocationPage: pageReader([
+                providerPage({
+                  fixture,
+                  levels: [
+                    { itemGid: fixture.itemGid, variantGid: fixture.variantGid, onHand: 3 },
+                    { itemGid: absent.itemGid, variantGid: absent.variantGid, onHand: 5 },
+                  ],
+                }),
+              ]),
+            }
+          )
+        ).rejects.toThrow(/nonzero on_hand/);
+        expect((await generationState(fixture.shopId)).generations).toHaveLength(0);
+      }
+    );
+
+    it(
+      'D10E — a snapshot-absent excluded item that appears at generation with zero on_hand freezes as provider_only_zero',
+      async () => {
+        const create = requireGenerationCreator();
+        const fixture = await createFixture();
+        const absent = await seedAbsentLevelVariant(fixture);
+        await makeCountedReady(fixture, 3, 3);
+
+        await create(
+          { shopId: fixture.shopId, actingUserId: fixture.ownerId, acceptPhysicalTruth: true },
+          {
+            readLocationPage: pageReader([
+              providerPage({
+                fixture,
+                levels: [
+                  { itemGid: fixture.itemGid, variantGid: fixture.variantGid, onHand: 3 },
+                  { itemGid: absent.itemGid, variantGid: absent.variantGid, onHand: 0 },
+                ],
+              }),
+            ]),
+          }
+        );
+        const state = await generationState(fixture.shopId);
+        expect(state.generations).toHaveLength(1);
+        const extra = state.entries.find((e: any) => e.shopify_inventory_item_gid === absent.itemGid);
+        expect(extra).toMatchObject({ disposition: 'provider_only_zero', observed_on_hand_quantity: 0 });
+        expect(extra.target_quantity).toBeNull();
+      }
+    );
+
+    it(
+      'D10F — zero local stock + UNTRACKED zero level is excluded and frozen as provider_only_zero with its flags',
+      async () => {
+        const create = requireGenerationCreator();
+        const fixture = await createFixture();
+        const extra = await seedAbsentLevelVariant(fixture);
+        await makeCountedReady(fixture, 3, 3, [extraStartNode(fixture, extra, { tracked: false, active: true, onHand: 0 })]);
+
+        await create(
+          { shopId: fixture.shopId, actingUserId: fixture.ownerId, acceptPhysicalTruth: true },
+          {
+            readLocationPage: pageReader([
+              providerPage({
+                fixture,
+                levels: [
+                  { itemGid: fixture.itemGid, variantGid: fixture.variantGid, onHand: 3 },
+                  { itemGid: extra.itemGid, variantGid: extra.variantGid, onHand: 0, tracked: false },
+                ],
+              }),
+            ]),
+          }
+        );
+        const state = await generationState(fixture.shopId);
+        expect(state.generations).toHaveLength(1);
+        expect(state.batches).toHaveLength(0);
+        const entry = state.entries.find((e: any) => e.shopify_inventory_item_gid === extra.itemGid);
+        expect(entry).toMatchObject({ disposition: 'provider_only_zero', observed_on_hand_quantity: 0, tracked: false, inventory_level_active: true });
+        expect(entry.target_quantity).toBeNull();
+      }
+    );
+
+    it(
+      'D10G — INACTIVE zero level is excluded and frozen as provider_only_zero with active=false',
+      async () => {
+        const create = requireGenerationCreator();
+        const fixture = await createFixture();
+        const extra = await seedAbsentLevelVariant(fixture);
+        await makeCountedReady(fixture, 3, 3, [extraStartNode(fixture, extra, { tracked: true, active: false, onHand: 0 })]);
+
+        await create(
+          { shopId: fixture.shopId, actingUserId: fixture.ownerId, acceptPhysicalTruth: true },
+          {
+            readLocationPage: pageReader([
+              providerPage({
+                fixture,
+                levels: [
+                  { itemGid: fixture.itemGid, variantGid: fixture.variantGid, onHand: 3 },
+                  { itemGid: extra.itemGid, variantGid: extra.variantGid, onHand: 0, active: false },
+                ],
+              }),
+            ]),
+          }
+        );
+        const entry = (await generationState(fixture.shopId)).entries.find((e: any) => e.shopify_inventory_item_gid === extra.itemGid);
+        expect(entry).toMatchObject({ disposition: 'provider_only_zero', inventory_level_active: false, tracked: true });
+      }
+    );
+
+    it(
+      'D10H — untracked level with POSITIVE local stock is still rejected (not tracked by Shopify)',
+      async () => {
+        const create = requireGenerationCreator();
+        const fixture = await createFixture();
+        const extra = await seedAbsentLevelVariant(fixture);
+        await makeCountedReady(fixture, 3, 3, [extraStartNode(fixture, extra, { tracked: false, active: true, onHand: 0 })]);
+        await withTenant(fixture.shopId, (trx) =>
+          trx('inventory_truth').insert({
+            shop_id: fixture.shopId, lasyncro_variant_id: extra.variantId, location_code: fixture.a1,
+            on_hand_quantity: 2, reserved_quantity: 0, committed_quantity: 0, available_quantity: 2, last_evaluated_at: new Date(),
+          })
+        );
+        await expect(
+          create(
+            { shopId: fixture.shopId, actingUserId: fixture.ownerId, acceptPhysicalTruth: true },
+            {
+              readLocationPage: pageReader([
+                providerPage({
+                  fixture,
+                  levels: [
+                    { itemGid: fixture.itemGid, variantGid: fixture.variantGid, onHand: 3 },
+                    { itemGid: extra.itemGid, variantGid: extra.variantGid, onHand: 0, tracked: false },
+                  ],
+                }),
+              ]),
+            }
+          )
+        ).rejects.toThrow(/not tracked by Shopify/);
+        expect((await generationState(fixture.shopId)).generations).toHaveLength(0);
+      }
+    );
+
+    it(
+      'D10I — excluded untracked item whose FRESH on_hand became nonzero before generation is rejected',
+      async () => {
+        const create = requireGenerationCreator();
+        const fixture = await createFixture();
+        const extra = await seedAbsentLevelVariant(fixture);
+        await makeCountedReady(fixture, 3, 3, [extraStartNode(fixture, extra, { tracked: false, active: true, onHand: 0 })]);
+        await expect(
+          create(
+            { shopId: fixture.shopId, actingUserId: fixture.ownerId, acceptPhysicalTruth: true },
+            {
+              readLocationPage: pageReader([
+                providerPage({
+                  fixture,
+                  levels: [
+                    { itemGid: fixture.itemGid, variantGid: fixture.variantGid, onHand: 3 },
+                    { itemGid: extra.itemGid, variantGid: extra.variantGid, onHand: 6, tracked: false },
+                  ],
+                }),
+              ]),
+            }
+          )
+        ).rejects.toThrow(/nonzero on_hand/);
+        expect((await generationState(fixture.shopId)).generations).toHaveLength(0);
+      }
+    );
+
+    it(
+      'D10J — excluded untracked item whose FRESH on_hand is unknown before generation is rejected',
+      async () => {
+        const create = requireGenerationCreator();
+        const fixture = await createFixture();
+        const extra = await seedAbsentLevelVariant(fixture);
+        await makeCountedReady(fixture, 3, 3, [extraStartNode(fixture, extra, { tracked: false, active: true, onHand: 0 })]);
+        await expect(
+          create(
+            { shopId: fixture.shopId, actingUserId: fixture.ownerId, acceptPhysicalTruth: true },
+            {
+              readLocationPage: pageReader([
+                providerPage({
+                  fixture,
+                  levels: [
+                    { itemGid: fixture.itemGid, variantGid: fixture.variantGid, onHand: 3 },
+                    { itemGid: extra.itemGid, variantGid: extra.variantGid, onHand: null as any, tracked: false },
+                  ],
+                }),
+              ]),
+            }
+          )
+        ).rejects.toBeDefined();
+        expect((await generationState(fixture.shopId)).generations).toHaveLength(0);
+      }
+    );
+
+    it(
+      'D10K — ARCHIVED physical product with an active variant and matching positive stock freezes as no_op',
+      async () => {
+        const create = requireGenerationCreator();
+        const fixture = await createFixture();
+        await setMainIdentity(fixture, { productStatus: 'archived' });
+        await makeCountedReady(fixture, 5, 5);
+        await create({ shopId: fixture.shopId, actingUserId: fixture.ownerId, acceptPhysicalTruth: true }, { readLocationPage: mainLevelPage(fixture, 5) });
+        const state = await generationState(fixture.shopId);
+        expect(state.generations).toHaveLength(1);
+        expect(state.entries).toHaveLength(1);
+        expect(state.entries[0]).toMatchObject({ disposition: 'no_op', target_quantity: 5, observed_on_hand_quantity: 5 });
+        expect(state.batches).toHaveLength(0);
+      }
+    );
+
+    it(
+      'D10L — DRAFT physical product with an active variant and matching positive stock freezes as no_op',
+      async () => {
+        const create = requireGenerationCreator();
+        const fixture = await createFixture();
+        await setMainIdentity(fixture, { productStatus: 'draft' });
+        await makeCountedReady(fixture, 4, 4);
+        await create({ shopId: fixture.shopId, actingUserId: fixture.ownerId, acceptPhysicalTruth: true }, { readLocationPage: mainLevelPage(fixture, 4) });
+        const state = await generationState(fixture.shopId);
+        expect(state.entries).toHaveLength(1);
+        expect(state.entries[0]).toMatchObject({ disposition: 'no_op', target_quantity: 4 });
+      }
+    );
+
+    it(
+      'D10M — an ARCHIVED VARIANT is still rejected (active-variant requirement preserved)',
+      async () => {
+        const create = requireGenerationCreator();
+        const fixture = await createFixture();
+        await makeCountedReady(fixture, 3, 3);
+        await setMainIdentity(fixture, { productStatus: 'archived', variantStatus: 'archived' });
+        await expect(create({ shopId: fixture.shopId, actingUserId: fixture.ownerId, acceptPhysicalTruth: true }, { readLocationPage: mainLevelPage(fixture, 3) }))
+          .rejects.toThrow(/OPENING_CUTOVER_IDENTITY/);
+        expect((await generationState(fixture.shopId)).generations).toHaveLength(0);
+      }
+    );
+
+    it(
+      'D10N — NONPHYSICAL (gift_card) variant with zero local and zero Shopify stock is excluded and frozen as provider_only_zero',
+      async () => {
+        const create = requireGenerationCreator();
+        const fixture = await createFixture();
+        await makeCountedReady(fixture, 0, 0);
+        // One ordinary physical target alongside (on the PHYSICAL product), as in the live data.
+        const [physical] = await seedAdditionalTargets(fixture, 1, 2);
+        // Then move ONLY the main variant onto its own gift_card product.
+        await withTenant(fixture.shopId, async (trx) => {
+          const giftProductId = crypto.randomUUID();
+          await trx('products').insert({
+            lasyncro_product_id: giftProductId, shop_id: fixture.shopId, title: 'Slice D gift card', status: 'active', product_type: 'gift_card',
+          });
+          await trx('variants')
+            .where({ shop_id: fixture.shopId, lasyncro_variant_id: fixture.variantId })
+            .update({ lasyncro_product_id: giftProductId });
+        });
+        await create(
+          { shopId: fixture.shopId, actingUserId: fixture.ownerId, acceptPhysicalTruth: true },
+          {
+            readLocationPage: pageReader([
+              providerPage({
+                fixture,
+                levels: [
+                  { itemGid: fixture.itemGid, variantGid: fixture.variantGid, onHand: 0 },
+                  { itemGid: physical.itemGid, variantGid: physical.variantGid, onHand: 2 },
+                ],
+              }),
+            ]),
+          }
+        );
+        const state = await generationState(fixture.shopId);
+        expect(state.generations).toHaveLength(1);
+        const giftCard = state.entries.find((e: any) => e.shopify_inventory_item_gid === fixture.itemGid);
+        const other = state.entries.find((e: any) => e.shopify_inventory_item_gid === physical.itemGid);
+        expect(giftCard).toMatchObject({ disposition: 'provider_only_zero', observed_on_hand_quantity: 0 });
+        expect(giftCard.target_quantity).toBeNull();
+        expect(other).toMatchObject({ disposition: 'no_op', target_quantity: 2 });
+      }
+    );
+
+    it(
+      'D10O — NONPHYSICAL variant with POSITIVE local stock is still rejected by the identity gate',
+      async () => {
+        const create = requireGenerationCreator();
+        const fixture = await createFixture();
+        await makeCountedReady(fixture, 2, 2);
+        await setMainIdentity(fixture, { productType: 'gift_card' });
+        await expect(create({ shopId: fixture.shopId, actingUserId: fixture.ownerId, acceptPhysicalTruth: true }, { readLocationPage: mainLevelPage(fixture, 2) }))
+          .rejects.toThrow(/OPENING_CUTOVER_IDENTITY/);
+        expect((await generationState(fixture.shopId)).generations).toHaveLength(0);
+      }
+    );
+
+    it(
+      'D10P — NONPHYSICAL variant with zero local but NONZERO Shopify stock is still rejected',
+      async () => {
+        const create = requireGenerationCreator();
+        const fixture = await createFixture();
+        await makeCountedReady(fixture, 0, 6);
+        await setMainIdentity(fixture, { productType: 'gift_card' });
+        await expect(create({ shopId: fixture.shopId, actingUserId: fixture.ownerId, acceptPhysicalTruth: true }, { readLocationPage: mainLevelPage(fixture, 6) }))
+          .rejects.toThrow(/OPENING_CUTOVER_IDENTITY/);
+        expect((await generationState(fixture.shopId)).generations).toHaveLength(0);
       }
     );
 

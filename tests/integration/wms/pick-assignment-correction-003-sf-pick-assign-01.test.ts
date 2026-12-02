@@ -19,11 +19,12 @@ beforeAll(() => {
   process.env.JWT_SECRET = process.env.JWT_SECRET || 'test_jwt_secret';
 });
 
-const packException = (token: string, batchId: string, a: any) =>
+const packException = (token: string, batchId: string, a: any, packSessionId?: string) =>
   request(app).post(`/api/v1/wms/batch/${batchId}/exception`).set('Authorization', `Bearer ${token}`).send({
     lasyncro_line_item_id: a.lasyncro_line_item_id, lasyncro_variant_id: a.lasyncro_variant_id,
     exception_type: 'item_missing', stage: 'pack', quantity_required: 1, quantity_found: 0,
     device_event_id: crypto.randomUUID(),
+    ...(packSessionId ? { pack_session_id: packSessionId } : {}),
   });
 
 // C010 (REVIEW-006 F1): recovery sends the generation the client holds.
@@ -60,7 +61,13 @@ test('C3-02 a legitimate pack-stage exception after pick completion is still acc
   for (const a of allocations) expect((await scan(fx.A.token, batchId, a, gen)).status).toBe(201);
   expect((await complete(fx.A.token, batchId, gen)).status).toBe(200);
 
-  const res = await packException(fx.B.token, batchId, allocations[0]);
+  // SF-PACK-B2-1 (OD-3): a Pack-stage write presents the order's current session. The reporter opens it explicitly.
+  const line = await withTenant(fx.shop.shopId, (trx) => trx('order_line_items')
+    .where({ lasyncro_line_item_id: allocations[0].lasyncro_line_item_id }).first('lasyncro_order_id'));
+  const opened = await request(app).post(`/api/v1/wms/batch/${batchId}/pack/orders/${line.lasyncro_order_id}/open`)
+    .set('Authorization', `Bearer ${fx.B.token}`).send({});
+  expect(opened.status).toBe(200);
+  const res = await packException(fx.B.token, batchId, allocations[0], opened.body.pack_session.id);
   expect(res.status).toBe(201);
 });
 

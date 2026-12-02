@@ -21,9 +21,29 @@ import type {
   CarrierTrackingObservationInput,
   ProviderTrackingResult,
   ICarrierTrackingProvider,
+  ReconcileLabelInput,
+  CarrierReconcileResult,
+  PurchasePreflightRefusal,
+  ResolutionEvidenceInput,
+  ResolutionEvidenceResult,
 } from './ICarrierProvider.js';
+import { CarrierPurchaseError } from './ICarrierProvider.js';
 
 const SHIPPO_API_BASE = 'https://api.goshippo.com';
+
+/**
+ * SF-PACK-B2-1-LABEL-SAFETY: the Shippo API version is pinned only when explicitly configured
+ * (SHIPPO_API_VERSION, YYYY-MM-DD). Unset keeps today's behaviour (the account default version);
+ * the value to pin is an open provider-verification item, so none is assumed here.
+ */
+function shippoHeaders(authHeader: string): Record<string, string> {
+  const headers: Record<string, string> = { Authorization: authHeader, 'Content-Type': 'application/json' };
+  const version = process.env.SHIPPO_API_VERSION;
+  if (version && /^\d{4}-\d{2}-\d{2}$/.test(version)) headers['Shippo-API-Version'] = version;
+  return headers;
+}
+const definitive = (message: string, detail: Record<string, unknown> = {}) => new CarrierPurchaseError(message, 'definitive', detail);
+const uncertain = (message: string, detail: Record<string, unknown> = {}) => new CarrierPurchaseError(message, 'uncertain', detail);
 
 // LaSyncro's own sender address is required for every shipment — this
 // needs to come from shop_operational_settings or similar, not
@@ -41,20 +61,22 @@ interface ShippoSenderAddress {
 
 export class ShippoCarrierService implements ICarrierProvider, ICarrierTrackingProvider {
   readonly carrierCode = 'shippo';
+  readonly providerApi = 'shippo' as const;
 
   async generateLabel(
   input: GenerateLabelInput,
   credentials: CarrierCredentials
 ): Promise<GenerateLabelResult> {
+  // Everything up to the paid POST /transactions is pre-purchase: failures are definitive (no label bought).
   if (!credentials.apiToken) {
-    throw new Error('[SHIPPO] Missing API token credential');
+    throw definitive('[SHIPPO] Missing API token credential');
   }
   if (!input.senderAddress) {
-    throw new Error('[SHIPPO] No sender address configured for this shop — add one in Settings → Carriers before generating Shippo labels');
+    throw definitive('[SHIPPO] No sender address configured for this shop — add one in Settings → Carriers before generating Shippo labels');
   }
 
   if (!input.recipientPhone) {
-    throw new Error('[SHIPPO] Recipient phone number is required to purchase a label — this order is missing shipping_phone');
+    throw definitive('[SHIPPO] Recipient phone number is required to purchase a label — this order is missing shipping_phone');
   }
 
   const authHeader = `ShippoToken ${credentials.apiToken}`;
@@ -90,69 +112,64 @@ export class ShippoCarrierService implements ICarrierProvider, ICarrierTrackingP
     async: false,
   };
 
-    const shipRes = await fetch(`${SHIPPO_API_BASE}/shipments/`, {
-      method: 'POST',
-      headers: { Authorization: authHeader, 'Content-Type': 'application/json' },
-      body: JSON.stringify(shipmentBody),
-      signal: AbortSignal.timeout(10000),
-    });
-
-    if (!shipRes.ok) {
-      const text = await shipRes.text().catch(() => 'no body');
-      throw new Error(`[SHIPPO] HTTP ${shipRes.status}: ${text}`);
-    }
-
-    const shipJson: any = await shipRes.json();
-    console.info('[SHIPPO_SHIPMENT_RESPONSE_DEBUG]', JSON.stringify(shipJson, null, 2));
-    const rates: any[] = shipJson?.rates ?? [];
-    if (rates.length === 0) {
-      throw new Error('[SHIPPO] No rates returned for shipment');
-    }
-
-    const sortedRates = [...rates].sort((a, b) => Number(a.amount) - Number(b.amount));
-
-    let purchasedTx: any = null;
-    let purchasedRate: any = null;
-    const attemptErrors: Array<{ rateId: string; provider: string; reason: string }> = [];
-
-    for (const rate of sortedRates) {
-      const txRes = await fetch(`${SHIPPO_API_BASE}/transactions/`, {
+    // Creating a shipment and listing rates is free; any failure here is definitive (nothing was bought).
+    let shipJson: any;
+    try {
+      const shipRes = await fetch(`${SHIPPO_API_BASE}/shipments/`, {
         method: 'POST',
-        headers: { Authorization: authHeader, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rate: rate.object_id, label_file_type: 'PDF', async: false }),
+        headers: shippoHeaders(authHeader),
+        body: JSON.stringify(shipmentBody),
         signal: AbortSignal.timeout(10000),
       });
+      if (!shipRes.ok) {
+        const text = await shipRes.text().catch(() => 'no body');
+        throw definitive(`[SHIPPO] HTTP ${shipRes.status}: ${text}`, { stage: 'shipment', httpStatus: shipRes.status });
+      }
+      shipJson = await shipRes.json();
+    } catch (err) {
+      if (err instanceof CarrierPurchaseError) throw err;
+      throw definitive(`[SHIPPO] Shipment request failed before any purchase: ${(err as Error)?.message ?? String(err)}`, { stage: 'shipment' });
+    }
+    const rates: any[] = shipJson?.rates ?? [];
+    if (rates.length === 0) {
+      throw definitive('[SHIPPO] No rates returned for shipment', { stage: 'shipment' });
+    }
 
+    // SF-PACK-B2-1-LABEL-SAFETY (R3): exactly ONE rate per purchase attempt. The former automatic
+    // next-rate loop could buy a second label when a failed-looking response had in fact charged.
+    const cheapest = [...rates].sort((a, b) => Number(a.amount) - Number(b.amount))[0];
+    if (input.onBeforePurchase) {
+      try { await input.onBeforePurchase({ providerRateId: String(cheapest.object_id) }); }
+      catch (err) { throw definitive(`[SHIPPO] Purchase not attempted: ${(err as Error)?.message ?? String(err)}`, { stage: 'record_rate' }); }
+    }
+
+    // From here on a label may exist: every non-SUCCESS outcome is UNCERTAIN (fail closed).
+    let tx: any;
+    try {
+      const txRes = await fetch(`${SHIPPO_API_BASE}/transactions/`, {
+        method: 'POST',
+        headers: shippoHeaders(authHeader),
+        body: JSON.stringify({
+          rate: cheapest.object_id, label_file_type: 'PDF', async: false,
+          ...(input.purchaseReference ? { metadata: input.purchaseReference } : {}),
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
       if (!txRes.ok) {
         const text = await txRes.text().catch(() => 'no body');
-        attemptErrors.push({ rateId: rate.object_id, provider: rate.provider, reason: `HTTP ${txRes.status}: ${text}` });
-        continue;
+        throw uncertain(`[SHIPPO] Purchase response HTTP ${txRes.status}: ${text}`, { stage: 'transaction', httpStatus: txRes.status, rate: cheapest.object_id });
       }
-
-      const tx: any = await txRes.json();
-
-      if (tx.status === 'SUCCESS') {
-        purchasedTx = tx;
-        purchasedRate = rate;
-        break;
-      }
-
-      const reason = JSON.stringify(tx.messages ?? tx);
-      attemptErrors.push({ rateId: rate.object_id, provider: rate.provider, reason });
-      console.warn('[SHIPPO_RATE_PURCHASE_FAILED_TRYING_NEXT]', {
-        orderNumber: input.orderNumber,
-        provider: rate.provider,
-        servicelevel: rate.servicelevel?.name,
-        reason,
+      tx = await txRes.json();
+    } catch (err) {
+      if (err instanceof CarrierPurchaseError) throw err;
+      throw uncertain(`[SHIPPO] Purchase outcome unknown: ${(err as Error)?.message ?? String(err)}`, { stage: 'transaction', rate: cheapest.object_id });
+    }
+    if (tx?.status !== 'SUCCESS') {
+      throw uncertain(`[SHIPPO] Purchase not confirmed (status ${tx?.status ?? 'missing'})`, {
+        stage: 'transaction', providerStatus: tx?.status ?? null, transactionId: tx?.object_id ?? null, rate: cheapest.object_id,
+        messages: tx?.messages ?? null,
       });
     }
-
-    if (!purchasedTx) {
-      throw new Error(`[SHIPPO] All ${sortedRates.length} rate(s) failed to purchase: ${JSON.stringify(attemptErrors)}`);
-    }
-
-    const tx = purchasedTx;
-    const cheapest = purchasedRate;
 
     console.info('[SHIPPO_LABEL_GENERATED]', {
       orderNumber: input.orderNumber,
@@ -171,6 +188,97 @@ export class ShippoCarrierService implements ICarrierProvider, ICarrierTrackingP
       carrierZone: cheapest.provider ?? null,
       providerCarrierAccountId: cheapest.carrier_account ?? null,
     };
+  }
+
+  /**
+   * Lookup-only reconciliation (never purchases). Finds the transaction for the attempt's recorded rate
+   * (GET /transactions/?rate=) and, when metadata is present, requires it to match the attempt id.
+   * Lookup failures throw (the attempt stays uncertain); an empty result is `not_found`, which the
+   * orchestrator turns into manual reconciliation — never into "not purchased".
+   */
+  async reconcileLabel(input: ReconcileLabelInput, credentials: CarrierCredentials): Promise<CarrierReconcileResult> {
+    if (!credentials.apiToken) throw new Error('[SHIPPO] Missing API token credential');
+    if (!input.providerRateId) {
+      // Without the recorded rate there is no documented lookup key (no metadata filter exists).
+      return { status: 'not_found', detail: { reason: 'no_recorded_rate' } };
+    }
+    const url = `${SHIPPO_API_BASE}/transactions/?rate=${encodeURIComponent(input.providerRateId)}&results=100`;
+    const res = await fetch(url, { method: 'GET', headers: shippoHeaders(`ShippoToken ${credentials.apiToken}`), signal: AbortSignal.timeout(10000) });
+    if (!res.ok) throw new Error(`[SHIPPO] Reconciliation lookup HTTP ${res.status}`);
+    const body: any = await res.json();
+    const all: any[] = Array.isArray(body?.results) ? body.results : [];
+    const mine = all.filter((t) => t?.metadata == null || t.metadata === '' || t.metadata === input.purchaseReference);
+    const success = mine.find((t) => t?.status === 'SUCCESS' || t?.object_status === 'SUCCESS');
+    if (success) {
+      return {
+        status: 'found',
+        providerObjectId: success.object_id ?? null,
+        result: {
+          carrierCode: this.carrierCode,
+          trackingNumber: success.tracking_number ?? null,
+          trackingUrl: success.tracking_url_provider ?? null,
+          labelUrl: success.label_url ?? null,
+          labelPdf: null,
+          shippingCostExclVat: null,
+          shippingCostCurrency: null,
+          carrierZone: null,
+          providerCarrierAccountId: null,
+        },
+      };
+    }
+    const pending = mine.find((t) => ['WAITING', 'QUEUED'].includes(t?.status ?? t?.object_status));
+    if (pending) return { status: 'pending', detail: { providerStatus: pending.status ?? pending.object_status, transactionId: pending.object_id ?? null } };
+    return { status: 'not_found', detail: { transactionsForRate: all.length, statuses: mine.map((t) => t?.status ?? t?.object_status ?? null) } };
+  }
+
+  /** CORRECTION-005 (D7): everything Shippo needs before a purchase attempt may be created. */
+  preflight(input: GenerateLabelInput, credentials: CarrierCredentials): PurchasePreflightRefusal | null {
+    if (!credentials.apiToken) {
+      return { code: 'LABEL_CARRIER_CREDENTIALS_MISSING', message: 'The Shippo API token is missing. Add it in Settings → Carriers before buying labels.' };
+    }
+    if (!input.senderAddress) {
+      return { code: 'LABEL_SENDER_ADDRESS_MISSING', message: 'No default sender address is configured. Add one in Settings → Carriers before buying labels.' };
+    }
+    if (!input.recipientPhone) {
+      return { code: 'LABEL_RECIPIENT_PHONE_MISSING', message: 'The order has no recipient phone number, which this carrier requires. Add it to the order before buying a label.' };
+    }
+    return null;
+  }
+
+  /**
+   * CORRECTION-005 (D3) — read-only verification of human-offered evidence (GET only; never refunds or buys).
+   * provider_refund: GET /refunds/{id} must be status SUCCESS, and its transaction must belong to this attempt —
+   * the recorded transaction id, or GET /transactions/{id} whose rate is the attempt's recorded rate or whose tracking
+   * number is the label recorded for this order; a transaction tagged with another attempt's metadata never matches.
+   * provider_no_label / provider_cancellation: Shippo offers no documented authoritative signal (contract §3: an
+   * ERROR transaction is not documented as "not charged"; U3 unverified) → unsupported.
+   */
+  async verifyResolutionEvidence(input: ResolutionEvidenceInput, credentials: CarrierCredentials): Promise<ResolutionEvidenceResult> {
+    if (input.kind !== 'provider_refund') return { status: 'unsupported', detail: { kind: input.kind } };
+    if (!credentials.apiToken) throw new Error('[SHIPPO] Missing API token credential');
+    const headers = shippoHeaders(`ShippoToken ${credentials.apiToken}`);
+    const refundRes = await fetch(`${SHIPPO_API_BASE}/refunds/${encodeURIComponent(input.reference)}`, { method: 'GET', headers, signal: AbortSignal.timeout(10000) });
+    if (refundRes.status === 404) return { status: 'not_confirmed', detail: { reason: 'refund_not_found' } };
+    if (!refundRes.ok) throw new Error(`[SHIPPO] Refund lookup HTTP ${refundRes.status}`);
+    const refund: any = await refundRes.json();
+    const refundStatus = refund?.status ?? refund?.object_status ?? null;
+    const transactionId = typeof refund?.transaction === 'string' ? refund.transaction : refund?.transaction?.object_id ?? null;
+    if (refundStatus !== 'SUCCESS' || !transactionId) {
+      return { status: 'not_confirmed', detail: { refundId: refund?.object_id ?? input.reference, refundStatus, transaction: transactionId } };
+    }
+    const base = { refundId: refund?.object_id ?? input.reference, refundStatus, transaction: transactionId };
+    if (input.providerObjectId && transactionId === input.providerObjectId) return { status: 'confirmed', detail: { ...base, matchedBy: 'object_id' } };
+    const txRes = await fetch(`${SHIPPO_API_BASE}/transactions/${encodeURIComponent(transactionId)}`, { method: 'GET', headers, signal: AbortSignal.timeout(10000) });
+    if (txRes.status === 404) return { status: 'not_confirmed', detail: { ...base, reason: 'transaction_not_found' } };
+    if (!txRes.ok) throw new Error(`[SHIPPO] Transaction lookup HTTP ${txRes.status}`);
+    const tx: any = await txRes.json();
+    if (tx?.metadata != null && tx.metadata !== '' && tx.metadata !== input.attemptId) {
+      return { status: 'not_confirmed', detail: { ...base, reason: 'transaction_belongs_to_other_attempt' } };
+    }
+    const rate = typeof tx?.rate === 'string' ? tx.rate : tx?.rate?.object_id ?? null;
+    if (input.providerRateId && rate === input.providerRateId) return { status: 'confirmed', detail: { ...base, matchedBy: 'rate' } };
+    if (input.trackingNumber && tx?.tracking_number === input.trackingNumber) return { status: 'confirmed', detail: { ...base, matchedBy: 'tracking_number' } };
+    return { status: 'not_confirmed', detail: { ...base, reason: 'transaction_not_for_this_attempt' } };
   }
 
   async getTracking(

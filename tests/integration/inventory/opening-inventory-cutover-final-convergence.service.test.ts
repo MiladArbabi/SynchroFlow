@@ -704,7 +704,9 @@ async function seedTruth(
 
 async function makeCountedReady(
   fixture: Fixture,
-  targetQuantity: number
+  targetQuantity: number,
+  // CUTOVER-ELIGIBILITY-CLOSURE: extra opening-snapshot levels (e.g. untracked/inactive).
+  extraStartNodes: any[] = []
 ): Promise<void> {
   const startReader: OpeningInventoryLocationPageReader = async ({
     variables,
@@ -716,6 +718,7 @@ async function makeCountedReady(
         inventoryLevels: {
           pageInfo: { hasNextPage: false, endCursor: null },
           nodes: [
+                ...extraStartNodes,
             {
               id: `gid://shopify/InventoryLevel/${fixture.shopId}001`,
               isActive: true,
@@ -983,6 +986,9 @@ type FrozenShape =
   | 'write_noop'
   | 'provider_zero'
   | 'dormant_unlisted'
+  | 'absent_excluded'
+  | 'untracked_excluded'
+  | 'archived_target'
   | 'zero_write';
 
 type Frozen = {
@@ -1007,7 +1013,43 @@ async function freezeGeneration(shape: FrozenShape): Promise<Frozen> {
     onHand,
   });
 
-  await makeCountedReady(fixture, 3);
+  // SF-PACK-B2-1-CUTOVER-ABSENT-LEVEL: seeded BEFORE the opening start so the
+  // complete snapshot records it explicitly without a Location level (no truth).
+  if (shape === 'absent_excluded' || shape === 'untracked_excluded') {
+    dormant = await seedDormantIdentity(fixture);
+    // Live case (3PL-only item) is an ACTIVE variant; the dormant seed is archived.
+    await withTenant(fixture.shopId, (trx) =>
+      trx('variants')
+        .where({ shop_id: fixture.shopId, lasyncro_variant_id: dormant!.variantId })
+        .update({ status: 'active' })
+    );
+  }
+
+  // CUTOVER-IDENTITY-IMPLEMENT: the main product is ARCHIVED (physical, active variant).
+  if (shape === 'archived_target') {
+    await withTenant(fixture.shopId, async (trx) => {
+      const v = await trx('variants')
+        .where({ shop_id: fixture.shopId, lasyncro_variant_id: fixture.variantId })
+        .first('lasyncro_product_id');
+      await trx('products')
+        .where({ shop_id: fixture.shopId, lasyncro_product_id: v.lasyncro_product_id })
+        .update({ status: 'archived' });
+    });
+  }
+
+  // CUTOVER-ELIGIBILITY-CLOSURE: the opening snapshot records an UNTRACKED zero level.
+  await makeCountedReady(
+    fixture,
+    3,
+    shape === 'untracked_excluded'
+      ? [{
+          id: `gid://shopify/InventoryLevel/${fixture.shopId}061`,
+          isActive: true,
+          item: { id: dormant!.itemGid, tracked: false, variant: { id: dormant!.variantGid } },
+          quantities: [{ name: 'on_hand', quantity: 0 }],
+        }]
+      : []
+  );
 
   let levels: LocationLevel[];
   let expectedWrites = 1;
@@ -1030,6 +1072,13 @@ async function freezeGeneration(shape: FrozenShape): Promise<Frozen> {
   } else if (shape === 'dormant_unlisted') {
     dormant = await seedDormantIdentity(fixture);
     levels = [main(8)];
+  } else if (shape === 'absent_excluded' || shape === 'archived_target') {
+    levels = [main(8)];
+  } else if (shape === 'untracked_excluded') {
+    levels = [
+      main(8),
+      { itemGid: dormant!.itemGid, variantGid: dormant!.variantGid, onHand: 0, tracked: false },
+    ];
   } else {
     levels = [main(3)];
     expectedWrites = 0;
@@ -1077,6 +1126,9 @@ async function freezeGeneration(shape: FrozenShape): Promise<Frozen> {
     write_noop: ['no_op', 'write'],
     provider_zero: ['provider_only_zero', 'write'],
     dormant_unlisted: ['write'],
+    absent_excluded: ['write'],
+    untracked_excluded: ['provider_only_zero', 'write'],
+    archived_target: ['write'],
     zero_write: ['no_op'],
   };
 
@@ -2409,6 +2461,134 @@ describe('GH-1179 Slice E / E04 — opening inventory cutover final convergence'
     await expectNotConverged(verifying, provider, [
       presentMatch(verifying, verifying.fixture.itemGid),
       unknownLine(dormant.itemGid, { observed_on_hand: 2 }),
+    ]);
+  });
+
+  it('E04-R14c — snapshot-absent zero-stock item is excluded consistently: execution reaches verifying and converges', async () => {
+    const verifying = await prepareVerifying('absent_excluded');
+    const absent = verifying.dormant!;
+
+    const snapshotLine = await withTenant(verifying.fixture.shopId, (trx) =>
+      trx('opening_inventory_shopify_snapshot_lines')
+        .where({ shop_id: verifying.fixture.shopId, lasyncro_variant_id: absent.variantId })
+        .first('inventory_level_present')
+    );
+    expect(snapshotLine).toMatchObject({ inventory_level_present: false });
+    expect(
+      verifying.entries.some(
+        (entry: any) => entry.shopify_inventory_item_gid === absent.itemGid
+      )
+    ).toBe(false);
+
+    const { provider } = await convergeWithReads(verifying, 'e04-r14c', [
+      async () => locationPage(verifying.fixture, [mainLevel(verifying)]),
+    ]);
+
+    await expectConverged(verifying, provider, [
+      presentMatch(verifying, verifying.fixture.itemGid),
+    ]);
+  });
+
+  it('E04-R14d — snapshot-absent excluded item APPEARING after generation with positive on_hand → unknown_item → not_converged', async () => {
+    const verifying = await prepareVerifying('absent_excluded');
+    const absent = verifying.dormant!;
+
+    const { provider } = await convergeWithReads(verifying, 'e04-r14d', [
+      async () =>
+        locationPage(verifying.fixture, [
+          mainLevel(verifying),
+          { itemGid: absent.itemGid, variantGid: absent.variantGid, onHand: 2 },
+        ]),
+    ]);
+
+    await expectNotConverged(verifying, provider, [
+      presentMatch(verifying, verifying.fixture.itemGid),
+      unknownLine(absent.itemGid, { observed_on_hand: 2 }),
+    ]);
+  });
+
+  // ── CUTOVER-ELIGIBILITY-CLOSURE: frozen UNTRACKED provider_only_zero ──
+  const untrackedLine = (verifying: Verifying, onHand: number, verdict: string, flags = { active: true, tracked: false }) =>
+    frozenLine(verifying, verifying.dormant!.itemGid, {
+      observed_on_hand: onHand, level_present: true, active: flags.active, tracked: flags.tracked, line_verdict: verdict,
+    });
+
+  it('E04-R14e — frozen UNTRACKED provider_only_zero still untracked at 0 (flags unchanged) → match → converged', async () => {
+    const verifying = await prepareVerifying('untracked_excluded');
+    const entry = entryFor(verifying, verifying.dormant!.itemGid);
+    expect(entry).toMatchObject({ disposition: 'provider_only_zero', tracked: false, inventory_level_active: true });
+
+    const { provider } = await convergeWithReads(verifying, 'e04-r14e', [
+      async () =>
+        locationPage(verifying.fixture, [
+          mainLevel(verifying),
+          { itemGid: verifying.dormant!.itemGid, variantGid: verifying.dormant!.variantGid, onHand: 0, tracked: false },
+        ]),
+    ]);
+
+    await expectConverged(verifying, provider, [
+      presentMatch(verifying, verifying.fixture.itemGid),
+      untrackedLine(verifying, 0, 'match'),
+    ]);
+  });
+
+  it('E04-R14f — frozen UNTRACKED provider_only_zero showing POSITIVE on_hand after generation → mismatch → not_converged', async () => {
+    const verifying = await prepareVerifying('untracked_excluded');
+
+    const { provider } = await convergeWithReads(verifying, 'e04-r14f', [
+      async () =>
+        locationPage(verifying.fixture, [
+          mainLevel(verifying),
+          { itemGid: verifying.dormant!.itemGid, variantGid: verifying.dormant!.variantGid, onHand: 3, tracked: false },
+        ]),
+    ]);
+
+    await expectNotConverged(verifying, provider, [
+      presentMatch(verifying, verifying.fixture.itemGid),
+      untrackedLine(verifying, 3, 'mismatch'),
+    ]);
+  });
+
+  it('E04-R14g — frozen UNTRACKED provider_only_zero whose flags CHANGED (now inactive) → structural failure', async () => {
+    const verifying = await prepareVerifying('untracked_excluded');
+
+    const { provider } = await convergeWithReads(verifying, 'e04-r14g', [
+      async () =>
+        locationPage(verifying.fixture, [
+          mainLevel(verifying),
+          { itemGid: verifying.dormant!.itemGid, variantGid: verifying.dormant!.variantGid, onHand: 0, tracked: false, active: false },
+        ]),
+    ]);
+
+    await expectStructuralFailure(verifying, provider, { readCalls: 1 });
+  });
+
+  it('E04-R14h — frozen UNTRACKED provider_only_zero that became tracked at 0 → match → converged', async () => {
+    const verifying = await prepareVerifying('untracked_excluded');
+
+    const { provider } = await convergeWithReads(verifying, 'e04-r14h', [
+      async () =>
+        locationPage(verifying.fixture, [
+          mainLevel(verifying),
+          { itemGid: verifying.dormant!.itemGid, variantGid: verifying.dormant!.variantGid, onHand: 0 },
+        ]),
+    ]);
+
+    await expectConverged(verifying, provider, [
+      presentMatch(verifying, verifying.fixture.itemGid),
+      untrackedLine(verifying, 0, 'match', { active: true, tracked: true }),
+    ]);
+  });
+
+  it('E04-R14i — ARCHIVED physical product target executes its write and converges (identity contract)', async () => {
+    const verifying = await prepareVerifying('archived_target');
+
+    const { provider } = await convergeWithReads(verifying, 'e04-r14i', [
+      async () => locationPage(verifying.fixture, matchingLevels(verifying)),
+    ]);
+
+    await expectConverged(verifying, provider, [
+      presentMatch(verifying, verifying.fixture.itemGid),
     ]);
   });
 

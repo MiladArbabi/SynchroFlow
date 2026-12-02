@@ -251,6 +251,47 @@ export async function fireBatchReadyToShipAlert(
   params: { shopId: number; batchId: string; isActive: boolean }
 ): Promise<void> {
   const { shopId, batchId, isActive } = params;
+  if (isActive) {
+    await persistBatchReadyToShipAlert(trx, { shopId, batchId });
+    dispatchBatchReadyToShipNotification(shopId, batchId);
+    return;
+  }
+  await upsertBatchReadyToShipAlert(trx, { shopId, batchId, isActive });
+  console.info('[WMS_READY_TO_SHIP_ALERT_FIRED]', { shopId, batchId, isActive });
+}
+
+/**
+ * SF-PACK-COMMERCIAL-B1 — transactional half of the ready-to-ship alert: the
+ * alert row only. Pack closure persists it inside the closing transaction and
+ * dispatches the push with dispatchBatchReadyToShipNotification after commit.
+ */
+export async function persistBatchReadyToShipAlert(
+  trx: Knex | Knex.Transaction,
+  params: { shopId: number; batchId: string }
+): Promise<void> {
+  await upsertBatchReadyToShipAlert(trx, { ...params, isActive: true });
+  console.info('[WMS_READY_TO_SHIP_ALERT_FIRED]', { ...params, isActive: true });
+}
+
+/** Post-commit half: the owner push. Never awaited; failures are logged only. */
+export function dispatchBatchReadyToShipNotification(shopId: number, batchId: string): void {
+  const batchShort = batchId.slice(0, 8).toUpperCase();
+  dispatchNotification({
+    shopId,
+    payload: {
+      title: 'Batch ready to ship',
+      body:  `Batch ${batchShort} packing complete. Confirm shipment.`,
+      data:  { route: '/wms', batchId },
+    },
+    broadcastToRole: 'owner',
+  }).catch((err) => console.error('[WMS_READY_TO_SHIP_PUSH_FAILED]', err.message));
+}
+
+async function upsertBatchReadyToShipAlert(
+  trx: Knex | Knex.Transaction,
+  params: { shopId: number; batchId: string; isActive: boolean }
+): Promise<void> {
+  const { shopId, batchId, isActive } = params;
   const batchShort = batchId.slice(0, 8).toUpperCase();
 
   await upsertWmsAlert(trx, {
@@ -266,20 +307,6 @@ export async function fireBatchReadyToShipAlert(
     category:   'warehouse_floor',
     audience:   'operator',
   });
-
-  if (isActive) {
-    dispatchNotification({
-      shopId,
-      payload: {
-        title: 'Batch ready to ship',
-        body:  `Batch ${batchShort} packing complete. Confirm shipment.`,
-        data:  { route: '/wms', batchId },
-      },
-      broadcastToRole: 'owner',
-    }).catch((err) => console.error('[WMS_READY_TO_SHIP_PUSH_FAILED]', err.message));
-  }
-
-  console.info('[WMS_READY_TO_SHIP_ALERT_FIRED]', { shopId, batchId, isActive });
 }
 
 // ─────────────────────────────────────────

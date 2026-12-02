@@ -162,6 +162,13 @@ export async function cancelUnclaimedBatch(
     ])
   );
 
+  /**
+   * F2 (physical-only line status): Shopify fulfillment no longer marks lines 'shipped'. Units LaSyncro removed from
+   * stock on Shopify evidence (fulfillment_removal — legacy line reference or linked 0239 increment) consumed their
+   * reservation allocations; they are settled physical quantity, not missing ownership.
+   */
+  const shopifyRemovedByLine = await shopifyRemovedQuantityByLine(trx, shopId, scopeOrderIds);
+
   // 4. Current ownership, locked.
   const allocations = await trx('pick_reservation_allocations')
     .where({ shop_id: shopId, pick_batch_id: batchId })
@@ -295,13 +302,15 @@ export async function cancelUnclaimedBatch(
     const memberLines = await trx('order_line_items')
       .whereIn('lasyncro_order_id', memberOrderIds)
       .whereIn('lasyncro_variant_id', unownedHeldVariantIds)
-      .select('lasyncro_line_item_id', 'lasyncro_variant_id');
+      .select('lasyncro_line_item_id', 'lasyncro_variant_id', 'quantity');
 
     const liveUnallocatedLine = memberLines.find((line: any) => {
       const lineId = String(line.lasyncro_line_item_id);
       const status = lineStatusById.get(lineId);
+      const settledByShopifyRemoval = (shopifyRemovedByLine.get(lineId) ?? 0) >= Number(line.quantity);
       return !allocatedLineIds.has(lineId) &&
-        !(status !== undefined && TERMINAL_LINE_STATUSES.has(status));
+        !(status !== undefined && TERMINAL_LINE_STATUSES.has(status)) &&
+        !settledByShopifyRemoval;
     });
 
     if (liveUnallocatedLine) {
@@ -325,7 +334,9 @@ export async function cancelUnclaimedBatch(
     const lineId = String(line.lasyncro_line_item_id);
     const status = lineStatusById.get(lineId);
     const owned = ownedByLine.get(lineId) ?? 0;
-    const expected = status && TERMINAL_LINE_STATUSES.has(status) ? 0 : Number(line.quantity);
+    const expected = status && TERMINAL_LINE_STATUSES.has(status)
+      ? 0
+      : Math.max(0, Number(line.quantity) - (shopifyRemovedByLine.get(lineId) ?? 0));
     if (!status || owned !== expected) {
       throw new BatchReservationOwnershipError('OWNERSHIP_UNKNOWN', batchId, {
         reason: 'line_ownership_mismatch', lasyncroLineItemId: lineId,
@@ -492,4 +503,39 @@ export async function cancelUnclaimedBatch(
     released_reservation_count: releases.length,
     released_units: releasedUnits,
   };
+}
+
+/**
+ * Units of each line LaSyncro physically removed on Shopify evidence: legacy first removals
+ * (reference order_line_item) plus linked 0239 increments. Physical quantities only; never inferred.
+ */
+async function shopifyRemovedQuantityByLine(
+  trx: Knex.Transaction,
+  shopId: number,
+  orderIds: string[]
+): Promise<Map<string, number>> {
+  if (orderIds.length === 0) return new Map();
+  const result = await trx.raw(
+    `
+    WITH lines AS (
+      SELECT lasyncro_line_item_id FROM order_line_items WHERE lasyncro_order_id = ANY(?::uuid[])
+    )
+    SELECT line_id, -SUM(quantity_delta)::int AS removed FROM (
+      SELECT m.reference_id AS line_id, m.quantity_delta
+        FROM inventory_movements m JOIN lines l ON l.lasyncro_line_item_id = m.reference_id
+       WHERE m.shop_id = ? AND m.movement_type = 'fulfillment_removal' AND m.reference_type = 'order_line_item'
+      UNION ALL
+      SELECT i.lasyncro_line_item_id AS line_id, m.quantity_delta
+        FROM fulfillment_removal_increments i
+        JOIN lines l ON l.lasyncro_line_item_id = i.lasyncro_line_item_id
+        JOIN inventory_movements m ON m.lasyncro_inventory_movement_id = i.lasyncro_inventory_movement_id
+       WHERE i.shop_id = ? AND m.shop_id = ? AND m.movement_type = 'fulfillment_removal'
+    ) removals
+    GROUP BY line_id
+    `,
+    [orderIds, shopId, shopId, shopId]
+  );
+  return new Map(
+    result.rows.map((row: { line_id: string; removed: number }) => [String(row.line_id), Number(row.removed)])
+  );
 }

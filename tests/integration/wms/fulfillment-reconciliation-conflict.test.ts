@@ -196,6 +196,9 @@ async function createFixture(
       lasyncro_product_id: productId,
       lasyncro_variant_id: variantId,
       title: 'Reconciliation conflict line',
+      // 033: real Shopify line identity (as orders.create writes it); the fulfillment event references it.
+      platform: 'shopify',
+      external_line_item_id: `gid://shopify/LineItem/${externalOrderId}`,
       quantity: 1,
       unit_price: '10.00',
       line_total: '10.00',
@@ -412,7 +415,7 @@ async function createFixture(
           status: 'fulfilled',
           line_items: [
             {
-              id: lineId,
+              id: externalOrderId,
               quantity: 1,
             },
           ],

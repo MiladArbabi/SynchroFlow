@@ -2026,6 +2026,9 @@ interface FrozenConvergenceEntry {
   disposition: FrozenDisposition;
   targetQuantity: number | null;
   observedOnHand: number;
+  // Frozen Location-level flags (provider_only_zero may freeze untracked/inactive).
+  frozenActive: boolean | null;
+  frozenTracked: boolean | null;
 }
 
 /** Immutable Slice-D authority: the generation header and ALL its entries. */
@@ -2076,7 +2079,9 @@ async function readFrozenConvergenceAuthority(
         'lasyncro_variant_id',
         'disposition',
         'target_quantity',
-        'observed_on_hand_quantity'
+        'observed_on_hand_quantity',
+        'inventory_level_active',
+        'tracked'
       );
 
     return {
@@ -2099,6 +2104,9 @@ async function readFrozenConvergenceAuthority(
         targetQuantity:
           entry.target_quantity === null ? null : Number(entry.target_quantity),
         observedOnHand: Number(entry.observed_on_hand_quantity),
+        frozenActive:
+          typeof entry.inventory_level_active === 'boolean' ? entry.inventory_level_active : null,
+        frozenTracked: typeof entry.tracked === 'boolean' ? entry.tracked : null,
       })),
     };
   });
@@ -2408,11 +2416,17 @@ function evaluateFinalLines(
     };
 
     if (zeroExpected) {
-      if (
-        observed.inventory_level_active !== true ||
-        observed.tracked !== true ||
-        !Number.isSafeInteger(observed.on_hand_quantity)
-      ) {
+      // An active+tracked level is always eligible. An untracked/inactive level
+      // is eligible ONLY when its flags are exactly the flags frozen at
+      // generation (CUTOVER-ELIGIBILITY-CLOSURE); any other flag state or an
+      // unusable quantity remains structurally ineligible.
+      const eligibleLevel =
+        (observed.inventory_level_active === true && observed.tracked === true) ||
+        (typeof observed.inventory_level_active === 'boolean' &&
+          typeof observed.tracked === 'boolean' &&
+          observed.inventory_level_active === entry.frozenActive &&
+          observed.tracked === entry.frozenTracked);
+      if (!eligibleLevel || !Number.isSafeInteger(observed.on_hand_quantity)) {
         return { ok: false, reason: 'PROVIDER_ONLY_ZERO_INELIGIBLE' };
       }
 

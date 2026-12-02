@@ -21,6 +21,7 @@ import {
 import {
   assertOpeningInventoryPhysicalReadiness,
   buildOpeningInventoryPhysicalTarget,
+  listOpeningInventoryAbsentLevelExclusions,
   resolveOpeningInventoryParticipatingWarehouse,
 } from './openingInventoryPhysicalTarget.service.js';
 
@@ -991,7 +992,12 @@ async function freezeOpeningInventoryCutoverGeneration(
     acceptPhysicalTruth = false,
   } = params;
 
-  return withTenant(
+  // Evidence of the absent-level exclusion, read in T2's snapshot and logged
+  // only after the frozen generation commits.
+  let absentLevelExclusion:
+    { snapshotId: string; warehouseId: string; lasyncroVariantIds: string[] } | null = null;
+
+  const frozenGeneration = await withTenant(
     shopId,
     async (trx) => {
       await acquireCutoverLock(
@@ -1174,6 +1180,17 @@ async function freezeOpeningInventoryCutoverGeneration(
           scope.warehouseId
         );
 
+      absentLevelExclusion = {
+        snapshotId: String(scope.snapshotId),
+        warehouseId: String(scope.warehouseId),
+        lasyncroVariantIds:
+          await listOpeningInventoryAbsentLevelExclusions(
+            trx,
+            shopId,
+            scope.warehouseId
+          ),
+      };
+
       for (
         const row of target
       ) {
@@ -1227,9 +1244,12 @@ async function freezeOpeningInventoryCutoverGeneration(
             targetRow.lasyncroVariantId
           );
 
+        // CUTOVER-IDENTITY-IMPLEMENT: target eligibility admits archived/draft
+        // PHYSICAL products with an ACTIVE variant; mapping uniqueness, provider
+        // variant agreement and fingerprints below are unchanged.
         if (
           !mapped ||
-          !mapped.identity.relevant
+          !mapped.identity.openingTargetEligible
         ) {
           throw new Error(
             `[OPENING_CUTOVER_IDENTITY] Missing active Shopify inventory item identity for target variant ${targetRow.lasyncroVariantId}`
@@ -1998,4 +2018,18 @@ async function freezeOpeningInventoryCutoverGeneration(
         'repeatable read',
     }
   );
+
+  const exclusion = absentLevelExclusion as
+    { snapshotId: string; warehouseId: string; lasyncroVariantIds: string[] } | null;
+  if (exclusion && exclusion.lasyncroVariantIds.length > 0) {
+    console.info('[OPENING_CUTOVER_GENERATION_ABSENT_LEVEL_EXCLUDED]', {
+      shopId,
+      generationId: frozenGeneration?.generation_id ?? null,
+      snapshotId: exclusion.snapshotId,
+      warehouseId: exclusion.warehouseId,
+      lasyncroVariantIds: exclusion.lasyncroVariantIds,
+    });
+  }
+
+  return frozenGeneration;
 }

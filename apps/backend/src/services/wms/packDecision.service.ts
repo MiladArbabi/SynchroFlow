@@ -104,6 +104,7 @@ export async function raisePackDecisionRequest(
       lasyncro_order_id:     lasyncroOrderId,
       lasyncro_line_item_id: lasyncroLineItemId,
     })
+    .whereRaw("to_jsonb(pack_decision_requests)->>'exception_cycle_id' IS NULL")
     .first();
 
   if (existing) return existing as PackDecisionRequest;
@@ -201,6 +202,7 @@ export async function resolvePackDecisionRequest(
     .first();
 
   if (!existing) throw new Error('PACK_DECISION_NOT_FOUND');
+  if (existing.exception_cycle_id) throw new Error('PACK_EXCEPTION_RESOLUTION_DEPENDENCIES_REQUIRED');
   if (existing.status !== 'pending') throw new Error('PACK_DECISION_ALREADY_RESOLVED');
 
   const [updated] = await trx('pack_decision_requests')

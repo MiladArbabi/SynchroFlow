@@ -2,6 +2,7 @@
 import { Knex } from 'knex';
 import { randomUUID } from 'crypto';
 import { v5 as uuidv5 } from 'uuid';
+import { lineFulfillmentRemovals } from './fulfillmentPhysicalRemoval.service.js';
 import { writeAuditLog } from '../audit/operatorAudit.service.js';
 import { assertPickWriteOwnership, lockPickBatchRow } from './pickAssignment.service.js';
 import {
@@ -220,6 +221,29 @@ export async function confirmPickScan(
       throw new Error(
         `[PICK_SCAN] Line item already shipped: ${lasyncroLineItemId}`
       );
+    }
+
+    /**
+     * F2 (physical-only line status): a Shopify fulfillment no longer marks the line shipped, so the line-status
+     * check above no longer covers units LaSyncro already removed from stock on Shopify evidence
+     * (fulfillment_removal, 033 C5). Those units are physically gone and can never be picked again: the pick is
+     * refused when Shopify-evidence removals + confirmed picks + this scan would exceed the ordered quantity.
+     */
+    const removedByShopify = Math.abs(Number(
+      (await lineFulfillmentRemovals(trx, shopId, String(lineItem.lasyncro_variant_id), lasyncroLineItemId)
+        .sum<{ q: string }>('quantity_delta as q').first())?.q ?? 0
+    ));
+    if (removedByShopify > 0) {
+      const pickedSoFar = Number(
+        (await trx('pick_scan_log')
+          .where({ shop_id: shopId, lasyncro_line_item_id: lasyncroLineItemId, status: 'confirmed' })
+          .sum<{ q: string }>('quantity_confirmed as q').first())?.q ?? 0
+      );
+      if (removedByShopify + pickedSoFar + Number(quantityConfirmed) > Number(lineItem.quantity)) {
+        throw new Error(
+          `[PICK_SCAN] Line item already fulfilled outside the warehouse: ${lasyncroLineItemId}`
+        );
+      }
     }
 
     // 3. Barcode gate — scanned variant must match the requested line item.
@@ -687,23 +711,12 @@ export async function confirmPickScan(
       });
     }
 
-    // 10. Transition legacy inventory_unit_status → picked (pre-WM-46 compat)
-  await trx('inventory_unit_status')
-    .insert({
-      shop_id: shopId,
-      lasyncro_variant_id: lasyncroVariantId,
-      location_code: locationCode,
-      status: 'picked',
-      status_updated_at: scannedAt,
-      created_at: scannedAt,
-      updated_at: scannedAt,
-    })
-    .onConflict(['shop_id', 'lasyncro_variant_id', 'location_code'])
-    .merge({
-      status: 'picked',
-      status_updated_at: scannedAt,
-      updated_at: scannedAt,
-    });
+  // 10. SF-PACK-B2-1 F5: the legacy aggregate inventory_unit_status table is deliberately NOT written.
+  //     Its row is keyed by (shop, variant, location) only, with no order or unit ownership, so marking it
+  //     'picked' on one order's scan relabelled other orders' units and all stowed stock at that location
+  //     (and dropped the bin from stowed-based location suggestion). Pick custody truth is unit-level:
+  //     inventory_units, pick_scan_unit_lineage / pick_scan_unit_settlement and the pick_removal movement
+  //     above. Shipment stopped writing this table for the same reason (035 F1).
 
   await writeAuditLog(trx, {
     shopId,
