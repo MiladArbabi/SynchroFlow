@@ -1,3 +1,4 @@
+import { lossDecisionErrorResponse } from './lossDecisionError.js';
 import { lockStowDestinationHierarchy as lockRecoveryHierarchy } from '../../services/wms/stowDestinationEligibility.service.js';
 import { assertScanActRecoveryRequest, recordScanActNoncommitment } from '../../services/inventory/scanActTerminalNoncommitment.service.js';
 import { anchorPackOrders, enterPackBatchPhase, isPackRetryableConflict } from '../../services/wms/packOrderAnchor.service.js';
@@ -5470,6 +5471,9 @@ export const httpResolveProblemTask = async (req: Request, res: Response) => {
 
     return res.status(200).json(result);
   } catch (err: unknown) {
+    const loss = lossDecisionErrorResponse(err);
+    if (loss) return res.status(403).json(loss);
+    if ((err as { code?: string })?.code === '55P03') return res.status(409).json({ code: 'PROBLEM_CENTER_RESOLUTION_BUSY', error: 'Resolution is busy. Check its outcome before retrying.' });
     const refusal = err as { statusCode?: number; errorCode?: string; action?: string };
     if (refusal.statusCode === 403 && refusal.errorCode === 'ACTION_FORBIDDEN') {
       return res.status(403).json({ error: 'ACTION_FORBIDDEN', code: 'ACTION_FORBIDDEN', action: refusal.action });
@@ -7969,6 +7973,9 @@ async function runProblemBinResolution(res: Response, shopId: number, logContext
     });
     return res.status(200).json(result);
   } catch (error: any) {
+    const loss = lossDecisionErrorResponse(error);
+    if (loss) return res.status(403).json(loss);
+    if (error.code === '55P03') return res.status(409).json({ code: 'PROBLEM_BIN_RESOLUTION_BUSY', error: 'Resolution is busy. Check its outcome before retrying.' });
     if (error.statusCode) return res.status(error.statusCode).json({ code: error.errorCode, error: error.message });
     if (error instanceof StowDestinationEligibilityError) return res.status(409).json({ code: 'PROBLEM_BIN_DESTINATION_INELIGIBLE', error: error.code });
     if (error instanceof LocationCapacityExceededError) return res.status(409).json({ code: error.code, error: error.message, location_code: error.locationCode });

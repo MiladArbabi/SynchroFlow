@@ -1,3 +1,4 @@
+import { lossDecisionErrorResponse } from './lossDecisionError.js';
 import type { Request, Response } from 'express';
 import type { Knex } from 'knex';
 import db from '@lasyncro/backend-core/db.js';
@@ -18,5 +19,5 @@ export async function inProblemBinTransaction(req: Request, work: (trx: Knex.Tra
 export async function respond(req: Request,res: Response,work: (trx:Knex.Transaction,s:number,a:number)=>Promise<unknown>,readonly=false) {
  res.set('Cache-Control','no-store');
  try { return res.json(await inProblemBinTransaction(req,work,readonly)); }
- catch(e:any) { return res.status(e.statusCode ?? (['P0001','23505','55P03'].includes(e.code)?409:500)).json({code:e.errorCode ?? 'PROBLEM_BIN_OPERATION_REFUSED',error:e.statusCode?e.message:'Operation could not be confirmed. Do not repeat it; check its outcome.'}); }
+ catch(e:any) { const loss = lossDecisionErrorResponse(e); if (loss) return res.status(403).json(loss); return res.status(e.statusCode ?? (['P0001','23505','55P03'].includes(e.code)?409:500)).json({code:e.errorCode ?? 'PROBLEM_BIN_OPERATION_REFUSED',error:e.statusCode?e.message:'Operation could not be confirmed. Do not repeat it; check its outcome.'}); }
 }

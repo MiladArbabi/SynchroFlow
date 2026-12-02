@@ -108,9 +108,11 @@ describe('composition checksums and dependency order', () => {
     expect(sha('src/services/inventory/problemBinResolution.service.ts'))
       .toBe('1751a6c0f916d58b36b3215ccd083e54e1c25f0ef47f327f95c94c414b3800b8');
   });
-  it('imported RC1330 artifacts are byte-identical', () => {
+  // Pack 38991eae pins 526c791...; Scan Act 96fca5f2 adds only the
+  // 'recount' operation-kind union member. Executable bodies are identical.
+  it('composed RC1330 service and unchanged historical migration match their pins', () => {
     expect(sha('src/services/inventory/scanActTerminalNoncommitment.service.ts'))
-      .toBe('526c7912b79d76d0ae025604826dbc4735c7b05df87152db8c16c26afae02477');
+      .toBe('d2fc90d272998eb4f7694ceb836d4279907f13ebb21468b2def54a3bb52b9881');
     expect(sha('migrations/20261206130000_0247_problem_bin_terminal_noncommitment.ts'))
       .toBe('75acd8dfdcf658d24b7fb38560db9b5ecffc82ebbf4e9ba7eecd3967e834c15f');
   });
