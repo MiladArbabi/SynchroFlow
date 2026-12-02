@@ -1,10 +1,11 @@
 import { lockStowDestinationHierarchy as lockRecoveryHierarchy } from '../../services/wms/stowDestinationEligibility.service.js';
 import { assertScanActRecoveryRequest, recordScanActNoncommitment } from '../../services/inventory/scanActTerminalNoncommitment.service.js';
-import { registrationEnabled } from '../../services/inventory/problemBinRegistration.service.js';
-import { requireProblemCenterAccess } from '../../services/permissions/problemCenterAccess.service.js';
+import { anchorPackOrders, enterPackBatchPhase, isPackRetryableConflict } from '../../services/wms/packOrderAnchor.service.js';
+import type { Knex } from 'knex';
 import { readPickCommittedOutcome, PickOutcomeReadError } from '../../services/wms/pickCommittedOutcome.service.js';
 import { quarantineStowUnit } from '../../services/wms/stowQuarantine.service.js';
-import { isProblemBinQuarantineEnabled, QUARANTINE_REASONS, type QuarantineReason } from '../../services/inventory/problemBinQuarantine.service.js';
+import { isProblemBinQuarantineEnabled, problemBinError, QUARANTINE_REASONS, type QuarantineReason } from '../../services/inventory/problemBinQuarantine.service.js';
+import { registrationEnabled, parseExactRegistration, inspectRegistration, registerExactUnit } from '../../services/inventory/problemBinRegistration.service.js';
 import { resolveProblemBinIncident, grantProblemSolver, revokeProblemSolver, listProblemSolvers, WRITE_OFF_REASONS, type WriteOffReason } from '../../services/inventory/problemBinResolution.service.js';
 import { resolveActiveProblemBin } from '../../services/wms/receiveHeldCustody.service.js';
 import { assertStowDestinationEligible, lockStowDestinationHierarchy, StowDestinationEligibilityError } from '../../services/wms/stowDestinationEligibility.service.js';
@@ -79,13 +80,10 @@ const pickDisplayBarcodeBindings = (shopId: number) => [shopId, shopId, shopId, 
 import { currentFulfillmentSlaSql } from '../../services/orders/fulfillmentSla.service.js';
 // apps/backend/src/api/wms/wms.controller.ts
 import { Request, Response } from 'express';
-import db from '@lasyncro/backend-core/db.js';
+import { requireProblemCenterAccess } from '../../services/permissions/problemCenterAccess.service.js';
+import db, { withTenant } from '@lasyncro/backend-core/db.js';
 import crypto from 'crypto';
 import { getErrorMessage } from '@lasyncro/backend-core';
-import {
-  getTierConfig,
-  isValidTier,
-} from '@lasyncro/backend-core/config/tiers.js';
 import {
   releaseBatch,
   HAS_USABLE_WMS_LINE_SQL,
@@ -99,7 +97,7 @@ import {
 } from '../../services/wms/batchCancellation.service.js';
 import { resolveBarcode } from '../../services/wms/barcodeResolution.service.js';
 import { generateUnitLabelsForLine } from '../../services/wms/unitLabelPdf.service.js';
-import { computeCoverage, markLabelsPrinted } from '../../services/wms/inventoryUnit.service.js';
+import { computeCoverage, markLabelsPrinted, resolveUnitBarcode } from '../../services/wms/inventoryUnit.service.js';
 import { getLiveActivity } from '../../services/wms/liveActivity.service.js';
 import {
   confirmPickScan,
@@ -122,8 +120,15 @@ import {
  * effects and Problem task — observable as one atomic unit at this seam.
  */
 import { createProblemCenterTask } from '../../services/wms/problemCenterTask.service.js';
+import { readPackRegistrationRecovery } from '../../services/wms/packRegistrationRecovery.service.js';
+import { readPackCycleProjection } from '../../services/wms/packCycleProjection.service.js';
+import { createRecountTask } from '../../services/wms/inventoryRecount.service.js';
+import { appendPackExceptionSource } from '../../services/wms/packExceptionCycle.service.js';
+import { recoverCancelledPackOutbound } from '../../services/wms/packOutboundDisposition.service.js';
+import { executePackResolveCommand, executePackReplacementDiscovery, executePackReplacementAcquisition } from '../../services/wms/packOrderResolutionCommand.service.js';
 import {
   evaluateProblemResolutionEligibility,
+  findCancelledShortageRecountTarget,
   isGenericProblemClassificationAllowed,
   isValidProblemQuantity,
   PROBLEM_RESOLUTION_ACTIONS,
@@ -139,7 +144,24 @@ import {
   evaluateRecoverySyncEligibility,
   RECOVERY_SYNC_UNAVAILABLE,
 } from '../../services/wms/receiveRecoverySyncEligibility.service.js';
-import { confirmPackScan } from '../../services/wms/packScan.service.js';
+import {
+  confirmPackScan,
+  closeOrderPackIfComplete,
+  dispatchPackCommitEffects,
+  newPackCommitEffects,
+  toLineProgress,
+  PACK_GENERIC_LSU_NOT_ALLOWED,
+  PACK_GENERIC_QUANTITY_EXCEEDS_ELIGIBLE,
+  PACK_LSU_VERIFICATION_REQUIRED,
+  PACK_MANUAL_FALLBACK_NOT_AUTHORIZED,
+  PACK_MANUAL_FALLBACK_ROLES,
+  PACK_MANUAL_REASON_REQUIRED,
+  PACK_PRODUCT_BARCODE_NOT_RECOGNISED,
+  PACK_PRODUCT_BARCODE_REQUIRED,
+  PACK_SCAN_ALREADY_RECORDED,
+  PACK_UNIT_NOT_IN_PICK_CUSTODY,
+  type GenericPackVerification,
+} from '../../services/wms/packScan.service.js';
 import {
   getBatchPackEligibility,
   getOrderPackEligibility,
@@ -148,6 +170,11 @@ import {
   PACK_QUANTITY_EXCEEDS_PICK_EVIDENCE,
 } from '../../services/wms/packEligibility.service.js';
 import { confirmShipment } from '../../services/wms/shipConfirmation.service.js';
+import {
+  acknowledgeUncertainWriteback,
+  authorizeWritebackResend,
+  reconcileUncertainWriteback,
+} from '../../services/wms/shopifyFulfillmentWriteback.service.js';
 import { createStowTask, claimStowTask, confirmStow, assignStowTask, getStowTaskPlacements } from '../../services/wms/stow.service.js';
 import { writeAuditLog } from '../../services/audit/operatorAudit.service.js';
 import { resolveShopContextForUser } from '@lasyncro/backend-core/services/shop-resolution.service.js';
@@ -157,7 +184,8 @@ import {
   fireStowTaskAlert,
   fireStowExceptionAlert,
   fireBatchReadyToPackAlert,
-  fireBatchReadyToShipAlert,
+  persistBatchReadyToShipAlert,
+  dispatchBatchReadyToShipNotification,
 } from '../../services/wms/wmsAlerts.service.js';
 import { generateInvoicePdf } from '../../services/wms/invoicePdf.service.js';
 import { syncStowedQuantityToShopify } from '../../services/wms/shopifyInventorySync.service.js';
@@ -172,18 +200,40 @@ import {
   resolvePackDecisionRequest,
 } from '../../services/wms/packDecision.service.js';
 import { encrypt } from '../../security/encryption.service.js';
-import { generateAndPersistLabel } from '../../services/wms/carrierLabel.service.js';
+import {
+  purchaseOrReconcileLabel,
+  getLabelPurchaseStatus,
+  resolveLabelPurchaseAttempt,
+  reconcileLabelPurchaseOnly,
+} from '../../services/wms/carrierLabel.service.js';
+import { isLabelPurchaseEnabled } from '../../services/wms/carriers/labelPurchaseGuard.js';
 import { resolveOrCreateReturnJobForScan } from '../../services/returns/returnJobs.service.js';
-import { getOrRotateOpenUsagePeriod } from '../../api/billing/usagePeriod.service.js';
 import { ensureOrderWmsBarcode } from '../../services/wms/wmsOrderBarcode.service.js';
 import { STOW_TASK_OPEN_STATUSES } from '@lasyncro/shared';
 import { enqueueShopSnapshotJob } from '../../services/shop-snapshot/enqueueShopSnapshotJob.js';
 import { pickableLocationCondition } from '../../services/inventory/pickableLocation.js';
 import {
-  persistBillingUsageThresholdAlert,
-  type BillingUsageNotificationIntent,
-} from '../../services/billing/billingUsageThreshold.service.js';
+  OverageBillingUnavailableError,
+  PACK_ORDER_CANCELLED,
+  PACK_ORDER_FULFILLMENT_STATUS_MISSING,
+  ShippedOrderCapReachedError,
+} from '../../services/billing/packOrderMetering.service.js';
 import { dispatchNotification } from '../../services/notifications/notificationDispatch.service.js';
+import {
+  PACK_ORDER_ALREADY_PACKED_MESSAGE,
+  PackSessionError,
+  acknowledgePackOrderCustody,
+  assertPackSessionWrite,
+  authorizePackOrderTakeover,
+  convertLegacyPackBatch,
+  preparePackOrderScope,
+  dispatchPackSessionNotifications,
+  recordPackSessionActivity,
+  releasePackOrderSession,
+  startPackOrderSession,
+  takeOverPackOrderSession,
+  toPackSessionView,
+} from '../../services/wms/packOrderSession.service.js';
 import {
   PickOwnershipError,
   acknowledgePickCustody,
@@ -194,6 +244,7 @@ import {
   lockPickBatch,
   lockPickBatchRow,
   pickRecoveryThresholdSql,
+  resolvePickRecoveryThresholdMinutes,
   type PickNotificationIntent,
 } from '../../services/wms/pickAssignment.service.js';
 
@@ -276,33 +327,6 @@ async function assertStowAssignee(
   return userId;
 }
 
-class ShippedOrderCapReachedError extends Error {
-  constructor(
-    readonly details: {
-      current: number;
-      batchOrders: number;
-      limit: number;
-      tier: 'starter';
-      ppoAvailable: boolean;
-    }
-  ) {
-    super('SHIPPED_ORDER_CAP_REACHED');
-    this.name = 'ShippedOrderCapReachedError';
-  }
-}
-
-
-class OverageBillingUnavailableError extends Error {
-  constructor(
-    readonly details: {
-      tier: 'core' | 'growth' | 'scale';
-      billingProvider: string | null;
-    }
-  ) {
-    super('OVERAGE_BILLING_UNAVAILABLE');
-    this.name = 'OverageBillingUnavailableError';
-  }
-}
 // ─────────────────────────────────────────
 // GET /api/v1/wms/batches
 // ─────────────────────────────────────────
@@ -1361,131 +1385,526 @@ export const httpCompletePick = async (req: Request, res: Response) => {
 };
 
 // ─────────────────────────────────────────
-// POST /api/v1/wms/batch/:batchId/pack/claim
+// SF-PACK-B2-1-ORDER-SESSION IMPL-C1 — order-scoped Pack sessions (contract r6 §L2.11)
 // ─────────────────────────────────────────
+/**
+ * Pack ownership is per ORDER (B2-S1). Every ownership transition and the
+ * write fence live in packOrderSession.service (IMPL-B, CERT-01); these routes
+ * only wire them to HTTP:
+ *
+ *   POST  /batch/:b/pack/orders/:o/open                    start | resume (never a takeover)
+ *   POST  /batch/:b/pack/orders/:o/takeover                idle or named authorization (B2-S6/S7)
+ *   PATCH /batch/:b/pack/orders/:o/takeover-authorization  owner/admin, wms:pack:assign (OD-2/OD-4)
+ *   POST  /batch/:b/pack/orders/:o/custody-ack             new operator confirms custody (OD-5)
+ *   POST  /batch/:b/pack/orders/:o/release                 holder self-release (B2-S10)
+ *   GET   /pack/queue                                       per-order Pack queue
+ *
+ * There is no batch-level Pack claim: POST /batch/:b/pack/claim is retired
+ * (410) and pick_batches.packed_by is a legacy analytics field, never a fence.
+ * Legacy `packed_by` batches convert lazily (B2-S13) in their OWN committed
+ * transaction before an ownership operation, so a refused start still leaves
+ * the conversion in place. Notification intents are dispatched only after the
+ * ownership transaction commits.
+ */
+const PACK_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (value: unknown): value is string => typeof value === 'string' && PACK_UUID_RE.test(value);
+
+// Isolation goes through Knex's transaction config: the tenant-guard proxy may
+// run set_config before the handler, so an in-handler SET TRANSACTION is too late.
+async function inTenantTrx<T>(shopId: number, fn: (trx: Knex.Transaction) => Promise<T>,
+  config?: Knex.TransactionConfig): Promise<T> {
+  return db.transaction(async (trx) => {
+    await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+    return fn(trx);
+  }, config);
+}
+
+/** Pack lock conflicts are safe to report only after transaction rollback. */
+function respondPackRetryableConflict(res: Response, error: unknown): boolean {
+  if (!isPackRetryableConflict(error)) return false;
+  console.warn('[PACK_RETRYABLE_CONFLICT]', { code: (error as { code?: unknown })?.code });
+  res.status(409).json({ error: 'PACK_RETRYABLE_CONFLICT', code: 'PACK_RETRYABLE_CONFLICT',
+    retryable: true, message: 'Pack work changed. Please try again.' });
+  return true;
+}
+
+/** Operator-facing body of a session refusal: code, message and the service's safe details. */
+function packSessionErrorBody(error: PackSessionError): Record<string, unknown> {
+  return { error: error.code, message: error.message, ...error.details };
+}
+
+/**
+ * "Held by another operator" answers carry the current session id so the UI
+ * can offer an explicit takeover (expected_session_id is a compare-and-swap
+ * fence, not a credential: every session write is also bound to its operator).
+ */
+async function respondPackSessionError(
+  res: Response,
+  error: PackSessionError,
+  scope?: { shopId: number; orderId: string }
+): Promise<Response> {
+  // Owner/lead P2-1 gate — an order detached from its batch by cancellation is
+  // answered as "cannot be packed in its current state" (409), not as an
+  // unknown order. Read under the caller's RLS: another tenant's order stays
+  // invisible and keeps the 404. Nothing was written either way.
+  if (error.code === 'PACK_ORDER_NOT_IN_BATCH' && scope) {
+    try {
+      const status = await inTenantTrx(scope.shopId, async (trx) => {
+        const order = await trx('orders')
+          .where({ shop_id: scope.shopId, lasyncro_order_id: scope.orderId })
+          .first('lasyncro_order_id');
+        if (!order) return null;
+        const ows = await trx('order_warehouse_status').where({ lasyncro_order_id: scope.orderId }).first('status');
+        const ofs = await trx('order_fulfillment_status').where({ lasyncro_order_id: scope.orderId }).first('status');
+        return ows?.status === 'cancelled' || ofs?.status === 'cancelled'
+          ? { order_status: ows?.status ?? null, fulfillment_status: ofs?.status ?? null }
+          : null;
+      });
+      if (status) {
+        const refusal = new PackSessionError('PACK_ORDER_NOT_STARTABLE', undefined, status);
+        return res.status(refusal.statusCode).json(packSessionErrorBody(refusal));
+      }
+    } catch (hintError) {
+      console.warn('[PACK_SESSION_DETACHED_HINT_FAILED]', { shopId: scope.shopId, error: getErrorMessage(hintError) });
+    }
+  }
+  const body = packSessionErrorBody(error);
+  if (error.code === 'PACK_SESSION_HELD_BY_OTHER' && scope) {
+    try {
+      const active = await inTenantTrx(scope.shopId, (trx) => trx('pack_order_sessions')
+        .where({ shop_id: scope.shopId, lasyncro_order_id: scope.orderId, status: 'active' })
+        .first('id', 'generation'));
+      if (active) {
+        body.current_session_id = active.id;
+        body.current_generation = Number(active.generation);
+      }
+    } catch (hintError) {
+      console.warn('[PACK_SESSION_HELD_HINT_FAILED]', { shopId: scope.shopId, error: getErrorMessage(hintError) });
+    }
+  }
+  return res.status(error.statusCode).json(body);
+}
+
+function packOrderParams(req: Request): { batchId: string; orderId: string } | null {
+  const batchId = typeof req.params.batchId === 'string' ? req.params.batchId : '';
+  const orderId = typeof req.params.orderId === 'string' ? req.params.orderId : '';
+  return isUuid(batchId) && isUuid(orderId) ? { batchId, orderId } : null;
+}
+
+/** Read-only Pack context of one order (same wire shape as the free-scan session result). */
+async function buildPackOrderContext(
+  trx: Knex.Transaction,
+  input: { shopId: number; batchId: string; orderId: string }
+): Promise<Record<string, unknown>> {
+  const { shopId, batchId, orderId } = input;
+  const progress = await getOrderPackEligibility(trx, { shopId, pickBatchId: batchId, lasyncroOrderId: orderId });
+  const [order, lineItems, trackingRow, invoiceJob] = await Promise.all([
+    trx('orders as o')
+      .join('external_order_identity_map as eim', 'eim.lasyncro_order_id', 'o.lasyncro_order_id')
+      .where({ 'o.lasyncro_order_id': orderId, 'o.shop_id': shopId })
+      .select(
+        'o.lasyncro_order_id', 'eim.external_order_id', 'o.wms_barcode', 'o.total_price', 'o.currency',
+        'o.shipping_name', 'o.shipping_address1', 'o.shipping_city', 'o.shipping_zip', 'o.shipping_country_code',
+      )
+      .first(),
+    trx('order_line_items as oli')
+      .leftJoin('variants as v', function joinVariant() {
+        this.on('v.lasyncro_variant_id', '=', 'oli.lasyncro_variant_id').andOnVal('v.shop_id', '=', shopId);
+      })
+      // SF-PACK-INTEGRATION-F10: catalog product identity, tenant-scoped; the
+      // order-line title remains the fallback when the catalog row is missing.
+      .leftJoin('products as p', function joinProduct() {
+        this.on('p.lasyncro_product_id', '=', trx.raw('COALESCE(oli.lasyncro_product_id, v.lasyncro_product_id)'))
+          .andOnVal('p.shop_id', '=', shopId);
+      })
+      .where({ 'oli.lasyncro_order_id': orderId })
+      .select('oli.lasyncro_line_item_id', 'oli.lasyncro_variant_id',
+        trx.raw('COALESCE(p.title, oli.title) as product_title'), 'v.title as variant_title',
+        'oli.quantity', 'v.image_url', 'v.sku'),
+    trx('order_shipment_tracking').where({ lasyncro_order_id: orderId, shop_id: shopId }).first('id'),
+    trx('barcode_print_jobs')
+      .where({ shop_id: shopId, lasyncro_order_id: orderId, label_type: 'invoice' })
+      .whereIn('status', ['printing', 'printed'])
+      .first('print_job_id'),
+  ]);
+  // SF-PACK-UI-INTEGRATION-001 (read-only): unresolved Pick shortages a packer may
+  // link into the order's recovery cycle, and the order's open cycle, if any.
+  const [shortages, openCycle] = await Promise.all([
+    trx('pick_exceptions')
+      .where({ shop_id: shopId, pick_batch_id: batchId, resolved: false })
+      .whereIn('exception_type', ['item_missing', 'short_pick'])
+      .whereIn('lasyncro_line_item_id', lineItems.map((li: { lasyncro_line_item_id: string }) => li.lasyncro_line_item_id))
+      .orderBy('pick_exception_id')
+      .select('pick_exception_id', 'lasyncro_line_item_id', 'exception_type', 'quantity_required', 'quantity_found'),
+    trx('pack_decision_requests as pdr')
+      .join('order_warehouse_status as ows', 'ows.lasyncro_order_id', 'pdr.lasyncro_order_id')
+      .where({ 'pdr.shop_id': shopId, 'pdr.lasyncro_order_id': orderId, 'pdr.status': 'pending' })
+      .whereNotNull('pdr.exception_cycle_id')
+      .whereRaw('ows.pack_verification_epoch = pdr.exception_cycle_id')
+      .first('pdr.exception_cycle_id'),
+  ]);
+  return {
+    exception_cycle_id: openCycle?.exception_cycle_id ?? null,
+    type: 'order_opened',
+    pick_batch_id: batchId,
+    lasyncro_unit_id: null,
+    lasyncro_order_id: orderId,
+    order_complete: progress?.packEvidenceComplete ?? false,
+    order_packed: false,
+    batch_complete: false,
+    // Wire compatibility: there is no batch claim any more.
+    auto_claimed: false,
+    has_carrier_label: !!trackingRow,
+    invoice_printed: !!invoiceJob,
+    variant: null,
+    order,
+    line_items: lineItems.map((li: { lasyncro_line_item_id: string }) => ({
+      ...li,
+      ...toLineProgress(
+        progress?.lines.find((l) => l.lasyncroLineItemId === li.lasyncro_line_item_id),
+        progress?.packable === true,
+        li.lasyncro_line_item_id,
+      ),
+      open_shortages: shortages
+        .filter((x: any) => x.lasyncro_line_item_id === li.lasyncro_line_item_id)
+        .map((x: any) => ({
+          source_exception_id: x.pick_exception_id, exception_type: x.exception_type,
+          deficit: Math.max(0, Number(x.quantity_required) - Number(x.quantity_found)),
+        })),
+    })),
+  };
+}
+
+// POST /api/v1/wms/batch/:batchId/pack/claim — RETIRED (B2-S1)
 export const httpClaimPack = async (req: Request, res: Response) => {
   const shopId = req.user?.shopId;
   const userId = req.user?.userId;
-
   if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  // No write of any kind: Pack ownership is per order (B2-S1). The route stays
+  // mounted only to answer old clients explicitly instead of a bare 404.
+  return res.status(410).json({
+    error: 'PACK_BATCH_CLAIM_RETIRED',
+    message: 'Pack is started per order. Open an order to start packing it.',
+  });
+};
 
-  const batchIdParam = req.params.batchId;
-  if (!batchIdParam || Array.isArray(batchIdParam)) {
-    return res.status(400).json({ error: 'batchId is required' });
+// POST /api/v1/wms/batch/:batchId/pack/orders/:orderId/open — start or resume (B2-S1, B2-S2, B2-S4)
+export const httpPackRegistrationRecovery = async (req: Request, res: Response) => {
+  res.set('Cache-Control', 'no-store');
+  const shopId = req.user?.shopId, userId = req.user?.userId;
+  if (!shopId || !userId) return res.sendStatus(401);
+  const scope = packOrderParams(req), sessionId = req.get('X-Pack-Session-Id'), eventId = req.query.report_event_id;
+  if (!scope || !isUuid(sessionId) || (eventId !== undefined && !isUuid(eventId))) return res.sendStatus(400);
+  try {
+    const recovery = await inTenantTrx(shopId, trx =>
+      readPackRegistrationRecovery(trx, { ...scope, shopId, userId, sessionId, eventId: eventId as string | undefined }),
+    { isolationLevel: 'repeatable read', readOnly: true });
+    return res.json(recovery);
+  } catch (err) {
+    if (err instanceof PackSessionError) return respondPackSessionError(res, err);
+    return res.status(503).json({ error: 'PACK_RECOVERY_UNAVAILABLE' });
   }
-  const batchId = batchIdParam;
+};
+
+export const httpOpenPackOrder = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const params = packOrderParams(req);
+  if (!params) return res.status(404).json({ error: 'PACK_ORDER_NOT_IN_BATCH', message: 'This order is not part of this Pack batch.' });
+  const { batchId, orderId } = params;
 
   try {
-    await db.transaction(async (trx) => {
+    // B2-S13 — idempotent lazy conversion, committed on its own.
+    const visible = await inTenantTrx(shopId, (trx) => convertLegacyPackBatch(trx, { shopId, batchId }));
+    if (!visible) return res.status(404).json({ error: 'PACK_BATCH_NOT_FOUND', message: 'Pack batch not found.' });
+
+    res.set('Cache-Control', 'no-store');
+    const result = await inTenantTrx(shopId, async (trx) => {
+      const started = await startPackOrderSession(trx, { shopId, batchId, orderId, userId });
+      const context = await buildPackOrderContext(trx, { shopId, batchId, orderId });
+      return { started, context, recovery: await readPackRegistrationRecovery(trx, { shopId, userId, batchId, orderId, sessionId: started.session.id }) };
+    }, { isolationLevel: 'repeatable read' });
+    dispatchPackSessionNotifications(shopId, result.started.notifications);
+    console.info('[WMS_PACK_ORDER_OPENED]', {
+      shopId, userId, pick_batch_id: batchId, lasyncro_order_id: orderId,
+      resumed: result.started.resumed, generation: result.started.session.generation,
+      decision_only: result.started.decisionOnly,
+    });
+    return res.status(200).json({
+      ...result.context, registration_recovery: result.recovery,
+      resumed: result.started.resumed,
+      // DECISION-ACCESS-CORRECTION-001: the order is not Pack-authorized; this
+      // session may raise a Pack decision, and every Pack write stays refused.
+      decision_only: result.started.decisionOnly,
+      pack_session: toPackSessionView(result.started.session),
+    });
+  } catch (error) {
+    if (respondPackRetryableConflict(res, error)) return res;
+    if (error instanceof PackSessionError) return respondPackSessionError(res, error, { shopId, orderId });
+    const message = getErrorMessage(error);
+    console.error('[WMS_PACK_ORDER_OPEN_FAILED]', { shopId, userId, batchId, orderId, error: message });
+    return res.status(500).json({ error: 'PACK_ORDER_OPEN_FAILED', message: 'The Pack order could not be opened.' });
+  }
+};
+
+// POST /api/v1/wms/batch/:batchId/pack/orders/:orderId/takeover — B2-S6 / B2-S7 / OD-4
+export const httpTakeOverPackOrder = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const params = packOrderParams(req);
+  if (!params) return res.status(404).json({ error: 'PACK_ORDER_NOT_IN_BATCH', message: 'This order is not part of this Pack batch.' });
+  const { batchId, orderId } = params;
+  const { expected_session_id, reason } = req.body ?? {};
+
+  try {
+    const result = await inTenantTrx(shopId, (trx) => takeOverPackOrderSession(trx, {
+      shopId, batchId, orderId, userId, expectedSessionId: expected_session_id, reason,
+    }));
+    dispatchPackSessionNotifications(shopId, result.notifications);
+    return res.status(200).json({
+      pack_session: toPackSessionView(result.session),
+      idempotent: result.idempotent,
+      basis: result.basis,
+    });
+  } catch (error) {
+    if (respondPackRetryableConflict(res, error)) return res;
+    if (error instanceof PackSessionError) return respondPackSessionError(res, error, { shopId, orderId });
+    const message = getErrorMessage(error);
+    console.error('[WMS_PACK_TAKEOVER_FAILED]', { shopId, userId, batchId, orderId, error: message });
+    return res.status(500).json({ error: 'PACK_TAKEOVER_FAILED', message: 'The Pack takeover could not be completed.' });
+  }
+};
+
+// PATCH /api/v1/wms/batch/:batchId/pack/orders/:orderId/takeover-authorization — OD-2 (wms:pack:assign)
+export const httpAuthorizePackTakeover = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const params = packOrderParams(req);
+  if (!params) return res.status(404).json({ error: 'PACK_ORDER_NOT_IN_BATCH', message: 'This order is not part of this Pack batch.' });
+  const { batchId, orderId } = params;
+  const { authorized_operator_id, expected_session_id, reason } = req.body ?? {};
+  // null clears the authorization; anything else must name one operator.
+  const authorizedOperatorId = authorized_operator_id === null ? null : Number(authorized_operator_id);
+
+  try {
+    const result = await inTenantTrx(shopId, (trx) => authorizePackOrderTakeover(trx, {
+      shopId, batchId, orderId, actingUserId: userId, authorizedOperatorId,
+      expectedSessionId: expected_session_id, reason,
+    }));
+    dispatchPackSessionNotifications(shopId, result.notifications);
+    return res.status(200).json({ pack_session: toPackSessionView(result.session) });
+  } catch (error) {
+    if (respondPackRetryableConflict(res, error)) return res;
+    if (error instanceof PackSessionError) return respondPackSessionError(res, error, { shopId, orderId });
+    const message = getErrorMessage(error);
+    console.error('[WMS_PACK_TAKEOVER_AUTHORIZE_FAILED]', { shopId, userId, batchId, orderId, error: message });
+    return res.status(500).json({ error: 'PACK_TAKEOVER_AUTHORIZE_FAILED', message: 'The Pack takeover authorization could not be recorded.' });
+  }
+};
+
+// POST /api/v1/wms/batch/:batchId/pack/orders/:orderId/custody-ack — B2-S9 / OD-5
+export const httpAcknowledgePackCustody = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const params = packOrderParams(req);
+  if (!params) return res.status(404).json({ error: 'PACK_ORDER_NOT_IN_BATCH', message: 'This order is not part of this Pack batch.' });
+  const { batchId, orderId } = params;
+
+  try {
+    const result = await inTenantTrx(shopId, (trx) => acknowledgePackOrderCustody(trx, {
+      shopId, batchId, orderId, userId, sessionId: req.body?.pack_session_id,
+    }));
+    return res.status(200).json({ pack_session: toPackSessionView(result.session) });
+  } catch (error) {
+    if (respondPackRetryableConflict(res, error)) return res;
+    if (error instanceof PackSessionError) return respondPackSessionError(res, error, { shopId, orderId });
+    const message = getErrorMessage(error);
+    console.error('[WMS_PACK_CUSTODY_ACK_FAILED]', { shopId, userId, batchId, orderId, error: message });
+    return res.status(500).json({ error: 'PACK_CUSTODY_ACK_FAILED', message: 'The custody confirmation could not be recorded.' });
+  }
+};
+
+// POST /api/v1/wms/batch/:batchId/pack/orders/:orderId/release — B2-S10
+export const httpReleasePackOrder = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const params = packOrderParams(req);
+  if (!params) return res.status(404).json({ error: 'PACK_ORDER_NOT_IN_BATCH', message: 'This order is not part of this Pack batch.' });
+  const { batchId, orderId } = params;
+
+  try {
+    const result = await inTenantTrx(shopId, (trx) => releasePackOrderSession(trx, {
+      shopId, batchId, orderId, userId, sessionId: req.body?.pack_session_id,
+    }));
+    return res.status(200).json(result);
+  } catch (error) {
+    if (respondPackRetryableConflict(res, error)) return res;
+    if (error instanceof PackSessionError) return respondPackSessionError(res, error, { shopId, orderId });
+    const message = getErrorMessage(error);
+    console.error('[WMS_PACK_RELEASE_FAILED]', { shopId, userId, batchId, orderId, error: message });
+    return res.status(500).json({ error: 'PACK_RELEASE_FAILED', message: 'The Pack session could not be released.' });
+  }
+};
+
+type PackQueueState = 'available' | 'mine' | 'held_by_other' | 'takeover_eligible';
+type PackQueuePackState = 'ready' | 'decision_required' | 'held';
+
+/** Contract r7 DO-7: the Pack eligibility status of a member order, as a queue state. */
+const PACK_STATE_BY_ELIGIBILITY: Record<string, PackQueuePackState> = {
+  full_pack: 'ready',
+  approved_partial: 'ready',
+  authorization_required: 'decision_required',
+  held: 'held',
+};
+
+/**
+ * GET /api/v1/wms/pack/queue — the per-order Pack queue (B2-S1; contract r7 DO-7, DO-8).
+ *
+ * Built ONLY from batch membership (pick_batch_orders) joined to the
+ * authoritative order warehouse status (picked | packing) of batches that are
+ * pick_complete or packing, minus cancelled fulfilment. A session row never
+ * puts an order in the queue: a cancelled or detached order is absent even if
+ * an orphaned `active` session row remains (owner/lead P2-1 decision).
+ * Packed-or-later orders are absent.
+ *
+ * Every row carries its Pack state from the authoritative eligibility (GH-1086):
+ * `pack_state` ready | decision_required | held and an explicit `packable`
+ * flag. Decision states are listed so their operator can reach them, and are
+ * never packable. Session state is per viewer: mine | held_by_other |
+ * takeover_eligible | available.
+ *
+ * DO-8 — retrieval is READ-ONLY: one READ ONLY transaction, so the database
+ * itself refuses any write. A legacy `packed_by` batch without sessions is
+ * PROJECTED as held by its existing packer (activity from
+ * pack_last_activity_at, no session id); it converts only on an explicit
+ * ownership operation (POST …/open), never on a read.
+ */
+export const httpGetPackQueue = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+
+  try {
+    const orders = await db.transaction(async (trx) => {
+      await trx.raw('SET TRANSACTION READ ONLY');
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+      const rows = await trx('pick_batches as pb')
+        .join('pick_batch_orders as pbo', function joinMembership() {
+          this.on('pbo.pick_batch_id', '=', 'pb.pick_batch_id').andOn('pbo.shop_id', '=', 'pb.shop_id');
+        })
+        .join('order_warehouse_status as ows', 'ows.lasyncro_order_id', 'pbo.lasyncro_order_id')
+        .join('orders as o', function joinOrder() {
+          this.on('o.lasyncro_order_id', '=', 'pbo.lasyncro_order_id').andOn('o.shop_id', '=', 'pbo.shop_id');
+        })
+        .leftJoin('external_order_identity_map as eim', 'eim.lasyncro_order_id', 'o.lasyncro_order_id')
+        .leftJoin('order_fulfillment_status as ofs', 'ofs.lasyncro_order_id', 'pbo.lasyncro_order_id')
+        .leftJoin('pack_order_sessions as pos', function joinActiveSession() {
+          this.on('pos.lasyncro_order_id', '=', 'pbo.lasyncro_order_id')
+            .andOn('pos.shop_id', '=', 'pbo.shop_id')
+            .andOnVal('pos.status', '=', 'active');
+        })
+        .where('pb.shop_id', shopId)
+        .whereIn('pb.status', ['pick_complete', 'packing'])
+        .whereIn('ows.status', ['picked', 'packing'])
+        .where((q) => q.whereNull('ofs.status').orWhereNot('ofs.status', 'cancelled'))
+        .orderBy([{ column: 'pb.created_at' }, { column: 'pbo.lasyncro_order_id' }])
+        .select(
+          'pb.pick_batch_id', 'pbo.lasyncro_order_id', 'eim.external_order_id', 'o.wms_barcode',
+          'ows.status as warehouse_status',
+          'pb.status as batch_status', 'pb.packed_by as batch_packed_by',
+          trx.raw('EXTRACT(EPOCH FROM (now() - COALESCE(pb.pack_last_activity_at, pb.pack_claimed_at, now()))) / 60.0 AS batch_idle_minutes'),
+          'pos.id as session_id', 'pos.generation as session_generation', 'pos.operator_id as session_operator_id',
+          'pos.pick_batch_id as session_batch_id', 'pos.custody_ack_required as session_custody_ack_required',
+          'pos.takeover_authorized_operator_id as session_authorized_operator_id',
+          trx.raw('EXTRACT(EPOCH FROM (now() - pos.last_activity_at)) / 60.0 AS session_idle_minutes'),
+        );
 
-      const batch = await trx('pick_batches')
-        .where({ pick_batch_id: batchId, shop_id: shopId })
-        .select('status', 'packed_by')
-        .first();
-
-      if (!batch) throw new Error('BATCH_NOT_FOUND');
-      if (batch.status !== 'pick_complete') throw new Error(`BATCH_NOT_CLAIMABLE:${batch.status}`);
-      if (batch.packed_by !== null) throw new Error('BATCH_ALREADY_CLAIMED');
-
-      const now = new Date();
-
-      /**
-       * PACK-GATE-01 (GH-1086) — the claim is batch-level, the transition is not.
-       *
-       * Claiming Pack is an operator action, never a commercial authorization
-       * event. Only orders that are actually executable move into 'packing';
-       * an order held for an unresolved fulfillment deficit keeps its current
-       * warehouse state and its batch membership, and simply waits for an
-       * owner/admin decision. A batch with no executable Pack work at all is a
-       * deliberate business refusal, not a server fault.
-       */
-      const allBatchOrders = await trx('pick_batch_orders')
-        .where({ pick_batch_id: batchId, shop_id: shopId })
-        .select('lasyncro_order_id');
-
-      const eligibility = await getBatchPackEligibility(trx, {
-        shopId,
-        pickBatchId: batchId,
-      });
-
-      const batchOrders = allBatchOrders.filter(
-        (o: { lasyncro_order_id: string }) =>
-          eligibility.get(o.lasyncro_order_id)?.packable === true
-      );
-
-      if (batchOrders.length === 0) {
-        throw new Error('BATCH_NO_PACKABLE_ORDERS');
-      }
-
-      await trx('pick_batches')
-        .where({ pick_batch_id: batchId })
-        .update({
-          status: 'packing',
-          packed_by: userId,
-          pack_claimed_at: now,
-          pack_last_activity_at: now,
-          updated_at: now,
-        });
-
-      // Transition only Pack-eligible orders in batch → packing
-      for (const order of batchOrders) {
-        await trx('order_warehouse_status')
-          .where({ lasyncro_order_id: order.lasyncro_order_id })
-          .update({
-            status: 'packing',
-            status_updated_at: now,
-            updated_at: now,
-          });
-      }
-
-      // Insert invoice print jobs per order (WM-34)
-      // One pending job per order — updated to 'printed' when packer
-      // calls GET /orders/:orderId/invoice. Idempotent via onConflict ignore.
-      for (const order of batchOrders) {
-        const orderRow = await trx('orders')
-          .where({ lasyncro_order_id: order.lasyncro_order_id, shop_id: shopId })
-          .select('wms_barcode')
-          .first();
-
-        if (orderRow?.wms_barcode) {
-          await trx('barcode_print_jobs')
-            .insert({
-              shop_id: shopId,
-              lasyncro_order_id: order.lasyncro_order_id,
-              lasyncro_variant_id: null,
-              quantity: 1,
-              barcode_value: orderRow.wms_barcode,
-              label_type: 'invoice',
-              status: 'pending',
-              created_by: userId,
-            })
-            .onConflict(
-              db.raw('(shop_id, lasyncro_order_id) WHERE label_type = \'invoice\'')
-            )
-            .ignore();
+      const batchIds = [...new Set(rows.map((r: { pick_batch_id: string }) => r.pick_batch_id))] as string[];
+      const packStates = new Map<string, { packState: PackQueuePackState; packable: boolean }>();
+      const thresholds = new Map<string, number>();
+      for (const queueBatchId of batchIds) {
+        const eligibility = await getBatchPackEligibility(trx, { shopId, pickBatchId: queueBatchId });
+        for (const [eligibleOrderId, entry] of eligibility) {
+          const packState = PACK_STATE_BY_ELIGIBILITY[entry.status];
+          // Fail closed: an eligibility state this queue does not know is not listed.
+          if (packState) packStates.set(`${queueBatchId}:${eligibleOrderId}`, { packState, packable: entry.packable === true && packState === 'ready' });
         }
+        thresholds.set(queueBatchId, await resolvePickRecoveryThresholdMinutes(trx, shopId, queueBatchId));
       }
+      // B2-S13 batches that have not converted yet: no session row of any generation.
+      const batchesWithSessions = new Set<string>(batchIds.length === 0 ? [] : await trx('pack_order_sessions')
+        .where({ shop_id: shopId }).whereIn('pick_batch_id', batchIds).distinct().pluck('pick_batch_id'));
 
-      console.info('[WMS_PACK_CLAIMED]', { pick_batch_id: batchId, packed_by: userId, shopId });
+      const queue: Record<string, unknown>[] = [];
+      for (const row of rows as Array<Record<string, any>>) {
+        const packInfo = packStates.get(`${row.pick_batch_id}:${row.lasyncro_order_id}`);
+        if (!packInfo) continue;
+        // Fail closed: a session bound to another batch is never presented as packable.
+        if (row.session_id && row.session_batch_id !== row.pick_batch_id) continue;
+        const threshold = thresholds.get(row.pick_batch_id) ?? 30;
+        let state: PackQueueState = 'available';
+        let session: Record<string, unknown> | null = null;
+        const legacyHolder = !row.session_id && row.batch_status === 'packing' && row.batch_packed_by != null
+          && !batchesWithSessions.has(row.pick_batch_id);
+        if (legacyHolder) {
+          // Read-only projection of a pre-r5 batch claim (DO-8): its packer holds
+          // the order until an explicit /open converts it. No session id exists yet.
+          const idle = Number(row.batch_idle_minutes);
+          const mine = Number(row.batch_packed_by) === userId;
+          state = mine ? 'mine' : idle >= threshold ? 'takeover_eligible' : 'held_by_other';
+          session = {
+            id: null,
+            generation: null,
+            operator_id: Number(row.batch_packed_by),
+            idle_minutes: Math.floor(idle),
+            threshold_minutes: threshold,
+            legacy: true,
+            ...(mine ? { custody_ack_required: false } : {}),
+          };
+        } else if (row.session_id) {
+          const idle = Number(row.session_idle_minutes);
+          const mine = Number(row.session_operator_id) === userId;
+          state = mine
+            ? 'mine'
+            : idle >= threshold || Number(row.session_authorized_operator_id) === userId
+              ? 'takeover_eligible'
+              : 'held_by_other';
+          session = {
+            id: row.session_id,
+            generation: Number(row.session_generation),
+            operator_id: Number(row.session_operator_id),
+            idle_minutes: Math.floor(idle),
+            threshold_minutes: threshold,
+            ...(mine ? { custody_ack_required: row.session_custody_ack_required === true } : {}),
+          };
+        }
+        queue.push({
+          pick_batch_id: row.pick_batch_id,
+          lasyncro_order_id: row.lasyncro_order_id,
+          external_order_id: row.external_order_id ?? null,
+          wms_barcode: row.wms_barcode ?? null,
+          warehouse_status: row.warehouse_status,
+          // DO-7: decision states are listed, never packable.
+          pack_state: packInfo.packState,
+          packable: packInfo.packable,
+          session_state: state,
+          session,
+        });
+      }
+      return queue;
     });
 
-    return res.status(200).json({ pick_batch_id: batchId, status: 'packing' });
+    return res.status(200).json({ orders });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unknown error';
-    if (message === 'BATCH_NOT_FOUND') return res.status(404).json({ error: 'Batch not found' });
-    if (message === 'BATCH_ALREADY_CLAIMED') return res.status(409).json({ error: 'Batch already claimed by another packer' });
-    if (message.startsWith('BATCH_NOT_CLAIMABLE')) return res.status(409).json({ error: `Batch is not in pick_complete status: ${message.split(':')[1]}` });
-    if (message === 'BATCH_NO_PACKABLE_ORDERS') {
-      return res.status(409).json({
-        error: 'BATCH_NO_PACKABLE_ORDERS',
-        message:
-          'No order in this batch is authorized for Pack. Resolve the pending ' +
-          'pack decisions in Problem Center before claiming.',
-      });
-    }
-    console.error('[WMS_PACK_CLAIM_FAILED]', { shopId, userId, batchId, error: message });
-    return res.status(500).json({ error: `Pack claim failed: ${message}` });
+    if (respondPackRetryableConflict(res, error)) return res;
+    const message = getErrorMessage(error);
+    console.error('[WMS_PACK_QUEUE_FAILED]', { shopId, userId, error: message });
+    return res.status(500).json({ error: 'PACK_QUEUE_FAILED', message: 'Failed to load the Pack queue.' });
   }
 };
 
@@ -1532,31 +1951,26 @@ export const httpGetBatchOrders = async (req: Request, res: Response) => {
           trx.raw(`COALESCE(p.title, 'Unknown product') as product_title`),
           trx.raw(`oli.title as variant_title`),
           'oli.quantity',
-          trx.raw(`EXISTS (
-            SELECT 1 FROM pick_scan_log pskl
-            WHERE pskl.shop_id = ? AND pskl.pick_batch_id = ?
-              AND pskl.lasyncro_line_item_id = oli.lasyncro_line_item_id
-              AND pskl.lasyncro_variant_id = oli.lasyncro_variant_id
-              AND pskl.status = 'confirmed' AND pskl.lasyncro_unit_id IS NOT NULL
-          ) as has_tracked_unit`, [shopId, batchId])
         );
 
       return batchOrders.map((order: { lasyncro_order_id: string }) => {
         const progress = eligibility.get(order.lasyncro_order_id);
         return {
           ...order,
+          // SF-PACK-GENERIC-ENTRY-01 — order-level Pack eligibility for selection.
+          packable: progress?.packable === true,
+          pack_eligibility_status: progress?.status ?? null,
+          pack_evidence_complete: progress?.packEvidenceComplete === true,
           line_items: lineItems
             .filter((li: { lasyncro_order_id: string }) => li.lasyncro_order_id === order.lasyncro_order_id)
-            .map((li: { lasyncro_line_item_id: string }) => {
-              const line = progress?.lines.find((l) => l.lasyncroLineItemId === li.lasyncro_line_item_id);
-              return {
-                ...li,
-                packed_quantity: line?.packedQuantity ?? 0,
-                packable_quantity: line?.packableQuantity ?? 0,
-                pack_scanned: progress?.packable === true && !!line &&
-                  line.packedQuantity >= line.packableQuantity,
-              };
-            }),
+            .map((li: { lasyncro_line_item_id: string }) => ({
+              ...li,
+              ...toLineProgress(
+                progress?.lines.find((l) => l.lasyncroLineItemId === li.lasyncro_line_item_id),
+                progress?.packable === true,
+                li.lasyncro_line_item_id,
+              ),
+            })),
         };
       });
     });
@@ -1656,15 +2070,93 @@ export const httpGetReadyToPack = async (req: Request, res: Response) => {
 
     return res.status(200).json({ orderCount: orders.length, orders });
   } catch (error) {
+    if (respondPackRetryableConflict(res, error)) return res;
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error('[WMS_READY_TO_PACK_FAILED]', { shopId, error: message });
-    return res.status(500).json({ error: `Failed to fetch ready-to-pack orders: ${message}` });
+    return res.status(500).json({ error: 'PACK_READY_ORDERS_FAILED', message: 'The ready-to-pack orders could not be loaded.' });
   }
 };
 
 // ─────────────────────────────────────────
 // POST /api/v1/wms/pack/scan
 // ─────────────────────────────────────────
+/**
+ * SF-PACK-COMMERCIAL-B1 — commercial refusals at Pack closure. The closing
+ * transaction has already rolled back (no scan, Pack, unit or usage effect).
+ */
+function mapPackCommercialError(error: unknown): { status: number; body: Record<string, unknown> } | null {
+  if (error instanceof ShippedOrderCapReachedError) {
+    return {
+      status: 403,
+      body: {
+        error: 'SHIPPED_ORDER_CAP_REACHED',
+        message: 'Your plan does not include warehouse-processed orders. Upgrade to continue fulfilling orders.',
+        current: error.details.current,
+        orders: error.details.orders,
+        limit: error.details.limit,
+        tier: error.details.tier,
+        ppo_available: error.details.ppoAvailable,
+      },
+    };
+  }
+  if (error instanceof OverageBillingUnavailableError) {
+    return {
+      status: 409,
+      body: {
+        error: 'OVERAGE_BILLING_UNAVAILABLE',
+        message: 'Usage billing is not configured for a supported provider. No fulfillment was completed.',
+        tier: error.details.tier,
+        billing_provider: error.details.billingProvider,
+      },
+    };
+  }
+  const message = error instanceof Error ? error.message : '';
+  if (message.startsWith(PACK_ORDER_FULFILLMENT_STATUS_MISSING)) {
+    return {
+      status: 409,
+      body: {
+        error: PACK_ORDER_FULFILLMENT_STATUS_MISSING,
+        message: 'This order has no fulfillment status record. It cannot be packed until its order data is repaired.',
+        lasyncro_order_id: message.split(':')[1] ?? null,
+      },
+    };
+  }
+  if (message.startsWith(PACK_ORDER_CANCELLED)) {
+    return {
+      status: 409,
+      body: {
+        error: PACK_ORDER_CANCELLED,
+        message: 'This order was cancelled. It cannot be packed.',
+        lasyncro_order_id: message.split(':')[1] ?? null,
+      },
+    };
+  }
+  return null;
+}
+
+/**
+ * SF-PACK-LSU-ENFORCEMENT-01 — expected identity/verification refusals are
+ * business outcomes (4xx), never 500s. Shared by /pack/scan and /pack/free-scan.
+ */
+function mapPackIdentityError(message: string): { status: number; body: Record<string, unknown> } | null {
+  const detail = message.split(':').slice(1).join(':') || null;
+  const table: Array<[string, number, string]> = [
+    [PACK_PRODUCT_BARCODE_REQUIRED, 400, 'Scan the product barcode to confirm this quantity.'],
+    [PACK_MANUAL_REASON_REQUIRED, 400, 'A reason is required for a manual Pack confirmation.'],
+    [PACK_MANUAL_FALLBACK_NOT_AUTHORIZED, 403, 'Only an owner or admin can confirm Pack contents without a product scan.'],
+    [PACK_PRODUCT_BARCODE_NOT_RECOGNISED, 404, 'Product barcode not recognised.'],
+    [PACK_GENERIC_LSU_NOT_ALLOWED, 409, 'This is a unit label — scan it as an LSU, not as a product barcode.'],
+    [PACK_LSU_VERIFICATION_REQUIRED, 409, 'Scan each labelled unit (LSU) individually — a count cannot confirm it.'],
+    [PACK_GENERIC_QUANTITY_EXCEEDS_ELIGIBLE, 409, 'Quantity exceeds what can be confirmed by product scan for this line.'],
+    [PACK_SCAN_ALREADY_RECORDED, 409, 'This scan was already recorded.'],
+    [PACK_UNIT_NOT_IN_PICK_CUSTODY, 409, 'This unit is not in Pick custody for this order line.'],
+  ];
+  for (const [code, status, text] of table) {
+    if (message.startsWith(code)) return { status, body: { error: code, message: text, detail } };
+  }
+  return null;
+}
+
 export const httpConfirmPackScan = async (req: Request, res: Response) => {
   const shopId = req.user?.shopId;
   const userId = req.user?.userId;
@@ -1677,36 +2169,82 @@ export const httpConfirmPackScan = async (req: Request, res: Response) => {
     lasyncro_line_item_id,
     lasyncro_variant_id,
     quantity_confirmed,
-  } = req.body;
+    scanned_value,
+    verification_method,
+    manual_reason,
+    client_event_id,
+    pack_session_id,
+  } = req.body ?? {};
 
   if (
     !pick_batch_id ||
     !lasyncro_order_id ||
-    !lasyncro_line_item_id ||
-    !lasyncro_variant_id ||
-    typeof quantity_confirmed !== 'number' ||
+    !Number.isInteger(quantity_confirmed) ||
     quantity_confirmed <= 0
   ) {
     return res.status(400).json({ error: 'Missing or invalid required fields' });
   }
 
+  /**
+   * SF-PACK-LSU-ENFORCEMENT-01 / UQ-07 — this endpoint is the GENERIC Pack
+   * channel. It requires a submitted product barcode (resolved server-side in
+   * the Pack transaction) or an owner/admin manual fallback with a reason.
+   * Exact LSU verification uses POST /pack/free-scan. Both are re-checked in
+   * confirmPackScan; the checks here only answer before any transaction.
+   */
+  const rolesRaw = req.user?.roles ?? [];
+  const roles: string[] = Array.isArray(rolesRaw) ? rolesRaw : [rolesRaw];
+  let generic: GenericPackVerification;
+  if (verification_method === 'manual_fallback') {
+    if (!roles.some((r) => PACK_MANUAL_FALLBACK_ROLES.includes(r))) {
+      return res.status(403).json({
+        error: PACK_MANUAL_FALLBACK_NOT_AUTHORIZED,
+        message: 'Only an owner or admin can confirm Pack contents without a product scan.',
+      });
+    }
+    generic = { method: 'manual_fallback', reason: typeof manual_reason === 'string' ? manual_reason : '', actorRoles: roles };
+  } else if (verification_method === undefined || verification_method === 'product_barcode') {
+    if (typeof scanned_value !== 'string' || !scanned_value.trim()) {
+      return res.status(400).json({
+        error: PACK_PRODUCT_BARCODE_REQUIRED,
+        message: 'Scan the product barcode to confirm this quantity.',
+      });
+    }
+    generic = { method: 'product_barcode', scannedValue: scanned_value };
+  } else {
+    return res.status(400).json({ error: 'Missing or invalid required fields' });
+  }
+
+  const commitEffects = newPackCommitEffects();
   try {
     const result = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
       return confirmPackScan(trx, {
         pickBatchId: pick_batch_id,
         lasyncroOrderId: lasyncro_order_id,
-        lasyncroLineItemId: lasyncro_line_item_id,
-        lasyncroVariantId: lasyncro_variant_id,
+        lasyncroLineItemId: typeof lasyncro_line_item_id === 'string' ? lasyncro_line_item_id : undefined,
+        lasyncroVariantId: typeof lasyncro_variant_id === 'string' ? lasyncro_variant_id : undefined,
+        generic,
+        clientEventId: typeof client_event_id === 'string' && client_event_id ? client_event_id : undefined,
         quantityConfirmed: quantity_confirmed,
         scannedBy: userId,
         shopId,
-      });
+        // B2-S11 / OD-6: the order session fence runs inside confirmPackScan.
+        packSessionId: pack_session_id,
+      }, commitEffects);
     });
 
+    // SF-PACK-COMMERCIAL-B1: notifications only after a successful commit.
+    dispatchPackCommitEffects(shopId, commitEffects);
     return res.status(201).json(result);
   } catch (error) {
+    if (respondPackRetryableConflict(res, error)) return res;
+    if (error instanceof PackSessionError) return respondPackSessionError(res, error);
+    const commercial = mapPackCommercialError(error);
+    if (commercial) return res.status(commercial.status).json(commercial.body);
     const message = error instanceof Error ? error.message : 'Unknown error';
+    const identity = mapPackIdentityError(message);
+    if (identity) return res.status(identity.status).json(identity.body);
 
     /**
      * PACK-GATE-01 (GH-1086) — expected Pack gating is a business outcome and
@@ -1732,23 +2270,32 @@ export const httpConfirmPackScan = async (req: Request, res: Response) => {
       });
     }
     if (message.includes('Batch not in packing status')) {
-      return res.status(409).json({ error: 'BATCH_NOT_IN_PACKING', message });
+      // SF-PACK-GENERIC-ENTRY-01 — operator-facing feedback; the raw cause stays in detail.
+      return res.status(409).json({
+        error: 'BATCH_NOT_IN_PACKING',
+        message: message.includes('pack_complete')
+          ? 'Pack is already complete for this batch — nothing more to scan.'
+          : 'This batch is not open for Pack.',
+        detail: message,
+      });
     }
     if (message.includes('already scanned at pack')) {
       return res.status(409).json({ error: 'LINE_ALREADY_PACK_SCANNED', message });
     }
-    if (message.includes('Batch owned by different packer')) {
-      return res.status(409).json({ error: 'BATCH_NOT_OWNED_BY_PACKER', message });
-    }
     if (message.includes('Variant mismatch')) {
-      return res.status(409).json({ error: 'PACK_VARIANT_MISMATCH', message });
+      // SF-PACK-GENERIC-ENTRY-01 — operator-facing feedback; the raw cause stays in detail.
+      return res.status(409).json({
+        error: 'PACK_VARIANT_MISMATCH',
+        message: 'Wrong product — this barcode does not match this order.',
+        detail: message,
+      });
     }
     if (message.includes('Batch not found') || message.includes('Line item not found in batch')) {
       return res.status(404).json({ error: 'PACK_SCAN_TARGET_NOT_FOUND', message });
     }
 
     console.error('[WMS_PACK_SCAN_FAILED]', { shopId, userId, error: message });
-    return res.status(500).json({ error: `Pack scan failed: ${message}` });
+    return res.status(500).json({ error: 'PACK_SCAN_FAILED', message: 'The Pack scan could not be recorded.' });
   }
 };
 
@@ -1757,17 +2304,21 @@ export const httpConfirmPackScan = async (req: Request, res: Response) => {
 // WEB-PACK-02 — item-centric free-scan pack surface.
 //
 // Routes by barcode prefix:
-//   LSU- → resolve unit → auto-claim batch → confirm pack scan → return order context
-//   LSO- → verify all siblings confirmed → ship → auto-complete batch if last order
+//   LSU- → resolve unit → order session fence (or OD-3 start of a FREE order)
+//          → confirm pack scan → return order context
+//   LSO- → order session fence → verify all lines confirmed → close Pack
 //
 // Sad paths return { error, message } with appropriate HTTP status.
-// Auto-claim fires inline on the first LSU- scan for a pick_complete batch.
+// SF-PACK-B2-1-ORDER-SESSION (B2-S11, OD-3, OD-6): there is no batch auto-claim.
+// A write needs the order's current session (pack_session_id). Without one,
+// an LSU scan may atomically START a session only for a free order; it never
+// resumes silently, never takes over and never acts on a held order.
 export const httpPackFreeScan = async (req: Request, res: Response) => {
   const shopId = req.user?.shopId;
   const userId = req.user?.userId;
   if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
 
-  const { scanned_value, expected_lasyncro_order_id } = req.body;
+  const { scanned_value, expected_lasyncro_order_id, pack_session_id } = req.body;
   if (!scanned_value || typeof scanned_value !== 'string') {
     return res.status(400).json({ error: 'scanned_value required' });
   }
@@ -1779,6 +2330,7 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
 
   // ── LSO- path — invoice barcode → ship confirmation ───────────────────────
   if (scanned_value.startsWith('LSO-')) {
+    const commitEffects = newPackCommitEffects();
     try {
       const result = await db.transaction(async (trx) => {
         await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
@@ -1796,6 +2348,15 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
         if (expected_lasyncro_order_id !== undefined &&
             order.lasyncro_order_id !== expected_lasyncro_order_id) {
           return contextMismatch;
+        }
+
+        // UX distinction (r5): a closed order answers "Order already packed."
+        // with zero writes, never a session refusal.
+        const orderStatus = await trx('order_warehouse_status')
+          .where({ lasyncro_order_id: order.lasyncro_order_id })
+          .first('status');
+        if (orderStatus?.status === 'packed') {
+          return { error: 'PACK_ORDER_ALREADY_PACKED', message: PACK_ORDER_ALREADY_PACKED_MESSAGE };
         }
 
         const batchOrder = await trx('pick_batch_orders as pbo')
@@ -1817,6 +2378,17 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
           }
           return { error: 'batch_not_packing', message: 'No active packing batch found for this order' };
         }
+
+        // B2-S11 — LSO closure needs the order's current session, validated
+        // under the batch row lock (lock order batch → session). Refusals
+        // throw PackSessionError before any write.
+        await trx('pick_batches')
+          .where({ pick_batch_id: batchOrder.pick_batch_id, shop_id: shopId })
+          .forUpdate()
+          .first('status');
+        await assertPackSessionWrite(trx, {
+          shopId, batchId: batchOrder.pick_batch_id, orderId: order.lasyncro_order_id, userId, sessionId: pack_session_id,
+        });
 
         /**
          * PACK AUTHORIZATION GATE (GH-1086 / PACK-GATE-01)
@@ -1866,42 +2438,18 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
           };
         }
 
-        const packedAt = new Date();
-
-        // The invoice scan closes the physical parcel; carrier handoff ships it later.
-        await trx('order_warehouse_status')
-          .where({ lasyncro_order_id: order.lasyncro_order_id })
-          .update({
-            status: 'packed',
-            packed_at: packedAt,
-            status_updated_at: packedAt,
-            updated_at: packedAt,
-          });
-
-        // Complete the pack batch only after every order has had its invoice scanned.
-        const unpackedCount = await trx('order_warehouse_status as ows')
-          .join('pick_batch_orders as pbo', 'pbo.lasyncro_order_id', 'ows.lasyncro_order_id')
-          .where({ 'pbo.pick_batch_id': batchOrder.pick_batch_id })
-          .whereNotIn('ows.status', ['packed', 'shipped', 'partially_shipped'])
-          .count<{ count: string }>('ows.lasyncro_order_id as count')
-          .first();
-
-        const batchComplete = Number(unpackedCount?.count ?? 0) === 0;
-
-        if (batchComplete) {
-          await trx('pick_batches')
-            .where({ pick_batch_id: batchOrder.pick_batch_id })
-            .update({
-              status: 'pack_complete',
-              pack_completed_at: packedAt,
-              updated_at: packedAt,
-            });
-
-          console.info('[WMS_FREE_SCAN_BATCH_PACK_COMPLETE]', {
-            pick_batch_id: batchOrder.pick_batch_id,
-            shopId,
-          });
+        // SF-PACK-UX-01: the invoice scan is no longer required — the final
+        // verified contents scan already closes Pack. A legacy LSO scan uses
+        // the same single closure path and is a no-op for a packed order.
+        const closure = await closeOrderPackIfComplete(trx, {
+          shopId,
+          pickBatchId: batchOrder.pick_batch_id,
+          lasyncroOrderId: order.lasyncro_order_id,
+        }, commitEffects);
+        if (!closure.orderPacked) {
+          return { error: 'order_not_packable_state', message: 'This order is not in a packable state' };
         }
+        const batchComplete = closure.batchComplete;
 
         console.info('[WMS_FREE_SCAN_PACKED]', {
           lasyncro_order_id: order.lasyncro_order_id,
@@ -1924,23 +2472,31 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
         const statusMap: Record<string, number> = {
           pack_context_mismatch: 409,
           invoice_not_found: 404,
+          PACK_ORDER_ALREADY_PACKED: 409,
           batch_not_packing: 409,
           siblings_incomplete: 409,
           order_not_pack_authorized: 409,
+          order_not_packable_state: 409,
         };
         return res.status(statusMap[result.error as string] ?? 500).json(result);
       }
 
+      dispatchPackCommitEffects(shopId, commitEffects);
       return res.status(200).json(result);
     } catch (error) {
+      if (respondPackRetryableConflict(res, error)) return res;
+      if (error instanceof PackSessionError) return respondPackSessionError(res, error);
+      const commercial = mapPackCommercialError(error);
+      if (commercial) return res.status(commercial.status).json(commercial.body);
       const message = error instanceof Error ? error.message : 'Unknown error';
       console.error('[WMS_FREE_SCAN_LSO_FAILED]', { shopId, userId, scanned_value, error: message });
-      return res.status(500).json({ error: `Invoice scan failed: ${message}` });
+      return res.status(500).json({ error: 'PACK_INVOICE_SCAN_FAILED', message: 'The invoice scan could not be completed.' });
     }
   }
 
-  // ── LSU- path — unit barcode → resolve + auto-claim + confirm pack scan ────
+  // ── LSU- path — unit barcode → resolve + session fence / OD-3 start + confirm ──
   if (scanned_value.startsWith('LSU-')) {
+    const commitEffects = newPackCommitEffects();
     try {
       const result = await db.transaction(async (trx) => {
         await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
@@ -1976,36 +2532,41 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
           const jobResult = await resolveOrCreateReturnJobForScan(shopId, lineItemForReturn.lasyncro_order_id, userId);
           return { type: 'return', lasyncro_order_id: lineItemForReturn.lasyncro_order_id, ...jobResult };
         }
-        if (unit.status === 'packed') {
+        // SF-PACK-POSTGRESQL-CERTIFICATION-001: a unit packed under a superseded
+        // verification epoch of its own order is re-verified (fresh epoch); the
+        // scan service re-checks it under lock and writes no second transition.
+        const reverify = unit.status === 'packed' && await isPackReverification(trx, shopId, scanned_value);
+        if (unit.status === 'packed' && !reverify) {
           return { error: 'already_packed', message: 'Unit is already packed' };
         }
-        if (unit.status !== 'picked') {
+        if (unit.status !== 'picked' && !reverify) {
           return { error: 'not_picked', message: `Unit cannot be packed — current status: ${unit.status}` };
         }
 
-        // 2. Resolve exact unit ownership through the Pick action's child lineage.
-        const pickLog = await trx('pick_scan_unit_lineage as pul')
+        // 2. Resolve exact unit ownership through the Pick action's custody:
+        //    exact lineage, or an active quantity settlement (UQ-01 Option D
+        //    rule 4). Pack never writes either; it only reads them.
+        const pickLog = (await trx('pick_scan_unit_lineage as pul')
           .join('pick_scan_log as psl', function () {
             this.on('psl.scan_id', '=', 'pul.scan_id').andOn('psl.shop_id', '=', 'pul.shop_id');
           })
           .where({ 'pul.shop_id': shopId, 'pul.lasyncro_unit_id': scanned_value,
             'psl.lasyncro_variant_id': unit.lasyncro_variant_id, 'psl.status': 'confirmed' })
           .select('psl.lasyncro_line_item_id', 'psl.pick_batch_id')
-          .first();
+          .first())
+          ?? (await trx('pick_scan_unit_settlement as pus')
+            .join('pick_scan_log as psl', function () {
+              this.on('psl.scan_id', '=', 'pus.scan_id').andOn('psl.shop_id', '=', 'pus.shop_id');
+            })
+            .where({ 'pus.shop_id': shopId, 'pus.lasyncro_unit_id': scanned_value,
+              'psl.lasyncro_variant_id': unit.lasyncro_variant_id, 'psl.status': 'confirmed' })
+            .whereNull('pus.released_at')
+            .select('psl.lasyncro_line_item_id', 'psl.pick_batch_id')
+            .first())
+          ?? (await packAcquisitionCustody(trx, shopId, scanned_value, unit.lasyncro_variant_id));
 
         if (!pickLog) {
           return { error: 'no_pick_record', message: 'No confirmed pick record found for this unit' };
-        }
-
-        // 3. Verify batch is packable
-        const batch = await trx('pick_batches')
-          .where({ pick_batch_id: pickLog.pick_batch_id, shop_id: shopId })
-          .select('status', 'packed_by')
-          .first();
-
-        if (!batch) return { error: 'batch_not_found', message: 'Pick batch not found' };
-        if (!['pick_complete', 'packing'].includes(batch.status)) {
-          return { error: 'batch_not_ready', message: `Batch not ready for packing — status: ${batch.status}` };
         }
 
         // 4. Resolve lasyncro_order_id from line item
@@ -2017,19 +2578,86 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
         if (!lineItemRow) return { error: 'line_item_not_found', message: 'Line item not found' };
         const lasyncroOrderId: string = lineItemRow.lasyncro_order_id;
 
-        // Reject cross-order scans before authorization, auto-claim or Pack writes.
+        // Only an OD-3 start may convert a legacy batch. A token-bearing
+        // scan is single-order and must not anchor unrelated member orders.
+        const hasSessionToken = pack_session_id !== undefined && pack_session_id !== null && pack_session_id !== '';
+        if (hasSessionToken) {
+          if (!(await anchorPackOrders(trx, shopId, [lasyncroOrderId]))) throw new PackSessionError('PACK_ORDER_NOT_IN_BATCH');
+        } else {
+          await preparePackOrderScope(trx, { shopId, batchId: pickLog.pick_batch_id, orderId: lasyncroOrderId });
+        }
+        enterPackBatchPhase(trx);
+        // 3. Verify batch is packable. P1-1: locked before the auto-claim
+        //    decision, so a concurrent first scan sees the committed claim.
+        const batch = await trx('pick_batches')
+          .where({ pick_batch_id: pickLog.pick_batch_id, shop_id: shopId })
+          .select('status', 'packed_by')
+          .forUpdate()
+          .first();
+
+        if (!batch) return { error: 'batch_not_found', message: 'Pick batch not found' };
+        if (!['pick_complete', 'packing'].includes(batch.status)) {
+          return { error: 'batch_not_ready', message: `Batch not ready for packing — status: ${batch.status}` };
+        }
+
+        const currentUnit = await trx('inventory_units')
+          .where({ shop_id: shopId, lasyncro_unit_id: scanned_value })
+          .select('lasyncro_unit_id', 'lasyncro_variant_id', 'status')
+          .first();
+        if (!currentUnit) return { error: 'unit_not_found', message: 'Unit barcode not recognised' };
+        const currentReverify = currentUnit.status === 'packed' && await isPackReverification(trx, shopId, scanned_value);
+        if (currentUnit.status === 'packed' && !currentReverify) return { error: 'already_packed', message: 'Unit is already packed' };
+        if (currentUnit.status !== 'picked' && !currentReverify) return { error: 'not_picked', message: `Unit cannot be packed — current status: ${currentUnit.status}` };
+        const currentPickLog = (await trx('pick_scan_unit_lineage as pul')
+          .join('pick_scan_log as psl', function () {
+            this.on('psl.scan_id', '=', 'pul.scan_id').andOn('psl.shop_id', '=', 'pul.shop_id');
+          })
+          .where({ 'pul.shop_id': shopId, 'pul.lasyncro_unit_id': scanned_value,
+            'psl.lasyncro_variant_id': currentUnit.lasyncro_variant_id, 'psl.status': 'confirmed' })
+          .select('psl.lasyncro_line_item_id', 'psl.pick_batch_id')
+          .first())
+          ?? (await trx('pick_scan_unit_settlement as pus')
+            .join('pick_scan_log as psl', function () {
+              this.on('psl.scan_id', '=', 'pus.scan_id').andOn('psl.shop_id', '=', 'pus.shop_id');
+            })
+            .where({ 'pus.shop_id': shopId, 'pus.lasyncro_unit_id': scanned_value,
+              'psl.lasyncro_variant_id': currentUnit.lasyncro_variant_id, 'psl.status': 'confirmed' })
+            .whereNull('pus.released_at')
+            .select('psl.lasyncro_line_item_id', 'psl.pick_batch_id')
+            .first())
+          ?? (await packAcquisitionCustody(trx, shopId, scanned_value, currentUnit.lasyncro_variant_id));
+        if (!currentPickLog) return { error: 'no_pick_record', message: 'No confirmed pick record found for this unit' };
+        const currentLine = await trx('order_line_items')
+          .where({ lasyncro_line_item_id: currentPickLog.lasyncro_line_item_id }).first('lasyncro_order_id');
+        if (!currentLine) return { error: 'line_item_not_found', message: 'Line item not found' };
+        if (currentUnit.lasyncro_variant_id !== unit.lasyncro_variant_id ||
+            currentUnit.lasyncro_unit_id !== unit.lasyncro_unit_id ||
+            currentPickLog.pick_batch_id !== pickLog.pick_batch_id ||
+            currentPickLog.lasyncro_line_item_id !== pickLog.lasyncro_line_item_id ||
+            currentLine.lasyncro_order_id !== lasyncroOrderId) return contextMismatch;
+
+        // Reject cross-order scans before authorization, session start or Pack writes.
         if (expected_lasyncro_order_id !== undefined &&
             lasyncroOrderId !== expected_lasyncro_order_id) {
           return contextMismatch;
         }
 
+        // B2-S11 — a presented session defines the Pack context: a unit of a
+        // different order is a context mismatch, never a write on either order.
+        // (An unknown token falls through to the fence: PACK_SESSION_SUPERSEDED.)
+        if (hasSessionToken && isUuid(pack_session_id)) {
+          const presented = await trx('pack_order_sessions')
+            .where({ shop_id: shopId, id: pack_session_id })
+            .first('lasyncro_order_id');
+          if (presented && presented.lasyncro_order_id !== lasyncroOrderId) return contextMismatch;
+        }
+
         /**
          * 4b. PACK AUTHORIZATION GATE (GH-1086 / PACK-GATE-01)
          * ----------------------------------------------------
-         * Evaluated BEFORE auto-claim, deliberately. Scanning a unit that
-         * belongs to a held order must not drag the entire batch — including
-         * every healthy sibling order — into 'packing'. The scan fails closed
-         * with zero mutations and the batch stays exactly as it was.
+         * Evaluated BEFORE any session start, deliberately. Scanning a unit
+         * of a held order fails closed with zero mutations; sibling orders
+         * and the batch stay exactly as they were.
          */
         const batchEligibility = await getBatchPackEligibility(trx, {
           shopId,
@@ -2040,72 +2668,37 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
         if (!orderEligibility || !orderEligibility.packable) {
           return {
             error: 'order_not_pack_authorized',
-            message:
-              'This order has an unresolved fulfillment deficit and is not ' +
-              'authorized for Pack. Resolve the pack decision in Problem Center.',
+            message: orderEligibility?.hasDeficit
+              ? 'Known Pick shortage: this order is not authorized for Pack. This scan recorded no Pack progress. ' +
+                'Contact Problem Center. Keep present units with the order; never register missing units in a Problem Bin. ' +
+                'Picked or packed LSU diversion requires outbound custody support.'
+              : 'This order is not authorized for Pack. Return to the Pack queue and refresh its status.',
             lasyncro_order_id: lasyncroOrderId,
             eligibility_status: orderEligibility?.status ?? 'not_in_batch',
           };
         }
 
-        // 5. Auto-claim batch on first LSU- scan (batch was pick_complete)
-        const now = new Date();
-        const autoClaimed = batch.status === 'pick_complete';
-
-        if (autoClaimed) {
-          await trx('pick_batches')
-            .where({ pick_batch_id: pickLog.pick_batch_id })
-            .update({
-              status: 'packing',
-              packed_by: userId,
-              pack_claimed_at: now,
-              pack_last_activity_at: now,
-              updated_at: now,
-            });
-
-          // Only Pack-eligible orders enter 'packing'. Held orders stay
-          // attached to the batch and untouched.
-          const batchOrders = (
-            await trx('pick_batch_orders')
-              .where({ pick_batch_id: pickLog.pick_batch_id, shop_id: shopId })
-              .select('lasyncro_order_id')
-          ).filter(
-            (o: { lasyncro_order_id: string }) =>
-              batchEligibility.get(o.lasyncro_order_id)?.packable === true
-          );
-
-          for (const o of batchOrders) {
-            await trx('order_warehouse_status')
-              .where({ lasyncro_order_id: o.lasyncro_order_id })
-              .update({ status: 'packing', status_updated_at: now, updated_at: now });
-
-            const orderRow = await trx('orders')
-              .where({ lasyncro_order_id: o.lasyncro_order_id, shop_id: shopId })
-              .select('wms_barcode')
-              .first();
-
-            if (orderRow?.wms_barcode) {
-              await trx('barcode_print_jobs')
-                .insert({
-                  shop_id: shopId,
-                  lasyncro_order_id: o.lasyncro_order_id,
-                  lasyncro_variant_id: null,
-                  quantity: 1,
-                  barcode_value: orderRow.wms_barcode,
-                  label_type: 'invoice',
-                  status: 'pending',
-                  created_by: userId,
-                })
-                .onConflict(db.raw(`(shop_id, lasyncro_order_id) WHERE label_type = 'invoice'`))
-                .ignore();
-            }
-          }
-
-          console.info('[WMS_FREE_SCAN_BATCH_AUTOCLAIMED]', {
-            pick_batch_id: pickLog.pick_batch_id,
-            userId,
-            shopId,
+        // 5. SF-PACK-B2-1-ORDER-SESSION OD-3 — without a session, an LSU scan
+        //    starts one only for a FREE order, atomically with this scan (one
+        //    transaction: a refused scan also undoes the start). It never
+        //    resumes silently (the holder must present its session), never
+        //    takes over (held → PACK_SESSION_HELD_BY_OTHER), never starts an
+        //    order that needs a custody acknowledgement first, and never
+        //    touches sibling orders. No batch-level claim exists.
+        let sessionId: unknown = pack_session_id;
+        let startedSession: Awaited<ReturnType<typeof startPackOrderSession>>['session'] | null = null;
+        if (!hasSessionToken) {
+          const started = await startPackOrderSession(trx, {
+            shopId, batchId: pickLog.pick_batch_id, orderId: lasyncroOrderId, userId,
           });
+          if (started.resumed) {
+            throw new PackSessionError('PACK_SESSION_REQUIRED', 'You are already packing this order. Continue in its Pack session.');
+          }
+          if (started.session.custody_ack_required) {
+            throw new PackSessionError('PACK_SESSION_REQUIRED', 'Open this order and confirm you have its items before scanning.');
+          }
+          sessionId = started.session.id;
+          startedSession = started.session;
         }
 
         // 6. Confirm pack scan for this unit
@@ -2118,7 +2711,8 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
           quantityConfirmed: 1,
           scannedBy: userId,
           shopId,
-        });
+          packSessionId: sessionId,
+        }, commitEffects);
 
         const progress = await getOrderPackEligibility(trx, {
           shopId, pickBatchId: pickLog.pick_batch_id, lasyncroOrderId,
@@ -2149,22 +2743,24 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
             .first(),
 
           trx('order_line_items as oli')
-            .leftJoin('variants as v', 'v.lasyncro_variant_id', 'oli.lasyncro_variant_id')
+            // SF-PACK-INTEGRATION-F10: tenant-scoped catalog identity with
+            // order-line fallback (mirrors buildPackOrderContext).
+            .leftJoin('variants as v', function joinVariant() {
+              this.on('v.lasyncro_variant_id', '=', 'oli.lasyncro_variant_id').andOnVal('v.shop_id', '=', shopId);
+            })
+            .leftJoin('products as p', function joinProduct() {
+              this.on('p.lasyncro_product_id', '=', trx.raw('COALESCE(oli.lasyncro_product_id, v.lasyncro_product_id)'))
+                .andOnVal('p.shop_id', '=', shopId);
+            })
             .where({ 'oli.lasyncro_order_id': lasyncroOrderId })
             .select(
               'oli.lasyncro_line_item_id',
               'oli.lasyncro_variant_id',
-              'oli.title as product_title',
+              trx.raw('COALESCE(p.title, oli.title) as product_title'),
+              'v.title as variant_title',
               'oli.quantity',
               'v.image_url',
               'v.sku',
-              trx.raw(`EXISTS (
-                SELECT 1 FROM pick_scan_log pskl
-                WHERE pskl.shop_id = ? AND pskl.pick_batch_id = ?
-                  AND pskl.lasyncro_line_item_id = oli.lasyncro_line_item_id
-                  AND pskl.lasyncro_variant_id = oli.lasyncro_variant_id
-                  AND pskl.status = 'confirmed' AND pskl.lasyncro_unit_id IS NOT NULL
-              ) as has_tracked_unit`, [shopId, pickLog.pick_batch_id]),
             ),
 
           trx('order_shipment_tracking')
@@ -2188,20 +2784,25 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
           lasyncro_unit_id: unit.lasyncro_unit_id,
           lasyncro_order_id: lasyncroOrderId,
           order_complete: packScanResult.order_complete,
-          auto_claimed: autoClaimed,
+          order_packed: packScanResult.order_packed,
+          batch_complete: packScanResult.batch_complete,
+          // Wire compatibility: there is no batch claim any more.
+          auto_claimed: false,
+          // OD-3: this scan started the caller's session for a free order.
+          session_started: startedSession !== null,
+          pack_session: startedSession ? toPackSessionView(startedSession) : null,
           has_carrier_label: !!trackingRow,
           variant,
           order,
-          line_items: lineItems.map((li: { lasyncro_line_item_id: string }) => {
-            const line = progress?.lines.find((l) => l.lasyncroLineItemId === li.lasyncro_line_item_id);
-            return {
-              ...li,
-              packed_quantity: line?.packedQuantity ?? 0,
-              packable_quantity: line?.packableQuantity ?? 0,
-              pack_scanned: progress?.packable === true && !!line &&
-                line.packedQuantity >= line.packableQuantity,
-            };
-          }),
+          line_items: lineItems.map((li: { lasyncro_line_item_id: string }) => ({
+            ...li,
+            // Option D: server-confirmed progress incl. LSU-required vs generic.
+            ...toLineProgress(
+              progress?.lines.find((l) => l.lasyncroLineItemId === li.lasyncro_line_item_id),
+              progress?.packable === true,
+              li.lasyncro_line_item_id,
+            ),
+          })),
         };
       });
 
@@ -2220,11 +2821,31 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
         return res.status(statusMap[result.error as string] ?? 500).json(result);
       }
 
+      dispatchPackCommitEffects(shopId, commitEffects);
       return res.status(200).json(result);
     } catch (error) {
+      if (respondPackRetryableConflict(res, error)) return res;
+      if (error instanceof PackSessionError) {
+        return respondPackSessionError(res, error,
+          typeof expected_lasyncro_order_id === 'string' ? { shopId, orderId: expected_lasyncro_order_id } : undefined);
+      }
+      const commercial = mapPackCommercialError(error);
+      if (commercial) return res.status(commercial.status).json(commercial.body);
       const message = error instanceof Error ? error.message : 'Unknown error';
+      const identity = mapPackIdentityError(message);
+      if (identity) return res.status(identity.status).json(identity.body);
+      if (message.includes('already scanned at pack')) {
+        return res.status(409).json({ error: 'already_packed', message: 'Unit is already packed' });
+      }
+      if (message.startsWith(PACK_QUANTITY_EXCEEDS_PICK_EVIDENCE)) {
+        return res.status(409).json({
+          error: PACK_QUANTITY_EXCEEDS_PICK_EVIDENCE,
+          message: 'Pack quantity exceeds the quantity physically picked for this line.',
+          detail: message.split(':')[1] ?? null,
+        });
+      }
       console.error('[WMS_FREE_SCAN_LSU_FAILED]', { shopId, userId, scanned_value, error: message });
-      return res.status(500).json({ error: `Unit scan failed: ${message}` });
+      return res.status(500).json({ error: 'PACK_UNIT_SCAN_FAILED', message: 'The unit scan could not be recorded.' });
     }
   }
 
@@ -2247,38 +2868,46 @@ export const httpCompletePack = async (req: Request, res: Response) => {
   const batchId = String(req.params.batchId);
   if (!batchId) return res.status(400).json({ error: 'batchId is required' });
 
-  let billableCount = 0;
-  let billingUsageNotification: BillingUsageNotificationIntent | null = null;
-
-  let pendingOverageEvent: {
-    billingProvider: 'stripe' | 'shopify';
-    overageUnits: number;
-    idempotencyKey: string;
-    tier: 'core' | 'growth' | 'scale';
-    includedAllowance: number;
-    currentBefore: number;
-    projectedAfter: number;
-    usagePeriodId: number;
-    stripeCustomerId?: string;
-    shopGid?: string;
-  } | null = null;
-
+  /**
+   * SF-PACK-COMMERCIAL-B1 — legacy batch completion.
+   * ------------------------------------------------
+   * Commercial metering happens exactly once per order at its own Pack
+   * closure (closeOrderPackIfComplete → meterPackedOrder). This endpoint is a
+   * batch lifecycle transition only: it NEVER meters, never charges orders
+   * that were packed before per-order metering existed (no backfill), and is
+   * idempotent — a batch already pack_complete (e.g. auto-completed by its
+   * final order closure) answers 200 with already_completed and changes
+   * nothing.
+   *
+   * SF-PACK-B2-1-ORDER-SESSION (B2-S1, B2-S11) — there is no batch owner any
+   * more, so pick_batches.packed_by is never consulted. The session gate for a
+   * batch-level transition: no MEMBER order may still hold an active Pack
+   * session (in-progress custody), checked under the batch row lock after the
+   * existing held-order and packing-evidence refusals (unchanged answers). Every
+   * order closure already ends its own session in its closing transaction, so
+   * an active session always means unfinished Pack work. An orphaned session
+   * of a cancelled (detached) order is not a member and never blocks.
+   */
+  if (!isUuid(batchId)) return res.status(404).json({ error: 'Batch not found' });
   try {
-    await db.transaction(async (trx) => {
+    // B2-S13 — legacy packed_by batches convert first (own committed transaction).
+    await inTenantTrx(shopId, (trx) => convertLegacyPackBatch(trx, { shopId, batchId }));
+
+    const outcome = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
 
       const batch = await trx('pick_batches')
         .where({ pick_batch_id: batchId, shop_id: shopId })
-        .select('status', 'packed_by', 'total_units')
+        .select('status')
         .forUpdate()
         .first();
 
       if (!batch) throw new Error('BATCH_NOT_FOUND');
+      if (batch.status === 'pack_complete') {
+        return { alreadyCompleted: true };
+      }
       if (batch.status !== 'packing') {
         throw new Error(`BATCH_NOT_IN_PACKING:${batch.status}`);
-      }
-      if (batch.packed_by !== userId) {
-        throw new Error('BATCH_NOT_OWNED_BY_PACKER');
       }
 
       /**
@@ -2345,310 +2974,53 @@ export const httpCompletePack = async (req: Request, res: Response) => {
         throw new Error('BATCH_PACKING_INCOMPLETE');
       }
 
-      // --- Usage metering + Starter execution cap (MON-11 / MON-PPO-03) ---
-      // Count non-cancelled orders before mutating the batch. Commercial
-      // limits restrict WMS execution, never Shopify order ingestion.
-      const billableOrders = await trx('pick_batch_orders as pbo')
-        .join(
-          'order_fulfillment_status as ofs',
-          'pbo.lasyncro_order_id',
-          'ofs.lasyncro_order_id'
-        )
-        .where({
-          'pbo.pick_batch_id': batchId,
-          'pbo.shop_id': shopId,
+      // B2-S11 session gate, AFTER the existing held-order and evidence
+      // refusals so their answers are unchanged: even a fully evidenced batch
+      // is never closed while a member order still holds an active session.
+      const activeSessions: string[] = await trx('pack_order_sessions as pos')
+        .join('pick_batch_orders as pbo', function joinMember() {
+          this.on('pbo.lasyncro_order_id', '=', 'pos.lasyncro_order_id')
+            .andOn('pbo.pick_batch_id', '=', 'pos.pick_batch_id')
+            .andOn('pbo.shop_id', '=', 'pos.shop_id');
         })
-        .whereNot('ofs.status', 'cancelled')
-        .count<[{ count: string }]>('pbo.lasyncro_order_id as count')
-        .first();
-
-      billableCount = parseInt(billableOrders?.count ?? '0', 10);
-
-      let usagePeriodId: number | null = null;
-
-      if (billableCount > 0) {
-        /**
-         * getOrRotateOpenUsagePeriod takes the shop-scoped transaction
-         * advisory lock. FOR UPDATE additionally pins the exact usage row
-         * used for the cap decision until this transaction commits.
-         */
-        const usagePeriod = await getOrRotateOpenUsagePeriod(trx, shopId);
-        usagePeriodId = usagePeriod.id;
-
-        const usageRow = await trx('shop_usage_metrics')
-          .where({
-            id: usagePeriod.id,
-            shop_id: shopId,
-          })
-          .whereNull('period_ends_at')
-          .forUpdate()
-          .first('shipped_orders');
-
-        if (!usageRow) {
-          throw new Error('OPEN_USAGE_PERIOD_NOT_FOUND');
-        }
-
-        const subscription = await trx('shop_subscriptions')
-          .where({ shop_id: shopId })
-          .first(
-            'tier',
-            'billing_provider',
-            'stripe_customer_id'
-          );
-
-        const rawTier = subscription?.tier ?? 'starter';
-        const tier = isValidTier(rawTier) ? rawTier : 'starter';
-
-        /**
-         * MON-REM-01B-2
-         * ----------------
-         * Commercial usage is measured by completed WMS orders.
-         *
-         * Starter:
-         * - warehouse.operations is Core+ at the route boundary;
-         * - this controller cap remains a defensive compatibility guard.
-         *
-         * Core / Growth / Scale:
-         * - each tier has a finite included processed-order allowance;
-         * - crossing that allowance never blocks active warehouse execution;
-         * - newly over-allowance units create one immutable billing/overage
-         *   event atomically with usage increment + pack-complete;
-         * - Stripe/Shopify identity gaps are deferred to durable asynchronous
-         *   delivery rather than rolling back fulfillment;
-         * - unsupported billing-provider configuration still fails closed.
-         */
-        const currentShipped = Number(usageRow.shipped_orders ?? 0);
-        const projectedShipped = currentShipped + billableCount;
-
-        if (tier === 'starter') {
-          const { shippedOrderCap } = getTierConfig('starter');
-
-          if (projectedShipped > shippedOrderCap) {
-            throw new ShippedOrderCapReachedError({
-              current: currentShipped,
-              batchOrders: billableCount,
-              limit: shippedOrderCap,
-              tier: 'starter',
-              ppoAvailable: false,
-            });
-          }
-        }
-
-        if (tier === 'core' || tier === 'growth' || tier === 'scale') {
-          const { shippedOrderCap } = getTierConfig(tier);
-
-          const alreadyOverBefore = Math.max(
-            0,
-            currentShipped - shippedOrderCap
-          );
-          const nowOver = Math.max(
-            0,
-            projectedShipped - shippedOrderCap
-          );
-          const overageUnits = nowOver - alreadyOverBefore;
-
-          if (overageUnits > 0) {
-            const provider = subscription?.billing_provider;
-
-            const idempotencyKey =
-              `ov_${shopId}_` +
-              crypto
-                .createHash('sha256')
-                .update(`${usagePeriod.id}:${batchId}`)
-                .digest('hex')
-                .slice(0, 32);
-
-            if (provider === 'stripe') {
-              const stripeCustomerId = subscription?.stripe_customer_id;
-
-              pendingOverageEvent = {
-                billingProvider: 'stripe',
-                overageUnits,
-                idempotencyKey,
-                tier,
-                includedAllowance: shippedOrderCap,
-                currentBefore: currentShipped,
-                projectedAfter: projectedShipped,
-                usagePeriodId: usagePeriod.id,
-                stripeCustomerId: stripeCustomerId ?? undefined,
-              };
-            } else if (provider === 'shopify') {
-              const installation = await trx('shopify_app_installations')
-                .where({ shop_id: shopId })
-                .whereNull('uninstalled_at')
-                .first('shop_gid');
-
-              pendingOverageEvent = {
-                billingProvider: 'shopify',
-                overageUnits,
-                idempotencyKey,
-                tier,
-                includedAllowance: shippedOrderCap,
-                currentBefore: currentShipped,
-                projectedAfter: projectedShipped,
-                usagePeriodId: usagePeriod.id,
-                shopGid: installation?.shop_gid ?? undefined,
-              };
-            } else {
-              throw new OverageBillingUnavailableError({
-                tier,
-                billingProvider: provider ?? null,
-              });
-            }
-          }
-        }
-
-        billingUsageNotification = await persistBillingUsageThresholdAlert(trx, {
-          shopId,
-          tier,
-          usagePeriodId: usagePeriod.id,
-          previousProcessed: currentShipped,
-          projectedProcessed: projectedShipped,
-        });
+        .where({ 'pos.shop_id': shopId, 'pos.pick_batch_id': batchId, 'pos.status': 'active' })
+        .orderBy('pos.lasyncro_order_id')
+        .pluck('pos.lasyncro_order_id');
+      if (activeSessions.length > 0) {
+        throw new Error(`PACK_SESSION_ACTIVE:${activeSessions.join(',')}`);
       }
 
-      // Only mutate fulfillment state after commercial eligibility succeeds.
       const now = new Date();
-
-      await trx('pick_batches')
-        .where({ pick_batch_id: batchId })
+      const updated = await trx('pick_batches')
+        .where({ pick_batch_id: batchId, shop_id: shopId, status: 'packing' })
         .update({
           status: 'pack_complete',
           pack_completed_at: now,
           updated_at: now,
         });
+      if (updated !== 1) throw new Error('BATCH_NOT_IN_PACKING:changed');
 
-      if (billableCount > 0 && usagePeriodId !== null) {
-        const updated = await trx('shop_usage_metrics')
-          .where({
-            id: usagePeriodId,
-            shop_id: shopId,
-          })
-          .whereNull('period_ends_at')
-          .increment('shipped_orders', billableCount);
-
-        if (updated === 0) {
-          throw new Error('OPEN_USAGE_PERIOD_CHANGED');
-        }
-
-        console.info('[WMS_PACK_COMPLETE][USAGE] shipped_orders incremented', {
-          shopId,
-          batchId,
-          billableCount,
-          usagePeriodId,
-        });
-      }
-
-      /**
-       * MON-ALLOW-04
-       * Durable commercial side effect.
-       *
-       * The billing event is inserted in the SAME transaction as pack-complete
-       * and usage increment. The existing domain-event trigger creates exactly
-       * one domain_event_outbox row. Provider delivery happens asynchronously.
-       */
-      if (pendingOverageEvent) {
-        const payload = {
-          billing_provider: pendingOverageEvent.billingProvider,
-          overage_units: pendingOverageEvent.overageUnits,
-          idempotency_key: pendingOverageEvent.idempotencyKey,
-          tier: pendingOverageEvent.tier,
-          included_allowance: pendingOverageEvent.includedAllowance,
-          current_before: pendingOverageEvent.currentBefore,
-          projected_after: pendingOverageEvent.projectedAfter,
-          usage_period_id: pendingOverageEvent.usagePeriodId,
-          batch_id: batchId,
-          ...(pendingOverageEvent.stripeCustomerId
-            ? { stripe_customer_id: pendingOverageEvent.stripeCustomerId }
-            : {}),
-          ...(pendingOverageEvent.shopGid
-            ? { shop_gid: pendingOverageEvent.shopGid }
-            : {}),
-        };
-
-        await trx('domain_events').insert({
-          shop_id: shopId,
-          event_type: 'billing/overage',
-          event_payload: payload,
-          event_time: now,
-          event_version: 1,
-        });
-
-        console.info('[WMS_PACK_COMPLETE][OVERAGE_EVENT_RECORDED]', {
-          shopId,
-          batchId,
-          tier: pendingOverageEvent.tier,
-          billingProvider: pendingOverageEvent.billingProvider,
-          overageUnits: pendingOverageEvent.overageUnits,
-          idempotencyKey: pendingOverageEvent.idempotencyKey,
-        });
-      }
-
-      // Alert supervisors — batch ready to ship
-      await fireBatchReadyToShipAlert(trx, {
-        shopId,
-        batchId,
-        isActive: true,
-      });
+      // Alert row in this transaction; the push is sent only after commit.
+      await persistBatchReadyToShipAlert(trx, { shopId, batchId });
 
       console.info('[WMS_PACK_COMPLETED]', {
         pick_batch_id: batchId,
-        packed_by: userId,
+        completed_by: userId,
         shopId,
+        metered: false,
       });
+      return { alreadyCompleted: false };
     });
 
-    const notification =
-      billingUsageNotification as BillingUsageNotificationIntent | null;
-
-    if (notification) {
-      void dispatchNotification({
-        shopId,
-        broadcastToRole: 'owner',
-        payload: {
-          title: notification.title,
-          body: notification.body,
-          data: {
-            route: notification.route,
-            alert_type: 'billing_usage_threshold',
-          },
-        },
-      }).catch((err) => {
-        console.error('[WMS_PACK_COMPLETE][BILLING_USAGE_NOTIFICATION_FAILED]', {
-          shopId,
-          batchId,
-          err: err instanceof Error ? err.message : String(err),
-        });
-      });
-    }
+    if (!outcome.alreadyCompleted) dispatchBatchReadyToShipNotification(shopId, batchId);
 
     return res.status(200).json({
       pick_batch_id: batchId,
       status: 'pack_complete',
+      ...(outcome.alreadyCompleted ? { already_completed: true } : {}),
     });
   } catch (error) {
-    if (error instanceof ShippedOrderCapReachedError) {
-      return res.status(403).json({
-        error: 'SHIPPED_ORDER_CAP_REACHED',
-        message: 'Your Starter plan includes 50 fulfilled orders per month. Upgrade to continue fulfilling orders.',
-        current: error.details.current,
-        batch_orders: error.details.batchOrders,
-        limit: error.details.limit,
-        tier: error.details.tier,
-        ppo_available: error.details.ppoAvailable,
-      });
-    }
-
-    if (error instanceof OverageBillingUnavailableError) {
-      return res.status(409).json({
-        error: 'OVERAGE_BILLING_UNAVAILABLE',
-        message:
-          'Usage billing is not configured for a supported provider. No fulfillment was completed.',
-        tier: error.details.tier,
-        billing_provider: error.details.billingProvider,
-      });
-    }
-
+    if (respondPackRetryableConflict(res, error)) return res;
     const message = error instanceof Error ? error.message : 'Unknown error';
 
     if (message === 'BATCH_PACKING_INCOMPLETE') {
@@ -2668,9 +3040,11 @@ export const httpCompletePack = async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'Batch not found' });
     }
 
-    if (message === 'BATCH_NOT_OWNED_BY_PACKER') {
-      return res.status(403).json({
-        error: 'Batch not owned by this packer',
+    if (message.startsWith('PACK_SESSION_ACTIVE')) {
+      return res.status(409).json({
+        error: 'PACK_SESSION_ACTIVE',
+        message: 'An order of this batch is still being packed. Finish or release it first.',
+        lasyncro_order_ids: (message.split(':')[1] ?? '').split(',').filter(Boolean),
       });
     }
 
@@ -2688,7 +3062,7 @@ export const httpCompletePack = async (req: Request, res: Response) => {
     });
 
     return res.status(500).json({
-      error: `Pack complete failed: ${message}`,
+      error: 'PACK_COMPLETE_FAILED', message: 'Pack completion could not be recorded.',
     });
   }
 };
@@ -2709,7 +3083,7 @@ export const httpConfirmShipment = async (req: Request, res: Response) => {
   if (!lasyncro_order_id) return res.status(400).json({ error: 'lasyncro_order_id is required' });
 
   try {
-    await db.transaction(async (trx) => {
+    const result = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
       await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
 
@@ -2725,7 +3099,7 @@ export const httpConfirmShipment = async (req: Request, res: Response) => {
         throw new Error('ORDER_NOT_IN_BATCH');
       }
 
-      await confirmShipment(trx, {
+      const outcome = await confirmShipment(trx, {
         lasyncroOrderId: lasyncro_order_id,
         shopId,
         partialShipment: partial_shipment === true,
@@ -2738,12 +3112,16 @@ export const httpConfirmShipment = async (req: Request, res: Response) => {
         shopId,
         confirmedBy: userId,
         partial_shipment,
+        outcome,
       });
+      return outcome;
     });
 
+    // F4: a retry (or a confirmation that lost a race) is an idempotent no-op on an already-shipped order.
     return res.status(200).json({
       lasyncro_order_id,
-      status: partial_shipment ? 'partially_shipped' : 'shipped',
+      status: result === 'already_shipped' ? 'shipped' : result,
+      ...(result === 'already_shipped' ? { already_shipped: true } : {}),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';
@@ -3606,6 +3984,24 @@ export const httpReportPickException = async (req: Request, res: Response) => {
     return res.status(400).json({ error: `Invalid stage: ${stage}` });
   }
 
+  /**
+   * SF-PACK-POSTGRESQL-CERTIFICATION-001 (owner-approved) — Pack exception
+   * recovery initiation on this existing endpoint, after the existing session
+   * fence and replay rules:
+   *  - stage 'pack' + product/packaging defect: exact picked LSU required;
+   *    exception, Problem Center task and recovery-cycle source commit
+   *    atomically (appendPackExceptionSource).
+   *  - stage 'pack' + source_exception_id: an existing unresolved Pick
+   *    shortage of this line joins the order's recovery cycle; no new
+   *    exception, task or inventory effect.
+   * Never deducts inventory, writes off or authorizes shipment.
+   */
+  const packDefect = stage === 'pack' && ['product_defect', 'packaging_defect'].includes(exception_type);
+  const packLinkSource = stage === 'pack' && typeof req.body?.source_exception_id === 'string'
+    ? String(req.body.source_exception_id) : null;
+  const defectLsu = typeof req.body?.lasyncro_unit_id === 'string' ? req.body.lasyncro_unit_id : null;
+  const PACK_EVENT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
   if (
     quantity_required <= 0 ||
     quantity_found < 0 ||
@@ -3673,6 +4069,35 @@ export const httpReportPickException = async (req: Request, res: Response) => {
           'pbo.shop_id': shopId, 'pbo.pick_batch_id': batchId,
         }).first('oli.lasyncro_line_item_id');
       if (!memberLine) throw new Error('RESERVATION_ALLOCATION_MISMATCH');
+
+      // SF-PACK-B2-1-ORDER-SESSION (B2-S11, OD-6) — a Pack-stage exception is a
+      // consequential Pack write: the reporter must present the order's current,
+      // custody-acknowledged session. Checked under the batch lock (orders →
+      // pick_batches → pack_order_sessions; the session service never locks
+      // orders), before the replay lookup and any exception, task or inventory write.
+      const packSession = stage === 'pack'
+        ? await assertPackSessionWrite(trx, {
+            shopId, batchId, orderId: order.lasyncro_order_id, userId, sessionId: req.body?.pack_session_id,
+          })
+        : null;
+
+      if (packDefect || packLinkSource) {
+        if (process.env.PACK_EXCEPTION_CYCLES_ENABLED !== 'true') throw new Error('PACK_EXCEPTION_DEPENDENCIES_REQUIRED');
+        if (!deviceEventId || !PACK_EVENT_UUID.test(deviceEventId)) throw new Error('PACK_EXCEPTION_EVENT_REQUIRED');
+      }
+      if (packDefect && (!defectLsu || quantity_required !== 1 || quantity_found !== 0)) {
+        throw new Error('PACK_DEFECT_IDENTITY_REQUIRED');
+      }
+      if (packLinkSource) {
+        // Idempotent via the cycle's own immutable creation event (device_event_id).
+        const linked: any = await appendPackExceptionSource(trx, {
+          shopId, actorId: userId, batchId, orderId: order.lasyncro_order_id, lineId: lasyncro_line_item_id,
+          sourceExceptionId: packLinkSource, deviceEventId: deviceEventId!, packSessionId: req.body?.pack_session_id,
+        });
+        if (packSession && !linked.replayed) await recordPackSessionActivity(trx, { shopId, sessionId: packSession.id });
+        return { pickExceptionId: packLinkSource, replay: !!linked.replayed, cycle: linked };
+      }
+
       await trx('order_line_item_warehouse_status')
         .where({ shop_id: shopId, lasyncro_line_item_id })
         .forUpdate().first('status');
@@ -3882,6 +4307,15 @@ export const httpReportPickException = async (req: Request, res: Response) => {
         });
       }
 
+      let cycle: any = null;
+      if (packDefect) {
+        cycle = await appendPackExceptionSource(trx, {
+          shopId, actorId: userId, batchId, orderId: order.lasyncro_order_id, lineId: lasyncro_line_item_id,
+          sourceExceptionId: pickExceptionId, deviceEventId: deviceEventId!, packSessionId: req.body?.pack_session_id,
+          defectLsu: defectLsu!,
+        });
+      }
+
       // Fire proactive alert to supervisor. New incidents only — a replay
       // returns above and never re-alerts.
       await firePickExceptionAlert(trx, {
@@ -3900,13 +4334,27 @@ export const httpReportPickException = async (req: Request, res: Response) => {
         raised_by: userId,
       });
 
-      return { pickExceptionId, replay: false };
+      // B2-S5 — an accepted Pack-stage exception is session activity.
+      if (packSession) await recordPackSessionActivity(trx, { shopId, sessionId: packSession.id });
+
+      return { pickExceptionId, replay: false, cycle };
     });
 
+    const cycle = (outcome as any).cycle;
     return res
       .status(201)
-      .json({ pick_exception_id: outcome.pickExceptionId });
+      .json({
+        pick_exception_id: outcome.pickExceptionId,
+        ...(cycle ? {
+          exception_cycle_id: cycle.exception_cycle_id,
+          request_id: cycle.request_id,
+          source_exception_ids: cycle.source_exception_ids,
+          replayed: !!outcome.replay,
+        } : {}),
+      });
   } catch (error) {
+    if (stage === 'pack' && respondPackRetryableConflict(res, error)) return res;
+    if (error instanceof PackSessionError) return respondPackSessionError(res, error);
     if (error instanceof PickOwnershipError) return respondPickOwnershipError(res, error);
     if (error instanceof PickUnitIdentityError) return respondPickUnitIdentityError(res, error);
     // SF-PICK-LOCATION-TRUTH-01 — found units at a non-pick-bin stop; nothing was written.
@@ -3919,6 +4367,11 @@ export const httpReportPickException = async (req: Request, res: Response) => {
       });
     }
     const message = error instanceof Error ? error.message : 'Unknown error';
+
+    const packCode = stage === 'pack' ? packRecoveryCode(error) : null;
+    if (packCode && /^PACK_[A-Z0-9_]+$/.test(packCode)) {
+      return res.status(409).json({ error: packCode });
+    }
 
     if (message === 'BATCH_NOT_FOUND') {
       return res.status(404).json({ error: 'Batch not found' });
@@ -4020,6 +4473,7 @@ export const httpReportPickException = async (req: Request, res: Response) => {
     }
 
     console.error('[WMS_EXCEPTION_REPORT_FAILED]', { shopId, userId, batchId, error: message });
+    if (stage === 'pack') return res.status(500).json({ error: 'PACK_EXCEPTION_FAILED', message: 'The Pack exception could not be recorded.' });
     return res.status(500).json({ error: `Exception report failed: ${message}` });
   }
 };
@@ -4376,6 +4830,258 @@ export const httpRetiredPickExceptionResolve = async (_req: Request, res: Respon
 //   write_off → outside-truth incidents only; record-only, no stock change
 //   quarantine → credit-only problem-bin placement (outside-truth incidents only)
 //   find_replacement → 'investigating', no stock effect
+/**
+ * Domain refusal code for Pack recovery errors. PL/pgSQL RAISE EXCEPTION
+ * surfaces as SQLSTATE P0001 with the domain code as its message; service
+ * errors carry the domain code directly.
+ */
+function packRecoveryCode(err: unknown): string {
+  const e = err as { code?: string; message?: string };
+  if (e?.code === 'P0001' && typeof e.message === 'string') {
+    const m = e.message.match(/\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/);
+    if (m) return m[0];
+  }
+  return e?.code ?? getErrorMessage(err);
+}
+
+/**
+ * SF-PACK-POSTGRESQL-CERTIFICATION-001 — a packed LSU is re-verifiable only
+ * when every confirmed Pack scan of it belongs to one order and none was made
+ * under that order's current verification epoch (i.e. a resolved exception
+ * cycle rotated the epoch). Read-only; packScan.service re-checks under lock.
+ */
+async function isPackReverification(trx: Knex.Transaction, shopId: number, lsu: string): Promise<boolean> {
+  if (process.env.PACK_EXCEPTION_CYCLES_ENABLED !== 'true') return false;
+  const scans = await trx('pack_scan_log').where({ shop_id: shopId, lasyncro_unit_id: lsu, status: 'confirmed' })
+    .select('lasyncro_order_id', trx.raw("to_jsonb(pack_scan_log)->>'verification_epoch' AS epoch"));
+  if (!scans.length || scans.some((s: any) => s.lasyncro_order_id !== scans[0].lasyncro_order_id)) return false;
+  const ows = await trx('order_warehouse_status').where({ lasyncro_order_id: scans[0].lasyncro_order_id })
+    .first(trx.raw("to_jsonb(order_warehouse_status)->>'pack_verification_epoch' AS epoch"));
+  return !!ows?.epoch && !scans.some((s: any) => s.epoch === ows.epoch);
+}
+
+/** Exact-LSU custody from a verified replacement acquisition (same shape as a Pick record). */
+async function packAcquisitionCustody(trx: Knex.Transaction, shopId: number, lsu: string, variantId: string) {
+  if (process.env.PACK_EXCEPTION_CYCLES_ENABLED !== 'true') return undefined;
+  return trx('pack_replacement_acquisition_units as au')
+    .join('pack_replacement_acquisitions as a', function () {
+      this.on('a.shop_id', '=', 'au.shop_id').andOn('a.operation_id', '=', 'au.operation_id');
+    })
+    .where({ 'au.shop_id': shopId, 'au.lasyncro_unit_id': lsu, 'a.lasyncro_variant_id': variantId })
+    .select('a.lasyncro_line_item_id', 'a.pick_batch_id')
+    .first();
+}
+
+const PACK_RESOLVE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const PACK_RESOLVE_FORBIDDEN = new Set([
+  'PROBLEM_CENTER_ACCESS_FORBIDDEN', 'PICK_RESIDUAL_MANAGEMENT_REQUIRED', 'PACK_OUTBOUND_MANAGEMENT_REQUIRED',
+]);
+
+/**
+ * SF-PACK-EXCEPTION-RECOVERY-001 — Problem Center Resolve → Confirm for one
+ * Pack exception cycle. `confirm: false` previews the full atomic operation
+ * (rolled back); `confirm: true` commits it. Authority (Problem Center grant;
+ * management for reduced shipment or missing-stock accounting), tenant scope,
+ * idempotency (operation_id) and the transaction are server-owned.
+ */
+export const httpResolvePackExceptionCycle = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+
+  const orderId = String(req.params.orderId);
+  const { batch_id, cycle_id, operation_id, confirm, disposition_overrides, missing_evidence } = req.body ?? {};
+  if (![orderId, batch_id, cycle_id, operation_id].every((v) => typeof v === 'string' && PACK_RESOLVE_UUID.test(v))) {
+    return res.status(400).json({ error: 'orderId, batch_id, cycle_id and operation_id must be lowercase UUIDs' });
+  }
+  if (typeof confirm !== 'boolean') return res.status(400).json({ error: 'confirm must be a boolean' });
+  if ((disposition_overrides !== undefined && !Array.isArray(disposition_overrides)) ||
+      (missing_evidence !== undefined && !Array.isArray(missing_evidence))) {
+    return res.status(400).json({ error: 'disposition_overrides and missing_evidence must be arrays' });
+  }
+
+  try {
+    const result = await executePackResolveCommand(db, {
+      shopId, actorId: userId, batchId: batch_id, orderId, cycleId: cycle_id, operationId: operation_id,
+      dispositionOverrides: disposition_overrides?.map((d: any) => ({
+        registrationId: d?.registration_id, disposition: d?.disposition,
+      })),
+      missingEvidence: missing_evidence?.map((m: any) => ({
+        sourceExceptionId: m?.source_exception_id, recountLineId: m?.recount_line_id,
+      })),
+    }, confirm);
+    return res.status(200).json(result);
+  } catch (err) {
+    // F-09: NOWAIT resolution-lock contention (55P03) is raised after the command's
+    // transaction rolled back — nothing was applied, so the same request may be retried.
+    if ((err as { code?: unknown })?.code === '55P03') {
+      console.warn('[PACK_RESOLVE] busy', { shopId, orderId, operation_id });
+      return res.status(409).json({ error: 'PACK_RESOLUTION_BUSY', code: 'PACK_RESOLUTION_BUSY', retryable: true });
+    }
+    const code = packRecoveryCode(err);
+    const known = /^[A-Z][A-Z0-9_]+$/.test(code ?? '') ? code : null;
+    if (known && PACK_RESOLVE_FORBIDDEN.has(known)) return res.status(403).json({ error: known });
+    if (known) return res.status(409).json({ error: known });
+    console.error('[PACK_RESOLVE] unexpected failure', getErrorMessage(err));
+    return res.status(500).json({ error: 'PACK_RESOLUTION_FAILED' });
+  }
+};
+
+const packRecoveryError = (res: Response, err: unknown, tag: string) => {
+  const code = packRecoveryCode(err);
+  const known = /^[A-Z][A-Z0-9_]+$/.test(code ?? '') ? code : null;
+  if (known && PACK_RESOLVE_FORBIDDEN.has(known)) return res.status(403).json({ error: known });
+  if (known) return res.status(409).json({ error: known });
+  console.error(`[${tag}] unexpected failure`, getErrorMessage(err));
+  return res.status(500).json({ error: `${tag}_FAILED` });
+};
+
+/** SF-PACK-CANCELLATION-CLOSURE-001 — recover a diverted unit of a cancelled order. */
+export const httpRecoverCancelledPackOutbound = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const registrationId = String(req.params.registrationId);
+  const { operation_id, disposition } = req.body ?? {};
+  if (![registrationId, operation_id].every((v) => typeof v === 'string' && PACK_RESOLVE_UUID.test(v)) ||
+      (disposition !== 'usable' && disposition !== 'damaged')) {
+    return res.status(400).json({ error: 'registrationId and operation_id must be lowercase UUIDs; disposition usable|damaged' });
+  }
+  try {
+    const result = await db.transaction(async (trx) => {
+      await trx.raw('SELECT set_config(?, ?, true)', ['app.current_tenant', String(shopId)]);
+      return recoverCancelledPackOutbound(trx, { shopId, actorId: userId, registrationId, operationId: operation_id, disposition });
+    });
+    return res.status(200).json(result);
+  } catch (err) {
+    return packRecoveryError(res, err, 'PACK_OUTBOUND_CANCELLED_RECOVERY');
+  }
+};
+
+/** SF-PACK-REPLACEMENT-RECOVERY-001 — read-only replacement discovery for one order line. */
+export const httpDiscoverPackReplacement = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const orderId = String(req.params.orderId);
+  const lineId = String(req.params.lineId);
+  const batchId = String(req.query.batch_id ?? '');
+  if (![orderId, lineId, batchId].every((v) => PACK_RESOLVE_UUID.test(v))) {
+    return res.status(400).json({ error: 'orderId, lineId and batch_id must be lowercase UUIDs' });
+  }
+  try {
+    return res.status(200).json(await executePackReplacementDiscovery(db, { shopId, actorId: userId, batchId, orderId, lineId }));
+  } catch (err) {
+    return packRecoveryError(res, err, 'PACK_REPLACEMENT_DISCOVERY');
+  }
+};
+
+/** SF-PACK-REPLACEMENT-RECOVERY-001 — validate (confirm:false) or record (confirm:true) one acquisition. */
+export const httpAcquirePackReplacement = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const orderId = String(req.params.orderId);
+  const lineId = String(req.params.lineId);
+  const b = req.body ?? {};
+  if (![orderId, lineId, b.batch_id, b.cycle_id, b.source_exception_id, b.operation_id]
+    .every((v) => typeof v === 'string' && PACK_RESOLVE_UUID.test(v))) {
+    return res.status(400).json({ error: 'ids must be lowercase UUIDs' });
+  }
+  if (typeof b.confirm !== 'boolean' || typeof b.kind !== 'string' || typeof b.location_code !== 'string' ||
+      !Number.isSafeInteger(b.quantity) || (b.lsus !== undefined && !Array.isArray(b.lsus)) ||
+      (b.product_barcode !== undefined && typeof b.product_barcode !== 'string')) {
+    return res.status(400).json({ error: 'confirm, kind, location_code, quantity, lsus[], product_barcode are invalid' });
+  }
+  try {
+    return res.status(200).json(await executePackReplacementAcquisition(db, {
+      shopId, actorId: userId, batchId: b.batch_id, orderId, lineId, cycleId: b.cycle_id,
+      sourceExceptionId: b.source_exception_id, operationId: b.operation_id, kind: b.kind,
+      locationCode: b.location_code, quantity: b.quantity, lsus: b.lsus, productBarcode: b.product_barcode,
+    }, b.confirm));
+  } catch (err) {
+    return packRecoveryError(res, err, 'PACK_REPLACEMENT_ACQUISITION');
+  }
+};
+
+/**
+ * SF-PACK-UI-INTEGRATION-001 — Pack-accessible outbound Problem Bin registration.
+ * Thin HTTP boundary over the certified registration service: `confirm:false`
+ * inspects (rolled back; returns custody_version and Problem Bin guidance),
+ * `confirm:true` registers exactly one picked/packed LSU (idempotent by
+ * operation_id). Only outbound custody is admitted here; every other custody
+ * basis is refused before any write. Tenant, authority, exact LSU, custody
+ * version and replay safeguards are the service's own.
+ */
+const PACK_OUTBOUND_PREVIEW = Symbol('pack-outbound-preview');
+export const httpRegisterPackOutboundProblemBin = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  if (!registrationEnabled()) return res.status(409).json({ error: 'PROBLEM_BIN_REGISTRATION_DISABLED' });
+  const { confirm, batch_id, order_id, cycle_id, pack_session_id, ...rest } = req.body ?? {};
+  if (![batch_id, order_id, cycle_id, pack_session_id].every(v => typeof v === 'string' && PACK_RESOLVE_UUID.test(v))) {
+    return res.status(400).json({ error: 'batch_id, order_id, cycle_id and pack_session_id must be lowercase UUIDs' });
+  }
+  if (process.env.PACK_EXCEPTION_CYCLES_ENABLED !== 'true') return res.status(409).json({ error: 'PACK_EXCEPTION_DEPENDENCIES_REQUIRED' });
+  if (typeof confirm !== 'boolean') return res.status(400).json({ error: 'confirm must be a boolean' });
+  const lsu = rest.lasyncro_unit_id;
+  const bin = rest.problem_bin_location;
+  if (typeof lsu !== 'string' || !/^LSU-[A-Za-z0-9-]{1,16}$/.test(lsu) || !isScan(bin)) {
+    return res.status(400).json({ error: 'lasyncro_unit_id (LSU-) and problem_bin_location are required' });
+  }
+  const body = confirm ? parseExactRegistration({ ...rest, mode: 'exact' }) : null;
+  if (confirm && (!body || !PACK_RESOLVE_UUID.test(body.operation_id))) {
+    return res.status(400).json({ error: 'operation_id (lowercase UUID), custody_version, lasyncro_unit_id and problem_bin_location are required' });
+  }
+  try {
+    const result = await db.transaction(async (trx) => {
+      await trx.raw('SELECT set_config(?, ?, true)', ['app.current_tenant', String(shopId)]);
+      await preparePackOrderScope(trx, { shopId, batchId: batch_id, orderId: order_id });
+      enterPackBatchPhase(trx);
+      const batch = await trx('pick_batches').where({ shop_id: shopId, pick_batch_id: batch_id }).forUpdate().first('status');
+      if (!batch || !['pick_complete', 'packing'].includes(batch.status)) throw problemBinError('PACK_EXCEPTION_BATCH_NOT_ACTIVE');
+      await assertPackSessionWrite(trx, { shopId, batchId: batch_id, orderId: order_id, userId, sessionId: pack_session_id });
+      const assertScope = (proof: any) => {
+        if (proof.custody_basis !== 'outbound') throw problemBinError('PACK_OUTBOUND_REGISTRATION_ONLY');
+        if (proof.order_id !== order_id || proof.pick_batch_id !== batch_id || proof.exception_cycle_id !== cycle_id) {
+          throw problemBinError('PACK_OUTBOUND_SCOPE_INVALID');
+        }
+      };
+      if (body) {
+        const prior = await trx('problem_bin_registration_operations')
+          .where({ shop_id: shopId, operation_id: body.operation_id }).first('result');
+        const proof = prior?.result
+          ?? await inspectRegistration(trx, shopId, body.lasyncro_unit_id, body.problem_bin_location, body.custody_version);
+        assertScope(proof);
+        return registerExactUnit(trx, shopId, userId, body);
+      }
+      const proof: any = await inspectRegistration(trx, shopId, lsu, bin.trim());
+      assertScope(proof);
+      // Inspection never commits (it takes custody locks); discard the transaction.
+      throw Object.assign(new Error('preview'), { [PACK_OUTBOUND_PREVIEW]: proof });
+    });
+    return res.status(200).json({ ...result, preview: false });
+  } catch (err: any) {
+    if (err?.[PACK_OUTBOUND_PREVIEW]) {
+      const p = err[PACK_OUTBOUND_PREVIEW];
+      return res.status(200).json({
+        preview: true, lasyncro_unit_id: p.lasyncro_unit_id, problem_bin_location: p.problem_bin_location,
+        custody_version: p.custody_version, order_id: p.order_id, line_item_id: p.line_item_id,
+        source_status: p.source_status, product_title: p.product_title ?? null, variant_title: p.variant_title ?? null,
+        sku: p.sku ?? null, image_url: p.image_url ?? null,
+      });
+    }
+    if (err?.statusCode && err?.errorCode) {
+      return res.status(err.statusCode === 403 || err.statusCode === 404 ? err.statusCode : 409).json({ error: err.errorCode });
+    }
+    if (err instanceof StowDestinationEligibilityError) return res.status(409).json({ error: 'PROBLEM_BIN_DESTINATION_INELIGIBLE' });
+    if (err instanceof LocationIdentityAmbiguousError) return res.status(409).json({ error: 'PROBLEM_BIN_SCAN_AMBIGUOUS' });
+    if (err?.code === '23505') return res.status(409).json({ error: 'PROBLEM_BIN_DUPLICATE' });
+    return packRecoveryError(res, err, 'PACK_OUTBOUND_REGISTRATION');
+  }
+};
+
 export const httpResolveProblemTask = async (req: Request, res: Response) => {
   const shopId = req.user?.shopId;
   const userId = req.user?.userId;
@@ -4488,15 +5194,31 @@ export const httpResolveProblemTask = async (req: Request, res: Response) => {
         write_off:        'resolved',
         quarantine:       'resolved',
         find_replacement: 'investigating',
+        transfer_to_recount: 'resolved',
       };
       const finalStatus = statusMap[resolution_action] ?? 'resolved';
+
+      // SF-PACK-CANCELLATION-CLOSURE-001: a cancelled order's shortage task
+      // closes only by handing its discrepancy to a canonical location recount
+      // (created here, same transaction). The pick exception stays unresolved.
+      let handoffNotes: string | null = null;
+      if (resolution_action === 'transfer_to_recount') {
+        const target = await findCancelledShortageRecountTarget(trx, shopId, task);
+        if (!target) throw new Error('RESOLUTION_NOT_ELIGIBLE');
+        const recount = await createRecountTask(trx, {
+          shopId, scope: 'location', locationCode: target.locationCode, createdBy: userId,
+          notes: `Cancelled order ${target.orderId}: missing-stock discrepancy from Problem task ${taskId}`,
+        });
+        handoffNotes = `Transferred to recount ${recount.label} (${recount.recount_task_id}); order ${target.orderId} cancelled.` +
+          (resolution_notes?.trim() ? ` ${resolution_notes.trim()}` : '');
+      }
 
       await trx('problem_center_tasks')
         .where({ problem_task_id: taskId })
         .update({
           status: finalStatus,
           resolution_action,
-          resolution_notes: resolution_notes?.trim() ?? null,
+          resolution_notes: handoffNotes ?? resolution_notes?.trim() ?? null,
           resolved_by: userId,
           resolved_at: finalStatus === 'investigating' ? null : new Date(),
           updated_at: new Date(),
@@ -4651,8 +5373,11 @@ export const httpResolveProblemTask = async (req: Request, res: Response) => {
            * permanently (verified: PROB-1-0007 write_off, pe.resolved still f).
            *
            * Only on a genuine resolution — 'investigating' is not one.
+           * SF-PACK-CANCELLATION-CLOSURE-001: a recount handoff closes only the
+           * obsolete order task; the physical discrepancy stays unresolved and
+           * moves to the recount, so the source exception is not closed here.
            */
-          if (finalStatus !== 'investigating') {
+          if (finalStatus !== 'investigating' && resolution_action !== 'transfer_to_recount') {
             await trx('pick_exceptions')
               .where({ pick_exception_id: task.source_exception_id, shop_id: shopId })
               .andWhere('resolved', false)
@@ -4802,7 +5527,7 @@ export const httpGetPackingSlipUrl = async (req: Request, res: Response) => {
  *
  * - Fetches order + line items + shop details from DB
  * - Generates PDF via pdf-lib + bwip-js (Code128 barcode)
- * - Marks barcode_print_jobs row as printed
+ * - Records successful PDF preparation, not physical printing
  * - Idempotent — safe to call multiple times (reprint)
  */
 export const httpGetOrderInvoice = async (req: Request, res: Response) => {
@@ -4871,26 +5596,31 @@ export const httpGetOrderInvoice = async (req: Request, res: Response) => {
 
       // Fetch shop info
       const shop = await trx('shops as s')
-        .join('shopify_app_installations as sai', 'sai.shop_id', 's.id')
+        .leftJoin('shopify_app_installations as sai', 'sai.shop_id', 's.id')
         .where({ 's.id': shopId })
         .select('s.name', 's.base_currency', 'sai.shop_domain')
         .first();
 
       if (!shop) throw new Error('SHOP_NOT_FOUND');
 
-      // Mark invoice print job as printed
+      return { order, lineItems, shop };
+    });
+
+    const pdfBuffer = await generateInvoicePdf(result.order, result.lineItems, result.shop);
+
+    // F-03B: PDF generation is not proof of printer delivery.
+    // Preserve historical printed records and never set printed_at here.
+    await db.transaction(async (trx) => {
+      await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
       await trx('barcode_print_jobs')
         .where({
           shop_id: shopId,
           lasyncro_order_id: orderId,
           label_type: 'invoice',
+          status: 'pending',
         })
-        .update({ status: 'printed', printed_at: new Date() });
-
-      return { order, lineItems, shop };
+        .update({ status: 'printing', updated_at: new Date() });
     });
-
-    const pdfBuffer = await generateInvoicePdf(result.order, result.lineItems, result.shop);
 
     console.info('[WMS_INVOICE_GENERATED]', {
       shopId,
@@ -5280,16 +6010,162 @@ export const httpSetOrderPriority = async (req: Request, res: Response) => {
 // ─────────────────────────────────────────
 // POST /api/v1/wms/scan/resolve
 // ─────────────────────────────────────────
-// Universal scanner — resolves product, location, or order barcode
-// and returns full warehouse context.
+type QuickScanUnitAction =
+  | { type: 'stow'; task_id: string }
+  | { type: 'pack'; batch_id: string; order_id: string };
+
+async function resolveQuickScanUnit(
+  trx: Knex.Transaction, shopId: number, scannedValue: string, user: NonNullable<Request['user']>,
+) {
+  const unit = await resolveUnitBarcode(trx, shopId, scannedValue);
+  if (!unit) return null;
+
+  const catalog = await trx('variants as v')
+    .leftJoin('products as p', function () {
+      this.on('p.lasyncro_product_id', '=', 'v.lasyncro_product_id').andOn('p.shop_id', '=', 'v.shop_id');
+    })
+    .where({ 'v.shop_id': shopId, 'v.lasyncro_variant_id': unit.lasyncro_variant_id })
+    .first('v.lasyncro_product_id', 'p.title as product_title', 'v.title as variant_title', 'v.sku', 'v.image_url');
+
+  const roles = user.roles ?? [];
+  const userId = Number(user.userId);
+  const allowed = async (action: string) => {
+    for (const role of roles) if (await isActionAllowed(shopId, action, role)) return true;
+    return false;
+  };
+  let action: QuickScanUnitAction | null = null;
+  let receive: { receive_job_id: string; status: string; inspection_complete: boolean } | null = null;
+  let order: { lasyncro_order_id: string; external_order_id: string | null; pick_batch_id: string } | null = null;
+
+  if (unit.receive_job_line_id && ['received', 'held'].includes(unit.status)) {
+    receive = await trx('receive_job_lines as rjl')
+      .join('receive_jobs as rj', function () {
+        this.on('rj.receive_job_id', '=', 'rjl.receive_job_id').andOn('rj.shop_id', '=', 'rjl.shop_id');
+      })
+      .where({ 'rjl.shop_id': shopId, 'rjl.receive_job_line_id': unit.receive_job_line_id,
+        'rjl.lasyncro_variant_id': unit.lasyncro_variant_id })
+      .first('rj.receive_job_id', 'rj.status', 'rjl.inspection_complete') ?? null;
+
+    if (unit.status === 'received' && receive?.inspection_complete && Number.isSafeInteger(userId) && userId > 0) {
+      const tasks = await trx('stow_tasks')
+        .where({ shop_id: shopId, receive_job_line_id: unit.receive_job_line_id,
+          lasyncro_variant_id: unit.lasyncro_variant_id, trigger: 'inbound_stock' })
+        .whereIn('status', ['pending', 'in_progress'])
+        .whereRaw('quantity > quantity_placed + quantity_excepted')
+        .select('stow_task_id', 'status', 'assigned_operator_id', 'claimed_by').limit(2);
+      const task = tasks.length === 1 ? tasks[0] : null;
+      const owned = task?.status === 'in_progress' && Number(task.claimed_by) === userId;
+      const claimable = task?.status === 'pending' && task.claimed_by == null &&
+        (task.assigned_operator_id == null || Number(task.assigned_operator_id) === userId);
+      if (task && (owned || (claimable && await allowed('wms:stow:claim'))) && await allowed('wms:stow:confirm')) {
+        action = { type: 'stow', task_id: task.stow_task_id };
+      }
+    }
+  }
+
+  if (['picked', 'packed', 'shipped'].includes(unit.status)) {
+    const pickCustody = (table: 'pick_scan_unit_lineage' | 'pick_scan_unit_settlement') => trx(`${table} as u`)
+      .join('pick_scan_log as psl', function () {
+        this.on('psl.scan_id', '=', 'u.scan_id').andOn('psl.shop_id', '=', 'u.shop_id');
+      })
+      .where({ 'u.shop_id': shopId, 'u.lasyncro_unit_id': unit.lasyncro_unit_id,
+        'psl.lasyncro_variant_id': unit.lasyncro_variant_id, 'psl.status': 'confirmed' })
+      .distinct('psl.lasyncro_line_item_id', 'psl.pick_batch_id').limit(2);
+    const [exact, settled, replacements] = await Promise.all([
+      pickCustody('pick_scan_unit_lineage'),
+      pickCustody('pick_scan_unit_settlement').whereNull('u.released_at'),
+      process.env.PACK_EXCEPTION_CYCLES_ENABLED === 'true'
+        ? trx('pack_replacement_acquisition_units as au')
+          .join('pack_replacement_acquisitions as a', function () {
+            this.on('a.shop_id', '=', 'au.shop_id').andOn('a.operation_id', '=', 'au.operation_id');
+          })
+          .where({ 'au.shop_id': shopId, 'au.lasyncro_unit_id': unit.lasyncro_unit_id,
+            'a.lasyncro_variant_id': unit.lasyncro_variant_id })
+          .distinct('a.lasyncro_line_item_id', 'a.pick_batch_id').limit(2)
+        : [],
+    ]);
+    const custody = new Map([...exact, ...settled, ...replacements].map((row) =>
+      [JSON.stringify([row.pick_batch_id, row.lasyncro_line_item_id]), row]));
+    if (custody.size === 1) {
+      const [link] = custody.values();
+      const context = await trx('order_line_items as oli')
+        .join('orders as o', 'o.lasyncro_order_id', 'oli.lasyncro_order_id')
+        .join('pick_batch_orders as pbo', function () {
+          this.on('pbo.lasyncro_order_id', '=', 'o.lasyncro_order_id').andOn('pbo.shop_id', '=', 'o.shop_id');
+        })
+        .join('pick_batches as pb', function () {
+          this.on('pb.pick_batch_id', '=', 'pbo.pick_batch_id').andOn('pb.shop_id', '=', 'pbo.shop_id');
+        })
+        .leftJoin('external_order_identity_map as eim', function () {
+          this.on('eim.lasyncro_order_id', '=', 'o.lasyncro_order_id').andOn('eim.shop_id', '=', 'o.shop_id');
+        })
+        .leftJoin('order_warehouse_status as ows', 'ows.lasyncro_order_id', 'o.lasyncro_order_id')
+        .leftJoin('order_fulfillment_status as ofs', 'ofs.lasyncro_order_id', 'o.lasyncro_order_id')
+        .where({ 'o.shop_id': shopId, 'oli.lasyncro_line_item_id': link.lasyncro_line_item_id,
+          'oli.lasyncro_variant_id': unit.lasyncro_variant_id, 'pb.pick_batch_id': link.pick_batch_id })
+        .first('o.lasyncro_order_id', 'eim.external_order_id', 'pb.pick_batch_id', 'pb.status as batch_status',
+          'pb.packed_by', 'ows.status as warehouse_status', 'ofs.status as fulfillment_status');
+
+      if (context) {
+        const { lasyncro_order_id, external_order_id, pick_batch_id } = context;
+        order = { lasyncro_order_id, external_order_id: external_order_id ?? null, pick_batch_id };
+        if (unit.status === 'picked' && userId > 0 && ['pick_complete', 'packing'].includes(context.batch_status) &&
+            ['picked', 'packing'].includes(context.warehouse_status) && context.fulfillment_status !== 'cancelled' &&
+            await allowed('wms:pack:scan')) {
+          const sessions = trx('pack_order_sessions').where({ shop_id: shopId, pick_batch_id });
+          const [active, hasOrderSessions, eligibility] = await Promise.all([
+            sessions.clone().where({ lasyncro_order_id, status: 'active' }).first('operator_id'),
+            sessions.clone().first('id'),
+            getOrderPackEligibility(trx, { shopId, pickBatchId: pick_batch_id, lasyncroOrderId: lasyncro_order_id }),
+          ]);
+          const holder = active?.operator_id ?? (!hasOrderSessions && context.batch_status === 'packing' ? context.packed_by : null);
+          const line = eligibility?.lines.find((entry) => entry.lasyncroLineItemId === link.lasyncro_line_item_id);
+          if ((holder == null || Number(holder) === userId) && eligibility?.packable &&
+              line && line.packedQuantity < line.packableQuantity) {
+            action = { type: 'pack', batch_id: pick_batch_id, order_id: lasyncro_order_id };
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    type: 'unit',
+    lasyncro_unit_id: unit.lasyncro_unit_id,
+    lasyncro_variant_id: unit.lasyncro_variant_id,
+    lasyncro_product_id: catalog?.lasyncro_product_id ?? null,
+    product_title: catalog?.product_title ?? null,
+    variant_title: catalog?.variant_title ?? null,
+    sku: catalog?.sku ?? null,
+    image_url: catalog?.image_url ?? null,
+    status: unit.status,
+    current_location_code: unit.current_location_code,
+    receive: receive && { receive_job_id: receive.receive_job_id, status: receive.status },
+    order,
+    action,
+  };
+}
+
+// Read-only scanner. The unit result is opt-in for existing clients.
 export const httpScanResolve = async (req: Request, res: Response) => {
   const shopId = req.user?.shopId;
   if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
 
-  const { scanned_value } = req.body;
-  if (!scanned_value) return res.status(400).json({ error: 'scanned_value required' });
+  const { scanned_value, include_unit } = req.body;
+  if (typeof scanned_value !== 'string' || !scanned_value.trim()) {
+    return res.status(400).json({ error: 'scanned_value required' });
+  }
+  const exactUnit = include_unit === true && scanned_value.startsWith('LSU-');
 
   try {
+    if (exactUnit) {
+      const unit = await withTenant(shopId, (trx) => resolveQuickScanUnit(trx, shopId, scanned_value, req.user!), {
+        isolationLevel: 'repeatable read',
+        readOnly: true,
+      });
+      return unit ? res.json(unit) : res.status(404).json({ error: 'SCAN_NOT_RESOLVED', scanned_value });
+    }
+
     const result = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
 
@@ -5825,6 +6701,12 @@ export const httpGetProblemTasks = async (req: Request, res: Response) => {
              LIMIT 1
           ) rs ON true
         `)
+        // SF-PACK-PROBLEM-CENTER-UNIFICATION-001: the operational origin of a
+        // Pick-exception task is the exception's persisted stage. The task row's
+        // own source is never rewritten (historical record).
+        .leftJoin('pick_exceptions as pe_src', function joinSourceException() {
+          this.on('pe_src.pick_exception_id', '=', 'pct.source_pick_exception_id').andOn('pe_src.shop_id', '=', 'pct.shop_id');
+        })
         .where('pct.shop_id', shopId)
         .where((scope) => {
           scope.whereIn('pct.status', ['open', 'investigating']);
@@ -5840,7 +6722,8 @@ export const httpGetProblemTasks = async (req: Request, res: Response) => {
         .select(
           'pct.problem_task_id',
           'pct.status',
-          'pct.source',
+          trx.raw(`CASE WHEN pct.source::text = 'pick' AND pe_src.stage::text = 'pack' THEN 'pack' ELSE pct.source::text END AS source`),
+          'pct.source as recorded_source',
           'pct.exception_type',
           'pct.quantity',
           'pct.problem_bin_location',
@@ -5934,14 +6817,90 @@ export const httpGetProblemTasks = async (req: Request, res: Response) => {
           registered_problem_bin_location: row.registered_problem_bin_location, quantity: 1,
         });
       }
-      return { rows: await query, custody, recoverySync: { available: sync.available, reason: sync.reason } };
+      // SF-PACK-UI-INTEGRATION-001 (read-only): outstanding Pack exception cycles —
+      // the order's pending cycle request whose cycle is the order's current epoch.
+      // Display only; Resolve/Confirm re-proves authority and scope under lock.
+      let canReadPackCycles = true;
+      try { await requireProblemCenterAccess(trx, shopId, userId, false, false); }
+      catch (error: any) {
+        if (error.errorCode !== 'PROBLEM_CENTER_ACCESS_FORBIDDEN') throw error;
+        canReadPackCycles = false;
+      }
+      // SF-PACK-PROBLEM-CENTER-UNIFICATION-001 (S1): canonical cycle projection (read-only).
+      const packCycles = canReadPackCycles ? await readPackCycleProjection(trx, shopId) : [];
+      return { rows: await query, custody, recoverySync: { available: sync.available, reason: sync.reason }, packCycles };
     });
 
-    return res.json({ problem_tasks: tasks.rows, custody: tasks.custody, recovery_sync: tasks.recoverySync });
+    return res.json({ problem_tasks: tasks.rows, custody: tasks.custody, recovery_sync: tasks.recoverySync, pack_cycles: tasks.packCycles });
   } catch (err: unknown) {
     if ((err as {statusCode?:number}).statusCode === 403) return res.status(403).json({code:'PROBLEM_CENTER_ACCESS_FORBIDDEN'});
     console.error('[PROBLEM_CENTER_FETCH_FAILED]', { shopId, error: getErrorMessage(err) });
     return res.status(500).json({ error: `Failed to fetch problem tasks: ${getErrorMessage(err)}` });
+  }
+};
+
+export const httpStartPackShortageRecovery = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+
+  if (!shopId || !userId) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  const taskId = String(req.params.taskId);
+  const deviceEventId = req.body?.device_event_id;
+
+  if (typeof deviceEventId !== 'string') {
+    return res.status(400).json({
+      error: 'PACK_EXCEPTION_EVENT_REQUIRED',
+      code: 'PACK_EXCEPTION_EVENT_REQUIRED'
+    });
+  }
+
+  try {
+    const { startPackShortageRecovery } =
+      await import('../../services/wms/packExceptionCycle.service.js');
+
+    const result = await db.transaction(async trx => {
+      await trx.raw('SELECT set_config(?, ?, true)',
+        ['app.current_tenant', String(shopId)]);
+
+      return startPackShortageRecovery(trx, {
+        shopId, actorId: userId, taskId, deviceEventId
+      });
+    });
+
+    return res.status(200).json(result);
+  } catch (err) {
+    if (respondPackRetryableConflict(res, err)) return;
+
+    const code = (err as { code?: unknown })?.code;
+    // SF-PACK-S4-SECURITY-REPLAY-D01: requireProblemCenterAccess throws problemBinError, whose
+    // contract carries the code as `errorCode` (with statusCode 403), not `code`.
+    const errorCode = (err as { errorCode?: unknown })?.errorCode;
+
+    if (code === 'PROBLEM_CENTER_ACCESS_FORBIDDEN' || errorCode === 'PROBLEM_CENTER_ACCESS_FORBIDDEN') {
+      return res.status(403).json({ error: 'PROBLEM_CENTER_ACCESS_FORBIDDEN', code: 'PROBLEM_CENTER_ACCESS_FORBIDDEN' });
+    }
+
+    if (code === 'PACK_EXCEPTION_EVENT_INVALID') {
+      return res.status(400).json({ error: code, code });
+    }
+
+    if (typeof code === 'string' &&
+        (code.startsWith('PACK_EXCEPTION_') ||
+         code.startsWith('PACK_SHORTAGE_'))) {
+      return res.status(409).json({ error: code, code });
+    }
+
+    console.error('[PACK_SHORTAGE_RECOVERY_FAILED]', {
+      shopId, taskId, error: getErrorMessage(err)
+    });
+
+    return res.status(500).json({
+      error: 'PACK_SHORTAGE_RECOVERY_FAILED',
+      code: 'PACK_SHORTAGE_RECOVERY_FAILED'
+    });
   }
 };
 
@@ -6117,6 +7076,10 @@ export const httpReportStowException = async (req: Request, res: Response) => {
  * Operator raises a blocking decision request (item_missing, short_pick).
  * Pack job pauses on this order until owner resolves.
  */
+/** Contract r7 DO-9 — the ratified refusal for a line that is not part of the fenced order. */
+const PACK_DECISION_LINE_NOT_IN_ORDER = 'PACK_DECISION_LINE_NOT_IN_ORDER';
+const PACK_DECISION_LINE_NOT_IN_ORDER_MESSAGE = 'This item is not part of the order being packed.';
+
 export const httpRaisePackDecision = async (req: Request, res: Response) => {
   const shopId = req.user?.shopId;
   const userId = req.user?.userId;
@@ -6124,7 +7087,7 @@ export const httpRaisePackDecision = async (req: Request, res: Response) => {
 
   const {
     pick_batch_id, lasyncro_order_id, lasyncro_line_item_id,
-    exception_type, question,
+    exception_type, question, pack_session_id,
   } = req.body;
 
   if (!pick_batch_id)         return res.status(400).json({ error: 'pick_batch_id is required' });
@@ -6137,10 +7100,44 @@ export const httpRaisePackDecision = async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'question must be ship_partial or hold_and_requeue' });
   }
 
+  if (!isUuid(pick_batch_id) || !isUuid(lasyncro_order_id)) {
+    return res.status(404).json({ error: 'PACK_ORDER_NOT_IN_BATCH', message: 'This order is not part of this Pack batch.' });
+  }
+  // Contract r7 DO-9 — a malformed line id is refused before any query runs.
+  if (!isUuid(lasyncro_line_item_id)) {
+    return res.status(409).json({ error: PACK_DECISION_LINE_NOT_IN_ORDER, message: PACK_DECISION_LINE_NOT_IN_ORDER_MESSAGE });
+  }
+
   try {
     const request = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
-      return raisePackDecisionRequest(trx, {
+
+      // SF-PACK-B2-1-ORDER-SESSION (B2-S11, OD-6) — a Pack decision request is a
+      // consequential Pack write: batch lock first, then the order session fence.
+      const batch = await trx('pick_batches')
+        .where({ pick_batch_id, shop_id: shopId })
+        .forUpdate()
+        .first('status');
+      if (!batch) throw new PackSessionError('PACK_BATCH_NOT_FOUND');
+      const packSession = await assertPackSessionWrite(trx, {
+        shopId, batchId: pick_batch_id, orderId: lasyncro_order_id, userId, sessionId: pack_session_id,
+      });
+
+      // Contract r7 DO-9 — the line must belong to THIS fenced order in THIS
+      // batch, read under the tenant's RLS (another tenant's line is invisible).
+      // Refused before any decision row, audit, alert or notification.
+      const memberLine = await trx('order_line_items as oli')
+        .join('pick_batch_orders as pbo', 'pbo.lasyncro_order_id', 'oli.lasyncro_order_id')
+        .where({
+          'oli.lasyncro_line_item_id': lasyncro_line_item_id,
+          'oli.lasyncro_order_id': lasyncro_order_id,
+          'pbo.pick_batch_id': pick_batch_id,
+          'pbo.shop_id': shopId,
+        })
+        .first('oli.lasyncro_line_item_id');
+      if (!memberLine) throw new Error(PACK_DECISION_LINE_NOT_IN_ORDER);
+
+      const raised = await raisePackDecisionRequest(trx, {
         shopId,
         pickBatchId:         pick_batch_id,
         lasyncroOrderId:     lasyncro_order_id,
@@ -6149,13 +7146,21 @@ export const httpRaisePackDecision = async (req: Request, res: Response) => {
         question,
         raisedBy:            userId,
       });
+      await recordPackSessionActivity(trx, { shopId, sessionId: packSession.id });
+      return raised;
     });
 
     return res.status(201).json({ request });
   } catch (error) {
+    if (respondPackRetryableConflict(res, error)) return res;
+    if (error instanceof PackSessionError) return respondPackSessionError(res, error);
     const message = error instanceof Error ? error.message : 'Unknown error';
+    if (message === PACK_DECISION_LINE_NOT_IN_ORDER) {
+      return res.status(409).json({ error: PACK_DECISION_LINE_NOT_IN_ORDER, message: PACK_DECISION_LINE_NOT_IN_ORDER_MESSAGE });
+    }
+    // Full diagnostics stay server-side; the client never sees SQL or driver text.
     console.error('[PACK_DECISION_RAISE_FAILED]', { shopId, userId, error: message });
-    return res.status(500).json({ error: `Failed to raise pack decision: ${message}` });
+    return res.status(500).json({ error: 'PACK_DECISION_RAISE_FAILED', message: 'The Pack decision request could not be recorded.' });
   }
 };
 
@@ -6180,9 +7185,10 @@ export const httpGetPackDecision = async (req: Request, res: Response) => {
     if (!request) return res.status(404).json({ error: 'Decision request not found' });
     return res.status(200).json({ request });
   } catch (error) {
+    if (respondPackRetryableConflict(res, error)) return res;
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error('[PACK_DECISION_GET_FAILED]', { shopId, requestId, error: message });
-    return res.status(500).json({ error: `Failed to get pack decision: ${message}` });
+    return res.status(500).json({ error: 'PACK_DECISION_GET_FAILED', message: 'The Pack decision could not be loaded.' });
   }
 };
 
@@ -6236,6 +7242,7 @@ export const httpResolvePackDecision = async (req: Request, res: Response) => {
 
     return res.status(200).json({ request });
   } catch (error) {
+    if (respondPackRetryableConflict(res, error)) return res;
     const message = error instanceof Error ? error.message : 'Unknown error';
     if (message === 'PACK_DECISION_NOT_FOUND') {
       return res.status(404).json({ error: 'Decision request not found' });
@@ -6244,7 +7251,7 @@ export const httpResolvePackDecision = async (req: Request, res: Response) => {
       return res.status(409).json({ error: 'Decision already resolved' });
     }
     console.error('[PACK_DECISION_RESOLVE_FAILED]', { shopId, userId, requestId, error: message });
-    return res.status(500).json({ error: `Failed to resolve pack decision: ${message}` });
+    return res.status(500).json({ error: 'PACK_DECISION_RESOLVE_FAILED', message: 'The Pack decision could not be resolved.' });
   }
 };
 
@@ -6276,6 +7283,12 @@ export const httpListPackDecisions = async (req: Request, res: Response) => {
 
       // status=all returns every decision regardless of status (used by Order Detail page)
       if (status !== 'all') q.where({ 'pdr.status': status });
+      // SF-PACK-PROBLEM-CENTER-UNIFICATION-001 D2: the PENDING list is the legacy
+      // actionable queue (Ship partial / Hold order). A cycle-owned request is resolved
+      // only by Pack atomic resolution (the legacy resolve refuses it) and appears in
+      // Problem Center as its canonical Pack cycle — never here as well. History
+      // (status=all / approved / rejected) still includes cycle records.
+      if (status === 'pending') q.whereNull('pdr.exception_cycle_id');
       // order_id scopes to a specific order (used by Order Detail page)
       if (orderId) q.where({ 'pdr.lasyncro_order_id': orderId });
 
@@ -6301,9 +7314,10 @@ export const httpListPackDecisions = async (req: Request, res: Response) => {
 
     return res.status(200).json({ requests, total: requests.length });
   } catch (error) {
+    if (respondPackRetryableConflict(res, error)) return res;
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error('[PACK_DECISIONS_LIST_FAILED]', { shopId, error: message });
-    return res.status(500).json({ error: `Failed to list pack decisions: ${message}` });
+    return res.status(500).json({ error: 'PACK_DECISION_LIST_FAILED', message: 'The Pack decisions could not be loaded.' });
   }
 };
 // ─────────────────────────────────────────
@@ -6382,7 +7396,9 @@ export const httpGetCarrierSettings = async (req: Request, res: Response) => {
         .select('carrier_code', 'is_active', 'created_at', 'updated_at');
     });
 
-    return res.status(200).json({ carriers });
+    // UX-CORRECTION-029: read-only availability of NEW label purchases, from the same deployment switch the
+    // purchase guard enforces (027). No request input is read; clients cannot override it.
+    return res.status(200).json({ carriers, label_purchasing_enabled: isLabelPurchaseEnabled() });
   } catch (err: unknown) {
     console.error('[CARRIER_SETTINGS_FETCH_FAILED]', { shopId, error: getErrorMessage(err) });
     return res.status(500).json({ error: `Failed to fetch carrier settings: ${getErrorMessage(err)}` });
@@ -6429,78 +7445,129 @@ export const httpDeleteCarrierSettings = async (req: Request, res: Response) => 
 // as a manual trigger in WEB-PACK-01.
 export const httpGenerateShippingLabel = async (req: Request, res: Response) => {
   const shopId = req.user?.shopId;
-  if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
-
-  const { orderId } = req.params;
-  const { pick_batch_id } = req.body;
-
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const orderId = Array.isArray(req.params.orderId) ? req.params.orderId[0] : req.params.orderId;
+  if (!orderId) return res.status(400).json({ error: 'orderId is required' });
+  const pickBatchId = typeof req.body?.pick_batch_id === 'string' ? req.body.pick_batch_id : null;
   try {
-    const result = await db.transaction(async (trx) => {
-      await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
-
-      // Idempotency — return existing if already generated
-      const existing = await trx('order_shipment_tracking')
-        .where({ shop_id: shopId, lasyncro_order_id: orderId })
-        .orderBy('created_at', 'desc')
-        .first();
-
-      if (existing) {
-        return {
-          shipmentTrackingId: existing.id,
-          carrierCode:    existing.carrier_code,
-          trackingNumber: existing.tracking_number,
-          trackingUrl:    existing.tracking_url,
-          labelUrl:       existing.label_url,
-          alreadyExists:  true,
-        };
-      }
-
-      // Resolve order shipping address
-      const order = await trx('orders as o')
-        .join('external_order_identity_map as eim', 'eim.lasyncro_order_id', 'o.lasyncro_order_id')
-        .where({ 'o.lasyncro_order_id': orderId, 'o.shop_id': shopId })
-        .select(
-          'eim.external_order_id',
-          'o.shipping_name',
-          'o.shipping_address1',
-          'o.shipping_address2',
-          'o.shipping_city',
-          'o.shipping_province',
-          'o.shipping_zip',
-          'o.shipping_phone',
-          'o.shipping_country_code',
-        )
-        .first();
-
-      if (!order) return res.status(404).json({ error: 'Order not found' });
-
-      if (!order.shipping_name || !order.shipping_address1 || !order.shipping_city ||
-          !order.shipping_zip  || !order.shipping_country_code) {
-        throw new Error('[GENERATE_LABEL] Incomplete shipping address on order');
-      }
-
-      const labelResult = await generateAndPersistLabel(trx, {
-        shopId,
-        lasyncroOrderId: String(orderId),
-        pickBatchId:     pick_batch_id ?? null,
-        orderNumber:     String(order.external_order_id),
-        recipientName:   order.shipping_name,
-        recipientPhone:  order.shipping_phone ?? null,
-        address1:        order.shipping_address1,
-        address2:        order.shipping_address2 ?? null,
-        city:            order.shipping_city,
-        recipientState:  order.shipping_province ?? null,
-        postalCode:      order.shipping_zip,
-        countryCode:     order.shipping_country_code,
-      });
-
-      return { ...labelResult, alreadyExists: false };
-    });
-
-    return res.status(200).json(result);
+    // SF-PACK-B2-1-LABEL-SAFETY (0236): durable attempt, external purchase outside the DB transaction,
+    // uncertain outcomes reconciled by lookup — never a second purchase.
+    const out = await purchaseOrReconcileLabel({ shopId, orderId: String(orderId), userId: Number(userId), pickBatchId });
+    return res.status(out.httpStatus).json(out.body);
   } catch (err: unknown) {
     console.error('[GENERATE_LABEL_FAILED]', { shopId, orderId, error: getErrorMessage(err) });
     return res.status(500).json({ error: `Failed to generate label: ${getErrorMessage(err)}` });
+  }
+};
+
+// GET /api/v1/wms/orders/:orderId/label-purchase — attempt state for UI/ops (read-only).
+export const httpGetLabelPurchaseStatus = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
+  const orderId = Array.isArray(req.params.orderId) ? req.params.orderId[0] : req.params.orderId;
+  if (!orderId) return res.status(400).json({ error: 'orderId is required' });
+  try {
+    const status = await getLabelPurchaseStatus(shopId, String(orderId));
+    // SAFE-CUTOVER-009: permission-aware flags. Advisory only — POST generate-label re-checks everything under the lock.
+    const roles: string[] = Array.isArray(req.user?.roles) ? req.user!.roles : [];
+    const allowed = async (action: string) => {
+      for (const role of roles) if (await isActionAllowed(shopId, action, role)) return true;
+      return false;
+    };
+    const canGenerate = (status.label as { status?: string })?.status === 'eligible' && await allowed('wms:pack:scan');
+    const canEditCarrierSettings = await allowed('wms:batch:release');
+    return res.status(200).json({ ...status, can_generate: canGenerate, can_edit_carrier_settings: canEditCarrierSettings });
+  } catch (err: unknown) {
+    return res.status(500).json({ error: `Failed to read label purchase status: ${getErrorMessage(err)}` });
+  }
+};
+
+// POST /api/v1/wms/orders/:orderId/label-purchase/reconcile — carrier LOOKUP only (SAFE-CUTOVER-009).
+// Never buys a label: it reconciles an unconfirmed attempt, or answers with the current status.
+export const httpReconcileLabelPurchase = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  if (!shopId || !req.user?.userId) return res.status(401).json({ error: 'Unauthorized' });
+  const orderId = Array.isArray(req.params.orderId) ? req.params.orderId[0] : req.params.orderId;
+  if (!orderId) return res.status(400).json({ error: 'orderId is required' });
+  try {
+    const out = await reconcileLabelPurchaseOnly(shopId, String(orderId));
+    return res.status(out.httpStatus).json(out.body);
+  } catch (err: unknown) {
+    const message = getErrorMessage(err);
+    if (/invalid input syntax for type uuid/i.test(message)) return res.status(404).json({ error: 'Order not found' });
+    return res.status(500).json({ error: `Failed to reconcile label purchase: ${message}` });
+  }
+};
+
+// POST /api/v1/wms/orders/:orderId/label-purchase/:attemptId/resolve — owner/admin manual reconciliation
+// (locked action wms:label:reconcile), audited in operator_audit_log.
+export const httpResolveLabelPurchase = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const orderId = Array.isArray(req.params.orderId) ? req.params.orderId[0] : req.params.orderId;
+  const attemptId = Array.isArray(req.params.attemptId) ? req.params.attemptId[0] : req.params.attemptId;
+  if (!orderId || !attemptId) return res.status(400).json({ error: 'orderId and attemptId are required' });
+  const b = req.body ?? {};
+  try {
+    const out = await resolveLabelPurchaseAttempt({
+      shopId, orderId: String(orderId), attemptId: String(attemptId), userId: Number(userId),
+      outcome: b.outcome, reason: b.reason,
+      trackingNumber: typeof b.tracking_number === 'string' ? b.tracking_number : null,
+      trackingUrl: typeof b.tracking_url === 'string' ? b.tracking_url : null,
+      labelUrl: typeof b.label_url === 'string' ? b.label_url : null,
+      // CORRECTION-005 (D3): carrier evidence, verified by the provider adapter before failed_definitive/voided.
+      evidence: b.evidence && typeof b.evidence === 'object' ? { type: b.evidence.type, reference: b.evidence.reference } : null,
+    });
+    return res.status(out.httpStatus).json(out.body);
+  } catch (err: unknown) {
+    const message = getErrorMessage(err);
+    if (/invalid input syntax for type uuid/i.test(message)) return res.status(404).json({ error: 'Label purchase attempt not found' });
+    return res.status(500).json({ error: `Failed to resolve label purchase: ${message}` });
+  }
+};
+
+// ─────────────────────────────────────────
+// POST /api/v1/wms/orders/:orderId/shopify-writeback/:attemptId/resolve   (SF-PACK-B2-1 H1, 0241)
+//   { action: 'reconcile' }                    → Shopify evidence only (no mutation sent to Shopify)
+//   { action: 'acknowledge', note: string }    → audited owner/admin acknowledgement; never re-sent
+//   { action: 'authorize_resend', note: string } → H1-A: audited owner/admin authorization of ONE resend, applied only
+//                                                 when complete, settled Shopify evidence shows nothing was created
+// ─────────────────────────────────────────
+export const httpResolveShopifyWriteback = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const orderId = String(Array.isArray(req.params.orderId) ? req.params.orderId[0] : req.params.orderId ?? '');
+  const attemptId = String(Array.isArray(req.params.attemptId) ? req.params.attemptId[0] : req.params.attemptId ?? '');
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuid.test(orderId) || !uuid.test(attemptId)) return res.status(404).json({ error: 'WRITEBACK_ATTEMPT_NOT_FOUND' });
+  const action = req.body?.action;
+  try {
+    if (action === 'acknowledge') {
+      const out = await acknowledgeUncertainWriteback({
+        shopId, lasyncroOrderId: orderId, attemptId, userId: Number(userId), note: req.body?.note,
+      });
+      return res.status(out.httpStatus).json(out.body);
+    }
+    if (action === 'authorize_resend') {
+      const out = await authorizeWritebackResend({
+        shopId, lasyncroOrderId: orderId, attemptId, userId: Number(userId), note: req.body?.note,
+      });
+      return res.status(out.httpStatus).json(out.body);
+    }
+    if (action === 'reconcile') {
+      const row = await withTenant(shopId, (trx) => trx('shopify_fulfillment_writebacks')
+        .where({ shop_id: shopId, attempt_id: attemptId, lasyncro_order_id: orderId }).first('state'));
+      if (!row) return res.status(404).json({ error: 'WRITEBACK_ATTEMPT_NOT_FOUND' });
+      const outcome = await reconcileUncertainWriteback(shopId, attemptId);
+      if (outcome === 'not_uncertain') return res.status(409).json({ error: 'WRITEBACK_ATTEMPT_NOT_UNCERTAIN', state: row.state });
+      return res.status(200).json({ attempt_id: attemptId, outcome });
+    }
+    return res.status(400).json({ error: 'WRITEBACK_RESOLUTION_ACTION_INVALID' });
+  } catch (err: unknown) {
+    return res.status(502).json({ error: 'WRITEBACK_RESOLUTION_FAILED', message: getErrorMessage(err) });
   }
 };
 
@@ -6644,7 +7711,8 @@ export const httpGetUnitLabelCoverage = async (req: Request, res: Response) => {
  */
 export const httpBulkGenerateShippingLabels = async (req: Request, res: Response) => {
   const shopId = req.user?.shopId;
-  if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
 
   const { order_ids } = req.body;
   if (!Array.isArray(order_ids) || order_ids.length === 0) {
@@ -6660,67 +7728,23 @@ export const httpBulkGenerateShippingLabels = async (req: Request, res: Response
     trackingNumber?: string;
     alreadyExists?: boolean;
     error?: string;
+    code?: string;
+    state?: string;
   }> = [];
 
+  // SF-PACK-B2-1-LABEL-SAFETY: identical per-order contract to the single route (purchaseOrReconcileLabel).
+  // CORRECTION-005 (D5): bulk never waits for an in-flight order (waitMs 0) — it reports that order's 409
+  // LABEL_PURCHASE_IN_PROGRESS at once, so up to 50 sequential orders cannot stack 25 s waits into one response.
   for (const orderId of order_ids) {
     try {
-      const result = await db.transaction(async (trx) => {
-        await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
-
-        const existing = await trx('order_shipment_tracking')
-          .where({ shop_id: shopId, lasyncro_order_id: orderId })
-          .orderBy('created_at', 'desc')
-          .first();
-
-        if (existing) {
-          return {
-            trackingNumber: existing.tracking_number,
-            alreadyExists: true,
-          };
-        }
-
-        const order = await trx('orders as o')
-          .join('external_order_identity_map as eim', 'eim.lasyncro_order_id', 'o.lasyncro_order_id')
-          .where({ 'o.lasyncro_order_id': orderId, 'o.shop_id': shopId })
-          .select(
-            'eim.external_order_id',
-            'o.shipping_name',
-            'o.shipping_address1',
-            'o.shipping_address2',
-            'o.shipping_city',
-            'o.shipping_zip',
-            'o.shipping_country_code',
-          )
-          .first();
-
-        if (!order) {
-          throw new Error('Order not found');
-        }
-
-        if (!order.shipping_name || !order.shipping_address1 || !order.shipping_city ||
-            !order.shipping_zip || !order.shipping_country_code) {
-          throw new Error('Incomplete shipping address');
-        }
-
-        const labelResult = await generateAndPersistLabel(trx, {
-          shopId,
-          lasyncroOrderId: String(orderId),
-          pickBatchId: null,
-          orderNumber: String(order.external_order_id),
-          recipientName: order.shipping_name,
-          recipientPhone:  order.shipping_phone ?? null,
-          address1: order.shipping_address1,
-          address2: order.shipping_address2 ?? null,
-          city: order.shipping_city,
-          recipientState: order.shipping_province ?? null,
-          postalCode: order.shipping_zip,
-          countryCode: order.shipping_country_code,
-        });
-
-        return { trackingNumber: labelResult.trackingNumber, alreadyExists: false };
-      });
-
-      results.push({ orderId, success: true, ...result });
+      const out = await purchaseOrReconcileLabel({ shopId, orderId: String(orderId), userId: Number(userId), pickBatchId: null, waitMs: 0 });
+      if (out.httpStatus === 200) {
+        results.push({ orderId, success: true, trackingNumber: out.body.trackingNumber as string, alreadyExists: out.body.alreadyExists as boolean });
+      } else {
+        const code = String(out.body.error ?? 'LABEL_PURCHASE_FAILED');
+        results.push({ orderId, success: false, code, state: out.body.state as string | undefined,
+          error: out.body.message ? `${code}: ${out.body.message}` : code });
+      }
     } catch (err: unknown) {
       results.push({ orderId, success: false, error: getErrorMessage(err) });
       console.error('[BULK_GENERATE_LABEL_ORDER_FAILED]', { shopId, orderId, error: getErrorMessage(err) });
@@ -6936,6 +7960,9 @@ export const httpWriteOffProblemBinUnit = async (req: Request, res: Response) =>
 };
 
 // ── Per-member problem-solver designation (wms:problem:resolve, locked) ────
+// Problem Center route admission is Scan & Act's canonical
+// requireProblemCenterRoute (problemBinRegistration.controller.ts).
+
 export const httpListProblemSolvers = async (req: Request, res: Response) => {
   const shopId = req.user?.shopId;
   if (!shopId || !req.user?.userId) return res.status(401).json({ error: 'Unauthorized' });

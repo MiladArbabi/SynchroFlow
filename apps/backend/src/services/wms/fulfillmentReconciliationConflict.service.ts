@@ -20,6 +20,10 @@ export interface CreateFulfillmentReconciliationConflictInput {
 function conflictType(
   conflict: FulfillmentPhysicalLocationConflict
 ): string {
+  if (conflict.code === 'PARTIAL_ALLOCATION') {
+    return 'fulfillment_partial_allocation';
+  }
+
   return conflict.code === 'LOCATION_AMBIGUOUS'
     ? 'fulfillment_location_ambiguous'
     : 'fulfillment_location_not_found';

@@ -1,10 +1,21 @@
-// SF-PROBLEM-BIN Phase B S2 — barcode-verified Problem Bin resolution and
-// per-member problem-solver authority (migration 0232).
+// SF-PROBLEM-BIN Phase B S2 — barcode-verified Problem Bin resolution.
+//
+// OWNER-AUTHORIZED CONTRACT REALIGNMENT (SF-PACK-RC1330-SOURCE-COMPOSITION-001,
+// owner decision 2026-11-30). Not regression suppression: authority follows the
+// ratified canonical Problem Center contract (migration 0236
+// problem_center_authority; service b9a0→b9df). Management keeps its authority;
+// operators are authorized only by a current Problem Center grant, within the
+// canonical settlement scope (release and write-off); revoked grants and
+// revoked memberships are enforced; legacy problem-solver designations remain
+// recorded history but no longer confer independent authority. Every inventory,
+// custody, accounting, guard, concurrency, tenant and migration assertion is
+// unchanged.
 //
 // R  release: conservation, rebuild fixed point, exact custody, replay, scans
 // W  damaged write-off: ledger + unit + incident, rebuild fixed point
-// A  authority: management vs designated operator, routine-only, JWT role forgery
-// D  designation grant / revoke / history
+// A  authority: management vs granted operator, revocation, JWT role forgery,
+//    replay isolation
+// D  legacy designation grant / revoke / history (history only, no authority)
 // G  DB guards (sf_app): no bare custody exit, no bare incident closure, no
 //    forged problem-solver evidence, append-only, designations never deleted
 // C  concurrency: one winner per incident
@@ -21,6 +32,7 @@ import { createTenantShop } from '@lasyncro/backend-core/services/pre-tenant.ser
 import { quarantineUnitToProblemBin } from 'api-src/services/inventory/problemBinQuarantine.service';
 import { rebuildInventoryProjectionForVariants } from 'api-src/services/inventory/rebuildInventoryProjection';
 import { pickableLocationCondition } from 'api-src/services/inventory/pickableLocation';
+import { changeProblemCenterAccess } from 'api-src/services/permissions/problemCenterAccess.service';
 import * as migration0232 from '../../../apps/backend/migrations/20261110150000_0232_problem_bin_resolution';
 
 jest.setTimeout(180000);
@@ -124,6 +136,9 @@ const writeOff = (f: Fixture, tok: string, taskId: string, index: number, extra:
     .send({ problem_bin_scan: PB, lasyncro_unit_id: f.lsus[index], write_off_reason: 'damaged', device_event_id: crypto.randomUUID(), ...extra });
 const grant = (tok: string, userId: number) => request(app).post('/api/v1/wms/problem-solvers').set('Authorization', `Bearer ${tok}`).send({ user_id: userId });
 const revoke = (tok: string, userId: number) => request(app).delete(`/api/v1/wms/problem-solvers/${userId}`).set('Authorization', `Bearer ${tok}`);
+/** Canonical Problem Center access (0236 grants), changed by management. */
+const pcAccess = (f: Fixture, userId: number, allow: boolean) =>
+  withTenant(f.shopId, (trx) => changeProblemCenterAccess(trx, f.shopId, f.ownerId, userId, allow));
 
 async function snapshot(f: Fixture) {
   return withTenant(f.shopId, async (trx) => ({
@@ -265,14 +280,14 @@ describe('S2 D3 — storage-zone release (owner decision D-3)', () => {
     await expectRebuildFixedPoint(f);
   });
 
-  it('D3-2: a designated operator may release a routine unit into storage; replay is idempotent', async () => {
+  it('D3-2: an operator with Problem Center access may release a routine unit into storage; replay is idempotent', async () => {
     const f = await createFixture();
-    expect((await grant(f.owner, f.solverId)).status).toBe(200);
+    await pcAccess(f, f.solverId, true);
     const taskId = await quarantine(f, 0, 'routine');
     const deviceEventId = crypto.randomUUID();
     const first = await release(f, f.solver, taskId, 0, { destination_scan: 'S-1', device_event_id: deviceEventId });
     expect(first.status).toBe(200);
-    expect(first.body).toMatchObject({ authority: 'problem_solver', destination_location: 'S-1' });
+    expect(first.body).toMatchObject({ authority: 'problem_center', destination_location: 'S-1' });
     const mid = await snapshot(f);
     const again = await release(f, f.solver, taskId, 0, { destination_scan: 'S-1', device_event_id: deviceEventId });
     expect(again.body).toMatchObject({ ...first.body, replayed: true });
@@ -328,33 +343,40 @@ describe('S2 W — damaged write-off', () => {
   });
 });
 
-describe('S2 A/D — authority and per-member designation', () => {
-  it('A1: an undesignated operator cannot release (403) and cannot reach write-off (route)', async () => {
+describe('S2 A/D — canonical Problem Center authority and legacy designation history', () => {
+  it('A1: an operator without Problem Center access cannot release or write off (403), nothing written', async () => {
     const f = await createFixture();
     const taskId = await quarantine(f, 0);
     const before = await snapshot(f);
     const r = await release(f, f.operator, taskId, 0);
-    expect([r.status, r.body.code]).toEqual([403, 'PROBLEM_BIN_RESOLUTION_FORBIDDEN']);
-    expect((await writeOff(f, f.operator, taskId, 0)).status).toBe(403);
+    expect([r.status, r.body.code]).toEqual([403, 'PROBLEM_CENTER_ACCESS_FORBIDDEN']);
+    const w = await writeOff(f, f.operator, taskId, 0);
+    expect([w.status, w.body.code]).toEqual([403, 'PROBLEM_CENTER_ACCESS_FORBIDDEN']);
     expect(await snapshot(f)).toEqual(before);
   });
 
-  it('A2: a designated operator releases a routine unit, not a damaged one; never writes off; designation is per member', async () => {
+  it('A2: a granted operator settles within the canonical scope (release and write-off); access is per member', async () => {
     const f = await createFixture();
-    expect((await grant(f.owner, f.solverId)).status).toBe(200);
+    await pcAccess(f, f.solverId, true);
     const routine = await quarantine(f, 0, 'routine');
     const damaged = await quarantine(f, 1, 'damaged');
     const ok = await release(f, f.solver, routine, 0);
     expect(ok.status).toBe(200);
-    expect(ok.body.authority).toBe('problem_solver');
-    const refused = await release(f, f.solver, damaged, 1);
-    expect([refused.status, refused.body.code]).toEqual([403, 'PROBLEM_BIN_RESOLUTION_REQUIRES_MANAGEMENT']);
-    expect((await writeOff(f, f.solver, damaged, 1)).status).toBe(403);
-    // Another operator of the same shop is not designated by someone else's grant.
-    const other = await release(f, f.operator, damaged, 1);
-    expect(other.body.code).toBe('PROBLEM_BIN_RESOLUTION_FORBIDDEN');
-    // Owner may still release the damaged unit after inspection.
-    expect((await release(f, f.owner, damaged, 1)).status).toBe(200);
+    expect(ok.body.authority).toBe('problem_center');
+    // Another operator of the same shop gains nothing from someone else's grant.
+    const other = await writeOff(f, f.operator, damaged, 1);
+    expect([other.status, other.body.code]).toEqual([403, 'PROBLEM_CENTER_ACCESS_FORBIDDEN']);
+    const before = await snapshot(f);
+    const w = await writeOff(f, f.solver, damaged, 1);
+    expect(w.status).toBe(200);
+    expect(w.body).toMatchObject({ outcome: 'written_off', authority: 'problem_center' });
+    // Accounting unchanged: one damage debit from the Problem Bin, unit written off.
+    const after = await snapshot(f);
+    expect(onHand(after)).toBe(onHand(before) - 1);
+    expect(after.movements.filter((m: any) => m.movement_type === 'damage'))
+      .toEqual([expect.objectContaining({ quantity_delta: -1, location_code: PB })]);
+    expect(unitOf(after, f.lsus[1])).toMatchObject({ status: 'written_off', current_location_code: null });
+    await expectRebuildFixedPoint(f);
   });
 
   it('A3: a forged owner role in the JWT does not grant authority — the member\'s DB role decides', async () => {
@@ -371,7 +393,43 @@ describe('S2 A/D — authority and per-member designation', () => {
     expect(await snapshot(f)).toEqual(before);
   });
 
-  it('D1: only management grants/revokes; targets must be active operators; revocation is immediate and keeps history', async () => {
+  it('A4: a legacy problem-solver designation alone confers no authority', async () => {
+    const f = await createFixture();
+    expect((await grant(f.owner, f.solverId)).status).toBe(200);
+    const taskId = await quarantine(f, 0, 'routine');
+    const before = await snapshot(f);
+    const r = await release(f, f.solver, taskId, 0);
+    expect([r.status, r.body.code]).toEqual([403, 'PROBLEM_CENTER_ACCESS_FORBIDDEN']);
+    expect(await snapshot(f)).toEqual(before);
+  });
+
+  it('A5: a revoked Problem Center grant is enforced immediately', async () => {
+    const f = await createFixture();
+    await pcAccess(f, f.solverId, true);
+    const first = await quarantine(f, 0);
+    expect((await release(f, f.solver, first, 0)).status).toBe(200);
+    await pcAccess(f, f.solverId, false);
+    const second = await quarantine(f, 1);
+    const before = await snapshot(f);
+    const r = await release(f, f.solver, second, 1);
+    expect([r.status, r.body.code]).toEqual([403, 'PROBLEM_CENTER_ACCESS_FORBIDDEN']);
+    expect(await snapshot(f)).toEqual(before);
+  });
+
+  it('A6: replay never exposes another actor\'s committed operation', async () => {
+    const f = await createFixture();
+    await pcAccess(f, f.solverId, true);
+    const taskId = await quarantine(f, 0);
+    const deviceEventId = crypto.randomUUID();
+    expect((await release(f, f.owner, taskId, 0, { device_event_id: deviceEventId })).status).toBe(200);
+    const mid = await snapshot(f);
+    const theirs = await release(f, f.solver, taskId, 0, { device_event_id: deviceEventId });
+    expect([theirs.status, theirs.body.code]).toEqual([409, 'PROBLEM_BIN_REPLAY_CONFLICT']);
+    expect(theirs.body.result).toBeUndefined();
+    expect(await snapshot(f)).toEqual(mid);
+  });
+
+  it('D1: only management grants/revokes legacy designations; targets must be active operators; revocation keeps history', async () => {
     const f = await createFixture();
     expect((await grant(f.operator, f.solverId)).status).toBe(403);
     expect((await grant(f.owner, f.adminId)).body.code).toBe('PROBLEM_SOLVER_TARGET_NOT_OPERATOR');
@@ -384,16 +442,16 @@ describe('S2 A/D — authority and per-member designation', () => {
     expect((await revoke(f.owner, f.solverId)).body).toEqual({ user_id: f.solverId, revoked: true });
     expect((await revoke(f.owner, f.solverId)).body.revoked).toBe(false);
     const taskId = await quarantine(f, 0);
-    expect((await release(f, f.solver, taskId, 0)).body.code).toBe('PROBLEM_BIN_RESOLUTION_FORBIDDEN');
+    expect((await release(f, f.solver, taskId, 0)).body.code).toBe('PROBLEM_CENTER_ACCESS_FORBIDDEN');
     const rows = await withTenant(f.shopId, (trx) => trx('problem_solver_designations').where({ shop_id: f.shopId, user_id: f.solverId }));
     expect(rows).toHaveLength(1);
     expect(rows[0].revoked_by).toBe(f.ownerId);
     expect((await grant(f.owner, f.solverId)).body.created).toBe(true);
   });
 
-  it('D2: a designated operator whose membership is revoked loses authority', async () => {
+  it('D2: a granted operator whose membership is revoked loses authority', async () => {
     const f = await createFixture();
-    await grant(f.owner, f.solverId);
+    await pcAccess(f, f.solverId, true);
     await withTenant(f.shopId, (trx) => trx('shop_memberships').where({ shop_id: f.shopId, user_id: f.solverId }).update({ revoked_at: new Date() }));
     const taskId = await quarantine(f, 0);
     const before = await snapshot(f);
@@ -415,14 +473,14 @@ describe('S2 G — database custody guards (sf_app)', () => {
       .update({ status: 'resolved', resolution_action: 'release_to_stock' })))).toBe('P0001 PROBLEM_BIN_RESOLUTION_REQUIRED');
   });
 
-  it('G2: a forged problem-solver event is refused; events are append-only; a closed incident is final; designations are never deleted', async () => {
+  it('G2: a forged resolution event is refused by canonical authority; events are append-only; a closed incident is final; designations are never deleted', async () => {
     const f = await createFixture();
     const taskId = await quarantine(f, 0);
     const forged = { shop_id: f.shopId, device_event_id: crypto.randomUUID(), resolution_id: crypto.randomUUID(), problem_task_id: taskId,
       lasyncro_unit_id: f.lsus[0], outcome: 'released', problem_bin_location: PB, problem_bin_scan: PB, unit_scan: f.lsus[0],
       destination_location: A2, destination_scan: A2, authority: 'problem_solver', operator_id: f.operatorId, result: {} };
     expect(await failure(() => inTx(f.shopId, (trx) => trx('problem_bin_resolution_events').insert(forged))))
-      .toBe('P0001 PROBLEM_BIN_RESOLUTION_UNAUTHORIZED');
+      .toBe('P0001 PROBLEM_CENTER_ACCESS_FORBIDDEN');
     expect((await release(f, f.owner, taskId, 0)).status).toBe(200);
     expect(await failure(() => inTx(f.shopId, (trx) => trx('problem_bin_resolution_events').where({ shop_id: f.shopId }).update({ notes: 'x' }))))
       .toMatch(/append-only|42501/);

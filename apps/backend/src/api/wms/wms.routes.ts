@@ -56,16 +56,26 @@ import {
   httpCreateProblemTask,
   httpGetProblemTasks,
   httpFindReplacementForTask,
+  httpStartPackShortageRecovery,
   httpReportStowException,
   httpGetWmsSettings,
   httpUpsertCarrierSettings,
   httpGetCarrierSettings,
   httpDeleteCarrierSettings,
   httpGenerateShippingLabel,
+  httpGetLabelPurchaseStatus,
+  httpResolveLabelPurchase,
+  httpResolveShopifyWriteback,
+  httpReconcileLabelPurchase,
   httpGetUnitLabels,
   httpAcknowledgeUnitLabelsPrinted,
   httpGetUnitLabelCoverage,
   httpResolveProblemTask,
+  httpResolvePackExceptionCycle,
+  httpDiscoverPackReplacement,
+  httpAcquirePackReplacement,
+  httpRecoverCancelledPackOutbound,
+  httpRegisterPackOutboundProblemBin,
   httpPatchWmsSettings,
   httpSetOrderPriority,
   httpRaisePackDecision,
@@ -73,6 +83,13 @@ import {
   httpResolvePackDecision,
   httpListPackDecisions,
   httpPackFreeScan,
+  httpPackRegistrationRecovery,
+  httpOpenPackOrder,
+  httpTakeOverPackOrder,
+  httpAuthorizePackTakeover,
+  httpAcknowledgePackCustody,
+  httpReleasePackOrder,
+  httpGetPackQueue,
   httpBulkGenerateShippingLabels,
   httpGetLiveActivity,
   httpGetOrdersLiveActivity,
@@ -247,6 +264,58 @@ router.post(
   requireAction('wms:pack:scan'),
   httpClaimPack
 );
+router.post(
+  '/batch/:batchId/pack/orders/:orderId/open',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:pack:scan'),
+  httpOpenPackOrder
+);
+router.get('/batch/:batchId/pack/orders/:orderId/registration-recovery', authenticateToken, requireFt2,
+  requireCapability('warehouse.operations'), requireAction('wms:pack:scan'), httpPackRegistrationRecovery);
+// SF-PACK-B2-1-ORDER-SESSION (contract r6 §L2.11) — order-scoped Pack sessions.
+router.post(
+  '/batch/:batchId/pack/orders/:orderId/takeover',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:pack:scan'),
+  httpTakeOverPackOrder
+);
+// OD-2 / OD-4: authorization only (never a transfer) — owner/admin, LOCKED.
+router.patch(
+  '/batch/:batchId/pack/orders/:orderId/takeover-authorization',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:pack:assign'),
+  httpAuthorizePackTakeover
+);
+router.post(
+  '/batch/:batchId/pack/orders/:orderId/custody-ack',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:pack:scan'),
+  httpAcknowledgePackCustody
+);
+router.post(
+  '/batch/:batchId/pack/orders/:orderId/release',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:pack:scan'),
+  httpReleasePackOrder
+);
+router.get(
+  '/pack/queue',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:pack:scan'),
+  httpGetPackQueue
+);
 router.get(
   '/batch/:batchId/orders',
   authenticateToken,
@@ -399,6 +468,63 @@ router.post(
   requireCapability('warehouse.operations'),
   requireProblemCenterRoute('wms:problem:resolve'),
   httpResolveProblemTask
+);
+
+// SF-PACK-EXCEPTION-RECOVERY-001 — Pack exception cycle Resolve → Confirm.
+// The route admits exception-reporting roles; the service enforces the real
+// authority (Problem Center grant, or management for reduced shipment and
+// missing-stock accounting) under lock, inside the transaction.
+router.post(
+  '/problem-center/pack-orders/:orderId/resolve',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:exception:report'),
+  httpResolvePackExceptionCycle
+);
+
+// SF-PACK-REPLACEMENT-RECOVERY-001 — replacement discovery (read-only) and
+// acquisition for Pack exception recovery. Service enforces Problem Center
+// authority, tenant scope, locks and exactly-once accounting.
+router.get(
+  '/problem-center/pack-orders/:orderId/lines/:lineId/replacement',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:exception:report'),
+  httpDiscoverPackReplacement
+);
+router.post(
+  '/problem-center/pack-orders/:orderId/lines/:lineId/replacement',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:exception:report'),
+  httpAcquirePackReplacement
+);
+
+// SF-PACK-CANCELLATION-CLOSURE-001 — diverted unit of a cancelled order.
+// Service enforces authoritative cancellation, Problem Center authority
+// (management for damaged), exact custody and exactly-once credit.
+router.post(
+  '/problem-center/pack-outbound/:registrationId/recover-cancelled',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:exception:report'),
+  httpRecoverCancelledPackOutbound
+);
+
+// SF-PACK-UI-INTEGRATION-001 — Pack-accessible outbound Problem Bin
+// registration (certified registration service; outbound custody only).
+// confirm:false inspects (no write); confirm:true registers one exact LSU.
+router.post(
+  '/problem-bin/pack-outbound/register',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:exception:report'),
+  httpRegisterPackOutboundProblemBin
 );
 
 router.get(
@@ -571,6 +697,15 @@ router.get(
   requireCapability('warehouse.operations'),
   requireProblemCenterRoute('wms:read'),
   httpGetProblemTasks
+);
+
+router.post(
+  '/problem-center/:taskId/start-shortage-recovery',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:exception:report'),
+  httpStartPackShortageRecovery
 );
 
 router.get(
@@ -788,6 +923,41 @@ router.post(
   requireCapability('warehouse.operations'),
   requireAction('wms:pack:scan'),
   httpGenerateShippingLabel
+);
+// SF-PACK-B2-1-LABEL-SAFETY (0236): purchase-attempt status (read) and owner/admin manual reconciliation.
+router.get(
+  '/orders/:orderId/label-purchase',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:read'),
+  httpGetLabelPurchaseStatus
+);
+// SAFE-CUTOVER-009: purchase-free reconciliation — carrier lookups only, never a purchase.
+router.post(
+  '/orders/:orderId/label-purchase/reconcile',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:pack:scan'),
+  httpReconcileLabelPurchase
+);
+router.post(
+  '/orders/:orderId/label-purchase/:attemptId/resolve',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:label:reconcile'),
+  httpResolveLabelPurchase
+);
+// SF-PACK-B2-1 H1: resolve an uncertain Shopify fulfillment writeback (evidence reconcile | audited acknowledge).
+router.post(
+  '/orders/:orderId/shopify-writeback/:attemptId/resolve',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:writeback:resolve'),
+  httpResolveShopifyWriteback
 );
 router.get(
   '/receive-job-lines/:lineId/unit-labels',

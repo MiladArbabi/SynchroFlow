@@ -584,6 +584,20 @@ async function startWorkersInternal(): Promise<void> {
       err && (err as Error).message ? (err as Error).message : err
     );
   }
+
+  // start Shopify writeback recovery worker (SF-PACK-B2-1 H1, migration 0241)
+  try {
+    const writebackRecovery = await import('../workers/shopify-writeback-recovery.worker.js');
+    if (stopRequested) return;
+    superviseWorker('shopify-writeback-recovery', () => writebackRecovery.startShopifyWritebackRecoveryWorker());
+    workerStopFns.push(async () => writebackRecovery.stopShopifyWritebackRecoveryWorker());
+    console.log('[bootstrap/workers] Shopify writeback recovery worker started');
+  } catch (err) {
+    console.warn(
+      '[bootstrap/workers] Shopify writeback recovery worker not available:',
+      err && (err as Error).message ? (err as Error).message : err
+    );
+  }
   
   // start #1114 carrier tracking reconciliation worker (fallback/self-healing
   // path for the same canonical carrier-truth pipeline webhooks feed —

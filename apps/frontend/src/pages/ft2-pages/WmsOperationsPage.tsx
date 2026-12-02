@@ -22,6 +22,8 @@ import { quarantineStowUnit, resolveProblemBin, getProblemBinOperationOutcome } 
 import { useSpotlight } from '../../hooks/useSpotlight';
 import useConfig from 'hooks/useConfig';
 import { useReadyToPack } from '../wms/useReadyToPack';
+import { createPackSessionApi, postWithAuthReplay, printPackInvoiceOnce } from '../wms/packSessionApi';
+import type { PackInvoicePrintOutcome, PackOutboundRegistrationParams, PackOutboundRegistrationResult } from '../../../../../modules/wms/src/ui/pages/PackSessionPage';
 import { axiosInstance } from 'api/axiosConfig';
 import type {
   ConfirmScanParams,
@@ -820,23 +822,29 @@ export default function WmsOperationsPage() {
     }
   }, [pickGeneration, forgetPickGenerationOnRefusal]);
 
-  const handleClaimPack = useCallback(async (batchId: string) => {
-    await axiosInstance.post(`/api/v1/wms/batch/${batchId}/pack/claim`);
-  }, []);
+  const packApi = useMemo(() => createPackSessionApi(axiosInstance), [user?.shop_id, currentUserId]);
 
-  const handlePackFreeScan = useCallback(async (scannedValue: string, expectedOrderId?: string) => {
-    const { data } = await axiosInstance.post('/api/v1/wms/pack/free-scan', {
+  const handlePackFreeScan = packApi.freeScan;
+
+  // WMS-OPS-LIFECYCLE-IA-02 — Operations overview Quick Scan. The canonical
+  // read-only resolver: identifies a unit, product, bin or order and creates no
+  // warehouse evidence. Never /pack/free-scan, which stays inside Pack.
+  const handleOperationsScanResolve = useCallback(async (scannedValue: string) => {
+    const { data } = await axiosInstance.post('/api/v1/wms/scan/resolve', {
       scanned_value: scannedValue,
-      ...(expectedOrderId ? { expected_lasyncro_order_id: expectedOrderId } : {}),
+      include_unit: true,
     });
     return data;
   }, []);
 
   // Dedicated Scan Info uses the same safe read projection as Starter.
-  const handleOperationsScanResolve = useCallback(async (scannedValue: string) => {
+  const handleScanInfoLookup = useCallback(async (scannedValue: string) => {
     const { data } = await axiosInstance.get('/api/v1/wms/scan-info', { params: { scan: scannedValue } });
     return data;
   }, []);
+
+  // SF-PACK-GENERIC-ENTRY-01 — open an eligible Pack order by selection (no LSU needed).
+  const handleOpenPackOrder = packApi.open;
 
   const handleFetchPackOrders = useCallback(async (batchId: string): Promise<PackOrder[]> => {
     const { data } = await axiosInstance.get(`/api/v1/wms/batch/${batchId}/orders`);
@@ -847,31 +855,38 @@ export default function WmsOperationsPage() {
     batchId: string,
     params: {
       lasyncro_order_id: string;
-      lasyncro_line_item_id: string;
-      lasyncro_variant_id: string;
+      lasyncro_line_item_id?: string;
+      lasyncro_variant_id?: string;
       quantity_confirmed: number;
+      scanned_value?: string;
+      verification_method?: 'product_barcode' | 'manual_fallback';
+      manual_reason?: string;
+      client_event_id?: string;
     }
   ) => {
-    const { data } = await axiosInstance.post('/api/v1/wms/pack/scan', {
-      pick_batch_id: batchId,
-      ...params,
-    });
-    return data;
-  }, []);
+    // SF-PACK-LSU-ENFORCEMENT-01 / UQ-07: generic Pack — the server resolves the barcode.
+    return packApi.scan(batchId, params);
+  }, [packApi]);
 
   const handleReportPackException = useCallback(async (batchId: string, params: ReportPackExceptionParams) => {
-    const { data } = await axiosInstance.post(`/api/v1/wms/batch/${batchId}/exception`, {
-      ...params,
-      stage: 'pack',
-    });
-    return data as { pick_exception_id: string };
-  }, []);
+    const orders = await handleFetchPackOrders(batchId);
+    const order = orders.find((o) => o.line_items.some((li) => li.lasyncro_line_item_id === params.lasyncro_line_item_id));
+    if (!order) throw new Error('Refresh this order before reporting its line.');
+    return packApi.exception(batchId, order.lasyncro_order_id, { ...params }) as Promise<{ pick_exception_id: string }>;
+  }, [packApi, handleFetchPackOrders]);
+
+  // SF-PACK-UI-INTEGRATION-001 — outbound Problem Bin registration (never replayed on an unknown outcome).
+  // F04 G2: replayed once, identically (same operation_id), only after a pre-handler 401 TOKEN_EXPIRED.
+  const handleRegisterPackOutbound = useCallback(async (params: PackOutboundRegistrationParams) =>
+    (await postWithAuthReplay<PackOutboundRegistrationResult>(axiosInstance,
+      '/api/v1/wms/problem-bin/pack-outbound/register', params)).data, []);
 
   const openBlobInTab = useCallback((blob: Blob) => {
     const url = URL.createObjectURL(blob);
     const win = window.open(url, '_blank');
     if (win) win.focus();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    return !!win;
   }, []);
 
   const handlePrintUnitLabels = useCallback(async (receiveJobLineId: string) => {
@@ -901,18 +916,55 @@ export default function WmsOperationsPage() {
     );
   }, []);
 
-  const handlePrintInvoice = useCallback(async (orderId: string) => {
+  // Reuses the order's existing invoice job: the GET is idempotent and never creates a job.
+  const handlePrintInvoice = useCallback(async (orderId: string, options?: { explicit?: boolean }) => printPackInvoiceOnce(
+    String(user?.shop_id ?? 'unknown'), orderId, async (): Promise<PackInvoicePrintOutcome> => {
     const response = await axiosInstance.get(
       `/api/v1/wms/orders/${orderId}/invoice`,
       { responseType: 'blob' }
     );
     const blob = new Blob([response.data], { type: 'application/pdf' });
     const dispatch = await printViaQz(blob, 'invoice', axiosInstance);
-    if (dispatch.status !== 'dispatched') {
-      openBlobInTab(blob);
-      if (!hasQzPromptBeenDismissed()) setShowQzPrompt(true);
-    }
-  }, [openBlobInTab]);
+    if (dispatch.status === 'dispatched') return { status: 'dispatched' };
+    const opened = openBlobInTab(blob);
+    if (!hasQzPromptBeenDismissed()) setShowQzPrompt(true);
+    if (!opened) throw new Error('Invoice PDF popup blocked');
+    return { status: 'opened' };
+  }, options), [openBlobInTab, user?.shop_id]);
+
+  // UX-CORRECTION-029 (AC3): whether SynchroFlow may buy NEW shipping labels comes only from the server
+  // (GET /carrier-settings → label_purchasing_enabled, the 027 deployment switch). Until it is read, and when the
+  // read fails or the field is missing, Pack behaves as "labels handled outside SynchroFlow" (fail closed).
+  const [labelPurchasingEnabled, setLabelPurchasingEnabled] = useState(false);
+  useEffect(() => {
+    let live = true;
+    Promise.resolve(axiosInstance.get('/api/v1/wms/carrier-settings'))
+      .then((res) => { if (live) setLabelPurchasingEnabled(res?.data?.label_purchasing_enabled === true); })
+      .catch(() => { if (live) setLabelPurchasingEnabled(false); });
+    return () => { live = false; };
+  }, []);
+
+  // C2-005 — read-only, tenant-scoped discovery of packed (not yet shipped) orders (wms:read).
+  const handleFetchPackedOrders = useCallback(async () => {
+    const { data } = await axiosInstance.get('/api/v1/wms/outbound/handoff-queue');
+    return Array.isArray(data?.orders) ? data.orders : [];
+  }, []);
+
+  // SAFE-CUTOVER-009 — Packed Orders label recovery. Status is a read; generate re-uses the purchase route
+  // (server re-checks eligibility under its lock); "Check label status" is the purchase-free lookup endpoint.
+  const handleFetchLabelStatus = useCallback(async (orderId: string) => {
+    const { data } = await axiosInstance.get(`/api/v1/wms/orders/${orderId}/label-purchase`);
+    return data;
+  }, []);
+  const handleGeneratePackedLabel = useCallback(async (orderId: string) => {
+    const { data } = await axiosInstance.post(`/api/v1/wms/orders/${orderId}/generate-label`, {});
+    return { labelUrl: data?.labelUrl ?? null };
+  }, []);
+  const handleReconcilePackedLabel = useCallback(async (orderId: string) => {
+    const { data } = await axiosInstance.post(`/api/v1/wms/orders/${orderId}/label-purchase/reconcile`, {});
+    return data;
+  }, []);
+  const handleOpenCarrierSettings = useCallback(() => navigate('/settings/carriers'), [navigate]);
 
   const handlePrintLabel = useCallback(async (orderId: string) => {
     /**
@@ -964,9 +1016,8 @@ export default function WmsOperationsPage() {
       question: 'ship_partial';
     }
   ): Promise<{ id: string }> => {
-    const { data } = await axiosInstance.post('/api/v1/wms/pack/decision-request', params);
-    return data.request;
-  }, []);
+    return packApi.decision(params);
+  }, [packApi]);
 
   const handlePollPackDecision = useCallback(async (
     requestId: string
@@ -1743,14 +1794,30 @@ export default function WmsOperationsPage() {
       onReportException={handleReportException}
       onCreateProblemTask={handleCreateProblemTask}
       onPickComplete={handlePickComplete}
-      onClaimPack={handleClaimPack}
+      onFetchPackQueue={packApi.queue}
+      onTakeOverPackOrder={packApi.takeover}
+      onAuthorizePackTakeover={packApi.authorize}
+      onAcknowledgePackCustody={packApi.acknowledge}
+      onReleasePackOrder={packApi.release}
+      canAssignPack={userRole === 'owner' || userRole === 'admin'}
+      onFetchPackAssignees={handleFetchCountingAssignees}
       onFetchPackOrders={handleFetchPackOrders}
       onConfirmPackScan={handleConfirmPackScan}
       onReportPackException={handleReportPackException}
+      packShopId={Number(user?.shop_id)}
+      onReadPackRecovery={packApi.recovery}
+      onRegisterPackOutbound={handleRegisterPackOutbound}
       onPrintLabel={handlePrintLabel}
+      labelPurchasingEnabled={labelPurchasingEnabled}
       onPrintInvoice={handlePrintInvoice}
+      onFetchPackedOrders={handleFetchPackedOrders}
+      onFetchLabelStatus={handleFetchLabelStatus}
+      onGeneratePackedLabel={handleGeneratePackedLabel}
+      onReconcilePackedLabel={handleReconcilePackedLabel}
+      onOpenCarrierSettings={handleOpenCarrierSettings}
       onPackFreeScan={handlePackFreeScan}
       onOperationsScanResolve={handleOperationsScanResolve}
+      onScanInfoLookup={handleScanInfoLookup}
       scanInfoScopeKey={`${user?.shop_id}:${currentUserId}:${problemAuthGeneration}`}
       isScanInfoContextCurrent={() => problemHostMounted.current && problemScopeRef.current.key === problemScopeKey && getSessionGeneration() === problemAuthGeneration}
       operationsShell={operationsShell}
@@ -1797,6 +1864,10 @@ export default function WmsOperationsPage() {
         setSearchParams({ batchId: id, warehouseFocus: 'pick' }, { replace: true })
       }
       pendingPackBatchId={searchParams.get('packBatchId')}
+      pendingPackOrderId={searchParams.get('packOrderId')}
+      onOpenPackOrder={handleOpenPackOrder}
+      onPackOrderEnter={(batchId, orderId) => setSearchParams({ packBatchId: batchId, packOrderId: orderId }, { replace: true })}
+      // Entry and automatic completion both land here. Replacing the query drops the order resume target.
       onPackSessionEnter={(id) => setSearchParams({ packBatchId: id }, { replace: true })}
       isOnline={isOnline}
       queuedCount={queuedCount}

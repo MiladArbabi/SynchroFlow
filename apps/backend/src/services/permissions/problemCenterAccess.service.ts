@@ -1,12 +1,14 @@
 import type { Knex } from 'knex';
 import { problemBinError } from '../inventory/problemBinQuarantine.service.js';
 import { lockStowDestinationHierarchy } from '../wms/stowDestinationEligibility.service.js';
-export async function requireProblemCenterAccess(trx: Knex.Transaction, shopId: number, userId: number, managementOnly = false) {
+export async function requireProblemCenterAccess(trx: Knex.Transaction, shopId: number, userId: number, managementOnly = false, lock = true) {
   // Shared membership/grant locks serialize with revocation until commit.
-  const member = await trx('shop_memberships').where({ shop_id: shopId, user_id: userId }).whereNull('revoked_at').forShare().first('role');
+  // lock=false only for READ ONLY previews; every executing path locks.
+  const share = <T extends Knex.QueryBuilder>(q: T): T => (lock ? q.forShare() : q) as T;
+  const member = await share(trx('shop_memberships').where({ shop_id: shopId, user_id: userId }).whereNull('revoked_at')).first('role');
   if (member && ['owner','admin'].includes(member.role)) return 'management' as const;
   if (!managementOnly && member?.role === 'operator') {
-    const grant = await trx('problem_center_access_grants').where({ shop_id: shopId, user_id: userId }).whereNull('revoked_at').forShare().first('grant_id');
+    const grant = await share(trx('problem_center_access_grants').where({ shop_id: shopId, user_id: userId }).whereNull('revoked_at')).first('grant_id');
     if (grant) return 'problem_center' as const;
   }
   throw problemBinError('PROBLEM_CENTER_ACCESS_FORBIDDEN', 403);

@@ -11,7 +11,7 @@ import { getSessionGeneration } from '../../utils/authStore';
 // other consumers (Overview) keep the open/investigating scope unchanged.
 import { useQuery } from '@tanstack/react-query';
 import { axiosInstance } from 'api/axiosConfig';
-import type { ProblemCenterData, ProblemTask } from '@lasyncro/problem-center';
+import type { PackCycle, ProblemCenterData, ProblemTask } from '@lasyncro/problem-center';
 
 type RawProblemTask = Omit<ProblemTask, 'prob_label' | 'lasyncro_variant_id'> & {
   lasyncro_variant_id?: string | null;
@@ -31,7 +31,7 @@ export function useProblemCenter(
 ) {
   const {user}=useAuth();
   const includeRecentResolved = options.includeRecentResolved === true;
-  return useQuery<ProblemCenterData>({
+  return useQuery<ProblemCenterData & { pack_cycles?: PackCycle[] }>({
     queryKey: ['problem-center', user?.shop_id, user?.id, getSessionGeneration(), includeRecentResolved],
     enabled,
     refetchInterval,
@@ -82,6 +82,9 @@ export function useProblemCenter(
         ).length + (data.custody ?? []).length,
         // SAFETY-015: shop-scoped recovery eligibility (display only).
         recovery_sync: data.recovery_sync ?? null,
+        // SF-PACK-PROBLEM-CENTER-UNIFICATION-001 — canonical Pack cycles (display only);
+        // ProblemCenterModuleFT2 folds the tasks each cycle claims into one entry.
+        pack_cycles: (data.pack_cycles ?? []) as PackCycle[],
       };
     },
   });

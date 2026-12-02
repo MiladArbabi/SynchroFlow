@@ -15,7 +15,7 @@ function props(overrides: Record<string, unknown> = {}) {
     readyToPackOrders: [], operationsShell: 'management', canManageRecount: true,
     recountLocked: false, onRefresh: jest.fn(), onSessionExit: jest.fn(),
     onClaimStowTask: jest.fn(), onConfirmStow: jest.fn(), onClaimBatch: jest.fn(),
-    onOperationsScanResolve: jest.fn().mockResolvedValue({ status: 'found', matches: [{kind:'location', location_code:'BIN-1', contents:[{variant_id:'v',product_name:'Widget',variant:null,sku:'SKU',barcode:null,image_url:null,stock:{state:'positive',quantity:2,locations:[{location_code:'BIN-1',quantity:2}]}}]}] }),
+    onScanInfoLookup: jest.fn().mockResolvedValue({ status: 'found', matches: [{kind:'location', location_code:'BIN-1', contents:[{variant_id:'v',product_name:'Widget',variant:null,sku:'SKU',barcode:null,image_url:null,stock:{state:'positive',quantity:2,locations:[{location_code:'BIN-1',quantity:2}]}}]}] }),
     onFetchCountingPreview: jest.fn().mockResolvedValue([]), onFetchCountingAssignees: jest.fn().mockResolvedValue([]),
     onRecountUpgrade: jest.fn(), onResolveProblemBin: jest.fn().mockResolvedValue({ location_code: 'PROBLEM' }),
     onQuarantineProblemBin: jest.fn(), problemBinEnabled: true,
@@ -59,7 +59,7 @@ test('Scan Info handoff closes launcher, focuses scanner and uses only the exist
   fireEvent.change(input, { target: { value: 'BIN-1' } }); fireEvent.keyDown(input, { key: 'Enter' });
   expect(await screen.findByText('Recorded location: BIN-1')).toBeInTheDocument();
   expect(screen.getByText('Widget')).toBeInTheDocument();
-  expect(p.onOperationsScanResolve).toHaveBeenCalledWith('BIN-1');
+  expect(p.onScanInfoLookup).toHaveBeenCalledWith('BIN-1');
   expect(p.onConfirmStow).not.toHaveBeenCalled();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Free Scan' })).toHaveFocus());

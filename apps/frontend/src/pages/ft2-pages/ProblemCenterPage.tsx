@@ -13,9 +13,11 @@ import { EntityDetailModal } from '@lasyncro/shared/ui';
 import { useCallback, useMemo } from 'react';
 import { Box } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
-import { ProblemCenterModuleFT2, type PackDecisionCopy, type PackDecisionItem } from '@lasyncro/problem-center';
+import { ProblemCenterModuleFT2, type PackCycle, type PackDecisionCopy, type PackDecisionItem } from '@lasyncro/problem-center';
 import { useProblemCenter } from '../problem-center/useProblemCenter';
 import { usePackDecisions, useResolvePackDecision } from '../problem-center/usePackDecisions';
+import { packCycleDetailParts, type PackCycleContext } from '../problem-center/PackCycleDetail';
+import { PackCycleStore, useStoreVersion } from '../problem-center/usePackCycleWorkspace';
 import { axiosInstance } from 'api/axiosConfig';
 import { ModuleTabBar } from '../../components/ModuleTabBar';
 import { CommercialGate } from '../../components/CommercialGate';
@@ -241,6 +243,90 @@ export default function ProblemCenterPage() {
     [navigate],
   );
 
+  // SF-PACK-PROBLEM-CENTER-UNIFICATION-001 — Pack cycles live in the unified queue.
+  // The workspace store is scoped to this tenant + actor and outlives selection
+  // and polling; a new identity gets a new store (no cross-account drafts).
+  const store = useMemo(() => new PackCycleStore({ shopId: user?.shop_id, userId: user?.id }), [user?.shop_id, user?.id]);
+  useStoreVersion(store);
+  const projected = problems.data?.pack_cycles;
+  const packCycles = useMemo<PackCycle[]>(() => {
+    // A confirmed cycle leaves the projection; its receipt (same key) marks the
+    // transition so the module can announce it and move to the next exception.
+    const receipts = store.receipts();
+    const done = new Set(receipts.map((r) => r.exception_cycle_id));
+    return [...(projected ?? []).filter((c) => !done.has(c.exception_cycle_id)), ...receipts];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projected, store, store.receipts().length]);
+  // Return to Pack: the existing batch-level entry (GETs only). Never packOrderId,
+  // which would open (claim) a Pack session on arrival.
+  const returnToPack = useCallback(
+    (batchId: string) => navigate(`/wms?packBatchId=${encodeURIComponent(batchId)}`),
+    [navigate],
+  );
+  const packCtx = useMemo<PackCycleContext>(
+    () => ({ store, canManage, onChanged: () => void handleRefresh(), onReturnToPack: returnToPack }),
+    [store, canManage, handleRefresh, returnToPack],
+  );
+  const shortageEvents = useMemo(() => new Map<string, string>(), [store]);
+
+  const startShortageRecovery = useCallback(async (taskId: string) => {
+    let eventId = shortageEvents.get(taskId);
+    if (!eventId) {
+      eventId = crypto.randomUUID();
+      shortageEvents.set(taskId, eventId);
+    }
+
+    const { data } = await axiosInstance.post(
+      `/api/v1/wms/problem-center/${taskId}/start-shortage-recovery`,
+      { device_event_id: eventId }
+    );
+
+    const fresh = await refetchProblems();
+    const cycle = fresh.data?.pack_cycles?.find(
+      c => c.exception_cycle_id === data.exception_cycle_id &&
+        c.claimed_problem_task_ids?.includes(taskId)
+    );
+
+    if (fresh.isError || !cycle) {
+      throw new Error('Recovery opened but could not be refreshed. Refresh Problem Center.');
+    }
+
+    const line = cycle.lines.find(
+      l => l.lasyncro_line_item_id === data.line_id
+    );
+
+    const workspace = store.get(cycle);
+
+    if (line &&
+        !cycle.cancelled &&
+        !workspace.busy &&
+        !workspace.finder &&
+        !workspace.preview &&
+        !workspace.pendingConfirm &&
+        (line.replacement_required ?? 0) > (line.replacement_acquired ?? 0)) {
+      store.update(cycle, {
+        acquireError: null,
+        acquireNotice: null,
+        finder: {
+          lineId: line.lasyncro_line_item_id,
+          choice: null,
+          operationId: crypto.randomUUID(),
+          locationScan: '',
+          scanValue: '',
+          scans: [],
+          quantity: 1,
+          pending: null
+        }
+      });
+    }
+
+    shortageEvents.delete(taskId);
+    return cycle.exception_cycle_id;
+  }, [shortageEvents, refetchProblems, store]);
+
+  const renderPackCycleDetail = useCallback((cycle: PackCycle) => packCycleDetailParts(packCtx, cycle), [packCtx]);
+
+
   if (!pcAccess.resolved) return <Box role="status">Checking Problem Center access…</Box>;
   if (!pcAccess.canAccess) return <Alert severity="info">Problem Center access is unavailable.</Alert>;
   return (
@@ -273,6 +359,8 @@ export default function ProblemCenterPage() {
         </Box>
         <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
           <ProblemCenterModuleFT2
+            key={`${user?.shop_id}:${user?.id}`}
+            onStartShortageRecovery={startShortageRecovery}
             settlementRecovery={settlementCustodyRecovery}
             settlementSuspended={isOpsConsoleOpen}
             data={pcAccess.canAccess ? problems.data ?? null : null}
@@ -288,6 +376,11 @@ export default function ProblemCenterPage() {
             onPackDecision={handlePackDecision}
             packDecisionCopy={PACK_DECISION_COPY}
             onOpenStowTask={openStowTask}
+            packCycles={packCycles}
+            renderPackCycleDetail={renderPackCycleDetail}
+            selectionLocked={store.busy()}
+            // SF-PACK-UX-1337 (C): optional shortcut only — after Confirm the module selects the next exception.
+            onReturnToPack={returnToPack}
           />
         </Box>
       </Box>

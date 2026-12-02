@@ -24,16 +24,19 @@ import { Box, useMediaQuery } from '@mui/material';
 import { ArrowRight, Check, Search } from 'lucide-react';
 import { ModuleErrorBoundary, ModuleLoadingSkeleton } from '@lasyncro/shared/ui';
 import {
+  PACK_PROBLEM_LABEL,
   STAGES,
   STATE_LABEL,
   actionErrorMessage,
-  decisionToItem,
+  buildQueue,
   filterAndSort,
   fmtAge,
   isReceiveUnitTask,
+  lineName,
+  packOrderRef,
   resolutionLabel,
-  taskToItem,
   type Bucket,
+  type PackCycle,
   type Filters,
   type ItemAction,
   type PackDecisionCopy,
@@ -45,7 +48,11 @@ import {
   type StatusFilter,
 } from './problemCenterModel.js';
 
-export type { ProblemTask, PackDecisionItem, PackDecisionCopy, RecoverySync } from './problemCenterModel.js';
+export type { ProblemTask, PackDecisionItem, PackDecisionCopy, RecoverySync, PackCycle, PackCycleLine, PackCycleRegistration } from './problemCenterModel.js';
+export { lineName, packOrderRef, PACK_PROBLEM_LABEL } from './problemCenterModel.js';
+
+/** Host-rendered Pack cycle journey: body in the detail scroll, footer in the action bar. */
+export type PackCycleDetailParts = { body: ReactNode; footer?: ReactNode };
 
 export type ProblemCenterData = {
   tasks: ProblemTask[];
@@ -67,6 +74,7 @@ export type ProblemCenterModuleFT2Props = {
   updatedAt?: number;
   onResolve: (taskId: string, action: string, note: string) => Promise<unknown>;
   onRefresh: () => unknown;
+  onStartShortageRecovery?: (taskId: string) => Promise<string>;
   /**
    * GH-1222: advisory presentation gate for management decisions. Omitted
    * means hidden (fail closed). Not a security boundary — the backend's
@@ -81,6 +89,17 @@ export type ProblemCenterModuleFT2Props = {
   packDecisionCopy?: PackDecisionCopy;
   /** Navigate to the actual Stow task (/wms?stowTaskId=<id>). */
   onOpenStowTask?: (stowTaskId: string) => void;
+  /**
+   * SF-PACK-PROBLEM-CENTER-UNIFICATION-001: outstanding Pack exception cycles.
+   * Each is ONE queue entry; the tasks it claims are folded into it.
+   */
+  packCycles?: PackCycle[];
+  /** Host-owned journey for the selected cycle (the module stays transport-agnostic). */
+  renderPackCycleDetail?: (cycle: PackCycle) => PackCycleDetailParts;
+  /** A host operation is in flight: keep the current selection. */
+  selectionLocked?: boolean;
+  /** SF-PACK-UX-1337 (C): optional shortcut from the resolution notice into Pack (never required). */
+  onReturnToPack?: (batchId: string) => void;
 };
 
 const TONE: Record<Bucket, { bg: string; fg: string; border: string }> = {
@@ -135,7 +154,7 @@ type ActionButtonProps = {
   ref?: Ref<HTMLButtonElement>;
 };
 
-function ActionButton({ ref, tone, size = 'md', disabled, onClick, children, grow }: ActionButtonProps) {
+export function ActionButton({ ref, tone, size = 'md', disabled, onClick, children, grow }: ActionButtonProps) {
   return (
     <Box
       component="button"
@@ -186,6 +205,12 @@ function Section({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function whatHappened(item: QueueItem): string {
+  if (item.cycle) {
+    const c = item.cycle;
+    const problems = c.lines.map((l) => `${(PACK_PROBLEM_LABEL[l.exception_type] ?? item.type).toLowerCase()} (${lineName(l)})`).join(', ');
+    if (c.cancelled) return `Order ${packOrderRef(c)} was cancelled while Pack was blocked by ${problems}. Recover the set-aside item separately.`;
+    return `The packer reported ${problems} on order ${packOrderRef(c)}. Pack stays blocked until this is resolved.`;
+  }
   if (item.decision) {
     const d = item.decision;
     return `The packer raised a ${item.type.toLowerCase()} decision on order ${d.order_ref} (batch ${d.batch_ref}) and is waiting for an owner or admin.`;
@@ -208,6 +233,18 @@ function receiveBlockReason(t: ProblemTask): string | null {
 }
 
 function facts(item: QueueItem): { k: string; v: string }[] {
+  if (item.cycle) {
+    const c = item.cycle;
+    const regs = c.outbound_registrations ?? [];
+    const units = [...new Set([...regs.map((r) => r.lasyncro_unit_id), ...c.lines.flatMap((l) => l.defect_units ?? [])])];
+    const required = c.lines.reduce((n, l) => n + (l.replacement_required ?? 0), 0);
+    return [
+      { k: 'Order', v: packOrderRef(c) },
+      { k: 'Problem', v: `${item.type} · ${required || item.qty} unit${(required || item.qty) === 1 ? '' : 's'}` },
+      { k: 'Item', v: units.length > 0 ? units.join(', ') : 'Not set aside' },
+      { k: 'Problem Bin', v: regs.length > 0 ? [...new Set(regs.map((r) => r.problem_bin_location))].join(', ') : '—' },
+    ];
+  }
   if (item.decision) {
     return [
       { k: 'Order', v: item.decision.order_ref },
@@ -236,6 +273,7 @@ function facts(item: QueueItem): { k: string; v: string }[] {
 }
 
 function timeline(item: QueueItem, now: number): { text: string; t: string }[] {
+  if (item.cycle) return [{ text: `Reported at Pack · ${item.type}`, t: `${fmtAge(item.createdAt, now)} ago` }];
   if (item.decision) return [{ text: `Decision requested · ${item.type}`, t: `${fmtAge(item.createdAt, now)} ago` }];
   const t = item.task!;
   const events: { text: string; at: string }[] = [{ text: `Reported at ${item.stageLabel} · ${item.type}`, at: t.created_at }];
@@ -256,6 +294,7 @@ function timeline(item: QueueItem, now: number): { text: string; t: string }[] {
 function ProblemCenterModuleFT2Inner({
   data, settlementRecovery, settlementSuspended=false, isLoading, isError, isRefreshing = false, updatedAt, onResolve, onRefresh, canResolve = false,
   currentUserId = null, packDecisions, onPackDecision, packDecisionCopy, onOpenStowTask,
+  packCycles, renderPackCycleDetail, selectionLocked = false, onStartShortageRecovery, onReturnToPack,
 }: ProblemCenterModuleFT2Props) {
   const [custodySelection,setCustodySelection] = useState<CustodyItem|null>(null);
   const currentCustodySelection=data?.custody?.find(item=>item.kind===custodySelection?.kind&&item.id===custodySelection?.id&&item.lasyncro_unit_id===custodySelection?.lasyncro_unit_id&&item.problem_bin_location===custodySelection?.problem_bin_location)??null;
@@ -448,12 +487,14 @@ function ProblemCenterModuleFT2Inner({
   // and error states cannot select or offer an item the queue does not show.
   const allItems = useMemo(() => {
     if (data == null) return [];
-    const opts = { canResolve, currentUserId, recoverySync: data.recovery_sync ?? null };
-    return [
-      ...data.tasks.map((t) => taskToItem(t, opts)),
-      ...(packDecisions ?? []).map((d) => decisionToItem(d, opts, packDecisionCopy)),
-    ];
-  }, [data, packDecisions, packDecisionCopy, canResolve, currentUserId]);
+    const opts = {
+      canResolve, currentUserId,
+      canStartShortageRecovery: !!onStartShortageRecovery,
+      recoverySync: data.recovery_sync ?? null
+    };
+    // One entry per Pack cycle; only the tasks a cycle claims are folded into it.
+    return buildQueue(data.tasks, packCycles ?? [], packDecisions ?? [], opts, packDecisionCopy);
+  }, [data, packCycles, packDecisions, packDecisionCopy, canResolve, currentUserId, onStartShortageRecovery]);
 
   const visible = useMemo(() => filterAndSort(allItems, filters), [allItems, filters]);
   // Actions are submitted only for an item visible in the CURRENT queue.
@@ -462,40 +503,88 @@ function ProblemCenterModuleFT2Inner({
 
   // Select the most urgent exception once data arrives; never silently
   // replace a selection that disappeared (that is the stale notice below).
+  // SF-PACK-UX-1337 C01: a task claimed by a cycle resolved HERE is released by buildQueue until the
+  // authoritative refresh removes it — it is not an outstanding exception and must never be auto-selected.
+  const resolvedClaims = useMemo(() => new Set(allItems
+    .filter((i) => i.cycle?.resolved_locally).flatMap((i) => i.cycle!.claimed_problem_task_ids ?? [])), [allItems]);
+  const selectable = useCallback((i: QueueItem) =>
+    !i.cycle?.resolved_locally && !(i.task && resolvedClaims.has(i.task.problem_task_id)), [resolvedClaims]);
   useEffect(() => {
-    if (selectedKey === null && visible.length > 0) setSelectedKey(visible[0].key);
-  }, [selectedKey, visible]);
+    if (selectedKey !== null) return;
+    const first = visible.find(selectable);
+    if (first) setSelectedKey(first.key);
+  }, [selectedKey, visible, selectable]);
 
   const selected = selectedKey ? allItems.find((i) => i.key === selectedKey) ?? null : null;
-  const selectedVisible = selected && visible.some((i) => i.key === selected.key) ? selected : null;
+  // A just-resolved Pack cycle (host receipt) stays on screen with its success
+  // state and Return to Pack even though the open filter no longer lists it.
+  const selectedVisible = selected && (visible.some((i) => i.key === selected.key) || selected.cycle?.resolved_locally) ? selected : null;
   const selectionGone = hasData && selectedKey !== null && selected === null;
 
+  // SF-PACK-UX-1337 (C): a Pack cycle confirmed here moves the operator straight to the next outstanding
+  // exception (once per cycle — never a loop); the confirmation stays as a dismissible notice.
+  const [resolvedNotice, setResolvedNotice] = useState<{ ref: string; batchId: string } | null>(null);
+  const advancedRef = useRef(new Set<string>());
+  useEffect(() => {
+    const c = selected?.cycle;
+    if (!selected || !c?.resolved_locally || advancedRef.current.has(selected.key)) return;
+    advancedRef.current.add(selected.key);
+    setResolvedNotice({ ref: packOrderRef(c), batchId: c.pick_batch_id });
+    const next = visible.find((i) => i.key !== selected.key && selectable(i));
+    setSelectedKey(next?.key ?? null);
+    setConfirm(null);
+    setNote('');
+  }, [selected, visible, selectable]);
+
+  const lockedRef = useRef(selectionLocked);
+  lockedRef.current = selectionLocked;
   const select = useCallback((key: string) => {
+    // A host operation in flight keeps its exception selected (no lost receipt).
+    if (lockedRef.current) return;
     setSelectedKey(key);
     setConfirm((c) => (c && c.key !== key ? null : c));
     setNote('');
   }, []);
 
+  const actionInFlight = useRef(false);
+
   const execute = useCallback(async (item: QueueItem, action: ItemAction) => {
+    if (actionInFlight.current) return;
     // Never submit an action that is not offered on a visible item of the CURRENT projection.
     const live = visibleRef.current.find((i) => i.key === item.key);
     if (!live || !live.actions.some((a) => sameAction(a, action))) return;
     if (action.kind === 'open_stow') { onOpenStowTask?.(action.stowTaskId); return; }
     if (action.kind === 'resolve' && action.unavailable) return;
-    if (!canResolve) return;
+    const shortage = action.kind === 'resolve' &&
+      action.action === 'start_shortage_recovery';
+
+    if (shortage ? !onStartShortageRecovery : !canResolve) return;
+
+    actionInFlight.current = true;
     setPending(item.key);
     setErrors(({ [item.key]: _cleared, ...rest }) => rest);
+    let refreshed = false;
     try {
-      if (action.kind === 'resolve') await onResolve(item.task!.problem_task_id, action.action, note.trim());
+      if (shortage && onStartShortageRecovery) {
+        const cycleId = await onStartShortageRecovery(item.task!.problem_task_id);
+        refreshed = true;
+        if (mounted.current) {
+          setFilters(EMPTY_FILTERS);
+          setSelectedKey(`pack-cycle:${cycleId}`);
+        }
+      } else if (action.kind === 'resolve') await onResolve(item.task!.problem_task_id, action.action, note.trim());
       else await onPackDecision?.(item.decision!.id, action.status, note.trim());
       if (mounted.current) { setConfirm(null); setNote(''); }
     } catch (err) {
       if (mounted.current) setErrors((e) => ({ ...e, [item.key]: actionErrorMessage(err) }));
     } finally {
-      try { await onRefresh(); } catch { /* the stale notice reports a failed refresh */ }
+      if (!refreshed) {
+        try { await onRefresh(); } catch { /* the stale notice reports a failed refresh */ }
+      }
+      actionInFlight.current = false;
       if (mounted.current) setPending(null);
     }
-  }, [canResolve, note, onOpenStowTask, onPackDecision, onRefresh, onResolve]);
+  }, [canResolve, note, onOpenStowTask, onPackDecision, onRefresh, onResolve, onStartShortageRecovery]);
 
   const run = useCallback((item: QueueItem, action: ItemAction) => {
     if (pending) return;
@@ -557,7 +646,9 @@ function ProblemCenterModuleFT2Inner({
     const others = item.actions.filter((a) => a !== primary);
     const t = item.task;
     const wait =
-      (item.state === 'awaiting_stow' || item.state === 'stow_in_progress') && t
+      primary?.kind === 'resolve' && primary.action === 'start_shortage_recovery'
+        ? null
+        : (item.state === 'awaiting_stow' || item.state === 'stow_in_progress') && t
         ? `Waiting on an operator to scan ${t.lasyncro_unit_id} into an eligible storage bin. Inventory credits on the confirmed scan, not before.`
         : item.state === 'awaiting_receive_close'
           ? 'Recovery decisions become available after the Receive closes. The unit stays held in the problem bin and is not in inventory until then.'
@@ -569,6 +660,8 @@ function ProblemCenterModuleFT2Inner({
               ? (t && receiveBlockReason(t)) ?? 'No verified safe resolution exists for this exception type. Investigate on the floor; it stays open until resolved.'
               : null;
     const notes = t?.resolution_notes ? [t.resolution_notes] : [];
+    // Pack cycle: host-owned journey inside the existing shell (never generic actions).
+    const host = item.cycle && renderPackCycleDetail ? renderPackCycleDetail(item.cycle) : null;
 
     return (
       <Box sx={{ minHeight: 0, flex: 1, display: 'flex', flexDirection: 'column' }}>
@@ -577,7 +670,7 @@ function ProblemCenterModuleFT2Inner({
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
               <StateChip item={item} />
               <Box component="span" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
-                {fmtAge(item.createdAt, now)} · {item.mine ? 'Assigned to you' : item.task?.assigned_operator_id ? 'Assigned' : 'Unassigned'}
+                {fmtAge(item.createdAt, now)} · {item.cycle ? `Order ${packOrderRef(item.cycle)}` : item.mine ? 'Assigned to you' : item.task?.assigned_operator_id ? 'Assigned' : 'Unassigned'}
               </Box>
             </Box>
             <Box component="h2" sx={{ m: 0, fontSize: 20, fontWeight: 600, lineHeight: 1.25, letterSpacing: '-0.01em', color: 'var(--ink)' }}>{item.name}</Box>
@@ -589,9 +682,13 @@ function ProblemCenterModuleFT2Inner({
           {t?.registered_problem_bin_location && (
             <Alert severity="info">Registered Problem Bin: {t.registered_problem_bin_location}</Alert>
           )}
-          <Section label="What happened">
-            <Box sx={{ fontSize: 14, fontWeight: 300, lineHeight: 1.6, color: 'var(--ink-2)' }}>{whatHappened(item)}</Box>
-          </Section>
+          {/* A Pack cycle's header, facts and journey already say what happened —
+              keep its active step above the fold. */}
+          {(!item.cycle || item.cycle.cancelled) && (
+            <Section label="What happened">
+              <Box sx={{ fontSize: 14, fontWeight: 300, lineHeight: 1.6, color: 'var(--ink-2)' }}>{whatHappened(item)}</Box>
+            </Section>
+          )}
 
           <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1px', bgcolor: 'var(--rule)', border: '1px solid var(--rule)', borderRadius: '8px', overflow: 'hidden' }}>
             {facts(item).map((f) => (
@@ -601,6 +698,8 @@ function ProblemCenterModuleFT2Inner({
               </Box>
             ))}
           </Box>
+
+          {host?.body}
 
           {inv && (
             <Box data-testid="pc-inventory" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, px: 1.75, py: 1.5, borderRadius: '8px', border: `1px solid ${inv.tone === 'pending' ? 'var(--accent-border)' : inv.tone === 'credited' ? 'var(--confirm-border)' : 'var(--rule)'}` }}>
@@ -623,7 +722,7 @@ function ProblemCenterModuleFT2Inner({
             </Box>
           )}
 
-          <Section label="Timeline">
+          {!item.cycle && <Section label="Timeline">
             <Box component="ul" sx={{ m: 0, p: 0, listStyle: 'none' }}>
               {timeline(item, now).map((e, i) => (
                 <Box component="li" key={`${e.text}-${i}`} sx={{ display: 'grid', gridTemplateColumns: '14px minmax(0,1fr) auto', gap: 1.25, py: 0.75, alignItems: 'start' }}>
@@ -633,7 +732,7 @@ function ProblemCenterModuleFT2Inner({
                 </Box>
               ))}
             </Box>
-          </Section>
+          </Section>}
 
           {notes.length > 0 && (
             <Section label="Notes">
@@ -650,7 +749,13 @@ function ProblemCenterModuleFT2Inner({
           )}
           {isPending && <Box role="status" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>Saving and refreshing…</Box>}
 
-          {confirming && confirming.kind !== 'open_stow' ? (
+          {item.cycle ? (
+            host?.footer ?? (
+              <Box sx={{ fontSize: 13, lineHeight: 1.5, color: 'var(--ink-2)' }}>
+                Resolve this Pack problem from the Pack recovery journey.
+              </Box>
+            )
+          ) : confirming && confirming.kind !== 'open_stow' ? (
             <Box
               role="group"
               aria-label="Confirm action"
@@ -929,6 +1034,16 @@ function ProblemCenterModuleFT2Inner({
         </Box>
 
         <Box component="section" aria-label="Exception detail" sx={{ ...panel, borderRadius: '14px', minHeight: split ? 0 : 320 }}>
+          {resolvedNotice && (
+            <Box role="status" data-testid="pc-resolved-notice" sx={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', m: 1.5, mb: 0, px: 1.5, py: 1, borderRadius: '8px', border: '1px solid var(--confirm-border)', bgcolor: 'var(--confirm-ghost)', fontSize: 13, color: 'var(--ink)' }}>
+              <Check size={16} color="var(--confirm-ink)" aria-hidden />
+              <Box component="span" sx={{ flex: '1 1 200px', minWidth: 0 }}>
+                Resolved. Order {resolvedNotice.ref} is back in the Pack queue{selectedVisible ? ' — showing the next exception.' : visible.length === 0 ? ' — no exceptions left.' : '.'}
+              </Box>
+              {onReturnToPack && <ActionButton tone="secondary" onClick={() => onReturnToPack(resolvedNotice.batchId)}>Open in Pack</ActionButton>}
+              <ActionButton tone="secondary" onClick={() => setResolvedNotice(null)}>Dismiss</ActionButton>
+            </Box>
+          )}
           {selectedVisible ? renderDetail(selectedVisible) : (
             <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 1.5, alignItems: 'center', justifyContent: 'center', p: 3, textAlign: 'center', fontSize: 13, fontWeight: 300, color: 'var(--ink-3)' }}>
               {selectionGone ? (

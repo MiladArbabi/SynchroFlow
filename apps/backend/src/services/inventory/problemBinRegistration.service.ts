@@ -4,6 +4,7 @@ import { v5 as uuidv5 } from 'uuid';
 import { inspectProblemBinRegistrationSource, inspectProblemBinRegistrationQuantity, FREE_STOW_INT_MAX, FREE_STOW_REQUEST_BYTES, FREE_STOW_RECEIPT_BYTES, quantityRestrictions } from '../wms/freeStow.service.js';
 import { resolveActiveProblemBin } from '../wms/receiveHeldCustody.service.js';
 import { lockStowDestinationHierarchy, assertStowDestinationEligible } from '../wms/stowDestinationEligibility.service.js';
+import { resolveLocationIdentity } from '../wms/locationIdentity.service.js';
 import { problemBinError } from './problemBinQuarantine.service.js';
 import { assertScanActOperationOpen } from './scanActTerminalNoncommitment.service.js';
 import { writeAuditLog } from '../audit/operatorAudit.service.js';
@@ -37,9 +38,151 @@ export async function assertProblemBinBacking(trx:Knex.Transaction,shopId:number
  const ledger=await trx('inventory_movements').where({shop_id:shopId,lasyncro_variant_id:variantId,location_code:bin})
   .where(x=>x.whereIn('movement_type',['inbound_purchase','refund_return','manual_adjustment','opening_balance','opening_inventory_reconcile','location_transfer','pick_removal','fulfillment_removal','damage','shrinkage']).orWhere({movement_type:'sale',triggered_by:'pick_scan'}).orWhere(x=>x.where('movement_type','reconciliation_correction').whereRaw("COALESCE(reference_type,'') <> 'canonical_repair'").whereRaw("NOT (COALESCE(triggered_by,'')='inv_sale_backfill_01' AND reference_type='inventory_movement')"))).sum({q:'quantity_delta'}).first();
  if(Number(ledger?.q??0)!==q)throw problemBinError('PROBLEM_BIN_STOCK_INCONSISTENT');
- const units=await trx('inventory_units as u').where({'u.shop_id':shopId,'u.lasyncro_variant_id':variantId,'u.current_location_code':bin,'u.status':'quarantined'}).whereNull('u.held_placed_at').where(x=>x.whereExists(trx('problem_bin_registration_operations as r').select(trx.raw('1')).whereRaw('r.shop_id=u.shop_id AND r.lasyncro_unit_id=u.lasyncro_unit_id').whereRaw("r.result->>'problem_bin_location'=u.current_location_code").whereNotExists(trx('problem_bin_registration_resolutions as z').select(trx.raw('1')).whereRaw('z.shop_id=r.shop_id AND z.registration_id=r.operation_id'))).orWhereExists(trx('problem_bin_custody_events as e').join('problem_center_tasks as t',function(){this.on('t.shop_id','e.shop_id').andOn('t.problem_task_id','e.problem_task_id');}).select(trx.raw('1')).whereRaw('e.shop_id=u.shop_id AND e.lasyncro_unit_id=u.lasyncro_unit_id AND e.problem_bin_location=u.current_location_code').whereIn('t.status',['open','investigating']))).count({q:'u.id'}).first();
+ const units=await trx('inventory_units as u').where({'u.shop_id':shopId,'u.lasyncro_variant_id':variantId,'u.current_location_code':bin,'u.status':'quarantined'}).whereNull('u.held_placed_at').where(x=>x.whereExists(trx('problem_bin_registration_operations as r').select(trx.raw('1')).whereRaw('r.shop_id=u.shop_id AND r.lasyncro_unit_id=u.lasyncro_unit_id').whereRaw("r.result->>'problem_bin_location'=u.current_location_code").whereNotExists(trx('problem_bin_registration_resolutions as z').select(trx.raw('1')).whereRaw('z.shop_id=r.shop_id AND z.registration_id=r.operation_id'))).orWhereExists(trx('problem_bin_custody_events as e').join('problem_center_tasks as t',function(){this.on('t.shop_id','e.shop_id').andOn('t.problem_task_id','e.problem_task_id');}).select(trx.raw('1')).whereRaw('e.shop_id=u.shop_id AND e.lasyncro_unit_id=u.lasyncro_unit_id AND e.problem_bin_location=u.current_location_code').whereIn('t.status',['open','investigating'])))
+  .whereNotExists(
+    trx('problem_bin_registration_operations as outbound')
+      .select(trx.raw('1'))
+      .whereRaw('outbound.shop_id=u.shop_id')
+      .whereRaw('outbound.lasyncro_unit_id=u.lasyncro_unit_id')
+      .whereRaw("outbound.result->>'custody_basis'='outbound'")
+      .whereRaw("outbound.result->>'problem_bin_location'=u.current_location_code")
+      .whereNotExists(
+        trx('problem_bin_registration_resolutions as settled')
+          .select(trx.raw('1'))
+          .whereRaw('settled.shop_id=outbound.shop_id')
+          .whereRaw('settled.registration_id=outbound.operation_id')
+      )
+  ).count({q:'u.id'}).first();
  if(Number(units?.q??0)!==q)throw problemBinError('PROBLEM_BIN_BACKING_UNEXPLAINED');
 }
+interface OutboundPickProof {
+  pick_scan_id: string;
+  pick_batch_id: string;
+  allocation_id: string;
+  order_id: string;
+  line_item_id: string;
+  variant_id: string;
+  movement_id: string;
+  source_location: string;
+  source_status: string;
+  custody_version: string;
+  exception_cycle_id: string;
+}
+
+async function inspectOutboundRegistration(
+  trx: Knex.Transaction,
+  shopId: number,
+  lsu: string,
+  bin: string,
+  version?: string
+) {
+  // Retain existing exact-barcode ambiguity protection.
+  const productAlias = await trx('variants')
+    .where({ shop_id: shopId })
+    .where(q => q.where('sku', lsu)
+      .orWhere('barcode', lsu)
+      .orWhere('lasyncro_barcode', lsu))
+    .first('lasyncro_variant_id');
+
+  const externalAlias = await trx('external_product_identity_map')
+    .where({ shop_id: shopId })
+    .where(q => q.where('barcode', lsu)
+      .orWhere('external_sku', lsu))
+    .first('lasyncro_variant_id');
+
+  const printAlias = await trx('barcode_print_jobs')
+    .where({ shop_id: shopId, barcode_value: lsu })
+    .first('lasyncro_variant_id');
+
+  if (
+    productAlias || externalAlias || printAlias ||
+    await resolveLocationIdentity(trx, shopId, lsu)
+  ) {
+    throw problemBinError('FREE_STOW_IDENTITY_AMBIGUOUS');
+  }
+
+  const evidence = await trx.raw(
+    'SELECT public.lock_pack_outbound_pick_evidence(?, ?) AS proof',
+    [shopId, lsu]
+  );
+
+  const proof = evidence.rows[0]?.proof as
+    OutboundPickProof | undefined;
+
+  if (!proof || !proof.exception_cycle_id) {
+    throw problemBinError('PACK_OUTBOUND_CUSTODY_UNPROVEN');
+  }
+
+  if (version !== undefined && version !== proof.custody_version) {
+    throw problemBinError('FREE_STOW_CUSTODY_CHANGED');
+  }
+
+  if (proof.source_location === bin) {
+    throw problemBinError('PROBLEM_BIN_CUSTODY_INELIGIBLE');
+  }
+
+  await assertRegistrationHierarchy(
+    trx, shopId, proof.source_location
+  );
+
+  const source = await trx('warehouse_locations')
+    .where({
+      shop_id: shopId,
+      location_code: proof.source_location
+    }).first('warehouse_id');
+
+  const destination = await trx('warehouse_locations')
+    .where({
+      shop_id: shopId,
+      location_code: bin
+    }).first('warehouse_id');
+
+  if (!source?.warehouse_id ||
+      source.warehouse_id !== destination?.warehouse_id) {
+    throw problemBinError('PROBLEM_BIN_WAREHOUSE_MISMATCH');
+  }
+
+  const recount = await trx('inventory_recount_lines as l')
+    .join('inventory_recount_tasks as t',
+      't.recount_task_id', 'l.recount_task_id')
+    .where({
+      't.shop_id': shopId,
+      'l.lasyncro_variant_id': proof.variant_id
+    })
+    .whereIn('l.location_code', [proof.source_location, bin])
+    .whereIn('t.status',
+      ['dispatched','claimed','counting','manual_review'])
+    .first();
+
+  if (recount) {
+    throw problemBinError('PROBLEM_BIN_UNDER_RECOUNT');
+  }
+
+  const product = await trx('variants as v')
+    .join('products as p', function () {
+      this.on('p.lasyncro_product_id', 'v.lasyncro_product_id')
+        .andOn('p.shop_id', 'v.shop_id');
+    })
+    .where({
+      'v.shop_id': shopId,
+      'v.lasyncro_variant_id': proof.variant_id
+    })
+    .first(
+      'p.title as product_title',
+      'v.title as variant_title',
+      'v.image_url',
+      'v.sku'
+    );
+
+  return {
+    ...product,
+    ...proof,
+    lasyncro_unit_id: lsu,
+    problem_bin_location: bin,
+    custody_basis: 'outbound' as const
+  };
+}
+
 export async function inspectRegistration(trx: Knex.Transaction, shopId: number, lsu: string, binScan: string, version?: string) {
   await lockStowDestinationHierarchy(trx, shopId);
   const bin = await resolveActiveProblemBin(trx, shopId, binScan);
@@ -47,6 +190,12 @@ export async function inspectRegistration(trx: Knex.Transaction, shopId: number,
   await assertRegistrationHierarchy(trx,shopId,bin.location_code);
   const unit = await trx('inventory_units').where({ shop_id: shopId, lasyncro_unit_id: lsu }).first('status','current_location_code');
   if (!unit) throw problemBinError('PROBLEM_BIN_UNIT_NOT_FOUND',404);
+  if (['picked', 'packed'].includes(unit.status)) {
+    return inspectOutboundRegistration(
+      trx, shopId, lsu, bin.location_code, version
+    );
+  }
+
   const source = unit.status === 'received' && unit.current_location_code == null ? `WH-${shopId}-ROOT` : unit.current_location_code;
   if (!source || source === bin.location_code) throw problemBinError('PROBLEM_BIN_CUSTODY_INELIGIBLE');
   const proof = await inspectProblemBinRegistrationSource(trx, shopId, source, lsu, version);
@@ -70,6 +219,63 @@ export async function registerExactUnit(trx: Knex.Transaction, shopId: number, a
   const proof = await inspectRegistration(trx,shopId,body.lasyncro_unit_id,body.problem_bin_location,body.custody_version);
   // Canonicalize preview, never silently adopt a changed bin identity.
   if (proof.problem_bin_location !== body.problem_bin_location) throw problemBinError('PROBLEM_BIN_SCAN_MISMATCH');
+  if ('custody_basis' in proof &&
+      proof.custody_basis === 'outbound') {
+    // The original Pick movement has already deducted stock.
+    // Registration changes physical custody, not inventory truth.
+    const now = new Date();
+
+    const result = {
+      ...proof,
+      context: 'problem_bin_registration',
+      operation_id: body.operation_id,
+      registration_id: body.operation_id,
+      quantity: 1,
+      movement_ids: []
+    };
+
+    await trx('problem_bin_registration_operations').insert({
+      shop_id: shopId,
+      operation_id: body.operation_id,
+      operator_id: actorId,
+      lasyncro_unit_id: body.lasyncro_unit_id,
+      request: body,
+      result
+    });
+
+    const moved = await trx('inventory_units')
+      .where({
+        shop_id: shopId,
+        lasyncro_unit_id: body.lasyncro_unit_id,
+        lasyncro_variant_id: proof.variant_id,
+        status: proof.source_status
+      })
+      .whereRaw('updated_at::text = ?', [proof.custody_version])
+      .whereNull('current_location_code')
+      .update({
+        status: 'quarantined',
+        current_location_code: proof.problem_bin_location,
+        quarantined_from_location: proof.source_location,
+        quarantined_from_status: proof.source_status,
+        updated_at: now
+      });
+
+    if (moved !== 1) {
+      throw problemBinError('PACK_OUTBOUND_CUSTODY_CHANGED');
+    }
+
+    await writeAuditLog(trx, {
+      shopId,
+      operatorId: actorId,
+      actionType: 'problem_bin_quarantine',
+      entityType: 'inventory_unit',
+      entityId: body.lasyncro_unit_id,
+      metadata: result
+    });
+
+    return result;
+  }
+
   const variantId = proof.variant_id!;
   await trx('inventory_truth').where({ shop_id: shopId, lasyncro_variant_id: variantId }).whereIn('location_code',[proof.source_location,proof.problem_bin_location]).orderBy('location_code').forUpdate().select('*');
   await assertProblemBinBacking(trx,shopId,variantId,proof.problem_bin_location);

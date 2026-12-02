@@ -104,7 +104,78 @@ export type PackDecisionCopy = {
   holdConfirm: (orderRef: string) => string;
 };
 
+// ── Pack exception cycles (SF-PACK-PROBLEM-CENTER-UNIFICATION-001) ─────────────
+
+/** One affected order line of a Pack exception cycle (GET /wms/problem-center pack_cycles). */
+export type PackCycleLine = {
+  lasyncro_line_item_id: string;
+  exception_type: string;
+  product_title: string | null;
+  variant_title: string | null;
+  sku: string | null;
+  quantity: number;
+  source_exception_ids?: string[];
+  problem_task_ids?: string[];
+  /** The exact LSUs reported defective on this line. */
+  defect_units?: string[];
+  replacement_required?: number;
+  replacement_acquired?: number;
+};
+
+export type PackCycleRegistration = {
+  registration_id: string;
+  lasyncro_unit_id: string;
+  problem_bin_location: string;
+  lasyncro_line_item_id?: string | null;
+};
+
+/**
+ * An outstanding Pack exception cycle: one canonical queue entry. Display only —
+ * the host's Resolve / Confirm and Replacement Finder stay authoritative.
+ */
+export type PackCycle = {
+  exception_cycle_id: string;
+  lasyncro_order_id: string;
+  external_order_id: string | null;
+  pick_batch_id: string;
+  raised_at: string;
+  cancelled?: boolean;
+  /** Problem tasks owned by this cycle; only these are folded into the entry. */
+  claimed_problem_task_ids?: string[];
+  outbound_registrations?: PackCycleRegistration[];
+  recount_candidates?: { source_exception_id: string; recount_line_id: string; recount_task_id: string; location_code: string; variance: number; counted_at: string }[];
+  lines: PackCycleLine[];
+  /** Host-held receipt: Confirm succeeded and the cycle left the projection. */
+  resolved_locally?: boolean;
+};
+
+export const packOrderRef = (c: Pick<PackCycle, 'external_order_id' | 'lasyncro_order_id'>) =>
+  c.external_order_id ? `#${c.external_order_id}` : c.lasyncro_order_id.slice(0, 8).toUpperCase();
+
+/** Product name with a meaningful variant ("Default Title" is not one). */
+export function lineName(l: Pick<PackCycleLine, 'product_title' | 'variant_title' | 'sku'>): string {
+  const variant = l.variant_title && l.variant_title !== 'Default Title' ? l.variant_title : null;
+  if (l.product_title && variant) return `${l.product_title} — ${variant}`;
+  return l.product_title ?? variant ?? l.sku ?? 'Item';
+}
+
+export const PACK_PROBLEM_LABEL: Record<string, string> = {
+  item_missing: 'Missing item', short_pick: 'Missing item',
+  product_defect: 'Damaged product', packaging_defect: 'Damaged packaging',
+};
+
+/** The single next step for a cycle, from projected facts only. */
+export function packCycleNext(c: PackCycle): string {
+  if (c.resolved_locally) return 'Resolved · back in the Pack queue';
+  if (c.cancelled) return 'Next: recover the set-aside item';
+  if ((c.outbound_registrations ?? []).length > 0) return 'Next: check the item’s condition';
+  const short = c.lines.some((l) => (l.replacement_acquired ?? 0) < (l.replacement_required ?? 0));
+  return short ? 'Next: find the item or a replacement' : 'Next: check and resolve';
+}
+
 export type OperationalState =
+  | 'pack_blocked'
+  | 'order_cancelled'
   | 'needs_decision'
   | 'awaiting_pack_decision'
   | 'awaiting_stow'
@@ -118,6 +189,8 @@ export type OperationalState =
 export type Bucket = 'decision' | 'awaiting' | 'progress' | 'resolved';
 
 export const BUCKET_OF: Record<OperationalState, Bucket> = {
+  pack_blocked: 'decision',
+  order_cancelled: 'decision',
   needs_decision: 'decision',
   awaiting_pack_decision: 'decision',
   awaiting_stow: 'awaiting',
@@ -130,6 +203,8 @@ export const BUCKET_OF: Record<OperationalState, Bucket> = {
 };
 
 export const STATE_LABEL: Record<OperationalState, string> = {
+  pack_blocked: 'Pack blocked',
+  order_cancelled: 'Order cancelled',
   needs_decision: 'Needs decision',
   awaiting_pack_decision: 'Awaiting pack decision',
   awaiting_stow: 'Awaiting Stow',
@@ -187,7 +262,7 @@ export const typeLabel = (t: string): string =>
 
 // ── Actions ─────────────────────────────────────────────────────────────────
 
-export type ResolutionAction = 're_stow' | 'find_replacement' | 'discard' | 'write_off' | 'quarantine';
+export type ResolutionAction = 'start_shortage_recovery' | 're_stow' | 'find_replacement' | 'discard' | 'write_off' | 'quarantine';
 
 export type ItemAction =
   | {
@@ -304,6 +379,8 @@ function resolveActionSpec(
   switch (action) {
     case 're_stow':
       return { kind: 'resolve', action, tone, label: 'Re-stow', hint: 'The unit is sellable — creates a recovery Stow task to place it in a bin.' };
+    case 'start_shortage_recovery':
+      return { kind: 'resolve', action, tone, label: 'Find replacement', hint: 'Locate and collect the missing items or replacements for this order.' };
     case 'find_replacement':
       return { kind: 'resolve', action, tone, label: 'Find replacement', hint: 'Look for the same SKU at another bin. The exception stays open for investigation.' };
     case 'quarantine':
@@ -326,9 +403,10 @@ export type InventoryNote = {
 
 export type QueueItem = {
   key: string;
-  kind: 'task' | 'pack_decision';
+  kind: 'task' | 'pack_decision' | 'pack_cycle';
   task?: ProblemTask;
   decision?: PackDecisionItem;
+  cycle?: PackCycle;
   name: string;
   sku: string | null;
   stage: StageKey;
@@ -400,7 +478,7 @@ function receiveInventory(t: ProblemTask, state: OperationalState): InventoryNot
   return { text: 'Held · not in inventory', tone: 'muted', track: track(false, false) };
 }
 
-export type BuildOptions = { canResolve: boolean; currentUserId?: number | null; recoverySync?: RecoverySync | null };
+export type BuildOptions = { canStartShortageRecovery?: boolean; canResolve: boolean; currentUserId?: number | null; recoverySync?: RecoverySync | null };
 
 export function taskToItem(t: ProblemTask, opts: BuildOptions): QueueItem {
   const offered = isReceiveUnitTask(t)
@@ -408,9 +486,17 @@ export function taskToItem(t: ProblemTask, opts: BuildOptions): QueueItem {
     : isOpen(t)
       ? genericResolutionActions(t.source, t.exception_type)
       : [];
+  const startShortage = opts.canStartShortageRecovery === true &&
+    isOpen(t) && t.source === 'pick' &&
+    ['item_missing', 'short_pick'].includes(t.exception_type);
+
   const state = taskState(t, offered);
   const stage = STAGE_OF_SOURCE[t.source] ?? 'inventory';
-  const decisionActions = opts.canResolve ? offered.map((a, i) => resolveActionSpec(t, a, i, opts.recoverySync)) : [];
+  const decisionActions = startShortage
+    ? [resolveActionSpec(t, 'start_shortage_recovery', 0)]
+    : opts.canResolve
+      ? offered.map((a, i) => resolveActionSpec(t, a, i, opts.recoverySync))
+      : [];
   const actions: ItemAction[] = [...decisionActions];
   if ((state === 'awaiting_stow' || state === 'stow_in_progress') && t.recovery_stow_task_id) {
     actions.unshift({
@@ -421,7 +507,7 @@ export function taskToItem(t: ProblemTask, opts: BuildOptions): QueueItem {
       hint: 'Scan an eligible storage bin, then this exact unit. A generic product barcode is not accepted.',
     });
   }
-  const awaitingManager = !opts.canResolve && offered.length > 0;
+  const awaitingManager = !startShortage && !opts.canResolve && offered.length > 0;
   const first = actions.find((a) => !(a.kind === 'resolve' && a.unavailable));
   const next =
     state === 'recovered' ? `Recovered at ${t.recovery_stow_location_code ?? 'storage'}`
@@ -445,7 +531,10 @@ export function taskToItem(t: ProblemTask, opts: BuildOptions): QueueItem {
     stageLabel: STAGES.find((s) => s.key === stage)?.label ?? t.source,
     type: typeLabel(t.exception_type),
     qty: t.quantity,
-    location: t.unit_location_code ?? t.problem_bin_location ?? null,
+    location: t.source === 'pick' &&
+      ['item_missing', 'short_pick'].includes(t.exception_type)
+      ? null
+      : t.unit_location_code ?? t.problem_bin_location ?? null,
     createdAt: t.created_at,
     state,
     bucket: BUCKET_OF[state],
@@ -507,6 +596,63 @@ export function decisionToItem(d: PackDecisionItem, opts: BuildOptions, copy?: P
     searchText: [d.item_label, d.sku, d.order_ref, d.batch_ref, typeLabel(d.exception_type)]
       .filter(Boolean).join(' ').toLowerCase(),
   };
+}
+
+/**
+ * One queue entry per Pack exception cycle. It never carries generic actions:
+ * the cycle is changed only through the host's Pack resolution journey (the
+ * backend also refuses generic resolution of cycle-owned tasks).
+ */
+export function cycleToItem(c: PackCycle): QueueItem {
+  const first = c.lines[0];
+  const name = first ? lineName(first) : `Order ${packOrderRef(c)}`;
+  const extra = c.lines.length > 1 ? ` +${c.lines.length - 1} more` : '';
+  const types = [...new Set(c.lines.map((l) => PACK_PROBLEM_LABEL[l.exception_type] ?? typeLabel(l.exception_type)))];
+  const qty = c.lines.reduce((n, l) => n + (l.replacement_required ?? 0), 0) || c.lines.length;
+  const regs = c.outbound_registrations ?? [];
+  const state: OperationalState = c.resolved_locally ? 'resolved' : c.cancelled ? 'order_cancelled' : 'pack_blocked';
+  return {
+    key: `pack-cycle:${c.exception_cycle_id}`,
+    kind: 'pack_cycle',
+    cycle: c,
+    name: `${name}${extra}`,
+    sku: first?.sku ?? null,
+    stage: 'pack',
+    stageLabel: 'Pack',
+    type: types.length === 1 ? types[0] : 'Several problems',
+    qty,
+    location: regs[0]?.problem_bin_location ?? null,
+    createdAt: c.raised_at,
+    state,
+    bucket: BUCKET_OF[state],
+    actions: [],
+    awaitingManager: false,
+    next: packCycleNext(c),
+    mine: false,
+    inventory: null,
+    searchText: [
+      name, packOrderRef(c), c.external_order_id, ...c.lines.flatMap((l) => [lineName(l), l.sku, ...(l.defect_units ?? [])]),
+      ...regs.flatMap((r) => [r.lasyncro_unit_id, r.problem_bin_location]), ...types, 'pack',
+    ].filter(Boolean).join(' ').toLowerCase(),
+  };
+}
+
+/**
+ * The unified queue. A task is folded into its cycle ONLY when the cycle
+ * claims its exact problem_task_id and the task is still open; nothing is
+ * hidden by source or type. Without cycle data (no Problem Center access) the
+ * plain tasks remain.
+ */
+export function buildQueue(
+  tasks: ProblemTask[], cycles: PackCycle[], decisions: PackDecisionItem[],
+  opts: BuildOptions, copy?: PackDecisionCopy,
+): QueueItem[] {
+  const claimed = new Set(cycles.filter((c) => !c.resolved_locally).flatMap((c) => c.claimed_problem_task_ids ?? []));
+  return [
+    ...cycles.map(cycleToItem),
+    ...tasks.filter((t) => !(claimed.has(t.problem_task_id) && isOpen(t))).map((t) => taskToItem(t, opts)),
+    ...decisions.map((d) => decisionToItem(d, opts, copy)),
+  ];
 }
 
 // ── Filtering / sorting ─────────────────────────────────────────────────────

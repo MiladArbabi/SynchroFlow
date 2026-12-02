@@ -23,6 +23,9 @@ export async function settleExactRegistration(trx: Knex.Transaction, shopId: num
   }
   const reg = await trx('problem_bin_registration_operations').where({shop_id:shopId,operation_id:body.registration_id}).first();
   if (!reg || reg.lasyncro_unit_id !== body.lasyncro_unit_id) throw problemBinError('PROBLEM_BIN_REGISTRATION_NOT_FOUND',404);
+  if (reg.result.custody_basis === 'outbound') {
+    throw problemBinError('PACK_OUTBOUND_ATOMIC_RESOLUTION_REQUIRED',409);
+  }
   const unit = await trx('inventory_units').where({shop_id:shopId,lasyncro_unit_id:body.lasyncro_unit_id}).forUpdate().first('*');
   if (await trx('problem_bin_registration_resolutions').where({shop_id:shopId,registration_id:body.registration_id}).first()) throw problemBinError('PROBLEM_BIN_ALREADY_SETTLED');
   const bin = reg.result.problem_bin_location;
