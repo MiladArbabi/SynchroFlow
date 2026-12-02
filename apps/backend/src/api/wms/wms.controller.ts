@@ -4,7 +4,7 @@ import { registrationEnabled } from '../../services/inventory/problemBinRegistra
 import { requireProblemCenterAccess } from '../../services/permissions/problemCenterAccess.service.js';
 import { readPickCommittedOutcome, PickOutcomeReadError } from '../../services/wms/pickCommittedOutcome.service.js';
 import { quarantineStowUnit } from '../../services/wms/stowQuarantine.service.js';
-import { isProblemBinQuarantineEnabled, quarantineUnitToProblemBin, QUARANTINE_REASONS, type QuarantineReason } from '../../services/inventory/problemBinQuarantine.service.js';
+import { isProblemBinQuarantineEnabled, QUARANTINE_REASONS, type QuarantineReason } from '../../services/inventory/problemBinQuarantine.service.js';
 import { resolveProblemBinIncident, grantProblemSolver, revokeProblemSolver, listProblemSolvers, WRITE_OFF_REASONS, type WriteOffReason } from '../../services/inventory/problemBinResolution.service.js';
 import { resolveActiveProblemBin } from '../../services/wms/receiveHeldCustody.service.js';
 import { assertStowDestinationEligible, lockStowDestinationHierarchy, StowDestinationEligibilityError } from '../../services/wms/stowDestinationEligibility.service.js';
@@ -5799,6 +5799,11 @@ export const httpGetProblemTasks = async (req: Request, res: Response) => {
         .leftJoin('inventory_units as iu', function joinHeldUnit() {
           this.on('iu.lasyncro_unit_id', '=', 'pct.lasyncro_unit_id').andOn('iu.shop_id', '=', 'pct.shop_id');
         })
+        .leftJoin('problem_bin_physical_presence as presence', function joinActivePresence() {
+          this.on('presence.shop_id', '=', 'pct.shop_id')
+            .andOn('presence.lasyncro_unit_id', '=', 'pct.lasyncro_unit_id')
+            .andOnNull('presence.collected_at');
+        })
         // The held unit's originating Receive job, through the same unit →
         // line → job lineage the I2 resolve service checks. Unique keys only
         // (unit id, line PK, job PK): at most one row each, cardinality unchanged.
@@ -5839,6 +5844,7 @@ export const httpGetProblemTasks = async (req: Request, res: Response) => {
           'pct.exception_type',
           'pct.quantity',
           'pct.problem_bin_location',
+          'presence.location_code as registered_problem_bin_location',
           'pct.assigned_operator_id',
           'pct.claimed_by',
           'pct.notes as prob_label',
@@ -5910,8 +5916,23 @@ export const httpGetProblemTasks = async (req: Request, res: Response) => {
           ...(r.result.representation==='whole_cohort'?{member_ids:r.result.member_ids,cohort_fingerprint:r.result.cohort_fingerprint,settlement_scope:'whole_cohort'}:{}),problem_bin_location:r.result.problem_bin_location,
           quantity:r.remaining_quantity,original_quantity:r.original_quantity,remaining_quantity:r.remaining_quantity,released_quantity:r.released_quantity,written_off_quantity:r.written_off_quantity,expected_version:r.version,product_title:r.result.product_title,
         }:{id:r.operation_id,kind:'registration',lasyncro_unit_id:r.lasyncro_unit_id,problem_bin_location:r.result.problem_bin_location,quantity:1,product_title:r.result.product_title});
-        const legacy = await trx('problem_bin_custody_events as e').join('problem_center_tasks as t',function(){this.on('t.shop_id','e.shop_id').andOn('t.problem_task_id','e.problem_task_id');}).where({'e.shop_id':shopId}).whereIn('t.status',['open','investigating']).select('t.problem_task_id','e.lasyncro_unit_id','e.problem_bin_location');
-        for (const r of legacy) custody.push({id:r.problem_task_id,kind:'legacy',lasyncro_unit_id:r.lasyncro_unit_id,problem_bin_location:r.problem_bin_location,quantity:1});
+        const legacy = await trx('problem_bin_custody_events as e')
+          .join('problem_center_tasks as t', function joinLegacyTask() {
+            this.on('t.shop_id', '=', 'e.shop_id').andOn('t.problem_task_id', '=', 'e.problem_task_id');
+          })
+          .leftJoin('problem_bin_physical_presence as presence', function joinLegacyPresence() {
+            this.on('presence.shop_id', '=', 'e.shop_id')
+              .andOn('presence.lasyncro_unit_id', '=', 'e.lasyncro_unit_id')
+              .andOnNull('presence.collected_at');
+          })
+          .where({ 'e.shop_id': shopId }).whereIn('t.status', ['open', 'investigating'])
+          .select('t.problem_task_id', 'e.lasyncro_unit_id', 'e.problem_bin_location',
+            'presence.location_code as registered_problem_bin_location');
+        for (const row of legacy) custody.push({
+          id: row.problem_task_id, kind: 'legacy', lasyncro_unit_id: row.lasyncro_unit_id,
+          problem_bin_location: row.problem_bin_location,
+          registered_problem_bin_location: row.registered_problem_bin_location, quantity: 1,
+        });
       }
       return { rows: await query, custody, recoverySync: { available: sync.available, reason: sync.reason } };
     });
@@ -6799,19 +6820,6 @@ export const httpResolveProblemBin = async (req: Request, res: Response) => {
     console.error('[PROBLEM_BIN_RESOLVE_FAILED]', { shopId, error: error.message });
     return res.status(500).json({ error: 'Unable to resolve the Problem Bin. Retry the scan.' });
   }
-};
-
-/** Free Scan: no operational task required. */
-export const httpQuarantineProblemBin = async (req: Request, res: Response) => {
-  if (!isProblemBinQuarantineEnabled()) return res.status(409).json(PROBLEM_BIN_DISABLED);
-  const shopId = req.user?.shopId;
-  const userId = req.user?.userId;
-  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
-  const body = parseQuarantineBody(req.body);
-  if (!body) return res.status(400).json({ error: QUARANTINE_BODY_ERROR });
-  return runProblemBinWrite(res, shopId, { context: 'free_scan' }, (trx) => quarantineUnitToProblemBin(trx, {
-    shopId, actorId: userId, lasyncroUnitId: body.lsu, problemBinScan: body.bin, deviceEventId: body.eventId,
-    quarantineReason: body.reason }));
 };
 
 // SCAN-ACT-01 RC-01 (#1328) — authoritative Free Scan quarantine outcome read.

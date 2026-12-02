@@ -20,7 +20,7 @@ export default function FreeScanModeDialog({ suspended = false, onClose, onSelec
   const modes = [
     { label: 'Free Stow', icon: Archive, disabled: commerciallyLocked || !stowAvailable, hint: commerciallyLocked ? 'Core required · Not available yet' : stowAvailable ? 'Move stock between locations' : 'Not available yet', mode: 'stow' },
     { label: 'Register into Problem Bin', icon: TriangleAlert, disabled: !reportAvailable && !commerciallyLocked,
-      hint: recoveryState === 'pending' ? 'Confirmation pending' : recoveryState === 'unavailable' ? 'Check previous report' : commerciallyLocked ? 'Core required · availability not verified' : reportAvailable ? 'Register stock in a Problem Bin.' : 'Reporting unavailable', mode: 'problem' },
+      hint: recoveryState === 'pending' ? 'Confirmation pending' : recoveryState === 'unavailable' ? 'Check previous report' : commerciallyLocked ? 'Core required · availability not verified' : reportAvailable ? 'Register or collect items at a Problem Bin.' : 'Reporting unavailable', mode: 'problem' },
     { label: 'Reconcile Inventory', icon: ClipboardList, disabled: !canReconcile,
       hint: !canReconcile ? (commerciallyLocked ? 'Core required · Restricted to your role' : 'Restricted to your role') : recountLocked ? 'Core required' : 'Review or start a count', mode: 'reconcile' },
     { label: 'Scan Info', icon: Info, disabled: false, hint: 'Look up a barcode', mode: 'info' },

@@ -19,6 +19,7 @@ export type ProblemTask = {
   quantity: number;
   prob_label: string | null;
   problem_bin_location: string | null;
+  registered_problem_bin_location?: string | null;
   status: ProblemTaskStatus;
   created_at: string;
   variant_title?: string | null;

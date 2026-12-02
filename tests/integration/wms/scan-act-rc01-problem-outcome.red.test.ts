@@ -160,12 +160,17 @@ async function state(shopId: number) {
   }));
 }
 
-/** Commit one free-scan quarantine through the existing API; returns the 200 body. */
-async function commitQuarantine(app: ReturnType<typeof createApp>, f: Fixture, token: string, deviceEventId: string) {
-  const res = await request(app).post('/api/v1/wms/problem-bin/quarantine').set('Authorization', `Bearer ${token}`)
-    .send({ lasyncro_unit_id: f.lasyncroUnitIds[0], problem_bin_location: PROBLEM, quarantine_reason: 'routine', device_event_id: deviceEventId });
-  precondition(res.status === 200 && res.body?.replayed === false, `free-scan quarantine committed (got ${res.status} ${JSON.stringify(res.body)})`);
-  return res.body;
+ /** Produce a historical custody receipt through the real service. */
+async function commitQuarantine(f: Fixture, deviceEventId: string) {
+  const result = await withTenant(f.shopId, async trx => {
+    await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+    return quarantineUnitToProblemBin(trx, {
+      shopId: f.shopId, actorId: f.operatorId, lasyncroUnitId: f.lasyncroUnitIds[0],
+      problemBinScan: PROBLEM, deviceEventId, quarantineReason: 'routine',
+    });
+  });
+  precondition(result.replayed === false, 'historical quarantine committed');
+  return result;
 }
 const receipt = (f: Fixture, deviceEventId: string) => withTenant(f.shopId, trx =>
   trx('problem_bin_custody_events').where({ shop_id: f.shopId, device_event_id: deviceEventId }).first());
@@ -179,7 +184,7 @@ describe('SCAN-ACT-01 RC-01 — Problem Bin operation outcome (RED)', () => {
   it('RED-01 recorded: committed free-scan quarantine reads back as recorded, attributable, with zero writes', async () => {
     const app = createApp(); const f = await setupStowed(); const token = await tokenFor(f.shopId, f.operatorId);
     const deviceEventId = crypto.randomUUID();
-    const committed = await commitQuarantine(app, f, token, deviceEventId);
+    const committed = await commitQuarantine(f, deviceEventId);
     const row = await receipt(f, deviceEventId);
     precondition(row && row.operator_id === f.operatorId, 'custody receipt persisted for this operation and actor');
     const before = await state(f.shopId);
@@ -210,7 +215,7 @@ describe('SCAN-ACT-01 RC-01 — Problem Bin operation outcome (RED)', () => {
   it('RED-03 isolation: other actors and tenants get the unknown-UUID response; unauthorized callers stay 401/403', async () => {
     const app = createApp(); const f = await setupStowed(); const ownerToken = await tokenFor(f.shopId, f.operatorId);
     const deviceEventId = crypto.randomUUID();
-    const committed = await commitQuarantine(app, f, ownerToken, deviceEventId);
+    const committed = await commitQuarantine(f, deviceEventId);
     const sameShopActor = await addUser(f.shopId, 'rc01-other-actor');
     const otherActorToken = await tokenFor(f.shopId, sameShopActor);
     const other = await createShopWithUser('rc01-other-tenant');
@@ -252,7 +257,7 @@ describe('SCAN-ACT-01 RC-01 — Problem Bin operation outcome (RED)', () => {
   it('RED-04 flag off: a receipt committed while enabled stays readable after the write flag is disabled', async () => {
     const app = createApp(); const f = await setupStowed(); const token = await tokenFor(f.shopId, f.operatorId);
     const deviceEventId = crypto.randomUUID();
-    await commitQuarantine(app, f, token, deviceEventId);
+    await commitQuarantine(f, deviceEventId);
     const row = await receipt(f, deviceEventId);
     precondition(row, 'custody receipt persisted while the flag was enabled');
     delete process.env[FLAG];
@@ -331,7 +336,7 @@ describe('RC06B Starter Scan Info and downgrade boundaries', () => {
   for(const term of ['unit_cost','reserved_quantity','receive_job','order_id','customer','movements']) expect(JSON.stringify(out.body)).not.toContain(term);
   expect((await request(app).get('/api/v1/wms/batches').set('Authorization',`Bearer ${token}`)).status).toBe(403);
   expect((await request(app).post('/api/v1/wms/recount-tasks').set('Authorization',`Bearer ${token}`).send({})).status).toBe(403);
-  expect((await request(app).post('/api/v1/wms/problem-bin/quarantine').set('Authorization',`Bearer ${token}`).send({})).status).toBe(403);
+  expect((await request(app).post('/api/v1/wms/problem-bin/physical-presence').set('Authorization',`Bearer ${token}`).send({})).status).toBe(403);
   const other = await createShopWithUser('rc06b-isolation'); const otherToken = await tokenFor(other.shopId,other.operatorId);
   const hidden = await request(app).get('/api/v1/wms/scan-info').query({scan:f.lasyncroUnitIds[0]}).set('Authorization',`Bearer ${otherToken}`);
   expect(hidden.status).toBe(200);expect(hidden.body).toEqual({status:'not_found',matches:[]});
@@ -349,11 +354,11 @@ describe('RC06B Starter Scan Info and downgrade boundaries', () => {
   expect(out.status).toBe(200);expect(out.body.status).toBe('ambiguous');expect(out.body.matches).toHaveLength(2);
   expect((await request(app).post('/api/v1/wms/recount-tasks').set('Authorization',`Bearer ${token}`).send({})).status).toBe(403);
   delete process.env[FLAG];
-  expect((await request(app).post('/api/v1/wms/problem-bin/quarantine').set('Authorization',`Bearer ${token}`).send({})).status).toBe(409);
+  expect((await request(app).post('/api/v1/wms/problem-bin/quarantine').set('Authorization',`Bearer ${token}`).send({})).status).toBe(404);
  });
  it('downgrade preserves only same actor receipt GET, never paid writes', async()=>{
   const app=createApp();const f=await setupStowed();const token=await tokenFor(f.shopId,f.operatorId);const id=crypto.randomUUID();
-  await commitQuarantine(app,f,token,id);
+  await commitQuarantine(f, id);
   const otherId=await addUser(f.shopId,'rc06b-other');await tokenFor(f.shopId,otherId);
   await withTenant(f.shopId,trx=>trx('shop_subscriptions').where({shop_id:f.shopId}).update({tier:'starter'}));
   const starter=issueTestToken({shopId:f.shopId,userId:f.operatorId,tier:'starter',roles:['operator']});
@@ -363,7 +368,7 @@ describe('RC06B Starter Scan Info and downgrade boundaries', () => {
   expect(own.status).toBe(200);expect(own.body.status).toBe('recorded');
   const hidden=await request(app).get(OUTCOME(id)).set('Authorization',`Bearer ${other}`);
   expect(hidden.status).toBe(200);expect(hidden.body).toEqual(unresolved(id));
-  expect((await request(app).post('/api/v1/wms/problem-bin/quarantine').set('Authorization',`Bearer ${starter}`).send({})).status).toBe(403);
+  expect((await request(app).post('/api/v1/wms/problem-bin/physical-presence').set('Authorization',`Bearer ${starter}`).send({})).status).toBe(403);
   expect(await state(f.shopId)).toEqual(before);
  });
 });

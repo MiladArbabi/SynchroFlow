@@ -13,6 +13,16 @@
 
 ## 1. Purpose & Product Philosophy
 
+### Problem Bin physical whereabouts registry
+
+The owner-ratified SF-SCAN-ACT contract governs new Problem Bin registration and collection. Operational workflows create exceptions and own inventory and order consequences. Problem Center manages and resolves those exceptions. Replacement Finder locates missing items or replacements.
+
+To register physical presence, scan the Problem Bin, then scan the identifiable item and continue. Registration can precede an exception. Problem Center displays the active bin for exceptions with a matching verified item identity. To collect an item, scan it when physically collected. Collection ends the active registration and leaves any associated exception open for independent resolution.
+
+Registration and collection change only registry state. They preserve inventory truth, stock quantities, movements, reservations, orders, tasks, and exception state. Admission uses verified item and bin identity within the operator's tenant, independently of Free Stow eligibility, warehouse tasks, reservations, and accounting consistency. Registry operations record the operator and support duplicate-safe scans and interrupted-operation recovery.
+
+Historical custody and workflow-owned quarantine and accounting are governed by their respective workflows. The live implementation sections below describe those existing paths. The registry contract supersedes earlier conflicting registration decisions. Migration 0249 stores registry history without a historical backfill. The scan flow retains the pending operation ID before submitting and retries that same operation after an interruption. If warehouse write access changes, the operator can still confirm a recorded receipt from Free Scan.
+
 The Problem Center is LaSyncro's pre-shipment physical warehouse exception triage surface. It is the canonical merchant-facing destination for execution exceptions raised while inventory moves through Receive → Stow → Pick → Pack.
 
 **Core principle:** Warehouse execution exceptions from receive, stow, pick, and pack are resolved through the Problem Center. Post-shipment return and recovery problems belong to the Returns module, not the Problem Center.

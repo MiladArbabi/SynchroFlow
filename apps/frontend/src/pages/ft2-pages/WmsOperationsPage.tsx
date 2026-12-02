@@ -1,12 +1,12 @@
 import { createRecountRecovery } from '../wms/recountRecoveryApi';
 import type { RecountRecovery } from '../../../../../modules/wms/src/ui/recountPendingRecovery';
-import { resolvePendingProblemBinOperation, type PendingProblemBinOperation } from '../../../../../modules/wms/src/ui/problemBinPendingRecovery';
+import { resolvePendingProblemBinOperation } from '../../../../../modules/wms/src/ui/problemBinPendingRecovery';
 import { resolveProblemBinOutcome } from '../wms/problemBinApi';
-import { previewProblemBinAggregate, identifyProblemBinProduct, previewProblemBinRegistration, registerProblemBinExact, getProblemBinRegistrationOutcome } from '../wms/problemBinApi';
+import { createPhysicalPresenceAdapter, getProblemBinRegistrationOutcome } from '../wms/problemBinApi';
 import { readPendingFreeStow, submitFreeStowOperation, recoverFreeStowOperation, resolvePendingFreeStowOperation, type FreeStowRecovery } from '../../../../../modules/wms/src/ui/freeStowPendingRecovery';
 import { previewFreeStow, placeFreeStow, getFreeStowOutcome, resolveFreeStowOutcome } from '../wms/freeStowApi';
 import { getSessionGeneration } from 'utils/authStore';
-import { readPendingProblemBin, submitProblemBinOperation, recoverProblemBinOperation, type ProblemBinRecovery } from '@lasyncro/wms';
+import { readPendingProblemBin, recoverProblemBinOperation, type ProblemBinRecovery } from '@lasyncro/wms';
 import { readPendingPick, withPickPendingLock, savePendingPick, clearPendingPick, matchesPickReceipt, pickOutcomeSelector, isUncertainPickOutcome, type PickReceipt } from '@lasyncro/wms';
 /* eslint-disable @typescript-eslint/no-unused-vars */
 // apps/frontend/src/pages/ft2-pages/WmsOperationsPage.tsx
@@ -18,7 +18,7 @@ import {
   useWebPush,
 } from '@lasyncro/wms';
 import { useWms } from '../wms/useWms';
-import { quarantineProblemBinUnit, quarantineStowUnit, resolveProblemBin, getProblemBinOperationOutcome } from '../wms/problemBinApi';
+import { quarantineStowUnit, resolveProblemBin, getProblemBinOperationOutcome } from '../wms/problemBinApi';
 import { useSpotlight } from '../../hooks/useSpotlight';
 import useConfig from 'hooks/useConfig';
 import { useReadyToPack } from '../wms/useReadyToPack';
@@ -95,7 +95,7 @@ export default function WmsOperationsPage() {
   const { state: { isOpsConsoleOpen } } = useConfig();
   const [recountUpgradeOpen, setRecountUpgradeOpen] = useState(false);
   const {
-    data, isLoading, isError, refetch, stowTasks, problemBinEnabled = false, problemBinRegistrationEnabled = false, problemBinAggregateEnabled = false,
+    data, isLoading, isError, refetch, stowTasks,
     openReceiveJobs, recountTasks, recountLocked, recountTasksSettled,
     recountRecoveryReadable = !recountLocked,
     refreshRecountTasks,
@@ -220,80 +220,25 @@ export default function WmsOperationsPage() {
       }
     };
   },[problemScopeKey,problemAuthGeneration,user?.shop_id,currentUserId]);
-  const problemWriteAccess=useRef({
-    exact:problemBinRegistrationEnabled,
-    quantity:problemBinAggregateEnabled,
-    legacy:problemBinEnabled
-  });
-  problemWriteAccess.current={
-    exact:problemBinRegistrationEnabled,
-    quantity:problemBinAggregateEnabled,
-    legacy:problemBinEnabled
-  };
+  const physicalPresence = useMemo(() => {
+    if (!user?.shop_id || !currentUserId) return undefined;
+    const token = problemScopeRef.current.token;
+    return createPhysicalPresenceAdapter(problemScopeKey, problemAuthGeneration,
+      () => problemHostMounted.current && problemScopeRef.current.token === token &&
+        getSessionGeneration() === problemAuthGeneration);
+  }, [problemScopeKey, user?.shop_id, currentUserId, problemAuthGeneration]);
+
   const problemBinRecovery = useMemo<ProblemBinRecovery>(() => {
     const scope = { shopId: Number(user?.shop_id), userId: Number(currentUserId) };
     const token = problemScopeRef.current.token;
     const current = () => problemHostMounted.current && problemScopeRef.current.token === token && getSessionGeneration() === problemAuthGeneration;
+    const retired = async (): Promise<never> => { throw new Error('Use the physical presence registry.'); };
     return {
       scopeKey: `${problemScopeKey}:${problemAuthGeneration}`,
-      writesEnabled: problemBinRegistrationEnabled,
-      registration: {
-        preview: async (lsu,bin) => { if (!current()) throw new Error('Account changed.'); const r=await previewProblemBinRegistration(lsu,bin); if(!current())throw new Error('Account changed.');return r; },
-        aggregate: problemBinAggregateEnabled?{
-          identify:async scan=>{if(!current())throw new Error('Account changed.');const r=await identifyProblemBinProduct(scan);if(!current())throw new Error('Account changed.');return r;},
-          preview:async(product,source,bin)=>{if(!current())throw new Error('Account changed.');const r=await previewProblemBinAggregate(product,source,bin);if(!current())throw new Error('Account changed.');return r;},
-        }:undefined,
-        submit: async (body,replacement,observe) => {
-          const writable=()=>current()&&navigator.onLine
-            &&problemWriteAccess.current.exact
-            &&(body.mode==='exact'||problemWriteAccess.current.quantity);
-
-          if(!writable())throw new Error('Registration unavailable.');
-
-          const pending:PendingProblemBinOperation={
-            version:2,...scope,context:'free_scan',body
-          };
-
-          await submitProblemBinOperation(
-            pending,
-            async request=>{
-              observe?.(pending);
-              if(!writable())throw new Error('Registration unavailable.');
-              return registerProblemBinExact(request);
-            },
-            getProblemBinRegistrationOutcome,current,
-            replacement?{pending:replacement,resolve:resolveProblemBinOutcome}:undefined
-          );
-        },
-      },
+      writesEnabled: false,
+      registration: { preview: retired, submit: retired },
       read: () => { if (!current()) throw new Error('Account changed. Reopen Problem Bin recovery.'); return readPendingProblemBin(scope); },
-      submit: async (lsu,bin,reason,replacement,observe) => {
-        const writable=()=>current()&&navigator.onLine&&problemWriteAccess.current.legacy;
-        if(!writable())throw new Error('New Problem Bin reports are unavailable.');
-
-        const pending:PendingProblemBinOperation={
-          version:1,...scope,context:'free_scan',body:{
-            device_event_id:crypto.randomUUID(),
-            lasyncro_unit_id:lsu,
-            problem_bin_location:bin,
-            quarantine_reason:reason
-          }
-        };
-
-        await submitProblemBinOperation(
-          pending,
-          async body=>{
-            observe?.(pending);
-            if(!writable())throw new Error('New Problem Bin reports are unavailable.');
-            return quarantineProblemBinUnit(
-              body.lasyncro_unit_id,body.problem_bin_location,
-              body.device_event_id,body.quarantine_reason
-            );
-          },
-          getProblemBinOperationOutcome,current,
-          replacement?{pending:replacement,resolve:resolveProblemBinOutcome}:undefined
-        );
-      },
+      submit: retired,
       probeConnection: async()=>{
         if(!current()||!navigator.onLine)
           throw new Error('Connection unavailable.');
@@ -311,11 +256,11 @@ export default function WmsOperationsPage() {
       },
       resolve: options=>resolvePendingProblemBinOperation(
         scope,resolveProblemBinOutcome,current,
-        {...options,retainNoncommitment:true}
+        {...options,retainNoncommitment:false}
       ),
       check: () => recoverProblemBinOperation(scope, readPendingProblemBin(scope)?.version === 2 ? getProblemBinRegistrationOutcome : getProblemBinOperationOutcome, current),
     };
-  }, [problemScopeKey, user?.shop_id, currentUserId, problemBinEnabled, problemBinRegistrationEnabled, problemBinAggregateEnabled, problemAuthGeneration]);
+  }, [problemScopeKey, user?.shop_id, currentUserId, problemAuthGeneration]);
 
   const freeStowReadyKey = `${problemScopeKey}:${problemAuthGeneration}`;
   const [freeStowReadiness,setFreeStowReadiness] = useState<{key:string;enabled:boolean}|null>(null);
@@ -1859,11 +1804,10 @@ export default function WmsOperationsPage() {
       onClaimStowTask={handleClaimStowTask}
       onConfirmStow={handleConfirmStow}
       onQuarantineStow={quarantineStowUnit}
-      problemBinEnabled={problemBinRegistrationEnabled}
+      physicalPresence={physicalPresence}
       problemBinRecovery={problemBinRecovery}
       freeStowRecovery={freeStowRecovery}
       onResolveProblemBin={resolveProblemBin}
-      onQuarantineProblemBin={quarantineProblemBinUnit}
       onFetchStowTasks={handleFetchStowTasks}
       onFetchStowPlacements={handleFetchStowPlacements}
       onResolveLocation={handleResolveLocation}

@@ -207,8 +207,9 @@ describe('Problem Bin gate and authentication', () => {
     await expect(quarantineFree(freeInput(f))).rejects.toMatchObject({ errorCode: 'PROBLEM_BIN_QUARANTINE_DISABLED' });
     const token = await tokenFor(f); const app = createApp();
     const body = { lasyncro_unit_id: f.lasyncroUnitIds[0], problem_bin_location: PROBLEM, quarantine_reason: 'routine', device_event_id: crypto.randomUUID() };
+    const retired = await request(app).post('/api/v1/wms/problem-bin/quarantine').set('Authorization', `Bearer ${token}`).send(body);
+    expect(retired.status).toBe(404);
     for (const res of [
-      await request(app).post('/api/v1/wms/problem-bin/quarantine').set('Authorization', `Bearer ${token}`).send(body),
       await request(app).post(`/api/v1/wms/stow-tasks/${f.taskId}/quarantine`).set('Authorization', `Bearer ${token}`).send(body),
       await request(app).get('/api/v1/wms/problem-bin/resolve').query({ scan: PROBLEM }).set('Authorization', `Bearer ${token}`),
     ]) { expect(res.status).toBe(409); expect(res.body.code).toBe('PROBLEM_BIN_QUARANTINE_DISABLED'); }
@@ -218,7 +219,7 @@ describe('Problem Bin gate and authentication', () => {
   });
   it('rejects anonymous calls', async () => {
     const app = createApp();
-    expect((await request(app).post('/api/v1/wms/problem-bin/quarantine').send({})).status).toBe(401);
+    expect((await request(app).post('/api/v1/wms/problem-bin/physical-presence').send({})).status).toBe(401);
     expect((await request(app).post(`/api/v1/wms/stow-tasks/${crypto.randomUUID()}/quarantine`).send({})).status).toBe(401);
     expect((await request(app).get('/api/v1/wms/problem-bin/status')).status).toBe(401);
   });
@@ -310,7 +311,7 @@ describe('Free Scan — task-independent quarantine', () => {
     const token = await tokenFor(f);
     const productBarcode = await request(createApp()).post('/api/v1/wms/problem-bin/quarantine').set('Authorization', `Bearer ${token}`)
       .send({ lasyncro_unit_id: 'CAP-PRODUCT-BARCODE', problem_bin_location: PROBLEM, quarantine_reason: 'routine', device_event_id: crypto.randomUUID() });
-    expect(productBarcode.status).toBe(400);
+    expect(productBarcode.status).toBe(404);
     expect(await state(f.shopId)).toEqual(before);
   });
 
@@ -352,7 +353,7 @@ describe('Free Scan — task-independent quarantine', () => {
     expect((await state(other.shopId)).events).toHaveLength(0); // RLS: no cross-tenant custody rows
   });
 
-  it('authorized operator Free Scan API: resolves the bin, quarantines and returns the incident', async () => {
+  it('legacy API resolves the bin and the historical service preserves the incident on replay', async () => {
     const f = await setupStowed(); const token = await tokenFor(f); const app = createApp();
     const status = await request(app).get('/api/v1/wms/problem-bin/status').set('Authorization', `Bearer ${token}`);
     expect(status.body).toEqual({ enabled: true });
@@ -360,11 +361,14 @@ describe('Free Scan — task-independent quarantine', () => {
     expect(bin.status).toBe(200); expect(bin.body).toMatchObject({ location_code: PROBLEM });
     const notProblem = await request(app).get('/api/v1/wms/problem-bin/resolve').query({ scan: BIN }).set('Authorization', `Bearer ${token}`);
     expect(notProblem.status).toBe(409);
-    const body = { lasyncro_unit_id: f.lasyncroUnitIds[0], problem_bin_location: PROBLEM, quarantine_reason: 'routine', device_event_id: crypto.randomUUID() };
-    const res = await request(app).post('/api/v1/wms/problem-bin/quarantine').set('Authorization', `Bearer ${token}`).send(body);
-    expect(res.status).toBe(200); expect(res.body).toMatchObject({ source_location: BIN, replayed: false });
-    const replay = await request(app).post('/api/v1/wms/problem-bin/quarantine').set('Authorization', `Bearer ${token}`).send(body);
-    expect(replay.status).toBe(200); expect(replay.body).toMatchObject({ problem_task_id: res.body.problem_task_id, replayed: true });
+    const input = freeInput(f);
+    const retired = await request(app).post('/api/v1/wms/problem-bin/quarantine').set('Authorization', `Bearer ${token}`)
+      .send({ lasyncro_unit_id: input.lasyncroUnitId, problem_bin_location: PROBLEM,
+        quarantine_reason: input.quarantineReason, device_event_id: input.deviceEventId });
+    expect(retired.status).toBe(404);
+    const result = await quarantineFree(input);
+    expect(result).toMatchObject({ source_location: BIN, replayed: false });
+    expect(await quarantineFree(input)).toMatchObject({ problem_task_id: result.problem_task_id, replayed: true });
   });
 });
 

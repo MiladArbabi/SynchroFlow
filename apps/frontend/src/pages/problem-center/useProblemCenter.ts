@@ -51,6 +51,7 @@ export function useProblemCenter(
         quantity:             t.quantity,
         prob_label:           t.prob_label ?? t.notes ?? null,
         problem_bin_location: t.problem_bin_location,
+        registered_problem_bin_location: t.registered_problem_bin_location ?? null,
         status:               t.status,
         created_at:           t.created_at,
         variant_title:        t.variant_title,

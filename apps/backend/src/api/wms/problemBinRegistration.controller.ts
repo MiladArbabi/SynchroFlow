@@ -1,33 +1,15 @@
+import { inProblemBinTransaction, respond } from './problemBinTransaction.js';
 import { lockStowDestinationHierarchy } from '../../services/wms/stowDestinationEligibility.service.js';
 import {
   assertScanActRecoveryRequest,
   recordScanActNoncommitment
 } from '../../services/inventory/scanActTerminalNoncommitment.service.js';
 import type { Request, Response, NextFunction } from 'express';
-import db from '@lasyncro/backend-core/db.js';
-import { registrationEnabled, inspectRegistration, parseRegistrationBody, registerExactUnit, registerAggregateStock, inspectAggregateRegistration, registerCohortStock, inspectCohortRegistration } from '../../services/inventory/problemBinRegistration.service.js';
+import { registrationEnabled, parseRegistrationBody } from '../../services/inventory/problemBinRegistration.service.js';
 import { settleExactRegistration, settleAggregateRegistration, parseAggregateSettlement, parseCohortSettlement, settleCohortRegistration, type ExactSettlementBody } from '../../services/inventory/problemBinRegistrationResolution.service.js';
 import { requireProblemCenterAccess, changeProblemCenterAccess } from '../../services/permissions/problemCenterAccess.service.js';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const scan = (x: unknown): x is string => typeof x === 'string' && x.length > 0 && x.length <= 255 && x.trim() === x;
-export async function inProblemBinTransaction(req: Request, work: (trx: any, shop: number, actor: number) => Promise<unknown>, readonly = false) {
- const shop=req.user?.shopId, actor=req.user?.userId;
- if (!shop || !actor) throw Object.assign(new Error('UNAUTHENTICATED'),{statusCode:401});
- return db.transaction(async trx=> {
-  if (readonly) await trx.raw('SET TRANSACTION READ ONLY');
-  await trx.raw("SELECT set_config('app.current_tenant',?,true)",[String(shop)]);
-  if (!readonly) await trx.raw("SET LOCAL \"synchroflow.projection\" = 'true'");
-  const value=await work(trx,shop,actor);
-  // A best-effort legacy audit helper must never turn an aborted transaction into HTTP success.
-  if(!readonly)await trx.raw('SELECT 1');
-  return value;
- });
-}
-async function respond(req: Request,res: Response,work: (trx:any,s:number,a:number)=>Promise<unknown>,readonly=false) {
- res.set('Cache-Control','no-store');
- try { return res.json(await inProblemBinTransaction(req,work,readonly)); }
- catch(e:any) { return res.status(e.statusCode ?? (['P0001','23505','55P03'].includes(e.code)?409:500)).json({code:e.errorCode ?? 'PROBLEM_BIN_OPERATION_REFUSED',error:e.statusCode?e.message:'Operation could not be confirmed. Do not repeat it; check its outcome.'}); }
-}
 export function requireProblemCenterRoute(fallbackAction: string) {
  return async(req:Request,res:Response,next:NextFunction)=>{
   try { await inProblemBinTransaction(req,(trx,s,a)=>requireProblemCenterAccess(trx,s,a)); return next(); }
@@ -46,20 +28,6 @@ export const httpChangeProblemCenterAccess = (req:Request,res:Response)=>respond
  if(!registrationEnabled() && req.method==='POST') throw Object.assign(new Error('PROBLEM_BIN_REGISTRATION_DISABLED'),{statusCode:409});
  const target=Number(req.params.userId); if(!Number.isSafeInteger(target)||target<=0)throw Object.assign(new Error('INVALID_MEMBER'),{statusCode:400});
  return changeProblemCenterAccess(trx,s,a,target,req.method==='POST');
-});
-export const httpRegistrationPreview = (req:Request,res:Response)=>respond(req,res,async(trx,s,a)=>{
- if(!registrationEnabled())throw Object.assign(new Error('PROBLEM_BIN_REGISTRATION_DISABLED'),{statusCode:409});
- if(req.query.mode==='quantity') {
-  if(req.query.representation==='whole_cohort'){if(Object.keys(req.query).sort().join(',')!=='mode,problem_bin_location,product_scan,representation,source_location'||!scan(req.query.product_scan)||!scan(req.query.source_location)||!scan(req.query.problem_bin_location))throw Object.assign(new Error('INVALID_SCAN'),{statusCode:400});return inspectCohortRegistration(trx,s,a,req.query.product_scan,req.query.source_location,req.query.problem_bin_location);}
-  if(Object.keys(req.query).sort().join(',')!=='mode,problem_bin_location,product_scan,source_location'||!scan(req.query.product_scan)||!scan(req.query.source_location)||!scan(req.query.problem_bin_location))throw Object.assign(new Error('INVALID_SCAN'),{statusCode:400});
-  return inspectAggregateRegistration(trx,s,a,req.query.product_scan,req.query.source_location,req.query.problem_bin_location);
- }
- if(!scan(req.query.lasyncro_unit_id)||!scan(req.query.problem_bin_location))throw Object.assign(new Error('INVALID_SCAN'),{statusCode:400});
- return inspectRegistration(trx,s,req.query.lasyncro_unit_id,req.query.problem_bin_location);
-});
-export const httpRegisterExact = (req:Request,res:Response)=>respond(req,res,async(trx,s,a)=>{
- const body=parseRegistrationBody(req.body);if(!body)throw Object.assign(new Error(req.body?.mode==='quantity'?'INVALID_AGGREGATE_REGISTRATION':'INVALID_EXACT_REGISTRATION'),{statusCode:400});
- return body.mode==='quantity'?(body.representation==='whole_cohort'?registerCohortStock(trx,s,a,body):registerAggregateStock(trx,s,a,body)):registerExactUnit(trx,s,a,body);
 });
 export const httpSettleExact = (req:Request,res:Response)=>respond(req,res,async(trx,s,a)=>{
  const b=req.body;const action=req.params.action;

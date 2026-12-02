@@ -1,5 +1,5 @@
 export interface ExpectedBalance {original_quantity:number;remaining_quantity:number;released_quantity:number;written_off_quantity:number;expected_version:number}
-export interface ExactCustodyItem { id:string; kind:'registration'|'legacy'; mode?:'exact'; representation?:never; lasyncro_unit_id:string; problem_bin_location:string; quantity:1; product_title?:string }
+export interface ExactCustodyItem { id:string; kind:'registration'|'legacy'; mode?:'exact'; representation?:never; lasyncro_unit_id:string; problem_bin_location:string; registered_problem_bin_location?:string | null; quantity:1; product_title?:string }
 export interface AggregateCustodyItem extends ExpectedBalance {id:string;kind:'registration';mode:'quantity';representation:'aggregate_counted';variant_id:string;lasyncro_unit_id?:never;problem_bin_location:string;quantity:number;product_title?:string}
 export interface CohortCustodyItem extends Omit<AggregateCustodyItem,'representation'> {representation:'whole_cohort';member_ids:string[];cohort_fingerprint:string;settlement_scope:'whole_cohort'}
 export type CustodyItem=ExactCustodyItem|AggregateCustodyItem|CohortCustodyItem;

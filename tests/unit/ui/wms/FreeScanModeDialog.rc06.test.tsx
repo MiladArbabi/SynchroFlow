@@ -150,8 +150,8 @@ test('ready Free Stow hands off to its dedicated scanner and preserves assigned 
  expect(p.onClaimStowTask).not.toHaveBeenCalled();expect(p.onConfirmStow).not.toHaveBeenCalled();
 });
 
-test('RC03 registration mode describes stock registration rather than exact-unit-only scanning',()=>{
+test('Problem Bin mode describes registration and collection',()=>{
  render(<WmsModuleFT2 {...props()}/>);const dialog=openLauncher();
- expect(within(dialog).getByText('Register stock in a Problem Bin.')).toBeInTheDocument();
+ expect(within(dialog).getByText('Register or collect items at a Problem Bin.')).toBeInTheDocument();
  expect(within(dialog).queryByText('Scan an exact unit')).toBeNull();
 });

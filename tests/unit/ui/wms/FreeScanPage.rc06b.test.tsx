@@ -393,3 +393,24 @@ test('RC1330 Starter refuses foreign settlement receipt without terminal POST',a
  expect(axiosInstance.post).not.toHaveBeenCalled();
  expect(screen.queryByText('Settlement confirmed.')).not.toBeInTheDocument();
 });
+
+test('Starter confirms its interrupted physical collection through the read-only receipt route', async () => {
+  const operation_id = '12345678-1234-4234-8234-123456789abc';
+  const registration = '22345678-1234-4234-8234-123456789abc';
+  const pending = { action: 'collect', operation_id, unit: 'LSU-a', registration };
+  const key = 'sf:problem-bin:physical-presence:7:9';
+  localStorage.setItem(key, JSON.stringify(pending));
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true, value: { request: async (_key: string, _options: object, run: (lock: object) => unknown) => run({}) },
+  });
+  (axiosInstance.get as jest.Mock).mockResolvedValue({ data: {
+    status: 'recorded', request: pending, result: { action: 'collect', operation_id, location: 'PB' },
+  } });
+  render(<MemoryRouter><FreeScanPage /></MemoryRouter>);
+  expect(await screen.findByText('Previous Problem Bin scan confirmed.')).toBeInTheDocument();
+  expect(axiosInstance.get).toHaveBeenCalledWith(
+    `/api/v1/wms/problem-bin/physical-presence/${operation_id}/outcome`, expect.objectContaining({ _retry: true }),
+  );
+  expect(axiosInstance.post).not.toHaveBeenCalled();
+  expect(localStorage.getItem(key)).toBeNull();
+});

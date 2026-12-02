@@ -586,6 +586,9 @@ function ProblemCenterModuleFT2Inner({
             </Box>
           </Box>
 
+          {t?.registered_problem_bin_location && (
+            <Alert severity="info">Registered Problem Bin: {t.registered_problem_bin_location}</Alert>
+          )}
           <Section label="What happened">
             <Box sx={{ fontSize: 14, fontWeight: 300, lineHeight: 1.6, color: 'var(--ink-2)' }}>{whatHappened(item)}</Box>
           </Section>
@@ -741,7 +744,9 @@ function ProblemCenterModuleFT2Inner({
       {automaticCustodyRecovery&&!custodyPending&&!hasCustodySelection&&custodyRecoveryNotice&&
        <Typography role="status">{custodyRecoveryNotice}</Typography>}
       {canResolve && settlementRecovery && currentCustodySelection && <ProblemBinResolutionScanFlow key={`${settlementRecovery.scopeKey}:${currentCustodySelection.id}:${currentCustodySelection.mode==='quantity'?`${currentCustodySelection.expected_version}:${currentCustodySelection.representation==='whole_cohort'?currentCustodySelection.cohort_fingerprint:'aggregate'}`:'exact'}`} item={currentCustodySelection} suspended={settlementSuspended} recovery={settlementRecovery} onExit={()=>setCustodySelection(null)} onSettled={onRefresh}/>}
-      {data?.custody && data.custody.length>0 && <Box aria-label="Problem Bin custody" sx={{flex:'none',maxHeight:240,overflow:'auto'}}>{data.custody.map(item=><Box key={`${item.kind}:${item.id}`} sx={{display:'flex',flexWrap:'wrap',gap:1,alignItems:'center',minWidth:0}}><Typography sx={{minWidth:0,overflowWrap:'anywhere'}}>{item.product_title ?? item.lasyncro_unit_id ?? 'Counted stock'}{item.mode==='quantity'&&item.representation==='whole_cohort'?' · Complete cohort':''} · {item.problem_bin_location} · {item.mode==='quantity'?`Original: ${item.original_quantity} · Remaining: ${item.remaining_quantity} · Released: ${item.released_quantity} · Written off: ${item.written_off_quantity}`:'1 unit in custody'}</Typography>{canResolve && settlementRecovery && <Button disabled={automaticCustodyRecovery&&(custodyPending||custodyRecoveryBusy||settlementSuspended||hasCustodySelection)} onClick={()=>{
+      {data?.custody && data.custody.length>0 && <Box aria-label="Problem Bin custody" sx={{flex:'none',maxHeight:240,overflow:'auto'}}>{data.custody.map(item=><Box key={`${item.kind}:${item.id}`} sx={{display:'flex',flexWrap:'wrap',gap:1,alignItems:'center',minWidth:0}}><Typography sx={{minWidth:0,overflowWrap:'anywhere'}}>{item.product_title ?? item.lasyncro_unit_id ?? 'Counted stock'}{item.mode==='quantity'&&item.representation==='whole_cohort'?' · Complete cohort':''} · {item.problem_bin_location} · {item.mode==='quantity'?`Original: ${item.original_quantity} · Remaining: ${item.remaining_quantity} · Released: ${item.released_quantity} · Written off: ${item.written_off_quantity}`:'1 unit in custody'}</Typography>{item.mode !== 'quantity' && item.registered_problem_bin_location && (
+        <Typography>Registered Problem Bin: {item.registered_problem_bin_location}</Typography>
+      )}{canResolve && settlementRecovery && <Button disabled={automaticCustodyRecovery&&(custodyPending||custodyRecoveryBusy||settlementSuspended||hasCustodySelection)} onClick={()=>{
        if(automaticCustodyRecovery&&custodyRecoveryGuard.current)return;
        setCustodySelection(item);
       }}>Investigate and settle {item.lasyncro_unit_id??item.product_title??'counted stock'}</Button>}</Box>)}</Box>}

@@ -1,5 +1,6 @@
 import { httpRecountOperationOutcome, httpResolveRecountOperation } from './inventoryRecount.controller.js';
-import { requireProblemCenterRoute, httpProblemCenterAccess, httpProblemCenterMembers, httpChangeProblemCenterAccess, httpRegistrationPreview, httpRegisterExact, httpSettleExact, httpRegistrationOutcome, httpResolveRegistrationSettlementOutcome, httpResolveLegacySettlementOutcome, httpResolveRegistrationOutcome } from './problemBinRegistration.controller.js';
+import { httpInspectPhysicalPresence, httpPhysicalPresenceOutcome, httpWritePhysicalPresence } from './problemBinPhysicalPresence.controller.js';
+import { requireProblemCenterRoute, httpProblemCenterAccess, httpProblemCenterMembers, httpChangeProblemCenterAccess, httpSettleExact, httpRegistrationOutcome, httpResolveRegistrationSettlementOutcome, httpResolveLegacySettlementOutcome, httpResolveRegistrationOutcome } from './problemBinRegistration.controller.js';
 import { httpPreviewFreeStow, httpMoveFreeStow, httpFreeStowOutcome, httpResolveFreeStowOutcome } from './freeStow.controller.js';
 import { httpGetScanInfo } from './scanInfo.controller.js';
 // apps/backend/src/api/wms/wms.routes.ts
@@ -43,7 +44,6 @@ import {
   httpRevokeProblemSolver,
   httpGetProblemBinStatus,
   httpResolveProblemBin,
-  httpQuarantineProblemBin,
   httpGetProblemBinOperationOutcome, httpResolveQuarantineOutcome,
   httpGetStowTaskPlacements,
   httpAssignStowTask,
@@ -441,8 +441,9 @@ router.get('/problem-center/access', authenticateToken, requireFt2, requireCapab
 router.get('/problem-center/access/members', authenticateToken, requireFt2, requireCapability('warehouse.operations'), httpProblemCenterMembers);
 router.post('/problem-center/access/:userId', authenticateToken, requireFt2, requireCapability('warehouse.operations'), httpChangeProblemCenterAccess);
 router.delete('/problem-center/access/:userId', authenticateToken, requireFt2, requireCapability('warehouse.operations'), httpChangeProblemCenterAccess);
-router.get('/problem-bin/registration-preview', authenticateToken, requireFt2, requireCapability('warehouse.operations'), requireAction('wms:exception:report'), httpRegistrationPreview);
-router.post('/problem-bin/registrations', authenticateToken, requireFt2, requireCapability('warehouse.operations'), requireAction('wms:exception:report'), httpRegisterExact);
+router.get('/problem-bin/physical-presence', authenticateToken, requireFt2, requireCapability('warehouse.operations'), requireAction('wms:exception:report'), httpInspectPhysicalPresence);
+router.get('/problem-bin/physical-presence/:operationId/outcome', authenticateToken, requireFt2, requireCapability('warehouse.free_scan'), requireAction('wms:exception:report'), httpPhysicalPresenceOutcome);
+router.post('/problem-bin/physical-presence', authenticateToken, requireFt2, requireCapability('warehouse.operations'), requireAction('wms:exception:report'), httpWritePhysicalPresence);
 router.get('/problem-bin/:kind(registrations|registration-resolutions|resolution-operations)/:operationId/outcome', authenticateToken, requireFt2, requireCapability('warehouse.free_scan'), requireAction('wms:exception:report'), httpRegistrationOutcome);
 router.post('/problem-bin/registration-resolutions/:operationId/resolve-outcome', authenticateToken, requireFt2, requireCapability('warehouse.free_scan'), requireAction('wms:exception:report'), httpResolveRegistrationSettlementOutcome);
 router.post('/problem-bin/resolution-operations/:operationId/resolve-outcome', authenticateToken, requireFt2, requireCapability('warehouse.free_scan'), requireAction('wms:exception:report'), httpResolveLegacySettlementOutcome);
@@ -452,8 +453,6 @@ router.get('/problem-bin/status', authenticateToken, requireFt2,
   requireCapability('warehouse.operations'), requireAction('wms:exception:report'), httpGetProblemBinStatus);
 router.get('/problem-bin/resolve', authenticateToken, requireFt2,
   requireCapability('warehouse.operations'), requireAction('wms:exception:report'), httpResolveProblemBin);
-router.post('/problem-bin/quarantine', authenticateToken, requireFt2,
-  requireCapability('warehouse.operations'), requireAction('wms:exception:report'), httpQuarantineProblemBin);
 // SCAN-ACT-01 RC-01 (#1328) — read-only outcome of the caller's own Free Scan
 // quarantine; available regardless of the write flag.
 router.get('/problem-bin/operations/:deviceEventId/outcome', authenticateToken, requireFt2,

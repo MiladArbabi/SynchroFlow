@@ -8,7 +8,7 @@ import {createTenantShop} from '@lasyncro/backend-core/services/pre-tenant.servi
 import {createApp} from 'api-src/bootstrap/express';
 import {issueTestToken} from '../../unit/helpers/auth';
 import {changeProblemCenterAccess,requireProblemCenterAccess} from 'api-src/services/permissions/problemCenterAccess.service';
-import {registerExactUnit,inspectRegistration} from 'api-src/services/inventory/problemBinRegistration.service';
+import {registerExactUnit,inspectRegistration,inspectAggregateRegistration,inspectCohortRegistration,parseRegistrationBody,registerAggregateStock,registerCohortStock} from 'api-src/services/inventory/problemBinRegistration.service';
 import {settleExactRegistration} from 'api-src/services/inventory/problemBinRegistrationResolution.service';
 const app=createApp();const PB='PB-1',PB_BARCODE='PB-BARCODE-1',A1='A-1',A2='A-2';type Role='owner'|'admin'|'operator';
 const previousFlag=process.env.PROBLEM_BIN_REGISTRATION_ENABLED;
@@ -24,7 +24,7 @@ async function addUser(shopId: number, role: Role, tag: string) {
   });
 }
 
-async function createFixture(units = 4, labelled = true, received = false, split = false) {
+async function createFixture(units = 4, labelled = true, received = false, split = false, withAccounting = true) {
   const unique = crypto.randomBytes(5).toString('hex');
   const shopId = await systemTransaction(async (trx) => {
     const id = await createTenantShop(trx, `pbs2-${unique}`);
@@ -75,7 +75,7 @@ async function createFixture(units = 4, labelled = true, received = false, split
       lsus.push(id);
     }
     await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
-    for(const [location,quantity] of (split ? [[A1,units/2],[A2,units/2]] : [[received ? rootCode : A1,units]]) as Array<[string,number]>) {
+    if (withAccounting) for(const [location,quantity] of (split ? [[A1,units/2],[A2,units/2]] : [[received ? rootCode : A1,units]]) as Array<[string,number]>) {
     await trx('inventory_truth').insert({ shop_id: shopId, lasyncro_variant_id: variantId, location_code: location,
       on_hand_quantity: quantity, reserved_quantity: 0, committed_quantity: 0, available_quantity: quantity, last_evaluated_at: new Date() });
     await trx('inventory_movements').insert({ lasyncro_inventory_movement_id: crypto.randomUUID(), device_event_id: crypto.randomUUID(),
@@ -97,9 +97,50 @@ const tx=<T>(f:Fixture,fn:(trx:Knex.Transaction)=>Promise<T>)=>withTenant(f.shop
 async function state(f:Fixture){return withTenant(f.shopId,async trx=>({truth:await trx('inventory_truth').where({shop_id:f.shopId}).orderBy('location_code'),units:await trx('inventory_units').where({shop_id:f.shopId}).orderBy('lasyncro_unit_id'),movements:await trx('inventory_movements').where({shop_id:f.shopId}).orderBy('lasyncro_inventory_movement_id'),registrations:await trx('problem_bin_registration_operations').where({shop_id:f.shopId}),settlements:await trx('problem_bin_registration_resolutions').where({shop_id:f.shopId}),incidents:await trx('problem_center_tasks').where({shop_id:f.shopId})}));}
 const auth=(token:string)=>({Authorization:`Bearer ${token}`});
 
+// Historical receipt fixtures exercise the original custody services directly.
+// Settlement and outcome APIs below still run through the real Express app.
+async function historicalResult(work: () => Promise<unknown>) {
+  try {
+    return { status: 200, body: await work() as any };
+  } catch (error) {
+    const failure = error as { statusCode?: number; errorCode?: string; code?: string };
+    if (failure.statusCode) return { status: failure.statusCode, body: { code: failure.errorCode } };
+    if (['P0001', '23505', '55P03'].includes(failure.code ?? '')) {
+      return { status: 409, body: { code: failure.errorCode } };
+    }
+    throw error;
+  }
+}
+
+function historicalRegistration(f: Fixture, value: unknown, actor = f.operatorId) {
+  const body = parseRegistrationBody(value);
+  if (!body) return Promise.resolve({ status: 400, body: { code: 'INVALID_REGISTRATION' } });
+  return historicalResult(() => tx(f, trx => {
+    if (body.mode === 'exact') return registerExactUnit(trx, f.shopId, actor, body);
+    if (body.representation === 'whole_cohort') return registerCohortStock(trx, f.shopId, actor, body);
+    return registerAggregateStock(trx, f.shopId, actor, body);
+  }));
+}
+
+function historicalAggregatePreview(f: Fixture, scan: string, source: string) {
+  return historicalResult(() => tx(f, trx => inspectAggregateRegistration(trx, f.shopId, f.operatorId, scan, source, PB)));
+}
+
+test('retired Problem Bin registration and preview routes refuse requests without effects', async () => {
+  const f = await createFixture(1);
+  const before = await state(f);
+  const base = '/api/v1/wms/problem-bin';
+  const registration = await request(app).post(`${base}/registrations`).set(auth(f.owner)).send(await registrationBody(f));
+  const preview = await request(app).get(`${base}/registration-preview`).set(auth(f.owner)).query({ lasyncro_unit_id: f.lsus[0], problem_bin_location: PB });
+  expect(registration.status).toBe(404);
+  expect(preview.status).toBe(404);
+  expect(await state(f)).toEqual(before);
+});
+
+
 test('standard operator registers exact custody without an incident, then authorized operator releases independently',async()=>{
  const f=await createFixture(1),body=await registrationBody(f);const before=await state(f);
- const r=await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(body);expect(r.status).toBe(200);
+ const r=await historicalRegistration(f, body);expect(r.status).toBe(200);
  const after=await state(f);expect(after.incidents).toHaveLength(0);expect(after.registrations).toHaveLength(1);expect(after.movements).toHaveLength(before.movements.length+2);expect(after.units[0].status).toBe('quarantined');
  expect((await request(app).get('/api/v1/wms/problem-center').set(auth(f.operator))).status).toBe(403);
  await withTenant(f.shopId,trx=>changeProblemCenterAccess(trx,f.shopId,f.ownerId,f.solverId,true));
@@ -140,7 +181,7 @@ test('legacy exact custody retains its receipt bytes and gains independent autho
 });
 test('aggregate payload and active assigned Stow ownership are refused without registration effects',async()=>{
  const f=await createFixture(1),body=await registrationBody(f);const before=await state(f);
- expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send({...body,mode:'quantity',quantity:1})).status).toBe(400);expect(await state(f)).toEqual(before);
+ expect((await historicalRegistration(f, {...body,mode:'quantity',quantity:1})).status).toBe(400);expect(await state(f)).toEqual(before);
  await withTenant(f.shopId,async trx=>{const unit=await trx('inventory_units').where({shop_id:f.shopId,lasyncro_unit_id:f.lsus[0]}).first();await trx('stow_tasks').insert({shop_id:f.shopId,lasyncro_variant_id:f.variantId,receive_job_line_id:unit.receive_job_line_id,quantity:1,location_code:A2,status:'pending',trigger:'inbound_stock'});});
  await expect(tx(f,trx=>registerExactUnit(trx,f.shopId,f.operatorId,body))).rejects.toThrow();expect(await state(f)).toEqual(before);
 });
@@ -170,7 +211,7 @@ async function countedRegistrationFixture(counted=true) {
 }
 type AggregateFixture=Awaited<ReturnType<typeof countedRegistrationFixture>>;
 async function aggregateRequest(f:AggregateFixture,quantity:number) {
- const preview=await request(app).get('/api/v1/wms/problem-bin/registration-preview').set(auth(f.operator)).query({mode:'quantity',product_scan:f.sku,source_location:f.source,problem_bin_location:PB});
+ const preview=await historicalAggregatePreview(f, f.sku, f.source);
  expect(preview.status).toBe(200);expect(preview.body).toMatchObject({mode:'quantity',representation:'aggregate_counted',variant_id:f.aggregateVariantId,source_location:f.source,problem_bin_location:PB});
  return {operation_id:crypto.randomUUID(),mode:'quantity',representation:'aggregate_counted',product_scan:f.sku,variant_id:f.aggregateVariantId,source_location:f.source,problem_bin_location:PB,quantity,custody_version:preview.body.custody_version};
 }
@@ -186,7 +227,7 @@ async function aggregateState(f:AggregateFixture) {
 }
 test('I2A independent partial-source lots conserve truth and ledger, without LSU or incident mutation',async()=>{
  const f=await countedRegistrationFixture(),before=await aggregateState(f),a=await aggregateRequest(f,3);
- const post=()=>request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(a);
+ const post=()=>historicalRegistration(f, a);
  const first=await post();expect(first.status).toBe(200);expect(first.body).toMatchObject({registration_id:a.operation_id,quantity:3,representation:'aggregate_counted',source_quantity_before:5,problem_bin_quantity_before:0});
  expect(first.body.movement_ids).toHaveLength(2);expect(first.body.lasyncro_unit_id).toBeUndefined();
  const after=await aggregateState(f);expect(after.units).toEqual(before.units);expect(after.incidents).toEqual(before.incidents);
@@ -194,7 +235,7 @@ test('I2A independent partial-source lots conserve truth and ledger, without LSU
  expect(after.truth.reduce((n,r)=>n+Number(r.on_hand_quantity),0)).toBe(5);
  expect(after.movements.filter(m=>m.reference_id===a.operation_id).map(m=>Number(m.quantity_delta)).sort((x,y)=>x-y)).toEqual([-3,3]);
  expect((await post()).body).toEqual(first.body);expect(await aggregateState(f)).toEqual(after);
- const b=await aggregateRequest(f,2);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(b)).status).toBe(200);
+ const b=await aggregateRequest(f,2);expect((await historicalRegistration(f, b)).status).toBe(200);
  const full=await aggregateState(f);expect(full.balances).toHaveLength(2);expect(full.balances.reduce((n,r)=>n+r.remaining_quantity,0)).toBe(5);
  expect(full.truth.find(r=>r.location_code===f.source)?.on_hand_quantity).toBe(0);expect(full.truth.find(r=>r.location_code===PB)?.on_hand_quantity).toBe(5);
  expect(full.units).toEqual(before.units);expect(full.incidents).toEqual(before.incidents);
@@ -203,20 +244,20 @@ test('I2A independent partial-source lots conserve truth and ledger, without LSU
 });
 test('I2A stale proof, excess Q, representation forgery and replay conflicts leave all state unchanged',async()=>{
  const f=await countedRegistrationFixture(),a=await aggregateRequest(f,2),stale=await aggregateRequest(f,1);
- expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(a)).status).toBe(200);
+ expect((await historicalRegistration(f, a)).status).toBe(200);
  const before=await aggregateState(f);
- expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(stale)).status).toBe(409);
- expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send({...a,quantity:1})).status).toBe(409);
- expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.owner)).send(a)).status).toBe(409);
- const excess=await aggregateRequest(f,4);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(excess)).status).toBe(409);
- expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send({...excess,representation:'whole_cohort'})).status).toBe(400);
+ expect((await historicalRegistration(f, stale)).status).toBe(409);
+ expect((await historicalRegistration(f, {...a,quantity:1})).status).toBe(409);
+ expect((await historicalRegistration(f, a, f.ownerId)).status).toBe(409);
+ const excess=await aggregateRequest(f,4);expect((await historicalRegistration(f, excess)).status).toBe(409);
+ expect((await historicalRegistration(f, {...excess,representation:'whole_cohort'})).status).toBe(400);
  expect(await aggregateState(f)).toEqual(before);
 });
 test('I2A unknown history cannot authorize aggregate registration',async()=>{
  const f=await countedRegistrationFixture(),body=await aggregateRequest(f,1);
  await withTenant(f.shopId,trx=>trx('inventory_movements').insert({shop_id:f.shopId,lasyncro_variant_id:f.aggregateVariantId,lasyncro_inventory_movement_id:crypto.randomUUID(),device_event_id:crypto.randomUUID(),movement_type:'manual_adjustment',quantity_delta:1,location_code:f.source,reference_type:'test_unknown',reference_id:crypto.randomUUID(),platform:'wms',triggered_by:'test_seed',occurred_at:new Date()}));
  await withTenant(f.shopId,trx=>trx('inventory_movements').insert({shop_id:f.shopId,lasyncro_variant_id:f.aggregateVariantId,lasyncro_inventory_movement_id:crypto.randomUUID(),device_event_id:crypto.randomUUID(),movement_type:'damage',quantity_delta:-1,location_code:f.source,reference_type:'test_unknown',reference_id:crypto.randomUUID(),platform:'wms',triggered_by:'test_seed',occurred_at:new Date()}));
- const before=await aggregateState(f);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(body)).status).toBe(409);expect(await aggregateState(f)).toEqual(before);
+ const before=await aggregateState(f);expect((await historicalRegistration(f, body)).status).toBe(409);expect(await aggregateState(f)).toEqual(before);
 });
 test('I2A a later transaction failure rolls back transfer, ledger, balance and receipt atomically',async()=>{
  const f=await countedRegistrationFixture(),body=await aggregateRequest(f,2),before=await aggregateState(f);
@@ -230,13 +271,13 @@ test('I2A a later transaction failure rolls back transfer, ledger, balance and r
 });
 test('I2A immutable same-actor GET survives disabled writes and Starter; foreign actors remain unresolved',async()=>{
  const f=await countedRegistrationFixture(),body=await aggregateRequest(f,2);
- const registered=await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(body);expect(registered.status).toBe(200);
+ const registered=await historicalRegistration(f, body);expect(registered.status).toBe(200);
  await withTenant(f.shopId,trx=>trx('shop_subscriptions').where({shop_id:f.shopId}).update({tier:'starter'}));process.env.PROBLEM_BIN_REGISTRATION_ENABLED='false';
  try{
   const before=await aggregateState(f),url=`/api/v1/wms/problem-bin/registrations/${body.operation_id}/outcome`;
   const outcome=await request(app).get(url).set(auth(f.operator));expect(outcome.status).toBe(200);expect(outcome.headers['cache-control']).toBe('no-store');expect(outcome.body).toMatchObject({status:'recorded',operator_id:f.operatorId,request:body,result:registered.body});
   const foreign=await request(app).get(url).set(auth(f.owner));expect(foreign.body).toEqual({status:'unresolved',operation_identity:body.operation_id});
-  expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send({...body,operation_id:crypto.randomUUID()})).status).toBe(403);
+  expect((await request(app).post('/api/v1/wms/problem-bin/physical-presence').set(auth(f.operator)).send({})).status).toBe(403);
   expect(await aggregateState(f)).toEqual(before);
  }finally{process.env.PROBLEM_BIN_REGISTRATION_ENABLED='true';}
 });
@@ -248,12 +289,12 @@ test('I2A reserved stock refuses and database forgery cannot create a receipt or
   await trx('inventory_truth').where({shop_id:f.shopId,lasyncro_variant_id:f.aggregateVariantId,location_code:f.source}).update({reserved_quantity:1,available_quantity:4});
   await trx('inventory_movements').insert({shop_id:f.shopId,lasyncro_variant_id:f.aggregateVariantId,lasyncro_inventory_movement_id:crypto.randomUUID(),device_event_id:crypto.randomUUID(),movement_type:'reservation_hold',quantity_delta:1,location_code:f.source,reference_type:'test_reservation',reference_id:crypto.randomUUID(),platform:'wms',triggered_by:'test_seed',occurred_at:new Date()});
  });
- const before=await aggregateState(f);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(body)).status).toBe(409);
+ const before=await aggregateState(f);expect((await historicalRegistration(f, body)).status).toBe(409);
  await expect(withTenant(f.shopId,trx=>trx('problem_bin_registration_operations').insert({shop_id:f.shopId,operation_id:body.operation_id,operator_id:f.operatorId,lasyncro_unit_id:null,request:body,result:{context:'problem_bin_registration',mode:'quantity',representation:'aggregate_counted',operation_id:body.operation_id,registration_id:body.operation_id,variant_id:f.aggregateVariantId,source_location:f.source,problem_bin_location:PB,quantity:1,custody_version:body.custody_version,count_anchor:crypto.randomUUID(),movement_ids:[crypto.randomUUID(),crypto.randomUUID()]}}))).rejects.toThrow();
  expect(await aggregateState(f)).toEqual(before);
 });
 test('I2A forced RLS hides other-tenant lots and rejects foreign balance inserts',async()=>{
- const f=await countedRegistrationFixture(),body=await aggregateRequest(f,1);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(body)).status).toBe(200);
+ const f=await countedRegistrationFixture(),body=await aggregateRequest(f,1);expect((await historicalRegistration(f, body)).status).toBe(200);
  const other=await createFixture(1);
  const hidden=await withTenant(other.shopId,trx=>trx('problem_bin_registration_balances').where({shop_id:f.shopId,registration_id:body.operation_id}));expect(hidden).toHaveLength(0);
  await expect(withTenant(other.shopId,trx=>trx('problem_bin_registration_balances').insert({shop_id:f.shopId,registration_id:body.operation_id,original_quantity:1,remaining_quantity:1}))).rejects.toThrow();
@@ -277,9 +318,9 @@ test('I2A overlapping registrations visibly serialize and the stale loser adds n
 
 test('I2A raw aggregate totals and labelled exact inventory never become counted-source authority',async()=>{
  const f=await countedRegistrationFixture(false),before=await aggregateState(f);
- const uncounted=await request(app).get('/api/v1/wms/problem-bin/registration-preview').set(auth(f.operator)).query({mode:'quantity',product_scan:f.sku,source_location:f.source,problem_bin_location:PB});expect(uncounted.status).toBe(409);
+ const uncounted=await historicalAggregatePreview(f, f.sku, f.source);expect(uncounted.status).toBe(409);
  const variant=await withTenant(f.shopId,trx=>trx('variants').where({shop_id:f.shopId,lasyncro_variant_id:f.variantId}).first());
- const labelled=await request(app).get('/api/v1/wms/problem-bin/registration-preview').set(auth(f.operator)).query({mode:'quantity',product_scan:variant.sku,source_location:A1,problem_bin_location:PB});expect(labelled.status).toBe(409);
+ const labelled=await historicalAggregatePreview(f, variant.sku, A1);expect(labelled.status).toBe(409);
  expect(await aggregateState(f)).toEqual(before);
 });
 
@@ -298,7 +339,7 @@ async function countedReleaseDestination(f:AggregateFixture) {
 }
 async function aggregateSettlementFixture() {
  const f=await countedRegistrationFixture();await countedReleaseDestination(f);
- const registration=await aggregateRequest(f,5);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(registration)).status).toBe(200);
+ const registration=await aggregateRequest(f,5);expect((await historicalRegistration(f, registration)).status).toBe(200);
  await withTenant(f.shopId,trx=>changeProblemCenterAccess(trx,f.shopId,f.ownerId,f.operatorId,true));
  return {...f,registration};
 }
@@ -333,8 +374,8 @@ test('I2B overdraw, stale/invalid versions, physical mismatch and replay conflic
 });
 test('I2B one lot cannot borrow another lot remaining balance',async()=>{
  const f=await countedRegistrationFixture();await countedReleaseDestination(f);
- const a=await aggregateRequest(f,2);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(a)).status).toBe(200);
- const b=await aggregateRequest(f,3);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(b)).status).toBe(200);
+ const a=await aggregateRequest(f,2);expect((await historicalRegistration(f, a)).status).toBe(200);
+ const b=await aggregateRequest(f,3);expect((await historicalRegistration(f, b)).status).toBe(200);
  await withTenant(f.shopId,trx=>changeProblemCenterAccess(trx,f.shopId,f.ownerId,f.operatorId,true));const sf={...f,registration:a},before=await settlementState(sf);
  expect((await aggregateSettle(sf,{...settlementBody(sf,3,0),write_off_reason:'damaged'},'write-off')).status).toBe(409);expect(await settlementState(sf)).toEqual(before);
  expect((await aggregateSettle(sf,{...settlementBody(sf,2,0),write_off_reason:'damaged'},'write-off')).status).toBe(200);
@@ -361,7 +402,7 @@ test('I2B later transaction failure rolls back inventory, balance and receipt; d
 });
 test('I2B release credits remain recognized when registering back from the same counted source',async()=>{
  const f=await aggregateSettlementFixture();const body={...settlementBody(f,2,0),destination_scan:f.source};expect((await aggregateSettle(f,body)).status).toBe(200);
- const back=await aggregateRequest(f,2);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(back)).status).toBe(200);
+ const back=await aggregateRequest(f,2);expect((await historicalRegistration(f, back)).status).toBe(200);
  const after=await settlementState(f);expect(after.balances).toHaveLength(2);expect(after.balances.reduce((n,r)=>n+r.remaining_quantity,0)).toBe(5);expect(after.units.filter(u=>u.lasyncro_variant_id===f.aggregateVariantId)).toHaveLength(0);
 });
 test('I2B release/write-off overlap visibly blocks and only one expected-version operation wins',async()=>{
@@ -399,42 +440,42 @@ async function trustedCohortFixture(received = false, split = false) {
 }
 type CohortFixture=Awaited<ReturnType<typeof trustedCohortFixture>>;
 async function cohortRequest(f:CohortFixture, source = A1) {
- const r=await request(app).get('/api/v1/wms/problem-bin/registration-preview').set(auth(f.operator)).query({mode:'quantity',representation:'whole_cohort',product_scan:f.productScan,source_location:source,problem_bin_location:PB});
+ const r=await historicalResult(() => tx(f, trx => inspectCohortRegistration(trx, f.shopId, f.operatorId, f.productScan, source, PB)));
  expect(r.status).toBe(200);expect(r.body).toMatchObject({representation:'whole_cohort',quantity:3,quantity_required:3,quantity_max:3});
  return {operation_id:crypto.randomUUID(),mode:'quantity',representation:'whole_cohort',product_scan:f.productScan,variant_id:f.variantId,source_location:r.body.source_location,problem_bin_location:PB,quantity:3,custody_version:r.body.custody_version,member_ids:r.body.member_ids,cohort_fingerprint:r.body.cohort_fingerprint};
 }
 async function cohortState(f:CohortFixture) {return {...await state(f),members:await withTenant(f.shopId,trx=>trx('problem_bin_registration_members').where({shop_id:f.shopId}).orderBy('unit_id')),balances:await withTenant(f.shopId,trx=>trx('problem_bin_registration_balances').where({shop_id:f.shopId}).orderBy('registration_id'))};}
 test('I3A complete trusted cohort transfers all original units and immutable membership without an incident',async()=>{
  const f=await trustedCohortFixture(),body=await cohortRequest(f),before=await cohortState(f);
- const r=await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(body);expect(r.status).toBe(200);expect(r.body).toMatchObject({representation:'whole_cohort',member_ids:body.member_ids,cohort_fingerprint:body.cohort_fingerprint,quantity:3});
+ const r=await historicalRegistration(f, body);expect(r.status).toBe(200);expect(r.body).toMatchObject({representation:'whole_cohort',member_ids:body.member_ids,cohort_fingerprint:body.cohort_fingerprint,quantity:3});
  const after=await cohortState(f);expect(after.members).toHaveLength(3);expect(after.members.map(m=>m.unit_id)).toEqual(body.member_ids);expect(after.units.map(u=>u.id).sort()).toEqual(before.units.map(u=>u.id).sort());
  expect(after.units.every(u=>u.status==='quarantined'&&u.current_location_code===PB&&u.quarantined_from_location===A1&&u.quarantined_from_status==='stowed'&&u.label_printed_at==null&&u.identity_unverified===false)).toBe(true);
  expect(after.balances).toEqual([expect.objectContaining({registration_id:body.operation_id,original_quantity:3,remaining_quantity:3,released_quantity:0,written_off_quantity:0,version:0})]);expect(after.incidents).toEqual(before.incidents);
  expect(after.truth.reduce((n,x)=>n+Number(x.on_hand_quantity),0)).toBe(3);expect(after.movements.filter(m=>m.reference_id===body.operation_id).map(m=>Number(m.quantity_delta)).sort((a,b)=>a-b)).toEqual([-3,3]);
- expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(body)).body).toEqual(r.body);expect(await cohortState(f)).toEqual(after);
+ expect((await historicalRegistration(f, body)).body).toEqual(r.body);expect(await cohortState(f)).toEqual(after);
  await expect(withTenant(f.shopId,trx=>trx('problem_bin_registration_members').where({shop_id:f.shopId}).update({cohort_fingerprint:'b'.repeat(64)}))).rejects.toThrow();
  await expect(withTenant(f.shopId,trx=>trx('inventory_units').where({shop_id:f.shopId,id:body.member_ids[0]}).update({current_location_code:A2,status:'stowed',quarantined_from_location:null,quarantined_from_status:null}))).rejects.toThrow();
  const pc=await request(app).get('/api/v1/wms/problem-center').set(auth(f.owner));expect(pc.status).toBe(200);expect(pc.body.custody.find((x:any)=>x.id===body.operation_id)).toMatchObject({representation:'whole_cohort',settlement_scope:'whole_cohort',member_ids:body.member_ids,cohort_fingerprint:body.cohort_fingerprint,original_quantity:3,remaining_quantity:3,expected_version:0}); // I3B exposes discriminated authoritative whole-only custody.
 });
 test('I3A partial, changed, labelled and uncertain membership cannot transfer custody',async()=>{
  const f=await trustedCohortFixture(),body=await cohortRequest(f),before=await cohortState(f);
- expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send({...body,quantity:2})).status).toBe(400);
- const ids=body.member_ids.slice(0,2);const subset={...body,quantity:2,member_ids:ids,cohort_fingerprint:crypto.createHash('sha256').update(ids.join(',')).digest('hex')};expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(subset)).status).toBe(409);expect(await cohortState(f)).toEqual(before);
- await withTenant(f.shopId,trx=>trx('inventory_units').where({shop_id:f.shopId,id:body.member_ids[0]}).update({label_printed_at:new Date()}));const labelled=await cohortState(f);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(body)).status).toBe(409);expect(await cohortState(f)).toEqual(labelled);
- const u=await trustedCohortFixture(),uncertain=await cohortRequest(u);await withTenant(u.shopId,trx=>trx('inventory_units').where({shop_id:u.shopId,id:uncertain.member_ids[0]}).update({identity_unverified:true}));const uncertainState=await cohortState(u);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(u.operator)).send(uncertain)).status).toBe(409);expect(await cohortState(u)).toEqual(uncertainState);
+ expect((await historicalRegistration(f, {...body,quantity:2})).status).toBe(400);
+ const ids=body.member_ids.slice(0,2);const subset={...body,quantity:2,member_ids:ids,cohort_fingerprint:crypto.createHash('sha256').update(ids.join(',')).digest('hex')};expect((await historicalRegistration(f, subset)).status).toBe(409);expect(await cohortState(f)).toEqual(before);
+ await withTenant(f.shopId,trx=>trx('inventory_units').where({shop_id:f.shopId,id:body.member_ids[0]}).update({label_printed_at:new Date()}));const labelled=await cohortState(f);expect((await historicalRegistration(f, body)).status).toBe(409);expect(await cohortState(f)).toEqual(labelled);
+ const u=await trustedCohortFixture(),uncertain=await cohortRequest(u);await withTenant(u.shopId,trx=>trx('inventory_units').where({shop_id:u.shopId,id:uncertain.member_ids[0]}).update({identity_unverified:true}));const uncertainState=await cohortState(u);expect((await historicalRegistration(u, uncertain)).status).toBe(409);expect(await cohortState(u)).toEqual(uncertainState);
 });
 test('I3A changed member version and mixed backing refuse without side effects',async()=>{
  const f=await trustedCohortFixture(),body=await cohortRequest(f);
- await withTenant(f.shopId,trx=>trx('inventory_units').where({shop_id:f.shopId,id:body.member_ids[0]}).update({updated_at:trx.raw('clock_timestamp()')}));let before=await cohortState(f);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(body)).status).toBe(409);expect(await cohortState(f)).toEqual(before);
+ await withTenant(f.shopId,trx=>trx('inventory_units').where({shop_id:f.shopId,id:body.member_ids[0]}).update({updated_at:trx.raw('clock_timestamp()')}));let before=await cohortState(f);expect((await historicalRegistration(f, body)).status).toBe(409);expect(await cohortState(f)).toEqual(before);
  const fresh=await cohortRequest(f);await withTenant(f.shopId,async trx=>{await trx.raw(`SET LOCAL "synchroflow.projection"='true'`);await trx('inventory_truth').where({shop_id:f.shopId,lasyncro_variant_id:f.variantId,location_code:A1}).update({on_hand_quantity:4,available_quantity:4});await trx('inventory_movements').insert({shop_id:f.shopId,lasyncro_variant_id:f.variantId,lasyncro_inventory_movement_id:crypto.randomUUID(),device_event_id:crypto.randomUUID(),movement_type:'opening_balance',quantity_delta:1,location_code:A1,reference_type:'test_mixed',reference_id:crypto.randomUUID(),platform:'wms',triggered_by:'test_seed',occurred_at:new Date()});});
- before=await cohortState(f);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(fresh)).status).toBe(409);expect(await cohortState(f)).toEqual(before);
+ before=await cohortState(f);expect((await historicalRegistration(f, fresh)).status).toBe(409);expect(await cohortState(f)).toEqual(before);
 });
 test('I3A reserved and assigned-owner cohorts remain in their owning workflow',async()=>{
- const f=await trustedCohortFixture(),body=await cohortRequest(f);await withTenant(f.shopId,async trx=>{await trx.raw(`SET LOCAL "synchroflow.projection"='true'`);await trx('inventory_truth').where({shop_id:f.shopId,lasyncro_variant_id:f.variantId,location_code:A1}).update({reserved_quantity:1,available_quantity:2});});const before=await cohortState(f);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(body)).status).toBe(409);expect(await cohortState(f)).toEqual(before);
- const own=await trustedCohortFixture(),b=await cohortRequest(own);await withTenant(own.shopId,async trx=>{const unit=await trx('inventory_units').where({shop_id:own.shopId}).first();await trx('stow_tasks').insert({shop_id:own.shopId,lasyncro_variant_id:own.variantId,receive_job_line_id:unit.receive_job_line_id,quantity:3,location_code:A2,status:'pending',trigger:'inbound_stock'});});const owned=await cohortState(own);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(own.operator)).send(b)).status).toBe(409);expect(await cohortState(own)).toEqual(owned);
+ const f=await trustedCohortFixture(),body=await cohortRequest(f);await withTenant(f.shopId,async trx=>{await trx.raw(`SET LOCAL "synchroflow.projection"='true'`);await trx('inventory_truth').where({shop_id:f.shopId,lasyncro_variant_id:f.variantId,location_code:A1}).update({reserved_quantity:1,available_quantity:2});});const before=await cohortState(f);expect((await historicalRegistration(f, body)).status).toBe(409);expect(await cohortState(f)).toEqual(before);
+ const own=await trustedCohortFixture(),b=await cohortRequest(own);await withTenant(own.shopId,async trx=>{const unit=await trx('inventory_units').where({shop_id:own.shopId}).first();await trx('stow_tasks').insert({shop_id:own.shopId,lasyncro_variant_id:own.variantId,receive_job_line_id:unit.receive_job_line_id,quantity:3,location_code:A2,status:'pending',trigger:'inbound_stock'});});const owned=await cohortState(own);expect((await historicalRegistration(own, b)).status).toBe(409);expect(await cohortState(own)).toEqual(owned);
 });
 test('I3A own complete-cohort GET receipt survives flag OFF and Starter without replay or foreign disclosure',async()=>{
- const f=await trustedCohortFixture(),body=await cohortRequest(f);const r=await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(body);expect(r.status).toBe(200);
+ const f=await trustedCohortFixture(),body=await cohortRequest(f);const r=await historicalRegistration(f, body);expect(r.status).toBe(200);
  await withTenant(f.shopId,trx=>trx('shop_subscriptions').where({shop_id:f.shopId}).update({tier:'starter'}));process.env.PROBLEM_BIN_REGISTRATION_ENABLED='false';try{const before=await cohortState(f),url=`/api/v1/wms/problem-bin/registrations/${body.operation_id}/outcome`;const own=await request(app).get(url).set(auth(f.operator));expect(own.status).toBe(200);expect(own.headers['cache-control']).toBe('no-store');expect(own.body.request).toEqual(body);expect(own.body.result).toEqual(r.body);expect((await request(app).get(url).set(auth(f.owner))).body).toEqual({status:'unresolved',operation_identity:body.operation_id});expect(await cohortState(f)).toEqual(before);}finally{process.env.PROBLEM_BIN_REGISTRATION_ENABLED='true';}
 });
 test('I3A later failure rolls back every ledger, member, unit, balance and receipt effect',async()=>{
@@ -450,7 +491,7 @@ test('I3A concurrent label change visibly blocks registration then is revalidate
 
 test('I3A virtual received root with structural children preserves exact complete cohort custody',async()=>{
  const f=await trustedCohortFixture(true),body=await cohortRequest(f,f.rootCode);
- const r=await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(body);expect(r.status).toBe(200);
+ const r=await historicalRegistration(f, body);expect(r.status).toBe(200);
  const after=await cohortState(f);expect(after.members).toHaveLength(3);expect(after.members.every(m=>m.source_location===f.rootCode&&m.source_status==='received')).toBe(true);
  expect(after.units.every(u=>u.status==='quarantined'&&u.current_location_code===PB&&u.quarantined_from_status==='received'&&u.quarantined_from_location===f.rootCode)).toBe(true);
  expect(after.balances[0]).toMatchObject({original_quantity:3,remaining_quantity:3});
@@ -464,7 +505,7 @@ test('I3A virtual received root with structural children preserves exact complet
 // I3B AUTHORING ONLY: no database or concurrency execution in this attempt.
 async function cohortSettlementFixture(split = false) {
  const f=await trustedCohortFixture(false,split),registration=await cohortRequest(f);
- expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(registration)).status).toBe(200);
+ expect((await historicalRegistration(f, registration)).status).toBe(200);
  await withTenant(f.shopId,async trx=>{
   await changeProblemCenterAccess(trx,f.shopId,f.ownerId,f.solverId,true);
   await trx('user_lifecycle_snapshot').insert({shop_id:f.shopId,user_id:f.solverId,phase:'FT2',since:new Date(),last_event_id:crypto.randomUUID()}).onConflict().ignore();
@@ -478,7 +519,7 @@ test('I3B independent authorized operator releases every immutable member and hi
  const r=await cohortSettle(f,body);expect(r.status).toBe(200);expect(r.body).toMatchObject({representation:'whole_cohort',quantity:3,original_quantity:3,remaining_quantity:0,released_quantity:3,written_off_quantity:0,balance_version:1,member_ids:body.member_ids,cohort_fingerprint:body.cohort_fingerprint});
  const after=await cohortState(f);expect(after.members).toEqual(before.members);expect(after.units.map(u=>u.id).sort()).toEqual(before.units.map(u=>u.id).sort());expect(after.units.every(u=>u.status==='stowed'&&u.current_location_code===A2&&u.quarantined_from_location==null&&u.quarantined_from_status==null)).toBe(true);expect(after.balances[0]).toMatchObject({remaining_quantity:0,released_quantity:3,written_off_quantity:0,version:1});expect(after.movements.filter(m=>m.reference_id===body.operation_id).map(m=>Number(m.quantity_delta)).sort((a,b)=>a-b)).toEqual([-3,3]);expect(after.truth.reduce((n,x)=>n+Number(x.on_hand_quantity),0)).toBe(3);
  expect((await cohortSettle(f,body)).body).toEqual(r.body);expect(await cohortState(f)).toEqual(after);
- const next=await cohortRequest(f,A2);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(next)).status).toBe(200);
+ const next=await cohortRequest(f,A2);expect((await historicalRegistration(f, next)).status).toBe(200);
  const now=await cohortState(f);expect((await cohortSettle(f,body)).body).toEqual(r.body);expect(await cohortState(f)).toEqual(now);
  const pc=await request(app).get('/api/v1/wms/problem-center').set(auth(f.owner));expect(pc.body.custody.some((x:any)=>x.id===f.registration.operation_id)).toBe(false);expect(pc.body.custody.find((x:any)=>x.id===next.operation_id)).toMatchObject({representation:'whole_cohort',remaining_quantity:3,expected_version:0});
 });
@@ -493,7 +534,7 @@ test('I3B partial, cross-lot member set, stale version and invalid physical/dest
  await expect(withTenant(f.shopId,trx=>trx('inventory_units').where({shop_id:f.shopId,id:base.member_ids[0]}).update({identity_unverified:true}))).rejects.toThrow();await expect(withTenant(f.shopId,trx=>trx('problem_bin_registration_members').where({shop_id:f.shopId}).delete())).rejects.toThrow();expect(await cohortState(f)).toEqual(before);
 });
 test('I3B independent same-variant lots cannot borrow or consume the other immutable member set',async()=>{
- const f=await cohortSettlementFixture(true),second=await cohortRequest(f,A2);expect((await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(second)).status).toBe(200);const before=await cohortState(f);
+ const f=await cohortSettlementFixture(true),second=await cohortRequest(f,A2);expect((await historicalRegistration(f, second)).status).toBe(200);const before=await cohortState(f);
  const swapped={...cohortSettlementBody(f),member_ids:second.member_ids,cohort_fingerprint:second.cohort_fingerprint,write_off_reason:'damaged'};expect((await cohortSettle(f,swapped,'write-off')).status).toBe(409);expect(await cohortState(f)).toEqual(before);
  expect((await cohortSettle(f,{...cohortSettlementBody(f),write_off_reason:'damaged'},'write-off')).status).toBe(200);const mid=await cohortState(f);expect(mid.balances.find(b=>b.registration_id===second.operation_id)).toMatchObject({original_quantity:3,remaining_quantity:3,version:0});expect(mid.units.filter(u=>second.member_ids.includes(u.id)).every(u=>u.status==='quarantined'&&u.current_location_code===PB)).toBe(true);
  const secondF={...f,registration:second};expect((await cohortSettle(secondF,{...cohortSettlementBody(secondF),destination_scan:A1})).status).toBe(200);const end=await cohortState(f);expect(end.balances.every(b=>b.remaining_quantity===0&&b.original_quantity===b.released_quantity+b.written_off_quantity)).toBe(true);
@@ -541,7 +582,7 @@ test('F1 exact registration from eligible storage preserves truth/ledger conserv
  const f=await createFixture(1);
  await withTenant(f.shopId,trx=>trx('warehouse_locations').where({shop_id:f.shopId,location_code:A1}).update({zone_type:'storage'}));
  const before=await state(f),body=await registrationBody(f);
- const r=await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(body);
+ const r=await historicalRegistration(f, body);
  expect(r.status).toBe(200);expect(r.body.source_location).toBe(A1);
  const after=await state(f);expect(after.registrations).toHaveLength(1);expect(after.units[0]).toMatchObject({lasyncro_unit_id:f.lsus[0],status:'quarantined',current_location_code:PB});
  expect(after.truth.reduce((n,row)=>n+Number(row.on_hand_quantity),0)).toBe(before.truth.reduce((n,row)=>n+Number(row.on_hand_quantity),0));
@@ -553,7 +594,7 @@ test('F1 trusted whole-cohort registration also admits an eligible storage sourc
  const f=await trustedCohortFixture();
  await withTenant(f.shopId,trx=>trx('warehouse_locations').where({shop_id:f.shopId,location_code:A1}).update({zone_type:'storage'}));
  const before=await cohortState(f),body=await cohortRequest(f);
- const r=await request(app).post('/api/v1/wms/problem-bin/registrations').set(auth(f.operator)).send(body);
+ const r=await historicalRegistration(f, body);
  expect(r.status).toBe(200);expect(r.body).toMatchObject({source_location:A1,representation:'whole_cohort',quantity:3,member_ids:body.member_ids});
  const after=await cohortState(f);expect(after.units.every(unit=>unit.status==='quarantined'&&unit.current_location_code===PB)).toBe(true);
  expect(after.truth.reduce((n,row)=>n+Number(row.on_hand_quantity),0)).toBe(before.truth.reduce((n,row)=>n+Number(row.on_hand_quantity),0));
@@ -641,9 +682,7 @@ test('RC1330 terminal recovery prevents delayed original registration', async ()
   expect(repeated.status).toBe(200);
   expect(repeated.body).toEqual(closed.body);
 
-  const delayed = await request(app)
-    .post('/api/v1/wms/problem-bin/registrations')
-    .set(auth(f.operator)).send(body);
+  const delayed = await historicalRegistration(f, body);
 
   expect(delayed.status).toBe(409);
   expect(delayed.body.code).toBe('SCAN_ACT_OPERATION_CLOSED');
@@ -697,9 +736,7 @@ test('RC1330 terminal recovery cannot block another actor', async () => {
     operator_id: f.adminId
   });
 
-  const original = await request(app)
-    .post('/api/v1/wms/problem-bin/registrations')
-    .set(auth(f.operator)).send(body);
+  const original = await historicalRegistration(f, body);
 
   expect(original.status).toBe(200);
 });
@@ -784,9 +821,7 @@ test.each(['commit', 'rollback'] as const)(
       } else {
         expect(recovered.body.status).toBe('not_committed');
 
-        const delayed = await request(app)
-          .post('/api/v1/wms/problem-bin/registrations')
-          .set(auth(f.operator)).send(body);
+        const delayed = await historicalRegistration(f, body);
 
         expect(delayed.status).toBe(409);
         expect(delayed.body.code).toBe('SCAN_ACT_OPERATION_CLOSED');
@@ -832,10 +867,7 @@ test('RC1330 race terminal closure wins before original write',
         body.operation_id, body
       );
 
-      pending = request(app)
-        .post('/api/v1/wms/problem-bin/registrations')
-        .set(auth(f.operator))
-        .send(body)
+      pending = historicalRegistration(f, body)
         .then(response => response);
 
       await rc1330WaitBlocked(pid);
@@ -1058,8 +1090,7 @@ test('RC1330 legacy quarantine closes uncommitted operation with writes OFF',
       .post('/api/v1/wms/problem-bin/quarantine')
       .set(auth(f.operator)).send(body);
 
-    expect(delayed.status).toBe(409);
-    expect(delayed.body.code).toBe('SCAN_ACT_OPERATION_CLOSED');
+    expect(delayed.status).toBe(404);
 
     await expect(tx(f, trx =>
       quarantineUnitToProblemBin(trx, {
@@ -1083,11 +1114,12 @@ test('RC1330 legacy quarantine preserves committed operation with writes OFF',
     const f = await createFixture(1);
     const body = rc1330QuarantineBody(f);
 
-    const written = await request(app)
-      .post('/api/v1/wms/problem-bin/quarantine')
-      .set(auth(f.operator)).send(body);
-
-    expect(written.status).toBe(200);
+    const written = await tx(f, trx => quarantineUnitToProblemBin(trx, {
+      shopId: f.shopId, actorId: f.operatorId, lasyncroUnitId: body.lasyncro_unit_id,
+      problemBinScan: body.problem_bin_location, deviceEventId: body.device_event_id,
+      quarantineReason: body.quarantine_reason,
+    }));
+    expect(written.replayed).toBe(false);
 
     const before = await rc1330QuarantineState(f);
     const base = `/api/v1/wms/problem-bin/operations/${body.device_event_id}`;
@@ -1435,6 +1467,7 @@ test('RC1330 registration settlement whole-cohort recovery', async () => {
 
 // RC1330 quantity registration — both supported stock representations.
 async function rc1330VerifyQuantityRegistration(
+  f: Fixture,
   token: Parameters<typeof auth>[0],
   actorId: number,
   body: Record<string, unknown> & { operation_id: string },
@@ -1449,8 +1482,7 @@ async function rc1330VerifyQuantityRegistration(
       .set(auth(token)).send(value);
 
   const submit = (value: typeof body) =>
-    request(app).post('/api/v1/wms/problem-bin/registrations')
-      .set(auth(token)).send(value);
+    historicalRegistration(f, value, actorId);
 
   const before = await snapshot();
   const flag = process.env.PROBLEM_BIN_REGISTRATION_ENABLED;
@@ -1517,7 +1549,7 @@ test('RC1330 quantity registration aggregate recovery', async () => {
   const body = await aggregateRequest(f, 2);
 
   await rc1330VerifyQuantityRegistration(
-    f.operator, f.operatorId, body, () => aggregateState(f)
+    f, f.operator, f.operatorId, body, () => aggregateState(f)
   );
 });
 
@@ -1526,6 +1558,102 @@ test('RC1330 quantity registration whole-cohort recovery', async () => {
   const body = await cohortRequest(f);
 
   await rc1330VerifyQuantityRegistration(
-    f.operator, f.operatorId, body, () => cohortState(f)
+    f, f.operator, f.operatorId, body, () => cohortState(f)
   );
+});
+
+test('physical presence permits missing truth and pending Stow, preserves exceptions, and replays without accounting writes', async () => {
+  const f = await createFixture(1, false, true, false, false);
+  const unitId = f.lsus[0];
+  const path = '/api/v1/wms/problem-bin/physical-presence';
+  const [exception] = await withTenant(f.shopId, async trx => {
+    const unit = await trx('inventory_units').where({ shop_id: f.shopId, lasyncro_unit_id: unitId }).first();
+    await trx('stow_tasks').insert({ shop_id: f.shopId, lasyncro_variant_id: f.variantId,
+      receive_job_line_id: unit.receive_job_line_id, quantity: 1, status: 'pending', trigger: 'inbound_stock' });
+    return trx('problem_center_tasks').insert({ shop_id: f.shopId, status: 'open', source: 'stow',
+      lasyncro_variant_id: f.variantId, lasyncro_unit_id: unitId, quantity: 1, exception_type: 'damaged' }).returning('problem_task_id');
+  });
+  const neighbours = async () => withTenant(f.shopId, async trx => {
+    const tables = ['stow_tasks', 'pick_reservation_allocations', 'orders', 'problem_bin_custody_events'];
+    return Promise.all(tables.map(table => trx(table).where({ shop_id: f.shopId }).select('*')));
+  });
+  const before = await state(f);
+  const beforeNeighbours = await neighbours();
+  expect(before.truth).toHaveLength(0);
+  const register = { action: 'register', operation_id: crypto.randomUUID(), unit: unitId, bin: PB_BARCODE, previous: null };
+  const post = (body: object, token = f.owner) => request(app).post(path).set(auth(token)).send(body);
+  const overlap = await Promise.all([post(register), post({ ...register, operation_id: crypto.randomUUID() })]);
+  expect(overlap.map(result => result.status).sort()).toEqual([200, 409]);
+  const inspect = await request(app).get(path).set(auth(f.owner)).query({ unit: unitId });
+  expect(inspect.status).toBe(200);
+  const registration = inspect.body.active.registration;
+  const winning = overlap[0].status === 200 ? register : { ...register, operation_id: registration };
+  expect((await post(winning)).body).toEqual({ operation_id: winning.operation_id, action: 'register', location: PB });
+  expect((await post(winning, f.admin)).status).toBe(409);
+  const outcome = (token: string) => request(app).get(`${path}/${winning.operation_id}/outcome`).set(auth(token));
+  expect((await outcome(f.owner)).body).toMatchObject({ status: 'recorded', request: winning });
+  expect((await outcome(f.admin)).body).toEqual({ status: 'unresolved', operation_id: winning.operation_id });
+  expect(await state(f)).toEqual(before);
+  expect(await neighbours()).toEqual(beforeNeighbours);
+  const tasks = async () => {
+    const result = await request(app).get('/api/v1/wms/problem-center').set(auth(f.owner));
+    expect(result.status).toBe(200);
+    return result.body.problem_tasks;
+  };
+  expect(await tasks()).toEqual(expect.arrayContaining([expect.objectContaining({
+    problem_task_id: exception.problem_task_id, status: 'open', registered_problem_bin_location: PB,
+  })]));
+  const collect = { action: 'collect', unit: unitId, registration, operation_id: crypto.randomUUID() };
+  expect((await post(collect)).body).toEqual({ operation_id: collect.operation_id, action: 'collect', location: PB });
+  expect(await tasks()).toEqual(expect.arrayContaining([expect.objectContaining({
+    problem_task_id: exception.problem_task_id, status: 'open', registered_problem_bin_location: null,
+  })]));
+  const again = { ...register, operation_id: crypto.randomUUID(), previous: registration };
+  expect((await post(again)).status).toBe(200);
+  expect((await post(collect)).body).toEqual({ operation_id: collect.operation_id, action: 'collect', location: PB });
+  const active = await request(app).get(path).set(auth(f.owner)).query({ unit: unitId });
+  expect(active.body.active.registration).toBe(again.operation_id);
+  expect(await state(f)).toEqual(before);
+  expect(await neighbours()).toEqual(beforeNeighbours);
+});
+
+test('physical presence leaves an active Pick reservation and order untouched', async () => {
+  const { seedOrder } = await import('./pick-assign-sf-01.fixture');
+  const { releaseBatch } = await import('api-src/services/wms/pickBatch.service');
+  const { runWithTenantContext } = await import('@lasyncro/backend-core/db.js');
+  const f = await createFixture(1);
+  const variant = await withTenant(f.shopId, trx => trx('variants').where({
+    shop_id: f.shopId, lasyncro_variant_id: f.variantId,
+  }).first());
+  const order = await seedOrder(f.shopId, variant, 1);
+  expect(await tx(f, trx => runWithTenantContext(f.shopId, () =>
+    releaseBatch(trx, f.shopId, 'manual', f.ownerId, null, null, [order], true)))).not.toBeNull();
+
+  const snapshot = () => withTenant(f.shopId, async trx => ({
+    reservations: await trx('pick_reservation_allocations').where({ shop_id: f.shopId }),
+    orders: await trx('orders').where({ shop_id: f.shopId }),
+    pick: await trx('pick_batches').where({ shop_id: f.shopId }),
+  }));
+  const before = await snapshot();
+  const accounting = await state(f);
+  expect(before.reservations.length).toBeGreaterThan(0);
+  expect(before.pick.length).toBeGreaterThan(0);
+  const unit = f.lsus[0];
+  const path = '/api/v1/wms/problem-bin/physical-presence';
+  const registration = crypto.randomUUID();
+  const register = await request(app).post(path).set(auth(f.owner)).send({
+    action: 'register', unit, bin: PB_BARCODE, operation_id: registration, previous: null,
+  });
+  expect(register.status).toBe(200);
+  expect(await snapshot()).toEqual(before);
+  expect(await state(f)).toEqual(accounting);
+
+  const other = await createFixture(1);
+  expect((await request(app).get(path).set(auth(other.owner)).query({ unit })).status).toBe(404);
+  const collect = await request(app).post(path).set(auth(f.owner)).send({
+    action: 'collect', unit, registration, operation_id: crypto.randomUUID(),
+  });
+  expect(collect.status).toBe(200);
+  expect(await snapshot()).toEqual(before);
+  expect(await state(f)).toEqual(accounting);
 });

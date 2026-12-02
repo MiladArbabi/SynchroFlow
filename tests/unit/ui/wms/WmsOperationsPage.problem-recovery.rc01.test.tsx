@@ -11,7 +11,7 @@ import { render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import WmsOperationsPage from 'pages/ft2-pages/WmsOperationsPage';
-import { readPendingProblemBin } from '../../../../modules/wms/src/ui/problemBinPendingRecovery';
+import { readPendingProblemBin, savePendingProblemBin } from '../../../../modules/wms/src/ui/problemBinPendingRecovery';
 import { axiosInstance } from 'api/axiosConfig';
 
 function wrapper() {
@@ -26,14 +26,11 @@ jest.mock('api/axiosConfig', () => ({
   axiosInstance: { get: jest.fn(), post: jest.fn(), patch: jest.fn() },
 }));
 let mockUser = { id: 3, shop_id: 1, role: 'operator' };
-let mockEnabled = true;
-let mockRegistrationEnabled = false;
-let mockAggregateEnabled = false;
 jest.mock('contexts/AuthContext', () => ({ useAuth: () => ({ user: mockUser }) }));
 jest.mock('components/UpgradePrompt', () => ({ UpgradePrompt: () => null }));
 jest.mock('pages/wms/useWms', () => ({
   useWms: () => ({
-    problemBinAggregateEnabled:mockAggregateEnabled, problemBinRegistrationEnabled: mockRegistrationEnabled, problemBinEnabled: mockEnabled, data: { batches: [] }, isLoading: false, isError: false, refetch: jest.fn(), stowTasks: [], settings: null,
+    data: { batches: [] }, isLoading: false, isError: false, refetch: jest.fn(), stowTasks: [], settings: null,
     openReceiveJobs: [], recountTasks: [], recountLocked: false, recountTasksSettled: true,
     openingInventory: null, refetchOpeningInventory: jest.fn(),
   }),
@@ -52,7 +49,7 @@ jest.mock('@lasyncro/wms', () => ({
   useOfflineScanQueue: () => ({ isOnline: true, queuedCount: 0, submitScan: mockSubmitScan, rejectedScans: [], dismissRejectedScan: jest.fn() }),
   useWebPush: jest.fn(),
   WmsConnectionBadge: () => null,
-}));
+}), { virtual: true });
 
 
 const post = axiosInstance.post as jest.Mock;
@@ -62,61 +59,67 @@ const receipt = (body: any) => ({ status: 'recorded', operation_identity: body.d
   result: { context: 'free_scan', lasyncro_unit_id: body.lasyncro_unit_id, problem_bin_location: body.problem_bin_location,
     quarantine_reason: body.quarantine_reason, problem_task_id: '22345678-1234-4234-8234-123456789abc', source_location: 'BIN-1', source_status: 'stowed' } });
 beforeEach(() => {
-  localStorage.clear(); jest.clearAllMocks(); mockUser = { id: 3, shop_id: 1, role: 'operator' }; mockEnabled = true; mockRegistrationEnabled = false; mockAggregateEnabled=false;
+  localStorage.clear(); jest.clearAllMocks(); mockUser = { id: 3, shop_id: 1, role: 'operator' };
   get.mockResolvedValue({ data: {} }); post.mockResolvedValue({ data: {} });
   Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: async (_key: string, _opts: any, run: any) => run({}) } });
 });
 function mount() { return render(<MemoryRouter><WmsOperationsPage /></MemoryRouter>, { wrapper: wrapper() }); }
-test('real page saves before HTTP and clears only matching certified receipt', async () => {
-  mount(); let submitted: any;
-  post.mockImplementation(async (url, body) => { expect(url).toBe('/api/v1/wms/problem-bin/quarantine'); expect(readPendingProblemBin(scope)?.body).toEqual(body); submitted = body; return { data: {} }; });
-  get.mockImplementation(async url => ({ data: String(url).endsWith('/outcome') ? receipt(submitted) : {} }));
-  await mockProps.current.problemBinRecovery.submit('LSU-a', 'PROBLEM', 'defective');
-  expect(submitted.quarantine_reason).toBe('defective'); expect(readPendingProblemBin(scope)).toBeNull();
-});
-test('navigation/remount and flag OFF retain pending and permit GET only', async () => {
-  const view = mount(); post.mockRejectedValue(new Error('lost'));
-  await expect(mockProps.current.problemBinRecovery.submit('LSU-a', 'PROBLEM', 'routine')).rejects.toThrow();
-  const saved = readPendingProblemBin(scope)!; view.unmount(); mockEnabled = false; mount();
-  expect(mockProps.current.problemBinRecovery.writesEnabled).toBe(false);
-  expect(mockProps.current.problemBinRecovery.read()).toEqual(saved);
-  get.mockResolvedValue({ data: { status: 'unresolved', operation_identity: saved.body.device_event_id } });
-  await expect(mockProps.current.problemBinRecovery.check()).rejects.toThrow();
-  await expect(mockProps.current.problemBinRecovery.submit('LSU-b', 'PROBLEM', 'routine')).rejects.toThrow();
-  expect(post).toHaveBeenCalledTimes(1);
-  get.mockResolvedValue({ data: receipt(saved.body) }); await mockProps.current.problemBinRecovery.check();
+const historicalBody = { device_event_id: '12345678-1234-4234-8234-123456789abc',
+  lasyncro_unit_id: 'LSU-a', problem_bin_location: 'PROBLEM', quarantine_reason: 'routine' as const };
+const historical = { ...scope, version: 1 as const, context: 'free_scan' as const, body: historicalBody };
+
+test('navigation and remount retain historical pending and permit receipt reads', async () => {
+  savePendingProblemBin(historical);
+  const view = mount();
+  view.unmount();
+  mount();
+  const recovery = mockProps.current.problemBinRecovery;
+  expect(recovery.writesEnabled).toBe(false);
+  expect(recovery.read()).toEqual(historical);
+  get.mockResolvedValue({ data: { status: 'unresolved', operation_identity: historicalBody.device_event_id } });
+  await expect(recovery.check()).rejects.toThrow();
+  await expect(recovery.submit('LSU-b', 'PROBLEM', 'routine')).rejects.toThrow();
+  expect(post).not.toHaveBeenCalled();
+  get.mockResolvedValue({ data: receipt(historicalBody) });
+  await recovery.check();
   expect(readPendingProblemBin(scope)).toBeNull();
 });
-test('account switch during outcome read fences the stale result, including switch back', async () => {
-  const view = mount(); let release!: (r: any) => void; let submitted: any;
-  post.mockImplementation(async (_url, body) => { submitted = body; return { data: {} }; });
-  get.mockImplementation((url) => String(url).endsWith('/outcome') ? new Promise(r => { release = r; }) : Promise.resolve({ data: {} }));
+
+test('account switch during historical outcome read fences stale results including switch back', async () => {
+  savePendingProblemBin(historical);
+  const view = mount();
+  let release!: (result: unknown) => void;
+  get.mockImplementation(url => String(url).endsWith('/outcome')
+    ? new Promise(resolve => { release = resolve; }) : Promise.resolve({ data: {} }));
   const oldRecovery = mockProps.current.problemBinRecovery;
-  const first = oldRecovery.submit('LSU-a', 'PROBLEM', 'damaged');
+  const first = oldRecovery.check();
   await waitFor(() => expect(release).toBeDefined());
-  mockUser = { id: 4, shop_id: 2, role: 'operator' }; view.rerender(<MemoryRouter><WmsOperationsPage /></MemoryRouter>);
+  mockUser = { id: 4, shop_id: 2, role: 'operator' };
+  view.rerender(<MemoryRouter><WmsOperationsPage /></MemoryRouter>);
   expect(mockProps.current.problemBinRecovery.read()).toBeNull();
   expect(() => oldRecovery.read()).toThrow();
-  mockUser = { id: 3, shop_id: 1, role: 'operator' }; view.rerender(<MemoryRouter><WmsOperationsPage /></MemoryRouter>);
-  release({ data: receipt(submitted) }); await expect(first).rejects.toThrow();
-  expect(readPendingProblemBin(scope)?.body).toEqual(submitted);
+  mockUser = { id: 3, shop_id: 1, role: 'operator' };
+  view.rerender(<MemoryRouter><WmsOperationsPage /></MemoryRouter>);
+  release({ data: receipt(historicalBody) });
+  await expect(first).rejects.toThrow();
+  expect(readPendingProblemBin(scope)).toEqual(historical);
 });
 
-test('I1 actual host saves v2 exact body before POST and dispatches only its GET receipt',async()=>{
- mockRegistrationEnabled=true;mount();let submitted:any;
- post.mockImplementation(async(url,body)=>{expect(url).toBe('/api/v1/wms/problem-bin/registrations');expect(readPendingProblemBin(scope)?.body).toEqual(body);submitted=body;return {data:{}};});
- get.mockImplementation(async url=>({data:{status:'recorded',operation_identity:submitted?.operation_id,operator_id:3,request:submitted,result:{context:'problem_bin_registration',operation_id:submitted?.operation_id,registration_id:submitted?.operation_id,quantity:1,lasyncro_unit_id:'LSU-a',problem_bin_location:'PROBLEM',source_location:'A',source_status:'stowed'}}}));
- await mockProps.current.problemBinRecovery.registration.submit({operation_id:'12345678-1234-4234-8234-123456789abc',mode:'exact',lasyncro_unit_id:'LSU-a',problem_bin_location:'PROBLEM',custody_version:'v1'});
- expect(readPendingProblemBin(scope)).toBeNull();expect(get).toHaveBeenCalledWith(expect.stringContaining('/problem-bin/registrations/'),expect.anything());
-});
-
-test('I2C real host persists aggregate intent before POST and flag-off recovery reads without replay',async()=>{
- mockRegistrationEnabled=true;mockAggregateEnabled=true;const view=mount();
- const body={operation_id:'12345678-1234-4234-8234-123456789abc',mode:'quantity',representation:'aggregate_counted',variant_id:'22345678-1234-4234-8234-123456789abc',product_scan:'SKU',source_location:'A',problem_bin_location:'PROBLEM',quantity:3,custody_version:'a'.repeat(64)};
- post.mockImplementation(async(url,request)=>{expect(url).toBe('/api/v1/wms/problem-bin/registrations');expect(readPendingProblemBin(scope)?.body).toEqual(body);expect(request).toEqual(body);throw new Error('lost response');});
- await expect(mockProps.current.problemBinRecovery.registration.submit(body)).rejects.toThrow();expect(post).toHaveBeenCalledTimes(1);
- mockAggregateEnabled=false;mockRegistrationEnabled=false;view.rerender(<MemoryRouter><WmsOperationsPage/></MemoryRouter>);
- expect(mockProps.current.problemBinRecovery.registration.aggregate).toBeUndefined();await expect(mockProps.current.problemBinRecovery.registration.submit(body)).rejects.toThrow();
- get.mockResolvedValue({data:{status:'recorded',operation_identity:body.operation_id,operator_id:3,request:body,result:{context:'problem_bin_registration',operation_id:body.operation_id,registration_id:body.operation_id,mode:'quantity',representation:'aggregate_counted',variant_id:body.variant_id,source_location:'A',problem_bin_location:'PROBLEM',quantity:3,custody_version:body.custody_version,count_anchor:'32345678-1234-4234-8234-123456789abc',movement_ids:['42345678-1234-4234-8234-123456789abc','52345678-1234-4234-8234-123456789abc']}}});
- await mockProps.current.problemBinRecovery.check();expect(readPendingProblemBin(scope)).toBeNull();expect(post).toHaveBeenCalledTimes(1);
+test('the host sends register and collect to the physical presence endpoint with session fencing', async () => {
+  const view = mount();
+  const adapter = mockProps.current.physicalPresence;
+  const operation_id = historicalBody.device_event_id;
+  const register = { action: 'register', operation_id, unit: 'LSU-a', bin: 'PROBLEM', previous: null };
+  const collect = { action: 'collect', operation_id: '22345678-1234-4234-8234-123456789abc', unit: 'LSU-a', registration: operation_id };
+  post.mockImplementation(async (_url, op) => ({ data: { operation_id: op.operation_id, action: op.action, location: 'PROBLEM' } }));
+  await expect(adapter.submit(register)).resolves.toEqual({ operation_id, action: 'register', location: 'PROBLEM' });
+  await expect(adapter.submit(collect)).resolves.toEqual({ operation_id: collect.operation_id, action: 'collect', location: 'PROBLEM' });
+  expect(post.mock.calls.map(([url, request]) => [url, request])).toEqual([
+    ['/api/v1/wms/problem-bin/physical-presence', register],
+    ['/api/v1/wms/problem-bin/physical-presence', collect],
+  ]);
+  mockUser = { id: 4, shop_id: 2, role: 'operator' };
+  view.rerender(<MemoryRouter><WmsOperationsPage /></MemoryRouter>);
+  await expect(adapter.submit(register)).rejects.toThrow('Account changed');
+  expect(post).toHaveBeenCalledTimes(2);
 });

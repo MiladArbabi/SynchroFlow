@@ -433,11 +433,11 @@ describe('S2 G — database custody guards (sf_app)', () => {
       .toMatch(/42501|PROBLEM_SOLVER_DESIGNATION_IMMUTABLE/);
   });
 
-  it('G3: quarantine requires a classification (400) and stores it on the custody event', async () => {
+  it('G3: retired Free Scan quarantine refuses the request and historical custody stores classification', async () => {
     const f = await createFixture();
     const missing = await request(app).post('/api/v1/wms/problem-bin/quarantine').set('Authorization', `Bearer ${f.operator}`)
       .send({ lasyncro_unit_id: f.lsus[2], problem_bin_location: PB, device_event_id: crypto.randomUUID() });
-    expect(missing.status).toBe(400);
+    expect(missing.status).toBe(404);
     await quarantine(f, 2, 'defective');
     const ev = await withTenant(f.shopId, (trx) => trx('problem_bin_custody_events').where({ shop_id: f.shopId, lasyncro_unit_id: f.lsus[2] }).first());
     expect(ev.quarantine_reason).toBe('defective');

@@ -1,3 +1,5 @@
+import type { PhysicalPresenceAdapter } from '../../../../../modules/wms/src/ui/components/ProblemBinPresenceFlow';
+import { physicalPresenceStorageKey, readPendingPhysicalPresence } from '../../../../../modules/wms/src/ui/problemBinPresencePending';
 import type { AxiosRequestConfig } from 'axios';
 import { getSessionGeneration } from 'utils/authStore';
 import type { ProblemBinReason } from '@lasyncro/wms';
@@ -104,4 +106,62 @@ export async function resolveProblemBinSettlementOutcome(
     p.request,recoveryRequestConfig()
   );
   return data;
+}
+
+export function createPhysicalPresenceAdapter(
+  scope: string, generation: number, current: () => boolean,
+): PhysicalPresenceAdapter {
+  const endpoint = '/api/v1/wms/problem-bin/physical-presence';
+  const config = { ...recoveryRequestConfig(), _sessionGeneration: generation };
+  function assertCurrent() {
+    if (!current()) throw new Error('Account changed. Reopen Problem Bin.');
+  }
+  return {
+    scope,
+    session: `${scope}:${generation}`,
+    async verifyBin(bin) {
+      assertCurrent();
+      const { data } = await axiosInstance.get(endpoint, { ...config, params: { bin } });
+      assertCurrent();
+      return data;
+    },
+    async inspectUnit(unit) {
+      assertCurrent();
+      const { data } = await axiosInstance.get(endpoint, { ...config, params: { unit } });
+      assertCurrent();
+      return data;
+    },
+    async submit(operation) {
+      assertCurrent();
+      const { data } = await axiosInstance.post(endpoint, operation, config);
+      assertCurrent();
+      return data;
+    },
+  };
+}
+
+/** On reduced warehouse access, recover only a recorded receipt. An absent
+ * receipt stays pending until the original operation can be safely replayed. */
+export async function recoverRecordedPhysicalPresence(
+  scope: string, generation: number, current: () => boolean,
+) {
+  const key = physicalPresenceStorageKey(scope);
+  if (!navigator.locks?.request) throw new Error('Scan recovery is unavailable.');
+  return navigator.locks.request(key, { ifAvailable: true }, async lock => {
+    const pending = readPendingPhysicalPresence(key);
+    if (!lock || !pending || !current()) throw new Error('Pending scan could not be confirmed.');
+    const { data } = await axiosInstance.get(
+      `/api/v1/wms/problem-bin/physical-presence/${encodeURIComponent(pending.operation_id)}/outcome`,
+      { ...recoveryRequestConfig(), _sessionGeneration: generation },
+    );
+    if (!current() || data?.status !== 'recorded' ||
+        data.result?.operation_id !== pending.operation_id || data.result?.action !== pending.action ||
+        Object.keys(data.request ?? {}).length !== Object.keys(pending).length ||
+        !Object.entries(pending).every(([field, value]) => data.request?.[field] === value) ||
+        JSON.stringify(readPendingPhysicalPresence(key)) !== JSON.stringify(pending)) {
+      throw new Error('Pending scan could not be confirmed.');
+    }
+    localStorage.removeItem(key);
+    return { status: 'recorded' as const, pending };
+  });
 }

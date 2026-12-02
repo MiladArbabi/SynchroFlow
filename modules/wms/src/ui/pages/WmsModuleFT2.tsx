@@ -65,6 +65,7 @@ import {
   warehouseLocationToZone,
   type RecountPreviewBin,
 } from './recountSelection.js';
+import ProblemBinPresenceFlow, { type PhysicalPresenceAdapter } from '../components/ProblemBinPresenceFlow.js';
 import ProblemBinScanFlow from '../components/ProblemBinScanFlow.js';
 import FreeScanModeDialog, { type FreeScanMode } from '../components/FreeScanModeDialog.js';
 import ScanInfoDialog, { type ScanInfoResponse } from '../components/ScanInfoDialog.js';
@@ -378,6 +379,7 @@ export type WmsModuleFT2Props = {
   problemBinEnabled?: boolean;
   freeStowRecovery?: FreeStowRecovery;
   problemBinRecovery?: ProblemBinRecovery;
+  physicalPresence?: PhysicalPresenceAdapter;
   onResolveProblemBin?: (scan: string) => Promise<{ location_code: string }>;
   onQuarantineProblemBin?: (lsu: string, bin: string, eventId: string, reason: ProblemBinReason) => Promise<ProblemBinQuarantineResult>;
   onConfirmStow?: (
@@ -2207,6 +2209,7 @@ function WmsModuleFT2Inner({
   onQuarantineStow,
   problemBinEnabled = false,
   problemBinRecovery,
+  physicalPresence,
   freeStowRecovery,
   onResolveProblemBin,
   onQuarantineProblemBin,
@@ -3328,8 +3331,13 @@ function WmsModuleFT2Inner({
     return <FreeStowSessionPage recovery={freeStowRecovery} onExit={exitSession} suspended={isOpsConsoleOpen} floorZones={pickFloorZones} />;
   }
 
-  // SF-PROBLEM-BIN Phase A — Free Scan Problem Bin: no operational task.
-  if (activeSession?.type === 'problem_bin' && onResolveProblemBin && onQuarantineProblemBin && problemBinRecovery) {
+  if (activeSession?.type === 'problem_bin' && physicalPresence && problemRecoveryState === 'none') {
+    return <ProblemBinPresenceFlow key={physicalPresence.session} adapter={physicalPresence}
+      disabled={isOpsConsoleOpen} onExit={exitSession} />;
+  }
+
+  // Retain outcome recovery for operations submitted before physical presence.
+  if (activeSession?.type === 'problem_bin' && onResolveProblemBin && problemBinRecovery) {
     return <ProblemBinScanFlow<ProblemBinQuarantineResult> onResolveBin={onResolveProblemBin} recovery={problemBinRecovery}
       disabled={isOpsConsoleOpen} floorZones={pickFloorZones} onQuarantine={async()=>{throw new Error('Use registration recovery.');}}
       onExit={exitSession} exitLabel="Return to Operations" />;
@@ -3775,7 +3783,7 @@ function WmsModuleFT2Inner({
     if (mode === 'stow' && freeStowRecovery) {
       setActiveSession({ type: 'free_stow' });
     } else if (mode === 'problem') {
-      if (onResolveProblemBin && onQuarantineProblemBin && problemBinRecovery) setActiveSession({ type: 'problem_bin' });
+      if (physicalPresence || (onResolveProblemBin && onQuarantineProblemBin && problemBinRecovery)) setActiveSession({ type: 'problem_bin' });
     } else if (mode === 'reconcile') {
       if (!isOperatorShell && canManageRecount) handleReconcile();
     } else if (mode === 'info' && onOperationsScanResolve) {
@@ -4486,8 +4494,8 @@ function WmsModuleFT2Inner({
         onClose={() => { restoreFreeScanFocus.current = true; setFreeScanOpen(false); }}
         onSelect={selectFreeScanMode}
         stowAvailable={Boolean(freeStowRecovery && (freeStowRecovery.writesEnabled || stowRecoveryState !== 'none'))}
-        reportAvailable={Boolean(onResolveProblemBin && onQuarantineProblemBin && problemBinRecovery &&
-          ((problemBinEnabled && problemBinRecovery.writesEnabled) || problemRecoveryState !== 'none'))}
+        reportAvailable={Boolean(physicalPresence || (onResolveProblemBin && problemBinRecovery &&
+          ((problemBinEnabled && onQuarantineProblemBin && problemBinRecovery.writesEnabled) || problemRecoveryState !== 'none')))}
         recoveryState={problemRecoveryState}
         canReconcile={!isOperatorShell && canManageRecount}
         recountLocked={Boolean(recountLocked)}

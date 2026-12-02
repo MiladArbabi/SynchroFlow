@@ -1,4 +1,4 @@
-import { readPendingProblemBin } from '../../../../modules/wms/src/ui/problemBinPendingRecovery';
+import { readPendingProblemBin, savePendingProblemBin } from '../../../../modules/wms/src/ui/problemBinPendingRecovery';
 /**
  * SF-PICK-ASSIGN-01 Correction 003 (REVIEW-001 M2) — web Pick write callbacks
  * on the real WmsOperationsPage. Consequential writes (scan, exception,
@@ -252,157 +252,51 @@ test('RC1330 failed cold-start readiness recovers automatically without mutation
 });
 
 
-test('RC1330 Problem Bin host retains closed registration and replaces it with fresh identity',async()=>{
-  mockEnabled=true;
-
-  const view=render(
-    <MemoryRouter><WmsOperationsPage/></MemoryRouter>,
-    {wrapper:wrapper()}
+test('the host closes an interrupted historical registration without creating a new accounting write', async () => {
+  const body = {
+    operation_id: '12345678-1234-4234-8234-123456789abc',
+    mode: 'exact' as const, lasyncro_unit_id: 'LSU-a', problem_bin_location: 'PB', custody_version: 'v1',
+  };
+  const pending = { ...scope, version: 2 as const, context: 'free_scan' as const, body };
+  savePendingProblemBin(pending);
+  render(<MemoryRouter><WmsOperationsPage/></MemoryRouter>, { wrapper: wrapper() });
+  const recovery = mockProps.current.problemBinRecovery;
+  expect(recovery.writesEnabled).toBe(false);
+  expect(recovery.read()).toEqual(pending);
+  post.mockResolvedValueOnce({ data: {
+    status: 'not_committed', operation_identity: body.operation_id, operator_id: 3, request: body,
+  } });
+  await expect(recovery.resolve()).resolves.toEqual({ status: 'not_committed', pending });
+  await expect(recovery.registration.submit(body)).rejects.toThrow();
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenCalledWith(
+    `/api/v1/wms/problem-bin/registrations/${body.operation_id}/resolve-outcome`,
+    body, expect.objectContaining({ _retry: true }),
   );
-
-  try{
-    await waitFor(()=>expect(
-      mockProps.current.problemBinRecovery.writesEnabled
-    ).toBe(true));
-
-    const recovery=mockProps.current.problemBinRecovery;
-    const body={
-      operation_id:'12345678-1234-4234-8234-123456789abc',
-      mode:'exact',
-      lasyncro_unit_id:'LSU-a',
-      problem_bin_location:'PB',
-      custody_version:'v1'
-    };
-
-    const observe=jest.fn(p=>{
-      expect(readPendingProblemBin(scope)).toEqual(p);
-    });
-
-    post.mockRejectedValueOnce(new Error('lost response'));
-
-    await expect(recovery.registration.submit(
-      body,undefined,observe
-    )).rejects.toThrow();
-
-    const pending=readPendingProblemBin(scope)!;
-    expect(observe).toHaveBeenCalledWith(pending);
-
-    const closure={
-      status:'not_committed',
-      operation_identity:body.operation_id,
-      operator_id:3,
-      request:body
-    };
-
-    post.mockResolvedValueOnce({data:closure});
-
-    await expect(recovery.resolve()).resolves.toEqual({
-      status:'not_committed',pending
-    });
-
-    expect(readPendingProblemBin(scope)).toEqual(pending);
-    expect(post).toHaveBeenCalledTimes(2);
-    expect(post).toHaveBeenLastCalledWith(
-      `/api/v1/wms/problem-bin/registrations/${body.operation_id}/resolve-outcome`,
-      body,expect.objectContaining({_retry:true})
-    );
-
-    const next={
-      ...body,
-      operation_id:'22345678-1234-4234-8234-123456789abc'
-    };
-
-    post.mockResolvedValueOnce({data:closure});
-    post.mockResolvedValueOnce({data:{}});
-
-    get.mockImplementation(async(url:string)=>{
-      if(url===`/api/v1/wms/problem-bin/registrations/${next.operation_id}/outcome`){
-        return {data:{
-          status:'recorded',operation_identity:next.operation_id,
-          operator_id:3,request:next,
-          result:{
-            context:'problem_bin_registration',
-            registration_id:next.operation_id,
-            operation_id:next.operation_id,
-            lasyncro_unit_id:'LSU-a',
-            problem_bin_location:'PB',
-            quantity:1,source_location:'BIN-1',
-            source_status:'stowed'
-          }
-        }};
-      }
-      return {data:{enabled:true}};
-    });
-
-    await recovery.registration.submit(next,pending,observe);
-
-    expect(post).toHaveBeenCalledTimes(4);
-    expect(post).toHaveBeenLastCalledWith(
-      '/api/v1/wms/problem-bin/registrations',
-      next,expect.objectContaining({_retry:true})
-    );
-
-    expect(readPendingProblemBin(scope)).toBeNull();
-  }finally{view.unmount();}
+  expect(readPendingProblemBin(scope)).toBeNull();
 });
 
-test('RC1330 legacy recovery remains available after write revocation without replay',async()=>{
-  mockEnabled=true;
-
-  const view=render(
-    <MemoryRouter><WmsOperationsPage/></MemoryRouter>,
-    {wrapper:wrapper()}
+test('the host recovers historical quarantine without replaying the write', async () => {
+  const body = { device_event_id: '12345678-1234-4234-8234-123456789abc',
+    lasyncro_unit_id: 'LSU-a', problem_bin_location: 'PB', quarantine_reason: 'damaged' as const };
+  const pending = { ...scope, version: 1 as const, context: 'free_scan' as const, body };
+  savePendingProblemBin(pending);
+  render(<MemoryRouter><WmsOperationsPage/></MemoryRouter>, { wrapper: wrapper() });
+  const recovery = mockProps.current.problemBinRecovery;
+  expect(recovery.read()).toEqual(pending);
+  await expect(recovery.submit('LSU-b', 'PB', 'routine')).rejects.toThrow();
+  expect(post).not.toHaveBeenCalled();
+  post.mockResolvedValueOnce({ data: {
+    status: 'not_committed', operation_identity: body.device_event_id, operator_id: 3, request: body,
+  } });
+  await expect(recovery.resolve()).resolves.toEqual({ status: 'not_committed', pending });
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenCalledWith(
+    `/api/v1/wms/problem-bin/operations/${body.device_event_id}/resolve-outcome`,
+    body, expect.objectContaining({ _retry: true }),
   );
-
-  try{
-    const recovery=mockProps.current.problemBinRecovery;
-
-    post.mockRejectedValueOnce(new Error('lost response'));
-
-    await expect(recovery.submit(
-      'LSU-a','PB','damaged'
-    )).rejects.toThrow();
-
-    const pending=readPendingProblemBin(scope)!;
-
-    expect(pending.version).toBe(1);
-
-    mockEnabled=false;
-    view.rerender(<MemoryRouter><WmsOperationsPage/></MemoryRouter>);
-
-    await expect(recovery.submit(
-      'LSU-b','PB','routine'
-    )).rejects.toThrow();
-
-    expect(post).toHaveBeenCalledTimes(1);
-
-    if(pending.version!==1)throw new Error('Wrong envelope');
-
-    post.mockResolvedValueOnce({data:{
-      status:'not_committed',
-      operation_identity:pending.body.device_event_id,
-      operator_id:3,
-      request:pending.body
-    }});
-
-    await expect(recovery.resolve()).resolves.toEqual({
-      status:'not_committed',pending
-    });
-
-    expect(post).toHaveBeenCalledTimes(2);
-
-    expect(post).toHaveBeenLastCalledWith(
-      `/api/v1/wms/problem-bin/operations/${pending.body.device_event_id}/resolve-outcome`,
-      pending.body,expect.objectContaining({_retry:true})
-    );
-
-    expect(readPendingProblemBin(scope)).toEqual(pending);
-  }finally{
-    mockEnabled=true;
-    view.unmount();
-  }
+  expect(readPendingProblemBin(scope)).toBeNull();
 });
-
 
 test('RC1330 Problem Bin connection probe is read-only and validates the response identity',async()=>{
  const view=render(

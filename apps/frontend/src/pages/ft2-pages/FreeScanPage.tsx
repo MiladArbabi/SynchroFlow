@@ -11,7 +11,8 @@ import { UpgradePrompt } from '../../components/UpgradePrompt';
 import ScanInfoDialog, { type ScanInfoResponse } from '../../../../../modules/wms/src/ui/components/ScanInfoDialog';
 import FreeScanModeDialog from '../../../../../modules/wms/src/ui/components/FreeScanModeDialog';
 import { readPendingProblemBin, resolvePendingProblemBinOperation } from '../../../../../modules/wms/src/ui/problemBinPendingRecovery';
-import { getProblemBinRegistrationOutcome, getProblemBinOperationOutcome, resolveProblemBinOutcome } from '../wms/problemBinApi';
+import { getProblemBinRegistrationOutcome, getProblemBinOperationOutcome, recoverRecordedPhysicalPresence, resolveProblemBinOutcome } from '../wms/problemBinApi';
+import { physicalPresenceStorageKey, readPendingPhysicalPresence } from '../../../../../modules/wms/src/ui/problemBinPresencePending';
 import { getSessionGeneration } from '../../utils/authStore';
 const Operations = lazy(() => import('./WmsOperationsPage'));
 /** Only an allowed Core+ branch mounts Operations and its paid hooks. */
@@ -32,7 +33,7 @@ function useStarterRecovery<P>(
   status:'recorded'|'not_committed';
   pending:P;
  }>,
- subject:'movement'|'report'|'settlement'
+ subject:'movement'|'report'|'settlement'|'presence'
 ){
  const [state,setState]=useState<{
   status:StarterRecoveryState;message:string
@@ -211,6 +212,13 @@ function StarterScan(){
   return()=>{mounted.current=false;};
  },[]);
 
+  const presenceScope = `${scope.shopId}:${scope.userId}`;
+ const presence = useStarterRecovery(
+  () => readPendingPhysicalPresence(physicalPresenceStorageKey(presenceScope)),
+  active => recoverRecordedPhysicalPresence(presenceScope, generation, () => active() && current()),
+  'presence',
+ );
+
  const report=useStarterRecovery(
   ()=>readPendingProblemBin(scope),
   active=>resolvePendingProblemBinOperation(
@@ -276,6 +284,11 @@ function StarterScan(){
   <Button ref={trigger} variant="contained"
    onClick={()=>setLauncher(true)}>Free Scan</Button>
 
+  {presence.message && (
+   <Alert severity={presence.status === 'none' ? 'success' : 'warning'} sx={{mt:2}}>
+    {presence.status === 'none' ? 'Previous Problem Bin scan confirmed.' : 'Problem Bin scan pending confirmation.'}
+   </Alert>
+  )}
   {report.status!=='none'&&
    <Alert severity="warning" sx={{mt:2}}>
     {report.message}

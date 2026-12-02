@@ -365,3 +365,14 @@ test('RC1330 revoked overview access verifies own receipt without paid custody l
   name:'Check settlement outcome'
  })).toBeNull();
 });
+
+it('shows physical whereabouts and removes them after collection while retaining the exception', async () => {
+  const registered = { ...TASK, registered_problem_bin_location: 'PB-REGISTRY' };
+  const page = render(<ProblemCenterModuleFT2 {...props({ data: {
+    tasks: [registered], total_unresolved: 1,
+  }, packDecisions: [] })} />);
+  expect(await screen.findByText('Registered Problem Bin: PB-REGISTRY')).toBeInTheDocument();
+  page.rerender(<ProblemCenterModuleFT2 {...props({ packDecisions: [] })} />);
+  expect(screen.queryByText('Registered Problem Bin: PB-REGISTRY')).not.toBeInTheDocument();
+  expect(rowFor('Cancelled kettle')).toBeInTheDocument();
+});
