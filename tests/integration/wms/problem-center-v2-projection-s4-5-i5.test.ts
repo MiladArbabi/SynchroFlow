@@ -158,7 +158,7 @@ async function seedMappedVariant(shopId: number): Promise<string> {
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 
-async function addOperator(shop: Shop): Promise<string> {
+async function addOperator(shop: Shop): Promise<{ userId: number; token: string }> {
   const userId = await withTenant(shop.shopId, async (trx) => {
     const [row] = await trx('users')
       .insert({
@@ -172,7 +172,7 @@ async function addOperator(shop: Shop): Promise<string> {
     await trx('shop_memberships').insert({ shop_id: shop.shopId, user_id: row.id, role: 'operator', revoked_at: null });
     return row.id as number;
   });
-  return issueTestToken({ userId, shopId: shop.shopId, tier: 'scale', roles: ['operator'] });
+  return { userId, token: issueTestToken({ userId, shopId: shop.shopId, tier: 'scale', roles: ['operator'] }) };
 }
 
 interface Job {
@@ -376,10 +376,22 @@ describe('S4-5 I5 — Problem Center V2 projection', () => {
 
   it('R1 — operator scope unchanged: tasks assigned to someone else stay hidden', async () => {
     const j = await heldJob(shopA, 2);
-    const operatorToken = await addOperator(shopA);
+    const { userId: operatorId, token: operatorToken } = await addOperator(shopA);
     await withTenant(shopA.shopId, (trx) =>
       trx('problem_center_tasks').where({ shop_id: shopA.shopId, problem_task_id: j.taskIds[1] })
         .update({ assigned_operator_id: shopA.userId }));
+
+    // Without an explicit grant, the operator must be denied.
+    const denied = await list(operatorToken, 'recent_resolved');
+    expect(denied.status).toBe(403);
+
+    // Grant legitimate Problem Center access through the shop owner.
+    await withTenant(shopA.shopId, (trx) =>
+      trx('problem_center_access_grants').insert({
+        shop_id: shopA.shopId,
+        user_id: operatorId,
+        granted_by: shopA.userId,
+      }));
 
     const asOperator = await list(operatorToken, 'recent_resolved');
     expect(asOperator.status).toBe(200);

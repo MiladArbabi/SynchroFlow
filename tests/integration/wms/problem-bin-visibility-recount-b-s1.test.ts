@@ -147,7 +147,7 @@ const PROTECTED = ['PB-1', 'Q-1'];
 
 /** A task as it could exist before this guard: in review, with an accepted
  * non-zero variance at a protected location and one at a pick bin. */
-async function seedLegacyReviewTask(f: Fixture) {
+async function seedLegacyReviewTask(f: Fixture, opts: { contested?: boolean } = {}) {
   return withTenant(f.shopId, async (trx) => {
     const [task] = await trx('inventory_recount_tasks').insert({
       shop_id: f.shopId, warehouse_id: f.warehouseId, label: `RC-LEGACY-${crypto.randomBytes(3).toString('hex')}`,
@@ -157,6 +157,8 @@ async function seedLegacyReviewTask(f: Fixture) {
       recount_task_id: task.recount_task_id, shop_id: f.shopId, lasyncro_variant_id: variant, location_code,
       expected_quantity: expected, counted_quantity: counted, variance: counted - expected,
       variance_reason: 'shrinkage', counted_at: new Date(), counted_by: f.userId,
+      count_method: 'bin_quantity', window_from: new Date(Date.now() - 60_000),
+      window_computed_at: new Date(), window_delta: opts.contested ? null : 0,
     });
     const rows = await trx('inventory_recount_lines').insert([
       line(f.problemOnlyVariant, 'PB-1', 6, 5),
@@ -166,6 +168,38 @@ async function seedLegacyReviewTask(f: Fixture) {
     return { taskId: task.recount_task_id as string, protectedLineId: byLoc['PB-1'] as string, pickLineId: byLoc['A-1'] as string };
   });
 }
+
+/** Independent committed count plus ledger authority for the existing A-1 stock. */
+async function seedPickAuthority(f: Fixture) {
+  await withTenant(f.shopId, async trx => {
+    const origin = new Date(Date.now() - 180_000);
+    const countedAt = new Date(Date.now() - 120_000);
+    // Commit rebuilds the entire variant: preserve its protected-location stock too.
+    await trx('inventory_movements').insert([['A-1', 2], ['PB-1', 5], ['Q-1', 4]].map(([location, quantity]) => ({
+      lasyncro_inventory_movement_id: crypto.randomUUID(), device_event_id: crypto.randomUUID(),
+      shop_id: f.shopId, lasyncro_variant_id: f.mixedVariant, location_code: location, movement_type: 'manual_adjustment',
+      quantity_delta: quantity, reference_type: 'test_fixture', reference_id: crypto.randomUUID(), platform: 'wms',
+      triggered_by: 'test_fixture', occurred_at: origin, created_at: origin })));
+
+    const [anchor] = await trx('inventory_recount_tasks').insert({ shop_id: f.shopId, warehouse_id: f.warehouseId,
+      label: `ANCHOR-${crypto.randomUUID()}`, scope: 'location', purpose: 'cycle_count', status: 'committed', blind: true,
+      created_by: f.userId, counted_at: countedAt, committed_at: countedAt }).returning('recount_task_id');
+    await trx('inventory_recount_lines').insert({ shop_id: f.shopId, recount_task_id: anchor.recount_task_id,
+      lasyncro_variant_id: f.mixedVariant, location_code: 'A-1', expected_quantity: 2, counted_quantity: 2, variance: 0,
+      count_method: 'bin_quantity', counted_by: f.userId, counted_at: countedAt,
+      window_from: new Date(Date.now() - 150_000), window_computed_at: countedAt, window_delta: 0 });
+  });
+}
+
+// Snapshot the task's observable authority to prove refused operations write nothing.
+const recountState = (shopId: number, taskId: string) => withTenant(shopId, async trx => ({
+  task: await trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: taskId }).first(),
+  lines: await trx('inventory_recount_lines').where({ shop_id: shopId, recount_task_id: taskId }).orderBy('recount_line_id'),
+  movements: await trx('inventory_movements').where({ shop_id: shopId }).orderBy('lasyncro_inventory_movement_id'),
+  truth: await trx('inventory_truth').where({ shop_id: shopId }).orderBy(['lasyncro_variant_id', 'location_code']),
+  incidents: await trx('problem_center_tasks').where({ shop_id: shopId }).orderBy('problem_task_id'),
+  publications: await trx('shopify_recount_correction_syncs').where({ shop_id: shopId }).orderBy('recount_line_id'),
+}));
 
 const correctionsFor = (shopId: number, lineIds: string[]) => withTenant(shopId, (trx) =>
   trx('inventory_movements').where({ shop_id: shopId, reference_type: 'recount_line' })
@@ -266,11 +300,13 @@ describe('SF-PROBLEM-BIN-B-S1 recount protection', () => {
 
   it('REC-03: legacy protected variance refuses commit (409) with no correction written', async () => {
     const { taskId, protectedLineId, pickLineId } = await seedLegacyReviewTask(f);
+    const before = await recountState(f.shopId, taskId);
     const res = await request(app).post(`/api/v1/wms/recount-tasks/${taskId}/commit`)
       .set('Authorization', `Bearer ${f.token}`).send({});
     expect(res.status).toBe(409);
     expect(res.body.code).toBe(RECOUNT_LOCATION_PROTECTED);
     expect(res.body.error).toContain('PB-1');
+    expect(await recountState(f.shopId, taskId)).toEqual(before);
     expect(await correctionsFor(f.shopId, [protectedLineId, pickLineId])).toEqual([]);
     const task = await withTenant(f.shopId, (trx) =>
       trx('inventory_recount_tasks').where({ shop_id: f.shopId, recount_task_id: taskId }).first('status'));
@@ -280,27 +316,64 @@ describe('SF-PROBLEM-BIN-B-S1 recount protection', () => {
   it('REC-03: accept on a protected line is refused; escalation is the exit; pick correction then commits', async () => {
     const { taskId, protectedLineId, pickLineId } = await seedLegacyReviewTask(f);
 
+    await seedPickAuthority(f);
+    const before = await recountState(f.shopId, taskId);
     await expect(withTenant(f.shopId, (trx) => reviewLine(trx, {
       shopId: f.shopId, recountTaskId: taskId, recountLineId: protectedLineId,
       decision: 'accept', varianceReason: 'shrinkage', reviewedBy: f.userId,
     }))).rejects.toThrow(RECOUNT_LOCATION_PROTECTED);
+    expect(await recountState(f.shopId, taskId)).toEqual(before);
 
-    await withTenant(f.shopId, (trx) => reviewLine(trx, {
+    const escalation = await withTenant(f.shopId, (trx) => reviewLine(trx, {
       shopId: f.shopId, recountTaskId: taskId, recountLineId: protectedLineId,
       decision: 'escalate', reviewedBy: f.userId,
     }));
+
+    expect(escalation.replayed).toBe(false);
+    const incident = await withTenant(f.shopId, trx => trx('problem_center_tasks')
+      .where({ shop_id: f.shopId, problem_task_id: escalation.problem_task_id }).first());
+    expect(incident).toMatchObject({ source: 'count', source_exception_id: protectedLineId,
+      lasyncro_variant_id: f.problemOnlyVariant, quantity: 1, status: 'open' });
 
     const result = await withTenant(f.shopId, async (trx) => {
       await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
       return commitRecount(trx, f.shopId, taskId, f.userId);
     });
-    expect(result).toEqual({ corrections: 1, units: 1 });
+    expect(result).toEqual({ corrections: 1, units: 1, publication: { pending: 0, held: 1 } });
     expect(await correctionsFor(f.shopId, [protectedLineId, pickLineId]))
       .toEqual([{ location_code: 'A-1', quantity_delta: -1 }]);
 
     const pb = await withTenant(f.shopId, (trx) => trx('inventory_truth')
       .where({ shop_id: f.shopId, lasyncro_variant_id: f.problemOnlyVariant, location_code: 'PB-1' }).first('on_hand_quantity'));
     expect(pb.on_hand_quantity).toBe(6);
+    const pick = await withTenant(f.shopId, trx => trx('inventory_truth')
+      .where({ shop_id: f.shopId, lasyncro_variant_id: f.mixedVariant, location_code: 'A-1' }).first('on_hand_quantity'));
+    expect(pick.on_hand_quantity).toBe(1);
+    const protectedMixed = await withTenant(f.shopId, trx => trx('inventory_truth')
+      .where({ shop_id: f.shopId, lasyncro_variant_id: f.mixedVariant }).whereIn('location_code', PROTECTED)
+      .orderBy('location_code').select('location_code', 'on_hand_quantity'));
+    expect(protectedMixed).toEqual([{ location_code: 'PB-1', on_hand_quantity: 5 }, { location_code: 'Q-1', on_hand_quantity: 4 }]);
+    const task = await withTenant(f.shopId, trx => trx('inventory_recount_tasks')
+      .where({ shop_id: f.shopId, recount_task_id: taskId }).first('status'));
+    expect(task.status).toBe('committed');
+  });
+
+  it('REC-03: unverified legacy windows refuse accept and commit without mutation', async () => {
+    const { taskId, protectedLineId, pickLineId } = await seedLegacyReviewTask(f, { contested: true });
+    const before = await recountState(f.shopId, taskId);
+    await expect(withTenant(f.shopId, trx => reviewLine(trx, {
+      shopId: f.shopId, recountTaskId: taskId, recountLineId: protectedLineId,
+      decision: 'accept', varianceReason: 'shrinkage', reviewedBy: f.userId,
+    }))).rejects.toMatchObject({ code: 'RECOUNT_COUNT_CONTESTED', lines: [
+      { recount_line_id: protectedLineId, code: 'RECOUNT_COUNT_CONTESTED' },
+    ] });
+    await expect(withTenant(f.shopId, trx => commitRecount(trx, f.shopId, taskId, f.userId)))
+      .rejects.toMatchObject({ code: 'RECOUNT_COMMIT_REFUSED', lines: expect.arrayContaining([
+        { recount_line_id: protectedLineId, code: 'RECOUNT_COUNT_CONTESTED' },
+        { recount_line_id: pickLineId, code: 'RECOUNT_COUNT_CONTESTED' },
+      ]) });
+    expect(await recountState(f.shopId, taskId)).toEqual(before);
+    expect(await correctionsFor(f.shopId, [protectedLineId, pickLineId])).toEqual([]);
   });
 
   it('REC-03: service-level createRecountTask refuses a protected explicit location', async () => {

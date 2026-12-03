@@ -196,9 +196,15 @@ async function tokenFor(f: { shopId: number; operatorId: number }) {
   return issueTestToken({ shopId: f.shopId, userId: f.operatorId, tier: 'growth', roles: ['operator'] });
 }
 
+const REGISTRATION_FLAG = 'PROBLEM_BIN_REGISTRATION_ENABLED';
+const savedRegistrationFlag = process.env[REGISTRATION_FLAG];
 const savedFlag = process.env[FLAG];
-afterAll(async () => { if (savedFlag === undefined) delete process.env[FLAG]; else process.env[FLAG] = savedFlag; await db.destroy(); });
-beforeEach(() => { process.env[FLAG] = 'true'; });
+afterAll(async () => {
+  if (savedFlag === undefined) delete process.env[FLAG]; else process.env[FLAG] = savedFlag;
+  if (savedRegistrationFlag === undefined) delete process.env[REGISTRATION_FLAG]; else process.env[REGISTRATION_FLAG] = savedRegistrationFlag;
+  await db.destroy();
+});
+beforeEach(() => { process.env[FLAG] = 'true'; process.env[REGISTRATION_FLAG] = 'false'; });
 
 describe('Problem Bin gate and authentication', () => {
   it('rejects service, Free Scan, Stow and resolve APIs when OFF, without mutation', async () => {
@@ -214,7 +220,7 @@ describe('Problem Bin gate and authentication', () => {
       await request(app).get('/api/v1/wms/problem-bin/resolve').query({ scan: PROBLEM }).set('Authorization', `Bearer ${token}`),
     ]) { expect(res.status).toBe(409); expect(res.body.code).toBe('PROBLEM_BIN_QUARANTINE_DISABLED'); }
     const status = await request(app).get('/api/v1/wms/problem-bin/status').set('Authorization', `Bearer ${token}`);
-    expect(status.status).toBe(200); expect(status.body).toEqual({ enabled: false });
+    expect(status.status).toBe(200); expect(status.body).toEqual({ enabled: false, registration_enabled: false, registration_modes: [] });
     expect(await state(f.shopId)).toEqual(before);
   });
   it('rejects anonymous calls', async () => {
@@ -356,7 +362,7 @@ describe('Free Scan — task-independent quarantine', () => {
   it('legacy API resolves the bin and the historical service preserves the incident on replay', async () => {
     const f = await setupStowed(); const token = await tokenFor(f); const app = createApp();
     const status = await request(app).get('/api/v1/wms/problem-bin/status').set('Authorization', `Bearer ${token}`);
-    expect(status.body).toEqual({ enabled: true });
+    expect(status.body).toEqual({ enabled: true, registration_enabled: false, registration_modes: [] });
     const bin = await request(app).get('/api/v1/wms/problem-bin/resolve').query({ scan: PROBLEM }).set('Authorization', `Bearer ${token}`);
     expect(bin.status).toBe(200); expect(bin.body).toMatchObject({ location_code: PROBLEM });
     const notProblem = await request(app).get('/api/v1/wms/problem-bin/resolve').query({ scan: BIN }).set('Authorization', `Bearer ${token}`);
@@ -491,26 +497,61 @@ describe('Projection consistency — live writes equal the ledger projection', (
 
   it('a recount committed at another location leaves quarantine accounting unchanged', async () => {
     const f = await setupStowed(); await quarantineFree(freeInput(f));
+    // Independent quantity-managed stock: the quarantined variant has labelled
+    // custody and must never be used to manufacture an aggregate correction.
+    const aggregateLocation = 'RECOUNT-AGG';
+    const aggregateVariant = crypto.randomUUID();
+    await inTx(f.shopId, async trx => {
+      const variant = await trx('variants').where({ shop_id: f.shopId, lasyncro_variant_id: f.variantId }).first();
+      const location = await trx('warehouse_locations').where({ shop_id: f.shopId, location_code: BIN }).first();
+      await trx('variants').insert({ shop_id: f.shopId, lasyncro_variant_id: aggregateVariant,
+        lasyncro_product_id: variant.lasyncro_product_id, sku: `AGG-${aggregateVariant}`, title: 'Aggregate recount', unit_cost: '1.00', status: 'active' });
+      await trx('warehouse_locations').insert({ shop_id: f.shopId, warehouse_id: location.warehouse_id,
+        location_code: aggregateLocation, type: 'bin', zone_type: 'storage', active: true, parent_location_code: f.rootCode });
+      const origin = new Date(Date.now() - 180_000);
+      const countedAt = new Date(Date.now() - 120_000);
+      await trx('inventory_movements').insert({ lasyncro_inventory_movement_id: crypto.randomUUID(), device_event_id: crypto.randomUUID(),
+        shop_id: f.shopId, lasyncro_variant_id: aggregateVariant, location_code: aggregateLocation,
+        movement_type: 'manual_adjustment', quantity_delta: 1, reference_type: 'test_fixture', reference_id: crypto.randomUUID(),
+        platform: 'wms', triggered_by: 'test_fixture', occurred_at: origin, created_at: origin });
+      await trx('inventory_truth').insert({ shop_id: f.shopId, lasyncro_variant_id: aggregateVariant, location_code: aggregateLocation,
+        on_hand_quantity: 1, reserved_quantity: 0, committed_quantity: 0, available_quantity: 1, last_evaluated_at: origin });
+      const [anchor] = await trx('inventory_recount_tasks').insert({ shop_id: f.shopId, warehouse_id: location.warehouse_id,
+        label: `ANCHOR-${aggregateVariant}`, scope: 'location', purpose: 'cycle_count', status: 'committed', blind: true,
+        created_by: f.operatorId, counted_at: countedAt, committed_at: countedAt }).returning('recount_task_id');
+      await trx('inventory_recount_lines').insert({ shop_id: f.shopId, recount_task_id: anchor.recount_task_id,
+        lasyncro_variant_id: aggregateVariant, location_code: aggregateLocation, expected_quantity: 1, counted_quantity: 1,
+        variance: 0, count_method: 'bin_quantity', counted_by: f.operatorId, counted_at: countedAt,
+        window_from: new Date(Date.now() - 150_000), window_computed_at: countedAt, window_delta: 0 });
+    });
     const before = await state(f.shopId);
     const incident = before.incidents[0];
-    // Real recount lifecycle at ROOT (not the source, not the Problem Bin): one extra unit found.
+    // Real recount lifecycle at a separate eligible bin: one extra unit found.
     const task = await withTenant(f.shopId, trx => createRecountTask(trx as any, { shopId: f.shopId, scope: 'location',
-      locationCode: f.rootCode, createdBy: f.operatorId }));
-    await withTenant(f.shopId, trx => claimRecountTask(trx as any, f.shopId, task.recount_task_id, f.operatorId));
+      locationCode: aggregateLocation, createdBy: f.operatorId }));
+    const claim = await withTenant(f.shopId, trx => claimRecountTask(trx as any, f.shopId, task.recount_task_id, f.operatorId,
+      { operation_id: crypto.randomUUID(), claim_generation: null }));
     const lines = await withTenant(f.shopId, trx => trx('inventory_recount_lines')
       .where({ shop_id: f.shopId, recount_task_id: task.recount_task_id }).select('recount_line_id', 'location_code', 'lasyncro_variant_id'));
-    expect(lines).toEqual([expect.objectContaining({ location_code: f.rootCode, lasyncro_variant_id: f.variantId })]);
+    expect(lines).toEqual([expect.objectContaining({ location_code: aggregateLocation, lasyncro_variant_id: aggregateVariant })]);
     await withTenant(f.shopId, trx => recordCount(trx as any, { shopId: f.shopId, recountTaskId: task.recount_task_id,
-      recountLineId: lines[0].recount_line_id, countedQuantity: 1, countMethod: 'bin_quantity', countedBy: f.operatorId }));
-    await withTenant(f.shopId, trx => closeCount(trx as any, f.shopId, task.recount_task_id, f.operatorId));
+      recountLineId: lines[0].recount_line_id, countedQuantity: 2, countMethod: 'bin_quantity', countedBy: f.operatorId,
+      recovery: { operation_id: crypto.randomUUID(), claim_generation: claim.claim_generation } }));
+    await withTenant(f.shopId, trx => closeCount(trx as any, f.shopId, task.recount_task_id, f.operatorId,
+      { operation_id: crypto.randomUUID(), claim_generation: claim.claim_generation }));
     await withTenant(f.shopId, trx => reviewLine(trx as any, { shopId: f.shopId, recountTaskId: task.recount_task_id,
       recountLineId: lines[0].recount_line_id, decision: 'accept', varianceReason: 'unrecorded_external_workflow',
       notes: 'Problem Bin projection regression', reviewedBy: f.operatorId }));
     expect(await withTenant(f.shopId, trx => commitRecount(trx as any, f.shopId, task.recount_task_id, f.operatorId)))
-      .toEqual({ corrections: 1, units: 1 });
+      .toEqual({ corrections: 1, units: 1, publication: { pending: 0, held: 1 } });
+    // Commit projects only the corrected variant; exercise quarantine projection explicitly.
+    await rebuild(f);
     const after = await state(f.shopId);
-    // Only ROOT changed (+1); source bin and Problem Bin rows are byte-identical after the projector ran.
-    expect(truthAt(after, f.rootCode)).toMatchObject({ on_hand_quantity: 1, reserved_quantity: 0, available_quantity: 1 });
+    expect(after.movements.filter(m => m.reference_type === 'recount_line')).toEqual([expect.objectContaining({
+      reference_id: lines[0].recount_line_id, location_code: aggregateLocation, lasyncro_variant_id: aggregateVariant, quantity_delta: 1,
+    })]);
+    // Only the aggregate bin changed (+1); source bin and Problem Bin rows are byte-identical after the projector ran.
+    expect(truthAt(after, aggregateLocation)).toMatchObject({ on_hand_quantity: 2, reserved_quantity: 0, available_quantity: 2 });
     expect(pickRow(truthAt(after, PROBLEM))).toEqual(pickRow(truthAt(before, PROBLEM)));
     expect(pickRow(truthAt(after, BIN))).toEqual(pickRow(truthAt(before, BIN)));
     expect(qMovements(after)).toEqual(qMovements(before));
