@@ -184,9 +184,21 @@ describe('A2A route migration — capability references on the first backend set
     expect((src.match(/requireTier\('growth'\)/g) || []).length).toBe(0);
   });
 
-  it('GREEN CONTROL: /recount* stays on requireTier(\'core\') in P0-A2A (no warehouse.recount capability)', () => {
+  // P0-A3-4 superseded the raw Core tier gate with the canonical inventory.core
+  // capability. The previous proximity regex only matched an unrelated
+  // sender-address requireTier('core'). Assert the real contract per route.
+  it('GREEN CONTROL: /recount-tasks* mutations and reads use inventory.core + RBAC (no raw tier, no warehouse.recount capability)', () => {
     const src = read(WMS_ROUTES);
-    expect(/recount[\s\S]{0,120}requireTier\('core'\)/.test(src) || /requireTier\('core'\)[\s\S]{0,160}recount/i.test(src)).toBe(true);
+    const chunks = src.split(/router\.(?:get|post|patch|put|delete)\(/)
+      .filter((c) => /^\s*['"]\/recount-tasks/.test(c))
+      // Actor-scoped recovery evidence is asserted separately in scan-act-rc06b-commercial.
+      .filter((c) => !/^\s*['"]\/recount-tasks\/:taskId\/operations\/:operationId/.test(c));
+    expect(chunks.length).toBeGreaterThan(5);
+    for (const chunk of chunks) {
+      expect(chunk).toContain("requireCapability('inventory.core')");
+      expect(chunk).toContain('requireAction(');
+      expect(chunk).not.toMatch(/requireTier\(/);
+    }
     expect(/requireCapability\(\s*['"]warehouse\.recount['"]/.test(src)).toBe(false);
   });
 

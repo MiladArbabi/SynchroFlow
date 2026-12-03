@@ -182,10 +182,16 @@ describe('C4 — canonical module config', () => {
     expect(navRequiredModuleIds()).not.toContain('wms-lite'); // contract — RED today
   });
 
-  it('EXPECTED RED: Warehouse and Operations use warehouse.operations capability, never a hand-written WMS module key', () => {
+  // D1 (owner-ratified): the Warehouse group opens through Free Scan
+  // (warehouse.free_scan); every workflow child keeps its own capability.
+  it('Warehouse group uses warehouse.free_scan; workflows keep their own capabilities; never a hand-written WMS module key', () => {
     const warehouse = navItemSource('warehouse');
-    expect(/id:\s*'warehouse'[\s\S]{0,240}?capabilityId:\s*'warehouse\.operations'/.test(warehouse)).toBe(true);
+    expect(/id:\s*'warehouse'[\s\S]{0,240}?capabilityId:\s*'warehouse\.free_scan'/.test(warehouse)).toBe(true);
+    expect(/id:\s*'wms-free-scan'[\s\S]{0,240}?capabilityId:\s*'warehouse\.free_scan'/.test(warehouse)).toBe(true);
     expect(/id:\s*'wms-operations'[\s\S]{0,240}?capabilityId:\s*'warehouse\.operations'/.test(warehouse)).toBe(true);
+    expect(/id:\s*'floor-planning'[\s\S]{0,240}?capabilityId:\s*'warehouse\.floor_planning'/.test(warehouse)).toBe(true);
+    expect(/id:\s*'wms-analytics'[\s\S]{0,240}?capabilityId:\s*'warehouse\.analytics'/.test(warehouse)).toBe(true);
+    expect(CP.CAPABILITY_REQUIREMENTS['warehouse.free_scan']).toEqual({ moduleId: 'products' });
     expect(/requiredModuleId:\s*'(?:wms|wms-lite)'/.test(warehouse)).toBe(false);
     expect(CP.CAPABILITY_REQUIREMENTS['warehouse.operations'].moduleId).toBe('wms');
   });

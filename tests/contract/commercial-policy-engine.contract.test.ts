@@ -49,6 +49,8 @@ const ACTIVE_CAPABILITY_POLICY: Record<string, CapPolicy> = {
   'alerts.inbox':                { moduleId: 'alerts' },
   'orders.core':                 { moduleId: 'order-nexus',     minTier: 'core' },
   'orders.live_map':             { moduleId: 'order-nexus',     minTier: 'growth' },
+  // D1 (owner-ratified): narrow Free Scan entry, no tier floor; does not lower Operations.
+  'warehouse.free_scan':         { moduleId: 'products' },
   'warehouse.operations':        { moduleId: 'wms',             minTier: 'core' },
   'returns.intake':              { moduleId: 'returns',         minTier: 'core' },
   'returns.core':                { moduleId: 'returns',         minTier: 'core' },

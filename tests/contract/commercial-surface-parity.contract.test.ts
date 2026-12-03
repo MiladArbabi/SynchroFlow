@@ -77,7 +77,11 @@ describe('MON-REM-01B-4 — commercial surface parity', () => {
     expect(billing).not.toMatch(/priority support/i);
     expect(billing).not.toMatch(/Paid plans aren't available yet/i);
     expect(billing).not.toMatch(/no Shopify-side paid plans exist yet/i);
-    expect(billing).toMatch(/Plan changes for Shopify-billed stores are managed through Shopify/i);
+    // D2 (owner-ratified): every plan action routes to Shopify managed pricing,
+    // so the page states that selection and cancellation happen in Shopify.
+    expect(billing).toMatch(/Plan selection and cancellation are managed through Shopify\./);
+    expect(billing).toMatch(/const handlePortal = openShopifyBilling;/);
+    expect(billing).toMatch(/admin\.shopify\.com[\s\S]{0,200}\\\/charges\\\/[\s\S]{0,80}pricing_plans/);
 
     // New self-service purchase selection is monthly-only.
     expect(billing).not.toMatch(/<BillingToggle\b/);

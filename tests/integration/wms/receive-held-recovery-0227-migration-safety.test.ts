@@ -44,6 +44,13 @@ jest.setTimeout(120000);
 let admin: Knex;
 let shopId: number;
 let otherShopId: number;
+/**
+ * 0250 (ratified): a `discarded` outcome is a loss decision and must be recorded
+ * by an active owner/admin of the tenant shop. Each test shop gets one owner;
+ * disposal fixtures record that owner, exactly as the production writer records
+ * the acting user.
+ */
+const managerByShop = new Map<number, number>();
 
 function assertDisposableDatabase(): void {
   const name = process.env.PGDATABASE ?? '';
@@ -90,7 +97,7 @@ const asTenant = (trx: Knex.Transaction, id: number) =>
   trx.raw(`SELECT set_config('app.current_tenant', ?, true)`, [String(id)]);
 
 const failure = (outcome: { ok: boolean; error?: any }) =>
-  (outcome.ok ? null : `${outcome.error?.code ?? 'NO_CODE'} ${String(outcome.error?.message ?? '').match(/RECEIVE_HELD_RECOVERY_[A-Z_]+|RECEIVE_RECOVERY_STOW_[A-Z_]+|RECEIVE_HELD_CUSTODY_[A-Z_]+|append-only|permission denied|row-level security|foreign key|duplicate key|check constraint/)?.[0] ?? ''}`.trim());
+  (outcome.ok ? null : `${outcome.error?.code ?? 'NO_CODE'} ${String(outcome.error?.message ?? '').match(/PROBLEM_CENTER_LOSS_MANAGEMENT_REQUIRED|RECEIVE_HELD_RECOVERY_[A-Z_]+|RECEIVE_RECOVERY_STOW_[A-Z_]+|RECEIVE_HELD_CUSTODY_[A-Z_]+|append-only|permission denied|row-level security|foreign key|duplicate key|check constraint/)?.[0] ?? ''}`.trim());
 
 /** Every 0227-owned object that DOWN removes. */
 async function schema0227(trx: Knex.Transaction) {
@@ -275,7 +282,8 @@ async function insertStow(trx: Knex.Transaction, row: Record<string, unknown>): 
 const eventRow = (shop: number, unit: HeldUnit, outcome: 'recovered' | 'discarded', location: string,
   fields: Record<string, unknown> = {}) => ({
   shop_id: shop, device_event_id: crypto.randomUUID(), lasyncro_unit_id: unit.lsu, problem_task_id: unit.taskId,
-  outcome, location_code: location, recorded_by: null, ...fields,
+  outcome, location_code: location,
+  recorded_by: outcome === 'discarded' ? (managerByShop.get(shop) ?? null) : null, ...fields,
 });
 
 const claimStow = (trx: Knex.Transaction, shop: number, stowId: string) =>
@@ -290,6 +298,11 @@ async function createShop(label: string): Promise<number> {
   return systemTransaction(async (trx) => {
     const id = await createTenantShop(trx, `s45-0227-${label}-${unique}`);
     await setTenantContext(trx, id);
+    const [owner] = await trx('users').insert({
+      shop_id: id, email: `s45-0227-owner-${label}-${unique}@test.example`, password_hash: 'x', first_name: 'owner', role: 'owner',
+    }).returning('id');
+    await trx('shop_memberships').insert({ shop_id: id, user_id: owner.id, role: 'owner' });
+    managerByShop.set(id, Number(owner.id));
     return id;
   });
 }
@@ -416,6 +429,11 @@ describe('S4-5-I1 — migration 0227 held recovery foundation', () => {
   it('R2 — disposal: the discarded event authorizes held → discarded in place and task closure; both are then final', async () => {
     await asRuntimeRolledBack(shopId, async (trx) => {
       const { f, units: [unit] } = await seedPlaced(trx, shopId, 1);
+
+      // 0250 is preserved: a disposal without a management actor is refused.
+      expect(failure(await inSavepoint(trx, (sp) => sp('receive_held_recovery_events')
+        .insert(eventRow(shopId, unit, 'discarded', f.bin, { recorded_by: null })))))
+        .toBe('P0001 PROBLEM_CENTER_LOSS_MANAGEMENT_REQUIRED');
 
       await trx('receive_held_recovery_events').insert(eventRow(shopId, unit, 'discarded', f.bin));
       const updateUnit = (fields: Record<string, unknown>) => inSavepoint(trx, (sp) =>
@@ -646,18 +664,24 @@ describe('S4-5-I1 — migration 0227 held recovery foundation', () => {
       const owner = Number((await visible())[0].n);
       await asTenant(trx, otherShopId);
       const stranger = Number((await visible())[0].n);
+      // D3-A: a cross-tenant disposal is a loss decision outside the actor's
+      // tenant; 0250 refuses it first (its guard fires before the 0227 validator).
       const crossEvent = failure(await inSavepoint(trx, (sp) => sp('receive_held_recovery_events')
         .insert(eventRow(shopId, second, 'discarded', f.bin))));
+      // The original 0227 isolation guarantee, on the outcome 0250 does not gate.
+      const crossRecoveredEvent = failure(await inSavepoint(trx, (sp) => sp('receive_held_recovery_events')
+        .insert(eventRow(shopId, second, 'recovered', f.pickBin))));
       const crossStowAsOwner = failure(await inSavepoint(trx, (sp) => sp('stow_tasks').insert(stowRow(shopId, f, second))));
       const crossStowAsStranger = failure(await inSavepoint(trx, (sp) => sp('stow_tasks').insert(stowRow(otherShopId, f, second))));
       await asTenant(trx, shopId);
 
       // Under the other tenant the owner's unit and task are invisible to the
       // insert triggers, which refuse before RLS WITH CHECK (proven present in F1).
-      expect({ owner, stranger, crossEvent, crossStowAsOwner, crossStowAsStranger }).toEqual({
+      expect({ owner, stranger, crossEvent, crossRecoveredEvent, crossStowAsOwner, crossStowAsStranger }).toEqual({
         owner: 1,
         stranger: 0,
-        crossEvent: 'P0001 RECEIVE_HELD_RECOVERY_UNIT_INVALID',
+        crossEvent: 'P0001 PROBLEM_CENTER_LOSS_MANAGEMENT_REQUIRED',
+        crossRecoveredEvent: 'P0001 RECEIVE_HELD_RECOVERY_UNIT_INVALID',
         crossStowAsOwner: 'P0001 RECEIVE_RECOVERY_STOW_SOURCE_INVALID',
         crossStowAsStranger: 'P0001 RECEIVE_RECOVERY_STOW_SOURCE_INVALID',
       });
@@ -679,6 +703,9 @@ describe('S4-5-I1 — migration 0227 held recovery foundation', () => {
     await asAdminRolledBack(async (trx) => {
       const { f, units: [unit] } = await seedPlaced(trx, shopId, 1);
       const event = eventRow(shopId, unit, 'discarded', f.bin);
+      // 0250 binds the loss decision to the tenant context; the migration role
+      // seeds the disposal for the owning shop like any authorized writer.
+      await asTenant(trx, shopId);
       await trx('receive_held_recovery_events').insert(event);
       const target = (sp: Knex.Transaction) =>
         sp('receive_held_recovery_events').where({ shop_id: shopId, device_event_id: event.device_event_id });
@@ -722,6 +749,7 @@ describe('S4-5-I1 — migration 0227 held recovery foundation', () => {
         await asAdminRolledBack(async (trx) => {
           const { f, units: [unit] } = await seedPlaced(trx, shopId, 1);
           if (kind === 'recovery_event') {
+            await asTenant(trx, shopId);
             await trx('receive_held_recovery_events').insert(eventRow(shopId, unit, 'discarded', f.bin));
           } else {
             await insertStow(trx, stowRow(shopId, f, unit));

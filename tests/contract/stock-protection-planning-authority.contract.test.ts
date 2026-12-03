@@ -80,9 +80,32 @@ function readSource(file: string): string {
   return fs.readFileSync(path.join(REPO, file), 'utf8');
 }
 
+/**
+ * Migration-ledger data, not a planning integration point: it lists historical
+ * migration names (which contain the feature's table names) and executes
+ * nothing. Admitted by exact path only while it stays provably data-only;
+ * any import or query construct returns it to the scan (see DATA-ONLY guard).
+ */
+const DATA_ONLY_MANIFESTS = ['apps/backend/src/scripts/historicalMigrationPlans.ts'];
+const QUERY_CONSTRUCT = /\b(?:trx|knex|db|systemQuery|withTenant)\s*\(|\.raw\(|\.select\(|\.where\(|\.from\(|\.insert\(|\.update\(/;
+const isDataOnly = (f: string): boolean => {
+  const src = readSource(f);
+  const imports = src.match(/^import\s.*$/gm) ?? [];
+  return imports.every((l) => /^import\s+type\s/.test(l)) && !QUERY_CONSTRUCT.test(src);
+};
+
 describe('STOCK-PROTECT-01 — planning-availability authority (SP-POL-12)', () => {
   const allFiles = listSourceFiles(SCAN_ROOT);
-  const featureFiles = allFiles.filter((f) => FEATURE_MARKER.test(readSource(f)));
+  const featureFiles = allFiles
+    .filter((f) => FEATURE_MARKER.test(readSource(f)))
+    .filter((f) => !(DATA_ONLY_MANIFESTS.includes(f) && isDataOnly(f)));
+
+  it('DATA-ONLY guard: every admitted manifest exists and stays type-import-only with no query construct', () => {
+    for (const f of DATA_ONLY_MANIFESTS) {
+      expect(fs.existsSync(path.join(REPO, f))).toBe(true);
+      expect(isDataOnly(f)).toBe(true);
+    }
+  });
   const featureFilesQueryingInventory = featureFiles.filter((f) => INVENTORY_TABLE_MARKER.test(readSource(f)));
 
   describe('PLANNING-AUTH-01: a stock-protection planning-availability integration point exists', () => {

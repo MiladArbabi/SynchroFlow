@@ -499,7 +499,7 @@ function Session({ recovery, onExit, suspended = false, floorZones = [] }: Props
                 <TextField inputRef={input} type="number" label="Quantity to move" value={quantity} disabled={busy || !recovery.writesEnabled}
                   inputProps={{ min: 0, max: product?.quantity_max, step: 1 }} helperText={product?.quantity_required ? `Move all ${product.quantity_required} units together.` : `Up to ${product?.quantity_max} units.`} onChange={e => setQuantity(Number(e.target.value))} />
                 <Button variant="contained" disabled={busy || !quantityValid || !recovery.writesEnabled} onClick={() => void confirmQuantity()}
-                  sx={{ bgcolor: 'var(--accent)', color: 'var(--surface)', minHeight: 48, '&:hover': { bgcolor: 'var(--accent-text)' } }}>Confirm quantity</Button>
+                  sx={{ bgcolor: 'var(--accent)', color: 'var(--accent-ink)', minHeight: 48, '&:hover': { bgcolor: 'var(--accent-text)' } }}>Confirm quantity</Button>
               </Box>
             : recovery.writesEnabled ? <TextField inputRef={input} label={label} value={scan} disabled={busy} fullWidth
                 sx={{ '& .MuiOutlinedInput-root': { minHeight: 60, bgcolor: 'var(--accent-ghost)', '&.Mui-focused fieldset': { borderColor: 'var(--accent)', borderWidth: 2 } } }}

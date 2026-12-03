@@ -7,6 +7,8 @@
 //
 // Contract: all routes sit in the canonical recount family —
 //   authenticateToken → requireFt2 → requireCapability('inventory.core')
+//   → requireCapability('warehouse.operations') (Scan & Act RC06B: reconciliation
+//     adds Operations commercial authority)
 //   → requireAction('wms:recount:read' | 'wms:recount:commit'
 //                   | 'wms:recount:create' (GH-1156 start)) → handler
 // in exactly that order, with no extra gate and no raw tier gate.
@@ -49,7 +51,7 @@ const CASES: Array<[string, string, string, string]> = [
 ];
 
 describe('GRILL-03G — opening inventory cutover routes', () => {
-  it.each(CASES)('%s %s registers authenticate → FT2 → inventory.core → %s → handler', (verb, p, action, handler) => {
+  it.each(CASES)('%s %s registers authenticate → FT2 → inventory.core → warehouse.operations → %s → handler', (verb, p, action, handler) => {
     const chunk = routeChunk(read(WMS_ROUTES), verb, p);
     expect(chunk.length).toBeGreaterThan(0);
 
@@ -57,6 +59,7 @@ describe('GRILL-03G — opening inventory cutover routes', () => {
       'authenticateToken',
       'requireFt2',
       "requireCapability('inventory.core')",
+      "requireCapability('warehouse.operations')",
       `requireAction('${action}')`,
       handler,
     ]);
