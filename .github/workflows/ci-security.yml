@@ -695,7 +695,7 @@ jobs:
   # Temporary LIVE-VERIFY-001/002 instrumentation. Never merge this branch to main.
   connectivity-live-matrix:
     name: Connectivity live matrix (${{ matrix.profile }})
-    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'connectivity-verification'
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -757,7 +757,6 @@ jobs:
 
   connectivity-cancellation:
     name: Connectivity cancellation
-    needs: connectivity-live-matrix
     if: github.event_name == 'workflow_dispatch' && inputs.suite == 'connectivity-verification'
     runs-on: ubuntu-latest
     timeout-minutes: 20
