@@ -710,7 +710,7 @@ jobs:
       - name: Checkout exact approved implementation
         uses: actions/checkout@v4
         with:
-          ref: 511353415295e1f97e59d0ad7c5a8b3849ecf876
+          ref: 45d1555ecb54553e3e36633b1dda1b74cc4ee380
           persist-credentials: false
       - *setup-node
       - name: Materialize temporary diagnostics and verify approved hashes
@@ -718,9 +718,9 @@ jobs:
         run: |
           python3 - <<'PYCODE'
           import os,pathlib,subprocess,hashlib,json,base64,zlib
-          sha='511353415295e1f97e59d0ad7c5a8b3849ecf876'
+          sha='45d1555ecb54553e3e36633b1dda1b74cc4ee380'
           assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==sha
-          manifest=[{'path': '.github/workflows/ci-security.yml', 'sha256': '173c6e4c3d4a142dd1414e16ec84da62df26d54249c43204fc419a4899244b59'}, {'path': 'scripts/with-test-db.js', 'sha256': '567010b337bf84fe14ae17b2beffa1c1b18bd9355b863598b23bdb526836f383'}, {'path': 'scripts/ci/test-network-isolation.js', 'sha256': '7b8beb10aad3d870dbbbd3cf9e54de6b5fd0346740398727a066678d4b24c53e'}, {'path': 'tests/contract/test-db-safety.contract.test.ts', 'sha256': 'b6e549d7a3f8a7eadbb480b681166031cbd9acb47dd0a24983ae8bf5f7bbb7bf'}, {'path': 'tests/contract/test-network-isolation.contract.test.ts', 'sha256': '74fa82b735661e6eb6f57422c1871a3df03950a172e964f0c36aade4ba1dd8f1'}]
+          manifest=[{'path': '.github/workflows/ci-security.yml', 'sha256': '173c6e4c3d4a142dd1414e16ec84da62df26d54249c43204fc419a4899244b59'}, {'path': 'scripts/with-test-db.js', 'sha256': '567010b337bf84fe14ae17b2beffa1c1b18bd9355b863598b23bdb526836f383'}, {'path': 'scripts/ci/test-network-isolation.js', 'sha256': '47ff960471d6e3a9aec0e7286078c258f85ee8feb5f6ac6b4ea64aab412e66d6'}, {'path': 'tests/contract/test-db-safety.contract.test.ts', 'sha256': 'b6e549d7a3f8a7eadbb480b681166031cbd9acb47dd0a24983ae8bf5f7bbb7bf'}, {'path': 'tests/contract/test-network-isolation.contract.test.ts', 'sha256': '89f046d84e12479d4f9924451f5614699c290fc4bf082d3e89e49d0a9d9637de'}]
           for item in manifest: assert hashlib.sha256(pathlib.Path(item['path']).read_bytes()).hexdigest()==item['sha256'],item['path']
           root=pathlib.Path(os.environ['RUNNER_TEMP']);e=root/'sf-live-evidence';e.mkdir(exist_ok=True)
           (e/'source-manifest.json').write_text(json.dumps({'source_sha':sha,'manifest':manifest},indent=2))
@@ -769,7 +769,7 @@ jobs:
       - name: Checkout exact approved implementation
         uses: actions/checkout@v4
         with:
-          ref: 511353415295e1f97e59d0ad7c5a8b3849ecf876
+          ref: 45d1555ecb54553e3e36633b1dda1b74cc4ee380
           persist-credentials: false
       - *setup-node
       - name: Materialize temporary diagnostics and verify approved hashes
@@ -777,9 +777,9 @@ jobs:
         run: |
           python3 - <<'PYCODE'
           import os,pathlib,subprocess,hashlib,json,base64,zlib
-          sha='511353415295e1f97e59d0ad7c5a8b3849ecf876'
+          sha='45d1555ecb54553e3e36633b1dda1b74cc4ee380'
           assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==sha
-          manifest=[{'path': '.github/workflows/ci-security.yml', 'sha256': '173c6e4c3d4a142dd1414e16ec84da62df26d54249c43204fc419a4899244b59'}, {'path': 'scripts/with-test-db.js', 'sha256': '567010b337bf84fe14ae17b2beffa1c1b18bd9355b863598b23bdb526836f383'}, {'path': 'scripts/ci/test-network-isolation.js', 'sha256': '7b8beb10aad3d870dbbbd3cf9e54de6b5fd0346740398727a066678d4b24c53e'}, {'path': 'tests/contract/test-db-safety.contract.test.ts', 'sha256': 'b6e549d7a3f8a7eadbb480b681166031cbd9acb47dd0a24983ae8bf5f7bbb7bf'}, {'path': 'tests/contract/test-network-isolation.contract.test.ts', 'sha256': '74fa82b735661e6eb6f57422c1871a3df03950a172e964f0c36aade4ba1dd8f1'}]
+          manifest=[{'path': '.github/workflows/ci-security.yml', 'sha256': '173c6e4c3d4a142dd1414e16ec84da62df26d54249c43204fc419a4899244b59'}, {'path': 'scripts/with-test-db.js', 'sha256': '567010b337bf84fe14ae17b2beffa1c1b18bd9355b863598b23bdb526836f383'}, {'path': 'scripts/ci/test-network-isolation.js', 'sha256': '47ff960471d6e3a9aec0e7286078c258f85ee8feb5f6ac6b4ea64aab412e66d6'}, {'path': 'tests/contract/test-db-safety.contract.test.ts', 'sha256': 'b6e549d7a3f8a7eadbb480b681166031cbd9acb47dd0a24983ae8bf5f7bbb7bf'}, {'path': 'tests/contract/test-network-isolation.contract.test.ts', 'sha256': '89f046d84e12479d4f9924451f5614699c290fc4bf082d3e89e49d0a9d9637de'}]
           for item in manifest: assert hashlib.sha256(pathlib.Path(item['path']).read_bytes()).hexdigest()==item['sha256'],item['path']
           root=pathlib.Path(os.environ['RUNNER_TEMP']);e=root/'sf-live-evidence';e.mkdir(exist_ok=True)
           (e/'source-manifest.json').write_text(json.dumps({'source_sha':sha,'manifest':manifest},indent=2))
