@@ -357,3 +357,34 @@ it('retries a stopped setup tombstone even if helper publication never completed
   expect(validate).toHaveBeenCalledWith(immutable);
   expect(() => recoveryHelper(immutable, bootstrap, () => true, () => { throw new Error('foreign helper'); })).toThrow();
 });
+
+describe('Docker absence classification', () => {
+  const { inspectOptional } = require('../../scripts/ci/test-network-isolation');
+
+  it.each([
+    'Error: No such object: anchor',
+    'error: no such object: anchor',
+    'Error: No such container: anchor',
+    'error: no such container: anchor',
+  ])('accepts confirmed absence: %s', stderr => {
+    const inspect = jest.fn(() => {
+      throw Object.assign(new Error('Docker error'), { status: 1, stderr });
+    });
+    expect(inspectOptional('anchor', inspect)).toBeNull();
+    expect(inspect).toHaveBeenCalledWith(['inspect', 'anchor']);
+  });
+
+  it.each([
+    [1, 'permission denied'],
+    [1, 'Cannot connect to the Docker daemon'],
+    [2, 'error: no such object: anchor'],
+  ])('rejects unrelated failures: %s %s', (status, stderr) => {
+    const error = Object.assign(new Error('Docker error'), { status, stderr });
+    expect(() => inspectOptional('anchor', () => { throw error; })).toThrow(error);
+  });
+
+  it('returns an existing container unchanged', () => {
+    const anchor = { Id: 'anchor' };
+    expect(inspectOptional('anchor', () => [anchor])).toBe(anchor);
+  });
+});

@@ -428,10 +428,10 @@ async function probe() {
   });
   console.log('OAUTH_EGRESS_IPV4=BLOCKED\nOAUTH_EGRESS_IPV6=BLOCKED\nOAUTH_DOCKER_DNS=BLOCKED\nOAUTH_LOOPBACK=PASS');
 }
-function inspectOptional(reference) {
-  try { return docker(['inspect', reference])[0]; }
+function inspectOptional(reference, inspect = docker) {
+  try { return inspect(['inspect', reference])[0]; }
   catch (error) {
-    if (error.status === 1 && /No such (object|container)/.test(String(error.stderr))) return null;
+    if (error.status === 1 && /no such (object|container)/i.test(String(error.stderr))) return null;
     throw error;
   }
 }
@@ -679,7 +679,7 @@ async function main(mode, argument) {
 }
 module.exports = { locations, expressions, verifyService, verifyPolicy, verifySnapshot,
   verifyIsolation, runtimeFacts, childEnv, policyText, cleanupLifecycle, setupLifecycle,
-  stopProcess, sameProcess, readFacts, publishHelper, recoveryHelper };
+  stopProcess, sameProcess, readFacts, publishHelper, recoveryHelper, inspectOptional };
 if (require.main === module) main(process.argv[2] || '', process.argv[3]).catch(() => {
   console.error('TEST_NETWORK_ISOLATION_REJECTED'); process.exitCode = 1;
 });
