@@ -380,3 +380,26 @@ describe('GH-1068 T3 disposable harness — inherited configuration and lifecycl
     expect(f.spawn).not.toHaveBeenCalled();
   });
 });
+
+
+describe('namespace admission and inheritance', () => {
+  it('refuses a missing broker before a database connection can be opened', async () => {
+    const { verifyDisposableTopology } = require('../../scripts/with-test-db');
+    await expect(verifyDisposableTopology({ SYNCHROFLOW_TEST_NETWORK_ID: '900001_1',
+      PGHOST: '127.0.0.1', PGPORT: '5432' })).rejects.toThrow();
+  });
+
+  it('preserves namespace admission fields in migration and test environments', () => {
+    const { buildChildEnv } = require('../../scripts/with-test-db');
+    const input = { PATH: '/usr/bin', PGHOST: '127.0.0.1', PGPORT: '5432',
+      PGUSER: 'sf_app', PGPASSWORD: 'runtime-test', PGMIGRATION_USER: 'sf_user',
+      PGMIGRATION_PASSWORD: 'migration-test',
+      SYNCHROFLOW_TEST_POSTGRES_CONTAINER_ID: 'a'.repeat(64),
+      SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: 'synthetic-executor-password-0123456789',
+      SYNCHROFLOW_TEST_NETWORK_ID: '900001_1', OAUTH_ISOLATION_TABLE: 'auth_oauth_900001_1' };
+    const child = buildChildEnv('synchroflow_test_namespace', input);
+    expect(child.SYNCHROFLOW_TEST_NETWORK_ID).toBe(input.SYNCHROFLOW_TEST_NETWORK_ID);
+    expect(child.OAUTH_ISOLATION_TABLE).toBe(input.OAUTH_ISOLATION_TABLE);
+    expect(child.SYNCHROFLOW_TEST_POSTGRES_CONTAINER_ID).toBe(input.SYNCHROFLOW_TEST_POSTGRES_CONTAINER_ID);
+  });
+});

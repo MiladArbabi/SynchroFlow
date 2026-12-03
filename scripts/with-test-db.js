@@ -31,7 +31,7 @@
 'use strict';
 
 const path = require('path');
-const { spawnSync, execFileSync } = require('child_process');
+const { spawnSync } = require('child_process');
 const fs = require('fs');
 const http = require('http');
 const { Client } = require('pg');
@@ -41,6 +41,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const { assertSafeTestDatabase, createTestDatabaseName, assertTestConnections,
   assertNoInheritedDatabaseUrls } = require('./test-db-safety');
 const prerequisites = require('./shopify-reconnect-prerequisites');
+const { verifyIsolation } = require('./ci/test-network-isolation');
 
 /**
  * This harness's only valid operating mode is 'test' — it exists solely to
@@ -73,6 +74,10 @@ function dockerGet(resource) {
 }
 
 async function verifyDisposableTopology(env) {
+  // The broker is root-owned/read-only. Verify live kernel membership, privilege
+  // state, exact policy, fixed forwarding and disposable Docker identity here;
+  // an environment marker or a cached setup success is never sufficient.
+  if (env.SYNCHROFLOW_TEST_NETWORK_ID) return verifyIsolation(env);
   const id = env.SYNCHROFLOW_TEST_POSTGRES_CONTAINER_ID;
   if (!/^[0-9a-f]{64}$/.test(id || '')) throw refused();
   const container = await dockerGet('/containers/' + id + '/json');
@@ -103,20 +108,8 @@ async function verifyDisposableTopology(env) {
       || fs.readFileSync('/proc/net/route','utf8').split('\n').slice(1)
         .some(line => line.trim().split(/\s+/)[1] === '00000000')) throw refused();
   } else {
-    // GitHub's ephemeral service bridge: require the independently installed
-    // dual-stack OUTPUT deny policy, not CI=true or a service-id flag alone.
-    const table = env.OAUTH_ISOLATION_TABLE;
-    if (!/^auth_oauth_[0-9]+_[0-9]+$/.test(table || '') || env.PGHOST !== '127.0.0.1') throw refused();
-    const policy = JSON.parse(execFileSync('sudo',['-n','nft','-j','list','table','inet',table],{encoding:'utf8'}));
-    const chains = policy.nftables.filter(x => x.chain).map(x => x.chain);
-    const rules = policy.nftables.filter(x => x.rule).map(x => x.rule.expr);
-    if (chains.length !== 1 || chains[0].hook !== 'output' || chains[0].policy !== 'drop'
-      || chains[0].prio !== -300 || rules.length !== 5
-      || rules[3].at(-1)?.drop !== null || rules[4].at(-1)?.drop !== null
-      || !JSON.stringify(rules[3]).includes('ipv4') || !JSON.stringify(rules[4]).includes('ipv6')
-      || !JSON.stringify(rules[2]).includes(endpoint.IPAddress)
-      || !(container.NetworkSettings.Ports['5432/tcp'] || [])
-        .some(b => b.HostPort === env.PGPORT && ['0.0.0.0','127.0.0.1'].includes(b.HostIp))) throw refused();
+    // Host-wide firewall isolation is no longer an accepted CI topology.
+    throw refused();
   }
   return { containerId: id, host: env.PGHOST, port: Number(env.PGPORT) };
 }
@@ -178,6 +171,7 @@ function buildChildEnv(testDatabase, input = process.env) {
     MIGRATION_DATABASE_URL: url(input.PGMIGRATION_USER,input.PGMIGRATION_PASSWORD),
     SHOPIFY_RECONNECT_DATABASE_URL: url('sf_shopify_reconnect_executor',input.SYNCHROFLOW_TEST_EXECUTOR_PASSWORD),
     OAUTH_ISOLATION_TABLE: input.OAUTH_ISOLATION_TABLE,
+    SYNCHROFLOW_TEST_NETWORK_ID: input.SYNCHROFLOW_TEST_NETWORK_ID,
     DISABLE_QUEUE: '1', JWT_SECRET: 'ci-jwt-secret', JWT_REFRESH_SECRET: 'ci-refresh-secret',
     ENCRYPTION_KEY: 'ci-encryption-key-0123456789abcdef', SHOPIFY_API_KEY: 'ci-shopify-key',
     SHOPIFY_API_SECRET: 'ci-shopify-secret', SHOPIFY_API_VERSION: '2025-04',

@@ -37,6 +37,8 @@ on:
       - 'tests/integration/oauth-callback-provider-mocked.test.ts'
       - 'tests/unit/helpers/auth.ts'
       - 'scripts/with-test-db.js'
+      - 'tests/contract/test-network-isolation.contract.test.ts'
+      - 'tests/contract/test-db-safety.contract.test.ts'
       - 'scripts/test-db-safety.js'
       - 'scripts/shopify-reconnect-prerequisites.js'
       - 'tests/setup/backend-integration.runtime-db-guard.js'
@@ -118,6 +120,8 @@ on:
       - 'tests/integration/oauth-callback-provider-mocked.test.ts'
       - 'tests/unit/helpers/auth.ts'
       - 'scripts/with-test-db.js'
+      - 'tests/contract/test-network-isolation.contract.test.ts'
+      - 'tests/contract/test-db-safety.contract.test.ts'
       - 'scripts/test-db-safety.js'
       - 'scripts/shopify-reconnect-prerequisites.js'
       - 'tests/setup/backend-integration.runtime-db-guard.js'
@@ -263,7 +267,7 @@ jobs:
           npm run test:rls-boundary -w apps/backend
 
       - name: Run reconnect provisioning contracts
-        run: npx --no-install jest --selectProjects contract --testPathPatterns 'shopify-reconnect-provisioning|test-db-safety'
+        run: npx --no-install jest --selectProjects contract --testPathPatterns 'shopify-reconnect-provisioning|test-db-safety|test-network-isolation'
 
       # S4-5 I4: DB-free structural contracts (CB1/CB2 placement, request shape,
       # 0228 grants) and the default-OFF recovery sync worker activation.
@@ -278,179 +282,18 @@ jobs:
       - name: Run GH-1068 sync worker and dispatch unit regressions
         run: npx --no-install jest --selectProjects backend-legacy --testPathPatterns 'tests/unit/backend/shopify/gh1068-t3b-sync-worker-dispatch|tests/unit/backend/shopify/gh1068-t2-sync-worker-fence|tests/unit/backend/workers/b4-s1-sync-consumer-shutdown'
 
-      # GH-1068 T3: block external egress BEFORE the first migration. Every
-      # later disposable-harness step independently re-verifies this policy;
-      # restoration is a dedicated always() step at the end of the job.
+      # The runner stays in its host namespace. Only database commands enter
+      # the separately filtered namespace; failure/cleanup cannot disconnect it.
       - &block-egress
         name: Block external egress for database work
         shell: bash
         env:
           POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          # Filter before Docker's localhost PostgreSQL DNAT. No established-
-          # connection exception: provider traffic is denied even on open sockets.
-          command -v nft
-          command -v ip
-          command -v python3
-          sudo -n true
-          # Identify only this job's PostgreSQL service and prove its proxy/route.
-          command -v docker
-          service_endpoint=$(python3 -I - <<'PY'
-          import ipaddress, json, os, re, shlex, subprocess
-          def inspect(*args):
-              return json.loads(subprocess.check_output(args))
-          service_id = os.environ["POSTGRES_SERVICE_ID"]
-          assert re.fullmatch(r"[0-9a-f]{64}", service_id)
-          container, = inspect("docker", "inspect", service_id)
-          assert container["Id"] == service_id
-          assert container["Config"]["Image"] == "postgres:16"
-          assert container["State"]["Running"]
-          bindings = container["NetworkSettings"]["Ports"]["5432/tcp"]
-          assert any(b["HostPort"] == "5432" and b["HostIp"] in
-                     ("0.0.0.0", "127.0.0.1") for b in bindings)
-          attached, = container["NetworkSettings"]["Networks"].values()
-          address = ipaddress.IPv4Address(attached["IPAddress"])
-          assert address.is_private and not address.is_loopback and not address.is_unspecified
-          network, = inspect("docker", "network", "inspect", attached["NetworkID"])
-          assert network["Id"] == attached["NetworkID"]
-          assert network["Driver"] == "bridge"
-          member = network["Containers"][service_id]
-          assert ipaddress.ip_interface(member["IPv4Address"]).ip == address
-          bridge = (network.get("Options") or {}).get(
-              "com.docker.network.bridge.name", "br-" + network["Id"][:12])
-          assert re.fullmatch(r"[a-zA-Z0-9_.-]{1,15}", bridge)
-          link, = inspect("ip", "-j", "-d", "link", "show", "dev", bridge)
-          assert link["linkinfo"]["info_kind"] == "bridge"
-          route, = inspect("ip", "-j", "route", "get", str(address))
-          assert route["dev"] == bridge and "gateway" not in route
-          # A loopback handshake can reach docker-proxy while its separate
-          # container connection is dropped by the host OUTPUT policy.
-          proxies = subprocess.check_output(["ps", "-eo", "args="], text=True).splitlines()
-          confirmed = False
-          for line in proxies:
-              executable = line.split(None, 1)
-              if not executable or os.path.basename(executable[0]) != "docker-proxy":
-                  continue
-              args = shlex.split(line)
-              def flag(name):
-                  return args[args.index(name) + 1] if name in args else None
-              if (flag("-proto"), flag("-host-port"), flag("-container-ip"),
-                  flag("-container-port")) == ("tcp", "5432", str(address), "5432"):
-                  if flag("-host-ip") in ("0.0.0.0", "127.0.0.1"):
-                      confirmed = True
-          assert confirmed, "PostgreSQL Docker proxy forwarding path not confirmed"
-          print(address)
-          print(bridge)
-          PY
-          )
-          mapfile -t endpoint <<<"$service_endpoint"
-          [ "${#endpoint[@]}" = 2 ]
-          export PG_SERVICE_IP="${endpoint[0]}"
-          export PG_SERVICE_BRIDGE="${endpoint[1]}"
-          echo "OAUTH_POSTGRES_FORWARDING=VERIFIED ip=$PG_SERVICE_IP bridge=$PG_SERVICE_BRIDGE port=5432"
-          table="auth_oauth_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}"
-          export OAUTH_ISOLATION_TABLE="$table"
-          # Later harness steps re-verify this exact installed policy.
-          echo "OAUTH_ISOLATION_TABLE=$table" >> "$GITHUB_ENV"
-          echo "SYNCHROFLOW_TEST_POSTGRES_CONTAINER_ID=$POSTGRES_SERVICE_ID" >> "$GITHUB_ENV"
-          sudo -n nft -j list tables | python3 -I -c 'import json,os,sys; assert not any(x.get("table", {}).get("name") == os.environ["OAUTH_ISOLATION_TABLE"] for x in json.load(sys.stdin)["nftables"])'
-          # Atomic transaction; never flush or replace existing runner rules.
-          sudo -n nft -f - <<RULES
-          add table inet $table
-          add chain inet $table output { type filter hook output priority -300; policy drop; }
-          add rule inet $table output oifname "lo" ip daddr 127.0.0.0/8 accept
-          add rule inet $table output oifname "lo" ip6 daddr ::1 accept
-          add rule inet $table output oifname "$PG_SERVICE_BRIDGE" ip daddr $PG_SERVICE_IP meta l4proto tcp tcp dport 5432 counter accept
-          add rule inet $table output meta nfproto ipv4 counter drop
-          add rule inet $table output meta nfproto ipv6 counter drop
-          RULES
-          # Ensure an IPv6 documentation-address probe reaches the output hook
-          # even when the hosted runner has no external IPv6 route.
-          sudo -n ip -6 route add 2001:db8::1/128 dev lo
-          python3 -I - <<'PY'
-          import errno, json, os, socket, subprocess, sys
-          table = os.environ["OAUTH_ISOLATION_TABLE"]
-          def policy():
-              data = json.loads(subprocess.check_output(
-                  ["sudo", "-n", "nft", "-j", "list", "table", "inet", table]))
-              chains = [x["chain"] for x in data["nftables"] if "chain" in x]
-              assert len(chains) == 1
-              chain = chains[0]
-              assert (chain["family"], chain["name"], chain["type"], chain["hook"],
-                      chain["prio"], chain["policy"]) == (
-                          "inet", "output", "filter", "output", -300, "drop")
-              rules = [x["rule"] for x in data["nftables"] if "rule" in x]
-              assert len(rules) == 5
-              def match(left, right):
-                  return {"match": {"op": "==", "left": left, "right": right}}
-              loopback = match({"meta": {"key": "oifname"}}, "lo")
-              assert rules[0]["expr"] == [loopback, match(
-                  {"payload": {"protocol": "ip", "field": "daddr"}},
-                  {"prefix": {"addr": "127.0.0.0", "len": 8}}), {"accept": None}]
-              assert rules[1]["expr"] == [loopback, match(
-                  {"payload": {"protocol": "ip6", "field": "daddr"}}, "::1"),
-                  {"accept": None}]
-              bridge_rule = rules[2]["expr"]
-              bridge_matches = [
-                  match({"meta": {"key": "oifname"}}, os.environ["PG_SERVICE_BRIDGE"]),
-                  match({"payload": {"protocol": "ip", "field": "daddr"}},
-                        os.environ["PG_SERVICE_IP"])]
-              tcp_port = match(
-                  {"payload": {"protocol": "tcp", "field": "dport"}}, 5432)
-              # nft may omit the redundant l4proto dependency when listing a
-              # symbolic TCP payload match. Accept only these two exact forms;
-              # raw transport payloads, prefixes, sets and extra actions fail.
-              try:
-                  assert bridge_rule[:-2] in (
-                      bridge_matches + [tcp_port],
-                      bridge_matches + [match({"meta": {"key": "l4proto"}}, "tcp"),
-                                        tcp_port])
-                  assert set(bridge_rule[-2]) == {"counter"}
-                  assert bridge_rule[-1] == {"accept": None}
-              except AssertionError:
-                  # Only nft expressions: no environment or connection secrets.
-                  print("OAUTH_POSTGRES_BRIDGE_RULE_JSON=" + json.dumps(bridge_rule),
-                        file=sys.stderr)
-                  raise
-              counts = []
-              for rule, family in zip(rules[3:], ["ipv4", "ipv6"]):
-                  expressions = rule["expr"]
-                  assert len(expressions) == 3
-                  assert expressions[0] == match({"meta": {"key": "nfproto"}}, family)
-                  assert expressions[2] == {"drop": None}
-                  counts.append(expressions[1]["counter"]["packets"])
-              return counts
-          before = policy()
-          # Real packets must hit each family's DROP counter. A denied send alone
-          # is insufficient; unrelated routing/socket errors fail the preflight.
-          for family, address in [(socket.AF_INET, "192.0.2.1"),
-                                  (socket.AF_INET6, "2001:db8::1")]:
-              with socket.socket(family, socket.SOCK_DGRAM) as probe:
-                  try:
-                      probe.sendto(b"oauth-isolation-probe", (address, 9))
-                  except OSError as error:
-                      if error.errno not in (errno.EPERM, errno.EACCES):
-                          raise
-          after = policy()
-          assert all(end > start for start, end in zip(before, after))
-          # Prove both loopback families still work, including dynamic test ports.
-          for family, address in [(socket.AF_INET, "127.0.0.1"),
-                                  (socket.AF_INET6, "::1")]:
-              with socket.socket(family, socket.SOCK_STREAM) as server:
-                  server.settimeout(3)
-                  server.bind((address, 0))
-                  server.listen(1)
-                  with socket.create_connection((address, server.getsockname()[1]), 3):
-                      connection, _ = server.accept()
-                      connection.close()
-          print("OAUTH_EGRESS_IPV4=BLOCKED")
-          print("OAUTH_EGRESS_IPV6=BLOCKED")
-          print("OAUTH_LOOPBACK=PASS")
-          PY
+        run: node scripts/ci/test-network-isolation.js setup
 
       - &provision-roles
         name: Provision reconnect executor/owner roles before migrations
+        shell: &isolated-db-shell node scripts/ci/test-network-isolation.js shell {0}
         env:
           PGUSER: sf_app
           PGPASSWORD: sf_app_pass
@@ -466,6 +309,7 @@ jobs:
       # from this job's service database only, before it is migrated.
       - &revoke-temp
         name: Revoke PUBLIC TEMPORARY on the CI service database
+        shell: *isolated-db-shell
         run: |
           set -euo pipefail
           node <<'JS'
@@ -503,9 +347,11 @@ jobs:
 
       - &migrate
         name: Apply migrations and release assertions
+        shell: *isolated-db-shell
         run: npm run migrate -w apps/backend
 
       - name: Run live RLS and endpoint regressions
+        shell: *isolated-db-shell
         env:
           NODE_ENV: production
           DATABASE_URL: ''
@@ -534,6 +380,7 @@ jobs:
       # bin-rich tenant rebuild runs — the root-only fresh-install fixture stays
       # owned by tests/integration/fresh-install-release-path.test.ts.
       - name: Run fresh-install release path
+        shell: *isolated-db-shell
         env:
           PGUSER: sf_app
           PGPASSWORD: sf_app_pass
@@ -547,6 +394,7 @@ jobs:
       # STOCK-SUPPLY-01: expected assertion RED until the approved F1/F2 fix.
       # Reuse the existing service, isolation policy, roles and scratch-DB lifecycle.
       - name: Run STOCK-SUPPLY-01 targeted purchasing regressions
+        shell: *isolated-db-shell
         env:
           PGUSER: sf_app
           PGPASSWORD: sf_app_pass
@@ -559,6 +407,7 @@ jobs:
           --testNamePattern 'STOCK-SUPPLY-01'
 
       - name: Run GH-1242 locked-action runtime regression
+        shell: *isolated-db-shell
         env:
           PGUSER: sf_app
           PGPASSWORD: sf_app_pass
@@ -570,7 +419,7 @@ jobs:
         run: npm run test:integration -- --testPathPatterns locked-action-runtime-gh1242.test.ts
 
       - name: Run OAuth callback regression with external egress blocked
-        shell: bash
+        shell: *isolated-db-shell
         timeout-minutes: 20
         env:
           PGHOST: 127.0.0.1
@@ -631,13 +480,14 @@ jobs:
             process.exitCode = 1;
           });
           JS
-          # Authenticated sessions must actually traverse the narrow exception.
-          sudo -n nft -j list table inet "$OAUTH_ISOLATION_TABLE" | python3 -I -c 'import json,sys; rules=[x["rule"] for x in json.load(sys.stdin)["nftables"] if "rule" in x]; assert rules[2]["expr"][-2]["counter"]["packets"] > 0'
+          # Independently re-read the installed namespace policy after real SQL.
+          node -e "require('./scripts/ci/test-network-isolation').verifyIsolation().then(p => { if (!(p.counters[0] > 0)) process.exitCode = 1; }).catch(() => { process.exitCode = 1; })"
           echo "OAUTH_POSTGRES_BRIDGE_FORWARDING=PASS"
           echo "OAUTH_ISOLATION_PREFLIGHT=PASS"
           npm run test:integration -- --testPathPatterns oauth-callback-provider-mocked.test.ts
 
       - name: Run GH-1046 credential lifecycle regressions
+        shell: *isolated-db-shell
         timeout-minutes: 20
         env:
           PGUSER: sf_app
@@ -648,6 +498,7 @@ jobs:
         run: npm run test:integration -- --testPathPatterns 'shopify-admin-credential-(lifecycle-state-red3|resolution-red3b|final-architecture)'
 
       - name: Run GH-1068 reconnect executor regressions with real principals
+        shell: *isolated-db-shell
         timeout-minutes: 20
         env:
           PGUSER: sf_app
@@ -667,6 +518,7 @@ jobs:
       # with ZERO Slice-E evidence, so they never share a database with the
       # behavioural cutover suites that commit executions and verifications.
       - name: Run GH-1101 connection truth, manual recovery and GH-1262 S1 purchasing regressions
+        shell: *isolated-db-shell
         timeout-minutes: 20
         env:
           PGUSER: sf_app
@@ -693,6 +545,7 @@ jobs:
       # S4-5 I4 discovery commits the same recovery evidence through the real
       # Receive flow (plus 0228 sync rows), so it runs here too.
       - name: Run S4-2 held-unit safety regressions
+        shell: *isolated-db-shell
         timeout-minutes: 20
         env:
           PGUSER: sf_app
@@ -706,6 +559,7 @@ jobs:
 
       # GH-1305: isolated hierarchy, identity and migration verification.
       - name: Run GH-1305 hierarchy and identity integration
+        shell: *isolated-db-shell
         timeout-minutes: 20
         env:
           PGUSER: sf_app
@@ -716,6 +570,7 @@ jobs:
         run: npm run test:integration -- --testPathPatterns '(floor-planning/(location-hierarchy(-migration)?-1305|barcode-print)|wms/location-identity-1305)\.test\.ts$'
 
       - name: Run Floor Planning S2A geometry integration
+        shell: *isolated-db-shell
         timeout-minutes: 20
         env:
           PGUSER: sf_app
@@ -727,6 +582,7 @@ jobs:
 
       # SF-STOW-UX-REFINEMENT-01: Stow task barcode projection contract.
       - name: Run Stow barcode projection contract
+        shell: *isolated-db-shell
         timeout-minutes: 20
         env:
           PGUSER: sf_app
@@ -739,6 +595,7 @@ jobs:
       # SF-STOW-SAD-PATH-01 S1: opt-in hard Stow capacity and migration 0230.
       # SF-PROBLEM-BIN Phase B S2: resolution, problem-solver authority, migration 0232.
       - name: Run Stow location capacity S1 and Problem Bin integration
+        shell: *isolated-db-shell
         timeout-minutes: 20
         env:
           PGUSER: sf_app
@@ -752,19 +609,7 @@ jobs:
         name: Restore runner network
         if: always()
         shell: bash
-        run: |
-          set -uo pipefail
-          table="auth_oauth_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}"
-          result=0
-          if sudo -n ip -6 route show 2001:db8::1/128 dev lo | grep -q .; then
-            sudo -n ip -6 route del 2001:db8::1/128 dev lo || result=1
-          fi
-          if sudo -n nft list table inet "$table" >/dev/null 2>&1; then
-            sudo -n nft delete table inet "$table" || result=1
-            if sudo -n nft list table inet "$table" >/dev/null 2>&1; then result=1; fi
-            echo "OAUTH_NETWORK_RESTORED=$([ "$result" = 0 ] && echo PASS || echo FAIL)"
-          fi
-          exit "$result"
+        run: node scripts/ci/test-network-isolation.js teardown
 
   # SF-CI-CUTOVER-ISOLATION-001 — opening-inventory cutover verification is its
   # own job. scripts/ci/cutover-impact.js selects it from the live import
@@ -831,6 +676,7 @@ jobs:
       # job's migration round-trip step; 14 in total) and the
       # Stow push/credit regressions that bound I4's ordinary-Stow boundary.
       - name: Run S4-5 I4 cutover inclusion and opening inventory cutover regressions
+        shell: *isolated-db-shell
         timeout-minutes: 30
         env:
           PGUSER: sf_app
