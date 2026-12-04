@@ -53,6 +53,7 @@ jest.mock('api-src/services/wms/shopifyOpeningInventorySnapshot.service', () => 
 // orchestrator — mocked at its module boundaries.
 jest.mock('api-src/services/wms/openingInventoryCutoverGeneration.service', () => ({
   createOpeningInventoryCutoverGeneration: jest.fn(),
+  getOpeningInventoryPublicationPreview: jest.fn(),
 }));
 
 jest.mock('api-src/services/wms/openingInventoryCutoverExecution.service', () => ({
@@ -61,7 +62,7 @@ jest.mock('api-src/services/wms/openingInventoryCutoverExecution.service', () =>
 
 import { withTenant } from '@lasyncro/backend-core/db.js';
 import { startShopOpeningInventory } from 'api-src/services/wms/shopifyOpeningInventorySnapshot.service';
-import { createOpeningInventoryCutoverGeneration } from 'api-src/services/wms/openingInventoryCutoverGeneration.service';
+import { createOpeningInventoryCutoverGeneration, getOpeningInventoryPublicationPreview } from 'api-src/services/wms/openingInventoryCutoverGeneration.service';
 import { advanceOpeningInventoryCutoverExecution } from 'api-src/services/wms/openingInventoryCutoverExecution.service';
 import {
   approveAndRunOpeningInventoryCutover,
@@ -147,6 +148,8 @@ describe('GRILL-03A — authenticated identity authority', () => {
       shopId: 41,
       actingUserId: 7,
       acceptPhysicalTruth: true,
+      requireComparison: true,
+      comparisonToken: undefined,
     });
     // Advances exactly the generation that approval created / replayed.
     expect(advanceMock).toHaveBeenCalledTimes(1);
@@ -171,19 +174,9 @@ describe('GRILL-03A — authenticated identity authority', () => {
     expect(viewMock).toHaveBeenCalledWith(41);
   });
 
-  it('absent acceptance is passed as false, never undefined/truthy', async () => {
-    approvalSucceeds();
-
-    await request(buildApp())
-      .post('/opening-inventory/cutover')
-      .send({})
-      .expect(200);
-
-    expect(generationMock).toHaveBeenCalledWith({
-      shopId: 41,
-      actingUserId: 7,
-      acceptPhysicalTruth: false,
-    });
+  it('absent acceptance is rejected, never inferred', async () => {
+    await request(buildApp()).post('/opening-inventory/cutover').send({}).expect(409);
+    expect(generationMock).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -233,7 +226,7 @@ describe('GRILL-03C/D/E — stable service error mapping', () => {
 
     const res = await request(buildApp())
       .post('/opening-inventory/cutover')
-      .send({ accept_physical_truth: false });
+      .send({ accept_physical_truth: true });
 
     expect(res.status).toBe(status);
     expect(res.body.code).toBe(code);
@@ -241,21 +234,9 @@ describe('GRILL-03C/D/E — stable service error mapping', () => {
     expect(res.body.error.length).toBeGreaterThan(0);
   });
 
-  it('GRILL-03C: review_required without acceptance stays service-controlled (controller passes false, maps 409)', async () => {
-    generationMock.mockRejectedValue(
-      new Error('[OPENING_CUTOVER_ACCEPTANCE_REQUIRED] Merchant must explicitly accept LaSyncro physical count as truth')
-    );
-
-    const res = await request(buildApp())
-      .post('/opening-inventory/cutover')
-      .send({})
-      .expect(409);
-
-    expect(generationMock).toHaveBeenCalledWith({
-      shopId: 41,
-      actingUserId: 7,
-      acceptPhysicalTruth: false,
-    });
+  it('GRILL-03C: missing acceptance is refused before service execution', async () => {
+    const res = await request(buildApp()).post('/opening-inventory/cutover').send({}).expect(409);
+    expect(generationMock).not.toHaveBeenCalled();
     expect(res.body.code).toBe('OPENING_CUTOVER_ACCEPTANCE_REQUIRED');
   });
 
@@ -325,12 +306,16 @@ describe('GRILL-03F — GET returns canonical progress + cutover status + synced
       shopify_synced_at: null,
     };
     viewMock.mockResolvedValue(view);
+    (getOpeningInventoryPublicationPreview as jest.Mock).mockRejectedValueOnce(
+      new Error('[OPENING_CUTOVER_SHOPIFY] provider said: token expired at 10.0.0.1'));
 
     const res = await request(buildApp())
       .get('/opening-inventory/progress')
       .expect(200);
 
-    expect(res.body).toEqual(view);
+    // #1341: the classified cause is exposed; raw provider text never is.
+    expect(res.body).toEqual({ ...view, comparison: { status: 'unavailable', reason: 'OPENING_CUTOVER_SHOPIFY', token: null, resume: false, lines: [] } });
+    expect(JSON.stringify(res.body)).not.toContain('token expired');
     expect(generationMock).not.toHaveBeenCalled();
   });
 });
@@ -530,5 +515,16 @@ describe('GH-1156 — opening count start bridge', () => {
     expect(res.body.code).toBe('OPENING_START_INTERNAL');
     expect(JSON.stringify(res.body)).not.toContain('secret-host');
     expect(JSON.stringify(res.body)).not.toContain('mid-message');
+  });
+});
+
+
+describe('OC05 explicit publication approval', () => {
+  it('rejects publication without explicit acceptance before generation or execution', async () => {
+    const response = await request(buildApp()).post('/opening-inventory/cutover').send({});
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe('OPENING_CUTOVER_ACCEPTANCE_REQUIRED');
+    expect(generationMock).not.toHaveBeenCalled();
+    expect(advanceMock).not.toHaveBeenCalled();
   });
 });

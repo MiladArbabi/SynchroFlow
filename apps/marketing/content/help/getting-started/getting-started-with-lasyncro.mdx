@@ -22,7 +22,7 @@ searchAliases:
   - "count opening stock"
   - "Shopify warehouse setup"
 order: 0
-lastReviewed: "2026-10-04"
+lastReviewed: "2026-12-04"
 relatedArticles:
   - "/help/getting-started/connect-your-shopify-store"
   - "/help/warehouse/use-floor-planning"
@@ -127,7 +127,24 @@ Both choices are valid:
   caption="Your first Stock location unlocks opening count; you choose when to start."
 />
 
+## Count opening stock and update Shopify
+
+Count each bin in the opening count. When a bin is done, select **Complete bin** (or **Confirm bin is empty** if nothing is there) and confirm. Completing records what you counted as that bin's opening stock. You can't change it afterwards, and Shopify isn't updated yet.
+
+When every bin is counted, an owner or admin sees each product's current Shopify quantity next to your physical count and the adjustment Shopify will receive. To continue, tick **Update Shopify to match my physical count** and select **Sync opening inventory to Shopify**. If the quantities change before you sync, LaSyncro clears the tick so you review again.
+
 ## Common questions
+
+### Why can't I see current Shopify quantities?
+
+The card tells you why and what to do:
+
+- **Shopify can't be reached:** check your connection in **Settings → Connections**, then select **Refresh comparison**.
+- **The Shopify location can't be read:** check the warehouse's Shopify Location in **Settings → Warehouse**, then refresh.
+- **Some products aren't tracked at that location:** turn on inventory tracking for them in Shopify, then refresh.
+- **You aren't an owner or admin:** ask one to review and approve the sync.
+
+You can't sync until the comparison loads, so Shopify never receives quantities you haven't reviewed.
 
 ### Do I need to map my entire warehouse first?
 

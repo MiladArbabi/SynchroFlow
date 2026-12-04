@@ -89,7 +89,8 @@ export interface OpeningInventoryProgressView {
       | 'counting'
       | 'needs_bin_review'
       | 'ready_for_cutover'
-      | 'review_required';
+      | 'review_required'
+      | 'comparison_unavailable';
     total_bins: number;
     complete_bins: number;
     bins?: OpeningInventoryBin[];
@@ -272,6 +273,9 @@ export function buildOpeningInventoryItem(
         }),
       };
     }
+    case 'comparison_unavailable':
+      return { ...base, complete: false, lifecycle: 'attention', meta: bins,
+        subtitle: 'Shopify comparison unavailable', action: openWarehouse('Review') };
     case 'needs_bin_review':
     case 'review_required':
       return {

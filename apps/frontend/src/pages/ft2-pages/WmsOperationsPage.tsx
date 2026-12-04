@@ -183,9 +183,6 @@ export default function WmsOperationsPage() {
 
         const task=matches[0];
 
-        if(task.purpose==='opening_inventory')
-         throw new Error('Ordinary count session unavailable.');
-
         const nullableUser=(value:unknown):value is number|null=>
          value===null
          ||(typeof value==='number'
@@ -216,8 +213,8 @@ export default function WmsOperationsPage() {
           t=>t.recount_task_id===args[0]
         );
 
-        if(!current()||!task||task.purpose==='opening_inventory')
-          throw new Error('Ordinary count session unavailable.');
+        if(!current()||!task||(task.purpose==='opening_inventory' && args[1]!=='count'))
+          throw new Error('Count session unavailable.');
 
         return adapter.submit(...args);
       }
@@ -591,12 +588,13 @@ export default function WmsOperationsPage() {
     await refetchOpeningInventory?.();
   }, [refetchOpeningInventory]);
 
-  const handleApproveOpeningInventoryCutover = useCallback(async (acceptPhysicalTruth: boolean) => {
+  const handleApproveOpeningInventoryCutover = useCallback(async (acceptPhysicalTruth: boolean, comparisonToken?: string) => {
     setOpeningCutoverSubmitting(true);
     setOpeningCutoverError(null);
     try {
       await axiosInstance.post('/api/v1/wms/opening-inventory/cutover', {
         accept_physical_truth: acceptPhysicalTruth,
+        ...(comparisonToken ? { comparison_token: comparisonToken } : {}),
       });
       refetch();
     } catch (err) {
@@ -737,6 +735,14 @@ export default function WmsOperationsPage() {
   const handleFetchLineItems = useCallback(async (batchId: string): Promise<LineItem[]> => {
     const { data } = await axiosInstance.get(`/api/v1/wms/batch/${batchId}/line-items`);
     return data.line_items;
+  }, []);
+
+  const handleSearchCountingProducts = useCallback(async (query: string) => {
+    const { data } = await axiosInstance.get('/api/v1/search', { params: { q: query, type: 'variant' } });
+    return (data.results ?? []).filter((row: { type?: string; id?: unknown }) => row.type === 'variant' && typeof row.id === 'string')
+      .map((row: { id: string; label: string; secondary: string | null }) => ({
+        lasyncro_variant_id: row.id, product_title: row.label, variant_title: null, sku: row.secondary, image_url: null,
+      }));
   }, []);
 
   const handleResolveBarcode = useCallback(async (scannedValue: string) => {
@@ -1715,6 +1721,7 @@ export default function WmsOperationsPage() {
       onFetchRecountReview={handleFetchRecountReview}
       onReviewRecountLine={handleReviewRecountLine}
       onCommitRecount={handleCommitRecount}
+      onSearchCountingProducts={handleSearchCountingProducts}
       onCreateOpeningLine={handleCreateOpeningLine}
       onCompleteOpening={handleCompleteOpening}
       onCountFinished={handleCountFinished}
@@ -1909,6 +1916,7 @@ export default function WmsOperationsPage() {
       openingInventoryCutoverSubmitting={openingCutoverSubmitting}
       openingInventoryCutoverError={openingCutoverError}
       onApproveOpeningInventoryCutover={handleApproveOpeningInventoryCutover}
+      onRefreshOpeningInventory={fetchOpeningInventory}
     />
    <UpgradePrompt
       requiredTier="core"

@@ -1,0 +1,79 @@
+# Product Design Principles
+
+- **Version:** 1.0
+- **Status:** Owner-ratified
+- **Date:** 2026-12-04
+- **Authority:** Milad approved and ratified Product Design Principles v1.0 in `SF-PRODUCT-DESIGN-PRINCIPLES-001`, ATTEMPT 1.
+- **Ratified amendment:** Self-Service by Design approved by Milad in `SF-SELF-SERVICE-HELP-AUDIT-001`, ATTEMPT 1, on 2026-12-04.
+- **Scope:** Product workshops, material workflow and UX decisions, acceptance criteria and relevant verification across LaSyncro.
+- **Execution governance:** [Engineering workflow](engineering_workflow.md) and [agent operation guidelines](agent_operation_guidelines.md) retain their authority over execution, safety, evidence and approvals. This directive supplies the product design criteria; it grants no implementation or release authorization.
+
+## North star
+
+**Enterprise-grade capabilities. Consumer-grade usability.**
+
+Win the Shopify-first SMB warehouse market through exceptional ease of understanding, ease of use, operational efficiency and low cognitive load.
+
+**Complexity belongs in the system, not in the operator's experience.**
+
+## Mandatory design principles
+
+1. **Low cognitive load.** Show the information and decisions needed for the current task; keep internal complexity out of the operator's path.
+2. **Self-explanatory workflows.** Make the current state, next action and expected result understandable without unnecessary training.
+3. **Progressive disclosure.** Reveal detail, configuration and exceptional options when they become relevant.
+4. **Minimum necessary interactions.** Remove redundant steps, inputs, decisions and confirmations while retaining consequential safety boundaries.
+5. **Consistent interaction patterns.** Reuse established module patterns so operators can transfer what they already know.
+6. **Context-aware guidance.** Use authoritative task, role and state context to guide the next useful action.
+7. **Effortless error recovery.** Preserve valid work and context across mistakes and interruptions; make safe recovery clear without unnecessary repetition.
+8. **Clear visual hierarchy and presentation.** Prioritize the active task, primary action and meaningful status; keep detail legible and accessible.
+9. **Role-based simplicity.** Present the work and decisions appropriate to the user's authority; enforce authorization independently of presentation.
+10. **Safe, intelligent automation.** Automate work when the system has sufficient authority and evidence; expose uncertainty and retain controlled recovery when it does not.
+11. **Scanner-first interactions where operationally appropriate.** Keep scanning focused on the active operational task, with clear feedback and an accessible supported fallback.
+12. **Self-Service by Design.** Enable users to understand, complete and recover from supported workflows through intuitive UX and appropriate self-service guidance, with human support when necessary.
+
+## Applied patterns
+
+These patterns apply principles 2, 4 and 7 and are implemented in Opening Inventory (#1341):
+
+- **Unavailable data states its cause and the next action.** Never show "unavailable, refresh" alone when refreshing cannot fix the cause. Expose only a stable, classified cause from the backend (never raw provider text) and map it in the UI to plain guidance that names the exact place to go (for example **Settings → Connections**).
+- **A consequential step that cannot be undone is confirmed with `DecisionConfirmationModal`.** The confirmation says what the step records and what it does not do yet. Reversible or low-impact steps are not confirmed.
+- **Consent is worded as the merchant's own action, in plain language.** For example "Update Shopify to match my physical count", not internal truth or publication terminology.
+
+## Self-Service by Design
+
+Use three complementary layers:
+
+- **Contextual in-app guidance:** explain the next action, prerequisites, meaningful status and safe recovery where the user is working.
+- **Searchable /help knowledge base:** provide discoverable, task-focused instructions, explanations and troubleshooting linked to the relevant workflow.
+- **Operational guidelines and best practices:** help merchants organize real warehouse work, avoid common mistakes and apply supported workflows effectively.
+
+Prioritize intuitive UX first, documentation second and human support when necessary. Help complements a self-explanatory workflow; it does not justify avoidable complexity or replace a missing product capability.
+
+Help content MUST reflect actual implemented behavior, including applicable roles, prerequisites, availability and recovery limits. Distinguish implemented pathways from unavailable, incomplete or planned behavior. Choose the appropriate guidance layer for a demonstrated user need; a missing article alone does not require new content or application work.
+
+## Required workshop evaluation
+
+Every material workflow and UX workshop MUST evaluate:
+
+1. Is the next action immediately obvious?
+2. Can a first-time operator understand the workflow without unnecessary training?
+3. Can steps, decisions, inputs or confirmations be eliminated?
+4. Can the system safely automate manual work?
+5. Is the interaction consistent with other modules?
+6. Can mistakes and interruptions be recovered from without unnecessary repetition?
+7. Does the presentation serve the actual target ICP?
+8. Can intended users complete and recover from the workflow through intuitive UX and appropriate self-service guidance, with human support available when necessary? Evaluate all three self-service layers above.
+
+Evaluate the workflow through all three lenses:
+
+- **Engineering correctness:** authoritative data, state transitions, permissions and failure behavior.
+- **Operational efficiency:** necessary actions, scanning, handoffs and recovery effort in the merchant's real work.
+- **User experience:** understanding, presentation, accessibility and confidence about the next action and outcome.
+
+Record material findings and trade-offs in the existing workshop decision. Use them to shape acceptance criteria and relevant verification within the approved scope and test strategy. Verify the consequential interaction and recovery behavior at the appropriate layer; do not infer usability acceptance from source or backend tests alone. This evaluation adds no separate workshop document, test layer or certification gate by itself.
+
+## Safety and scope boundaries
+
+Simplicity MUST NEVER compromise inventory truth, authorization, security, reliability, accessibility or scalability. Preserve authoritative identity and custody, irreversible-action controls, and safe handling of uncertain outcomes when simplifying a workflow.
+
+Existing certified modules MUST NOT be automatically reopened to apply this directive. Reuse valid evidence and preserve accepted contracts. Track non-blocking UX improvements separately in GitHub within the authorized tracking scope; prioritize Shopify App Review and safe merchant functionality. A design improvement is not authority to expand the active issue, change source or initiate a new release.

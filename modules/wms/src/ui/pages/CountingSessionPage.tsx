@@ -29,6 +29,7 @@ import {
 import { ReceiveCta } from '../components/receive/ReceiveSessionShell.js';
 import { WmsSessionBrief } from '../components/WmsSessionBrief.js';
 import { recountErrorCode, recountErrorMessage } from '../components/recountErrorCopy.js';
+import { WmsConnectionBadge } from '../components/WmsConnectionBadge.js';
 
 // WMS-CTA-CONSISTENCY-34: canonical Tier-1 commit/workflow-action treatment —
 // same token pair already used by the Reconcile-inventory and Create-count
@@ -113,6 +114,7 @@ export type CountingFinding = {
 
 export type CountingLine = {
   recount_line_id: string;
+  recount_of_line_id?: string | null;
   lasyncro_variant_id: string;
   location_code: string;
   counted_quantity: number | null;
@@ -133,7 +135,12 @@ export type CountingOpeningLine = Pick<
   'recount_line_id' | 'lasyncro_variant_id' | 'location_code'
 >;
 
+/** Blind-safe catalogue identity; never a quantity, cost or prefilled count. */
+export type CountingProductIdentity = Pick<CountingLine,
+  'lasyncro_variant_id' | 'product_title' | 'variant_title' | 'sku' | 'image_url'>;
+
 export type CountingSessionPageProps = {
+  onSearchProducts?: (query: string) => Promise<CountingProductIdentity[]>;
   recountRecovery?: RecountRecovery;
   task: CountingTask;
   onComplete: (finishedLabel?: string) => void;
@@ -433,6 +440,7 @@ export default function CountingSessionPage({
   onCreateFinding,
   onClaimTask,
   onResolveBarcode,
+  onSearchProducts,
   onRecordCount,
   onSkipLine,
   onCloseTask,
@@ -442,8 +450,7 @@ export default function CountingSessionPage({
   onExecutionFocusChange,
   suspended:externallySuspended = false,
 }: CountingSessionPageProps) {
-  const recovery=incomingTask.purpose==='opening_inventory'
-   ?undefined:providedRecovery;
+  const recovery = providedRecovery;
 
   const [claimReceipt,setClaimReceipt]=useState<{
    taskId:string;
@@ -546,6 +553,25 @@ export default function CountingSessionPage({
     submitting && recountInFlight.current &&
     !recountPaused && !recountStopped;
 
+  // OC-03: an opening count interrupted by connectivity keeps its execution
+  // surface visible (read-only) so preserved progress stays visible. Hard
+  // stops (ownership/generation/task change) keep the full-page refusal.
+  const openingInterrupted=Boolean(task.purpose==='opening_inventory'&&recovery&&!externallySuspended
+   &&!recountStopped&&(recountPaused||(recountBlocked&&!normalRecountConfirmation)));
+  const locked=submitting||suspended;
+  const interruptionMessage=!openingInterrupted?null:!navigator.onLine
+   ?'Connection lost. Counting is paused. Your unsaved counts are kept in this session. Reconnect to continue.'
+   :recountBlocked
+    ?'Verifying count confirmation. Do not repeat the operation.'
+    :'Reconnected. Checking your saved counts before counting resumes.';
+  const [isOnline,setIsOnline]=useState(()=>navigator.onLine);
+  useEffect(()=>{
+   const sync=()=>setIsOnline(navigator.onLine);
+   window.addEventListener('online',sync);
+   window.addEventListener('offline',sync);
+   return()=>{window.removeEventListener('online',sync);window.removeEventListener('offline',sync);};
+  },[]);
+
   const error=recovery&&recountBlocked&&!normalRecountConfirmation
    ?'Count confirmation remains pending. Do not repeat the operation.'
    :localError;
@@ -557,9 +583,21 @@ export default function CountingSessionPage({
   const [emptyBinConfirmOpen, setEmptyBinConfirmOpen] = useState(false);
   const [quantityTarget, setQuantityTarget] = useState<CountingLine | null>(null);
   const [quantityInput, setQuantityInput] = useState('');
+  const [quantityTouched, setQuantityTouched] = useState(false);
+  useEffect(() => { setQuantityTouched(false); }, [quantityTarget]);
+  const [manualTallyLines, setManualTallyLines] = useState<Set<string>>(() => new Set());
+  const [productSearchOpen, setProductSearchOpen] = useState(false);
+  const [productQuery, setProductQuery] = useState('');
+  const [productResults, setProductResults] = useState<CountingProductIdentity[]>([]);
+  const [productSearchBusy, setProductSearchBusy] = useState(false);
+  const [productSearchError, setProductSearchError] = useState<string | null>(null);
   useEffect(() => {
     setQuantityTarget(null);
     setQuantityInput('');
+    setManualTallyLines(new Set());
+    setProductSearchOpen(false);
+    setProductQuery('');
+    setProductResults([]);
   }, [task.recount_task_id, task.claim_generation]);
   const quantityValue = /^\d+$/.test(quantityInput.trim()) ? Number(quantityInput.trim()) : NaN;
   const quantityValid = Number.isSafeInteger(quantityValue) && quantityValue >= 0 && quantityValue <= 2147483647;
@@ -656,6 +694,24 @@ export default function CountingSessionPage({
       activeBinLinesResolved
   );
 
+  useEffect(() => {
+    let current = true;
+    if (!productSearchOpen || !onSearchProducts || suspended || !isOpening) return;
+    const query = productQuery.trim();
+    setProductResults([]);
+    setProductSearchError(null);
+    if (query.length < 2) { setProductSearchBusy(false); return; }
+    setProductSearchBusy(true);
+    const timer = setTimeout(() => {
+      onSearchProducts(query).then(results => {
+        if (current) setProductResults(results);
+      }).catch(() => {
+        if (current) setProductSearchError('Products could not be loaded. Try again.');
+      }).finally(() => { if (current) setProductSearchBusy(false); });
+    }, 175);
+    return () => { current = false; clearTimeout(timer); };
+  }, [productSearchOpen, productQuery, onSearchProducts, suspended, isOpening, task.recount_task_id, task.claim_generation]);
+
   const openingRecordedUnits = activeBin
     ? activeBin.lines.reduce(
         (total, line) => total + Number(line.counted_quantity ?? 0),
@@ -711,6 +767,7 @@ export default function CountingSessionPage({
 
   const clearLineScanTally = (recountLineId: string) => {
     updateScanTally((previous) => removeLineFromTally(previous, recountLineId));
+    setManualTallyLines(previous => { const next = new Set(previous); next.delete(recountLineId); return next; });
   };
 
   useEffect(() => {
@@ -1146,6 +1203,17 @@ export default function CountingSessionPage({
     if(!Array.isArray(freshLines)||!Array.isArray(freshFindings))
      throw new Error('Current count could not be verified.');
 
+    if (isOpening && ownTask && request?.action === 'count'
+      && outcome?.status === 'not_committed') {
+      const target = freshLines.find(line => line.recount_line_id === request.payload.line_id);
+      const superseded = freshLines.some(line => line.recount_of_line_id === request.payload.line_id);
+      // OC-02: a saved-count correction targets an already-resolved line by design.
+      if (!target || superseded || (isResolved(target) && request.payload.correction !== true)) {
+        stop('This item changed. Your count is kept. Return to Warehouse.');
+        return;
+      }
+    }
+
     setLines(freshLines);
     setFindings(freshFindings);
 
@@ -1386,7 +1454,7 @@ export default function CountingSessionPage({
    };
   },[
    automaticRecovery,externallySuspended,
-   recountBlocked,recountPaused,recountStopped
+   recountBlocked,recountPaused,recountStopped,isOpening && submitting
   ]);
 
   const handleStart = async () => {
@@ -1397,7 +1465,7 @@ export default function CountingSessionPage({
 
     try {
       if (task.status === 'dispatched') {
-        if(recovery){
+        if(recovery && !isOpening){
           const result=await submitOrdinary('claim',{});
 
           if(result.action!=='claim')
@@ -1417,6 +1485,20 @@ export default function CountingSessionPage({
         }
 
         await onClaimTask(task.recount_task_id);
+        if (isOpening && recovery) {
+          const claimed = await recovery.refreshTask?.(task.recount_task_id);
+          const actor = Number(recovery.scopeKey.split(':')[1]);
+          if (!claimed || claimed.recount_task_id !== task.recount_task_id
+            || claimed.claimed_by !== actor || !['claimed', 'counting'].includes(claimed.status)
+            || !claimed.claim_generation
+            || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(claimed.claim_generation)) {
+            throw new Error('Count ownership could not be verified. Return to Warehouse.');
+          }
+          setLoading(true);
+          setClaimReceipt({ taskId: task.recount_task_id, scopeKey: recovery.scopeKey,
+            previousGeneration: task.claim_generation, generation: claimed.claim_generation });
+          return;
+        }
       }
 
       const next = firstOpenBin();
@@ -1483,6 +1565,45 @@ export default function CountingSessionPage({
     setPhase('bin');
   };
 
+  const handleChooseOpeningProduct = async (product: CountingProductIdentity) => {
+    if (!isOpening || !activeBin || !productSearchOpen || submitting || suspended || !recountReady()) return;
+    const epoch = recountEpoch.current;
+    const current = () => recountMounted.current && recountLatest.current.taskId === task.recount_task_id &&
+      recountLatest.current.generation === task.claim_generation && !recountLatest.current.externallySuspended &&
+      recountEpoch.current === epoch && navigator.onLine;
+    const existing = activeBin.lines.find(line => line.lasyncro_variant_id === product.lasyncro_variant_id);
+    if (existing && isResolved(existing)) {
+      setProductSearchError('This product has already been counted.');
+      return;
+    }
+    setSubmitting(true);
+    setProductSearchError(null);
+    try {
+      if (!existing) {
+        const created = await onCreateOpeningLine(task.recount_task_id, { lasyncro_variant_id: product.lasyncro_variant_id });
+        if (!current()) return;
+        if (created.lasyncro_variant_id !== product.lasyncro_variant_id || created.location_code !== activeBin.location_code) {
+          throw new Error('Product identity could not be confirmed.');
+        }
+        let refreshed: CountingLine[] | null = null;
+        try { refreshed = await onFetchLines(task.recount_task_id); } catch { /* discovery succeeded; retain its canonical identity */ }
+        if (!current()) return;
+        setLines(previous => mergeOpeningLine(refreshed ?? previous, created).map(line =>
+          line.recount_line_id === created.recount_line_id ? { ...line,
+            product_title: line.product_title ?? product.product_title,
+            variant_title: line.variant_title ?? product.variant_title, sku: line.sku ?? product.sku,
+            image_url: line.image_url ?? product.image_url } : line));
+      }
+      if (!current()) return;
+      // Identity selection never increments or resets an existing provisional tally.
+      setProductSearchOpen(false);
+      setScanInput('');
+      setTimeout(() => scanInputRef.current?.focus(), 50);
+    } catch (error) {
+      if (current()) setProductSearchError(errorMessage(error, 'Product could not be selected. Try again.'));
+    } finally { setSubmitting(false); }
+  };
+
   // A scan does not commit anything on its own -- unlike stow, a count needs a
   // quantity. The scan only identifies which row the operator is standing in
   // front of and moves focus into that row's input.
@@ -1495,7 +1616,7 @@ export default function CountingSessionPage({
       !activeBin ||
       !scanned ||
       submitting ||
-      openingBinReviewReady || quantityTarget !== null
+      openingBinReviewReady || quantityTarget !== null || productSearchOpen
     ) {
       return;
     }
@@ -1569,6 +1690,14 @@ export default function CountingSessionPage({
         return;
       }
 
+      if (isOpening && isResolved(match)) {
+        // OC-02: a saved count is replaced only through Edit quantity; a rescan never adds to it.
+        setNotice('This product is already counted. Use Edit quantity to change its saved total.');
+        setScanInput('');
+        setTimeout(() => scanInputRef.current?.focus(), 50);
+        return;
+      }
+
       updateScanTally((previous) => ({
         ...previous,
         [match.recount_line_id]: (previous[match.recount_line_id] ?? 0) + 1,
@@ -1600,6 +1729,10 @@ export default function CountingSessionPage({
     method: 'unit_scan' | 'bin_quantity' = 'unit_scan'
   ): Promise<boolean> => {
     if (submitting || suspended || !recountReady()) return false;
+    if (isOpening && !recovery) {
+      setError('Count saving is unavailable. Return to Warehouse.');
+      return false;
+    }
 
     if (!Number.isSafeInteger(quantity) || quantity < 0) {
       setError('Enter a valid whole-number quantity.');
@@ -1614,7 +1747,8 @@ export default function CountingSessionPage({
       let replacementLineId = line.recount_line_id;
 
       if(recovery){
-        const correction = !isOpening &&
+        // OC-02: saved opening counts reuse the ordinary correction path.
+        const correction =
           method === 'bin_quantity' && Boolean(line.counted_at);
 
         const result = await submitOrdinary('count',{
@@ -1658,24 +1792,6 @@ export default function CountingSessionPage({
       setTimeout(() => scanInputRef.current?.focus(), 50);
       return true;
     } catch (countError) {
-      // RC04-A (F12): the response may be lost after the server saved the
-      // count. The server's lines are the authority — never a blind retry.
-      const code = recountErrorCode(countError);
-      if (isOpening && code !== 'RECOUNT_OWNERSHIP_CHANGED') {
-        try {
-          const fresh = await onFetchLines(task.recount_task_id);
-          const saved = fresh.find((entry) => entry.recount_line_id === line.recount_line_id);
-          if (saved && saved.counted_quantity !== null && saved.counted_quantity !== undefined) {
-            setLines(fresh);
-            clearLineScanTally(line.recount_line_id);
-            setNotice('Count already saved.');
-            setTimeout(() => scanInputRef.current?.focus(), 50);
-            return true;
-          }
-        } catch {
-          // Fall through to the contextual failure below.
-        }
-      }
       setError(
         errorMessage(
           countError,
@@ -1695,6 +1811,15 @@ export default function CountingSessionPage({
     if (!recountReady()) return;
     if (!quantityTarget || !quantityValid || suspended || submitting
       || !canConfirmAtLocation(quantityTarget.location_code)) return;
+    if (isOpening && !quantityTarget.counted_at) {
+      // A total replaces provisional units. Only Save Bin Count submits it.
+      updateScanTally(previous => ({ ...previous, [quantityTarget.recount_line_id]: quantityValue }));
+      setManualTallyLines(previous => new Set(previous).add(quantityTarget.recount_line_id));
+      setQuantityTarget(null);
+      setQuantityInput('');
+      setTimeout(() => scanInputRef.current?.focus(), 50);
+      return;
+    }
     if (await handleResolveLine(quantityTarget, quantityValue, 'bin_quantity')) {
       setQuantityTarget(null);
       setQuantityInput('');
@@ -1720,7 +1845,8 @@ export default function CountingSessionPage({
 
       const ok = await handleResolveLine(
         line,
-        scanTally[line.recount_line_id] ?? 0
+        scanTally[line.recount_line_id] ?? 0,
+        isOpening && manualTallyLines.has(line.recount_line_id) ? 'bin_quantity' : 'unit_scan'
       );
 
       if (!ok) break;
@@ -1745,7 +1871,7 @@ export default function CountingSessionPage({
         ...(skipNotes.trim()?{notes:skipNotes.trim()}:{})
       };
 
-      if(recovery){
+      if(recovery && !isOpening){
         await submitOrdinary('skip',{
           line_id:skipTargetId,...params
         });
@@ -1849,7 +1975,7 @@ export default function CountingSessionPage({
 
       let created:CountingFinding;
 
-      if(recovery){
+      if(recovery && !isOpening){
         const {recount_line_id,...payload}=params;
 
         const result=await submitOrdinary('finding',{
@@ -1893,7 +2019,7 @@ export default function CountingSessionPage({
       // The operator session deliberately ignores review/variance details.
       // Blind counting ends with a simple acknowledgement that the task
       // reached the server.
-      if(recovery){
+      if(recovery && !isOpening){
         await submitOrdinary('finish',{});
       }else{
         await onCloseTask(task.recount_task_id);
@@ -1911,12 +2037,16 @@ export default function CountingSessionPage({
     }
   };
 
-  const handleRequestEmptyBinConfirmation = () => {
+  // #1341: completing an opening bin settles its count, so both the empty and
+  // the counted case confirm first through the canonical decision modal.
+  const handleRequestBinCompletionConfirmation = () => {
     if (!activeBin || submitting) return;
 
     if (scanInput.trim()) {
       setError(
-        'Submit or clear the product scan before confirming this bin is empty.'
+        activeBin.lines.length === 0
+          ? 'Submit or clear the product scan before confirming this bin is empty.'
+          : 'Submit or clear the product scan before completing this bin.'
       );
       return;
     }
@@ -1928,6 +2058,7 @@ export default function CountingSessionPage({
   // #1164: explicit operator completion of a verified opening bin — the
   // physical-truth boundary. Never routed through the generic close.
   const handleCompleteOpening = async () => {
+    if (!recountReady()) return;
     if (!activeBin || unresolvedLines.length > 0 || submitting) return;
 
     setSubmitting(true);
@@ -1969,7 +2100,7 @@ export default function CountingSessionPage({
   if(recovery&&(
     recountPaused||recountStopped||
     (recountBlocked&&!normalRecountConfirmation)
-  )){
+  )&&!(openingInterrupted&&!loading&&phase!=='brief')){
     return (
       <Box sx={{p:3,maxWidth:720,mx:'auto'}}>
         <Alert severity="warning" role="status">
@@ -2165,11 +2296,11 @@ export default function CountingSessionPage({
           </Typography>
         )}
 
-        {counted && !isOpening && recovery && (
+        {counted && recovery && (!isOpening || ['claimed', 'counting'].includes(task.status)) && (
           <Button
             size="small"
             variant="text"
-            disabled={submitting}
+            disabled={locked}
             onClick={() => {
               setError(null);
               setQuantityInput(String(line.counted_quantity));
@@ -2197,7 +2328,7 @@ export default function CountingSessionPage({
               setFindingQuantity('1');
               setFindingNotes('');
             }}
-            disabled={submitting}
+            disabled={locked}
             sx={{ minWidth: 'auto', px: 0.75, fontSize: 11 }}
           >
             Report defect
@@ -2234,7 +2365,7 @@ export default function CountingSessionPage({
                     ),
                   }))
                 }
-                disabled={submitting}
+                disabled={locked}
                 aria-label="Undo last scan"
                 sx={{ minWidth: 24, px: 0.25 }}
               >
@@ -2261,21 +2392,21 @@ export default function CountingSessionPage({
                 size="small"
                 variant="contained"
                 onClick={() => void handleResolveLine(line, 0)}
-                disabled={submitting}
+                disabled={locked}
                 sx={{ ...WMS_TIER1_ACTION_SX, minWidth: 'auto', px: 0.75, fontSize: 11 }}
               >
                 None here
               </Button>
             )}
 
-            {!isOpening && (
+            {(
               <Button
                 size="small"
                 variant="text"
-                disabled={submitting || (scanTally[line.recount_line_id] ?? 0) > 0}
+                disabled={locked || (!isOpening && (scanTally[line.recount_line_id] ?? 0) > 0)}
                 onClick={() => {
                   setError(null);
-                  setQuantityInput('');
+                  setQuantityInput(isOpening && scanTally[line.recount_line_id] !== undefined ? String(scanTally[line.recount_line_id]) : '');
                   setQuantityTarget(line);
                 }}
                 sx={{ minWidth: 'auto', px: 0.75, fontSize: 11 }}
@@ -2293,7 +2424,7 @@ export default function CountingSessionPage({
                 setSkipNotes('');
                 setSkipTargetId(line.recount_line_id);
               }}
-              disabled={submitting}
+              disabled={locked}
               sx={{ minWidth: 'auto', px: 0.5, fontSize: 11 }}
             >
               Can't count
@@ -2312,6 +2443,11 @@ export default function CountingSessionPage({
         >
           {task.label}
         </Typography>
+        {isOpening && recovery && (
+          <Box sx={{ display: 'flex', mb: 0.75 }}>
+            <WmsConnectionBadge isOnline={isOnline} queuedCount={0} />
+          </Box>
+        )}
 
         <Typography
           sx={{
@@ -2344,19 +2480,25 @@ export default function CountingSessionPage({
         </Box>
       )}
 
-      {error && quantityTarget === null && (
+      {interruptionMessage && quantityTarget === null && (
+        <Alert severity="warning" role="status" sx={{ mb: 2, borderRadius: '10px' }}>
+          {interruptionMessage}
+        </Alert>
+      )}
+
+      {!openingInterrupted && error && quantityTarget === null && (
         <Alert severity="error" sx={{ mb: 2, borderRadius: '10px' }}>
           {error}
         </Alert>
       )}
 
-      {recountGuidance&&!error&&(
+      {!openingInterrupted&&recountGuidance&&!error&&(
         <Alert severity="info" sx={{mb:2,borderRadius:'10px'}}>
           {recountGuidance}
         </Alert>
       )}
 
-      {notice && !error && (
+      {!openingInterrupted && notice && !error && (
         <Alert severity="success" role="status" sx={{ mb: 2, borderRadius: '10px' }}>
           {notice}
         </Alert>
@@ -2534,7 +2676,7 @@ export default function CountingSessionPage({
                   if (event.key === 'Enter') handleLocation();
                 }}
                 placeholder="Scan bin barcode"
-                disabled={submitting}
+                disabled={locked}
                 autoComplete="off"
                 inputProps={{ autoComplete: 'off' }}
               />
@@ -2543,7 +2685,7 @@ export default function CountingSessionPage({
                 <Button
                   variant="contained"
                   onClick={handleLocation}
-                  disabled={!locationInput.trim() || submitting}
+                  disabled={!locationInput.trim() || locked}
                   sx={{ ...WMS_TIER1_ACTION_SX }}
                 >
                   Confirm bin
@@ -2556,7 +2698,7 @@ export default function CountingSessionPage({
                     variant="text"
                     size="small"
                     onClick={() => onComplete()}
-                    disabled={submitting}
+                    disabled={locked}
                     sx={{ minWidth: 'auto', px: 0, fontSize: 11, textTransform: 'none' }}
                   >
                     Leave count
@@ -2590,7 +2732,7 @@ export default function CountingSessionPage({
                   variant="text"
                   size="small"
                   onClick={() => onComplete()}
-                  disabled={submitting}
+                  disabled={locked}
                   sx={{ minWidth: 'auto', px: 0, fontSize: 11, textTransform: 'none' }}
                 >
                   Leave count
@@ -2658,13 +2800,19 @@ export default function CountingSessionPage({
                     if (event.key === 'Enter') void handleScan();
                   }}
                   placeholder="Scan product barcode"
-                  disabled={submitting || activeBinComplete || quantityTarget !== null}
+                  disabled={locked || activeBinComplete || quantityTarget !== null || productSearchOpen}
                   autoComplete="off"
                   inputProps={{ autoComplete: 'off' }}
                   sx={{ mb: 1.25 }}
                 />
               )}
 
+              {isOpening && onSearchProducts && (
+                <Button disabled={locked || quantityTarget !== null} onClick={() => {
+                  if (!recountReady()) return;
+                  setProductQuery(''); setProductResults([]); setProductSearchError(null); setProductSearchOpen(true);
+                }} sx={{ mb: 1.25 }}>Find product</Button>
+              )}
               <Box sx={{ borderTop: '1px solid var(--rule)' }}>
                 {activeBin.lines.map(renderRow)}
               </Box>
@@ -2679,14 +2827,8 @@ export default function CountingSessionPage({
                 activeBinLinesResolved ? (
                   <Button
                     variant="contained"
-                    onClick={() => {
-                      if (activeBin.lines.length === 0) {
-                        handleRequestEmptyBinConfirmation();
-                      } else {
-                        void handleCompleteOpening();
-                      }
-                    }}
-                    disabled={submitting}
+                    onClick={handleRequestBinCompletionConfirmation}
+                    disabled={locked}
                     sx={{ ...WMS_TIER1_ACTION_SX, mt: 2 }}
                   >
                     {activeBin.lines.length === 0 ? 'Confirm bin is empty' : 'Complete bin'}
@@ -2695,7 +2837,7 @@ export default function CountingSessionPage({
                   <Button
                     variant="contained"
                     onClick={() => void handleFinishBin()}
-                    disabled={submitting}
+                    disabled={locked}
                     sx={{ ...WMS_TIER1_ACTION_SX, mt: 2 }}
                   >
                     Save Bin Count
@@ -2706,7 +2848,7 @@ export default function CountingSessionPage({
                   <Button
                     variant="contained"
                     onClick={handleNextBin}
-                    disabled={submitting}
+                    disabled={locked}
                     sx={{ ...WMS_TIER1_ACTION_SX, mt: 2 }}
                   >
                     Next Bin
@@ -2715,7 +2857,7 @@ export default function CountingSessionPage({
                   <Button
                     variant="contained"
                     onClick={() => void handleFinish()}
-                    disabled={submitting}
+                    disabled={locked}
                     sx={{ ...WMS_TIER1_ACTION_SX, mt: 2 }}
                   >
                     Finish Count
@@ -2725,7 +2867,7 @@ export default function CountingSessionPage({
                 <Button
                   variant="contained"
                   onClick={() => void handleFinishBin()}
-                  disabled={submitting}
+                  disabled={locked}
                   sx={{ ...WMS_TIER1_ACTION_SX, mt: 2 }}
                 >
                   Done With This Bin
@@ -2735,7 +2877,7 @@ export default function CountingSessionPage({
                 <Button
                   variant="outlined"
                   onClick={() => onComplete()}
-                  disabled={submitting}
+                  disabled={locked}
                   sx={{
                     mt: 2,
                     minHeight: 44,
@@ -2753,6 +2895,25 @@ export default function CountingSessionPage({
         </Box>
       )}
 
+      <Dialog open={productSearchOpen} onClose={() => { if (!submitting) setProductSearchOpen(false); }}
+        fullWidth maxWidth="sm" PaperProps={{ sx: COUNT_TOUCH_SX }}>
+        <DialogTitle>Find product</DialogTitle>
+        <DialogContent>
+          <Typography sx={{ mb: 2 }}>Choose a product, then scan units or enter the total counted. Choosing a product adds no units.</Typography>
+          <TextField autoFocus fullWidth label="Search product or SKU" value={productQuery} disabled={locked}
+            onChange={event => setProductQuery(event.target.value)} inputProps={{ autoComplete: 'off' }} />
+          {productSearchBusy && <Typography role="status">Searching…</Typography>}
+          {productSearchError && <Alert severity="error" sx={{ mt: 1 }}>{productSearchError}</Alert>}
+          {!productSearchBusy && productQuery.trim().length >= 2 && productResults.length === 0 && !productSearchError &&
+            <Typography sx={{ mt: 1 }}>No products found.</Typography>}
+          {productResults.map(product => <Button key={product.lasyncro_variant_id} fullWidth disabled={locked}
+            onClick={() => void handleChooseOpeningProduct(product)} sx={{ justifyContent: 'flex-start', mt: 1 }}>
+            {[product.product_title, product.variant_title === 'Default Title' ? null : product.variant_title, product.sku].filter(Boolean).join(' · ')}
+          </Button>)}
+        </DialogContent>
+        <DialogActions><Button disabled={locked} onClick={() => setProductSearchOpen(false)}>Cancel</Button></DialogActions>
+      </Dialog>
+
       <Dialog
         open={quantityTarget !== null && canConfirmAtLocation(quantityTarget.location_code)}
         onClose={() => { if (!submitting) { setQuantityTarget(null); setError(null); } }}
@@ -2765,19 +2926,27 @@ export default function CountingSessionPage({
           <Typography sx={{ mb: 1 }}>
             {quantityTarget?.product_title ?? 'Product'} · {quantityTarget?.sku ?? 'No SKU'} · {quantityTarget?.location_code}
           </Typography>
-          <Typography sx={{ mb: 2 }}>Count every item present. Enter 0 if none are here.</Typography>
-          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          <Typography sx={{ mb: 2 }}>{quantityTarget?.counted_at
+            ? 'Enter the corrected total for this product. It replaces the saved count; it is not added to it. Enter 0 if none are here.'
+            : isOpening
+            ? 'Enter the total counted, not additional units. This replaces the unsaved tally. Enter 0 if none are here, then save the bin count when finished.'
+            : 'Count every item present. Enter 0 if none are here.'}</Typography>
+          {interruptionMessage
+            ? <Alert severity="warning" role="status" sx={{ mb: 2 }}>{interruptionMessage}</Alert>
+            : error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
           <TextField
             autoFocus fullWidth label="Quantity counted" value={quantityInput}
-            disabled={submitting}
-            onChange={(event) => setQuantityInput(event.target.value)}
+            disabled={locked}
+            onChange={(event) => { setQuantityTouched(true); setQuantityInput(event.target.value); }}
+            error={quantityTouched && !quantityValid}
+            helperText={quantityTouched && !quantityValid ? 'Enter a whole number of 0 or more.' : undefined}
             onKeyDown={(event) => { if (event.key === 'Enter') void handleConfirmQuantity(); }}
             inputProps={{ inputMode: 'numeric', pattern: '[0-9]*', autoComplete: 'off' }}
           />
         </DialogContent>
         <DialogActions>
-          <Button disabled={submitting} onClick={() => { setQuantityTarget(null); setError(null); }}>Cancel</Button>
-          <ReceiveCta disabled={!quantityValid || submitting} onClick={() => void handleConfirmQuantity()}>
+          <Button disabled={locked} onClick={() => { setQuantityTarget(null); setError(null); }}>Cancel</Button>
+          <ReceiveCta disabled={!quantityValid || locked} onClick={() => void handleConfirmQuantity()}>
             Confirm quantity
           </ReceiveCta>
         </DialogActions>
@@ -2787,16 +2956,29 @@ export default function CountingSessionPage({
         open={emptyBinConfirmOpen}
         onClose={() => setEmptyBinConfirmOpen(false)}
         onConfirm={handleConfirmEmptyOpeningBin}
-        title={`Confirm ${activeBin?.location_code ?? 'this bin'} is empty`}
-        description={
-          <>
-            No products were scanned in this bin. Confirming will record this
-            bin as having <strong>0 physical stock</strong> for Opening Inventory.
-          </>
+        title={
+          activeBin && activeBin.lines.length > 0
+            ? `Complete ${activeBin.location_code ?? 'this bin'}?`
+            : `Confirm ${activeBin?.location_code ?? 'this bin'} is empty`
         }
-        confirmLabel="Confirm empty bin"
+        description={
+          activeBin && activeBin.lines.length > 0 ? (
+            <>
+              This records the quantities you counted as this bin's opening
+              stock. You can't change them after completing. Shopify isn't
+              updated until an owner or admin approves the opening sync.
+            </>
+          ) : (
+            <>
+              No products were scanned in this bin. Confirming will record this
+              bin as having <strong>0 physical stock</strong> for Opening Inventory.
+            </>
+          )
+        }
+        confirmLabel={activeBin && activeBin.lines.length > 0 ? 'Complete bin' : 'Confirm empty bin'}
         cancelLabel="Go back"
         isPending={submitting}
+        confirmDisabled={suspended}
       />
 
       <Dialog
@@ -2843,7 +3025,7 @@ export default function CountingSessionPage({
                       : previous
                   )
                 }
-                disabled={submitting}
+                disabled={locked}
                 sx={wmsTier2SelectionSx(findingDraft.finding_type === 'product_defect')}
               >
                 Product defect
@@ -2858,7 +3040,7 @@ export default function CountingSessionPage({
                       : previous
                   )
                 }
-                disabled={submitting}
+                disabled={locked}
                 sx={wmsTier2SelectionSx(findingDraft.finding_type === 'packaging_defect')}
               >
                 Packaging defect
@@ -2874,7 +3056,7 @@ export default function CountingSessionPage({
               setFindingQuantity(event.target.value);
               setError(null);
             }}
-            disabled={submitting}
+            disabled={locked}
             inputProps={{
               inputMode: 'numeric',
               pattern: '[0-9]*',
@@ -2888,7 +3070,7 @@ export default function CountingSessionPage({
             value={findingNotes}
             onChange={(event) => setFindingNotes(event.target.value)}
             placeholder="Optional note"
-            disabled={submitting}
+            disabled={locked}
             sx={{ mt: 2 }}
           />
 
@@ -2907,7 +3089,7 @@ export default function CountingSessionPage({
               setFindingDraft(null);
               setError(null);
             }}
-            disabled={submitting}
+            disabled={locked}
           >
             Cancel
           </Button>
@@ -2915,7 +3097,7 @@ export default function CountingSessionPage({
           <Button
             variant="contained"
             onClick={() => void handleSaveFinding()}
-            disabled={submitting || !findingQuantity.trim()}
+            disabled={locked || !findingQuantity.trim()}
             sx={WMS_TIER1_ACTION_SX}
           >
             {submitting ? 'Saving…' : 'Record finding'}
@@ -2951,7 +3133,7 @@ export default function CountingSessionPage({
                   setSkipReason(option.value);
                   setError(null);
                 }}
-                disabled={submitting}
+                disabled={locked}
                 sx={{ ...wmsTier2SelectionSx(skipReason === option.value), justifyContent: 'flex-start' }}
               >
                 {option.label}
@@ -2967,7 +3149,7 @@ export default function CountingSessionPage({
               value={skipNotes}
               onChange={(event) => setSkipNotes(event.target.value)}
               placeholder="What prevented the count?"
-              disabled={submitting}
+              disabled={locked}
               sx={{ mt: 2 }}
             />
           )}
@@ -2976,7 +3158,7 @@ export default function CountingSessionPage({
         <DialogActions>
           <Button
             onClick={() => setSkipTargetId(null)}
-            disabled={submitting}
+            disabled={locked}
           >
             Cancel
           </Button>

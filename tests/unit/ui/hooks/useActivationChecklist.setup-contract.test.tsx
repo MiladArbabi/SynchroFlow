@@ -19,6 +19,7 @@ import { AuthContext } from 'contexts/AuthContext';
 import { buildSetupRows } from 'components/OpsConsole/opsConsoleModel';
 import {
   useActivationChecklist,
+  buildOpeningInventoryItem,
   selectNextOpeningInventoryTask,
   FIRST_ENTRY_COUNT_LOCKED_SUBTITLE,
   type ChecklistItem,
@@ -866,4 +867,10 @@ describe('GH-1179 Count opening stock requires external location mapping', () =>
     const row = buildSetupRows(result.current.firstEntryItems).find((r) => r.id === 'setup:first-entry-count');
     expect(row?.action).toEqual(START_COMMAND);
   });
+});
+
+
+it('OC05 unavailable comparison stays incomplete and leads to review rather than counting again', () => {
+  const item = buildOpeningInventoryItem(false, { progress: { state: 'comparison_unavailable', total_bins: 1, complete_bins: 1 }, cutover: null, shopify_synced_at: null }, true);
+  expect(item).toMatchObject({ complete: false, lifecycle: 'attention', subtitle: 'Shopify comparison unavailable', action: { kind: 'navigate', label: 'Review' } });
 });

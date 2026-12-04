@@ -12,7 +12,7 @@ export async function httpGlobalSearch(req: Request, res: Response) {
   try {
     const results = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
-      return searchOperationalEntities(trx, shopId, q);
+      return searchOperationalEntities(trx, shopId, q, req.query.type === 'variant' ? 'variant' : undefined);
     });
 
     return res.status(200).json({ results });

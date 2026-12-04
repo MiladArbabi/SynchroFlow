@@ -1,5 +1,13 @@
 # LaSyncro WMS — Webapp Workflow Playbook
 
+## Current implementation cross-reference — 2026-12-04
+
+Keep the applicable UX/session conventions and dated acceptance records below. Historical Pack inspect/summary flows, LSO-to-Ship descriptions and first-scan label behavior must not be used as current execution contracts: the current implementation closes Pack from verified contents, handles labels separately and confirms physical shipment through a separate service. A named historical test or LIVE label does not certify the integrated baseline.
+
+See the [source-backed WMS E2E reference](../blueprints/wms_end_to_end_decision_contract.md) at baseline `45d1555ecb54553e3e36633b1dda1b74cc4ee380` (`SF-WMS-E2E-DOCUMENTATION-001`). This notice does not change ratified product decisions or certify runtime behavior.
+
+---
+
 **Version:** 1.2
 **Date:** October 8, 2026
 **Status:** ✅ Live — includes verified STOW-SPLIT-01 location-first per-unit Stow contract
@@ -1250,17 +1258,24 @@ Slice D does **not** mark Opening Inventory complete.
 
 Only an active owner/admin may approve opening cutover.
 
-For `ready_for_cutover` with no discrepancy:
+For both `ready_for_cutover` and `review_required` (as implemented in the card):
 
-- no physical-truth acceptance is required;
-- owner/admin may approve the zero-difference cutover directly.
-
-For `review_required`:
-
-- the merchant must explicitly accept:
-  **“LaSyncro physical count is truth”**;
+- the card shows the current Shopify quantity, physical quantity and proposed adjustment per variant;
+- the merchant must tick **“Update Shopify to match my physical count”**, and the consent is bound to the reviewed comparison token (a changed comparison clears it);
 - the approval authorizes Shopify correction only;
 - approval never mutates LaSyncro physical inventory.
+
+When current Shopify quantities cannot be read, approval is blocked. The progress response carries `comparison.reason`, the classified cutover error code only (never raw provider text), and the card states the cause and next action:
+
+| `reason` | Shown guidance |
+|---|---|
+| `OPENING_CUTOVER_FORBIDDEN` | Only an owner or admin can view current Shopify quantities. |
+| `OPENING_CUTOVER_LOCATION` | Check the Shopify location in **Settings → Warehouse**, then refresh. |
+| `OPENING_CUTOVER_IDENTITY` / `OPENING_CUTOVER_PREFLIGHT` | Check that inventory tracking is on for the counted products at this location, then refresh. |
+| `OPENING_CUTOVER_SHOPIFY` | Check the Shopify connection in **Settings → Connections**, then refresh. |
+| other | Refresh; if it persists, check **Settings → Connections**. |
+
+Completing an opening bin settles its count, so **Complete bin** (and **Confirm bin is empty**) open `DecisionConfirmationModal` first. The confirmation states that the counted quantities become the bin's opening stock, cannot be changed afterwards, and do not update Shopify until an owner or admin approves the sync.
 
 The frontend must never synthesize consent.
 

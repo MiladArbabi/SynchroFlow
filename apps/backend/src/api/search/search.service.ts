@@ -34,7 +34,8 @@ function variantLabel(row: {
 export async function searchOperationalEntities(
   trx: Knex.Transaction,
   shopId: number,
-  query: string
+  query: string,
+  entityType?: 'variant'
 ): Promise<SearchResult[]> {
   const q = searchTerm(query);
   if (q.length < 2) return [];
@@ -42,7 +43,7 @@ export async function searchOperationalEntities(
   const like = `%${q}%`;
   const prefix = `${q}%`;
 
-  const orders = await trx('external_order_identity_map as eim')
+  const orders = entityType === 'variant' ? [] : await trx('external_order_identity_map as eim')
     .join('orders as o', function joinOrders() {
       this.on('o.lasyncro_order_id', 'eim.lasyncro_order_id')
         .andOn('o.shop_id', 'eim.shop_id');
@@ -96,7 +97,7 @@ export async function searchOperationalEntities(
     .orderBy('v.title', 'asc')
     .limit(SOURCE_LIMIT);
 
-  const batches = await trx('pick_batches')
+  const batches = entityType === 'variant' ? [] : await trx('pick_batches')
     .where('shop_id', shopId)
     .whereNotIn('status', ['pack_complete', 'cancelled'])
     .andWhereRaw('pick_batch_id::text ILIKE ?', [like])

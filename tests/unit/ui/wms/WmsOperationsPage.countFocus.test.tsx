@@ -1,12 +1,20 @@
 import fs from 'fs';
 import path from 'path';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 
 import WmsOperationsPage from 'pages/ft2-pages/WmsOperationsPage';
 import WmsModuleFT2 from '../../../../modules/wms/src/ui/pages/WmsModuleFT2';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
+
+// The ordinary-body Reconcile entry is Free Scan → Reconcile Inventory (96fca5f21).
+const openReconcileEntry = async () => {
+  fireEvent.click(screen.getByRole('button', { name: 'Free Scan' }));
+  const freeScan = await screen.findByRole('dialog', { name: 'Free Scan' });
+  return within(freeScan).getByRole('button', { name: 'Reconcile Inventory' });
+};
+
 
 // WMS-OPS-NEEDS-ATTENTION-01 — WmsOperationsPage passively reads the canonical
 // alerts inbox (useAlerts); runtime owns QueryClientProvider. Each render gets a
@@ -324,7 +332,7 @@ describe('CONTRACT-1164-UI-11 — invalid focused count URL fails open', () => {
   // never paint the ordinary Warehouse body while the task is resolving. The
   // URL hint only covers the unresolved transition; settlement still decides.
   describe('GH-1188 — focused count URL never paints the ordinary Warehouse body', () => {
-    // GH-1222: "Reconcile inventory" is this block's ordinary-body marker and is
+    // GH-1222: the Reconcile entry (Free Scan → Reconcile Inventory) is this block's ordinary-body marker and is
     // an owner/admin management CTA (canManageRecount, fail-closed by default).
     // The file's persona is owner (useAuth mock above), so the module receives
     // canManageRecount explicitly — otherwise the marker's absence would be
@@ -332,7 +340,7 @@ describe('CONTRACT-1164-UI-11 — invalid focused count URL fails open', () => {
     const mgmtProps = (over: Record<string, unknown>) => props({ canManageRecount: true, ...over });
     const hold = () => screen.queryByRole('status', { name: 'Loading count session' });
     const ordinaryControl = (root: HTMLElement) =>
-      within(root).queryByRole('button', { name: 'Reconcile inventory', hidden: true });
+      within(root).queryByRole('button', { name: 'Free Scan', hidden: true });
 
     // RTL's render() flushes passive effects before returning, so the first
     // committed frame is captured from the DOM mutations it produced.
@@ -355,7 +363,7 @@ describe('CONTRACT-1164-UI-11 — invalid focused count URL fails open', () => {
       const { inserted } = renderRecordingCommits(p);
 
       expect(inserted.some((node) => ordinaryControl(node))).toBe(false);
-      expect(screen.queryByRole('button', { name: 'Reconcile inventory' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Free Scan' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Leave count' })).not.toBeInTheDocument();
       expect(hold()).toBeInTheDocument();
       await settle();
@@ -391,7 +399,7 @@ describe('CONTRACT-1164-UI-11 — invalid focused count URL fails open', () => {
 
       rerender(<WmsModuleFT2 {...p} recountTasks={[openingTask()]} recountTasksSettled />);
 
-      expect(screen.queryByRole('button', { name: 'Reconcile inventory' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Free Scan' })).not.toBeInTheDocument();
       expect(await screen.findByRole('button', { name: 'Leave count' })).toBeInTheDocument();
       await waitFor(() => expect(p.onCountSessionFocusChange).toHaveBeenCalledWith(TASK_ID, true));
       expect(hold()).not.toBeInTheDocument();
@@ -410,16 +418,16 @@ describe('CONTRACT-1164-UI-11 — invalid focused count URL fails open', () => {
 
       await waitFor(() => expect(p.onCountSessionFocusChange).toHaveBeenCalledWith(TASK_ID, false));
       expect(hold()).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Reconcile inventory' })).toBeInTheDocument();
+      expect(await openReconcileEntry()).toBeEnabled();
       expect(screen.queryByRole('button', { name: 'Leave count' })).not.toBeInTheDocument();
     });
 
-    it('ordinary cycle recount entry (countTaskId only): no hold while resolving', () => {
+    it('ordinary cycle recount entry (countTaskId only): no hold while resolving', async () => {
       const p = mgmtProps({ countFocusRequested: false, recountTasks: [], recountTasksSettled: false });
       render(<WmsModuleFT2 {...p} />);
 
       expect(hold()).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Reconcile inventory' })).toBeInTheDocument();
+      expect(await openReconcileEntry()).toBeEnabled();
     });
   });
 });

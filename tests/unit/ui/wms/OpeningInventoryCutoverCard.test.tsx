@@ -13,7 +13,7 @@ import {
   type OpeningInventoryCutoverCardProps,
 } from '../../../../modules/wms/src/ui/components/OpeningInventoryCutoverCard';
 
-const ACCEPT_PHRASE = 'LaSyncro physical count is truth';
+const ACCEPT_PHRASE = 'Update Shopify to match my physical count';
 const SYNC_LABEL = /sync opening inventory to shopify/i;
 
 type ProgressOverrides = Partial<OpeningInventoryCutoverView['progress']>;
@@ -54,6 +54,7 @@ function view(
     },
     cutover: null,
     shopify_synced_at: null,
+    comparison: { status: 'ready', token: 'reviewed', resume: false, lines: [] },
     ...extra,
   };
 }
@@ -155,7 +156,7 @@ describe('OpeningInventoryCutoverCard — owner/admin approval', () => {
 
     fireEvent.click(action);
     expect(onApprove).toHaveBeenCalledTimes(1);
-    expect(onApprove).toHaveBeenCalledWith(true);
+    expect(onApprove).toHaveBeenCalledWith(true, 'reviewed');
   });
 
   test('GRILL-04C review_required: un-accepting disables the action again', () => {
@@ -168,16 +169,17 @@ describe('OpeningInventoryCutoverCard — owner/admin approval', () => {
     expect(action).toBeDisabled();
   });
 
-  test('GRILL-04D ready_for_cutover: action visible, no acceptance control, callback receives false', () => {
+  test('GRILL-04D ready_for_cutover: matching quantities still require explicit publication approval', () => {
     const { onApprove } = renderCard({ view: READY, canApprove: true });
 
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
     const action = screen.getByRole('button', { name: SYNC_LABEL });
-    expect(action).toBeEnabled();
+    expect(action).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox'));
 
     fireEvent.click(action);
     expect(onApprove).toHaveBeenCalledTimes(1);
-    expect(onApprove).toHaveBeenCalledWith(false);
+    expect(onApprove).toHaveBeenCalledWith(true, 'reviewed');
   });
 });
 
@@ -212,10 +214,11 @@ describe('OpeningInventoryCutoverCard — cutover lifecycle', () => {
     });
     expect(screen.getByText(/started but has not finished/i)).toBeInTheDocument();
     const resume = screen.getByRole('button', { name: /resume shopify sync/i });
+    fireEvent.click(screen.getByRole('checkbox'));
     expect(resume).toBeEnabled();
     fireEvent.click(resume);
     expect(onApprove).toHaveBeenCalledTimes(1);
-    expect(onApprove).toHaveBeenCalledWith(false);
+    expect(onApprove).toHaveBeenCalledWith(true, 'reviewed');
   });
 
   test('GRILL-04J persisted executing + local request in flight: action disabled, Syncing…', () => {
@@ -231,18 +234,19 @@ describe('OpeningInventoryCutoverCard — cutover lifecycle', () => {
     expect(onApprove).not.toHaveBeenCalled();
   });
 
-  test('GRILL-04K persisted mismatch acceptance is reused on resume: no checkbox, callback receives true', () => {
+  test('GRILL-04K persisted approval keeps the frozen operation but resume requires an explicit action', () => {
     const { onApprove } = renderCard({
       view: view(REVIEW_REQUIRED.progress, {
         cutover: cutover({ status: 'executing', physical_truth_accepted: true }),
       }),
       canApprove: true,
     });
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox'));
     const resume = screen.getByRole('button', { name: /resume shopify sync/i });
     expect(resume).toBeEnabled();
     fireEvent.click(resume);
-    expect(onApprove).toHaveBeenCalledWith(true);
+    expect(onApprove).toHaveBeenCalledWith(true, 'reviewed');
   });
 
   test('GRILL-04K no persisted acceptance on resume: explicit checkbox still required before true is sent', () => {
@@ -258,7 +262,7 @@ describe('OpeningInventoryCutoverCard — cutover lifecycle', () => {
     expect(onApprove).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('checkbox', { name: ACCEPT_PHRASE }));
     fireEvent.click(resume);
-    expect(onApprove).toHaveBeenCalledWith(true);
+    expect(onApprove).toHaveBeenCalledWith(true, 'reviewed');
   });
 
   test('GRILL-04L persisted executing operator: status visible, no executable action', () => {
@@ -282,7 +286,7 @@ describe('OpeningInventoryCutoverCard — cutover lifecycle', () => {
     expect(onApprove).not.toHaveBeenCalled();
   });
 
-  test('GRILL-04H failed + ready_for_cutover: shows public failure and retry sends false (same economic operation)', () => {
+  test('GRILL-04H failed + ready_for_cutover: shows public failure and retry sends explicit acceptance (same economic operation)', () => {
     const { onApprove } = renderCard({
       view: view(READY.progress, {
         cutover: cutover({
@@ -295,9 +299,10 @@ describe('OpeningInventoryCutoverCard — cutover lifecycle', () => {
     });
     expect(screen.getByText(/Shopify did not accept the opening inventory update/)).toBeInTheDocument();
     const retry = screen.getByRole('button', { name: /retry/i });
+    fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(retry);
     expect(onApprove).toHaveBeenCalledTimes(1);
-    expect(onApprove).toHaveBeenCalledWith(false);
+    expect(onApprove).toHaveBeenCalledWith(true, 'reviewed');
   });
 
   test('GRILL-04H failed + review_required: retry keeps the acceptance rule and sends true', () => {
@@ -311,23 +316,68 @@ describe('OpeningInventoryCutoverCard — cutover lifecycle', () => {
     expect(retry).toBeDisabled();
     fireEvent.click(screen.getByRole('checkbox', { name: ACCEPT_PHRASE }));
     fireEvent.click(retry);
-    expect(onApprove).toHaveBeenCalledWith(true);
+    expect(onApprove).toHaveBeenCalledWith(true, 'reviewed');
   });
 
-  test('GRILL-04H failed with persisted acceptance: retry reuses recorded consent and sends true', () => {
+  test('GRILL-04H failed with persisted acceptance: retry requires explicit consent and sends true', () => {
     const { onApprove } = renderCard({
       view: view(REVIEW_REQUIRED.progress, {
         cutover: cutover({ status: 'failed', physical_truth_accepted: true, error_code: 'OPENING_CUTOVER_INTERNAL', error_message: 'Failed unexpectedly.' }),
       }),
       canApprove: true,
     });
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));
-    expect(onApprove).toHaveBeenCalledWith(true);
+    expect(onApprove).toHaveBeenCalledWith(true, 'reviewed');
   });
 
   test('request error from the page is surfaced', () => {
     renderCard({ view: READY, canApprove: true, error: 'Shopify location mapping missing' });
     expect(screen.getByText('Shopify location mapping missing')).toBeInTheDocument();
   });
+});
+
+
+describe('OC05 publication comparison and consent', () => {
+  const comparison = {
+    status: 'ready' as const, token: 'comparison-a', resume: false,
+    location_id: 'gid://shopify/Location/1',
+    lines: [{ lasyncro_variant_id: 'variant-a', current_shopify_quantity: 560, physical_quantity: 680, proposed_adjustment: 120 }],
+  };
+  it('requires explicit publication consent even when all quantities match', () => {
+    renderCard({ view: { ...READY, comparison } as any });
+    expect(screen.getByRole('button', { name: SYNC_LABEL })).toBeDisabled();
+  });
+  it('shows current Shopify, physical count and adjustment before approval', () => {
+    renderCard({ view: { ...READY, comparison } as any });
+    expect(screen.getByText('560')).toBeInTheDocument();
+    expect(screen.getByText('680')).toBeInTheDocument();
+    expect(screen.getByText('+120')).toBeInTheDocument();
+  });
+  it('blocks publication when Shopify comparison is unavailable', () => {
+    renderCard({ view: { ...READY, comparison: { status: 'unavailable', lines: [], token: null, resume: false } } as any });
+    expect(screen.getByRole('button', { name: SYNC_LABEL })).toBeDisabled();
+  });
+  it('#1341 states why the comparison is unavailable and what to do next', () => {
+    renderCard({ view: { ...READY, comparison: { status: 'unavailable', reason: 'OPENING_CUTOVER_SHOPIFY', lines: [], token: null, resume: false } } as any });
+    expect(screen.getByText(/couldn't reach Shopify.*Settings → Connections, then refresh/)).toBeInTheDocument();
+    expect(screen.queryByText(/Refresh before approving publication/)).not.toBeInTheDocument();
+  });
+  it('#1341 falls back to a generic cause with a next step for unknown reasons', () => {
+    renderCard({ view: { ...READY, comparison: { status: 'unavailable', lines: [], token: null, resume: false } } as any });
+    expect(screen.getByText(/Refresh to try again.*Settings → Connections/)).toBeInTheDocument();
+  });
+});
+
+
+it('OC05 clears checked consent when refreshed comparison changes', () => {
+  const props = { canApprove: true, submitting: false, error: null, onApprove: jest.fn() };
+  const first = { ...READY, comparison: { status: 'ready' as const, token: 'a', resume: false, lines: [] } };
+  const { rerender } = render(<OpeningInventoryCutoverCard {...props} view={first} />);
+  fireEvent.click(screen.getByRole('checkbox'));
+  expect(screen.getByRole('button', { name: SYNC_LABEL })).toBeEnabled();
+  rerender(<OpeningInventoryCutoverCard {...props} view={{ ...first, comparison: { ...first.comparison, token: 'b' } }} />);
+  expect(screen.getByRole('checkbox')).not.toBeChecked();
+  expect(screen.getByRole('button', { name: SYNC_LABEL })).toBeDisabled();
 });

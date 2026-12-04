@@ -1,3 +1,4 @@
+import { buildOpeningInventoryPhysicalTarget, resolveOpeningInventoryParticipatingWarehouse } from './openingInventoryPhysicalTarget.service.js';
 import { recountRecoveryFailure, executeRecountOperation, recountOperationRequest, recountFinishAcknowledgement, type RecountOperationIdentity } from './recountOperationRecovery.service.js';
 import { lockLocationHierarchy } from '../inventory/locationHierarchy.service.js';
 import { assertRecountLocationsEligible } from '../inventory/locationLifecycleEligibility.service.js';
@@ -597,7 +598,8 @@ export type ShopOpeningInventoryState =
   | 'counting'
   | 'needs_bin_review'
   | 'ready_for_cutover'
-  | 'review_required';
+  | 'review_required'
+  | 'comparison_unavailable';
 
 export interface ShopOpeningInventoryDifference {
   lasyncro_variant_id: string;
@@ -645,8 +647,8 @@ export interface ShopOpeningInventoryProgress {
  *     = every frozen physical observation task is committed
  *
  *   ready_for_cutover
- *     = every task is committed AND immutable Shopify expectation matches the
- *       immutable opening physical observation
+ *     = every task is committed AND mapped-location snapshot on_hand matches
+ *       current physical truth; publication still requires a fresh comparison
  *
  * A mismatch never mutates physical truth here.
  */
@@ -763,67 +765,31 @@ export async function getShopOpeningInventoryProgress(
     totalBins > 0 && completeBins === totalBins;
 
   let differences: ShopOpeningInventoryDifference[] = [];
+  let comparisonAvailable = true;
 
   if (allBinsSettled) {
-    const expectationRows = await dbOrTrx(
-      'shopify_opening_inventory_expectations'
-    )
-      .where({ shop_id: shopId })
-      .select(
-        'lasyncro_variant_id',
-        'expected_quantity'
-      );
-
-    const observedRows = await dbOrTrx(
-      'inventory_movements'
-    )
-      .where({
-        shop_id: shopId,
-        movement_type: 'opening_inventory_reconcile',
-      })
-      .groupBy('lasyncro_variant_id')
-      .select('lasyncro_variant_id')
-      .sum<{ lasyncro_variant_id: string; observed_quantity: string }[]>(
-        'quantity_delta as observed_quantity'
-      );
-
-    const expectedByVariant = new Map<string, number>(
-      expectationRows.map((row: any) => [
-        String(row.lasyncro_variant_id),
-        Number(row.expected_quantity),
-      ])
-    );
-
-    const observedByVariant = new Map<string, number>(
-      observedRows.map((row: any) => [
-        String(row.lasyncro_variant_id),
-        Number(row.observed_quantity ?? 0),
-      ])
-    );
-
-    const variantIds = Array.from(
-      new Set([
-        ...expectedByVariant.keys(),
-        ...observedByVariant.keys(),
-      ])
-    ).sort();
-
-    differences = variantIds
-      .map((lasyncroVariantId) => {
-        const expected =
-          expectedByVariant.get(lasyncroVariantId) ?? 0;
-
-        const observed =
-          observedByVariant.get(lasyncroVariantId) ?? 0;
-
-        return {
-          lasyncro_variant_id: lasyncroVariantId,
-          expected_quantity: expected,
-          observed_quantity: observed,
-          delta: observed - expected,
-        };
-      })
-      .filter((row) => row.delta !== 0);
+    // Historical sellable expectations are immutable provenance, not this
+    // mapped-location on_hand comparison. Physical truth remains independent.
+    const snapshot = await dbOrTrx('opening_inventory_shopify_snapshots')
+      .where({ shop_id: shopId, status: 'complete' }).first('snapshot_id');
+    if (snapshot) {
+      const scope = await resolveOpeningInventoryParticipatingWarehouse(dbOrTrx as Knex.Transaction, shopId);
+      const target = await buildOpeningInventoryPhysicalTarget(dbOrTrx as Knex.Transaction, shopId, scope.warehouseId);
+      const snapshotLines = await dbOrTrx('opening_inventory_shopify_snapshot_lines')
+        .where({ shop_id: shopId, snapshot_id: scope.snapshotId });
+      differences = target.flatMap(row => {
+        const matches = snapshotLines.filter((line: any) => String(line.lasyncro_variant_id) === row.lasyncroVariantId);
+        const line = matches[0];
+        const usable = matches.length === 1 && line.inventory_level_present === true &&
+          line.inventory_level_active === true && line.tracked === true && Number.isSafeInteger(line.on_hand_quantity);
+        if (!usable) { comparisonAvailable = false; return []; }
+        const expected = Number(line.on_hand_quantity);
+        return [{ lasyncro_variant_id: row.lasyncroVariantId, expected_quantity: expected,
+          observed_quantity: row.targetQuantity, delta: row.targetQuantity - expected }];
+      }).filter(row => row.delta !== 0);
+    } else {
+      comparisonAvailable = false;
+    }
   }
 
   let state: ShopOpeningInventoryState;
@@ -834,6 +800,8 @@ export async function getShopOpeningInventoryProgress(
     state = 'needs_bin_review';
   } else if (!allBinsSettled) {
     state = 'counting';
+  } else if (!comparisonAvailable) {
+    state = 'comparison_unavailable';
   } else if (differences.length > 0) {
     state = 'review_required';
   } else {
@@ -1348,11 +1316,21 @@ export async function addOpeningInventoryRecountLine(
     .first();
 
   if (existing) {
+    // OC-02: rediscovery resolves to the effective (latest corrected) observation.
+    let effective = existing;
+    for (;;) {
+      const successor = await trx('inventory_recount_lines')
+        .where({ shop_id: shopId, recount_task_id: recountTaskId, recount_of_line_id: effective.recount_line_id })
+        .select('recount_line_id', 'lasyncro_variant_id', 'location_code', 'expected_quantity')
+        .first();
+      if (!successor) break;
+      effective = successor;
+    }
     return {
-      recount_line_id: String(existing.recount_line_id),
-      lasyncro_variant_id: String(existing.lasyncro_variant_id),
-      location_code: String(existing.location_code),
-      expected_quantity: Number(existing.expected_quantity),
+      recount_line_id: String(effective.recount_line_id),
+      lasyncro_variant_id: String(effective.lasyncro_variant_id),
+      location_code: String(effective.location_code),
+      expected_quantity: Number(effective.expected_quantity),
     };
   }
 
@@ -1959,7 +1937,7 @@ export async function getOperatorLines(
   // RECOUNT-COUNTZERO-34: skip fields are safe on a blind task — they carry
   // no information about expected_quantity.
   const cols = ['recount_line_id', 'lasyncro_variant_id', 'location_code',
-                'counted_quantity', 'count_method', 'scan_count', 'counted_at',
+                'counted_quantity', 'count_method', 'scan_count', 'counted_at', 'recount_of_line_id',
                 'skip_reason', 'skipped_at'];
   // RECOUNT-BLIND-BYPASS-71: never expose system quantity during operator counting.
 
@@ -1982,17 +1960,14 @@ export async function getOperatorLines(
         .andOn('lane.location_code', '=', 'wl.parent_location_code');
     })
     .where({ 'l.shop_id': shopId, 'l.recount_task_id': recountTaskId })
-    .modify(query => {
-      if (task.purpose !== 'opening_inventory') {
-        query.whereNotExists(
-          trx('inventory_recount_lines as successor')
-            .select('successor.recount_line_id')
-            .whereRaw('successor.shop_id = l.shop_id')
-            .whereRaw('successor.recount_task_id = l.recount_task_id')
-            .whereRaw('successor.recount_of_line_id = l.recount_line_id')
-        );
-      }
-    })
+    // OC-02: every purpose returns effective (active-leaf) observations only.
+    .whereNotExists(
+      trx('inventory_recount_lines as successor')
+        .select('successor.recount_line_id')
+        .whereRaw('successor.shop_id = l.shop_id')
+        .whereRaw('successor.recount_task_id = l.recount_task_id')
+        .whereRaw('successor.recount_of_line_id = l.recount_line_id')
+    )
     .select(
       ...cols.map((c) => `l.${c}`),
       'v.title as variant_title',
@@ -3193,10 +3168,9 @@ export async function claimRecountTask(trx: Knex.Transaction, shopId: number, ta
 }
 
 export async function recordCount(trx: Knex.Transaction, params: Parameters<typeof recordCountMutation>[1] & { recovery?: RecountOperationIdentity; correction?: true }) {
-  if (await isOpeningRecount(trx, params.shopId, params.recountTaskId)) {
-    if (params.correction) recountRecoveryFailure('RECOUNT_CORRECTION_NOT_ALLOWED');
-    return recordCountMutation(trx, params);
-  }
+  // OC-02: opening saved-count corrections share the ordinary correction path
+  // (hierarchy -> task lock, claimant/generation validation, immutable lineage,
+  // exact receipt replay). Settlement status is enforced inside that path.
   const req = recountOperationRequest(params.recountTaskId, 'count', params.recovery, {
     line_id: params.recountLineId, counted_quantity: params.countedQuantity,
     count_method: params.countMethod, scan_count: params.scanCount ?? null,

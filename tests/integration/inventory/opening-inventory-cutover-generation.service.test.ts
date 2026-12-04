@@ -444,13 +444,14 @@ async function countOpeningBin(
 
     await withTenant(
       fixture.shopId,
-      (trx) =>
+      async (trx) =>
         recordCount(trx, {
           shopId: fixture.shopId,
           recountTaskId,
           recountLineId:
             line.recount_line_id,
           countedQuantity: quantity,
+          recovery: { operation_id: crypto.randomUUID(), claim_generation: String((await trx('inventory_recount_tasks').where({ shop_id: fixture.shopId, recount_task_id: recountTaskId }).first('claim_generation')).claim_generation) },
           countMethod: 'bin_quantity',
           countedBy:
             fixture.operatorId,
@@ -4178,3 +4179,149 @@ describe(
 
   }
 );
+
+
+describe('OC05 comparison approval boundary', () => {
+  it('classifies mapped-location stock independently of historical expectations', async () => {
+    const f = await createFixture();
+    await makeCountedReady(f, 560, 560);
+    const { getShopOpeningInventoryProgress } = await import('api-src/services/wms/inventoryRecount.service');
+    const progress = await withTenant(f.shopId, trx => getShopOpeningInventoryProgress(trx, f.shopId));
+    expect(progress.state).toBe('ready_for_cutover');
+    expect(progress.differences).toEqual([]);
+  });
+  it('requires a reviewed comparison for new HTTP-originated publication', async () => {
+    const f = await createFixture();
+    await makeCountedReady(f, 680, 560);
+    const create = requireGenerationCreator();
+    await expect(create({ shopId: f.shopId, actingUserId: f.ownerId, acceptPhysicalTruth: true, requireComparison: true } as any,
+      { readLocationPage: pageReader([providerPage({ fixture: f, levels: [{ itemGid: f.itemGid, onHand: 560 }] })]) }))
+      .rejects.toThrow('[OPENING_CUTOVER_PREFLIGHT]');
+    expect((await generationState(f.shopId)).generations).toHaveLength(0);
+  });
+});
+
+
+describe('OC05 refreshed approval and immutable provenance', () => {
+  it('rejects stale consent with zero generation effects, then accepts a newly reviewed comparison', async () => {
+    const f = await createFixture(); await makeCountedReady(f, 680, 560);
+    const { getOpeningInventoryPublicationPreview } = await import('api-src/services/wms/openingInventoryCutoverGeneration.service');
+    const reader = (onHand: number) => pageReader([providerPage({ fixture: f, levels: [{ itemGid: f.itemGid, onHand }] })]);
+    const preview = await getOpeningInventoryPublicationPreview(f.shopId, f.ownerId, { readLocationPage: reader(560) });
+    expect(preview.lines[0]).toMatchObject({ current_shopify_quantity: 560, physical_quantity: 680, proposed_adjustment: 120 });
+    const create = requireGenerationCreator();
+    await expect(create({ shopId: f.shopId, actingUserId: f.ownerId, acceptPhysicalTruth: true, requireComparison: true, comparisonToken: preview.token } as any,
+      { readLocationPage: reader(561) })).rejects.toThrow('[OPENING_CUTOVER_PREFLIGHT]');
+    const rejected = await generationState(f.shopId);
+    expect(rejected.generations).toHaveLength(0); expect(rejected.entries).toHaveLength(0); expect(rejected.batches).toHaveLength(0);
+    const refreshed = await getOpeningInventoryPublicationPreview(f.shopId, f.ownerId, { readLocationPage: reader(561) });
+    expect(refreshed.token).not.toBe(preview.token);
+    const approved = await create({ shopId: f.shopId, actingUserId: f.ownerId, acceptPhysicalTruth: true, requireComparison: true, comparisonToken: refreshed.token } as any,
+      { readLocationPage: reader(561) });
+    const after = await generationState(f.shopId);
+    expect(after.entries[0]).toMatchObject({ observed_on_hand_quantity: 561, target_quantity: 680 });
+    expect(after.generations).toHaveLength(1);
+    const replay = await create({ shopId: f.shopId, actingUserId: f.ownerId, acceptPhysicalTruth: true, requireComparison: true, comparisonToken: refreshed.token } as any);
+    expect(replay.generation_id).toBe(approved.generation_id);
+    expect(mockShopifyRequest).not.toHaveBeenCalled();
+  });
+  it('preserves historical expectation 680 and provenance while matching mapped-location 560', async () => {
+    const f = await createFixture();
+    await withTenant(f.shopId, trx => trx('shopify_opening_inventory_expectations').insert({ shop_id: f.shopId,
+      lasyncro_variant_id: f.variantId, external_variant_id: f.variantGid, reported_quantity: 680, expected_quantity: 680,
+      observed_at: new Date('2026-01-01T00:00:00Z') }));
+    const history = () => withTenant(f.shopId, trx => trx('shopify_opening_inventory_expectations').where({ shop_id: f.shopId }));
+    const before = await history();
+    await makeCountedReady(f, 560, 560);
+    const { getShopOpeningInventoryProgress } = await import('api-src/services/wms/inventoryRecount.service');
+    const progress = await withTenant(f.shopId, trx => getShopOpeningInventoryProgress(trx, f.shopId));
+    expect(progress.state).toBe('ready_for_cutover'); expect(progress.differences).toEqual([]);
+    expect(await history()).toEqual(before);
+  });
+  it('never allows absent mapped inventory to become a zero-valued approval', async () => {
+    const f = await createFixture(); await makeCountedReady(f, 3, 560);
+    const { getOpeningInventoryPublicationPreview } = await import('api-src/services/wms/openingInventoryCutoverGeneration.service');
+    await expect(getOpeningInventoryPublicationPreview(f.shopId, f.ownerId, { readLocationPage: pageReader([providerPage({ fixture: f, levels: [] })]) }))
+      .rejects.toThrow('[OPENING_CUTOVER_SHOPIFY]');
+    expect((await generationState(f.shopId)).generations).toHaveLength(0);
+  });
+});
+
+
+describe('OC05 recovery from historical comparison_unavailable', () => {
+  async function historicalUnavailable() {
+    const f = await createFixture();
+    const extra = await seedAbsentLevelVariant(f);
+    await withTenant(f.shopId, trx => trx('shopify_opening_inventory_expectations').insert({
+      shop_id: f.shopId, lasyncro_variant_id: f.variantId, external_variant_id: f.variantGid,
+      reported_quantity: 680, expected_quantity: 680, observed_at: new Date('2026-01-01T00:00:00Z'),
+    }));
+    await makeCountedReady(f, 3, 11);
+    await seedTruth({ ...f, variantId: extra.variantId }, { quantity: 2 });
+    const { getShopOpeningInventoryProgress } = await import('api-src/services/wms/inventoryRecount.service');
+    const progress = await withTenant(f.shopId, trx => getShopOpeningInventoryProgress(trx, f.shopId));
+    expect(progress.state).toBe('comparison_unavailable');
+    expect(progress.all_bins_settled).toBe(true);
+    const history = () => withTenant(f.shopId, async trx => ({
+      snapshots: await trx('opening_inventory_shopify_snapshots').where({ shop_id: f.shopId }).orderBy('snapshot_id'),
+      lines: await trx('opening_inventory_shopify_snapshot_lines').where({ shop_id: f.shopId }).orderBy('id'),
+      expectations: await trx('shopify_opening_inventory_expectations').where({ shop_id: f.shopId }).orderBy('id'),
+    }));
+    const before = await history();
+    expect(before.lines.find((line: any) => line.lasyncro_variant_id === extra.variantId))
+      .toMatchObject({ inventory_level_present: false, on_hand_quantity: null });
+    return { f, extra, history, before };
+  }
+
+  it('obtains fresh evidence, rejects stale consent, then freezes renewed explicit approval without changing history', async () => {
+    const { f, extra, history, before } = await historicalUnavailable();
+    const { getOpeningInventoryPublicationPreview } = await import('api-src/services/wms/openingInventoryCutoverGeneration.service');
+    const reader = (onHand: number) => pageReader([providerPage({ fixture: f, levels: [
+      { itemGid: f.itemGid, onHand: 11 }, { itemGid: extra.itemGid, variantGid: extra.variantGid, onHand },
+    ] })]);
+    const preview = await getOpeningInventoryPublicationPreview(f.shopId, f.ownerId, { readLocationPage: reader(5) });
+    expect(preview.lines.find(line => line.lasyncro_variant_id === extra.variantId))
+      .toMatchObject({ current_shopify_quantity: 5, physical_quantity: 2, proposed_adjustment: -3 });
+    const create = requireGenerationCreator();
+    await expect(create({ shopId: f.shopId, actingUserId: f.ownerId, requireComparison: true,
+      acceptPhysicalTruth: false, comparisonToken: preview.token } as any, { readLocationPage: reader(5) }))
+      .rejects.toThrow('[OPENING_CUTOVER_ACCEPTANCE_REQUIRED]');
+    await expect(create({ shopId: f.shopId, actingUserId: f.ownerId, requireComparison: true,
+      acceptPhysicalTruth: true, comparisonToken: preview.token } as any, { readLocationPage: reader(6) }))
+      .rejects.toThrow('[OPENING_CUTOVER_PREFLIGHT]');
+    const rejected = await generationState(f.shopId);
+    expect(rejected.generations).toHaveLength(0); expect(rejected.entries).toHaveLength(0); expect(rejected.batches).toHaveLength(0);
+    const refreshed = await getOpeningInventoryPublicationPreview(f.shopId, f.ownerId, { readLocationPage: reader(6) });
+    expect(refreshed.token).not.toBe(preview.token);
+    const approved = await create({ shopId: f.shopId, actingUserId: f.ownerId, requireComparison: true,
+      acceptPhysicalTruth: true, comparisonToken: refreshed.token } as any, { readLocationPage: reader(6) });
+    const after = await generationState(f.shopId);
+    expect(after.generations).toHaveLength(1);
+    expect(after.entries.find((line: any) => line.lasyncro_variant_id === extra.variantId))
+      .toMatchObject({ observed_on_hand_quantity: 6, target_quantity: 2 });
+    const replay = await create({ shopId: f.shopId, actingUserId: f.ownerId, requireComparison: true,
+      acceptPhysicalTruth: true, comparisonToken: refreshed.token } as any);
+    expect(replay.generation_id).toBe(approved.generation_id);
+    expect(await history()).toEqual(before);
+    expect(mockShopifyRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(['missing', 'inactive', 'untracked', 'quantity_unavailable'] as const)('still refuses %s fresh inventory without generation effects or historical mutation', async kind => {
+    const { f, extra, history, before } = await historicalUnavailable();
+    const { getOpeningInventoryPublicationPreview } = await import('api-src/services/wms/openingInventoryCutoverGeneration.service');
+    const response = providerPage({ fixture: f, levels: [ { itemGid: f.itemGid, onHand: 11 },
+      ...(kind === 'missing' ? [] : [{ itemGid: extra.itemGid, variantGid: extra.variantGid,
+        onHand: kind === 'quantity_unavailable' ? null as any : 5, active: kind !== 'inactive', tracked: kind !== 'untracked' }]),
+    ] });
+    const read = jest.fn(pageReader([response, response]));
+    await expect(getOpeningInventoryPublicationPreview(f.shopId, f.ownerId, { readLocationPage: read })).rejects.toThrow();
+    expect(read).toHaveBeenCalledTimes(1); // historical unavailability must not prevent this fresh read
+    await expect(requireGenerationCreator()({ shopId: f.shopId, actingUserId: f.ownerId, requireComparison: true,
+      acceptPhysicalTruth: true, comparisonToken: 'unreviewed' } as any, { readLocationPage: read })).rejects.toThrow();
+    expect(read).toHaveBeenCalledTimes(2);
+    const after = await generationState(f.shopId);
+    expect(after.generations).toHaveLength(0); expect(after.entries).toHaveLength(0); expect(after.batches).toHaveLength(0);
+    expect(await history()).toEqual(before);
+    expect(mockShopifyRequest).not.toHaveBeenCalled();
+  });
+});

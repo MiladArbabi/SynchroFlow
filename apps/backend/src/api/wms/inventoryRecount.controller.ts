@@ -584,7 +584,7 @@ const UUID_PATTERN =
 
 /**
  * #1164: opening_inventory discovery. The task owns the physical location
- * (frozen scope_location_code) and the server owns expected_quantity (0), so
+ * (frozen scope_location_code) and the server owns expected_quantity, never returned, so
  * only the variant is read from the body — any client location_code has no
  * authority. Purpose, claimant, tenant variant and retry reuse are enforced
  * by addOpeningInventoryRecountLine.
@@ -617,7 +617,18 @@ export const httpAddOpeningInventoryLine = async (req: Request, res: Response) =
       });
     });
 
-    return res.status(200).json({ line });
+    /**
+     * RECOUNT-BLIND-39 applied to discovery: rediscovery can return a
+     * bootstrapped line whose expected_quantity is non-zero. Return identity
+     * only; the stored expectation stays internal for settlement/comparison.
+     */
+    return res.status(200).json({
+      line: {
+        recount_line_id: line.recount_line_id,
+        lasyncro_variant_id: line.lasyncro_variant_id,
+        location_code: line.location_code,
+      },
+    });
   } catch (error) {
     return respondRecountError(res, 'OPENING_LINE', error);
   }

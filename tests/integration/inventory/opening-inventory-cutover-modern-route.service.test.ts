@@ -21,7 +21,7 @@
 // - GET /opening-inventory/progress composes Slice-E state into the existing
 //   shape and vocabulary (prepared | executing | failed | complete), and keeps
 //   the legacy read model when no Slice-E generation exists;
-// - the request contract ({ accept_physical_truth?: boolean }) is unchanged;
+// - OC05: explicit consent carries the reviewed comparison token for new publication;
 // - a requires_regeneration generation is followed by a fresh N+1 only on a
 //   NEW request, never inside the request that discovered the drift.
 
@@ -428,12 +428,13 @@ async function countOpeningBin(
       })
     );
 
-    await withTenant(fixture.shopId, (trx) =>
+    await withTenant(fixture.shopId, async (trx) =>
       recordCount(trx, {
         shopId: fixture.shopId,
         recountTaskId,
         recountLineId: line.recount_line_id,
         countedQuantity: quantity,
+        recovery: { operation_id: crypto.randomUUID(), claim_generation: String((await trx('inventory_recount_tasks').where({ shop_id: fixture.shopId, recount_task_id: recountTaskId }).first('claim_generation')).claim_generation) },
         countMethod: 'bin_quantity',
         countedBy: fixture.operatorId,
       })
@@ -713,7 +714,7 @@ async function getProgress(token: string) {
     .set('Authorization', `Bearer ${token}`);
 
   expect(response.status).toBe(200);
-  expect(Object.keys(response.body).sort()).toEqual(['cutover', 'progress', 'shopify_synced_at']);
+  expect(Object.keys(response.body).filter(key => key !== 'comparison').sort()).toEqual(['cutover', 'progress', 'shopify_synced_at']);
 
   return response.body;
 }
@@ -731,6 +732,11 @@ function expectCutoverShape(cutover: any): void {
 }
 
 async function postCutover(token: string, body: Record<string, unknown>) {
+  // Model the approved client flow: review current comparison before consent.
+  if (body.accept_physical_truth === true && !Object.prototype.hasOwnProperty.call(body, 'comparison_token')) {
+    const view = await getProgress(token);
+    body = { ...body, comparison_token: view.comparison?.token };
+  }
   return request(app)
     .post(CUTOVER_URL)
     .set('Authorization', `Bearer ${token}`)
@@ -741,7 +747,8 @@ async function postCutover(token: string, body: Record<string, unknown>) {
 // mutation (3 ← 8), final convergence read (3).
 function scriptHappyPath(fixture: Fixture, target = 3, provider = 8): void {
   mockProvider.reads = [
-    async () => locationPage(fixture, provider),
+    async () => locationPage(fixture, provider), // reviewed comparison
+    async () => locationPage(fixture, provider), // generation revalidation
     async () => locationPage(fixture, target),
   ];
   mockProvider.mutations = [async () => mutationSuccess(fixture.shopId, 1)];
@@ -793,7 +800,7 @@ describe('GH-1179 Slice E / E06 — modern opening cutover route and read model'
 
     expect(response.status).toBe(200);
     expect(mockProvider.legacyAdjustCalls).toHaveLength(0);
-    expect(mockProvider.readCalls).toHaveLength(2);
+    expect(mockProvider.readCalls).toHaveLength(3);
     expectAbsoluteOnHandMutation(fixture, 3, 8);
 
     const after = await persisted(fixture);
@@ -986,7 +993,9 @@ describe('GH-1179 Slice E / E06 — modern opening cutover route and read model'
       completed_at: null,
     });
     expect(view.shopify_synced_at).toBeNull();
-    expect(mockProvider.readCalls).toHaveLength(0);
+    expect(mockProvider.readCalls).toHaveLength(1);
+    expect(view.comparison.status).toBe('unavailable');
+    expect(mockProvider.setQuantitiesCalls).toHaveLength(0);
   });
 
   it('E06-R08 — invalid non-boolean accept_physical_truth keeps the existing 400 {code,error} contract with zero side effects', async () => {
@@ -1072,4 +1081,25 @@ describe('GH-1179 Slice E / E06 — modern opening cutover route and read model'
     expect(after.marker).not.toBeNull();
     expect(after.legacyCutovers).toHaveLength(0);
   });
+});
+
+
+it('OC05 real route rejects stale approval before publication and refreshes for renewed approval', async () => {
+  const { fixture, token } = await readyShop();
+  mockProvider.reads = [async () => locationPage(fixture, 8), async () => locationPage(fixture, 9)];
+  const preview = await getProgress(token);
+  expect(preview.comparison.lines[0]).toMatchObject({ current_shopify_quantity: 8, physical_quantity: 3, proposed_adjustment: -5 });
+  const stale = await postCutover(token, { accept_physical_truth: true, comparison_token: preview.comparison.token });
+  expect(stale.status).toBe(409); expect(stale.body.code).toBe('OPENING_CUTOVER_PREFLIGHT');
+  expect(mockProvider.setQuantitiesCalls).toHaveLength(0);
+  const rejected = await persisted(fixture);
+  expect(rejected.generations).toHaveLength(0); expect(rejected.entries).toHaveLength(0);
+  expect(rejected.executions).toHaveLength(0); expect(rejected.marker).toBeNull();
+  mockResetProvider(); scriptHappyPath(fixture, 3, 9);
+  const refreshed = await getProgress(token);
+  expect(refreshed.comparison.token).not.toBe(preview.comparison.token);
+  const approved = await postCutover(token, { accept_physical_truth: true, comparison_token: refreshed.comparison.token });
+  expect(approved.status).toBe(200);
+  expectAbsoluteOnHandMutation(fixture, 3, 9);
+  expect((await persisted(fixture)).marker).not.toBeNull();
 });

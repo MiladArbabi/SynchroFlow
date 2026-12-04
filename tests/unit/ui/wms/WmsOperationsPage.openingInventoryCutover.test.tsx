@@ -215,3 +215,27 @@ describe('WmsOperationsPage — opening inventory cutover wiring', () => {
     expect(mockModuleProps.current?.canApproveOpeningInventoryCutover).toBe(false);
   });
 });
+
+
+it('OC05 forwards the reviewed comparison token with explicit consent', async () => {
+  renderPage();
+  await waitFor(() => expect(mockModuleProps.current?.openingInventory).toEqual(VIEW));
+  await act(async () => { await mockModuleProps.current?.onApproveOpeningInventoryCutover(true, 'reviewed-comparison'); });
+  expect(axiosInstance.post).toHaveBeenCalledWith(CUTOVER_URL, { accept_physical_truth: true, comparison_token: 'reviewed-comparison' });
+});
+
+
+describe('OC01 blind product search wiring',()=>{
+ beforeEach(()=>{jest.clearAllMocks();mockRole='owner';mockModuleProps.current=null;
+  (axiosInstance.get as jest.Mock).mockImplementation((url:string)=>Promise.resolve({data:url===PROGRESS_URL?VIEW:{results:[
+   {type:'variant',id:'canonical-id',label:'Blue mug',secondary:'MUG',meta:'BARCODE',expected_quantity:999,unit_cost:42},
+   {type:'order',id:'order-id',label:'Order',secondary:null,meta:'USD 42'},
+  ]}}));
+ });
+ it('requests variant-only identities and passes no costs or expected counts to the session',async()=>{
+  renderPage();await waitFor(()=>expect(typeof mockModuleProps.current?.onSearchCountingProducts).toBe('function'));
+  const results=await mockModuleProps.current?.onSearchCountingProducts('MUG');
+  expect(axiosInstance.get).toHaveBeenCalledWith('/api/v1/search',{params:{q:'MUG',type:'variant'}});
+  expect(results).toEqual([{lasyncro_variant_id:'canonical-id',product_title:'Blue mug',variant_title:null,sku:'MUG',image_url:null}]);
+ });
+});

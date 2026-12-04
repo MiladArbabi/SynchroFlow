@@ -458,6 +458,14 @@ describe('opening inventory Recount bootstrap and progress', () => {
   });
 });
 
+// OC-04: opening count saves carry an exact operation identity bound to the current claim.
+async function countIdentity(trx: any, shopId: number, recountTaskId: string) {
+  const task = await trx('inventory_recount_tasks')
+    .where({ shop_id: shopId, recount_task_id: recountTaskId })
+    .first('claim_generation');
+  return { operation_id: crypto.randomUUID(), claim_generation: String(task.claim_generation) };
+}
+
 async function prepareOpeningInventoryLine(
   fixture: Fixture,
   options?: {
@@ -501,9 +509,10 @@ async function prepareOpeningInventoryLine(
   );
 
   if (options?.record !== false) {
-    await withTenant(fixture.shopId, (trx) =>
+    await withTenant(fixture.shopId, async (trx) =>
       recordCount(trx, {
         shopId: fixture.shopId,
+        recovery: await countIdentity(trx, fixture.shopId, task.recount_task_id),
         recountTaskId: task.recount_task_id,
         recountLineId: line.recount_line_id,
         countedQuantity: options?.recordQuantity ?? 3,
@@ -871,9 +880,10 @@ describe('opening inventory bin settlement', () => {
       })
     );
 
-    await withTenant(fixture.shopId, (trx) =>
+    await withTenant(fixture.shopId, async (trx) =>
       recordCount(trx, {
         shopId: fixture.shopId,
+        recovery: await countIdentity(trx, fixture.shopId, task.recount_task_id),
         recountTaskId: task.recount_task_id,
         recountLineId: line.recount_line_id,
         countedQuantity: 1,
@@ -1048,15 +1058,54 @@ const emptyMappedLocationReader: OpeningInventoryLocationPageReader =
     },
   });
 
-function startShopOpening(fixture: Fixture) {
+function startShopOpening(
+  fixture: Fixture,
+  readLocationPage: OpeningInventoryLocationPageReader = emptyMappedLocationReader
+) {
   return startShopOpeningInventory(
     {
       shopId: fixture.shopId,
       createdBy: fixture.ownerId,
       assignedTo: fixture.operatorId,
     },
-    { readLocationPage: emptyMappedLocationReader }
+    { readLocationPage }
   );
+}
+
+// OC-05: the shop-wide comparison reads the complete on_hand snapshot, not the
+// historical expectation table. Map the fixture variant and report one level.
+async function mappedOnHandReader(fixture: Fixture, onHand: number): Promise<OpeningInventoryLocationPageReader> {
+  const itemRaw = `${fixture.shopId}901`;
+  const variantGid = `gid://shopify/ProductVariant/${fixture.shopId}902`;
+  await withTenant(fixture.shopId, (trx) =>
+    trx('external_product_identity_map').insert({
+      id: crypto.randomUUID(),
+      lasyncro_variant_id: fixture.variantId,
+      shop_id: fixture.shopId,
+      platform: 'shopify',
+      external_product_id: `gid://shopify/Product/${fixture.shopId}903`,
+      external_variant_id: variantGid,
+      external_inventory_item_id: itemRaw,
+      external_sku: `OPEN-${fixture.shopId}`,
+    })
+  );
+  return async ({ variables }) => ({
+    data: {
+      location: {
+        id: variables.locationId,
+        isActive: true,
+        inventoryLevels: {
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: [{
+            id: `gid://shopify/InventoryLevel/${fixture.shopId}904`,
+            isActive: true,
+            item: { id: `gid://shopify/InventoryItem/${itemRaw}`, tracked: true, variant: { id: variantGid } },
+            quantities: [{ name: 'on_hand', quantity: onHand }],
+          }],
+        },
+      },
+    },
+  });
 }
 
 async function commitOpeningBinEmpty(
@@ -1344,7 +1393,7 @@ describe('shop-wide opening inventory reconciliation', () => {
         })
     );
 
-    const started = await startShopOpening(fixture);
+    const started = await startShopOpening(fixture, await mappedOnHandReader(fixture, 3));
 
     for (const bin of started.bins) {
       await commitOpeningBinEmpty(
@@ -1395,7 +1444,9 @@ describe('shop-wide opening inventory reconciliation', () => {
   it('reports physical-only opening stock as review_required with expected zero', async () => {
     const fixture = await createFixture();
 
-    const started = await startShopOpening(fixture);
+    // OC-05: an absent Shopify level is explicit absence (comparison_unavailable);
+    // "expected zero" means a mapped, tracked level reporting on_hand 0.
+    const started = await startShopOpening(fixture, await mappedOnHandReader(fixture, 0));
 
     const firstBin = started.bins[0];
 
@@ -1420,9 +1471,10 @@ describe('shop-wide opening inventory reconciliation', () => {
         })
     );
 
-    await withTenant(fixture.shopId, (trx) =>
+    await withTenant(fixture.shopId, async (trx) =>
       recordCount(trx, {
         shopId: fixture.shopId,
+        recovery: await countIdentity(trx, fixture.shopId, firstBin.recount_task_id),
         recountTaskId:
           firstBin.recount_task_id,
         recountLineId: line.recount_line_id,

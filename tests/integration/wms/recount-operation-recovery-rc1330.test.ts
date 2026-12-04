@@ -8,7 +8,7 @@ import { issueTestToken } from '../../unit/helpers/auth';
 // RC04-A fixture (inline: one self-contained file per suite, run by exact path
 // through scripts/with-test-db.js only — never against a shared database).
 const app = createApp();
-import { recordCount, reassignRecountTask } from 'api-src/services/wms/inventoryRecount.service';
+import { recordCount, reassignRecountTask, getOperatorLines, completeOpeningInventoryBin, addOpeningInventoryRecountLine } from 'api-src/services/wms/inventoryRecount.service';
 import { resolveRecountOperation, type RecountOperationRequest } from 'api-src/services/wms/recountOperationRecovery.service';
 
 type Tier = 'starter' | 'core';
@@ -473,14 +473,55 @@ describe('RC1330 ordinary Recount authoritative operation recovery (authored onl
     expect((await outcome(fx, b)).body.status).toBe('recorded');
   });
 
-  it('Opening Inventory keeps its legacy count entry point without an ordinary receipt', async () => {
-    const fx = await fixture(), w = await task(fx);
-    await rows(fx, trx => trx('inventory_recount_tasks').where({ recount_task_id: w.taskId }).update({ purpose: 'opening_inventory', scope_location_code: 'A-1' }));
-    const before = await inventory(fx);
-    const result = await request(app).post(`/api/v1/wms/recount-tasks/${w.taskId}/lines/${w.lineId}/count`).set('Authorization', `Bearer ${fx.operator}`).send({ counted_quantity: 8, count_method: 'bin_quantity' });
-    expect(result.status).toBe(200); blind(result.body);
-    expect(await rows(fx, trx => trx('recount_operation_receipts').where({ recount_task_id: w.taskId }))).toHaveLength(0);
-    expect(await inventory(fx)).toEqual(before);
+  describe('OC04 opening count operation evidence', () => {
+    async function opening() {
+      const fx = await fixture(), w = await task(fx);
+      await rows(fx, trx => trx('inventory_recount_tasks').where({ recount_task_id: w.taskId }).update({ purpose: 'opening_inventory', scope_location_code: 'A-1' }));
+      return { fx, w };
+    }
+    it('requires operation identity and preserves inventory on refusal', async () => {
+      const { fx, w } = await opening(), before = await inventory(fx);
+      const response = await request(app).post(`/api/v1/wms/recount-tasks/${w.taskId}/lines/${w.lineId}/count`).set('Authorization', `Bearer ${fx.operator}`).send({ counted_quantity: 2, count_method: 'unit_scan' });
+      expect(response.status).toBe(409);
+      expect(await inventory(fx)).toEqual(before);
+      expect((await rows(fx, trx => trx('inventory_recount_lines').where({ recount_line_id: w.lineId }).first())).counted_quantity).toBeNull();
+    });
+    it.each([0, 2])('records %i exactly once and recovers its blind receipt without physical or publication effects', async quantity => {
+      const { fx, w } = await opening(), before = await inventory(fx);
+      const b = envelope(w, 'count', { line_id: w.lineId, counted_quantity: quantity, count_method: 'unit_scan', scan_count: null });
+      expect((await submit(fx, b)).status).toBe(200);
+      const receipt = await outcome(fx, b); expect(receipt.status).toBe(200); expect(receipt.body).toMatchObject({ status: 'recorded', request: b }); blind(receipt.body);
+      expect((await resolve(fx, b)).body).toEqual(receipt.body);
+      expect((await submit(fx, b)).status).toBe(200);
+      expect(await rows(fx, trx => trx('recount_operation_receipts').where({ operation_id: b.operation_id }))).toHaveLength(1);
+      expect(await inventory(fx)).toEqual(before);
+      const mismatch = { ...b, payload: { ...b.payload, counted_quantity: 5 } };
+      expect((await submit(fx, mismatch)).status).toBe(409);
+      expect((await resolve(fx, mismatch)).status).toBe(409);
+    });
+    it.each([0, 2, 5])('a previous 5 cannot confirm a new operation submitting %i', async quantity => {
+      const { fx, w } = await opening();
+      const first = envelope(w, 'count', { line_id: w.lineId, counted_quantity: 5, count_method: 'unit_scan', scan_count: null });
+      expect((await submit(fx, first)).status).toBe(200);
+      const next = { ...first, operation_id: crypto.randomUUID(), payload: { ...first.payload, counted_quantity: quantity } };
+      expect((await submit(fx, next)).status).toBe(409);
+      expect((await outcome(fx, next)).body.status).toBe('unresolved');
+      expect((await resolve(fx, next)).body).toMatchObject({ status: 'not_committed', request: next });
+    });
+    it('rejects stale reassigned work and superseded targets without a receipt', async () => {
+      const { fx, w } = await opening(), b = envelope(w);
+      await rows(fx, trx => reassignRecountTask(trx, fx.shopId, w.taskId, fx.ownerId, fx.ownerId));
+      expect((await submit(fx, b)).status).toBe(409);
+      expect((await resolve(fx, b)).status).toBe(409);
+      const { fx: other, w: target } = await opening(), stale = envelope(target);
+      await rows(other, trx => trx('inventory_recount_lines').insert({ shop_id: other.shopId, recount_task_id: target.taskId, lasyncro_variant_id: other.variantId, location_code: 'A-1', expected_quantity: 10, recount_of_line_id: target.lineId }));
+      expect((await submit(other, stale)).status).toBe(409);
+      expect((await outcome(other, stale)).body.status).toBe('unresolved');
+    });
+    it('does not open ordinary recovery mutations for opening claim, skip, finding or finish', async () => {
+      const { fx, w } = await opening();
+      expect((await resolve(fx, envelope(w, 'finish', {}))).status).toBe(404);
+    });
   });
 
   it('finding client event idempotency survives a different operation id without duplicate business effects', async () => {
@@ -536,4 +577,99 @@ describe('RC1330 ordinary Recount authoritative operation recovery (authored onl
     expect((await submit(fx, envelope(w))).body.code).toBe('RECOUNT_LINE_ALREADY_RESOLVED');
     expect((await submit(fx, envelope(w, 'skip', { line_id: w.lineId, skip_reason: 'bin_not_found', notes: null }))).body.code).toBe('RECOUNT_LINE_ALREADY_RESOLVED');
   });
+});
+
+
+describe('OC02 opening saved quantity corrections',()=>{
+ async function opening() {
+  const fx=await fixture(),w=await task(fx);
+  await rows(fx,async trx=>{
+   // A fresh empty opening bin: retain the ordinary fixture's physical A-1 history.
+   await trx('warehouse_locations').insert({shop_id:fx.shopId,warehouse_id:fx.warehouseId,location_code:'OC02',type:'bin',parent_location_code:`WH-${fx.shopId}-ROOT`,active:true,zone_type:'pick'});
+   await trx('inventory_recount_tasks').where({recount_task_id:w.taskId}).update({purpose:'opening_inventory',scope_location_code:'OC02'});
+   await trx('inventory_recount_lines').where({recount_line_id:w.lineId}).update({location_code:'OC02'});
+  });
+  expect((await submit(fx,envelope(w,'count',{line_id:w.lineId,counted_quantity:5,count_method:'bin_quantity',scan_count:null}))).status).toBe(200);
+  return {fx,w};
+ }
+ const correction=(w:Work,quantity:number,lineId=w.lineId)=>envelope(w,'count',{line_id:lineId,counted_quantity:quantity,count_method:'bin_quantity',scan_count:null,correction:true});
+ async function correct(trx:any,fx:Fx,b:RecountOperationRequest) {
+  return recordCount(trx,{shopId:fx.shopId,recountTaskId:b.task_id,recountLineId:String(b.payload.line_id),countedQuantity:Number(b.payload.counted_quantity),countMethod:'bin_quantity',countedBy:fx.operatorId,recovery:b,correction:true});
+ }
+ it.each([0,3])('replaces five with %i, preserves lineage and settles only the latest observation',async quantity=>{
+  const {fx,w}=await opening(),before=await inventory(fx);
+  const original=await rows(fx,trx=>trx('inventory_recount_lines').where({recount_line_id:w.lineId}).first());
+  const b=correction(w,2),first=await submit(fx,b);expect(first.status).toBe(200);blind(first.body);
+  const middle=await rows(fx,trx=>trx('inventory_recount_lines').where({recount_line_id:first.body.replacement_line_id}).first());
+  const c=correction(w,quantity,first.body.replacement_line_id),last=await submit(fx,c);expect(last.status).toBe(200);
+  expect((await submit(fx,c)).body).toEqual(last.body);expect((await outcome(fx,c)).body).toMatchObject({status:'recorded',request:c,result:last.body});
+  expect(await rows(fx,trx=>trx('inventory_recount_lines').where({recount_line_id:w.lineId}).first())).toEqual(original);
+  expect(await rows(fx,trx=>trx('inventory_recount_lines').where({recount_line_id:middle.recount_line_id}).first())).toEqual(middle);
+  const active=await rows(fx,trx=>getOperatorLines(trx,fx.shopId,w.taskId));blind(active);expect(active).toHaveLength(1);expect(active[0]).toMatchObject({recount_line_id:last.body.replacement_line_id,counted_quantity:quantity,recount_of_line_id:middle.recount_line_id});
+  expect(await inventory(fx)).toEqual(before);
+  const stale=await submit(fx,correction(w,9));expect(stale.status).toBe(409);
+  const settled=await rows(fx,trx=>completeOpeningInventoryBin(trx,fx.shopId,w.taskId,fx.operatorId));expect(settled.status).toBe('committed');expect(settled.units).toBe(quantity);
+  const physical=await inventory(fx);const newMovements=physical.movements.filter((m:any)=>m.location_code==='OC02');
+  expect(newMovements.reduce((sum:number,m:any)=>sum+Number(m.quantity_delta),0)).toBe(quantity);
+  expect(newMovements.every((m:any)=>m.reference_id===last.body.replacement_line_id)).toBe(true);
+  expect(physical.units.filter((u:any)=>u.recount_line_id===last.body.replacement_line_id)).toHaveLength(quantity);
+  expect(physical.publication).toEqual(before.publication);
+  expect((await submit(fx,correction(w,8,last.body.replacement_line_id))).status).toBe(409);
+  expect((await submit(fx,c)).body).toEqual(last.body);expect(await inventory(fx)).toEqual(physical);
+ });
+ it('rescanning a corrected product resolves to the effective observation without new lines or stock',async()=>{
+  const {fx,w}=await opening(),before=await inventory(fx);
+  const root=await rows(fx,trx=>trx('inventory_recount_lines').where({recount_line_id:w.lineId}).first());
+  const discover=()=>rows(fx,trx=>addOpeningInventoryRecountLine(trx,{shopId:fx.shopId,recountTaskId:w.taskId,lasyncroVariantId:root.lasyncro_variant_id,addedBy:fx.operatorId}));
+  const first=await submit(fx,correction(w,2));expect(first.status).toBe(200);
+  const again=await discover();expect(again.recount_line_id).toBe(first.body.replacement_line_id);
+  const second=await submit(fx,correction(w,0,again.recount_line_id));expect(second.status).toBe(200);
+  expect((await discover()).recount_line_id).toBe(second.body.replacement_line_id);
+  expect(await rows(fx,trx=>trx('inventory_recount_lines').where({recount_task_id:w.taskId}))).toHaveLength(3);
+  const active=await rows(fx,trx=>getOperatorLines(trx,fx.shopId,w.taskId));expect(active).toHaveLength(1);
+  expect(active[0]).toMatchObject({recount_line_id:second.body.replacement_line_id,counted_quantity:0});
+  expect(await inventory(fx)).toEqual(before);
+  // Using the superseded identity after rediscovery is refused.
+  expect((await submit(fx,correction(w,4,again.recount_line_id))).status).toBe(409);
+  const settled=await rows(fx,trx=>completeOpeningInventoryBin(trx,fx.shopId,w.taskId,fx.operatorId));
+  expect(settled.status).toBe('committed');expect(settled.units).toBe(0);
+  const after=await inventory(fx);
+  expect(after.movements.filter((m:any)=>m.location_code==='OC02')).toHaveLength(0);
+  expect(after.units.filter((u:any)=>u.current_location_code==='OC02')).toHaveLength(0);
+  expect(after.publication).toEqual(before.publication);
+ });
+ it('rejects unauthorized, stale-generation, malformed and cross-tenant corrections without changes',async()=>{
+  const {fx,w}=await opening(),before=await inventory(fx),b=correction(w,0),alien=await fixture();
+  expect((await submit(fx,b,fx.admin)).status).toBe(409);
+  expect((await submit(fx,{...b,claim_generation:crypto.randomUUID()})).status).toBe(409);
+  // Tenant-hidden controller contract: a foreign operator cannot learn the task exists.
+  expect((await submit(fx,b,alien.operator)).status).toBe(404);
+  for(const quantity of [-1,1.5])expect((await submit(fx,correction(w,quantity))).status).toBe(400);
+  expect(await rows(fx,trx=>trx('inventory_recount_lines').where({recount_task_id:w.taskId}))).toHaveLength(1);expect(await inventory(fx)).toEqual(before);
+ });
+ it('serializes genuinely overlapping corrections: one replacement wins and the stale writer refuses',async()=>{
+  const {fx,w}=await opening(),before=await inventory(fx),b=correction(w,2);let pending:Promise<any>|undefined;
+  try{
+   await rows(fx,async trx=>{
+    await correct(trx,fx,b);const pid=(await trx.raw('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    pending=Promise.resolve(submit(fx,correction(w,9)));await waiting(trx,pid);
+   });
+   expect((await pending!).status).toBe(409);
+  }finally{if(pending)await pending;}
+  expect(await rows(fx,trx=>trx('inventory_recount_lines').where({recount_task_id:w.taskId,recount_of_line_id:w.lineId}))).toHaveLength(1);expect(await inventory(fx)).toEqual(before);
+ });
+ it.each(['correction','settlement'])('real overlapping %s wins the correction/settlement boundary safely',async first=>{
+  const {fx,w}=await opening(),b=correction(w,2);let pending:Promise<any>|undefined;
+  try{
+   await rows(fx,async trx=>{
+    if(first==='correction')await correct(trx,fx,b);else await completeOpeningInventoryBin(trx,fx.shopId,w.taskId,fx.operatorId);
+    const pid=(await trx.raw('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    pending=first==='correction'?rows(fx,trx=>completeOpeningInventoryBin(trx,fx.shopId,w.taskId,fx.operatorId)):Promise.resolve(submit(fx,b));await waiting(trx,pid);
+   });
+   const result=await pending!;expect(result.status).toBe(first==='correction'?'committed':409);
+  }finally{if(pending)await pending;}
+  const state=await inventory(fx),expected=first==='correction'?2:5;
+  expect(state.movements.filter((m:any)=>m.location_code==='OC02').reduce((n:number,m:any)=>n+Number(m.quantity_delta),0)).toBe(expected);
+  expect(state.units.filter((u:any)=>u.current_location_code==='OC02')).toHaveLength(expected);
+ });
 });

@@ -121,10 +121,10 @@ export async function readRecountOperationOutcome(trx: Knex.Transaction, shopId:
   return { ...found, operation_identity: id(operationId), shop_id: shopId, operator_id: actorId };
 }
 /** Hierarchy -> task row -> membership -> evidence -> existing line/business locks. */
-async function lockTask(trx: Knex.Transaction, shopId: number, taskId: string) {
+async function lockTask(trx: Knex.Transaction, shopId: number, taskId: string, action: RecountOperationAction) {
   await lockLocationHierarchy(trx, shopId);
   const task = await trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: taskId }).forUpdate().first('*');
-  if (!task || task.purpose === 'opening_inventory') recountRecoveryFailure('RECOUNT_RECOVERY_TASK_NOT_FOUND', 404);
+  if (!task || (task.purpose === 'opening_inventory' && action !== 'count')) recountRecoveryFailure('RECOUNT_RECOVERY_TASK_NOT_FOUND', 404);
   return task;
 }
 function assertCurrent(task: any, actorId: number, req: RecountOperationRequest) {
@@ -156,7 +156,7 @@ export async function executeRecountOperation<T extends object>(
   trx: Knex.Transaction, shopId: number, actorId: number, req: RecountOperationRequest,
   mutate: () => Promise<T>,
 ): Promise<{ result: T; replayed: boolean }> {
-  const task = await lockTask(trx, shopId, req.task_id);
+  const task = await lockTask(trx, shopId, req.task_id, req.action);
   const member = await membership(trx, shopId, actorId, true);
   const action = req.action === 'claim' ? 'wms:recount:claim' : 'wms:recount:count';
   if (!await isActionAllowed(shopId, action, member.role, { freshDb: true })) recountRecoveryFailure('RECOUNT_ACTION_FORBIDDEN', 403);
@@ -168,13 +168,18 @@ export async function executeRecountOperation<T extends object>(
   await assertScanActOperationOpen(trx, shopId, actorId, 'recount', req.operation_id);
   assertCurrent(task, actorId, req);
   await validateTarget(trx, shopId, req);
+  if (task.purpose === 'opening_inventory' && await trx('inventory_recount_lines')
+    .where({ shop_id: shopId, recount_task_id: req.task_id, recount_of_line_id: req.payload.line_id })
+    .first('recount_line_id')) {
+    recountRecoveryFailure('RECOUNT_LINE_SUPERSEDED');
+  }
   const result = await mutate();
   await trx('recount_operation_receipts').insert({ ...scope(shopId, actorId, req.operation_id), recount_task_id: req.task_id, request: JSON.stringify(req), result: JSON.stringify(result) });
   return { result, replayed: false };
 }
 /** Recovery authorizes only own evidence/closure, never the original business mutation. */
 export async function resolveRecountOperation(trx: Knex.Transaction, shopId: number, actorId: number, req: RecountOperationRequest) {
-  const task = await lockTask(trx, shopId, req.task_id);
+  const task = await lockTask(trx, shopId, req.task_id, req.action);
   await membership(trx, shopId, actorId, true);
   const prior = await evidence(trx, shopId, actorId, req.operation_id);
   if (prior) {

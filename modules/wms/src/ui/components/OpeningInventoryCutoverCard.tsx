@@ -1,11 +1,11 @@
 // 4b-2b GRILL-04 — merchant opening inventory cutover card.
 //
 // Presentational only. Canonical state comes from the page's
-// GET /api/v1/wms/opening-inventory/progress; the only input this card can
-// send back is the explicit physical-truth acceptance boolean. Readiness,
+// GET /api/v1/wms/opening-inventory/progress; the inputs this card sends
+// back are explicit publication consent and its reviewed comparison token. Readiness,
 // owner/admin authority, the economic delta, idempotency and retries are
-// all owned by the backend cutover service — this card never computes
-// deltas or Shopify quantities, and `canApprove` is an advisory UI gate.
+// all owned by the backend cutover service — this card displays server
+// comparison rows without computing Shopify quantities, and `canApprove` is an advisory UI gate.
 //
 // Extracted from WmsModuleFT2 so its contract can be proven with a direct
 // render (same precedent as RecountEmptyState).
@@ -24,7 +24,8 @@ export type OpeningInventoryReconciliationState =
   | 'counting'
   | 'needs_bin_review'
   | 'ready_for_cutover'
-  | 'review_required';
+  | 'review_required'
+  | 'comparison_unavailable';
 
 export interface OpeningInventoryDifference {
   lasyncro_variant_id: string;
@@ -64,6 +65,12 @@ export interface OpeningInventoryProgress {
 export type OpeningInventoryCutoverStatus = 'prepared' | 'executing' | 'failed' | 'complete';
 
 export interface OpeningInventoryCutoverView {
+  comparison?: {
+    status: 'ready' | 'unavailable'; token: string | null; resume: boolean; location_id?: string;
+    /** Classified cause when status is 'unavailable' (never raw provider text). */
+    reason?: string;
+    lines: { display_name?: string; lasyncro_variant_id: string; current_shopify_quantity: number; physical_quantity: number; proposed_adjustment: number }[];
+  };
   progress: OpeningInventoryProgress;
   cutover: {
     status: OpeningInventoryCutoverStatus;
@@ -85,10 +92,28 @@ export interface OpeningInventoryCutoverCardProps {
   submitting: boolean;
   /** Last POST error message from the page, if any. */
   error: string | null;
-  onApprove: (acceptPhysicalTruth: boolean) => void | Promise<void>;
+  onRefresh?: () => void;
+  onApprove: (acceptPhysicalTruth: boolean, comparisonToken?: string) => void | Promise<void>;
 }
 
-export const OPENING_INVENTORY_ACCEPT_PHRASE = 'LaSyncro physical count is truth';
+export const OPENING_INVENTORY_ACCEPT_PHRASE = 'Update Shopify to match my physical count';
+
+/** #1341: say why Shopify quantities could not be read and what to do next. */
+export function comparisonUnavailableMessage(reason?: string): string {
+  switch (reason) {
+    case 'OPENING_CUTOVER_FORBIDDEN':
+      return 'Only an owner or admin can view current Shopify quantities. Ask one of them to review and approve the sync.';
+    case 'OPENING_CUTOVER_LOCATION':
+      return "We couldn't read the Shopify location linked to this warehouse. Check the Shopify location in Settings → Warehouse, then refresh.";
+    case 'OPENING_CUTOVER_IDENTITY':
+    case 'OPENING_CUTOVER_PREFLIGHT':
+      return "Some counted products aren't linked to a tracked Shopify product at this location. Check that inventory tracking is on for them in Shopify, then refresh.";
+    case 'OPENING_CUTOVER_SHOPIFY':
+      return "We couldn't reach Shopify to read current quantities. Check your Shopify connection in Settings → Connections, then refresh.";
+    default:
+      return "We couldn't load current Shopify quantities. Refresh to try again. If this keeps happening, check your Shopify connection in Settings → Connections.";
+  }
+}
 
 const CARD_SX = {
   bgcolor: 'var(--surface)',
@@ -104,8 +129,9 @@ export function OpeningInventoryCutoverCard({
   submitting,
   error,
   onApprove,
+  onRefresh,
 }: OpeningInventoryCutoverCardProps) {
-  const [accepted, setAccepted] = useState(false);
+  const [acceptedToken, setAcceptedToken] = useState<string | null>(null);
 
   if (!view || view.progress.state === 'not_required') return null;
 
@@ -118,12 +144,11 @@ export function OpeningInventoryCutoverCard({
   const isPersistedExecuting = cutover?.status === 'executing';
   const isFailed = cutover?.status === 'failed';
   const isActionable =
-    progress.state === 'ready_for_cutover' || progress.state === 'review_required';
-  const requiresAcceptance = progress.state === 'review_required';
-  // Consent is never invented: it is either already recorded on the
-  // persisted cutover or given now via the explicit control.
-  const hasPersistedAcceptance = cutover?.physical_truth_accepted === true;
-  const acceptanceSatisfied = !requiresAcceptance || hasPersistedAcceptance || accepted;
+    progress.state === 'ready_for_cutover' || progress.state === 'review_required' || progress.state === 'comparison_unavailable';
+  const comparison = view.comparison;
+  const comparisonKey = comparison?.token ?? (comparison?.resume ? 'resume-frozen' : null);
+  const accepted = comparisonKey !== null && acceptedToken === comparisonKey;
+  const acceptanceSatisfied = comparison?.status === 'ready' && accepted;
 
   const title = (
     <Typography sx={{ fontSize: 15, fontWeight: 600, color: 'var(--ink)', mb: 1 }}>
@@ -183,6 +208,13 @@ export function OpeningInventoryCutoverCard({
       status = null;
   }
 
+  if (isActionable && comparison?.resume) {
+    status = <Alert severity="info">Resume the existing sync using the approved quantities below.</Alert>;
+  }
+  if (isActionable && comparison?.status !== 'ready') {
+    status = <Alert severity="warning">{comparisonUnavailableMessage(comparison?.reason)}</Alert>;
+  }
+
   const actionLabel = submitting
     ? 'Syncing to Shopify…'
     : isPersistedExecuting
@@ -226,30 +258,27 @@ export function OpeningInventoryCutoverCard({
 
       {isActionable && canApprove && (
         <Box sx={{ mt: 1.5 }}>
-          {requiresAcceptance && hasPersistedAcceptance && (
-            <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>
-              You already accepted the LaSyncro physical count as truth for this sync.
-            </Typography>
-          )}
-          {requiresAcceptance && !hasPersistedAcceptance && (
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={accepted}
-                  disabled={submitting}
-                  onChange={(event) => setAccepted(event.target.checked)}
-                />
-              }
-              label={OPENING_INVENTORY_ACCEPT_PHRASE}
-            />
-          )}
+          {comparison?.status === 'ready' ? (
+            <Box component="table" aria-label="Opening inventory publication comparison" sx={{ width: '100%', mb: 1, fontSize: 13, '& th, & td': { textAlign: 'left', p: 0.75, overflowWrap: 'anywhere' } }}>
+              <thead><tr><th>Variant</th><th>{comparison.resume ? 'Approved Shopify quantity' : 'Current Shopify quantity'}</th><th>Physical quantity</th><th>Proposed adjustment</th></tr></thead>
+              <tbody>{comparison.lines.map(line => <tr key={line.lasyncro_variant_id}>
+                <td>{line.display_name || line.lasyncro_variant_id}</td><td>{line.current_shopify_quantity}</td><td>{line.physical_quantity}</td>
+                <td>{line.proposed_adjustment > 0 ? '+' : ''}{line.proposed_adjustment}</td>
+              </tr>)}</tbody>
+            </Box>
+          ) : null}
+          {onRefresh && <Button disabled={submitting} onClick={() => { setAcceptedToken(null); onRefresh(); }}>Refresh comparison</Button>}
+          <FormControlLabel control={<Checkbox checked={accepted} disabled={submitting || comparison?.status !== 'ready'}
+            onChange={event => setAcceptedToken(event.target.checked ? comparisonKey : null)} />}
+            label={OPENING_INVENTORY_ACCEPT_PHRASE} />
           <Box>
             <Button
               variant="contained"
               disabled={submitting || !acceptanceSatisfied}
               onClick={() => {
                 if (submitting || !acceptanceSatisfied) return;
-                void onApprove(requiresAcceptance);
+                setAcceptedToken(null);
+                void onApprove(true, comparison?.token ?? undefined);
               }}
               sx={{ ...WMS_TIER1_ACTION_SX, borderRadius: '6px', fontWeight: 600, mt: 1 }}
             >

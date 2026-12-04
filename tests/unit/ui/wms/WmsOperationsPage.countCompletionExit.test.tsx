@@ -23,13 +23,21 @@
 // refetch flips recountTasksSettled synchronously to open that stale window
 // deterministically.
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import WmsOperationsPage from 'pages/ft2-pages/WmsOperationsPage';
 import WmsModuleFT2 from '../../../../modules/wms/src/ui/pages/WmsModuleFT2';
 import { axiosInstance } from 'api/axiosConfig';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
+
+// The ordinary-body Reconcile entry is Free Scan → Reconcile Inventory (96fca5f21).
+const openReconcileEntry = async () => {
+  fireEvent.click(screen.getByRole('button', { name: 'Free Scan' }));
+  const freeScan = await screen.findByRole('dialog', { name: 'Free Scan' });
+  return within(freeScan).getByRole('button', { name: 'Reconcile Inventory' });
+};
+
 
 // WMS-OPS-NEEDS-ATTENTION-01 — WmsOperationsPage passively reads the canonical
 // alerts inbox (useAlerts); runtime owns QueryClientProvider. Each render gets a
@@ -52,7 +60,7 @@ jest.mock('api/axiosConfig', () => ({
   axiosInstance: { get: jest.fn(), post: jest.fn(), patch: jest.fn() },
 }));
 jest.mock('contexts/AuthContext', () => ({
-  useAuth: () => ({ user: { id: 7, role: 'owner' } }),
+  useAuth: () => ({ user: { id: 7, shop_id: 47, role: 'owner' } }),
 }));
 jest.mock('components/UpgradePrompt', () => ({ UpgradePrompt: () => null }));
 jest.mock('pages/wms/useReadyToPack', () => ({
@@ -189,6 +197,11 @@ describe('GH-1191 — completed Opening Inventory bin exits to the ordinary WMS 
 
     // B. Final successful completion -> exitSession(label).
     fireEvent.click(completeBin);
+    // #1341: completion settles the count, so it is confirmed first.
+    expect(post).not.toHaveBeenCalledWith(`/api/v1/wms/recount-tasks/${TASK_ID}/opening-complete`);
+    const confirmDialog = await screen.findByRole('dialog');
+    expect(within(confirmDialog).getByText(/can't change them after completing/)).toBeInTheDocument();
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Complete bin' }));
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(`/api/v1/wms/recount-tasks/${TASK_ID}/opening-complete`)
     );
@@ -213,7 +226,7 @@ describe('GH-1191 — completed Opening Inventory bin exits to the ordinary WMS 
     });
     await settle();
     expect(countSessionVisible()).toBe(false);
-    expect(screen.getByRole('button', { name: 'Reconcile inventory' })).toBeInTheDocument();
+    expect(await openReconcileEntry()).toBeEnabled();
     expect(search).toBe('');
   });
 });
@@ -291,5 +304,42 @@ describe('GH-1191 — exit fence clears on URL departure even while recount is l
     rerender(<WmsModuleFT2 {...p} />);
     expect(await screen.findByRole('button', { name: 'Leave count' })).toBeInTheDocument();
     await waitFor(() => expect(p.onCountSessionFocusChange).toHaveBeenCalledWith(TASK_ID, true));
+  });
+});
+
+
+describe('OC04 real page opening save recovery wiring', () => {
+  it('passes opening count saves through exact receipts and refreshes the opening task', async () => {
+    localStorage.clear();
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: async (_key: unknown, _options: unknown, run: (held: object) => unknown) => run({}) } });
+    const generation = '32345678-1234-4234-8234-123456789abc';
+    const lineId = '22345678-1234-4234-8234-123456789abc';
+    const currentTask = openingTask({ claim_generation: generation, counted_count: 0 });
+    let committed = false;
+    mockWms = { ...mockWms, recountTasks: [currentTask], refreshRecountTasks: jest.fn().mockResolvedValue([currentTask]) };
+    get.mockImplementation(async (url: string) => {
+      if (url.includes('/operations/')) {
+        const pending = JSON.parse(localStorage.getItem('sf:recount-pending:v1:47:7')!);
+        return { data: { status: 'recorded', shop_id: 47, operator_id: 7, operation_identity: pending.request.operation_id, request: pending.request, result: { recount_line_id: lineId, recorded: true } } };
+      }
+      if (url.endsWith('/lines')) return { data: { lines: [{ ...savedLine, recount_line_id: lineId, counted_quantity: committed ? 0 : null, counted_at: committed ? savedLine.counted_at : null }] } };
+      return { data: {} };
+    });
+    post.mockImplementation(async (url: string) => {
+      if (url.endsWith('/count')) { committed = true; throw new Error('Lost response'); }
+      return { data: {} };
+    });
+    render(<MemoryRouter initialEntries={[`/wms?countTaskId=${TASK_ID}&warehouseFocus=count`]}><WmsOperationsPage /></MemoryRouter>, { wrapper: alertsQueryWrapper() });
+    const bin = await screen.findByPlaceholderText('Scan bin barcode');
+    fireEvent.change(bin, { target: { value: OPENING_BIN } }); fireEvent.keyDown(bin, { key: 'Enter' });
+    await screen.findByPlaceholderText('Scan product barcode');
+    // Zero is also an exact count operation and exercises the real adapter without product lookup.
+    fireEvent.click(screen.getByRole('button', { name: 'None here' }));
+    expect(await screen.findByText('Count confirmed.')).toBeInTheDocument();
+    const writes = post.mock.calls.filter(([url]) => url.endsWith('/count'));
+    expect(writes).toHaveLength(1);
+    expect(writes[0][1]).toMatchObject({ counted_quantity: 0, count_method: 'unit_scan', claim_generation: generation });
+    expect(localStorage.getItem('sf:recount-pending:v1:47:7')).toBeNull();
+    expect(mockWms.refreshRecountTasks).toHaveBeenCalled();
   });
 });

@@ -6,7 +6,7 @@ import {
   getOpeningInventoryCutoverView,
   type OpeningInventoryCutoverErrorCode,
 } from '../../services/wms/openingInventoryCutover.service.js';
-import { createOpeningInventoryCutoverGeneration } from '../../services/wms/openingInventoryCutoverGeneration.service.js';
+import { createOpeningInventoryCutoverGeneration, getOpeningInventoryPublicationPreview } from '../../services/wms/openingInventoryCutoverGeneration.service.js';
 import { advanceOpeningInventoryCutoverExecution } from '../../services/wms/openingInventoryCutoverExecution.service.js';
 
 /**
@@ -19,7 +19,7 @@ import { advanceOpeningInventoryCutoverExecution } from '../../services/wms/open
  * recovery, convergence and the completion marker). The legacy delta cutover
  * is no longer reachable from this route. This controller only:
  *   - takes shop/user identity exclusively from req.user;
- *   - validates the cutover POST's single client input (accept_physical_truth);
+ *   - validates explicit publication consent and the reviewed comparison token;
  *   - maps the service's public error classification to HTTP status.
  * Any other body field (shop/user/role/delta/location/variants) is ignored.
  * GH-1156 adds the thin start bridge; #1164 gives it exactly one client input,
@@ -72,6 +72,22 @@ export const httpGetOpeningInventoryProgress = async (req: Request, res: Respons
 
   try {
     const view = await getOpeningInventoryCutoverView(Number(shopId));
+    if (view.progress.all_bins_settled && !view.shopify_synced_at && view.cutover?.status !== 'complete') {
+      try {
+        const comparison = await getOpeningInventoryPublicationPreview(Number(shopId), Number(userId));
+        const differences = comparison.lines.filter(line => line.proposed_adjustment !== 0).map(line => ({
+          lasyncro_variant_id: line.lasyncro_variant_id, expected_quantity: line.current_shopify_quantity,
+          observed_quantity: line.physical_quantity, delta: line.proposed_adjustment,
+        }));
+        return res.json({ ...view, comparison, progress: { ...view.progress,
+          state: differences.length ? 'review_required' : 'ready_for_cutover', differences, difference_count: differences.length } });
+      } catch (comparisonError) {
+        // Missing/forbidden/provider evidence is never a zero-valued comparison.
+        // Only the stable classified code is exposed so the UI can state the cause.
+        const reason = classifyOpeningInventoryCutoverError(comparisonError).code;
+        return res.json({ ...view, comparison: { status: 'unavailable', reason, token: null, resume: false, lines: [] } });
+      }
+    }
     return res.json(view);
   } catch (error) {
     return respondCutoverError(res, 'READ', error);
@@ -195,11 +211,20 @@ export const httpApproveOpeningInventoryCutover = async (req: Request, res: Resp
     });
   }
 
+  if (body.accept_physical_truth !== true) {
+    return res.status(409).json({ code: 'OPENING_CUTOVER_ACCEPTANCE_REQUIRED', error: 'Explicit publication approval is required' });
+  }
+  if (body.comparison_token !== undefined && typeof body.comparison_token !== 'string') {
+    return res.status(400).json({ code: 'OPENING_CUTOVER_INVALID_REQUEST', error: 'comparison_token must be a string' });
+  }
+
   try {
     const generation = await createOpeningInventoryCutoverGeneration({
       shopId: Number(shopId),
       actingUserId: Number(userId),
-      acceptPhysicalTruth: body.accept_physical_truth === true,
+      acceptPhysicalTruth: true,
+      requireComparison: true,
+      comparisonToken: typeof body.comparison_token === 'string' ? body.comparison_token : undefined,
     });
 
     // Advances only THIS generation. Drift discovered here ends this request

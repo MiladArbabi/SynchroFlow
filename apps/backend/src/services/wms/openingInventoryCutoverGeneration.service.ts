@@ -1,3 +1,4 @@
+import { buildOpeningInventoryComparison, type OpeningInventoryComparisonLine } from './openingInventoryComparison.service.js';
 // apps/backend/src/services/wms/openingInventoryCutoverGeneration.service.ts
 //
 // GH-1179 Slice D — IMMUTABLE OPENING INVENTORY CUTOVER GENERATION
@@ -164,6 +165,8 @@ export interface CreateOpeningInventoryCutoverGenerationParams {
   shopId: number;
   actingUserId: number;
   acceptPhysicalTruth?: boolean;
+  comparisonToken?: string;
+  requireComparison?: boolean;
 }
 
 export interface CreateOpeningInventoryCutoverGenerationDeps {
@@ -484,11 +487,17 @@ function assertGenerationProgress(
   acceptPhysicalTruth:
     boolean
 ): void {
+  // Historical comparison availability is not a physical-readiness gate.
+  // Settled counts may obtain fresh evidence; preview/freeze still validate it.
+  const historicalComparisonUnavailable =
+    progress.state === 'comparison_unavailable' && progress.all_bins_settled;
+
   if (
     progress.state !==
       'ready_for_cutover' &&
     progress.state !==
-      'review_required'
+      'review_required' &&
+    !historicalComparisonUnavailable
   ) {
     throw new Error(
       `[OPENING_CUTOVER_NOT_READY] Opening reconciliation state is ${progress.state}`
@@ -496,8 +505,7 @@ function assertGenerationProgress(
   }
 
   if (
-    progress.state ===
-      'review_required' &&
+    (progress.state === 'review_required' || historicalComparisonUnavailable) &&
     acceptPhysicalTruth !== true
   ) {
     throw new Error(
@@ -606,7 +614,8 @@ async function assertGenerationWarehouseMapping(
 
 async function reserveOpeningInventoryCutoverGeneration(
   params:
-    CreateOpeningInventoryCutoverGenerationParams
+    CreateOpeningInventoryCutoverGenerationParams,
+  previewOnly = false
 ): Promise<
   | {
       kind: 'replay';
@@ -676,8 +685,7 @@ async function reserveOpeningInventoryCutoverGeneration(
 
       assertGenerationProgress(
         progress,
-        acceptPhysicalTruth ===
-          true
+        previewOnly || acceptPhysicalTruth === true
       );
 
       const scope =
@@ -901,6 +909,10 @@ export async function createOpeningInventoryCutoverGeneration(
     actingUserId,
     acceptPhysicalTruth = false,
   } = params;
+
+  if (params.requireComparison && !acceptPhysicalTruth) {
+    throw new Error('[OPENING_CUTOVER_ACCEPTANCE_REQUIRED] Explicit publication approval is required');
+  }
 
   const reserved =
     await reserveOpeningInventoryCutoverGeneration(
@@ -1179,6 +1191,16 @@ async function freezeOpeningInventoryCutoverGeneration(
           shopId,
           scope.warehouseId
         );
+
+      if (params.requireComparison) {
+        const comparison = buildOpeningInventoryComparison({ shopId,
+          snapshotId: scope.snapshotId, locationGid: reservation.locationGid,
+          shopGid: installation.shopGid, identityFingerprint: currentIdentityFingerprint,
+          target, lines: collected.lines });
+        if (!params.comparisonToken || comparison.token !== params.comparisonToken) {
+          throw new Error('[OPENING_CUTOVER_PREFLIGHT] Shopify quantities or physical stock changed, or comparison was not reviewed. Refresh the comparison and approve again.');
+        }
+      }
 
       absentLevelExclusion = {
         snapshotId: String(scope.snapshotId),
@@ -2032,4 +2054,51 @@ async function freezeOpeningInventoryCutoverGeneration(
   }
 
   return frozenGeneration;
+}
+
+
+async function labelPublicationComparison(
+  trx: Knex.Transaction, shopId: number,
+  comparison: { status: 'ready'; resume: boolean; token: string | null; location_id: string; lines: OpeningInventoryComparisonLine[] },
+) {
+  const variants = await trx('variants as v').join('products as p', function () {
+    this.on('p.lasyncro_product_id', '=', 'v.lasyncro_product_id').andOn('p.shop_id', '=', 'v.shop_id');
+  }).where('v.shop_id', shopId).whereIn('v.lasyncro_variant_id', comparison.lines.map(line => line.lasyncro_variant_id))
+    .select('v.lasyncro_variant_id', 'v.title as variant_title', 'v.sku', 'p.title as product_title');
+  const labels = new Map<string, string>(variants.map((row: any) => [String(row.lasyncro_variant_id),
+    [row.product_title, row.variant_title, row.sku].filter(Boolean).join(' · ')]));
+  return { ...comparison, lines: comparison.lines.map(line => ({ ...line,
+    display_name: labels.get(line.lasyncro_variant_id) || line.lasyncro_variant_id })) };
+}
+
+/** Current read-only preview. Uses the same collector, scope and target as freeze. */
+export async function getOpeningInventoryPublicationPreview(
+  shopId: number, actingUserId: number,
+  deps: CreateOpeningInventoryCutoverGenerationDeps = {},
+) {
+  const reserved = await reserveOpeningInventoryCutoverGeneration({ shopId, actingUserId }, true);
+  if (reserved.kind === 'replay') {
+    // Resume exactly the frozen approval; never silently replace its CAS payload.
+    return withTenant(shopId, async trx => {
+      const rows = await trx(GENERATION_ENTRIES).where({ shop_id: shopId, generation_id: reserved.generation.generation_id }).orderBy('ordinal');
+      return labelPublicationComparison(trx, shopId, { status: 'ready' as const, resume: true, token: 'resume:' + String(reserved.generation.generation_id),
+        location_id: String(reserved.generation.shopify_location_gid),
+        lines: rows.filter((row: any) => row.lasyncro_variant_id !== null).map((row: any) => ({
+          lasyncro_variant_id: String(row.lasyncro_variant_id), current_shopify_quantity: Number(row.observed_on_hand_quantity),
+          physical_quantity: Number(row.target_quantity), proposed_adjustment: Number(row.target_quantity) - Number(row.observed_on_hand_quantity),
+        })) });
+    });
+  }
+  const { reservation } = reserved;
+  const collected = await collectOpeningInventoryLocationEvidence({ shopId, locationGid: reservation.locationGid,
+    identities: reservation.identities, readLocationPage: deps.readLocationPage ?? createOpeningInventoryLocationPageReader(), requireServedApiVersion: true });
+  if (collected.servedApiVersion !== SUPPORTED_GENERATION_SERVED_API_VERSION) {
+    throw new Error('[OPENING_CUTOVER_SHOPIFY] Unsupported Shopify API version for comparison');
+  }
+  return withTenant(shopId, async trx => {
+    const target = await buildOpeningInventoryPhysicalTarget(trx, shopId, reservation.warehouseId);
+    return labelPublicationComparison(trx, shopId, buildOpeningInventoryComparison({ shopId, snapshotId: reservation.snapshotId,
+      locationGid: reservation.locationGid, shopGid: reservation.shopGid,
+      identityFingerprint: reservation.identityFingerprint, target, lines: collected.lines }));
+  });
 }

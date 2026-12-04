@@ -662,6 +662,7 @@ export type WmsModuleFT2Props = {
   onReviewRecountLine?: RecountReviewPanelProps['onReviewLine'];
   onCommitRecount?: RecountReviewPanelProps['onCommit'];
   /** #1164: opening_inventory discovery — server anchors the line to the task bin. */
+  onSearchCountingProducts?: CountingSessionPageProps['onSearchProducts'];
   onCreateOpeningLine: CountingSessionPageProps['onCreateOpeningLine'];
   /** #1164: opening_inventory bin settlement — never the generic close. */
   onCompleteOpening: CountingSessionPageProps['onCompleteOpening'];
@@ -728,7 +729,8 @@ export type WmsModuleFT2Props = {
   canApproveOpeningInventoryCutover?: boolean;
   openingInventoryCutoverSubmitting?: boolean;
   openingInventoryCutoverError?: string | null;
-  onApproveOpeningInventoryCutover?: (acceptPhysicalTruth: boolean) => Promise<void>;
+  onRefreshOpeningInventory?: () => void;
+  onApproveOpeningInventoryCutover?: (acceptPhysicalTruth: boolean, comparisonToken?: string) => Promise<void>;
 };
 
 const STATUS_LABELS: Record<string, {
@@ -2514,6 +2516,7 @@ function WmsModuleFT2Inner({
   onReviewRecountLine,
   onCommitRecount,
   onCreateOpeningLine,
+  onSearchCountingProducts,
   onCompleteOpening,
   currentUserId,
   canReassignCount,
@@ -2530,6 +2533,7 @@ function WmsModuleFT2Inner({
   openingInventoryCutoverSubmitting,
   openingInventoryCutoverError,
   onApproveOpeningInventoryCutover,
+  onRefreshOpeningInventory,
 }: WmsModuleFT2Props) {
   const [countDialogOpen, setCountDialogOpen] = useState(false);
   const [countDialogLoading, setCountDialogLoading] = useState(false);
@@ -3892,13 +3896,13 @@ function WmsModuleFT2Inner({
         onFetchLines={onFetchCountingLines}
         onFetchFindings={onFetchCountingFindings}
         onCreateFinding={onCreateCountingFinding}
-        recountRecovery={activeSession.task.purpose==='opening_inventory'
-          ?undefined:recountRecovery}
+        recountRecovery={recountRecovery}
         onClaimTask={onClaimCountingTask}
         onResolveBarcode={onResolveBarcode}
         onRecordCount={onRecordCountingLine}
         onSkipLine={onSkipCountingLine}
         onCloseTask={onCloseCountingTask}
+        onSearchProducts={onSearchCountingProducts}
         onCreateOpeningLine={onCreateOpeningLine}
         onCompleteOpening={onCompleteOpening}
         openingInventorySpotlight={openingInventorySpotlight}
@@ -4491,6 +4495,7 @@ function WmsModuleFT2Inner({
           submitting={Boolean(openingInventoryCutoverSubmitting)}
           error={openingInventoryCutoverError ?? null}
           onApprove={onApproveOpeningInventoryCutover}
+          onRefresh={onRefreshOpeningInventory}
         />
       )}
 

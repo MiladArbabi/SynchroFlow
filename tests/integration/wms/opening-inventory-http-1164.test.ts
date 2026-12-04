@@ -447,6 +447,15 @@ async function taskLines(fixture: Fixture, taskId: string) {
   );
 }
 
+async function claimGeneration(fixture: Fixture, taskId: string): Promise<string> {
+  const row = await withTenant(fixture.shopId, (trx) =>
+    trx('inventory_recount_tasks')
+      .where({ shop_id: fixture.shopId, recount_task_id: taskId })
+      .first('claim_generation')
+  );
+  return String(row.claim_generation);
+}
+
 async function taskStatus(fixture: Fixture, taskId: string): Promise<string> {
   const row = await withTenant(fixture.shopId, (trx) =>
     trx('inventory_recount_tasks')
@@ -659,8 +668,9 @@ describe('#1164 POST /recount-tasks/:taskId/opening-lines', () => {
     expect(response.body?.line).toMatchObject({
       lasyncro_variant_id: fixture.variantId,
       location_code: OPENING_BIN,
-      expected_quantity: 0,
     });
+    // Blind counting: the stored expectation (0) is never returned to the operator.
+    expect(response.body.line).not.toHaveProperty('expected_quantity');
 
     const lines = await taskLines(fixture, fixture.openingTaskId);
     expect(lines).toHaveLength(1);
@@ -670,6 +680,28 @@ describe('#1164 POST /recount-tasks/:taskId/opening-lines', () => {
       location_code: OPENING_BIN,
     });
     expect(Number(lines[0].expected_quantity)).toBe(0);
+  });
+
+  it('CONTRACT-1164-LINE-BLIND: rediscovering a bootstrapped line never exposes its stored expectation', async () => {
+    const fixture = await createFixture();
+    const first = await postOpeningLine(fixture.openingTaskId, fixture.operatorAToken, { lasyncro_variant_id: fixture.variantId });
+    expect([200, 201]).toContain(first.status);
+    // A bootstrapped Shopify expectation is internal reconciliation data.
+    await withTenant(fixture.shopId, (trx) => trx('inventory_recount_lines')
+      .where({ shop_id: fixture.shopId, recount_line_id: first.body.line.recount_line_id })
+      .update({ expected_quantity: 7 }));
+
+    const again = await postOpeningLine(fixture.openingTaskId, fixture.operatorAToken, { lasyncro_variant_id: fixture.variantId });
+    expect([200, 201]).toContain(again.status);
+    expect(again.body.line).toEqual({
+      recount_line_id: first.body.line.recount_line_id,
+      lasyncro_variant_id: fixture.variantId,
+      location_code: OPENING_BIN,
+    });
+    expect(JSON.stringify(again.body)).not.toMatch(/expected|variance|\b7\b/);
+    const lines = await taskLines(fixture, fixture.openingTaskId);
+    expect(lines).toHaveLength(1);
+    expect(Number(lines[0].expected_quantity)).toBe(7);
   });
 
   it('CONTRACT-1164-LINE-02: retrying the same task + variant returns the same canonical line', async () => {
@@ -785,7 +817,13 @@ describe('#1164 POST /recount-tasks/:taskId/opening-complete', () => {
     const counted = await request(app)
       .post(`/api/v1/wms/recount-tasks/${fixture.openingTaskId}/lines/${lineId}/count`)
       .set('Authorization', `Bearer ${fixture.operatorAToken}`)
-      .send({ counted_quantity: 2, count_method: 'bin_quantity' });
+      // OC-04: opening count saves carry an exact operation identity.
+      .send({
+        operation_id: crypto.randomUUID(),
+        claim_generation: await claimGeneration(fixture, fixture.openingTaskId),
+        counted_quantity: 2,
+        count_method: 'bin_quantity',
+      });
     expect(counted.status).toBe(200);
 
     const physicalTruth = () =>

@@ -280,3 +280,22 @@ describe('GET /api/v1/search', () => {
     expect(await representativeCounts(shopA.shopId)).toEqual(before);
   });
 });
+
+
+it('OC01 variant-only search returns blind canonical identities, excludes other entities and preserves tenant isolation', async () => {
+ const a=await seedShop('oc01-a'),b=await seedShop('oc01-b');
+ const query='9341001';
+ const own=await seedVariant(a.shopId,{productTitle:query,variantTitle:'Blue',sku:'OC01-MUG',barcode:'OC01-BC',lasyncroBarcode:null});
+ const foreign=await seedVariant(b.shopId,{productTitle:query,variantTitle:'Other',sku:'OC01-OTHER',barcode:null,lasyncroBarcode:null});
+ await seedOrder(a.shopId,query);
+ const before=await representativeCounts(a.shopId);
+ const response=await request(app).get('/api/v1/search').set('Authorization',`Bearer ${a.token}`).query({q:query,type:'variant'});
+ expect(response.status).toBe(200);expect(response.body.results.map((r:any)=>r.id)).toContain(own);
+ expect(response.body.results.map((r:any)=>r.id)).not.toContain(foreign);
+ expect(response.body.results.length).toBeGreaterThan(0);
+ for(const row of response.body.results){
+  expect(row.type).toBe('variant');expect(Object.keys(row).sort()).toEqual(['id','label','match','meta','secondary','type']);
+  expect(JSON.stringify(row)).not.toMatch(/expected_quantity|unit_cost|on_hand_quantity|available_quantity/);
+ }
+ expect(await representativeCounts(a.shopId)).toEqual(before);
+});
