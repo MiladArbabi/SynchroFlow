@@ -1,5 +1,13 @@
 # Returns & Resolution Center — Module Blueprint
 
+## Current implementation cross-reference — 2026-12-04
+
+The original grouping/navigation and commercial notes below are historical where they conflict with the current source. Current capabilities require Core for returns.intake and returns.core, Growth for returns.analysis. Returns owns post-shipment recovery as a product boundary, but returnJobs.service.ts still creates Problem Center tasks for repackable and refund-linked shortfall branches. A carrier returned event does not prove warehouse receipt; resellable intake creates a return_restock Stow task. Do not infer implemented reship/refund provider automation from recorded decision names.
+
+See the [source-backed WMS E2E reference](wms_end_to_end_decision_contract.md) at baseline `45d1555ecb54553e3e36633b1dda1b74cc4ee380` (`SF-WMS-E2E-DOCUMENTATION-001`). This notice does not change ratified product decisions or certify runtime behavior.
+
+---
+
 **LaSyncro | Created June 2026 — Nav Restructure**
 **Status:** New module grouping. Sub-surfaces are pre-existing, independently documented.
 

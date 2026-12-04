@@ -1,5 +1,15 @@
 # Inventory Movement Audit Trail
 
+## Current implementation boundary — 2026-12-04
+
+Source snapshot: `45d1555ecb54553e3e36633b1dda1b74cc4ee380`, documentation run `SF-WMS-E2E-DOCUMENTATION-001`. See the [WMS E2E implementation reference](wms_end_to_end_decision_contract.md) for cross-module contracts, diagrams and evidence limits. This updates movement terminology; it is not a new verification or certification.
+
+Current Pick writes `pick_removal`. Ordinary economic `sale` is not a physical warehouse debit. Replay retains historical `sale` rows with `triggered_by=pick_scan` as the compatibility exception. Shopify inventory-level observations do not create corrections. Pack and Ship do not debit the picked stock again. Canonical semantics are the CASE expressions in `apps/backend/src/services/inventory/rebuildInventoryProjection.ts`, not the sign of a movement alone. Reservation hold/release changes reserved quantity; location transfers conserve stock; approved corrections and source-specific recovery are explicit exceptions to a simple linear flow.
+
+The table below is representative, not the complete schema enum. Legacy writers can emit types (for example `write_off_return`) that the physical replay CASE does not include; do not describe an emitted row as proof of a projected stock change without tracing its consumer.
+
+---
+
 ## Overview
 
 Every unit of stock must produce an auditable ledger entry from the moment it arrives at the warehouse dock until it leaves as a fulfilled shipment. The `inventory_movements` table is the append-only ledger — rows are never updated or deleted (enforced by DB trigger).
@@ -12,10 +22,11 @@ Every unit of stock must produce an auditable ledger entry from the moment it ar
 |------|-----------|------------|----------|
 | `inbound_purchase` | `+qty` | `receiveJob.service.ts` → `closeReceiveJob()` | `WH-{n}-ROOT` |
 | `location_transfer` | `−qty` + `+qty` (pair) | `stow.service.ts` → `confirmStow()` | source → destination bin |
-| `sale` | `−qty` | `pickScan.service.ts` → `confirmPickScan()` | exact pick allocation location |
+| `pick_removal` | `−qty` | `pickScan.service.ts` → `confirmPickScan()` | exact pick allocation location |
+| `fulfillment_removal` | `−qty` | `fulfillmentPhysicalRemoval.service.ts` | proved location; net of already-accounted Pick/removal |
 | `reservation_hold` | `+qty` | batch reservation / fulfillment path | reserved location |
 | `reservation_release` | `−qty` | `pickScan.service.ts` for allocation-backed picks; other fulfillment paths where applicable | exact reserved location |
-| `refund_return` | `+qty` | returns service | bin |
+| `refund_return` | `+qty` | `stow.service.ts` for Return restock | destination bin |
 | `reconciliation_correction` | `±qty` | manual/reconciliation | any |
 | `opening_balance` | any | seed / import | any |
 
@@ -40,7 +51,7 @@ Responsibilities are:
 | Aggregate reservation ledger | `inventory_movements` → `reservation_hold` |
 | Physical reservation ownership | `pick_reservation_allocations` |
 | Confirmed physical pick | `pick_scan_log` |
-| Stock consumption | `inventory_movements` → `sale` |
+| Physical Pick consumption | `inventory_movements` → `pick_removal` |
 | Reservation consumption | `inventory_movements` → `reservation_release` |
 | Current physical quantity state | `inventory_truth` |
 
@@ -74,12 +85,12 @@ STOW (confirmStow)
 
   stow_tasks.inventory_movement_id = credit_movement_id  ← linked for traceability
 
-PICK — legacy zero-allocation path (confirmPickScan)
+PICK — non-allocation-compatible path (confirmPickScan)
   inventory_movements INSERT:
-    movement_type = sale
+    movement_type = pick_removal
     quantity_delta = −qty
     location_code  = pick location
-    reference_type = order_revenue_unit
+    reference_type = order_line_item
     reference_id   = lasyncro_line_item_id
 
 PICK — allocation-backed path (INV-RES-01)
@@ -88,7 +99,7 @@ PICK — allocation-backed path (INV-RES-01)
     exact inventory_truth row
 
   inventory_movements INSERT:
-    movement_type = sale
+    movement_type = pick_removal
     quantity_delta = −allocation_qty
     location_code  = allocation.location_code
 
@@ -128,25 +139,26 @@ WH-1-ROOT  (type: warehouse — staging zone, unlocated stock)
 
 `WH-1-ROOT` is the implicit staging location. Stock lands here on receive close, then transfers to a bin on stow. Stock at `WH-1-ROOT` means "in the building but not yet put away."
 
-### Multi-Warehouse (Future)
-See GitHub issue #1002. `WH-${shopId}-ROOT` is currently hardcoded. The fix requires a `warehouses` table and user-defined warehouse codes (e.g. `ERFURT`). The LSU path in stow already reads `inventory_units.current_location_code` correctly — only the legacy fallback path and the receive service need updating.
+### Warehouse roots and hierarchy — current source boundary
+
+`warehouses` already exists; current hierarchy services resolve configured roots, active locations and parent/child eligibility. The example above is illustrative, not a mandatory lane tree or proof that a root is always derived from shop ID. Do not infer complete multi-warehouse journey support from the schema. See `apps/backend/src/services/inventory/locationHierarchy.service.ts`, `apps/backend/src/services/inventory/locationLifecycleEligibility.service.ts` and `apps/backend/src/services/wms/locationIdentity.service.ts`. The former future-only #1002 description is superseded as a statement of schema existence.
 
 ---
 
 ## Key Invariants
 
 - `inventory_movements` is **append-only** — no UPDATE or DELETE (trigger enforced).
-- Every stow produces **two** movements (debit + credit) — ledger always balances.
+- Normal existing-stock Stow transfers use a source debit and destination credit. Return restock uses `refund_return`; outside-truth recovery has its own source-specific receipt/credit contract. Do not fabricate a source debit solely to make every task look identical.
 - `device_event_id` is deterministic (`uuidv5`) — safe to retry, prevents double-write.
 - `stow_tasks.inventory_movement_id` points to the **credit** movement (destination).
 - `inventory_truth` is the live read model — derived from movement history and updated in-transaction alongside authoritative mutations.
 - A batch is a workflow container; it does not own the physical reservation.
 - Allocation-backed reservation ownership is persisted at `order line + variant + location + quantity`.
-- An allocation-backed sale must occur at the same location as its reservation allocation.
+- An allocation-backed physical Pick removal must occur at the same location as its reservation allocation.
 - Allocation-backed reservation release must reference the exact `reservation_allocation_id`.
 - Allocation-backed pick settlement decrements `on_hand_quantity` and `reserved_quantity` together for the exact `inventory_truth` row.
 - Split allocations for one order line remain independently identifiable and independently replay-safe.
-- A duplicate physical allocation confirmation must never create a second successful `sale` / `reservation_release` pair.
+- A duplicate physical allocation confirmation must never create a second successful `pick_removal` / `reservation_release` pair.
 
 ### Deterministic multi-location replay — INV-PROJ-MULTILOC-01
 

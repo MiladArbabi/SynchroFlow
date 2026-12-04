@@ -1,5 +1,13 @@
 # LaSyncro — Carrier Integration Blueprint
 
+## Current implementation cross-reference — 2026-12-04
+
+The WM-era LIVE labels below are historical. Current new Sendcloud purchases use sendcloudV3.carrier.service.ts; CARRIER_LABEL_PURCHASE_ENABLED must equal the exact string true before a new paid label can be bought. Existing-label reuse and lookup-only reconciliation are separate. Provider account/origin eligibility, sandbox acceptance and printer output are not established by this blueprint. Pack completion, label creation, physical carrier handoff and Shopify commercial fulfillment are separate facts.
+
+See the [source-backed WMS E2E reference](wms_end_to_end_decision_contract.md) at baseline `45d1555ecb54553e3e36633b1dda1b74cc4ee380` (`SF-WMS-E2E-DOCUMENTATION-001`). This notice does not change ratified product decisions or certify runtime behavior.
+
+---
+
 **Location:** `docs/blueprints/CarrierIntegration.md`
 **Created:** June 3, 2026
 **Status:** WM-38 ✅ LIVE — WM-39 ✅ LIVE — WM-40 ✅ LIVE (Sendcloud + Shippo) — WM-41 through WM-45 📋 PLANNED

@@ -1,10 +1,10 @@
-# ENGINEERING WORKFLOW v5.1
+# ENGINEERING WORKFLOW v5.2
 
 - Mode: solo-developer, main-first execution
-- Status: CONSOLIDATED v5.1 — owner-ratified 2026-11-25 (SF-ENGINEERING-WORKFLOW-V5-1-CONSOLIDATE-001). Review-economy amendment owner-approved 2026-11-25 (SF-ENGINEERING-WORKFLOW-V5-1-REVIEW-ECONOMY-001); verification-efficiency rules owner-ratified 2026-11-25 (SF-SCAN-ACT-01-RC01-DEFERRAL-001); v5.0 baseline owner-approved 2026-11-03 (SF-ENGINEERING-WORKFLOW-V5-001).
-- Supersedes: v5.0, which superseded v4.1 (ratified 2026-11-02), v3.6 and the local v3.7 revision
-- v5.1 changes: risk-based review routes (REVIEW-ROUTE-01) with same-session verification for bounded corrections; reduced agent chat/session overhead (GATE-ECONOMY-01, ROUTE-02); review-evidence reuse (EVIDENCE-REUSE-01); proportional verification (TEST-01, ROUTE-04), infrastructure troubleshooting timebox (INFRA-REUSE-01), Shopify App Review delivery priority (SIMPLIFY-01) and explicit verification deferral (CERT-01). All unchanged v5.0 contracts and safety invariants are preserved.
-- v5.0 changes: seven-stage lifecycle (LIFECYCLE-01), simplification rules (SIMPLIFY-01), two-column roadmap (REPORT-02), issue-scope ship delegation (SHIP-DELEGATION-01), release-before-close housekeeping (CLOSE-01)
+- Status: v5.2 owner-ratified 2026-12-04 (SF-ENGINEERING-EFFICIENCY-V52-001), following explicit owner diff acceptance. Prior baseline: consolidated v5.1, owner-ratified 2026-11-25 (SF-ENGINEERING-WORKFLOW-V5-1-CONSOLIDATE-001).
+- Supersedes: v5.1. Preserves its safety invariants, seven-stage lifecycle and production authority boundaries.
+- v5.2 changes: combined scope/verification authorization; proportional proof and evidence; CI-first test ownership; inherited milestones; delta review reuse; direct certification; baseline-failure acceptance; concise reports and handoffs.
+- 2026-12-04 owner direction (review economy): same-session review is the default at every risk level; independent review only for exceptional, materially consequential risks unresolved by retained evidence and targeted verification (REVIEW-01, REVIEW-ROUTE-01).
 - Repository: SynchroFlow
 - Companion: `docs/agent_directives/agent_operation_guidelines.md` (agent execution contract)
 - Operating principle: strongest evidence with the least coordination overhead
@@ -26,7 +26,7 @@
 
 Milad is the decision maker and code approver. Milad:
 
-- approves issue scope, workshop outcomes, architecture and material UX decisions (including wireframes);
+- authorizes contract, scope and verification strategy together; approves material workshop, architecture and UX decisions (including wireframes); previously ratified decisions are not resubmitted without a material change;
 - approves HIGH-risk certification and movement to the next issue (REPEAT);
 - explicitly authorizes every production deployment and production migration;
 - restricts agent use and concurrent worktrees; those restrictions bind every lead and agent;
@@ -113,7 +113,7 @@ A separate gate or round is justified only when it establishes a material missin
 - no splitting related changes into arbitrary slices;
 - no full-repository suite after each correction;
 - no repeated verification of an unchanged contract;
-- no repeated review or certification of an unchanged scope;
+- no repeated review or certification without a material changed scope or new finding that invalidates prior evidence;
 - no automatic new agent chat or session for a correction, including a P1 correction; the authorized session continues (REVIEW-ROUTE-01);
 - no new worktree created merely for verification;
 - no repeated owner approval for work already inside an authorized scope;
@@ -145,14 +145,14 @@ Every issue moves through one lifecycle:
 ### SIMPLIFY-01 — Process overhead rules
 
 1. **One issue at a time.** Prioritize Shopify App Review requirements and safe merchant functionality within owner-approved scope; no unrelated scope expansion (FLOW-02, IMPL-01).
-2. **Risk-based verification.** Depth follows actual risk (RISK-TIER-01).
+2. **Risk-based verification.** Address concrete technical or operational risk with the shortest sufficient proof (TEST-01); process completeness alone does not justify another check.
 3. **No duplicate evidence gathering.** Reuse applicable successful tests and reviews (EVIDENCE-REUSE-01).
 4. **No unnecessary approval loops.** After scope authorization, routine implementation, corrections inside the boundary and authorized Git operations proceed without repeated approval (AGENT-CLOSED-LOOP-01, SHIP-DELEGATION-01).
 5. **Safety gates stay.** Section 2, migrations (VERIFY-04) and production deployment (DEPLOY-01) are never simplified away.
 6. **No redundant certification phases.** REVIEW/VERIFY owns certification evidence (CERT-01).
 7. **No unnecessary full test runs.** Prefer targeted tests and the applicable automated CI (BUILD-02, TEST-12).
 8. **Release before closing.** Work is complete only after its intended release, unless designated a non-release milestone (CLOSE-01).
-9. **No workflow drift.** Each new finding is either a blocker of the current issue or a bounded follow-up tracked separately in GitHub. Non-blocking improvements do not delay the current scope.
+9. **One blocker at a time.** Resolve the current decisive blocker before expanding investigation. Record non-blocking discoveries separately in GitHub within authorized tracking scope; if writes are unavailable, include a concise tracking handoff. Do not expand or delay active implementation for them.
 10. **Progress forward.** Failures return only to the relevant earlier stage (LIFECYCLE-01).
 
 GATE-ECONOMY-01 applies these rules gate by gate.
@@ -164,7 +164,7 @@ The flow below is the complete gate inventory, grouped by lifecycle stage. The r
 ```
 AUDIT          FLOW-01 MAIN SYNC → FLOW-02 INTAKE → FLOW-03 AUDIT [if no existing contract]
                → FLOW-04 INHERITANCE [if an existing family is touched]
-WORKSHOP       FLOW-05 WORKSHOP [per WORKSHOP_DECISION] → TEST-01 STRATEGY
+WORKSHOP       FLOW-05 WORKSHOP [per WORKSHOP_DECISION] + scope/TEST-01 authorization
 IMPLEMENT      IMPLEMENT + TARGETED VERIFY → correction loop [if needed]
 REVIEW/VERIFY  neighbour regression → live/DB/runtime verify [if selected]
                → REVIEW-01 on the REVIEW-ROUTE-01 route → CERT-01 recorded [HIGH]
@@ -206,7 +206,7 @@ Record the reason before creating it. Size alone is not a reason.
 
 ### FLOW-02 — Intake
 
-State the issue ID, a plain-language problem (what the user expects, what happens, why it matters, what must stay unchanged), the risk tier (RISK-TIER-01) and the approved roadmap (REPORT-02). Run a small environment preflight (ENV-01) when verification will follow. Work discovered outside the issue goes to an existing or new bounded issue; it never drifts the active issue.
+State the issue ID, a plain-language problem (what the user expects, what happens, why it matters, what must stay unchanged), the risk tier (RISK-TIER-01), verification approach and current issue position; reference an existing approved roadmap when relevant (REPORT-02). Run a small environment preflight (ENV-01) when verification will follow. Work discovered outside the issue goes to an existing or new bounded issue; it never drifts the active issue.
 
 Record one workshop decision inline, with a one-line reason, using the FLOW-05 selection rule:
 
@@ -247,6 +247,8 @@ RED_CONTRACT=<tests required before implementation>
 - Inherit first, implement second, verify third.
 
 ### FLOW-05 — Workshop (conditional, merchant-value driven)
+
+**Product design authority.** For product workshops, material workflow and UX decisions, acceptance criteria and relevant verification, read and apply the owner-ratified [Product Design Principles v1.0](product_design_principles.md). Record the evaluation in the existing workshop decision and carry its criteria into the approved verification scope; this adds no separate gate and does not reopen certified modules.
 
 **Selection.** RUN a workshop when either of these holds:
 
@@ -364,18 +366,18 @@ Use one complete brief per bounded task rather than a chain of small briefs.
 
 ### ISSUE-CONTRACT-01 — Persistent issue contract
 
-Substantial issues keep one approved contract (GitHub issue or repository document) recording scope, architecture decisions, invariants, acceptance criteria, test strategy, exclusions, risk tier, roadmap and open decisions. Briefs reference it by identity and revision instead of repeating history. Changes require lead approval; material changes require owner approval. Trivial tasks need no contract document.
+Substantial issues keep one concise contract (GitHub issue or repository document) recording scope, material decisions, invariants, acceptance criteria, verification approach, exclusions, risk tier and open decisions. Authorize the contract, scope and verification strategy together; TEST-01 has no separate approval ceremony. Briefs cite the existing decision instead of repeating history. Lead-approved adjustments inside authorized scope need no renewed owner approval; material scope or safety changes require it. Trivial tasks may keep the contract inline.
 
-### AUTHORITY-CONTINUITY-01 — Independently executable authority
+### AUTHORITY-CONTINUITY-01 — Inherit decisions and completed work
 
-- Every substantial or cross-session handoff MUST be executable from either complete approved instructions in the brief, or a verified accessible artifact with exact path, identity, revision and checksum.
-- Never assume a chat-only document exists locally; manual download and placement is not the standard workflow.
-- Distinguish original approved authority, approved inline instructions (`OWNER_APPROVED_CONVERSATION_SCOPE`), retrospective reconstruction and agent recommendations awaiting approval. Never present a reconstruction or recommendation as approval.
-- When evidence writes are explicitly authorized, persist `authority.md`, `execution-manifest.json` and `handoff.md` in the attempt-specific evidence directory, proportionate to the task. `READ_ONLY` grants no evidence-write permission.
+- New agents inherit accepted milestones, ratified decisions and valid evidence from the owner/lead handoff or accessible records. Missing conversation history alone does not reopen work, invalidate independence or require retrospective evidence reconstruction.
+- A handoff identifies the approved scope, completed outcome, relevant revision/evidence, known limits, current blocker and next action. Use one concise persistent handoff at meaningful boundaries (session transfer, accepted milestone or unresolved blocker), updating an existing issue or authorized evidence record rather than creating a document set. A read-only brief grants no file-write authority; provide the handoff in the report for the lead to retain when needed.
+- Distinguish owner/lead attestations, directly observed facts and proposals. Never invent results or approvals. Resolve a missing fact only when it prevents safe execution or a consequential claim; hold only the affected action.
+- Refer to available authority by identity and location. Require checksums or exhaustive manifests only for a concrete integrity/lineage risk or an explicit ship contract, not every handoff.
 
 ### RUN-IDENTITY-01 — Execution identity
 
-Every brief, agent report and handoff starts with `RUN_ID: SF-<ISSUE>-<PHASE>-<SERIAL>` and `ATTEMPT: <n>`.
+Preserve the supplied RUN_ID and ATTEMPT in briefs, reports and handoffs. Use an issue reference for ordinary work without a supplied run identity; do not create an administrative run solely to report progress.
 
 - Never reuse a completed RUN_ID. Keep the same ID across retries and corrections, incrementing ATTEMPT for each execution retry. Use a new ID for a new phase.
 - Evidence records RUN_ID, ATTEMPT and parent RUN_ID where applicable.
@@ -416,17 +418,13 @@ Capture a baseline once per issue, or when environment or build state changes. R
 
 ## 7. Testing, evidence reuse and regression selection
 
-### TEST-01 — Explicit test strategy
+### TEST-01 — Verification within scope authorization
 
-Every issue records a test-strategy decision; for LOW/MEDIUM it MAY be inline in the intake or brief. Select the shortest safe approach that proves the approved contract, preserving all mandatory safety invariants. Prioritize automation for consequential regression contracts (including authorization, tenant isolation, inventory truth, replay and concurrency). Classify each relevant layer REQUIRED / OPTIONAL / SKIP: UNIT, API INTEGRATION, DB INVARIANT, MIGRATION, WORKER/OUTBOX, CONCURRENCY, PLAYWRIGHT, ARCHITECTURE/STATIC, LIVE BROWSER, PROVIDER E2E. Select a production certification level (CERT-02).
+The contract or brief includes the verification approach as part of the same authorization: concrete risks and acceptance criteria, the shortest sufficient targeted checks, relevant neighbours, evidence to reuse, material exclusions and the production acceptance level (CERT-02). No separate TEST-01 approval, layer checklist ceremony or retrospective strategy ratification is required. Previously ratified choices carry forward; escalate only a material change or unresolved safety decision.
 
-Every issue ends with exactly one completion state:
+Select applicable layers using TEST-02; explain only consequential omissions or deferrals. Prioritize permanent automation for authorization, tenant isolation, inventory truth, financial integrity, replay and concurrency. Keep required CI and real DB/migration proofs. A passing cheaper layer does not replace a required safety proof.
 
-- `AUTOMATED_TESTS_ADDED`;
-- `EXISTING_TESTS_EXTENDED`; or
-- `AUTOMATED_TESTS_SKIPPED` with `Reason:` and `Verification replacement:`.
-
-There is no silent omission. Tests belong to the issue they protect and ship with it.
+Record whether tests were added, extended or omitted; when omitted, give the reason and sufficient replacement evidence. Tests ship with the behaviour they protect. Verification must resolve the named risk, not generate paperwork.
 
 ### TEST-02 — Default layer selection
 
@@ -464,7 +462,7 @@ For a confirmed meaningful defect: reproduce → define the regression contract 
 
 ### TEST-05 — Legacy and stale tests
 
-A red legacy test is not automatically a product defect. Identify the invariant it protects, confirm whether it still exists and matters, then classify the test (ACTIVE, SHARED/INFRA, PAUSED, DEPRECATED or UNCLEAR) before repairing, replacing or removing it. Never restore retired behaviour to satisfy a stale contract. When ownership moved, update the test to protect the current invariant and correct stale documentation that names retired ownership. Obsolete copy and DOM assertions are not release gates.
+A red legacy test is not automatically a product defect. Identify the invariant it protects, confirm whether it still exists and matters, then classify the test (ACTIVE, SHARED/INFRA, PAUSED, DEPRECATED or UNCLEAR) before repairing, replacing or removing it. Never restore retired behaviour to satisfy a stale contract. When ownership moved, update the test to protect the current invariant and correct stale documentation that names retired ownership. Obsolete copy and DOM assertions are not release gates. Demonstrated unrelated baseline failures may be recorded once and accepted by the lead as non-blocking for the bounded delta, with a GitHub follow-up where needed. Reuse that disposition while its evidence and scope remain applicable; no recurring owner approval is required. This never bypasses introduced failures, affected safety contracts or required red CI gates.
 
 ### TEST-06 — Fixtures
 
@@ -484,7 +482,7 @@ Avoid mocks where safe real local boundaries are practical. Never substitute a m
 
 ### TEST-09 — Jest ownership
 
-Every `.test.ts`/`.test.tsx` belongs to exactly one configured project. `npm run test:config` MUST report `UNOWNED=0` and `MULTI_OWNED=0` whenever tests are added or moved. Fixed test counts are not a permanent contract.
+Every `.test.ts`/`.test.tsx` belongs to exactly one configured project. Canonical CI ownership validation must report `UNOWNED=0` and `MULTI_OWNED=0` for the release revision. Run local `npm run test:config` only when additions, moves or configuration changes could affect ownership and existing applicable evidence is insufficient. Editing test contents alone does not require another local ownership check. Reuse valid CI/local results; required CI gates remain mandatory. Fixed test counts are not a permanent contract.
 
 ### TEST-10 — Test infrastructure contract
 
@@ -495,9 +493,11 @@ Every `.test.ts`/`.test.tsx` belongs to exactly one configured project. `npm run
 - **Playwright** (`npm run test:e2e`) is separate from the Jest harness; prepare its environment deliberately.
 - **Open handles:** the existing `--forceExit` is compatibility debt, not proof of healthy lifecycle. Do not remove it without separate proof and authorization, and do not hide a new open handle behind it.
 
-### TEST-11 — Reproducible selection manifests
+### TEST-11 — Sufficient test attribution
 
-Any selection used for certification or as protected-regression evidence MUST record: exact test file paths (not only patterns), per-file pass counts, source and test SHA-256, base commit, runner identity and command, and environment identity. A count without a file list is not reusable evidence. Confirm the exact paths with `--listTests` before running when a pattern is used.
+Retain enough evidence to identify the relevant source revision or content, selected tests/contracts, results and known limitations. Existing CI records, runner logs and an attributable local result are sufficient when they establish that relationship. Confirm that selection reached the intended tests; use `--listTests` when pattern ambiguity makes it necessary, not automatically before every run.
+
+Use exact paths, per-file counts, hashes, environment details or manifests only to resolve a concrete selection, source, isolation or integrity risk. Do not demand exhaustive inventories, checksums or reconstruct unavailable historical commands merely for administrative completeness. Preserve exact-SHA release attribution (SHIP-03, DEPLOY-01) and consequential DB, migration, security and concurrency proof.
 
 ### TEST-12 — Regression selection
 
@@ -506,26 +506,24 @@ Any selection used for certification or as protected-regression evidence MUST re
 - Broaden only to actual affected dependencies. Do not skip a failing neighbour as "unrelated" without evidence; report proven pre-existing baseline failures separately.
 - Run expensive protected selections once on the final candidate, not after every mechanical correction; corrections run the affected targeted contract.
 
-### EVIDENCE-PERSISTENCE-01 — Durable evidence
+### EVIDENCE-PERSISTENCE-01 — Durable, proportionate evidence
 
-Before removing disposable resources, persist redacted evidence outside the repository, and not only in `/tmp`: RUN_ID/ATTEMPT/parent, base SHA, approved manifest and source hashes, commands and exit codes, test totals and failures (TEST-11), migration/security proofs, runtime-isolation attestation, known baseline failures, and the manifest SHA-256. Persist pre-cleanup evidence, then append and verify cleanup proof.
+Keep a concise durable record of outcome, source attribution, relevant verification, material failures/limits and the next action at meaningful boundaries (AUTHORITY-CONTINUITY-01, TEST-11). Prefer the existing issue, CI result or authorized evidence location. No mandatory authority/manifest/handoff file bundle, exhaustive per-file inventory or checksum ritual applies by default.
 
-- Preserve earlier evidence immutably. Never overwrite an executed runner or hashed artifact; use distinct or versioned records.
-- Use a new attempt directory only when the authority or the immutable harness requires it, not merely because a command failed.
-- A local path is not accessible to a remote reviewer; supply a compact redacted handoff or upload when independent inspection is needed.
+Before removing disposable resources, preserve the consequential proof that would otherwise be lost, including role/isolation facts and results; append cleanup proof afterward. Keep this durable evidence outside disposable resources and not only in `/tmp`. Preserve earlier executed evidence; version corrections rather than overwrite history. Add manifests or checksums where integrity risk justifies them or the approved ship contract requires them. Supply an accessible compact handoff when the reviewer cannot access local artifacts.
 
 ### EVIDENCE-REUSE-01 — Selective reuse
 
 Reuse GREEN evidence only when all of these hold:
 
-- the relevant file hashes are unchanged;
+- the relevant source is unchanged, established by revision, content match, applicable hashes or retained owner/lead attribution;
 - the environment is still applicable;
 - the test contract is unchanged; and
 - the evidence is available and attributable.
 
 Invalidate only the affected layers. Documentation-only changes do not invalidate PostgreSQL, migration or concurrency proofs. Security or migration changes require renewed proofs for the affected authority. Timestamps never establish same-source evidence. Inspect existing logs and structured results before any rerun.
 
-An accepted review is reusable evidence under the same conditions: when the reviewed source and contract hashes are unchanged, the review is not repeated (REUSE_PRIOR_REVIEW, REVIEW-ROUTE-01). Only the changed delta and the contracts it affects are re-reviewed.
+An accepted review is reused while its source and contract remain applicable (REVIEW-ROUTE-01). Missing local chat history does not invalidate retained owner/lead review evidence. Re-review only a material changed delta or new finding that undermines a consequential guarantee; do not repeat review for administrative evidence completion.
 
 ### INFRA-REUSE-01 — Infrastructure reuse first
 
@@ -575,7 +573,7 @@ Complete this loop in one execution when permissions permit. It grants no new sc
 
 **Static runner preflight** (before expensive execution, reusing the established infrastructure). Verify:
 
-- worktree, HEAD, exact source/test hashes and allowlists, protected WIP, and snapshot ownership;
+- intended worktree/revision and allowlists, sufficient source attribution, protected WIP, and snapshot ownership;
 - dependencies, including nested workspaces, entry points and native bindings for the target OS/architecture;
 - runtime/tool versions, module-loading configuration and process flags against the last valid run;
 - credential availability and the intended restricted role, tenant and DB targets, without printing secrets;
@@ -700,40 +698,40 @@ Inspect read-only first; scope narrowly by tenant and predicate; never guess sch
 
 ## 10. Review, certification, completion and reporting
 
-### REVIEW-01 — Proportional independent review
+### REVIEW-01 — Proportional review
 
 - RISK-BASED REVIEW: the lead reviews HIGH evidence against the contract.
-- A genuinely independent review (a separate reviewer or agent session, or Milad) is required when a material security/authorization boundary, migration authority or irreversible data invariant cannot be certified from the implementing agent's evidence alone. LOW/MEDIUM work requires none. The route is selected under REVIEW-ROUTE-01.
+- Same-session review (`SAME_SESSION_VERIFY`) is the default for every risk level, HIGH included, when retained evidence and targeted verification resolve the consequential risks. Independent review is reserved for exceptional, materially consequential risks that this evidence cannot sufficiently resolve; the route is selected under REVIEW-ROUTE-01. Reuse applicable prior independent evidence for unchanged scope.
 - Independence means a separate session that re-derives conclusions from source and evidence. The reviewer is read-only.
-- Re-review is proportional to the change and never automatically cumulative (REVIEW-ROUTE-01). A correction that alters behaviour inside a reviewed safety boundary is verified as a delta (changed source plus its affected contracts), not as a new full audit; it needs another independent session only when existing independent evidence plus same-session verification cannot adequately certify a newly changed material safety boundary. Purely mechanical corrections (harness, fixture mechanics, evidence completion) are confirmed by the lead from evidence without another review round.
+- Re-review is proportional to the change and never automatically cumulative (REVIEW-ROUTE-01). A correction that alters behaviour inside a reviewed safety boundary is verified as a delta (changed source plus its affected contracts), not as a new full audit; it needs an independent session only when it meets the exceptional-risk criterion above. Purely mechanical corrections (harness, fixture mechanics, evidence completion) are confirmed by the lead from evidence without another review round.
 
 ### REVIEW-ROUTE-01 — Risk-based review routes
 
-Every REVIEW/VERIFY step uses exactly one route. A documented lead or owner decision selects it, records a one-line justification, and the report states it as `REVIEW_ROUTE`.
+Use the applicable route below within the existing scope decision; state it briefly when reporting review evidence. No separate route-approval round is required.
 
 | Route | Use | Who reviews | Scope |
 |---|---|---|---|
-| `SAME_SESSION_VERIFY` | **Default** for LOW/MEDIUM changes and for bounded corrections whose material safety boundaries remain unchanged | The implementing session: it tests, self-reviews, records evidence and reports in the same chat | The change and its affected contracts |
-| `REUSE_PRIOR_REVIEW` | Previously accepted source and contract evidence is unchanged (EVIDENCE-REUSE-01) | Nobody; cite the accepted review and its hashes | None; the review is not repeated |
-| `INDEPENDENT_DELTA` | The changed delta materially affects a consequential security, authorization, inventory, billing, migration or concurrency guarantee, and existing independent evidence plus same-session verification cannot adequately certify it | A separate read-only session or Milad | The affected source and contracts only, never the whole project |
-| `INDEPENDENT_INTEGRATED` | A HIGH-risk milestone whose integrated consequential behaviour needs independent certification | One consolidated separate read-only session or Milad | The integrated milestone, reusing prior accepted evidence |
+| `SAME_SESSION_VERIFY` | **Default** for all changes, HIGH risk included, whose consequential risks retained evidence and targeted verification sufficiently resolve | The implementing session: it tests, self-reviews, records evidence and reports in the same chat | The change and its affected contracts |
+| `REUSE_PRIOR_REVIEW` | Previously accepted source and contract evidence is unchanged (EVIDENCE-REUSE-01) | Nobody; cite the accepted review and sufficient source attribution | None; the review is not repeated |
+| `INDEPENDENT_DELTA` | Exceptional: a materially consequential risk in a delta that retained evidence and targeted verification cannot sufficiently resolve | A separate read-only session or Milad | The affected source and contracts only, never the whole project |
+| `INDEPENDENT_INTEGRATED` | Exceptional: an integrated milestone whose materially consequential behaviour cannot be sufficiently resolved by retained evidence and targeted verification | One consolidated separate read-only session or Milad | The integrated milestone, reusing prior accepted evidence |
 
 Rules:
 
-- Severity alone does not choose the route. A P1 is corrected in the authorized session under `SAME_SESSION_VERIFY` unless the correction changes a consequential guarantee listed for `INDEPENDENT_DELTA`. Actual risk, the guarantees the change affects, and evidence sufficiency decide.
+- Severity alone does not choose the route. A P1 is corrected in the authorized session under `SAME_SESSION_VERIFY` unless it meets the exceptional criterion for `INDEPENDENT_DELTA`. Actual risk, the guarantees the change affects, and evidence sufficiency decide.
 - No new agent chat or session is opened automatically for a correction or a review. An independent route runs only when the route decision selects it.
-- `SAME_SESSION_VERIFY` is never called independent and never satisfies a review that REVIEW-01 requires to be independent. Self-review does not replace a genuinely required separate review.
+- `SAME_SESSION_VERIFY` is never called independent. When the exceptional criterion selects an independent route, self-review does not replace it.
 - Re-review covers only the affected delta. Accepted evidence for unchanged source is reused (`REUSE_PRIOR_REVIEW`).
-- `INDEPENDENT_DELTA` and `INDEPENDENT_INTEGRATED` are not automatically cumulative gates. An earlier independent review is reused while its source, contract and evidence remain applicable. Another independent session is required only when a newly changed material safety boundary cannot be adequately certified through existing independent evidence plus `SAME_SESSION_VERIFY`; a correction made after an independent review does not by itself trigger a further one.
-- Skipping an independent review that REVIEW-01 would otherwise require needs an explicit workflow exception under EXCEPT-01.
-- A required independent review receives compact source-diff evidence: changed files with before/after hashes, the diff, the affected contracts, and RED/GREEN attribution.
+- `INDEPENDENT_DELTA` and `INDEPENDENT_INTEGRATED` are not automatically cumulative gates. An earlier independent review is reused while its source, contract and evidence remain applicable. Neither HIGH risk nor a correction after an independent review triggers another independent session by itself; only the exceptional criterion does.
+- The lead or Milad may select an independent route for a specific risk; record the unresolved risk that justifies it.
+- Supply the relevant diff, affected contracts and attributable verification to the independent reviewer. Add before/after hashes only where necessary to establish content identity.
 - Routes change who reviews, not what is proven. Section 2 (SAFE-01 to SAFE-12), migration (VERIFY-04), production mutation and deployment (DEPLOY-01, SHIP-07), owner-controlled certification (CERT-01, CERT-02), the three-cycle correction budget (AGENT-CLOSED-LOOP-01), exact-source test attribution and evidence integrity (EVIDENCE-PERSISTENCE-01, EVIDENCE-REUSE-01) apply on every route.
 
 ### CERT-01 — One certification decision per scope
 
 - CERTIFY is the lead's acceptance of the complete HIGH evidence set for a named scope, approved by Milad. It is the recorded outcome of a successful REVIEW/VERIFY stage, not a separate lifecycle stage, and it needs no extra artifacts beyond the evidence already gathered.
 - Component certification and milestone certification are distinct: certifying a component (for example, one recovery path) never certifies the milestone or sprint that contains it, and milestone certification requires its own decision over its integrated evidence.
-- One certification decision is made per scope. Unchanged certified scope is not re-certified. A later change re-opens only the affected scope, and only when EVIDENCE-REUSE-01 fails for it.
+- Successful targeted verification and required review proceed directly to the certification decision, with known limitations recorded. Routine compliance reconciliation is not a phase or prerequisite. Unchanged certified scope is not re-certified; reopen only an affected material change or new finding that invalidates evidence. Genuine acceptance, required CI, release and production authorization gates remain.
 - Certification claims describe exactly the journey and state tested: component GREEN does not prove the full merchant journey, fresh install does not prove reinstall after credential expiry, and mocked provider acceptance is not live acceptance. Require further proof only when the missing scenario is consequential and inside the approved contract.
 - Deferred verification is not certification: record the unproved scenarios, evidence limits and remaining release or feature-enablement blockers in the issue and its bounded follow-up. A deferral never waives mandatory safety invariants or grants enablement, release or deployment authority.
 - Tested is not certified, and certified is not shipped.
@@ -767,47 +765,15 @@ An issue is complete only after its intended release, unless the issue contract 
 
 Then: ISSUE CLOSED → REPEAT (next issue). Deferred consequential work carries an issue ID and reason.
 
-### REPORT-01 — Reports and handoffs (HANDOFF-01)
+### REPORT-01 — Concise reports and handoffs (HANDOFF-01)
 
-- Agent reports use one four-backtick block starting with RUN_ID and ATTEMPT, then FINDINGS, RAW, DEVIATIONS, BLOCKED, NOT COMPLETED, STATE_MUTATED and ROADMAP POSITION.
-- NOT COMPLETED lists every unfinished directive as `ITEM / STATUS (NOT_STARTED|PARTIAL|FAILED|SKIPPED) / REASON / TO_RESUME`, including dependent verification not run. It is distinct from BLOCKED, which names obstacles. NONE only when everything was completed and evidenced.
-- The lead reconciles NOT COMPLETED against the brief before authorizing the next phase; an explicitly deferred item stays visible until its disposition is decided.
-- Reports from REVIEW/VERIFY work state `REVIEW_ROUTE` and its justification (REVIEW-ROUTE-01).
-- Keep reports concise: verdict, baseline, manifest, evidence path and checksum, GREEN/RED results, deviations, blockers, unfinished obligations, mutated state and roadmap. Raw logs live in evidence artifacts. Do not repeat unchanged background.
+Return one concise report covering outcome, changes, verification (including reused evidence), blockers/known limitations and next action. Include RUN_ID/ATTEMPT when supplied and the review route when relevant. Surface unfinished required work and consequential deviations; do not hide them behind a success label. Include raw output, detailed evidence, hashes or manifests only when needed to judge a result, failure or safety claim. No mandatory fenced block, fixed section sequence or separate compliance report.
 
-### REPORT-02 — Two-column roadmap (ROADMAP-PLAIN-ENGLISH-01)
+Persist a concise handoff at meaningful boundaries under AUTHORITY-CONTINUITY-01. Existing ratified decisions and accepted baseline dispositions remain inherited; do not request their approval again.
 
-Every lead response, brief, agent report, progress report, handoff and issue summary ends with one compact two-column roadmap, readable in a few seconds:
+### REPORT-02 — Progress when useful (ROADMAP-PLAIN-ENGLISH-01)
 
-| 🗺️ PROJECT ROADMAP | 🔧 CURRENT ISSUE — <issue ID / short title> |
-|---|---|
-| <larger product milestone> | <smaller actionable step> |
-
-- **LEFT — Where are we in building LaSyncro?** Larger product milestones (for example product category ingestion; purchasing; Receive and Problem Center; Stow / Put Away; Pick, Pack and Ship). Show completed milestones, the current one and the relevant upcoming ones; never an exhaustive backlog.
-- **RIGHT — What exactly are we doing now?** The concrete steps of the current issue (for example "Integrate I5 + SAFETY-015", "Verify combined CI", "Obtain release approval", "Deploy"). Prefer concrete tasks over generic labels when they say more; the current step MUST be identifiable as one of the LIFECYCLE-01 stages.
-- The columns are independent roadmaps. Rows do NOT imply a relationship or dependency between the left and right cells. When the columns have different lengths, leave cells blank; never invent work to fill rows.
-- Cells are short, plain English, with exactly one status icon each:
-  - ✅ **Done** — completed and verified at the appropriate level;
-  - 🟡 **In progress** — currently being worked on;
-  - 🔵 **Next** — next planned step;
-  - 🔴 **Blocked** — cannot proceed until a named issue is resolved (name it briefly);
-  - ⚪ **Later** — planned, not active.
-- Do not use APPROVED, CERTIFIED, GREEN or SHIPPED in the roadmap where the meaning is simply Done or In progress. Those terms keep their precise meaning in detailed evidence, certification and release records (CERT-01, VERIFY-01, SHIP-04).
-- Never mark a project milestone ✅ while its required production release is outstanding (CLOSE-01).
-- The right column changes as the issue progresses; the table is never a hardcoded roadmap.
-- Never invent milestones or change approved order, scope or phase without lead/owner approval. Done items need verified evidence; blocked work stays at its step. Parallel issues keep independent right columns.
-- If no roadmap is approved, report the missing contract.
-- A roadmap is a factual declaration, never authorization to continue.
-
-Illustrative example (presentation only; not the current authoritative roadmap):
-
-| 🗺️ PROJECT ROADMAP | 🔧 CURRENT ISSUE — I5 + SAFETY-015 |
-|---|---|
-| ✅ Product categories — Done | ✅ Audit and solution — Done |
-| ✅ Purchasing S1 — Done | ✅ Implementation — Done |
-| 🟡 Receive + Problem Center — Releasing | 🟡 Review / Verify — Current |
-| 🔵 Stow / Put Away — Next | 🔵 Release — Next |
-| ⚪ Pick / Pack / Ship — Later | ⚪ Housekeeping — Later |
+State the current lifecycle position and next action when they help the decision. Update the existing approved roadmap at meaningful milestones; a two-column table or status icons are optional, not required on every response. Do not invent roadmap content or block a bounded task because a project-wide roadmap is absent. Report completed work accurately: certification is not shipping, and a release milestone is not done while its required acceptance or production release remains outstanding. Progress reports never authorize scope expansion, shipping or deployment.
 
 ### EXCEPT-01 — Exceptions
 

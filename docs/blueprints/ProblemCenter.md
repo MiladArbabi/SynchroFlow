@@ -1,5 +1,13 @@
 # Problem Center — System Blueprint
 
+## Current implementation cross-reference — 2026-12-04
+
+Preserve the source-specific incident concepts below. Current ordinary resolution admits management or a currently designated solver under transactional checks; discard/write_off and reduced-shipment/missing-stock accounting retain management boundaries. Generic task resolution, Receive held recovery, exact/cohort Problem Bin registration and Pack atomic resolution are different service contracts. Problem Bin custody is not resolution authority. Returns-to-Problem-Center writes remain legacy coupling, not proof of completed ownership consolidation.
+
+See the [source-backed WMS E2E reference](wms_end_to_end_decision_contract.md) at baseline `45d1555ecb54553e3e36633b1dda1b74cc4ee380` (`SF-WMS-E2E-DOCUMENTATION-001`). This notice does not change ratified product decisions or certify runtime behavior.
+
+---
+
 **LaSyncro | WMS-Lite Subsystem**
 **Version:** 1.0
 **Date:** May 27, 2026

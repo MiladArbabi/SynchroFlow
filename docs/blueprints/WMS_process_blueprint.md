@@ -1,5 +1,13 @@
 # LaSyncro WMS‑Lite  
 
+## Current implementation cross-reference — 2026-12-04
+
+This April 2026 blueprint is retained as historical process/schema context. Its LIVE labels are dated claims, not proof for the current checkout or runtime. Current Receive delivery accounting, held custody, order-scoped Pack, separate physical Ship and commercial fulfillment are described in the consolidated reference.
+
+See the [source-backed WMS E2E reference](wms_end_to_end_decision_contract.md) at baseline `45d1555ecb54553e3e36633b1dda1b74cc4ee380` (`SF-WMS-E2E-DOCUMENTATION-001`). This notice does not change ratified product decisions or certify runtime behavior.
+
+---
+
 ## Complete Process Blueprint & System Contract  
 
 **Version:** 2.0  

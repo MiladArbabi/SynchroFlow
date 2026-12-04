@@ -1,3 +1,520 @@
+# WMS End-to-End Architecture and Workflow Reference
+
+## Current implementation reference — 2026-12-04
+
+- **Documentation run:** `SF-WMS-E2E-DOCUMENTATION-001`, ATTEMPT 1; documentation revision r10.
+- **Source baseline:** `45d1555ecb54553e3e36633b1dda1b74cc4ee380`, branch `feat/ship-operations-01`. This describes that tree, not the current production runtime.
+- **Authority:** This is the consolidated source-backed WMS implementation reference. The engineering workflow and agent guidelines govern execution; owner-ratified decisions retain their original scope. This update neither ratifies a new product contract nor grants implementation, migration, provider or release authority.
+- **Reading order:** use the current sections below for implementation/status; use specialist documents for their named contracts; use the preserved r0–r9 material at the end for dated decisions and provenance. Historical line numbers, WIP/RED labels and topology are not current status.
+- **Method:** repository source, routes, migration definitions, existing tests and retained evidence inspected. No new tests, database inspection, runtime, production access or provider calls. No complete-WMS runtime guarantee is inferred from source.
+- **Self-service help coverage:** [completed help audit and 16-workflow coverage matrix](wms_help_coverage_audit.md) (`SF-SELF-SERVICE-HELP-AUDIT-001`, audit ATTEMPT 1; persistence ATTEMPT 2). It records existing coverage, source-backed discrepancies, priorities and evidence limits; recommendations do not authorize implementation or reopen certified modules.
+
+### Evidence vocabulary and release boundary
+
+| Classification | Meaning in this reference |
+|---|---|
+| **Certified and released** | Requires a named accepted scope, attributable certification and release identity. A directory name, passing test, merged SHA or source file alone is insufficient. Existing owner-accepted Pack/Scan & Act certifications are preserved within their original boundaries; this document does not broaden or revoke them. |
+| **Implemented but not certified** | Present in this baseline; this documentation run does not establish certification of that workflow. Existing narrower evidence may be linked separately. |
+| **Partially implemented** | Present boundaries do not complete the described merchant journey; the missing boundary is stated. |
+| **Planned or missing** | No execution path established in the inspected source, or a separately recorded future direction. Not drawn as an implemented path. |
+| **Unverified external behavior** | Source calls a provider, but account/service acceptance, live configuration, printer output or external convergence was not established here. |
+
+Unless explicitly qualified by an evidence record, workflow descriptions below mean **implemented but not certified by this documentation run**. Flags are source conditions, not claims about deployment settings. Tests listed are existing contracts, not results from this run. Migration files describe schema intent, not proof that any database applied them; use full filenames because numeric suffixes are reused across families and some filenames have dates later than this documentation date.
+
+### Documentation ownership and discrepancies
+
+| Existing document | Retained role | Accuracy/duplication at this baseline |
+|---|---|---|
+| This E2E reference | Cross-module implementation map, state/custody boundaries, evidence index | r0–r9 was an identity/Pack decision history from an older dirty worktree, not a complete current lifecycle. Current map below supersedes its implementation-status claims only. |
+| [WMS process blueprint](WMS_process_blueprint.md) | Historical April process/schema account | Old LIVE claims and straight-line PO/Pack/Ship flow are dated, not release proof. |
+| [Webapp workflow playbook](../playbooks/wms_webapp_workflow_playbook.md) | Operational UX/session conventions and dated acceptance records | Current Operations layout coexists with historical Pack inspect/summary and LSO-to-Ship descriptions. Current Pack auto-closure and Ship separation are described here. |
+| [Mobile workflow playbook](../playbooks/wms_mobile_workflow_playbook.md) | Mobile-specific historical decisions | Native behavior is not established by web acceptance; old Pack/Ship parity statements are not current native certification. |
+| [Barcode identity playbook](../playbooks/wms_barcode_identity_resolution_playbook.md) | Identity namespaces and exact versus inferred evidence | Read alongside current shared scan identification and quantity/cohort contracts; never promote resolver candidates to physical scans. |
+| [Inventory movement trail](inventory_movement_audit_trail.md) | Ledger/projection and reservation ownership | Physical Pick is `pick_removal`, not new economic `sale`; legacy Pick-sale compatibility remains in replay. |
+| [Inventory blueprint](InventoryModule.md), [Orders architecture](../modules/orders-module-architecture.md) | Dated specialist architecture and evolution | Historical navigation, plan gates and fulfillment-queue presentation are not current authority. |
+| [Problem Center](ProblemCenter.md), [Returns grouping](ReturnsResolutionModule.md) | Incident concepts and historical navigation grouping | Current transactional authority includes designated solvers. Returns is the intended post-shipment owner, but legacy Returns writers still create Problem Center tasks. Old Starter intake claims conflict with current Core capability requirements. |
+| [Carrier blueprint](carrier-integration.md) | Provider/tracking history | Old Sendcloud v2/new-purchase and LIVE claims do not override the v3 purchase adapter, fail-closed purchase switch, or missing provider acceptance. |
+| [Sourcing playbook](../playbooks/sourcing-recommendation-playbook.md), [inventory observation contract](../playbooks/shopify_inventory_observation_contract_2026_08_13.md) | Focused purchasing and Shopify observation contracts | Reuse instead of duplicating commercial algorithms or treating Shopify availability as a physical correction. |
+
+## A. Architecture and authority
+
+The web page owns navigation and API calls; module components own operator interaction. Express routers register authentication, lifecycle, capability and action checks; services own transactional decisions. `apps/backend/src/bootstrap/express.ts` mounts WMS, Suppliers, Floor Planning, Orders, Returns and webhooks. Domain events and projection handlers own ingested economic/fulfillment state. Operational services also write their own transactionally guarded inventory/custody state; this is not an exclusively asynchronous architecture.
+
+| Concern | Authoritative entities / code |
+|---|---|
+| Shopify identity and connection | `products`, `variants`, `external_product_identity_map`, `external_order_identity_map`, `shopify_app_installations`; credential consumers in `apps/backend/src/services/shopify/` |
+| Physical quantities | Append-only `inventory_movements`; `inventory_truth` is the location-grained current projection. `apps/backend/src/services/inventory/rebuildInventoryProjection.ts` defines replay semantics. |
+| Unit identity/custody | `inventory_units`, Receive provenance, Pick lineage/settlement, Problem Bin registration/custody and replacement acquisition evidence. A variant quantity is not an exact LSU. |
+| Allocation and work | `pick_reservation_allocations`, `pick_batches`, `pick_batch_orders`, `receive_jobs`, `receive_job_lines`, `stow_tasks`, Pack order sessions and scan evidence |
+| Warehouse versus commercial completion | `order_warehouse_status`, `order_line_item_warehouse_status` versus `order_fulfillment_status`, `order_line_shopify_fulfillments`, revenue quantities and fulfillment history |
+| External shipment and recovery | `order_shipment_tracking`, `parcel_tracking_events`, carrier purchase attempts, `shopify_fulfillment_writebacks`, alerts and Return Jobs |
+| Access | `packages/commercial-policy/src/capabilities.ts`, `apps/backend/src/middleware/require-entitlement.middleware.ts`, `apps/backend/src/services/permissions/permissionPolicy.ts`, service-level membership/claim/grant fences |
+
+Capability floors at this tree: Inventory core and `warehouse.free_scan` have no minimum paid tier; `warehouse.operations`, Orders core and Returns intake/core require Core; purchasing core/sourcing, Floor Planning management and discretionary `warehouse.problem_center` require Growth. Capability allowance is not role authority or a guarantee that every child mode is available. Operational floor `/grid` uses Operations access rather than Floor Planning management. Some same-actor outcome/recovery routes intentionally have different gates from new writes; see the actual router and service instead of imposing one global tier rule.
+
+### A1. Complete lifecycle — implemented connections and explicit gaps
+
+```mermaid
+flowchart TD
+  Shopify["Shopify catalog and order ingress"] --> Catalog["Catalog and order identities"]
+  Catalog --> Demand["Replenishment from stock and order demand"]
+  Truth["Updated inventory_truth by variant and location"] --> Demand
+  Demand --> Source["Sourcing and reorder queue"]
+  Source --> PO["Draft and managed purchase orders"]
+  PO --> Receive["Explicit delivery-scoped Receive job"]
+  Receive --> Root["Accepted stock credited at warehouse ROOT"]
+  Receive --> Held["Held units and Receive recovery"]
+  Held --> PC["Problem Center / custody-backed resolution"]
+  PC --> Recovery["Authorized recovery or loss disposition"]
+  Recovery --> Stow["Assigned Put away"]
+  Root --> Stow
+  Root --> Release["Eligible order release and location reservation"]
+  Stow --> Stock["Physical location stock"]
+  Root --> Truth
+  Stock --> Truth
+  Pick --> Truth
+  Stock --> Release
+  Release --> Pick["Claimed Pick with location and identity evidence"]
+  Pick --> Pack["Order-scoped Pack verification"]
+  Pick --> PC
+  Pack --> PC
+  Pack --> Packed["Packed order; not shipped"]
+  Packed --> Labels["Implemented label reuse / recovery; new purchase flag-gated"]
+  Packed -.-> ExternalLabels["External carrier-tool fallback; general registration missing"]
+  Packed --> Ship["Manual API or mapped carrier handoff"]
+  Labels --> CarrierMovement["Mapped physical carrier movement"]
+  CarrierMovement --> Ship
+  Ship --> Outbound["Shipped-order ledger"]
+  Ship --> Writeback["Full-shipment Shopify intent after commit"]
+  Writeback --> ShopifyEvidence["Shopify fulfillment evidence"]
+  ShopifyEvidence --> Commercial["Commercial fulfillment projection"]
+  Outbound --> Returns["Returns intake and delivery recovery"]
+  Returns --> Stow
+  Returns --> PC
+  Ship -.-> Gap["Partial quantities and replacement custody gaps; no Ship execution UI"]
+```
+
+**Continuous operating loop:** inventory truth → replenishment → sourcing → purchasing → warehouse operations → updated inventory truth. Committed Receive, placement, Pick, Return restock and authorized correction effects update location-grained truth; replenishment/sourcing reads that updated evidence on subsequent evaluation. Purchasing intent is not a stock credit, and Pack/Ship custody transitions do not add another Pick debit. This is a recurring evidence-and-action loop, not a one-time procurement pipeline or automatic purchasing.
+
+Arrows indicate existing calls/data handoffs, not universal automatic transitions. Returns → Problem Center is legacy coupling, not a new ownership decision. ROOT can be eligible without completed Stow; source eligibility, reservations and execution readiness still govern release. Implemented label reuse, guarded purchase and purchase-free recovery are distinct from the external-tool fallback: a general workflow to register an arbitrary externally created label/tracking record is missing. The fallback node is not an implemented registration-to-carrier-handoff integration.
+
+### A2. Module dependency map
+
+```mermaid
+flowchart LR
+  Sync["Shopify ingestion"] --> Identity["Catalog and order identity"]
+  Identity --> Inventory["Inventory truth / demand"]
+  Inventory --> Replenishment["Replenishment"]
+  Replenishment --> Sourcing["Sourcing"]
+  Sourcing --> Purchasing["Purchasing / PO"]
+  Purchasing --> Receive["Receive"]
+  Floor["Locations / operational geometry"] --> Receive
+  Floor --> Stow["Put away and free placement"]
+  Floor --> Pick["Pick and reservations"]
+  Receive --> Stow
+  Receive --> Inventory
+  Stow --> Inventory
+  Pick --> Inventory
+  Inventory --> Pick
+  Pick --> Pack["Pack"]
+  Pack --> Ship["Ship service"]
+  Ship --> Outbound["Outbound read model"]
+  Carrier["Carrier adapters / tracking"] --> Ship
+  Ship --> Fulfill["Shopify fulfillment writeback / projection"]
+  Carrier --> Returns["Returns"]
+  Returns --> Stow
+  PC["Problem Center / Problem Bin"] --> Receive
+  PC --> Stow
+  PC --> Pack
+  Scan["Scan and Act"] --> Stow
+  Scan --> PC
+  Scan --> Count["Count and review / commit"]
+  Count --> Inventory
+  Scan --> Identity
+  Access["Tenant / capability / role authority"] --> Scan
+  Access --> Purchasing
+  Access --> Ship
+```
+
+Access applies across modules; its three illustrative edges do not imply that other modules are unguarded. Dependencies do not authorize a competing stock writer.
+
+## B. Workflow contracts at the baseline
+
+### B1. Shopify product and order synchronization
+
+- **Entry/operator:** connected installation; initial/resync orchestration and authenticated webhook ingestion. Catalog/Orders screens consume the resulting local model. Product changes use the shared catalog writer; order sync records domain events and resolves external identities.
+- **Boundaries/data:** `apps/backend/src/services/shopify/shopifyProducts.core.ts` (`syncProducts`), `apps/backend/src/services/shopify/shopifyOrderSync.service.ts`, `apps/backend/src/api/shopify/handlers/handleProductUpdated.ts`, `apps/backend/src/api/shopify/handlers/handleOrderCreated.ts`, `apps/backend/src/projection/handlers/catalog.product_sync_received.ts`, `apps/backend/src/projection/projection.registry.ts`. Products/variants and external identity maps are not interchangeable with physical units. `domain_events` feeds `apps/backend/src/projection/handlers/orders.create.ts` for both orders/create and orders/sync, producing `orders`, `order_line_items` and downstream revenue/constraint state; economic ingestion is separate from physical quantity removal.
+- **Effects/recovery:** catalog sync preserves mapped identities and has freshness/claim fences. Order events feed canonical projections, constraints and demand; these do not constitute a physical Receive or LSU scan. Tenant-scoped ingress and credential resolution precede provider use; failed-event/reconciliation paths are separate from physical work.
+- **Limit:** provider scopes, initial-sync completeness and external freshness are **unverified external behavior** here. `inventory_levels/update` is observation-only; it must not manufacture warehouse ledger corrections. Source: `apps/backend/src/api/shopify/handlers/handleInventoryLevelUpdate.ts` and `docs/playbooks/shopify_inventory_observation_contract_2026_08_13.md`.
+
+### B2. Inventory truth and LSU identity
+
+- **Entry/operator:** Inventory screens, Receive acceptance/held capture, opening-inventory reconciliation, Stow/Pick/exception services. `apps/frontend/src/pages/ft2-pages/ProductsFT2Page.tsx` consumes inventory views; it is not the physical writer.
+- **Data/effects:** `inventory_movements` records physical/reservation evidence; `inventory_truth` is keyed by shop, variant and location. `inventory_units` records unit identity, current status/location and provenance. `apps/backend/src/services/wms/inventoryUnit.service.ts` mints units from Receive and supported recount issuance; minting/printing does not prove a physical LSU scan.
+- **Authority/recovery:** app tenant/RLS and canonical service transaction guards apply; reserved/committed/held quantities constrain operations. Use `apps/backend/src/services/inventory/releaseCapacity.service.ts`, `apps/backend/src/services/inventory/pickableLocation.ts` and the replay service, not a shop-wide availability sum. Opening inventory is a separately approved baseline/cutover, not every Shopify inventory observation.
+- **Limit:** exact lineage, inferred quantity settlement and a product barcode identify different evidence grains. No aggregate row proves an individual unit's location or custody. Partial and replacement Ship handling remain limited as in B10.
+
+### B3. Replenishment and sourcing
+
+- **Entry/operator:** continuous updated inventory truth → replenishment → sourcing → purchasing → warehouse operations → updated inventory truth. Within that loop, Inventory/demand shortage context → Purchasing sourcing worklist or targeted variant → select supplier, queue requested quantity, review pooled MOQ and convert. Relevant UI: `apps/frontend/src/pages/ft2-pages/SuppliersPortalPage.tsx`.
+- **API/service/data:** `/api/v1/suppliers/sourcing-recommendations/:variantId`, `/reorder-requests`, `/reorder-requests/convert`; `apps/backend/src/api/suppliers/sourcingRecommendations.controller.ts`, `apps/backend/src/api/suppliers/reorderRequests.controller.ts`, `apps/backend/src/services/purchasing/purchasingEvidence.ts`, `apps/backend/src/services/demand/demandIntelligence.service.ts`. Uses live release capacity, open demand, supplier history/preferences, pending queue and committed inbound evidence.
+- **States/effects:** `reorder_requests` pending → converted or dismissed; conversion creates a draft PO. Requeue raises a requested level rather than blindly adding another order. MOQ override and hard readiness gates are explicit. No physical stock, pickability or inventory constraint is cleared merely by queueing or creating a PO.
+- **Access/recovery/limit:** `purchasing.sourcing` plus supplier read/write authority, tenant-scoped transactions and readiness refusals. Supplier selection is retained on conversion. This is purchasing intent, not autonomous supplier execution or a guaranteed supply date.
+
+### B4. Purchase orders
+
+- **Entry/operator:** Purchasing → create/review a PO, select eligible catalog variants and supplier, advance permitted statuses, explicitly dispatch a Receive job. UI: `apps/frontend/src/pages/ft2-pages/SuppliersPortalPage.tsx` and `modules/suppliers-portal/src/ui/pages/SuppliersPortalModuleFT2.tsx`.
+- **Boundary/data:** `apps/backend/src/api/suppliers/suppliers.routes.ts`, `apps/backend/src/api/suppliers/suppliers.controller.ts`, `apps/backend/src/services/purchasing/purchaseOrderCreation.service.ts`; `purchase_orders`, `purchase_order_line_items`, supplier records and PO idempotency keys. Create returns draft with payload-fingerprint replay checks.
+- **States/dependencies:** procurement statuses include draft, ordered, confirmed, in_production, shipped, partially_received, received and cancelled; they are guarded operations, not a mandatory straight line through all states. A PO's shipped status is supplier inbound progress, unrelated to outbound order shipment. Receive close updates delivery-accounted quantities and the PO's partial/full receiving status.
+- **Authority/effects/recovery:** `purchasing.core` and PO management actions; separate Receive dispatch authority. No inventory credit on PO creation or a supplier status alone. Catalog eligibility and readiness refusals are real boundaries; supplier transmission/account acceptance is not established by the PO record.
+
+### B5. Receive
+
+- **Entry/operator:** explicitly create a delivery-scoped job for an open PO; assignment reserves work, claim starts it. Count the delivery, inspect/reconcile lines, acknowledge required labels, resolve required held-custody/finalization steps, then close. UI: `modules/wms/src/ui/pages/ReceiveSessionPage.tsx` through WMS or Purchasing hosts.
+- **Boundary/data:** `apps/backend/src/api/suppliers/suppliers.routes.ts`, `apps/backend/src/api/suppliers/receiveJob.controller.ts`, `apps/backend/src/services/wms/receiveJob.service.ts`, `apps/backend/src/services/wms/receiveReconciliation.service.ts`; jobs/lines, count/reconciliation evidence, PO delivery accounting, receive exceptions and `inventory_units`.
+- **States/custody:** pending → in_progress → readiness-derived completion states → closed. Count is not stock credit. Accepted sellable units and held units are distinguished; held capture creates held-unit provenance and Problem Center custody work. Physical placement of a held Receive LSU records its bin and held_placed_at while keeping status held; it writes no sellable truth credit or inventory movement. `closeReceiveJob` writes the accepted `inbound_purchase` receipt at warehouse ROOT and creates Receive-line-linked `inbound_stock` Stow tasks, while updating PO receipt accounting.
+- **Authority/recovery/external:** route-specific purchasing or Operations access, Receive actions and claimant/assignment checks; do not infer one shared gate for every surface. `apps/backend/src/services/wms/receiveHeldCustody.service.ts`, `apps/backend/src/services/wms/receiveHeldResolution.service.ts` and `apps/backend/src/services/wms/receiveHeldRecoveryStow.service.ts` own held recovery. Internal close is not proof of Shopify publication or supplier delivery outside the recorded evidence.
+
+### B6. Problem Center and Problem Bin
+
+- **Entry/operator:** workflow exceptions create incidents; authorized solvers inspect source evidence and perform only eligible resolution. Physical Problem Bin registration is a separate custody transaction, not incident creation by itself. UI: `apps/frontend/src/pages/ft2-pages/ProblemCenterPage.tsx`, `modules/problem-center/src/ui/pages/ProblemCenterModuleFT2.tsx`.
+- **Boundary/data:** `/api/v1/wms/problem-center`, task resolution and Pack order resolution routes in `apps/backend/src/api/wms/wms.routes.ts`; `apps/backend/src/services/wms/problemCenterTask.service.ts`, `apps/backend/src/services/wms/problemCenterResolutionPolicy.ts`, `apps/backend/src/services/inventory/problemBinRegistration.service.ts`, `apps/backend/src/services/inventory/problemBinRegistrationResolution.service.ts`. Incidents, exact/aggregate registrations, custody events and operation receipts have distinct identities.
+- **Authority/effects:** ordinary incident resolution checks current management/designated-solver authority inside its transaction; loss decisions remain management-only. Pack reduced shipment/missing-stock accounting has its own management boundary. Generic task resolution does not authorize every source/action combination. Physical registration moves only proved custody and associated inventory effects; resolution may release, recover or write off under its specific contract. A Problem Bin is a physical custodian, not an approval role.
+- **Recovery/limit:** outcome receipts, payload identity, terminal noncommitment and physical-presence checks exist for supported registration families. Flags and source-specific restrictions remain. Receive held recovery, Pack atomic resolution and generic legacy incidents are not one interchangeable resolver. Returns still emits legacy `return_shortfall`/`repackaging_required` incidents even though intended post-shipment ownership is Returns.
+
+### B7. Assigned Stow / Put away
+
+- **Entry/operator:** pending task from Receive, Return restock or supported recovery; claim, choose/scan eligible destination, scan unit/product, confirm placement and continue remaining quantity. UI: `modules/wms/src/ui/pages/StowSessionPage.tsx`.
+- **Boundary/data:** `/api/v1/wms/stow-tasks/:taskId/claim`, `/location`, `/confirm`, `/placements`; `apps/backend/src/services/wms/stow.service.ts`, `apps/backend/src/services/wms/stowDestinationEligibility.service.ts`, `apps/backend/src/services/wms/stowLocationCapacity.service.ts`; `stow_tasks`, units, locations, receipts and truth.
+- **States/effects:** pending → in_progress → completed or finished_with_exceptions. Inbound tasks require Receive-line lineage; normal inbound placement debits ROOT and credits the destination with `location_transfer`, updating units to stowed. Return restock credit uses `refund_return`; outside-truth recovery is source-specific, not an unconditional paired transfer.
+- **Authority/recovery/external:** Operations/action/claim fences plus hierarchy/capacity checks; partial placements persist and placement reads expose committed progress. Generic Stow Shopify publication is restricted to committed `inbound_stock` placement quantity; Problem Center restow, Return restock and cancelled-Pick recovery do not use that generic additive push. `apps/backend/src/api/wms/wms.controller.ts` calls `apps/backend/src/services/wms/shopifyInventorySync.service.ts` after commit; its failure does not roll back internal placement. Native or generic Stow identity provenance is not inferred to be an exact LSU scan.
+
+### B8. Pick
+
+- **Entry/operator:** eligible Order Pool release creates batch membership/reservations; assigned or claimable Pick work → location and identity verification → confirm quantities/shortages → complete Pick. UI: `apps/frontend/src/pages/ft2-pages/OrderFlowPage.tsx`, `modules/wms/src/ui/pages/PickSessionPage.tsx`.
+- **Boundary/data:** WMS batch release/claim, `/pick/scan`, batch completion and exception routes; `apps/backend/src/services/wms/pickBatch.service.ts`, `apps/backend/src/services/wms/batchReservation.service.ts`, `apps/backend/src/services/wms/pickAssignment.service.ts`, `apps/backend/src/services/wms/pickScan.service.ts`, `apps/backend/src/services/wms/pickLocationTruth.service.ts`. Membership, allocations, claim generation, scan logs, exact lineage and quantity settlement own different concerns.
+- **States/effects:** batch pending → picking → pick_complete; accepted quantity consumes the specific allocation/location with `pick_removal` and `reservation_release`, updates truth and picked custody. Quantity settlement does not become an exact physical scan. A shortfall records an exception rather than inventing picked stock.
+- **Authority/recovery/limit:** Operations + Pick actions, current claimant/generation, location/custody and tenant checks. `apps/backend/src/services/wms/pickRecovery.service.ts`, `apps/backend/src/services/wms/batchCancellation.service.ts` and `apps/backend/src/services/wms/pickResidualSettlement.service.ts` own their compensation/residual paths. Reservations, cancellation and Problem Center must preserve original physical evidence. Pick completion is not fulfillment in Shopify.
+
+### B9. Pack
+
+- **Entry/operator:** eligible picked order opened explicitly or resolved through the permitted LSU Pack entry. One order-scoped exclusive session; verify all required exact units and generic allowance. Last authoritative verified contents scan closes Pack. Invoice/label status is distinct from contents verification. UI: `modules/wms/src/ui/pages/PackSessionPage.tsx`.
+- **Boundary/data:** `/batch/:batchId/pack/orders/:orderId/open`, `/pack/scan`, `/pack/free-scan`; `apps/backend/src/services/wms/packScan.service.ts`, `apps/backend/src/services/wms/packEligibility.service.ts`, order-session services, `pack_order_sessions`, `pack_scan_log`, resolution events and verification epochs. Locate concrete session implementation through the source index in C.
+- **States/effects:** packing → packed for the order; session closes; batch becomes pack_complete only when its required member work is closed. Pack meters the order under its commercial contract, but does not ship, write Shopify fulfillment or debit physical stock again. Pick custody units become packed. Exact LSU verification and generic counting have different ceilings.
+- **Authority/recovery:** current session/generation and custody acknowledgement; supervisor authorize → named operator takeover, or eligible idle takeover, retains existing fencing. Exceptions use `apps/backend/src/services/wms/packExceptionCycle.service.ts`, `apps/backend/src/services/wms/packReplacement.service.ts`, `apps/backend/src/services/wms/packAtomicResolution.service.ts` and `apps/backend/src/services/wms/packOutboundDisposition.service.ts`; resolved targets require fresh verification. Flags constrain newer cycles. Reduced authorization never fabricates units. Packed Orders provides explicit invoice reprint/label recovery without reopening Pack.
+
+### B10. Ship — partial implementation, not proposed design
+
+- **Existing entry:** `/api/v1/wms/batch/:batchId/ship` or mapped physical carrier movement; `apps/backend/src/services/wms/shipConfirmation.service.ts`. Manual route checks batch membership, authentication, Operations capability and `wms:ship:confirm`. Owner/admin/operator are default allowed roles. Ship is session-free under the retained Pack contract.
+- **Effects/data:** order anchor and warehouse status locked; packed or partially_shipped can transition; shipped retries are no-ops. Full confirmation updates order/all line physical statuses and qualifying packed units; no new Pick debit. It writes a durable full-shipment Shopify intent, where eligible, in the same transaction. Manual actor is logged; the inspected service does not persist a dedicated contents-bearing manual handoff receipt.
+- **Known gaps from `SF-SHIP-OPERATIONS-AUDIT-001`:** Operations Ship column is a placeholder (`count: null`, `items: []`); the passed frontend `onConfirmShipment` callback has no module caller. Full writeback uses ordered minus Shopify-fulfilled quantity rather than approved packed quantities. Unit selection uses original Pick lineage/settlement and omits replacement-acquired custody that Pack supports. These are Ship consumer gaps, not authorization to redo Pack.
+- **Partial limitation:** `partial_shipment=true` marks all lines partially_shipped, changes no unit and suppresses writeback; there is no per-line/unit dispatch selection. Such orders are excluded from both the packed-only handoff queue and shipped-only Outbound. Carrier handoff always uses the full flag. This is not a complete split-shipment contract. No proposed Ship screen, parcel model or new writer is represented as implemented here.
+
+### B11. Carrier integration and labels
+
+- **Entry/operator:** Settings → Carriers manages credentials; Pack completion/Packed Orders can request or reuse a label; external carrier tools are the documented fallback when purchases are disabled, but a general registration workflow for arbitrary externally created labels/tracking is missing. That fallback must not be presented as an implemented end-to-end label pathway. `modules/wms/src/ui/components/PackedOrdersAccess.tsx` separates automatic status reads from explicit purchase/reconciliation.
+- **Boundary/data:** label/status/reconcile/resolve routes in `apps/backend/src/api/wms/wms.routes.ts`; `apps/backend/src/services/wms/carrierLabel.service.ts`, `apps/backend/src/services/wms/carriers/shippo.carrier.service.ts`, `apps/backend/src/services/wms/carriers/sendcloudV3.carrier.service.ts`. Attempts track financial uncertainty separately from `order_shipment_tracking` and carrier events. New Sendcloud purchasing uses v3; the legacy Sendcloud service remains for other supported operations.
+- **Safety/access:** only exact `CARRIER_LABEL_PURCHASE_ENABLED=true` permits new purchase. Reuse, lookup-only reconciliation and audited management resolution are separate. New purchase requires packed eligibility, address/provider prerequisites and serialized durable intent; unknown outcome never means permission to repurchase. Setup and management resolution have stricter actions than operator packing.
+- **Tracking/limits:** authenticated webhooks and `apps/backend/src/services/wms/carrierTrackingReconciliation.service.ts` feed `apps/backend/src/api/webhooks/ingestCarrierTrackingObservation.ts`. Unknown/stale/terminal handling is centralized. Provider origin/account coverage, rates, sandbox acceptance and printer output are **unverified external behavior** here. Fixed/fallback parcel inputs remain in the adapters; no general multi-parcel purchasing or arbitrary external-tracking-entry workflow was established. Ship's latest tracking read does not apply the voided-label exclusion used by the handoff queue; ingestion matches shop + tracking number without explicit provider/shipment-row identity. Adverse outcomes from those association limits were not reproduced.
+
+### B12. Shopify fulfillment
+
+- **Entry/boundaries:** full physical Ship plans a writeback; Shopify fulfillment webhooks and backfill enter the commercial ledger/projection. `apps/backend/src/services/wms/shopifyFulfillmentWriteback.service.ts`, `apps/backend/src/workers/shopify-writeback-recovery.worker.ts`, `apps/backend/src/api/shopify/handlers/handleOrderFulfillment.ts`, `apps/backend/src/services/fulfillment/shopifyFulfillmentLedger.service.ts`, `apps/backend/src/projection/handlers/orders.fulfilled.ts`.
+- **Data/states:** durable queued → pending → succeeded / failed / uncertain / skipped; uncertain can be evidence-reconciled, explicitly acknowledged or authorized for a fresh evidence-checked resend. `shopify_fulfillment_writebacks` and stored Shopify IDs support recovery and echo recognition. Commercial line evidence drives pending/partial/full fulfillment and justified regression after cancellation.
+- **Inventory boundary:** `apps/backend/src/services/wms/fulfillmentPhysicalRemoval.service.ts` nets external fulfillment evidence against already-accounted Pick/removal, preserves temporal opening-baseline semantics and surfaces ambiguity rather than treating commercial cancellation as automatic physical restock. Shopify fulfillment never proves local physical line shipment; Ship is its own writer.
+- **Limits:** exact open fulfillment-order scope is checked; incomplete/blocked scope fails closed. Partial shipments suppress writeback, and cancelled/unmapped identities can suppress it. Physical/commercial mismatch alerts remain separate from shipment success. No merchant-facing writeback-resolution UI was found; management API and sweep exist. Actual Shopify acceptance and current worker operation are unverified here.
+
+### B13. Outbound
+
+- **Entry/operator:** Orders → Outbound, inspect/filter shipped-order ledger and tracking context. `apps/frontend/src/pages/ft2-pages/OrdersOutboundPage.tsx`, GET `/api/v1/orders/outbound`, `apps/backend/src/api/orders/orders.outbound.controller.ts`.
+- **Authority/data:** authenticated tenant-scoped read; physical `order_warehouse_status.status=shipped` with shipped_at determines membership, not commercial fulfillment. Server owns period/search/filter/pagination and period-scoped summary. Latest tracking is attached per order; physical carrier identity and provider identity are different fields. Orders UI access follows its capability/role boundary; do not infer per-route middleware absent from the source.
+- **Effects/dependencies:** no handoff, label purchase or inventory mutation in this screen; it consumes Ship/tracking state. Returns owns delivery recovery actions, not a new Outbound resolver.
+- **Limits:** partial-shipment and shipped-then-cancelled historical membership are explicitly deferred by the read model; one latest tracking row is not a multi-shipment parcel ledger. Existing issue #1120 predates parts of this newer implementation and is not a current full-source specification.
+
+### B14. Returns
+
+- **Entry/operator:** refund-linked or scan-created customer Return Job, or carrier-reported undelivered job; inspect/record condition and quantity, complete eligible intake or await management decision. UI: `apps/frontend/src/pages/ft2-pages/ReturnsItemsPage.tsx`, `modules/wms/src/ui/pages/ReturnSessionPage.tsx`, `apps/frontend/src/pages/returns/useReturnScan.ts`.
+- **Boundary/data:** `/api/v1/modules/returns/jobs`, lines, complete and items/decision routes in `apps/backend/src/api/returns/returns.routes.ts`; `apps/backend/src/services/returns/returnJobs.service.ts`. Uses `return_jobs`, `refund_executions`, `refund_execution_line_items`, carrier event linkage and operator audit. Physical intake can precede a Shopify refund; these identities are not synonymous.
+- **States/effects:** pending/in_progress, awaiting_decision, complete as route/job conditions allow. Resellable inspection creates a `return_restock` Stow task; sellable credit occurs through Stow's `refund_return` path, not because a carrier says returned. Repackable and refund-linked shortfall branches still create legacy Problem Center tasks; damaged/unsellable work waits for a decision. Write-off paths have their own movement/accounting behavior.
+- **Authority/limits:** current `returns.intake`/core are Core; analysis is Growth, with processing versus decision actions separated. Carrier return observation is not physical warehouse possession. Recorded owner decisions named reship/refund are not proof that provider automation ran. Returns/Problem Center coupling and native-client acceptance remain visible limitations, not silently documented as a completed redesign.
+
+### B15. Scan & Act / Free Scan
+
+- **Entry/operator:** WMS Free Scan launcher → Place & Move Stock, Count & Reconcile, Report a Problem or Scan Info. Host: `apps/frontend/src/pages/ft2-pages/WmsOperationsPage.tsx`; module `modules/wms/src/ui/pages/WmsModuleFT2.tsx`; inspect `FreeScanHub`/mode component imports there. Explicit mode ownership prevents unrelated scanner consumers from silently taking over.
+- **Placement:** `/free-stow/preview`, `/free-stow/placements` and actor-scoped operation outcomes; `apps/backend/src/services/wms/freeStow.service.ts`. Exact and quantity/cohort paths revalidate source, destination, stock, reservations and custody, write conserved transfer legs and a receipt; `FREE_STOW_ENABLED` gates execution. Active inbound task custody must use assigned Put away. Preview is not commit authority. No additive Shopify inventory push for a net-zero internal move.
+- **Count:** `apps/backend/src/services/wms/inventoryRecount.service.ts` separates claimed/blind counting and findings from management review/commit. Count alone writes no correction; commit appends `reconciliation_correction` and publication intent. Multi-location/opening scope, contested windows, protected custody and recoverable operation identity remain distinct. API family `/recount-tasks`; current inventory + Operations capability/action checks apply.
+- **Report/inspect:** `apps/backend/src/services/inventory/problemBinRegistration.service.ts` records supported exact/cohort custody; `modules/wms/src/ui/components/ProblemBinScanFlow.tsx` drives its recovery. `apps/backend/src/services/inventory/scanActTerminalNoncommitment.service.ts` fences terminal noncommitment. GET `/scan-info` uses `apps/backend/src/services/wms/scanIdentification.service.ts` for read-only identity/stock inspection; Quick Scan can offer a separately authorized workflow entry, not execute a hidden write as inspection. Alias ambiguity/unknown identity fails closed. Outcome reads and current role/tier changes must follow their actual service contract; an HTTP error or not-found is not automatically proof of noncommitment.
+
+### B16. Floor planning and warehouse locations
+
+- **Entry/operator:** Floor Planning management configures warehouse layout/locations and labels; operational screens consume eligible location identity/geometry. UI: `apps/frontend/src/pages/ft2-pages/FloorPlanningPage.tsx`, `modules/floor-planning/src/ui/pages/FloorPlanningModuleFT2.tsx`.
+- **Boundary/data:** `apps/backend/src/api/floor-planning/floor-planning.routes.ts`, `apps/backend/src/api/floor-planning/floor-planning.controller.ts`, `apps/backend/src/services/inventory/locationHierarchy.service.ts`, `apps/backend/src/services/inventory/locationLifecycleEligibility.service.ts`, `apps/backend/src/services/wms/locationIdentity.service.ts`. `warehouses`, `warehouse_locations` and parent/child identity are physical configuration, not display-only rack geometry.
+- **Effects/authority:** management uses Growth capability and floor read/write roles; operational `/grid` has Core Operations/read access. Hierarchy eligibility, active leaves, barcode ambiguity, dependent stock/reservations/work and capacity constrain edits and placements. Logical shelf/bin positions and visual rack levels are not interchangeable inventory positions. Structure changes do not silently redistribute stock.
+- **Recovery/limit:** invalid/inactive/ambiguous or dependency-bearing changes are refused; physical movement uses a stock service. Actual deployment configuration, floor geometry completeness and universal multi-warehouse journey coverage are not established by the existence of warehouse IDs.
+
+## C. Source, schema, tests and retained evidence
+
+### C1. Source locators and inherited invariants
+
+Route manifests: `apps/backend/src/api/wms/wms.routes.ts`, `apps/backend/src/api/suppliers/suppliers.routes.ts`, `apps/backend/src/api/returns/returns.routes.ts`, `apps/backend/src/api/floor-planning/floor-planning.routes.ts`, `apps/backend/src/api/orders/orders.routes.ts`. Use registered handler and service symbols; historical line numbers drift. Pack session implementation is `apps/backend/src/services/wms/packOrderSession.service.ts`. Stock protection/demand services remain advisory until their explicit purchasing, recount or release action commits.
+
+Inherited boundaries: tenant/RLS; append-only ledger; exact versus inferred identity; claim/generation and Pack custody fences; authoritative current quantities; atomic source-specific exception resolution; physical versus commercial completion; no blind resend/repurchase after uncertainty; external publication after committed local truth. Diagrams are summaries, not a waiver of these checks.
+
+### C2. Migration index — definitions, not applied-schema claims
+
+| Family | Representative exact migration paths |
+|---|---|
+| Locations / warehouse statuses | `apps/backend/migrations/20260218120212_0048_create_warehouse_locations.ts`; `apps/backend/migrations/20260408191308_0088_create_warehouse_status_tables.ts`; `apps/backend/migrations/20261108120000_0229_harden_location_hierarchy.ts` |
+| Procurement / Receive | `apps/backend/migrations/20260416184503_0095_create_purchase_orders.ts`; `apps/backend/migrations/20260416184604_0096_create_purchase_order_line_items.ts`; `apps/backend/migrations/20260417165201_0097_create_receive_jobs.ts`; `apps/backend/migrations/20261011120000_0208_receive_delivery_accounting.ts`; `apps/backend/migrations/20261029150000_0227_receive_held_recovery_foundation.ts` |
+| Identity / reservations / removal | `apps/backend/migrations/20260603204702_0115_create_inventory_units.ts`; `apps/backend/migrations/20260809160500_0142_create_pick_reservation_allocations.ts`; `apps/backend/migrations/20260814130000_0147_add_pick_removal_movement_type.ts`; `apps/backend/migrations/20260814144000_0148_add_fulfillment_removal_movement_type.ts`; `apps/backend/migrations/20261119120000_0234_pick_quantity_custody.ts` |
+| Free placement / Problem Bin | `apps/backend/migrations/20261125190000_0235_free_stow_operations.ts`; `apps/backend/migrations/20261126190000_0236_problem_bin_registration.ts`; `apps/backend/migrations/20261129120000_0240_problem_bin_registration_sql_guards.ts`; `apps/backend/migrations/20261206130000_0247_problem_bin_terminal_noncommitment.ts` |
+| Recount / presence | `apps/backend/migrations/20260820170000_0153_create_inventory_recount_tasks.ts`; `apps/backend/migrations/20261207130000_0248_recount_operation_recovery.ts`; `apps/backend/migrations/20261207140000_0249_problem_bin_physical_presence.ts` |
+| Pack exception integration | `apps/backend/migrations/20261203120000_0243_pack_outbound_custody.ts`; `apps/backend/migrations/20261203130000_0244_pack_exception_cycle_foundation.ts`; `apps/backend/migrations/20261205130000_0246_pack_atomic_resolution.ts`; `apps/backend/migrations/20261208120000_0250_problem_center_loss_authority.ts` |
+| Carrier / Shopify fulfillment | `apps/backend/migrations/20260603141001_0113_carrier_integration.ts`; `apps/backend/migrations/20261126120000_0236_carrier_label_purchase_attempts.ts`; `apps/backend/migrations/20261128120000_0238_order_line_shopify_fulfillments.ts`; `apps/backend/migrations/20261130120000_0240_shopify_fulfillment_writebacks.ts`; `apps/backend/migrations/20261201120000_0241_shopify_writeback_recovery.ts`; `apps/backend/migrations/20261202120000_0242_shopify_writeback_locator_paging.ts` |
+| Returns | `apps/backend/migrations/20260702213502_0118a_return_jobs_carrier_event_fk.ts`; `apps/backend/migrations/20260704155601_0122_return_jobs_carrier_linkage.ts` |
+
+### C3. Existing regression locators — not executed here
+
+| Boundary | Representative existing tests |
+|---|---|
+| Catalog / initial sync | `tests/integration/shopify/catalog-lifecycle-gh1262.test.ts`; `tests/integration/lifecycle/zero-product-initial-sync.test.ts`; `tests/contract/shopify-sync-no-first-edge-index.contract.test.ts` |
+| Purchasing | `tests/integration/suppliers/po-create-gh1262-s1.test.ts`; `tests/integration/suppliers/sourcing-targeted-contract.test.ts`; `tests/integration/suppliers/sourcing-worklist-contract.test.ts` |
+| Receive and held recovery | `tests/integration/wms/receive-close-safe-gh1243.test.ts`; `tests/integration/wms/receive-outstanding-gh1245.test.ts`; `tests/integration/wms/receive-held-resolution-s4-5-i2.test.ts` |
+| Stow / publication | `tests/integration/wms/stow-receive-lineage-contract.test.ts`; `tests/integration/wms/stow-shopify-push-trigger-contract.test.ts`; `tests/integration/wms/stow-location-capacity-s1.test.ts` |
+| Pick / custody / Pack | `tests/integration/wms/pick-unit-lineage.test.ts`; `tests/integration/wms/pack-order-session-b2-1.test.ts`; `tests/integration/wms/pack-lock-order-p1-dl.test.ts`; `tests/integration/wms/pack-auto-complete-sf-pack-ux-01.test.ts` |
+| Ship / Shopify / Outbound | `tests/integration/wms/shipment-integrity-hardening-035.test.ts`; `tests/integration/wms/commercial-physical-integrity-034.test.ts`; `tests/integration/wms/shopify-fulfillment-line-integrity-033.test.ts`; `tests/integration/orders/outbound-read-model.contract.test.ts` |
+| Carriers | `tests/integration/wms/label-purchase-safety-b.test.ts`; `tests/integration/webhooks/carrier-tracking-recovery-1114.test.ts`; `tests/integration/workers/carrier-tracking-reconciliation-1114.test.ts` |
+| Scan & Act / recount | `tests/integration/wms/free-stow.rc02.test.ts`; `tests/integration/wms/free-stow-concurrency.rc02.test.ts`; `tests/integration/wms/problem-bin-registration.test.ts`; `tests/integration/wms/recount-integrity-rc04.test.ts`; `tests/integration/wms/scan-info.rc05.test.ts`; `tests/integration/wms/recount-operation-recovery-rc1330.test.ts` |
+| Floor hierarchy | `tests/integration/floor-planning/location-hierarchy-1305.test.ts`; `tests/integration/floor-planning/location-hierarchy-migration-1305.test.ts` |
+| Returns | `tests/integration/returns/returned-undelivered-contract.test.ts`; `tests/integration/wms/return-restock-release-capacity-1145a.test.ts`; `tests/contract/returns-commercial-access.contract.test.ts` |
+
+Select further tests from the changed source contract before future verification. This is a representative index, not an exhaustive coverage or certification matrix.
+
+### C4. Retained evidence and certification limits
+
+Local evidence references are retained paths, not repository files or publicly accessible certificates:
+
+| Evidence | What it establishes / limitation |
+|---|---|
+| `/Users/miladarbabi/Codes/evidence/SF-PACK-B2-1-INDEPENDENT-REVIEW-FINDINGS-CLOSURE-001/attempt-01/console-fc2.txt` and `source-manifest-fc2.sha256` | Prior disposable integration run: 17 suites; 213 passed, 15 skipped. In the preceding Ship audit, current Ship confirmation, writeback, shipment-integrity test, handoff controller and packed-fulfillment test hashes matched; related ledger/physical-removal files differed. Not a blanket integrated-base result or proof of new replacement/partial Ship behavior. |
+| `/Users/miladarbabi/Codes/SF-PACK-POSTGRESQL-CERTIFICATION-001-A01-evidence/` | Retained Pack PostgreSQL execution artifacts, including isolation/source/migration records. A final RUNNER_DONE marker is not itself an accepted certification or release decision. Preserve existing accepted scope; do not infer entire WMS coverage. |
+| `/Users/miladarbabi/Codes/evidence/SF-PACK-B2-1-S3-LIVE-CERTIFICATION-001/attempt-01/s3-result.json` | Named live attempt is present, but its report status is STOPPED and role verification is limited. Do not equate its directory name with a complete final certificate. This does not revoke later owner acceptance recorded elsewhere. |
+| `/Users/miladarbabi/Codes/preservation/SF-INTEGRATION-FINAL-BROWSER-ACCEPTANCE-001/README.md` | Environment-readiness record for checkpoint `14f96617287ae4ae55c0809e5a0e0bf597b1b8fe`, restricted sf_app and disposable topology. Readiness is not completed scenario acceptance and is not the final baseline SHA. |
+| `/Users/miladarbabi/Codes/preservation/SF-PACK-SCANACT-RELEASE-HOUSEKEEPING-001/preservation-manifest.json`, `remote-main.json`, `release-and-primary.bundle` | Preserved WIP/evidence and recorded release-lineage checkpoint at `45d1555e`. Prior housekeeping reconciliation verified all 18 manifest files. The remote-main snapshot is historical integration evidence, not current production state or certification of every component. |
+| `SF-SHIP-OPERATIONS-AUDIT-001`, prior owner conversation | Read-only Ship source findings used in B10–B13. Report persisted in conversation; no standalone evidence artifact was written. It is not a Ship certification. |
+
+**Certified and released classification:** existing owner-accepted Pack and Scan & Act scope is inherited from the owner context; a fresh complete-WMS certificate and exact accepted-scope-to-release artifact were not established in this documentation run. No workflow is newly promoted to that classification here. **Implemented but not certified** is the conservative status for source-only coverage; Ship, split dispatch and Returns ownership consolidation are **partially implemented** as described; net-new Ship execution UI and future carrier expansion are **planned or missing**; provider/printer/current production behavior is **unverified external behavior**.
+
+## D. Detailed lifecycle diagrams
+
+All diagrams depict this baseline. Dashed edges identify limited, uncertain or incomplete paths. No diagram asserts newly proven runtime atomicity, concurrency or provider acceptance.
+
+### D1. LSU physical custody lifecycle
+
+```mermaid
+flowchart LR
+  Mint["Receive unit record"] --> Received["received at ROOT / inbound lineage"]
+  Mint --> Held["held Receive unit"]
+  Held --> HeldBin["held at Problem Bin; held_placed_at; outside sellable truth"]
+  HeldBin --> Recover["source-specific authorized recovery"]
+  Bin["quarantined stock / outbound Problem Bin custody"] --> Recover
+  Recover --> Stowed["stowed location custody"]
+  Received --> Stowed
+  Received --> Picked["picked: exact lineage or inferred settlement"]
+  Stowed --> Picked
+  Recover --> Picked
+  Replacement["replacement acquisition evidence"] --> Picked
+  Picked --> Packed["packed after required verification"]
+  Packed --> Shipped["shipped via order Pick custody selection"]
+  Packed -.-> ReplacementGap["replacement-only units omitted by Ship selector"]
+  Picked --> Bin
+  Stowed --> Bin
+  Packed --> Bin
+  Bin --> Lost["discarded or written_off; source-specific authority"]
+  HeldBin --> Lost
+```
+
+Not every unit follows every edge. Held Receive placement retains held status; its recovered Stow writes an inbound_purchase credit directly at the destination before marking the unit stowed. Held recovery, outbound custody and generic stock registration have separate eligibility. Returns' generic restock path is not drawn as an exact same-LSU shipped-to-stowed transition because that guarantee was not established.
+
+### D2. Order fulfillment lifecycle — separate state machines
+
+```mermaid
+flowchart TD
+  Order["Local order identity"] --> Release["Warehouse release / reservation"]
+  Release --> Picking["picking"]
+  Picking --> Picked["picked / batch pick_complete"]
+  Picked --> Packing["order packing session"]
+  Packing --> Packed["packed"]
+  Packed --> Physical["shipped after physical confirmation"]
+  Packed -.-> Partial["partially_shipped: boolean-only limited path"]
+  Physical --> Intent["eligible full-shipment writeback intent"]
+  Intent --> Provider["Shopify request after commit"]
+  Provider --> Evidence["Shopify fulfillment evidence / echo"]
+  External["External Shopify fulfillment"] --> Evidence
+  Evidence --> Ledger["line fulfillment ledger"]
+  Ledger --> Commercial["pending / partially_fulfilled / fulfilled"]
+  Cancel["Shopify fulfillment cancellation"] --> Ledger
+  Ledger --> Mismatch["reconciliation / mismatch attention when needed"]
+```
+
+Commercial fulfillment may occur before local shipment. Cancellation can change commercial truth without restocking or undoing physical departure. There is deliberately no commercial-fulfilled → physical-shipped arrow.
+
+### D3. Inventory movement lifecycle
+
+```mermaid
+flowchart TD
+  Receipt["Receive close: inbound_purchase +"] --> Ledger["append-only inventory_movements"]
+  Opening["approved opening_inventory_reconcile / opening_balance"] --> Ledger
+  Reserve["release: reservation_hold +"] --> Ledger
+  Transfer["Stow / free placement: location_transfer debit and credit"] --> Ledger
+  Pick["Pick: pick_removal minus; reservation_release minus"] --> Ledger
+  External["eligible external fulfillment: net fulfillment_removal minus"] --> Ledger
+  Return["Return restock Stow: refund_return +"] --> Ledger
+  Correct["reviewed recount: reconciliation_correction"] --> Ledger
+  Loss["authorized loss / custody-specific compensators"] --> Ledger
+  Ledger --> Replay["movement-type-aware physical and reservation replay"]
+  Replay --> Truth["inventory_truth by shop / variant / location"]
+  Truth --> Capacity["eligible release capacity"]
+  Observation["Shopify inventory observation"] --> Events["domain event audit only"]
+  Economic["economic sale"] --> EconomicOnly["not a new physical Pick debit"]
+```
+
+Historical `sale` with `triggered_by=pick_scan` is replay-compatible physical evidence; ordinary economic sale is excluded from on-hand reconstruction. Pack/Ship do not add another Pick debit. Not every emitted legacy movement type is necessarily included in replay: inspect the replay CASE expression before interpreting it as physical stock.
+
+### D4. Problem Center and exception recovery pathways
+
+```mermaid
+flowchart TD
+  Receive["Receive held capture"] --> Held["held-unit incident and custody"]
+  Pick["Pick shortage / execution exception"] --> Incident["Problem Center incident"]
+  Stow["Stow exception"] --> Incident
+  Report["Scan and Act Report a Problem"] --> Registration["verified exact / cohort physical registration"]
+  Pack["Pack exception cycle"] --> Outbound["outbound custody / replacement / loss evidence"]
+  Held --> Review["current authorized solver; management for loss"]
+  Incident --> Review
+  Registration --> Review
+  Outbound --> Atomic["authorized atomic order resolution"]
+  Review --> Recovery["eligible release / recovery / re-stow"]
+  Review --> Loss["authorized write-off / discard"]
+  Atomic --> Verify["fresh Pack verification epoch"]
+  Recovery --> Work["source workflow or stock"]
+  Returns["Returns repackable / shortfall branches"] -.-> Incident
+```
+
+Incident creation alone is not stock removal, physical receipt, recovery success or permission to write off. The Returns edge documents existing legacy coupling, not a proposed ownership change.
+
+### D5. Shopify and carrier integration boundaries
+
+```mermaid
+flowchart LR
+  Shopify["Shopify"] --> Ingress["verified webhook / sync ingress"]
+  Ingress --> Catalog["catalog identity writer"]
+  Ingress --> Events["domain events and projection"]
+  Events --> Commercial["commercial line fulfillment"]
+  Ingress --> Observe["inventory observation; no physical correction"]
+  Stow["committed eligible inbound Stow"] --> InventoryPush["Shopify inventory publication"]
+  Recount["committed recount / recovery intent"] --> OtherPush["dedicated publication services"]
+  InventoryPush --> Shopify
+  OtherPush --> Shopify
+  Ship["committed physical shipment"] --> Queue["durable Shopify writeback intent"]
+  Queue --> Shopify
+  Label["explicit label request"] --> Guard["purchase flag + durable attempt + prerequisites"]
+  Guard --> Carrier["Shippo / Sendcloud"]
+  Carrier --> Stored["Persisted purchased label / tracking evidence"]
+  Stored --> Reuse["Implemented existing-label reuse and status reads"]
+  ExternalTool["External carrier-tool fallback"] -.-> MissingRegistration["General external-label registration missing"]
+  Carrier --> Tracking["authenticated observation / reconciliation read"]
+  Tracking --> Handoff["mapped physical movement can confirm Ship"]
+  Tracking --> Returns["delivery recovery / Return Job evidence"]
+```
+
+Provider acceptance, delivery and physical printer output are external evidence classes. A label announcement is not carrier possession; provider calls in this diagram were not executed by the documentation run.
+
+### D6. Pack → Ship → Outbound sequence
+
+```mermaid
+sequenceDiagram
+  participant P as Pack operator and UI
+  participant API as WMS API and services
+  participant DB as Tenant database
+  participant H as Manual API caller or mapped carrier event
+  participant S as Shopify
+  participant W as Recovery worker
+  participant O as Outbound reader
+  P->>API: Final required contents verification
+  API->>DB: Close order Pack and session; status packed
+  Note over API,DB: No shipment or Shopify fulfillment at Pack close
+  H->>API: Confirm physical handoff
+  API->>DB: Lock order and warehouse status
+  alt Already shipped
+    DB-->>API: Idempotent no-op
+  else Full eligible shipment
+    API->>DB: Set physical statuses and eligible Pick-custody units
+    API->>DB: Commit durable writeback intent with shipment
+    API->>S: Post-commit exact-scope fulfillment request
+    alt Confirmed response
+      API->>DB: Record succeeded attempt and echo identity
+    else Unknown response
+      API->>DB: Record uncertain; do not blindly resend
+      W->>S: Read evidence for reconciliation
+      W->>DB: Record supported outcome or keep unresolved
+    end
+  else Partial boolean path
+    API->>DB: Order and lines partially_shipped; no unit selection or writeback
+  end
+  S-->>API: Fulfillment webhook / ingested evidence
+  API->>DB: Commercial projection separate from physical shipment
+  O->>DB: Shipped-only read model with latest tracking
+  Note over P,O: Ship execution UI is missing; partial/replacement gaps remain
+```
+
+The diagram abstracts internal service calls; Outbound accesses the database through its authenticated API, not directly from the browser. The manual caller is an existing API capability, not a claimed current Ship UI.
+
+### D7. Scan & Act cross-module pathways
+
+```mermaid
+flowchart TD
+  Hub["Free Scan / Scan and Act launcher"] --> Access["child role / tier / flag checks"]
+  Access --> Place["Place and Move Stock"]
+  Access --> Count["Count and Reconcile"]
+  Access --> Problem["Report a Problem"]
+  Access --> Info["Scan Info"]
+  Place --> Preview["source / destination / exact or quantity proof"]
+  Preview --> Move["locked conserved transfer and receipt"]
+  Count --> Findings["blind count and findings"]
+  Findings --> Review["authorized review and correction commit"]
+  Problem --> Custody["exact or eligible cohort Problem Bin registration"]
+  Custody --> PC["authorized Problem Center resolution"]
+  Info --> Identify["read-only shared identity / stock result"]
+  Move --> Outcome["same-operation outcome and recovery"]
+  Custody --> Outcome
+  Findings --> Outcome
+  Outcome --> Fence["unknown stays fenced; supported terminal proof only"]
+  Quick["Quick Scan read-only identification"] --> Identify
+  Quick --> Action["separate permitted task entry"]
+```
+
+Replacement Finder as a fifth independent launcher tile and global automatic LSU dispatch are separately deferred directions (#1336/#1338), not implied by the four implemented modes or Quick Scan's explicit action affordance.
+
+## E. Unresolved uncertainties and boundaries
+
+1. Exact certified-and-released scope mapping must come from the accepted evidence/release record; this source snapshot and retained readiness records alone cannot fill that gap. Do not restart unchanged certification merely because this document was updated.
+2. Ship execution UI, quantity-bearing partial dispatch, replacement-unit shipping and approved reduced-order writeback remain incomplete. No Ship design is ratified by these findings.
+3. Current deployed flags, schema, provider permissions/account origin support, external publication convergence and physical printer/scanner behavior were not inspected.
+4. Returns owns post-shipment recovery as a product boundary, but repackable/shortfall writers retain legacy Problem Center coupling; automatic reship/refund is not established by a decision name.
+5. Source route comments and older blueprints contain stale Starter/Core language. The current capability registry, route chain and service authority together describe implementation; changing the commercial policy is outside this documentation update.
+6. Existing issue bodies (#1114, #1120, #1332, #1336, #1338 and #1340) can be historical, incomplete or deferred. They are provenance/follow-up references, not authority to duplicate integrated implementation or claim native acceptance.
+7. Exact versus inferred Stow identity and native-client compatibility retain their existing evidence limits. No generic barcode, minted LSU or label acknowledgement is promoted to an exact physical scan by this map.
+
+---
+
+## Historical decision record — r0–r9
+
+The original text below is preserved as dated decision/provenance material. Its DRAFT, PLANNED, RED, WIP, release claims and line numbers refer to the original audited worktree. They are not current baseline status. Current source descriptions above do not silently alter owner-ratified invariants recorded below.
+
+<details>
+<summary>Expand original identity and Pack decision contract (r0–r9)</summary>
+
 # WMS End-to-End Decision Contract — Receive → Stow → Pick → Pack → Ship
 
 - **Issue:** SF-WMS-E2E-DECISION-MAP-01
@@ -562,3 +1079,5 @@ RED contract: `tests/integration/wms/pack-lock-order-p1-dl.test.ts` (SF-PACK-B2-
 | r7 | 2026-11-24 | Agent (SF-PACK-B2-1-DECISION-ACCESS-INTEGRATION-001) | Added to §L2.11 the decision-only order sessions and Pack-work activation rules DO-1 to DO-10. DO-1 to DO-4 record the approved, independently reviewed DECISION-ACCESS-CORRECTION-001 behaviour (IMPLEMENTED). DO-5 to DO-9 are PLANNED: activation on the first accepted write, rollback on refusal, the queue decision state, a read-only queue and decision line validation. DO-10 is unchanged. RED contract `pack-decision-integration-r7.test.ts`. r3 to r6 content unchanged. |
 | r8 | 2026-11-24 | Agent (SF-PACK-B2-1-P1-DL-CONTRACT-RED-001) | Owner/lead ruling recorded: r7 delta approved; P1-DL confirmed and release-blocking; PACK-LOCK-ORDER-1 is the approved basis; final independent review in a separate session. Added PLO-1 to PLO-10 to §L2.11. Withdrawn r5/IMPL-B lock-order statement: "pick_batches FOR UPDATE → pack_order_sessions … This service NEVER locks `orders` … no cycle exists." Open questions OQ-L1 to OQ-L3. RED contract `pack-lock-order-p1-dl.test.ts`. r3 to r7 decisions unchanged. |
 | r9 | 2026-11-24 | Agent (SF-PACK-B2-1-R9-CONTRACT-ALIGNMENT-001) | Lead-approved alignment accepts PLO2-RECONCILIATION-001: retains sorted tenant order anchors → batch → current-session/custody fencing; withdraws only PLO-2’s universal downstream status-before-unit requirement in favor of established transaction-specific inventory/custody contracts. No production-source correction or roadmap change. All other r3–r8 decisions and prior revision-history rows preserved. Formal owner ratification and separate independent CERT-01 delta certification remain pending. |
+
+</details>

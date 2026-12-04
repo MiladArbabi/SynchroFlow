@@ -1,5 +1,13 @@
 # LaSyncro WMS — Mobile Workflow Playbook
 
+## Current implementation cross-reference — 2026-12-04
+
+This preserves mobile-specific ratified decisions and historical scope; it does not establish current native-client parity. Historical LSO Pack/Ship and inherited webapp descriptions are not current implementation or acceptance evidence. The integrated shared scan service exists, but native ScannerScreen acceptance is separately deferred in #1340. Do not treat web browser acceptance as native certification.
+
+See the [source-backed WMS E2E reference](../blueprints/wms_end_to_end_decision_contract.md) at baseline `45d1555ecb54553e3e36633b1dda1b74cc4ee380` (`SF-WMS-E2E-DOCUMENTATION-001`). This notice does not change ratified product decisions or certify runtime behavior.
+
+---
+
 **Version:** 0.1 (DRAFT)
 **Date:** June 9, 2026
 **Status:** ✅ RATIFIED — June 9, 2026 (DECISION-A→F closed)

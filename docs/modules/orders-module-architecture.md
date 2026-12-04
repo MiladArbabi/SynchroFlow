@@ -1,5 +1,13 @@
 # Orders Module — Architecture & System Design
 
+## Current implementation cross-reference — 2026-12-04
+
+The May architecture and older Fulfillment Queue descriptions below are historical context. Current Order Flow release, physical Ship confirmation, commercial fulfillment projection and shipped-only Outbound read model are separate contracts. Do not read the Fully working status as certification of the current WMS lifecycle or infer physical shipment from Shopify fulfillment.
+
+See the [source-backed WMS E2E reference](../blueprints/wms_end_to_end_decision_contract.md) at baseline `45d1555ecb54553e3e36633b1dda1b74cc4ee380` (`SF-WMS-E2E-DOCUMENTATION-001`). This notice does not change ratified product decisions or certify runtime behavior.
+
+---
+
 **Module:** `order-nexus` / `@lasyncro/order-nexus`
 **Surface:** FT2 web app — two internal tabs: Intelligence + Fulfillment Queue
 **Status:** ✅ Fully working with real data (as of 2026-05-11)

@@ -1,11 +1,12 @@
 # AGENT OPERATING INSTRUCTIONS — laSyncro
 
-- Aligned with: ENGINEERING WORKFLOW v5.1 (`docs/agent_directives/engineering_workflow.md`)
-- Status: CONSOLIDATED v5.1 — owner-ratified 2026-11-25 (SF-ENGINEERING-WORKFLOW-V5-1-CONSOLIDATE-001). Review-economy amendment owner-approved 2026-11-25 (SF-ENGINEERING-WORKFLOW-V5-1-REVIEW-ECONOMY-001); verification-efficiency rules owner-ratified 2026-11-25 (SF-SCAN-ACT-01-RC01-DEFERRAL-001); v5.0 baseline owner-approved 2026-11-03 (SF-ENGINEERING-WORKFLOW-V5-001).
-- v5.1 alignment: review routes (REVIEW-ROUTE-01), same-session continuation, verification efficiency and bounded infrastructure troubleshooting (section 0), review-route reporting (section 11)
+- Aligned with: ENGINEERING WORKFLOW v5.2 (`docs/agent_directives/engineering_workflow.md`)
+- Status: v5.2 alignment owner-ratified 2026-12-04 (SF-ENGINEERING-EFFICIENCY-V52-001), following explicit owner diff acceptance; prior baseline consolidated v5.1, owner-ratified 2026-11-25.
+- v5.2 alignment: combined authorization, proportional verification/evidence, inherited milestones, CI-first ownership, delta review reuse and concise reports.
+- 2026-12-04 owner direction (review economy): same-session review is the default at every risk level; independent review only for exceptional, materially consequential risks unresolved by retained evidence and targeted verification (REVIEW-01, REVIEW-ROUTE-01).
 - Scope: the execution contract for any agent running a laSyncro brief
 
-The workflow is the single authority. This document applies the workflow to agent execution and does not restate it. Rule IDs below (for example SAFE-05, EXEC-01) refer to the workflow. If the two conflict, follow the workflow and report the conflict under FINDINGS. MUST / MUST NOT / SHOULD / MAY / STOP have the meanings in workflow section 0.
+The workflow is the single authority. This document applies the workflow to agent execution and does not restate it. Rule IDs below (for example SAFE-05, EXEC-01) refer to the workflow. If the two conflict, follow the workflow and report the conflict as a blocker or limitation. MUST / MUST NOT / SHOULD / MAY / STOP have the meanings in workflow section 0.
 
 ## 0. Lifecycle and working style
 
@@ -22,9 +23,10 @@ The workflow is the single authority. This document applies the workflow to agen
   - on failure, return only to the stage the failure invalidates, not to the beginning.
 - **Terminal-first.** Establish Git, environment, test and database truth with terminal commands (TERMINAL-ROUTING-01). Begin every command group with an explicit `cd` into the intended worktree.
 - **Agent and worktree restrictions.** Respect Milad's restrictions on spawning agents and on concurrent worktrees (ROLE-01, ROUTE-02, SOLO-MAIN-01). Never create an agent or worktree that the brief or Milad has not allowed, and never touch another workstream's worktree.
-- **Same-session continuation (REVIEW-ROUTE-01).** Within the authorized scope, continue implementation, correction, tests and self-review in the same session; a correction, including a P1 correction, does not need a new chat. Never spawn an independent reviewer automatically, and never create a worktree merely for verification. Prefer existing targeted test and runtime evidence. Self-review is `SAME_SESSION_VERIFY` and is never described as independent. Independent routes are not cumulative: an applicable earlier independent review is reused, not repeated. STOP when the work reaches a genuinely new safety boundary or unapproved scope, or when the brief's route requires independent review; for a required review, produce compact source-diff evidence (changed files with before/after hashes, the diff, affected contracts and RED/GREEN attribution).
+- **Same-session continuation (REVIEW-ROUTE-01).** Within the authorized scope, continue implementation, correction, tests and self-review in the same session; a correction, including a P1 correction, does not need a new chat. Never spawn an independent reviewer automatically, and never create a worktree merely for verification. Prefer existing targeted test and runtime evidence. Self-review is `SAME_SESSION_VERIFY`, the default route at every risk level including HIGH, and is never described as independent. Independent review is reserved for exceptional, materially consequential risks that retained evidence and targeted verification cannot sufficiently resolve. Independent routes are not cumulative: an applicable earlier independent review is reused, not repeated. STOP when the work reaches a genuinely new safety boundary or unapproved scope, or when such an exceptional risk, or the brief, selects an independent route; for a required review, supply the relevant diff, affected contracts and attributable verification; add hashes only when needed for content identity.
 - **Production deployment** and production migrations always require Milad's explicit authorization for that release (ROLE-01, DEPLOY-01). No delegation, passing CI or roadmap status implies it.
-- Report progress in plain English and end with the two-column roadmap (section 11, REPORT-02).
+- For product workshops, material workflow and UX decisions, acceptance criteria and relevant verification, read and apply [Product Design Principles v1.0](product_design_principles.md). Apply its evaluation within the existing decision and approved verification scope; it grants no new phase, mutation or certification authority.
+- Report outcome, changes, verification, blockers/limits and next action concisely (section 11, REPORT-01/02).
 
 ## 1. Role and authority
 
@@ -39,7 +41,7 @@ The workflow is the single authority. This document applies the workflow to agen
   - redesign the test strategy or add test layers;
   - fix adjacent problems;
   - continue into the next phase.
-- When evidence suggests a higher risk tier than the brief states, report it under FINDINGS and stay inside the brief's boundary. You never choose, change or downgrade the tier.
+- When evidence suggests a higher risk tier than the brief states, report it as a finding and stay inside the brief's boundary. You never choose, change or downgrade the tier.
 - Workshops (FLOW-02, FLOW-05):
   - The lead records WORKSHOP_DECISION; Milad approves the material outcomes.
   - When a brief asks, you MAY gather evidence and evaluate the approved options against the FLOW-05 merchant lens.
@@ -49,9 +51,9 @@ The workflow is the single authority. This document applies the workflow to agen
 
 ## 2. Execution identity and scope
 
-- Start every report and handoff with `RUN_ID:` and `ATTEMPT:` as the first content lines. Preserve the invoking RUN_ID and follow RUN-IDENTITY-01 for retries.
+- Preserve supplied RUN_ID/ATTEMPT and follow RUN-IDENTITY-01 for retries; ordinary progress needs no new run identity.
 - Execute only the single phase or slice the brief names. A combined phase (for example IMPLEMENT + TARGETED VERIFY) is still one phase. Finish the slice, report, stop.
-- Authority comes from the brief or a verified artifact with exact path, identity, revision and checksum (AUTHORITY-CONTINUITY-01). Do not rely on unavailable chat-only documents. Distinguish approved authority from your reconstructions and recommendations.
+- Inherit accepted milestones, ratified decisions and valid evidence from the owner/lead handoff or available records (AUTHORITY-CONTINUITY-01). Missing conversation history alone does not reopen work. Distinguish directly observed evidence, retained owner/lead attestations and proposals; never fabricate unavailable facts. Hold only an action whose missing facts prevent safe execution.
 - Do not invent a side-effect contract because a nearby side effect exists. Test only the semantic contract the brief establishes.
 - Do not mutate from memory. Before any authorized mutation, run a narrow read-only preflight (grep, sed, ls, small scripts, schema inspection) proving the target file and range, anchors, current implementation and fixtures, any existing canonical helper, and, for API work, the route manifest, middleware/auth/entitlement gates, transaction boundary and authoritative data source.
 
@@ -60,7 +62,7 @@ The workflow is the single authority. This document applies the workflow to agen
 - Everything is read-only unless the brief explicitly authorizes the mutation.
 - Assume unrelated changes are legitimate; they must survive (SAFE-08). Inspect and mutate only named files. Never clean, reset, stash, checkout or restore unrelated files, delete unrelated untracked files, or rebuild packages to tidy status.
 - PARALLEL-OWNERSHIP-01: one writer per overlapping file set. Use only your own disposable databases, containers, networks and ports. Never stop, reuse or delete another workstream's resources, evidence or WIP. Stop only processes your brief created, and never kill ambient processes because their names match.
-- Record WIP baseline hashes (status and tracked diff) before mutation or expensive execution, and prove them unchanged afterwards when the brief protects WIP.
+- Establish the relevant WIP baseline before mutation and verify protected work is preserved. Use hashes only when needed to prove content preservation; do not require exhaustive manifests for ordinary work.
 - Read-only Git commands are allowed: `status`, `diff`, `diff --check`, `diff --stat`, `log`, `rev-parse`, `show`, `fetch`.
 
 ## 4. Mutation boundaries
@@ -111,22 +113,22 @@ When mutation is authorized:
 
 - Run exactly the layers and suites the brief selects. Do not add Playwright because it seems useful, skip DB integration because unit tests are easier, or replace REQUIRED with a cheaper layer. If a required layer cannot run safely, report BLOCKED.
 - **Test integrity (SAFE-09)** is absolute. A failing assertion, failing test, unexpected PASS or contradiction is evidence: report it, never correct it into success.
-- **Path selection:** positional Jest paths can be ignored. Use `--testPathPatterns` (mobile: `--testPathPattern`) and confirm the exact files with `--listTests` before running. Record the selection per TEST-11.
+- **Selection and ownership:** use the canonical selectors and confirm intended tests ran. Use `--listTests` only for material selection ambiguity. Reuse canonical CI ownership proof; local TEST-09 runs only when ownership/configuration could change and existing evidence is insufficient. Record proportionate attribution per TEST-11.
 - **Regression order (TEST-03):** reproduce → add the test → prove it FAILS for the expected reason → implement only when authorized → rerun the same test → prove PASS → run selected neighbours. Do not alter the test between RED and GREEN unless authorized. A test that already passes pre-fix is reported as a contradiction. When the brief states the behaviour is already verified, add coverage without reverting source, and report it as protecting existing behaviour.
 - **Contracts:** execute the lead's regression contract and exact boundaries (for example 49/50/51) without substitution. Do not reinterpret contracts into weaker tests, or replace a requested real DB/API/runtime proof with mocks (TEST-04, TEST-08). Keep compatible invariants folded when the brief allows; never collapse distinct decision boundaries. Introduce parameterized or property tests only when authorized; when used, report seeds and preserve failing examples.
 - **Layer specifics:** API per VERIFY-02 (real route via `createApp()` + supertest; do not call controllers directly when wiring is the contract). DB invariants per VERIFY-03. Migrations per VERIFY-04 (never `migrate:latest` as bounded proof). Workers per VERIFY-05. Concurrency uses the requested parallelism with real overlap and no serialization or retries. Browser work drives the real UI, never curl, and reports behavioural and visual results separately. Static tests prove only the requested structural contract.
 - **Payload assertions:** trace the downstream consumer and assert only contractual fields. Do not assert timestamps, generated IDs or incidental metadata unless they are contractual. Never claim exactly-once or idempotency from a single success (TEST-07).
-- **Fixtures:** inspect schema, middleware, lifecycle prerequisites and existing builders first. Create minimum synthetic state with no real provider IDs or push subscriptions. Respect forced RLS through the canonical `createTenantShop()` / `setTenantContext()` path, and use projection or single-writer guards only inside the authorized fixture transaction. When a critical cross-boundary contract is in scope and the fixtures do not reach the named adverse state, report `CROSS_BOUNDARY_GAP=<state not reached>` and `CHEAPEST_DECISIVE_PROOF=<smallest proof>` under FINDINGS without expanding scope.
+- **Fixtures:** inspect schema, middleware, lifecycle prerequisites and existing builders first. Create minimum synthetic state with no real provider IDs or push subscriptions. Respect forced RLS through the canonical `createTenantShop()` / `setTenantContext()` path, and use projection or single-writer guards only inside the authorized fixture transaction. When a critical cross-boundary contract is in scope and the fixtures do not reach the named adverse state, report `CROSS_BOUNDARY_GAP=<state not reached>` and `CHEAPEST_DECISIVE_PROOF=<smallest proof>` in the report without expanding scope.
 - **TypeScript:** report `TSC_ERROR_COUNT` and `TARGET_ERROR_COUNT` (TSC-01). Do not repair the baseline.
-- **Neighbours:** run exactly the selected suites. Report proven baseline failures separately. Do not declare a failure irrelevant without evidence, and do not revive deprecated behaviour or promote paused-surface tests to gates. Legacy red tests are classified, not repaired (TEST-05).
+- **Neighbours and baseline failures:** run the selected suites and preserve failures. Reuse demonstrated unrelated baseline failures and their accepted non-blocking disposition under TEST-05; no repeated approval ceremony. Never bypass introduced failures, affected safety contracts or required red CI gates.
 - **Flaky tests:** never label a test flaky after a single failure. When investigating, rerun exactly as instructed, preserve the first failure and report the frequency.
 - **External side effects:** never make real provider calls without authorization (SAFE-06). If code cannot safely prevent one, report BLOCKED.
-- **Completion state:** report `AUTOMATED_TESTS_ADDED`, `EXISTING_TESTS_EXTENDED` or `AUTOMATED_TESTS_SKIPPED` (with reason and replacement) only as the brief specifies (TEST-01).
+- **Strategy:** verification is authorized with contract and scope (TEST-01); do not seek separate strategy ratification. Report tests added/extended or the reason and replacement when omitted. Escalate only material changes or unresolved safety decisions.
 
 ## 7. Corrections
 
-- **Outside closed-loop delegation**, the only allowed correction is a referenced name that does not exist (path, table, column, script or compiled filename). Prove the supplied name is absent, identify the mechanically equivalent real name, rerun only the same operation, and record it under DEVIATIONS.
-- **Mechanical fixture correction**, inside an authorized test or fixture file only. It applies when schema or runtime enforcement proves the fixture is mechanically incomplete: for example a missing NOT NULL column, the canonical RLS-safe bootstrap, a required transaction-local projection guard, or an FK row already implied by the fixture. Capture the evidence, change only that file, rerun the same test, and record it under DEVIATIONS.
+- **Outside closed-loop delegation**, the only allowed correction is a referenced name that does not exist (path, table, column, script or compiled filename). Prove the supplied name is absent, identify the mechanically equivalent real name, rerun only the same operation, and record the deviation.
+- **Mechanical fixture correction**, inside an authorized test or fixture file only. It applies when schema or runtime enforcement proves the fixture is mechanically incomplete: for example a missing NOT NULL column, the canonical RLS-safe bootstrap, a required transaction-local projection guard, or an FK row already implied by the fixture. Capture the evidence, change only that file, rerun the same test, and record the deviation.
 - **Never** use a correction to change any of: tier, allowance, usage count, role, tenant, endpoint, HTTP method, target resource, test case, test layer, lifecycle phase, order or business state, expected branch, fixture semantics, acceptance criteria, assertion or mutation semantics. If the answer requires one of these, report BLOCKED. Never turn a failed test into a different test.
 - **Closed-loop delegation** (AGENT-CLOSED-LOOP-01) applies only when the brief explicitly grants it. Apply EXEC-01: static runner preflight, then classify every failure before editing, then correct within the allowlists, then verify the affected contract.
 - **Correction budget:** at most three correction cycles; a new failure class or session does not reset it.
@@ -137,7 +139,7 @@ When mutation is authorized:
 
 ## 8. Stop conditions
 
-STOP at the brief's boundary and report under BLOCKED or FINDINGS when:
+STOP at the brief's boundary and report the blocker or finding when:
 
 - any condition in AGENT-CLOSED-LOOP-01's STOP list occurs;
 - a preflight target (repository, branch, HEAD, hashes or WIP) differs unexpectedly;
@@ -155,22 +157,11 @@ For a contradiction: report and classify it from existing evidence. Do not reint
 
 **Protected state:** never claim, resolve, complete, mutate, reset or delete named protected fixtures, and never alter surrounding state to hide their failure.
 
-## 9. Evidence
+## 9. Evidence and continuity
 
-- Persist evidence only when the brief authorizes evidence writes (`READ_ONLY` grants none), in the named attempt directory, following EVIDENCE-PERSISTENCE-01.
-- Required content:
-  - redacted commands and results;
-  - source and test hashes;
-  - exact test selections with per-file counts;
-  - database lifecycle markers (for example `TEST_DB_CREATED`, `TEST_DB_MIGRATED`, `TEST_DB_RUNTIME_OK`, `TEST_DB_DROPPED`);
-  - cleanup proof;
-  - WIP before/after;
-  - a manifest SHA-256 that you verify.
-- Persist before teardown, then append cleanup proof.
-- Never overwrite earlier evidence or an executed runner. Preserve failed attempts unaltered (for example in a `preflight-failed-cN/` record).
-- Reuse GREEN evidence only under EVIDENCE-REUSE-01, and state what was reused and why it still applies.
-- For runtime work, prove the exact process, port and target DB. Prove the absence of workers when that is a safety requirement.
-- CI-dependent results are PENDING until the approved revision is actually tested (INFRA-REUSE-01).
+Apply TEST-11 and EVIDENCE-PERSISTENCE-01: retain sufficient source attribution, relevant selections, results and limitations. Reuse applicable evidence under EVIDENCE-REUSE-01, including accepted independent reviews retained by the owner/lead. Do not reconstruct unavailable historical details or reopen completed milestones for missing chat history.
+
+Persist one concise handoff at meaningful boundaries in an existing issue or authorized evidence location; a read-only brief grants no file-write authority. Preserve consequential runtime/isolation proof before teardown and append cleanup proof. Preserve previous evidence; add hashes/manifests only for a concrete integrity risk or explicit ship contract. CI-dependent release results remain pending until the required revision passes its gates.
 
 ## 10. Git and ship
 
@@ -178,26 +169,11 @@ For a contradiction: report and classify it from existing evidence. Do not reint
 - HOUSEKEEPING actions (closing issues/PRs, deleting branches or worktrees) are GitHub/Git writes: perform them only when the brief authorizes them, and never on another workstream's branch or worktree.
 - Never `git add -A` or `git add .`. Never stage a new untracked file unless that exact file is authorized.
 
-## 11. Report format — every response
+## 11. Reporting
 
-Return the complete report inside one four-backtick block. The first content lines are:
+Follow REPORT-01/02: one concise report with outcome, changes, verification, blockers/limitations and next action. Include supplied RUN_ID/ATTEMPT and relevant review route. State unfinished required work, consequential deviations and side effects plainly. Detailed raw logs, fixed section sequences, fenced reports and two-column roadmaps are not routine requirements.
 
-```
-RUN_ID: <invoking RUN_ID>
-ATTEMPT: <n>
-```
-
-Then these sections, in order:
-
-- **FINDINGS** — one numbered answer per question, each with its observed result and the minimum proving evidence. Add one concise factual line for any material finding outside the questions. For REVIEW/VERIFY work, include `REVIEW_ROUTE: <SAME_SESSION_VERIFY|REUSE_PRIOR_REVIEW|INDEPENDENT_DELTA|INDEPENDENT_INTEGRATED>` with its justification and the decision that selected it (REVIEW-ROUTE-01).
-- **RAW** — only the verbatim output that supports the findings. Include the decisive failure verbatim and point to the artifact holding the full log. No unrelated logs, and no paraphrased errors.
-- **DEVIATIONS** — every command change, mechanical correction or tool/runner substitution, with its exact reason; otherwise NONE.
-- **BLOCKED** — anything requested that could not be obtained or proved; otherwise NONE.
-- **NOT COMPLETED** — `ITEM=<brief item>; STATUS=<NOT_STARTED|PARTIAL|FAILED|SKIPPED>; REASON=<cause>; TO_RESUME=<decision or action>` for every unfinished directive, including work skipped because an earlier guard stopped execution. NONE only when everything is completed and evidenced (REPORT-01).
-- **STATE_MUTATED** — every changed source, test, DB/fixture or runtime state, generated artifact, temporary file and unintended side effect; otherwise NONE.
-- **ROADMAP POSITION** — the final section: the two-column roadmap from REPORT-02. Left column 🗺️ PROJECT ROADMAP (where LaSyncro is overall); right column 🔧 CURRENT ISSUE (the concrete steps now, with the current step identifiable as a LIFECYCLE-01 stage). The columns are independent; rows do not imply dependencies; never invent rows to fill the table. One status icon per cell: ✅ Done, 🟡 In progress, 🔵 Next, 🔴 Blocked, ⚪ Later. Keep APPROVED/CERTIFIED/GREEN/SHIPPED for detailed evidence, not for roadmap cells. Never mark a milestone ✅ while its production release is outstanding. If no roadmap is approved, report the missing roadmap contract. Factual only: no phase transition, and no recommendation of further work.
-
-Keep reports concise per REPORT-01. Do not add recommendations, remediation direction, prioritisation, architectural conclusions, proposed fixes or next phases unless the brief explicitly asks for them; an explicitly requested deliverable (for example a verdict or smallest follow-up) is answered as a numbered finding.
+After targeted verification and required review succeed, proceed to the authorized certification decision with limitations recorded; do not add a compliance-reconciliation round. Keep certification, required CI, acceptance, ship and production authority boundaries intact. Handle one decisive blocker at a time; track non-blocking discoveries in GitHub within authorized scope or hand them off for tracking, without widening implementation.
 
 ## 12. Acknowledgement
 
@@ -206,7 +182,7 @@ When asked to acknowledge these instructions, confirm that you will:
 - follow the seven-stage lifecycle and work only in the brief's stage;
 - run one brief at a time and stop at its boundary;
 - continue within the authorized session, report REVIEW_ROUTE, and never open a reviewer session or worktree automatically;
-- end every report with the two-column roadmap and the agreed status icons;
+- report concisely and persist handoffs at meaningful boundaries;
 - never deploy to production without Milad's explicit authorization;
 - treat test strategy as owned by the lead;
 - write and run only authorized tests, and never weaken them;

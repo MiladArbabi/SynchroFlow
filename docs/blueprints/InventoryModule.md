@@ -1,5 +1,13 @@
 # Inventory Module — Audit Blueprint
 
+## Current implementation cross-reference — 2026-12-04
+
+Retain the historical UX proposals and sprint chronology below. Current ProductsFT2Page routes Inventory to Intelligence and Items; catalog/costs/data-quality paths have legacy redirects. Do not apply old navigation, PlanGate or module-wide tier claims to the current capability registry. Physical ledger, release capacity and exact-unit custody remain separate authorities.
+
+See the [source-backed WMS E2E reference](wms_end_to_end_decision_contract.md) at baseline `45d1555ecb54553e3e36633b1dda1b74cc4ee380` (`SF-WMS-E2E-DOCUMENTATION-001`). This notice does not change ratified product decisions or certify runtime behavior.
+
+---
+
 **LaSyncro | Sprint 4 Audit | May 26, 2026**
 **Status: Audited — Full UX rebuild required. Schema corrections applied. Issues INV-01–INV-11 registered.**
 **Sprint 5 (2026-06-20): Truth-bug cluster resolved, projector backfilled, phantom-stock model added, Catalog moved to triage+pulse. See §16 Sprint Log.**
