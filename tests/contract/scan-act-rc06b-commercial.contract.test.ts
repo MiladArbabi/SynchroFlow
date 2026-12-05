@@ -35,7 +35,7 @@ test('recount recovery is exactly two authenticated, actor-scoped evidence route
  const resolve = service.slice(service.indexOf('export async function resolveRecountOperation'));
  const body = resolve.slice(0, resolve.indexOf('\n}\n') + 2);
  // Actor-scoped: task lock, active membership, the actor's own prior evidence.
- expect(body).toMatch(/lockTask\(trx, shopId, req\.task_id\)/);
+ expect(body).toMatch(/lockTask\(trx, shopId, req\.task_id, req\.action\)/);
  expect(body).toMatch(/membership\(trx, shopId, actorId, true\)/);
  expect(body).toMatch(/evidence\(trx, shopId, actorId, req\.operation_id\)/);
  // Read-only for counts: the only write is the terminal non-commitment record.

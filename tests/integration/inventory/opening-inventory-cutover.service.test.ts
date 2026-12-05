@@ -308,7 +308,34 @@ async function startShop(fixture: Fixture) {
       createdBy: fixture.ownerId,
       assignedTo: fixture.operatorId,
     },
-    { readLocationPage: emptyMappedLocationReader }
+    {
+      // Supply location-scoped evidence for the same synthetic quantities
+      // used by these legacy cutover cases. Aggregate expectations alone
+      // are no longer the comparison source (OC-05).
+      readLocationPage: async ({ variables }) => {
+        const rows = await withTenant(fixture.shopId, (trx) =>
+          trx('external_product_identity_map as identity')
+            .leftJoin('shopify_opening_inventory_expectations as expectation', function () {
+              this.on('expectation.shop_id', '=', 'identity.shop_id')
+                .andOn('expectation.lasyncro_variant_id', '=', 'identity.lasyncro_variant_id');
+            })
+            .where({ 'identity.shop_id': fixture.shopId, 'identity.platform': 'shopify' })
+            .select('identity.external_inventory_item_id', 'identity.external_variant_id', 'expectation.expected_quantity')
+        );
+        const page: any = await emptyMappedLocationReader({ shopId: fixture.shopId, variables });
+        page.data.location.inventoryLevels.nodes = rows.map((row: any) => ({
+          id: `gid://shopify/InventoryLevel/${row.external_inventory_item_id}`,
+          isActive: true,
+          item: {
+            id: `gid://shopify/InventoryItem/${row.external_inventory_item_id}`,
+            tracked: true,
+            variant: { id: row.external_variant_id },
+          },
+          quantities: [{ name: 'on_hand', quantity: Number(row.expected_quantity ?? 0) }],
+        }));
+        return page;
+      },
+    }
   );
 }
 
@@ -416,8 +443,9 @@ async function makePositiveReview(
 
   await withTenant(
     fixture.shopId,
-    (trx) =>
+    async (trx) =>
       recordCount(trx, {
+        recovery: { operation_id: crypto.randomUUID(), claim_generation: String((await trx('inventory_recount_tasks').where({ shop_id: fixture.shopId, recount_task_id: first.recount_task_id }).first('claim_generation')).claim_generation) },
         shopId: fixture.shopId,
         recountTaskId:
           first.recount_task_id,
@@ -2756,7 +2784,7 @@ describe('GRILL-05 — real WMS route + middleware + Postgres cutover proof', ()
             `Bearer ${token}`
           )
           .send({
-            accept_physical_truth: false,
+            accept_physical_truth: true,
           });
 
       // GH-1179: this fixture has no stable Shopify Shop GID; the modern

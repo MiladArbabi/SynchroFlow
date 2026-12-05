@@ -316,8 +316,9 @@ async function countOpeningBin(fixture: Fixture, recountTaskId: string, quantity
         shopId: fixture.shopId, recountTaskId, lasyncroVariantId: fixture.variantId, addedBy: fixture.operatorId,
       })
     );
-    await withTenant(fixture.shopId, (trx) =>
+    await withTenant(fixture.shopId, async (trx) =>
       recordCount(trx, {
+        recovery: { operation_id: crypto.randomUUID(), claim_generation: String((await trx('inventory_recount_tasks').where({ shop_id: fixture.shopId, recount_task_id: recountTaskId }).first('claim_generation')).claim_generation) },
         shopId: fixture.shopId, recountTaskId, recountLineId: line.recount_line_id,
         countedQuantity: quantity, countMethod: 'bin_quantity', countedBy: fixture.operatorId,
       })
