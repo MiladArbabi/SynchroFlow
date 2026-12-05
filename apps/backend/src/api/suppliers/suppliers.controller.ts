@@ -524,8 +524,6 @@ export async function httpSearchVariants(req: Request, res: Response) {
             .andWhereRaw('m.external_variant_id ~ ?', [PO_SHOPIFY_VARIANT_GID_PATTERN])
             .andWhereRaw('m.external_product_id ~ ?', [PO_SHOPIFY_PRODUCT_GID_PATTERN]);
         })
-        .whereNotNull('v.sku')
-        .whereNot('v.sku', '')
         .select('v.lasyncro_variant_id', 'v.sku', 'v.title', 'v.unit_cost', 'v.image_url', 'p.title as product_title')
         .orderBy('v.sku', 'asc')
         .limit(30);

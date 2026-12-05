@@ -365,6 +365,40 @@ describe('GH-1262 S1 R10 — Create PO frontend behaviour', () => {
     return within(dialog).getAllByLabelText(/unit cost/i)[1] as HTMLInputElement;
   }
 
+  it.each([
+    ['empty', '', 'click'],
+    ['null', null, 'click'],
+    ['empty', '', 'keyboard'],
+    ['null', null, 'keyboard'],
+  ])('SKU-less %s SKU (%s) selected by %s can be submitted', async (_label, sku, method) => {
+    const variant = { ...ZERO_COST_VARIANT, sku, title: 'SKU-less variant', product_title: 'SKU-less Product' };
+    const onCreatePo = jest.fn().mockResolvedValue(undefined);
+    renderSourcing({ onCreatePo, onSearchVariants: jest.fn().mockResolvedValue([variant]) });
+    const dialog = await openPrefilledDialog();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /add line item/i }));
+    const search = within(dialog).getByLabelText(/product \/ sku/i);
+    fireEvent.change(search, { target: { value: 'SKU-less' } });
+    const option = await within(dialog).findByText(variant.product_title);
+    if (method === 'keyboard') {
+      // jsdom has no layout/scroll implementation; keep the real key handling.
+      option.parentElement!.parentElement!.scrollIntoView = jest.fn();
+      fireEvent.keyDown(search, { key: 'ArrowDown' });
+      fireEvent.keyDown(search, { key: 'Enter' });
+    } else {
+      fireEvent.click(option);
+    }
+    fireEvent.change(within(dialog).getAllByLabelText(/qty/i)[1], { target: { value: '2' } });
+    fireEvent.click(createPoButton(dialog));
+
+    await waitFor(() => expect(onCreatePo).toHaveBeenCalledTimes(1));
+    expect(onCreatePo.mock.calls[0][0].line_items[1]).toEqual(expect.objectContaining({
+      lasyncro_variant_id: variant.lasyncro_variant_id,
+      description: variant.product_title,
+      quantity_ordered: 2,
+    }));
+  });
+
   it('S1-R10-10: a selected variant with a known zero cost submits an explicit zero', async () => {
     const onCreatePo = jest.fn().mockResolvedValue(undefined);
     const onSearchVariants = jest.fn().mockResolvedValue([ZERO_COST_VARIANT]);

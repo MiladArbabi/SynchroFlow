@@ -1223,10 +1223,10 @@ async function searchIds(token: string, q?: string): Promise<string[]> {
 async function relabelVariant(
   shopId: number,
   variantId: string,
-  fields: { sku?: string; title?: string; productTitle?: string },
+  fields: { sku?: string | null; title?: string; productTitle?: string },
 ): Promise<void> {
   await withTenant(shopId, async (trx) => {
-    const patch: Record<string, string> = {};
+    const patch: Record<string, string | null> = {};
     if (fields.sku !== undefined) patch.sku = fields.sku;
     if (fields.title !== undefined) patch.title = fields.title;
     if (Object.keys(patch).length) {
@@ -1318,19 +1318,28 @@ describe('GH-1262 S1 H1 — PO variant picker eligibility', () => {
     expect(await searchIds(other.ownerToken, 'H1-SHARED')).toEqual([foreign]);
   });
 
-  it('R-H1-06: SKU/title/product-title search, nonempty SKU, ordering and the 30 limit survive, with eligibility before LIMIT', async () => {
+  it('R-H1-06: SKU/title/product-title search includes empty/null SKUs, preserving ordering and the 30 limit with eligibility before LIMIT', async () => {
     const tenant = await createTenant('s1-h1-search');
 
     const bySku = await createShopifyVariant(tenant.shopId);
     const byTitle = await createShopifyVariant(tenant.shopId);
     const byProduct = await createShopifyVariant(tenant.shopId);
     const emptySku = await createShopifyVariant(tenant.shopId);
+    const nullSku = await createShopifyVariant(tenant.shopId);
     await relabelVariant(tenant.shopId, bySku, { sku: 'H1-C-NEEDLE-SKU' });
     await relabelVariant(tenant.shopId, byTitle, { sku: 'H1-B', title: 'Blue needle variant' });
     await relabelVariant(tenant.shopId, byProduct, { sku: 'H1-A', productTitle: 'Needle Product' });
     await relabelVariant(tenant.shopId, emptySku, { sku: '', title: 'needle without sku' });
+    await relabelVariant(tenant.shopId, nullSku, { sku: null, productTitle: 'Needle with null SKU' });
 
-    expect(await searchIds(tenant.ownerToken, 'needle')).toEqual([byProduct, byTitle, bySku]);
+    // PostgreSQL ASC keeps empty SKUs first and null SKUs last. No stock
+    // is seeded: catalog eligibility must not depend on warehouse quantity.
+    expect(await searchIds(tenant.ownerToken, 'needle')).toEqual([emptySku, byProduct, byTitle, bySku, nullSku]);
+    const supplierId = await createSupplier(tenant.shopId);
+    for (const id of [emptySku, nullSku]) {
+      const res = await postPo(tenant.ownerToken, { supplier_id: supplierId, line_items: [line(id)] });
+      expect(res.status).toBe(201);
+    }
 
     // 31 ineligible variants sort ahead of 31 eligible ones; a LIMIT applied
     // before eligibility would return none of the eligible variants.

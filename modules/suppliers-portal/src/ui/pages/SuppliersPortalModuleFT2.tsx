@@ -947,7 +947,7 @@ function CreatePoDialog({
                         const v = variantOptions[focusedOptionIndex];
                         setLineItems((prev) => prev.map((i) => i.key === item.key ? {
                           ...i,
-                          description: v.sku ?? v.title ?? '',
+                          description: v.sku || v.title || v.product_title || '',
                           lasyncro_variant_id: v.lasyncro_variant_id,
                           sku: v.sku,
                           product_title: v.product_title,
@@ -1007,7 +1007,7 @@ function CreatePoDialog({
                           onClick={() => {
                             setLineItems((prev) => prev.map((i) => i.key === item.key ? {
                               ...i,
-                              description: v.sku ?? v.title ?? '',
+                              description: v.sku || v.title || v.product_title || '',
                               lasyncro_variant_id: v.lasyncro_variant_id,
                               sku: v.sku,
                               product_title: v.product_title,
