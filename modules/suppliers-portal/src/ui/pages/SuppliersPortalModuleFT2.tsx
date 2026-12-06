@@ -95,6 +95,7 @@ export type PoLineItem = {
   sku: string | null;
   image_url: string | null;
   product_title: string | null;
+  variant_title?: string | null;
 };
 
 export type Supplier = {
@@ -568,6 +569,13 @@ function parseOptionalSupplierInteger(text: string): number | undefined | null {
 // CREATE PO DIALOG
 // ─────────────────────────────────────────────
 
+function productVariantName(item: { product_title?: string | null; variant_title?: string | null; description?: string }): string {
+  const product = item.product_title?.trim();
+  const variant = item.variant_title?.trim();
+  return [product, variant && variant !== 'Default Title' && variant !== product ? variant : null]
+    .filter(Boolean).join(' · ') || item.description || 'Unknown product';
+}
+
 type LineItemDraft = {
   key: number;
   description: string;
@@ -576,6 +584,7 @@ type LineItemDraft = {
   lasyncro_variant_id?: string | null;
   sku?: string | null;
   product_title?: string | null;
+  variant_title?: string | null;
   image_url?: string | null;
 };
 type VariantOption = { 
@@ -649,6 +658,33 @@ function CreatePoDialog({
   const [error, setError] = useState<string | null>(null);
   const [variantOptions, setVariantOptions] = useState<VariantOption[]>([]);
   const [variantSearch, setVariantSearch] = useState<Record<number, string>>({});
+  const searchRequest = useRef(0);
+  const activeSearchLine = useRef<number | null>(null);
+  const [searchLine, setSearchLine] = useState<number | null>(null);
+  const [searchPending, setSearchPending] = useState(false);
+  function clearVariantSearch() {
+    searchRequest.current += 1;
+    activeSearchLine.current = null;
+    setSearchLine(null);
+    setSearchPending(false);
+    setVariantOptions([]);
+    setFocusedOptionIndex(-1);
+  }
+  async function searchVariantLine(key: number, q: string) {
+    const request = ++searchRequest.current;
+    activeSearchLine.current = key;
+    setSearchLine(key);
+    setSearchPending(true);
+    setVariantOptions([]);
+    setFocusedOptionIndex(-1);
+    const results = await onSearchVariants(q);
+    if (request === searchRequest.current && activeSearchLine.current === key) {
+      setVariantOptions(results);
+      setSearchPending(false);
+    }
+  }
+  useEffect(() => { if (!open) clearVariantSearch(); }, [open]);
+
   const [focusedOptionIndex, setFocusedOptionIndex] = useState(-1);
   // Ref for the dropdown container — used to auto-scroll focused option into view
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -711,7 +747,7 @@ function CreatePoDialog({
       expected_delivery_date: expectedDate || undefined,
       notes: notes.trim() || undefined,
       line_items: lineItems.map((item) => ({
-        description: (item.product_title ?? item.description).trim(),
+        description: productVariantName(item).trim(),
         quantity_ordered: Number(item.quantity_ordered.trim()),
         // Validated above: blank stays unknown (undefined); "0" is a known zero.
         unit_cost_cents: parseUnitCostCents(item.unit_cost_cents) ?? undefined,
@@ -890,7 +926,7 @@ function CreatePoDialog({
               <Box key={item.key} sx={{ display: 'flex', gap: 1, mb: 1, alignItems: 'flex-start' }}>
                 <Box sx={{ flex: 3, position: 'relative' }}>
                   {item.lasyncro_variant_id ? (
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, border: '1px solid', borderColor: 'divider', borderRadius: 1, px: 1.5, height: 40, overflow: 'hidden' }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, border: '1px solid', borderColor: 'divider', borderRadius: 1, px: 1.5, py: 0.5, minHeight: 40 }}>
                       {item.image_url ? (
                         <Box component="img" src={item.image_url} alt="" sx={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 0.5, flexShrink: 0 }} />
                       ) : (
@@ -899,11 +935,11 @@ function CreatePoDialog({
                         </Box>
                       )}
                       <Box sx={{ flex: 1, minWidth: 0 }}>
-                        <Typography variant="body2" fontWeight={600} noWrap>{item.product_title ?? item.description}</Typography>
+                        <Typography variant="body2" fontWeight={600} sx={{ overflowWrap: 'anywhere', lineHeight: 1.3 }}>{productVariantName(item)}</Typography>
                         {item.sku && <Typography variant="caption" color="text.secondary">{item.sku}</Typography>}
                       </Box>
                       <IconButton size="small" onClick={() => {
-                        setLineItems((prev) => prev.map((i) => i.key === item.key ? { ...i, lasyncro_variant_id: null, description: '', product_title: null, image_url: null, sku: null } : i));
+                        setLineItems((prev) => prev.map((i) => i.key === item.key ? { ...i, lasyncro_variant_id: null, description: '', product_title: null, variant_title: null, image_url: null, sku: null } : i));
                         setVariantSearch((p) => ({ ...p, [item.key]: '' }));
                       }} sx={{ flexShrink: 0 }}>
                         <XCircle size={14} />
@@ -916,9 +952,9 @@ function CreatePoDialog({
                     fullWidth
                     autoComplete="off"
                     value={variantSearch[item.key] ?? item.description}
-                    error={(variantSearch[item.key]?.length ?? 0) > 0 && !item.lasyncro_variant_id && variantOptions.length === 0}
+                    error={(variantSearch[item.key]?.length ?? 0) > 0 && searchLine === item.key && !searchPending && !item.lasyncro_variant_id && variantOptions.length === 0}
                     helperText={
-                      (variantSearch[item.key]?.length ?? 0) > 0 && !item.lasyncro_variant_id && variantOptions.length === 0
+                      (variantSearch[item.key]?.length ?? 0) > 0 && searchLine === item.key && !searchPending && !item.lasyncro_variant_id && variantOptions.length === 0
                         ? (
                           <span>
                             Not linked to Shopify catalog —{' '}
@@ -935,7 +971,7 @@ function CreatePoDialog({
                         : undefined
                     }
                     onKeyDown={(e) => {
-                      if (!variantOptions.length) return;
+                      if (searchLine !== item.key || !variantOptions.length) return;
                       if (e.key === 'ArrowDown') {
                         e.preventDefault();
                         setFocusedOptionIndex((i) => Math.min(i + 1, variantOptions.length - 1));
@@ -951,28 +987,22 @@ function CreatePoDialog({
                           lasyncro_variant_id: v.lasyncro_variant_id,
                           sku: v.sku,
                           product_title: v.product_title,
+                          variant_title: v.title,
                           image_url: v.image_url,
                           unit_cost_cents: variantCostText(v.unit_cost),
                         } : i));
                         setVariantSearch((p) => ({ ...p, [item.key]: '' }));
-                        setVariantOptions([]);
-                        setFocusedOptionIndex(-1);
+                        clearVariantSearch();
                       } else if (e.key === 'Escape') {
-                        setVariantOptions([]);
-                        setFocusedOptionIndex(-1);
+                        clearVariantSearch();
                       }
                     }}
                     onBlur={() => {
-                      // Delay clear so click on dropdown option registers first
-                      setTimeout(() => {
-                        setVariantOptions([]);
-                        setFocusedOptionIndex(-1);
-                      }, 150);
+                      clearVariantSearch();
                     }}
                     onFocus={async () => {
                       if (!item.lasyncro_variant_id) {
-                        const results = await onSearchVariants(variantSearch[item.key] ?? '');
-                        setVariantOptions(results);
+                        await searchVariantLine(item.key, variantSearch[item.key] ?? '');
                       }
                     }}
                     onChange={async (e) => {
@@ -982,14 +1012,13 @@ function CreatePoDialog({
                       updateLineItem(item.key, 'description', q);
                       setLineItems((prev) => prev.map((i) => i.key === item.key ? { ...i, lasyncro_variant_id: null } : i));
                       if (q.length >= 1) {
-                        const results = await onSearchVariants(q);
-                        setVariantOptions(results);
+                        await searchVariantLine(item.key, q);
                       } else {
-                        setVariantOptions([]);
+                        clearVariantSearch();
                       }
                     }}
                   />
-                  {variantOptions.length > 0 && !item.lasyncro_variant_id && (
+                  {searchLine === item.key && variantOptions.length > 0 && !item.lasyncro_variant_id && (
                     <Box
                       ref={dropdownRef}
                       onMouseDown={(e) => e.preventDefault()}
@@ -1011,11 +1040,12 @@ function CreatePoDialog({
                               lasyncro_variant_id: v.lasyncro_variant_id,
                               sku: v.sku,
                               product_title: v.product_title,
+                              variant_title: v.title,
                               image_url: v.image_url,
                               unit_cost_cents: variantCostText(v.unit_cost),
                             } : i));
                             setVariantSearch((p) => ({ ...p, [item.key]: '' }));
-                            setVariantOptions([]);
+                            clearVariantSearch();
                           }}
                         >
                           {v.image_url ? (
@@ -1026,7 +1056,7 @@ function CreatePoDialog({
                             </Box>
                           )}
                           <Box>
-                            <Typography variant="body2" fontWeight={600} sx={{ lineHeight: 1.3 }}>{v.product_title ?? v.title ?? 'Unknown product'}</Typography>
+                            <Typography variant="body2" fontWeight={600} sx={{ lineHeight: 1.3 }}>{productVariantName({ product_title: v.product_title, variant_title: v.title })}</Typography>
                             {v.sku && <Typography variant="caption" color="text.secondary">{v.sku}</Typography>}
                           </Box>
                         </Box>
@@ -1619,7 +1649,7 @@ const LINE_FILTERS: Array<[LineFilterKey, string]> = [
   ['received', 'Fully received'],
 ];
 
-const lineProductName = (item: PoLineItem) => item.product_title ?? item.description;
+const lineProductName = (item: PoLineItem) => productVariantName(item);
 
 /**
  * WS-UX-01 S4 — in-memory line inspection: search product name or SKU,
@@ -2453,7 +2483,7 @@ function PoDetail({
                           </Box>
                         )}
                         <Box sx={{ minWidth: 0 }}>
-                          <Typography variant="body2" fontWeight={500} sx={{ fontSize: 13.5, lineHeight: 1.3 }}>{item.product_title ?? item.description}</Typography>
+                          <Typography variant="body2" fontWeight={500} sx={{ fontSize: 13.5, lineHeight: 1.3 }}>{productVariantName(item)}</Typography>
                           {item.sku && <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace', lineHeight: 1.3, display: 'block' }}>{item.sku}</Typography>}
                         </Box>
                       </Box>

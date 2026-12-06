@@ -263,7 +263,7 @@ function selectableCodes(codes: Iterable<string>, zones: readonly WarehouseZone[
   return new Set([...codes].filter((code) => isSelectableZone(zoneByCode.get(code))));
 }
 // ── ComponentPalette ─────────────────────────────────────────────────────────
-function ComponentPalette({ zones, codeSourceZones, unpositionedZones, onPlace, onCreateComponent, openItemRequest, onStockLocationAnchor, workspaceRef }: {
+function ComponentPalette({ zones, codeSourceZones, unpositionedZones, onPlace, onCreateComponent, openItemRequest, onStockLocationAnchor, onCreateOpenChange, workspaceRef }: {
   zones: WarehouseZone[];
   codeSourceZones: readonly Pick<WarehouseZone, 'location_code'>[];
   unpositionedZones: WarehouseZone[];
@@ -271,6 +271,8 @@ function ComponentPalette({ zones, codeSourceZones, unpositionedZones, onPlace, 
   onCreateComponent: (item: FloorPlanningComponentDefinition, locationCode: string) => Promise<void>;
   openItemRequest: { id: string; nonce: number } | null;
   onStockLocationAnchor: (node: HTMLDivElement | null) => void;
+  /** GH-1341 UX-14: lets the canvas hide coach marks while the create popover is open. */
+  onCreateOpenChange?: (open: boolean) => void;
   workspaceRef: { current: HTMLDivElement | null };
 }) {
   // Layout health — real checks computed from live zone state (WMS-FP-06).
@@ -285,6 +287,7 @@ function ComponentPalette({ zones, codeSourceZones, unpositionedZones, onPlace, 
   const handledOpenRequestNonceRef = useRef(0);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const placementAnchor = activeItem ? rowRefs.current.get(activeItem) : null;
+  useEffect(() => { onCreateOpenChange?.(activeItem !== null); }, [activeItem, onCreateOpenChange]);
 
   function cancelCreate() {
     if (creating) return;
@@ -1463,7 +1466,6 @@ export function CanvasEditor({
   // Anchored to Floor settings; opening the panel (either way) fulfils it.
   // Per-instance only — a refresh before bounds are set may show it again.
   const [dismissedGuidancePhase, setDismissedGuidancePhase] = useState<'boundary' | 'stock' | null>(null);
-  const [paletteOpenRequest, setPaletteOpenRequest] = useState<{ id: string; nonce: number } | null>(null);
   const [floorSettingsAnchorEl, setFloorSettingsAnchorEl] = useState<HTMLButtonElement | null>(null);
   const [stockLocationAnchorEl, setStockLocationAnchorEl] = useState<HTMLDivElement | null>(null);
 
@@ -1478,6 +1480,7 @@ export function CanvasEditor({
       (zone.zone_type === 'pick' || zone.zone_type === 'storage'),
   );
 
+  const [paletteCreateOpen, setPaletteCreateOpen] = useState(false);
   const showStockGuidance =
     warehouseRoot != null &&
     hasUsableWarehouseBounds(viewportRoot) &&
@@ -1492,8 +1495,11 @@ export function CanvasEditor({
         ? 'stock'
         : null;
 
+  // GH-1341 UX-14: a coach mark must never cover the create popover it points to.
   const guidanceAnchorEl =
-    guidancePhase === 'boundary'
+    paletteCreateOpen
+      ? null
+      : guidancePhase === 'boundary'
       ? floorSettingsAnchorEl
       : guidancePhase === 'stock'
         ? stockLocationAnchorEl
@@ -1503,14 +1509,6 @@ export function CanvasEditor({
     if (draftBlocked || pendingWrites > 0) return;
     setSelected(new Set());
     setFloorSettingsOpen(true);
-  };
-
-  const openStockLocationCreation = () => {
-    setDismissedGuidancePhase('stock');
-    setPaletteOpenRequest((current) => ({
-      id: 'pick',
-      nonce: (current?.nonce ?? 0) + 1,
-    }));
   };
 
   const fitCurrentWarehouse = useCallback(() => {
@@ -2541,8 +2539,9 @@ export function CanvasEditor({
           onUpdateZone?.(zone.location_code, { position_x: centreX, position_y: centreY });
         }}
         onCreateComponent={createPaletteComponent}
-        openItemRequest={paletteOpenRequest}
+        openItemRequest={null}
         onStockLocationAnchor={setStockLocationAnchorEl}
+        onCreateOpenChange={setPaletteCreateOpen}
         workspaceRef={workspaceRef}
       />
 
@@ -2633,13 +2632,13 @@ export function CanvasEditor({
                   <SpotlightCoachMark
                     title={
                       guidancePhase === 'boundary'
-                        ? 'Set your warehouse boundary'
-                        : 'Add where you keep your stock'
+                        ? 'Set your warehouse size'
+                        : 'Where do you keep your products?'
                     }
                     body={
                       guidancePhase === 'boundary'
-                        ? 'Click Floor settings above, then enter your warehouse Width and Depth. We’ll use this boundary to place Stock locations, optional aisles, and work areas such as Receiving, Packing and Shipping.'
-                        : 'Start with a Stock location — the place your team stores, counts and picks products. Add an aisle only if your warehouse uses them. You can then add Receiving, Packing, Shipping and other work areas as needed.'
+                        ? 'Enter the width and depth of your warehouse.'
+                        : 'Add a stock location. You can add aisles and other work areas later.'
                     }
                     isDismissed={
                       guidancePhase == null ||
@@ -2648,16 +2647,6 @@ export function CanvasEditor({
                     onDismiss={() => {
                       if (guidancePhase) setDismissedGuidancePhase(guidancePhase);
                     }}
-                    actionLabel={
-                      guidancePhase === 'boundary'
-                        ? 'Open Floor settings'
-                        : 'Add stock location'
-                    }
-                    onAction={
-                      guidancePhase === 'boundary'
-                        ? openFloorSettings
-                        : openStockLocationCreation
-                    }
                     direction={
                       guidancePhase === 'boundary'
                         ? 'up'

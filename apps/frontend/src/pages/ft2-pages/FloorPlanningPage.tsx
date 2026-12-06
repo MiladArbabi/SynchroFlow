@@ -9,6 +9,7 @@ import { printViaQz } from 'utils/qzPrint';
 import { FloorPlanningModuleFT2 } from '@lasyncro/floor-planning';
 import type { FloorPlanningMode, PrintSubmitResult } from '@lasyncro/floor-planning';
 import useConfig from 'hooks/useConfig';
+import { useOptionalToast } from '../../contexts/ToastContext';
 import { useFloorPlanning } from '../floor-planning/useFloorPlanning';
 import { useWarehouseGrid, useWarehouseGridOccupancy } from '../floor-planning/useWarehouseGrid';
 import { useBinLog } from '../floor-planning/useBinLog';
@@ -64,6 +65,7 @@ export default function FloorPlanningPage() {
   const { data: binLogData, isLoading: isBinLogLoading } = useBinLog(activeBinLog);
   const { data: binStatsData } = useBinStats(selectedBin);
   const createZone    = useCreateZone();
+  const toast = useOptionalToast();
   const deleteZone    = useDeleteZone();
   const deleteZones    = useDeleteZones();
   const duplicateZones = useDuplicateZones();
@@ -140,7 +142,13 @@ export default function FloorPlanningPage() {
             binStats={binStatsData}
             onBinSelect={setSelectedBin}
             variantFocusBins={variantFocusBins.length > 0 ? variantFocusBins : undefined}
-            onCreateZone={(payload) => createZone.mutateAsync(payload)}
+            onCreateZone={async (payload) => {
+              const created = await createZone.mutateAsync(payload);
+              // GH-1341 UX-09: brief confirmation for the first stock location;
+              // progress updates silently and the Ops Console stays closed.
+              if (minimumMappingReady === false && payload.type === 'bin' && payload.zone_type === 'pick') toast?.show('Stock location added', 'success');
+              return created;
+            }}
             onDeleteZone={(code) => deleteZone.mutateAsync(code)}
             onDeleteZones={(codes) => deleteZones.mutateAsync(codes)}
             onDuplicateZones={(payload) => duplicateZones.mutateAsync(payload)}

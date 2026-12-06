@@ -258,8 +258,8 @@ describe('GH-1179 central onboarding progression', () => {
     ];
     render(<OverviewPageFT2 />);
     expect(screen.getByText('Choose your Shopify location')).toBeInTheDocument();
-    expect(screen.queryByText('Build your floor.')).toBeNull();
-    expect(screen.queryByText('Set up floor planning →')).toBeNull();
+    expect(screen.queryByText('Map your warehouse')).toBeNull();
+    expect(screen.queryByText('Set up warehouse →')).toBeNull();
     expect(screen.getByText(`Next step · ${mockFirstEntryItems.findIndex(item => !item.complete) + 1} of ${mockFirstEntryItems.length}`)).toBeInTheDocument();
     const overview = within(screen.getByTestId('overview-module'));
     for (const item of mockFirstEntryItems) expect(overview.getByText(item.label)).toBeVisible();
@@ -282,7 +282,7 @@ describe('GH-1179 central onboarding progression', () => {
     const view = render(<OverviewPageFT2 />);
     expect(screen.getByText('Choose your Shopify location')).toBeInTheDocument();
     expect(screen.getByText(`Next step · ${mockFirstEntryItems.findIndex(item => !item.complete) + 1} of ${mockFirstEntryItems.length}`)).toBeInTheDocument();
-    expect(screen.queryByText('Set up floor planning →')).toBeNull();
+    expect(screen.queryByText('Set up warehouse →')).toBeNull();
     const overview = within(screen.getByTestId('overview-module'));
     for (const item of mockFirstEntryItems) expect(overview.getByText(item.label)).toBeVisible();
     expect(overview.queryByText('Print location barcodes')).not.toBeInTheDocument();
@@ -300,12 +300,12 @@ describe('GH-1179 central onboarding progression', () => {
       { key: 'first-entry-count', label: 'Count opening stock', complete: false },
     ];
     view.rerender(<OverviewPageFT2 />);
-    expect(screen.getByText('Build your floor.')).toBeInTheDocument();
+    expect(screen.getByText('Map your warehouse')).toBeInTheDocument();
     expect(screen.getByText(`Next step · ${mockFirstEntryItems.findIndex(item => !item.complete) + 1} of ${mockFirstEntryItems.length}`)).toBeInTheDocument();
     for (const item of mockFirstEntryItems) expect(overview.getByText(item.label)).toBeVisible();
     expect(overview.queryByText('Print location barcodes')).not.toBeInTheDocument();
     expect(overview.queryByText('Invite your pickers')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText('Set up floor planning →'));
+    fireEvent.click(screen.getByText('Set up warehouse →'));
     expect(mockNavigate).toHaveBeenCalledWith('/floor-planning?tab=setup&view=canvas');
   });
 });

@@ -375,6 +375,19 @@ async function confirmCleanExit(props: any) {
 }
 
 describe('GH-1241 S3C-M2 — grouped Receive counting', () => {
+  it('GH-1341 — the count screen names the variant and uses the shared two-column layout', async () => {
+    const store = canonicalStore(deliveryLines({ [LINE_A]: { variant_title: 'Dawn' } }));
+    await renderCounting(store);
+
+    const panel = currentPanel();
+    expect(within(panel).getByText('Widget A')).toBeInTheDocument();
+    expect(within(panel).getByText('Dawn')).toBeInTheDocument();
+    expect(within(panel).getByText('M2-A')).toBeInTheDocument();
+    const layout = within(panel).getByTestId('receive-count-layout');
+    expect(within(layout).getByPlaceholderText(M2.scanPlaceholder)).toBeInTheDocument();
+    expect(within(layout).getByRole('spinbutton', { name: M2.countInput })).toBeInTheDocument();
+  });
+
   it('G1 — a pending grouped Receive starts only through Start/claim, which writes no count; counting is focused, the brief is not', async () => {
     const store = canonicalStore(deliveryLines(), { job: { status: 'pending' } });
     const props = moduleProps(store);

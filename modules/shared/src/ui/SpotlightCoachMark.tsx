@@ -35,7 +35,7 @@ interface SpotlightCoachMarkProps {
    */
   floating?: boolean;
   /**
-   * Optional primary action rendered in place of "Got it". Both must be set;
+   * Optional primary action (instructional spotlights should omit it). Both must be set;
    * the X control stays dismiss-only.
    */
   actionLabel?: string;
@@ -127,18 +127,19 @@ export function SpotlightCoachMark({
           whiteSpace:nowrap, which a floating coach would otherwise inherit. */}
       <Typography
         sx={{
-          fontSize: 12, fontWeight: 300, color: 'var(--ink-3)', lineHeight: 1.5, mb: '10px',
+          fontSize: 12, fontWeight: 300, color: 'var(--ink-3)', lineHeight: 1.5, mb: hasAction ? '10px' : 0,
           whiteSpace: 'normal', overflowWrap: 'break-word', wordBreak: 'normal', maxWidth: '100%',
         }}
       >
         {body}
       </Typography>
 
-      {/* Got it (or the optional action) — Tier 2 ghost pill per modules-ux-playbook §2 */}
-      <Box
+      {/* GH-1341 UX-04: the X is the only dismissal; an optional action
+          renders as a Tier 2 ghost pill per modules-ux-playbook §2. */}
+      {hasAction && <Box
         component="button"
         type="button"
-        onClick={hasAction ? onAction : onDismiss}
+        onClick={onAction}
         sx={{
           ...BUTTON_RESET_SX,
           display: 'inline-flex', alignItems: 'center',
@@ -151,8 +152,8 @@ export function SpotlightCoachMark({
           '&:hover': { bgcolor: 'var(--accent-ghost)' },
         }}
       >
-        {hasAction ? actionLabel : 'Got it'}
-      </Box>
+        {actionLabel}
+      </Box>}
     </Box>
   );
 }

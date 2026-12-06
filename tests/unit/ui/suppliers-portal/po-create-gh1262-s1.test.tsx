@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 import SuppliersPortalModuleFT2, {
@@ -379,7 +379,7 @@ describe('GH-1262 S1 R10 — Create PO frontend behaviour', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: /add line item/i }));
     const search = within(dialog).getByLabelText(/product \/ sku/i);
     fireEvent.change(search, { target: { value: 'SKU-less' } });
-    const option = await within(dialog).findByText(variant.product_title);
+    const option = await within(dialog).findByText(`${variant.product_title} · ${variant.title}`);
     if (method === 'keyboard') {
       // jsdom has no layout/scroll implementation; keep the real key handling.
       option.parentElement!.parentElement!.scrollIntoView = jest.fn();
@@ -394,8 +394,34 @@ describe('GH-1262 S1 R10 — Create PO frontend behaviour', () => {
     await waitFor(() => expect(onCreatePo).toHaveBeenCalledTimes(1));
     expect(onCreatePo.mock.calls[0][0].line_items[1]).toEqual(expect.objectContaining({
       lasyncro_variant_id: variant.lasyncro_variant_id,
-      description: variant.product_title,
+      description: `${variant.product_title} · ${variant.title}`,
       quantity_ordered: 2,
+    }));
+  });
+
+  it('SF-IDENTITY: stale responses cannot replace Dawn and selection preserves its identity', async () => {
+    const dawn = { lasyncro_variant_id: 'local-dawn', sku: null, title: 'Dawn', product_title: 'The Complete Snowboard', unit_cost: null, image_url: null };
+    const ice = { ...dawn, lasyncro_variant_id: 'local-ice', title: 'Ice' };
+    let resolveOld!: (value: any[]) => void;
+    const old = new Promise<any[]>((resolve) => { resolveOld = resolve; });
+    const onSearchVariants = jest.fn((q: string) => q === 'Dawn' ? Promise.resolve([dawn]) : old);
+    const onCreatePo = jest.fn().mockResolvedValue(undefined);
+    renderSourcing({ onCreatePo, onSearchVariants });
+    const dialog = await openPrefilledDialog();
+    fireEvent.click(within(dialog).getByRole('button', { name: /add line item/i }));
+    const search = within(dialog).getByLabelText(/product \/ sku/i);
+    fireEvent.focus(search);
+    fireEvent.change(search, { target: { value: 'Dawn' } });
+    const option = await within(dialog).findByText('The Complete Snowboard · Dawn');
+    await act(async () => { resolveOld([ice]); await old; });
+    expect(within(dialog).queryByText('The Complete Snowboard · Ice')).not.toBeInTheDocument();
+    fireEvent.click(option);
+    expect(within(dialog).getByText('The Complete Snowboard · Dawn')).toBeInTheDocument();
+    fireEvent.change(within(dialog).getAllByLabelText(/qty/i)[1], { target: { value: '2' } });
+    fireEvent.click(createPoButton(dialog));
+    await waitFor(() => expect(onCreatePo).toHaveBeenCalledTimes(1));
+    expect(onCreatePo.mock.calls[0][0].line_items[1]).toEqual(expect.objectContaining({
+      lasyncro_variant_id: dawn.lasyncro_variant_id, description: 'The Complete Snowboard · Dawn',
     }));
   });
 

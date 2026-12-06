@@ -375,7 +375,7 @@ describe('GH1176 — warehouse root at (0,0) with no positioned operational loca
     render(<OverviewPageFT2 />);
 
     expect(screen.getByTestId('map-content').querySelector('[data-testid="live-map"]')).toBeNull();
-    expect(screen.getByText('Build your floor.')).toBeInTheDocument();
+    expect(screen.getByText('Map your warehouse')).toBeInTheDocument();
     expect(mockUseFloorPlanning).toHaveBeenLastCalledWith(true);
     // Occupancy, idle alerts and problem locations all require a usable floor.
     expect(mockUseOccupancy).toHaveBeenLastCalledWith(false);

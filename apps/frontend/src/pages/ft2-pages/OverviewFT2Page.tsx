@@ -13,7 +13,7 @@ import { mapOverviewFt2Props } from 'pages/overview/useOverviewFt2Adapter';
 import { useAuth } from 'contexts/AuthContext';
 import { useEntitlements } from 'contexts/EntitlementsContext';
 import useConfig from 'hooks/useConfig';
-import { useActivationChecklist } from 'hooks/useActivationChecklist';
+import { useActivationChecklist, FIRST_ENTRY_COUNT_KEY } from 'hooks/useActivationChecklist';
 import { useCommercialAccess } from '../../runtime/commercialContext';
 import { useFloorPlanning } from '../floor-planning/useFloorPlanning';
 import { hasOperationalFloor } from '../floor-planning/operationalFloor';
@@ -679,6 +679,24 @@ export default function OverviewPageFT2() {
     // projection; completion comes from readiness, never local map state.
     const activationSteps = firstEntryItems;
     const activeStepIndex = activationSteps.findIndex(step => !step.complete);
+    const activeStep = activeStepIndex >= 0 ? activationSteps[activeStepIndex] : undefined;
+    const countAction = activeStep?.key === FIRST_ENTRY_COUNT_KEY && activeStep.action?.kind === 'navigate'
+      ? activeStep.action : undefined;
+    const nextStepCopy: { title: string; body: string; cta?: string; route?: string; hint: string } =
+      needsShopifyLocation
+        ? { title: 'Choose your Shopify location',
+            body: 'Tell LaSyncro which Shopify Location this warehouse represents before mapping your warehouse and counting opening stock.',
+            cta: 'Choose Shopify location', route: '/settings/warehouse?guide=shopify-location',
+            hint: 'Choose the location this warehouse represents' }
+        : activeStep?.key === FIRST_ENTRY_COUNT_KEY
+        ? { title: 'Count opening stock',
+            body: 'Count the stock you have today. Open your Ops Console to create the count.',
+            cta: countAction?.label, route: countAction?.route,
+            hint: 'Shopify is only updated after you review and approve the count.' }
+        : { title: 'Map your warehouse',
+            body: 'Set up where you store, pick and pack your products.',
+            cta: 'Set up warehouse', route: '/floor-planning?tab=setup&view=canvas',
+            hint: 'You can start with one storage area.' };
     mapContent = (
       <Box sx={{
         display: 'flex', flexDirection: 'column', alignItems: 'center',
@@ -700,35 +718,22 @@ export default function OverviewPageFT2() {
             </Typography>
           </Box>}
           <Typography sx={{ fontSize: 17, fontWeight: 500, color: 'var(--ink)' }}>
-            {needsShopifyLocation ? 'Choose your Shopify location' : 'Build your floor.'}
+            {nextStepCopy.title}
           </Typography>
           <Typography sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-2)', maxWidth: 420, lineHeight: 1.65 }}>
-            {needsShopifyLocation
-              ? 'Tell LaSyncro which Shopify Location this warehouse represents before mapping your warehouse and counting opening stock.'
-              : 'Map your warehouse zones once — receiving, racking, pick faces, packing — and this canvas turns into live inventory movement, picking activity and bottlenecks.'}
+            {nextStepCopy.body}
           </Typography>
-          <Box sx={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
-            {['Live stock by zone', 'Picker paths', 'Bottleneck alerts'].map((chip) => (
-              <Box key={chip} sx={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: 12, fontWeight: 300, color: 'var(--ink-2)', border: '0.5px solid var(--rule)', borderRadius: '999px', px: '12px', py: '5px' }}>
-                <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'var(--accent)' }} />
-                {chip}
-              </Box>
-            ))}
-          </Box>
-          <Box
+          {nextStepCopy.route && <Box
             // OV-35: deep-link to Setup → Canvas, not the default Map tab.
-            // This CTA only renders when hasPlacedFloor is false, and Map
-            // renders an empty canvas reading "No bins configured yet" for
-            // exactly that tenant — so the default landed merchants on a dead
-            // end two clicks from the tool the button promises. Matches the
-            // idle-rail CTA below (same file, live-map branch).
-            onClick={() => navigate(needsShopifyLocation ? '/settings/warehouse?guide=shopify-location' : '/floor-planning?tab=setup&view=canvas')}
+            // GH-1341 UX-06: one CTA per step; the heading follows the active
+            // milestone so step 3 never reads "Build your floor".
+            onClick={() => navigate(nextStepCopy.route!)}
             sx={{ display: 'inline-flex', alignItems: 'center', gap: '8px', px: '20px', py: '11px', fontSize: 13, fontWeight: 500, color: 'var(--accent-ink)', bgcolor: 'var(--accent)', borderRadius: '6px', cursor: 'pointer', mt: '6px', '&:hover': { bgcolor: 'var(--accent-hover)' } }}
           >
-            {needsShopifyLocation ? 'Choose Shopify location →' : 'Set up floor planning →'}
-          </Box>
+            {nextStepCopy.cta} →
+          </Box>}
           <Typography sx={{ fontSize: 12, fontWeight: 300, color: 'var(--ink-3)' }}>
-            {needsShopifyLocation ? 'Choose the location this warehouse represents' : 'Takes about 10 minutes · You can start with one zone'}
+            {nextStepCopy.hint}
           </Typography>
         </Box>
         {activationSteps.length > 0 && <Box sx={{

@@ -1679,7 +1679,10 @@ const CountingTaskCard = memo(function CountingTaskCard({
           color: 'var(--ink-3)',
           mt: 0.375,
         }}>
-          {task.line_count} checks
+          {/* GH-1341: name the work instead of an unexplained "checks" count. */}
+          {task.purpose === 'opening_inventory'
+            ? 'Opening inventory'
+            : `${task.line_count} ${task.line_count === 1 ? 'item' : 'items'} to count`}
           {task.counted_count > 0
             ? ` · ${task.counted_count} counted`
             : ''}

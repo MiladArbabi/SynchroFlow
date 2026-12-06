@@ -126,7 +126,7 @@ describe('CanvasEditor floor settings', () => {
     });
 
     expect(onUpdateZone).not.toHaveBeenCalled();
-    expect(screen.queryByText('Add where you keep your stock')).not.toBeInTheDocument();
+    expect(screen.queryByText('Where do you keep your products?')).not.toBeInTheDocument();
   });
 
   it('GH1192: exposes one visible Save & continue CTA enabled for a valid draft pair', () => {
@@ -256,8 +256,8 @@ describe('CanvasEditor floor settings', () => {
     expect(onUpdateZone).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('floor-settings-panel')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save & continue' })).toBeEnabled();
-    expect(screen.queryByText('Add where you keep your stock')).not.toBeInTheDocument();
-    expect(screen.getByText('Set your warehouse boundary')).toBeInTheDocument();
+    expect(screen.queryByText('Where do you keep your products?')).not.toBeInTheDocument();
+    expect(screen.getByText('Set your warehouse size')).toBeInTheDocument();
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save & continue' }));
@@ -265,7 +265,7 @@ describe('CanvasEditor floor settings', () => {
     expect(onUpdateZone).toHaveBeenCalledTimes(2);
     expect(onUpdateZone).toHaveBeenLastCalledWith('WAREHOUSE-01', { width: 14, depth: 10 });
     // Successful callback alone is still not persisted root-prop authority.
-    expect(screen.queryByText('Add where you keep your stock')).not.toBeInTheDocument();
+    expect(screen.queryByText('Where do you keep your products?')).not.toBeInTheDocument();
   });
 
   it('GH1192: centers dimension values and positions them slightly below the old symmetric 6px padding', () => {

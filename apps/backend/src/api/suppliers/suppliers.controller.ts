@@ -318,7 +318,7 @@ export async function httpGetPoLineItems(req: Request, res: Response) {
         .select(
           'li.id', 'li.lasyncro_variant_id', 'li.description',
           'li.quantity_ordered', 'li.quantity_received', 'li.quantity_pending_delivery', 'li.unit_cost_cents',
-          'v.sku', 'v.image_url', 'p.title as product_title'
+          'v.sku', 'v.image_url', 'p.title as product_title', 'v.title as variant_title'
         );
     });
 
@@ -529,7 +529,8 @@ export async function httpSearchVariants(req: Request, res: Response) {
         .limit(30);
       if (q) {
         query = query.where(function () {
-          this.whereILike('v.sku', `%${q}%`).orWhereILike('v.title', `%${q}%`).orWhereILike('p.title', `%${q}%`);
+          this.whereILike('v.sku', `%${q}%`).orWhereILike('v.title', `%${q}%`).orWhereILike('p.title', `%${q}%`)
+            .orWhereRaw("concat_ws(' ', p.title, NULLIF(v.title, 'Default Title')) ILIKE ?", [`%${q}%`]);
         });
       }
       return query;

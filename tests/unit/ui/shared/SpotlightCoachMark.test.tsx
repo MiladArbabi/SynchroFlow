@@ -2,16 +2,18 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { SpotlightCoachMark } from '../../../../modules/shared/src/ui/SpotlightCoachMark';
 
 describe('SpotlightCoachMark', () => {
-  it('keeps the default "Got it" acknowledgement for existing consumers', () => {
+  it('GH-1341 UX-04: no redundant "Got it"; the X is the only dismissal', () => {
     const onDismiss = jest.fn();
     render(<SpotlightCoachMark title="Coach" body="Body" isDismissed={false} onDismiss={onDismiss} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    expect(screen.queryByRole('button', { name: 'Got it' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
 
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
-  it('renders an optional primary action in place of "Got it" and invokes only onAction', () => {
+  it('renders an optional primary action and invokes only onAction', () => {
     const onDismiss = jest.fn();
     const onAction = jest.fn();
     render(

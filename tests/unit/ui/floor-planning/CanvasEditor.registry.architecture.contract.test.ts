@@ -38,7 +38,7 @@ describe('CanvasEditor canonical component registry boundary', () => {
   it('keeps onboarding coaching in one persistent SpotlightCoachMark slot', () => {
     expect(canvasSource.match(/<SpotlightCoachMark\b/g) ?? []).toHaveLength(1);
     expect(canvasSource).toContain("const guidancePhase: 'boundary' | 'stock' | null");
-    expect(canvasSource).toContain("Start with a Stock location — the place your team stores, counts and picks products. Add an aisle only if your warehouse uses them. You can then add Receiving, Packing, Shipping and other work areas as needed.");
+    expect(canvasSource).toContain("Add a stock location. You can add aisles and other work areas later.");
   });
 
   it('retains the existing canvas drag and resize interaction owners', () => {
@@ -72,7 +72,7 @@ describe('GH1177 approved visual hierarchy contracts', () => {
     expect(registrySource).toMatch(/id: 'pick',\s*label: 'Stock location'/);
     expect(canvasSource).toContain('onStockLocationAnchor={setStockLocationAnchorEl}');
     expect(canvasSource).toMatch(
-      /const guidanceAnchorEl\s*=\s*guidancePhase === 'boundary'\s*\?\s*floorSettingsAnchorEl\s*:\s*guidancePhase === 'stock'\s*\?\s*stockLocationAnchorEl\s*:\s*null/s,
+      /const guidanceAnchorEl\s*=\s*paletteCreateOpen\s*\?\s*null\s*:\s*guidancePhase === 'boundary'\s*\?\s*floorSettingsAnchorEl\s*:\s*guidancePhase === 'stock'\s*\?\s*stockLocationAnchorEl\s*:\s*null/s,
     );
     expect(guidancePopper).toContain(
       "placement={guidancePhase === 'stock' ? 'right-start' : 'bottom'}",

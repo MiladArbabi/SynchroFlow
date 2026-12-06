@@ -9,6 +9,7 @@ import routes from "routes";
 import { useShopLifecycle } from "lifecycle/ShopLifecycleContext";
 
 import { ToastProvider } from "contexts/ToastContext";
+import { ToastContainer } from "components/ToastContainer";
 import { useEntitlements } from 'contexts/EntitlementsContext';
 import { useSystemHealth } from 'hooks/useSystemHealth';
 import { SystemHealthBanner } from 'components/SystemHealthBanner';
@@ -398,6 +399,8 @@ const AppLayout = (props: AppLayoutProps) => {
           </Box>
         </Box>
       </Box>
+      {/* GH-1341 UX-09: render context toasts (e.g. "Location saved"). */}
+      <ToastContainer />
     </ToastProvider>
   );
 };

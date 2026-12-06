@@ -397,9 +397,9 @@ describe('GH1176 — existing positioned warehouse root', () => {
 describe('GH1176 — floor-boundary contextual guidance', () => {
   let rectSpy: jest.SpyInstance;
 
-  const BOUNDARY_TITLE = 'Set your warehouse boundary';
+  const BOUNDARY_TITLE = 'Set your warehouse size';
   // Apostrophe style is normalized; the meaning is the contract.
-  const BOUNDARY_BODY = /Click Floor settings above, then enter your warehouse Width and Depth\. We.ll use this boundary to place Stock locations, optional aisles, and work areas such as Receiving, Packing and Shipping\./;
+  const BOUNDARY_BODY = /^Enter the width and depth of your warehouse\.$/;
 
   // Fresh root: no position, no Width/Depth yet.
   const freshRoot = zone({
@@ -444,18 +444,18 @@ describe('GH1176 — floor-boundary contextual guidance', () => {
 
     expect(floorSettings).toBeInTheDocument();
     expect(guidance).toBeInTheDocument();
-    expect(guidance).toHaveTextContent('Click Floor settings above');
-    expect(guidance).toHaveTextContent('Width');
-    expect(guidance).toHaveTextContent('Depth');
-    expect(within(guidance).getByRole('button', { name: 'Open Floor settings' })).toBeInTheDocument();
+    // GH-1341 UX-07: highlight the existing Floor settings button; no duplicate CTA.
+    expect(guidance).toHaveTextContent(/width/i);
+    expect(guidance).toHaveTextContent(/depth/i);
+    expect(within(guidance).queryByRole('button', { name: 'Open Floor settings' })).not.toBeInTheDocument();
     expect(within(guidance).queryByRole('button', { name: 'Got it' })).not.toBeInTheDocument();
   });
 
-  it('GH1192: "Open Floor settings" opens the panel without confirming the boundary or moving the root', () => {
+  it('GH1192: the highlighted Floor settings button opens the panel without confirming the boundary or moving the root', () => {
     const onUpdateZone = jest.fn().mockResolvedValue(undefined);
     render(<CanvasEditor zones={[freshRoot]} onUpdateZone={onUpdateZone} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open Floor settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Floor settings' }));
 
     expect(screen.getByTestId('floor-settings-panel')).toBeInTheDocument();
     expect(screen.getByLabelText('Floor width')).toBeInTheDocument();
@@ -511,8 +511,8 @@ describe('GH1176 — floor-boundary contextual guidance', () => {
 describe('GH1177 — post-boundary stock-location onboarding', () => {
   let rectSpy: jest.SpyInstance;
 
-  const BOUNDARY_TITLE = 'Set your warehouse boundary';
-  const STOCK_TITLE = 'Add where you keep your stock';
+  const BOUNDARY_TITLE = 'Set your warehouse size';
+  const STOCK_TITLE = 'Where do you keep your products?';
 
   const freshRoot = zone({
     location_code: 'WH-1-ROOT',
@@ -603,14 +603,12 @@ describe('GH1177 — post-boundary stock-location onboarding', () => {
     expect(screen.queryByText(BOUNDARY_TITLE)).not.toBeInTheDocument();
     expect(screen.getByText(STOCK_TITLE)).toBeInTheDocument();
     expect(
-      screen.getByText(/Stock location.*stores.*picks products/i)
+      screen.getByText('Add a stock location. You can add aisles and other work areas later.')
     ).toBeInTheDocument();
+    // GH-1341 UX-08: the existing Stock location control is highlighted; no duplicate CTA.
     expect(
-      screen.getByText(/aisle.*only if/i)
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Add stock location' })
-    ).toBeInTheDocument();
+      screen.queryByRole('button', { name: 'Add stock location' })
+    ).not.toBeInTheDocument();
   });
 
   it('keeps stock guidance visible when only operational work areas exist', () => {
@@ -664,23 +662,23 @@ describe('GH1177 — post-boundary stock-location onboarding', () => {
     }
   );
 
-  it('reuses the existing Stock location inline creation flow from the guidance CTA', () => {
-    const onCreateZone = jest.fn().mockResolvedValue(undefined);
+  it('GH-1341 UX-08: stock guidance offers no duplicate creation CTA', () => {
+    render(<CanvasEditor zones={[boundedRoot]} />);
 
-    render(
-      <CanvasEditor
-        zones={[boundedRoot]}
-        onCreateZone={onCreateZone}
-      />
-    );
+    const guidance = screen.getByTestId('floor-stock-guidance');
+    expect(within(guidance).getAllByRole('button').map(b => b.getAttribute('aria-label'))).toEqual(['Dismiss']);
+  });
 
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Add stock location' })
-    );
+  it('GH-1341 UX-14: stock guidance steps aside while the create popover is open', () => {
+    render(<CanvasEditor zones={[boundedRoot]} />);
+    expect(screen.getByTestId('floor-stock-guidance')).toBeInTheDocument();
 
-    expect(screen.getAllByLabelText('Location code')).toHaveLength(1);
-    expect(screen.getByLabelText('Location code')).toHaveValue('PICK-01');
-    expect(onCreateZone).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Stock location'));
+    expect(screen.getByLabelText('Location code')).toBeInTheDocument();
+    expect(screen.queryByTestId('floor-stock-guidance')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByTestId('floor-stock-guidance')).toBeInTheDocument();
   });
 });
 

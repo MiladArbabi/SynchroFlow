@@ -123,7 +123,7 @@ it('S6-A3 — Review pages its lines but totals every line, including off-page p
 it('S6-A3a — Brief exposes the full product name and SKU through a keyboard/touch expansion', () => {
   const productName = 'The exceptionally long warehouse product name that must remain available to operators';
   const sku = 'S6-VERY-LONG-SKU-WITH-OPERATOR-SIGNIFICANT-SUFFIX';
-  renderSession([line(1, { product_title: productName, sku })], {
+  renderSession([line(1, { product_title: productName, variant_title: 'Dawn', sku })], {
     jobStatus: 'pending', assignedOperatorId: 4, currentUserId: 4,
   });
 
@@ -133,6 +133,7 @@ it('S6-A3a — Brief exposes the full product name and SKU through a keyboard/to
   expect(identity).toHaveAttribute('aria-expanded', 'true');
   const detail = screen.getByRole('dialog', { name: /product identity/i });
   expect(within(detail).getByText(productName)).toHaveStyle({ whiteSpace: 'normal' });
+  expect(within(detail).getByText('Dawn')).toBeInTheDocument();
   expect(within(detail).getByText(sku)).toHaveStyle({ whiteSpace: 'normal' });
 });
 

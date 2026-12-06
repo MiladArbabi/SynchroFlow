@@ -47,3 +47,11 @@ it('a held-by-other order has no Pack or implicit takeover action', async () => 
   expect(within(li).queryByRole('button')).toBeNull(); expect(li).toHaveTextContent('operator 2');
   expect(p.onOpenOrder).not.toHaveBeenCalled();
 });
+it('GH-1341 — the order row names the variant, consistent with Pick', async () => {
+  const p = { batchId: 'batch', onFetchQueue: jest.fn().mockResolvedValue([row('v1')]),
+    onFetchOrders: jest.fn().mockResolvedValue([{ lasyncro_order_id: 'v1', external_order_id: 'v1', warehouse_status: 'picked', packable: true,
+      line_items: [{ quantity: 1, product_title: 'The Complete Snowboard', variant_title: 'Dawn' }] }]),
+    onOpenOrder: jest.fn(), onTakeover: jest.fn(), onAuthorize: jest.fn() };
+  render(<PackOrderPicker {...(p as any)} />);
+  expect(await screen.findByText(/The Complete Snowboard · Dawn/)).toBeInTheDocument();
+});

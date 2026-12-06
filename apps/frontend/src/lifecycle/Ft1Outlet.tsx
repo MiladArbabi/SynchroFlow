@@ -71,7 +71,7 @@ export function Ft1Outlet() {
                 }
               }}
             >
-              Unlock insights
+              Set up your warehouse
             </button>
           </>
         )}
