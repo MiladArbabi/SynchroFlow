@@ -72,7 +72,7 @@ describe('GH1177 approved visual hierarchy contracts', () => {
     expect(registrySource).toMatch(/id: 'pick',\s*label: 'Stock location'/);
     expect(canvasSource).toContain('onStockLocationAnchor={setStockLocationAnchorEl}');
     expect(canvasSource).toMatch(
-      /const guidanceAnchorEl\s*=\s*guidancePhase === 'boundary'\s*\?\s*floorSettingsAnchorEl\s*:\s*guidancePhase === 'stock'\s*\?\s*stockLocationAnchorEl\s*:\s*null/s,
+      /const guidanceAnchorEl\s*=\s*paletteCreateOpen\s*\?\s*null\s*:\s*guidancePhase === 'boundary'\s*\?\s*floorSettingsAnchorEl\s*:\s*guidancePhase === 'stock'\s*\?\s*stockLocationAnchorEl\s*:\s*null/s,
     );
     expect(guidancePopper).toContain(
       "placement={guidancePhase === 'stock' ? 'right-start' : 'bottom'}",
