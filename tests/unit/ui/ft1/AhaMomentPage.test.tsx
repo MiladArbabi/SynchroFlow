@@ -68,7 +68,7 @@ describe('AhaMomentPage — priority 0 (zero-order)', () => {
     expect(screen.getByText('Products synced')).toBeInTheDocument();
     expect(screen.getByText('Orders synced')).toBeInTheDocument();
     expect(
-      screen.getByText('Set up your warehouse — insights arrive with your first order.')
+      screen.getByText('Insights arrive with your first order.')
     ).toBeInTheDocument();
 
     expect(screen.queryByText('LaSyncro found this in your store')).not.toBeInTheDocument();
@@ -82,7 +82,7 @@ describe('AhaMomentPage — priority 0 (zero-order)', () => {
     mockedConfirmFt2.mockResolvedValue(undefined);
 
     renderWithTheme(<AhaMomentPage />);
-    const button = await screen.findByRole('button', { name: /unlock insights/i });
+    const button = await screen.findByRole('button', { name: /set up your warehouse/i });
     fireEvent.click(button);
 
     await waitFor(() => expect(mockedConfirmFt2).toHaveBeenCalledTimes(1));
@@ -98,7 +98,7 @@ describe('AhaMomentPage — priority 0 (zero-order)', () => {
     mockedGetFt2Readiness.mockResolvedValue({ ready: false });
 
     renderWithTheme(<AhaMomentPage />);
-    const button = await screen.findByRole('button', { name: /unlock insights/i });
+    const button = await screen.findByRole('button', { name: /set up your warehouse/i });
     fireEvent.click(button);
 
     await waitFor(() => expect(mockedGetFt2Readiness).toHaveBeenCalledTimes(1));
@@ -119,9 +119,9 @@ describe('AhaMomentPage — priority 0 (zero-order)', () => {
     // used only in the context of a <Router> component"), not silently
     // pass.
     renderWithTheme(<AhaMomentPage />);
-    const button = await screen.findByRole('button', { name: /unlock insights/i });
+    const button = await screen.findByRole('button', { name: /set up your warehouse/i });
     // Label is still the locked "Unlock Insights", never signal.ctaLabel.
-    expect(button).toHaveTextContent('Unlock Insights');
+    expect(button).toHaveTextContent('Set up your warehouse');
 
     expect(() => fireEvent.click(button)).not.toThrow();
     await waitFor(() => expect(mockedConfirmFt2).toHaveBeenCalledTimes(1));

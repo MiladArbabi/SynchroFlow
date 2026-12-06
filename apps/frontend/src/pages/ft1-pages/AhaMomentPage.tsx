@@ -373,15 +373,15 @@ const AhaMomentPage: React.FC = () => {
                       '&:disabled': { backgroundColor: ACCENT, opacity: 0.65, boxShadow: 'none' },
                     }}
                   >
-                    {confirming ? 'Unlocking…' : 'Unlock Insights'}
+                    {confirming ? 'Opening…' : 'Set up your warehouse'}
                   </Button>
 
                   <Typography sx={{ fontSize: '0.72rem', color: pal.textHint, textAlign: 'center' }}>
                     {signal.priority === 0
-                      ? 'Set up your warehouse — insights arrive with your first order.'
+                      ? 'Insights arrive with your first order.'
                       : signal.priority === 6
                       ? 'Set up your Morning Brief and track your operation daily.'
-                      : 'Unlock to see the full picture — and what to do about it.'}
+                      : 'See the full picture — and what to do about it.'}
                   </Typography>
                 </Box>
               </Box>

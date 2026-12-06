@@ -34,14 +34,14 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); client?.clear(); jest.restoreAllMocks(); });
 describe('GH-1179 Settings contextual guidance', () => {
-  it('guided unmapped control has the exact contextual coach; Got it only dismisses and cleans the URL', async () => {
+  it('guided unmapped control has the exact contextual coach; the X only dismisses and cleans the URL', async () => {
     mount();
     expect(await screen.findByText('Choose your Shopify location')).toBeInTheDocument();
     expect(screen.getByText(BODY)).toBeInTheDocument();
     expect(screen.getByRole('combobox')).toBeEnabled();
     const openPopper = mockPopper.mock.calls.find(([props]) => props.open)?.[0];
     expect(openPopper.anchorEl).toBe(screen.getByRole('combobox').closest('.MuiFormControl-root'));
-    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     await waitFor(() => expect(screen.queryByText(BODY)).toBeNull());
     expect(screen.getByTestId('url')).toHaveTextContent('?keep=yes');
     expect(mockPatch).not.toHaveBeenCalled();

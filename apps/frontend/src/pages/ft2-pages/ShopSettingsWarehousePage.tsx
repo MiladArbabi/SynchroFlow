@@ -806,7 +806,7 @@ function ShopifyLocationMappingSection() {
       // The visit may have ended while the canonical refresh was pending.
       if (!visitMounted.current) return;
       reportPersistence?.();
-      show('Shopify location mapping saved', 'success');
+      show('Location saved', 'success');
     },
 
     onError: () => {

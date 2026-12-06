@@ -6,7 +6,7 @@
 // GET /api/v1/wms/opening-inventory/progress and the only thing it may
 // send back is the explicit physical-truth acceptance boolean. It never
 // computes deltas or Shopify quantities.
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import {
   OpeningInventoryCutoverCard,
   type OpeningInventoryCutoverView,
@@ -70,7 +70,14 @@ function renderCard(props: Partial<OpeningInventoryCutoverCardProps> & { view: O
       onApprove={onApprove}
     />
   );
+  openReview();
   return { ...utils, onApprove };
+}
+
+/** GH-1341 UX-17: comparison and consent live in the review dialog. */
+function openReview() {
+  const review = screen.queryByRole('button', { name: 'Review Shopify sync' });
+  if (review && !(review as HTMLButtonElement).disabled) fireEvent.click(review);
 }
 
 function expectNoAction() {
@@ -375,9 +382,27 @@ it('OC05 clears checked consent when refreshed comparison changes', () => {
   const props = { canApprove: true, submitting: false, error: null, onApprove: jest.fn() };
   const first = { ...READY, comparison: { status: 'ready' as const, token: 'a', resume: false, lines: [] } };
   const { rerender } = render(<OpeningInventoryCutoverCard {...props} view={first} />);
+  openReview();
   fireEvent.click(screen.getByRole('checkbox'));
   expect(screen.getByRole('button', { name: SYNC_LABEL })).toBeEnabled();
   rerender(<OpeningInventoryCutoverCard {...props} view={{ ...first, comparison: { ...first.comparison, token: 'b' } }} />);
   expect(screen.getByRole('checkbox')).not.toBeChecked();
   expect(screen.getByRole('button', { name: SYNC_LABEL })).toBeDisabled();
+});
+
+it('GH-1341 UX-17: the card stays compact; review opens a focused dialog and closing it publishes nothing', async () => {
+  const onApprove = jest.fn();
+  render(<OpeningInventoryCutoverCard canApprove submitting={false} error={null} onApprove={onApprove}
+    view={{ ...READY, comparison: { status: 'ready' as const, token: 'a', resume: false, lines: [] } }} />);
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Review Shopify sync' }));
+  const dialog = screen.getByRole('dialog', { name: 'Review Shopify sync' });
+  fireEvent.click(within(dialog).getByRole('checkbox'));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(onApprove).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Review Shopify sync' }));
+  expect(within(screen.getByRole('dialog')).getByRole('checkbox')).not.toBeChecked();
+  expect(within(screen.getByRole('dialog')).getByRole('button', { name: SYNC_LABEL })).toBeDisabled();
 });

@@ -10,7 +10,7 @@
 // Extracted from WmsModuleFT2 so its contract can be proven with a direct
 // render (same precedent as RecountEmptyState).
 import { useState, type ReactNode } from 'react';
-import { Alert, Box, Button, Checkbox, FormControlLabel, Typography } from '@mui/material';
+import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Typography } from '@mui/material';
 import { WMS_TIER1_ACTION_SX } from '../pages/CountingSessionPage';
 
 /**
@@ -98,7 +98,7 @@ export interface OpeningInventoryCutoverCardProps {
 
 export const OPENING_INVENTORY_ACCEPT_PHRASE = 'Update Shopify to match my physical count';
 
-/** #1341: say why Shopify quantities could not be read and what to do next. */
+/** GH-1341: say why Shopify quantities could not be read and what to do next. */
 export function comparisonUnavailableMessage(reason?: string): string {
   switch (reason) {
     case 'OPENING_CUTOVER_FORBIDDEN':
@@ -132,6 +132,9 @@ export function OpeningInventoryCutoverCard({
   onRefresh,
 }: OpeningInventoryCutoverCardProps) {
   const [acceptedToken, setAcceptedToken] = useState<string | null>(null);
+  // GH-1341 UX-17: the comparison and consent live in a focused review dialog.
+  // Opening or closing it never publishes; closing withdraws consent.
+  const [reviewOpen, setReviewOpen] = useState(false);
 
   if (!view || view.progress.state === 'not_required') return null;
 
@@ -226,7 +229,8 @@ export function OpeningInventoryCutoverCard({
   return (
     <Box sx={CARD_SX}>
       {title}
-      {status}
+      {/* While the review dialog is open it owns status and errors. */}
+      {!reviewOpen && status}
 
       {isPersistedExecuting && !submitting && (
         <Alert severity="info" sx={{ mt: 1 }}>
@@ -240,7 +244,7 @@ export function OpeningInventoryCutoverCard({
         </Alert>
       )}
 
-      {error && (
+      {error && !reviewOpen && (
         <Alert severity="error" sx={{ mt: 1 }}>
           {error}
         </Alert>
@@ -258,35 +262,62 @@ export function OpeningInventoryCutoverCard({
 
       {isActionable && canApprove && (
         <Box sx={{ mt: 1.5 }}>
-          {comparison?.status === 'ready' ? (
-            <Box component="table" aria-label="Opening inventory publication comparison" sx={{ width: '100%', mb: 1, fontSize: 13, '& th, & td': { textAlign: 'left', p: 0.75, overflowWrap: 'anywhere' } }}>
-              <thead><tr><th>Variant</th><th>{comparison.resume ? 'Approved Shopify quantity' : 'Current Shopify quantity'}</th><th>Physical quantity</th><th>Proposed adjustment</th></tr></thead>
-              <tbody>{comparison.lines.map(line => <tr key={line.lasyncro_variant_id}>
-                <td>{line.display_name || line.lasyncro_variant_id}</td><td>{line.current_shopify_quantity}</td><td>{line.physical_quantity}</td>
-                <td>{line.proposed_adjustment > 0 ? '+' : ''}{line.proposed_adjustment}</td>
-              </tr>)}</tbody>
-            </Box>
-          ) : null}
-          {onRefresh && <Button disabled={submitting} onClick={() => { setAcceptedToken(null); onRefresh(); }}>Refresh comparison</Button>}
-          <FormControlLabel control={<Checkbox checked={accepted} disabled={submitting || comparison?.status !== 'ready'}
-            onChange={event => setAcceptedToken(event.target.checked ? comparisonKey : null)} />}
-            label={OPENING_INVENTORY_ACCEPT_PHRASE} />
-          <Box>
-            <Button
-              variant="contained"
-              disabled={submitting || !acceptanceSatisfied}
-              onClick={() => {
-                if (submitting || !acceptanceSatisfied) return;
-                setAcceptedToken(null);
-                void onApprove(true, comparison?.token ?? undefined);
-              }}
-              sx={{ ...WMS_TIER1_ACTION_SX, borderRadius: '6px', fontWeight: 600, mt: 1 }}
-            >
-              {actionLabel}
-            </Button>
-          </Box>
+          <Button
+            variant="contained"
+            disabled={submitting}
+            onClick={() => { setAcceptedToken(null); setReviewOpen(true); }}
+            sx={{ ...WMS_TIER1_ACTION_SX, borderRadius: '6px', fontWeight: 600 }}
+          >
+            {submitting ? actionLabel : 'Review Shopify sync'}
+          </Button>
         </Box>
       )}
+
+      <Dialog
+        open={reviewOpen && isActionable && canApprove}
+        onClose={() => { if (!submitting) { setAcceptedToken(null); setReviewOpen(false); } }}
+        fullWidth
+        maxWidth="md"
+        aria-labelledby="opening-inventory-review-title"
+      >
+        <DialogTitle id="opening-inventory-review-title">Review Shopify sync</DialogTitle>
+        <DialogContent>
+          {status}
+          {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
+          {comparison?.status === 'ready' ? (
+            <Box sx={{ mt: 1.5, maxHeight: '50vh', overflowY: 'auto', border: '1px solid var(--rule)', borderRadius: '8px' }}>
+              <Box component="table" aria-label="Opening inventory publication comparison" sx={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, '& th, & td': { textAlign: 'left', p: 0.75, overflowWrap: 'anywhere', borderBottom: '1px solid var(--rule)' }, '& th': { position: 'sticky', top: 0, bgcolor: 'var(--surface)', fontWeight: 600 } }}>
+                <thead><tr><th>Variant</th><th>{comparison.resume ? 'Approved Shopify quantity' : 'Current Shopify quantity'}</th><th>Physical quantity</th><th>Proposed adjustment</th></tr></thead>
+                <tbody>{comparison.lines.map(line => <tr key={line.lasyncro_variant_id}>
+                  <td>{line.display_name || line.lasyncro_variant_id}</td><td>{line.current_shopify_quantity}</td><td>{line.physical_quantity}</td>
+                  <td>{line.proposed_adjustment > 0 ? '+' : ''}{line.proposed_adjustment}</td>
+                </tr>)}</tbody>
+              </Box>
+            </Box>
+          ) : null}
+          <Box sx={{ mt: 1.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+            <FormControlLabel control={<Checkbox checked={accepted} disabled={submitting || comparison?.status !== 'ready'}
+              onChange={event => setAcceptedToken(event.target.checked ? comparisonKey : null)} />}
+              label={OPENING_INVENTORY_ACCEPT_PHRASE} />
+            {onRefresh && <Button disabled={submitting} onClick={() => { setAcceptedToken(null); onRefresh(); }}>Refresh comparison</Button>}
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={submitting} onClick={() => { setAcceptedToken(null); setReviewOpen(false); }}>Cancel</Button>
+          <Button
+            variant="contained"
+            disabled={submitting || !acceptanceSatisfied}
+            onClick={() => {
+              if (submitting || !acceptanceSatisfied) return;
+              setAcceptedToken(null);
+              void onApprove(true, comparison?.token ?? undefined);
+            }}
+            sx={{ ...WMS_TIER1_ACTION_SX, borderRadius: '6px', fontWeight: 600 }}
+          >
+            {actionLabel}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }

@@ -37,37 +37,37 @@ After connecting Shopify and completing the initial sync, choose which Shopify L
 
 **Shopify Location → Map warehouse basics → Count opening stock**
 
-Start by [connecting your Shopify store](/help/getting-started/connect-your-shopify-store). After **Unlock Insights**, Ops Console introduces the next setup action with **Start here**.
+Start by [connecting your Shopify store](/help/getting-started/connect-your-shopify-store). After **Set up your warehouse**, Ops Console opens once with **Your daily tasks**.
 
 You only need one valid, active **Pick** or **Storage** Stock location to complete **Map warehouse basics** and make **Count opening stock** available. This is the minimum mapping milestone, not a fully mapped warehouse or completed inventory reconciliation.
 
 ## Start with Ops Console
 
-The **Start here** Spotlight introduces Ops Console as your guide to what needs attention and what to do next. On first entry, start with **Choose Shopify location** if your warehouse is not yet linked to one.
+The **Your daily tasks** Spotlight introduces Ops Console: see what needs your attention and take action, all in one place. On first entry, start with **Choose Shopify location** in its setup list if your warehouse is not yet linked to one. When you select a location, LaSyncro saves it automatically and shows **Location saved**.
 
 In **Settings → Warehouse**, choose the Shopify Location this warehouse represents. Connecting your store is a separate earlier step; it does not replace this warehouse mapping. Once the Shopify Location is chosen, continue with **Map warehouse basics**, then **Count opening stock**.
 
-Fixing product costs, printing location barcodes, connecting a shipping carrier, releasing a batch, and inviting pickers are not mandatory milestones in this first-entry journey. Use those capabilities in their relevant workflows when needed.
+Fixing product costs, printing location labels, connecting a shipping carrier, releasing a batch, and inviting pickers are not mandatory milestones in this first-entry journey. Use those capabilities in their relevant workflows when needed.
 
-You can close Ops Console and reopen it later to return to your next action.
+You can close Ops Console and reopen it later to return to your next action. It doesn't reopen on its own.
 
 <HelpScreenshot
   src="/help/getting-started/01-start-here.png"
-  alt="Ops Console highlighting Map warehouse basics beside the Start here Spotlight."
-  width="1951"
-  height="1055"
-  label="Spotlight 1: Start here"
+  alt="Ops Console open beside the Your daily tasks Spotlight, with Map warehouse basics as the next setup step."
+  width="1950"
+  height="898"
+  label="Spotlight 1: Your daily tasks"
   caption="After choosing the warehouse’s Shopify Location, Ops Console guides you to Map warehouse basics."
 />
 
 ## Define your warehouse floor
 
-The **Set your warehouse boundary** Spotlight introduces the physical floor that will contain your operational locations.
+The **Set your warehouse size** Spotlight introduces the physical floor that will contain your operational locations.
 
 1. Open **Floor settings**.
 2. Enter **Width** and **Depth**.
 3. Click **Save & continue** to confirm the boundary.
-4. Continue to **Add where you keep your stock**.
+4. Continue to **Where do you keep your products?**.
 
 Both dimensions must be valid and positive, and the boundary must include any existing positioned floor components before **Save & continue** is available. Width and Depth remain drafts until you confirm them; opening Floor settings, typing, leaving a field, or pressing Enter does not save the boundary or advance onboarding.
 
@@ -76,25 +76,25 @@ Both dimensions must be valid and positive, and the boundary must include any ex
 <HelpScreenshot
   src="/help/getting-started/02-set-warehouse-boundary.png"
   alt="Floor Planning canvas with the warehouse boundary Spotlight pointing to Floor settings."
-  width="1932"
-  height="902"
-  label="Spotlight 2: Set your warehouse boundary"
+  width="1950"
+  height="898"
+  label="Spotlight 2: Set your warehouse size"
   caption="Confirm the floor boundary with Save & continue before adding places to keep stock."
 />
 
 ## Add your first Stock location
 
-The **Add where you keep your stock** Spotlight guides you to create your first Stock location: a physical place where products can be stored and counted.
+The **Where do you keep your products?** Spotlight guides you to create your first Stock location: a physical place where products can be stored and counted.
 
 Use a code that identifies a real place in your warehouse, such as **PICK-01**, **STORAGE-A-01**, or **BIN-B-04**. Create a valid, active Stock location of type **Pick** or **Storage**.
 
-**You do not need to finish mapping your entire warehouse before continuing.** One valid Pick/Storage Stock location satisfies **Map warehouse basics**. You can add more locations as you continue setting up the warehouse.
+**You do not need to finish mapping your entire warehouse before continuing.** LaSyncro confirms with **Stock location added**; Ops Console stays closed until you open it. One valid Pick/Storage Stock location satisfies **Map warehouse basics**. You can add more locations as you continue setting up the warehouse.
 
 <HelpScreenshot
   src="/help/getting-started/03-add-first-stock-location.png"
-  alt="Floor Planning highlighting the Stock location tool beside the defined warehouse floor."
-  width="1928"
-  height="859"
+  alt="Floor Planning with the Where do you keep your products? Spotlight beside the Stock location tool, after the floor size is saved."
+  width="1950"
+  height="898"
   label="Spotlight 3: Add where you keep your stock"
   caption="Start with a physical place where your team stores and counts products."
 />
@@ -121,17 +121,19 @@ Both choices are valid:
 <HelpScreenshot
   src="/help/getting-started/04-ready-to-count-opening-stock.png"
   alt="A mapped PICK-01 location with Map warehouse basics complete and Start opening count available in Ops Console."
-  width="1940"
-  height="903"
+  width="1950"
+  height="898"
   label="Spotlight 4: Ready to count opening stock"
   caption="Your first Stock location unlocks opening count; you choose when to start."
 />
 
 ## Count opening stock and update Shopify
 
-Count each bin in the opening count. When a bin is done, select **Complete bin** (or **Confirm bin is empty** if nothing is there) and confirm. Completing records what you counted as that bin's opening stock. You can't change it afterwards, and Shopify isn't updated yet.
+Labels are optional: you can type the location code instead of scanning. To print one, select the location in Floor Planning and choose **Print location label**.
 
-When every bin is counted, an owner or admin sees each product's current Shopify quantity next to your physical count and the adjustment Shopify will receive. To continue, tick **Update Shopify to match my physical count** and select **Sync opening inventory to Shopify**. If the quantities change before you sync, LaSyncro clears the tick so you review again.
+In **Count opening stock**, scan the location, then count the products stored there. The screen shows how many items are saved and how many scans are not saved yet. When a bin is done, select **Complete bin** (or **Confirm bin is empty** if nothing is there) and confirm. Completing records what you counted as that bin's opening stock. You can't change it afterwards, and Shopify isn't updated yet.
+
+When every bin is counted, an owner or admin selects **Review Shopify sync** in Warehouse Operations. The review shows each product's current Shopify quantity next to your physical count and the adjustment Shopify will receive. To continue, tick **Update Shopify to match my physical count** and select **Sync opening inventory to Shopify**. If the quantities change before you sync, LaSyncro clears the tick so you review again.
 
 ## Common questions
 

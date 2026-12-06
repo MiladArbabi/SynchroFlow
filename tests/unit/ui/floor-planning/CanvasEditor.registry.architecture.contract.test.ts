@@ -38,7 +38,7 @@ describe('CanvasEditor canonical component registry boundary', () => {
   it('keeps onboarding coaching in one persistent SpotlightCoachMark slot', () => {
     expect(canvasSource.match(/<SpotlightCoachMark\b/g) ?? []).toHaveLength(1);
     expect(canvasSource).toContain("const guidancePhase: 'boundary' | 'stock' | null");
-    expect(canvasSource).toContain("Start with a Stock location — the place your team stores, counts and picks products. Add an aisle only if your warehouse uses them. You can then add Receiving, Packing, Shipping and other work areas as needed.");
+    expect(canvasSource).toContain("Add a stock location. You can add aisles and other work areas later.");
   });
 
   it('retains the existing canvas drag and resize interaction owners', () => {

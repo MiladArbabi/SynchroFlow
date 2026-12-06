@@ -104,3 +104,5 @@ export const useToast = () => {
   }
   return context;
 };
+/** Toast access for optional confirmations; undefined outside a ToastProvider. */
+export const useOptionalToast = () => useContext(ToastContext);

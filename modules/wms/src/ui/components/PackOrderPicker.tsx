@@ -189,7 +189,8 @@ export default function PackOrderPicker({ batchId, onFetchOrders, onOpenOrder, r
                   </Typography>
                   <Typography noWrap sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
                     {units} {units === 1 ? 'unit' : 'units'}
-                    {order.line_items[0] ? ` · ${order.line_items[0].product_title}` : ''}
+                    {/* GH-1341 — variant identity, consistent with Pick and Receive. */}
+                    {order.line_items[0] ? ` · ${order.line_items[0].product_title}${order.line_items[0].variant_title && order.line_items[0].variant_title !== 'Default Title' ? ` · ${order.line_items[0].variant_title}` : ''}` : ''}
                     {order.line_items.length > 1 ? ` +${order.line_items.length - 1} more` : ''}
                     {state === 'selectable' ? (needsLsu ? ' · scan unit labels' : ' · scan product barcode') : ''}
                   </Typography>

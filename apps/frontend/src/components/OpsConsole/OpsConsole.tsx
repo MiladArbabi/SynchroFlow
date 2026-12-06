@@ -136,8 +136,8 @@ const MAP_COUNT_SPOTLIGHT = {
 export const OPS_CONSOLE_AUTO_OPEN_DELAY_MS = 650;
 /** GH-1165 — approved first-contact Spotlight copy. */
 export const OPS_FIRST_CONTACT_SPOTLIGHT = {
-  title: 'Start here',
-  body: 'Ops Console shows what needs your attention and what to do next. First, tell LaSyncro which Shopify Location this warehouse represents.',
+  title: 'Your daily tasks',
+  body: 'See what needs your attention and take action — all in one place.',
 } as const;
 /**
  * GH-1165 — the two presentations of the ONE first-contact Spotlight. sm+:
@@ -854,7 +854,6 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
   firstEntrySetupRef,
   firstContactSpotlight = false,
   onDismissFirstContactSpotlight,
-  onChooseShopifyLocation,
   mapContinuationSpotlight = false,
   onDismissMapContinuationSpotlight,
   mapAnchorRef,
@@ -1128,9 +1127,10 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
         return;
       }
 
-      // Discovery populates the list only. The merchant must explicitly choose
-      // who counts, even when the only eligible operator is themselves.
+      // GH-1341 UX-10 (supersedes GH-1164 explicit choice): a sole eligible
+      // operator is preselected; the merchant still confirms creation.
       setOpeningAssignableOperators(operators);
+      setSelectedOpeningOperatorId(operators.length === 1 ? operators[0].id : null);
       setOpeningAssignmentError(null);
       setOpeningAssignmentConfirmation(null);
     } catch {
@@ -1385,8 +1385,6 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
                       body={OPS_FIRST_CONTACT_SPOTLIGHT.body}
                       isDismissed={false}
                       onDismiss={onDismissFirstContactSpotlight}
-                      actionLabel="Choose Shopify location"
-                      onAction={onChooseShopifyLocation}
                       direction="down"
                     />
                   </Box>
@@ -1648,8 +1646,8 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
       <EntityDetailModal
         entityId={openingStartOpen ? 'opening-inventory-start' : null}
         onClose={closeOpeningStart}
-        title="Start opening inventory count"
-        subtitle="Set your starting warehouse truth"
+        title="Count opening stock"
+        subtitle="Count the stock you have today"
         maxWidth="md"
         footerActions={
           openingAssignmentConfirmation ? (
@@ -1729,9 +1727,14 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
               <Typography
                 sx={{ fontSize: 13, color: 'var(--ink)', lineHeight: 1.6 }}
               >
-                Count what is physically in each warehouse bin. Shopify
-                quantities are reference only; your completed count becomes
-                LaSyncro&apos;s opening inventory.
+                Count what is physically in each stock location. Shopify is
+                only updated after you review and approve the count.
+              </Typography>
+
+              {/* GH-1341 UX-12: printing is discoverable, never required. */}
+              <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', lineHeight: 1.5 }}>
+                No labels? Type the location code instead. To print labels,
+                open the location in Floor Planning and choose Print location label.
               </Typography>
 
               <Box
@@ -1745,9 +1748,9 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
                 }}
               >
                 {[
-                  'Confirm the bin you are standing at.',
-                  'Scan each product you physically find there.',
-                  'Complete the bin to establish its opening stock.',
+                  'Scan the stock location.',
+                  'Scan or count each product stored there.',
+                  'Complete the location to save its opening stock.',
                 ].map((step) => (
                   <Typography
                     key={step}
@@ -1837,7 +1840,7 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
 
                           <Box>
                             <Typography variant="body2" fontWeight={600}>
-                              {operator.name}{isSelf ? ' — Me' : ''}
+                              {isSelf ? 'Me' : operator.name}
                             </Typography>
 
                             {operator.role && (
@@ -1857,17 +1860,6 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
                 )}
               </Box>
 
-              <Typography
-                sx={{
-                  fontSize: 11,
-                  color: 'var(--ink-3)',
-                  lineHeight: 1.5,
-                }}
-              >
-                Creating the count dispatches the work only. The operator
-                reviews the task Brief and explicitly claims &amp; starts it
-                before counting begins.
-              </Typography>
 
               {(openingStartError || openingAssignmentError) && (
                 <MuiAlert severity="error">
@@ -2030,7 +2022,7 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
 
                         <Box>
                           <Typography variant="body2" fontWeight={600}>
-                            {operator.name}{isSelf ? ' — Me' : ''}
+                            {isSelf ? 'Me' : operator.name}
                           </Typography>
 
                           {operator.role && (
@@ -2110,13 +2102,11 @@ const SPOTLIGHT_MIN_Y = 140;
 function OpsFirstContactSpotlight({
   anchor,
   onDismiss,
-  onAction,
   mapContinuation = false,
   mapCount = false,
 }: {
   anchor: HTMLElement | null;
   onDismiss: () => void;
-  onAction?: () => void;
   mapContinuation?: boolean;
   mapCount?: boolean;
 }) {
@@ -2155,7 +2145,7 @@ function OpsFirstContactSpotlight({
     <>
       {/* Canvas dimmer: below the rail (1150), never a MUI Modal/Backdrop.
           Visual only — it absorbs canvas clicks but never dismisses; only
-          the coach's own X / Got it do. */}
+          the coach's own X does. */}
       <Box
         aria-hidden
         data-testid={
@@ -2195,8 +2185,6 @@ function OpsFirstContactSpotlight({
           body={spotlightCopy.body}
           isDismissed={false}
           onDismiss={onDismiss}
-          actionLabel={mapContinuation || mapCount ? undefined : "Choose Shopify location"}
-          onAction={onAction}
           direction="right"
           floating
         />
@@ -2424,7 +2412,9 @@ export function OpsConsoleButton({
       setMapCountPending(false);
       return;
     }
-    if (!mapCountPending || handoffConsumed.current || !firstEntry || minimumMappingReady !== true || !countActionable) return;
+    // GH-1341 UX-09: progress updates silently; the handoff waits for the
+    // merchant to open the console themselves and never reopens it.
+    if (!open || !mapCountPending || handoffConsumed.current || !firstEntry || minimumMappingReady !== true || !countActionable) return;
     // First contact and explicit search intent always get their own moment.
     if (
       (!introSeen && !introClaimed.current) ||
@@ -2438,14 +2428,13 @@ export function OpsConsoleButton({
     setSearchFocusRequest(0);
     setMapCountRequest(n => n + 1);
     setMapCountActive(true);
-    dispatch({ type: 'SET_OPS_CONSOLE', payload: true });
     axiosInstance.post(MAP_COUNT_SEEN_URL)
       .then(() => queryClient.setQueryData<Record<string, boolean>>(
         ONBOARDING_FLAGS_QUERY_KEY,
         old => ({ ...(old ?? {}), [MAP_COUNT_SEEN_KEY]: true }),
       ))
       .catch(() => undefined); // Local consumption is not a claim of durable success.
-  }, [mapCountPending, flagsLoaded, flags, firstEntry, minimumMappingReady, countActionable,
+  }, [open, mapCountPending, flagsLoaded, flags, firstEntry, minimumMappingReady, countActionable,
     introSeen, spotlightActive, mapContinuationActive, mapContinuationPending,
     searchIntent, dispatch, queryClient]);
 
@@ -2603,7 +2592,7 @@ export function OpsConsoleButton({
       {/* Before the rail in DOM order so Tab reaches "Choose Shopify location" right after
           the trigger. */}
       {showSpotlight && (
-        <OpsFirstContactSpotlight anchor={setupAnchor} onDismiss={() => setSpotlightActive(false)} onAction={chooseShopifyLocation} />
+        <OpsFirstContactSpotlight anchor={setupAnchor} onDismiss={() => setSpotlightActive(false)} />
       )}
 
       {showMapContinuationSpotlight && (

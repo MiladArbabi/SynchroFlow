@@ -566,6 +566,13 @@ function variantName(line: ReceiveJobLine): string {
     : line.description ?? line.sku ?? 'Default variant';
 }
 
+/** GH-1341 — operator-facing identity: product plus a meaningful variant title. */
+function lineDisplayName(line: ReceiveJobLine): string {
+  const product = lineName(line);
+  const variant = line.variant_title?.trim();
+  return variant && variant !== 'Default Title' && variant !== product ? `${product} · ${variant}` : product;
+}
+
 function hasExternalBarcode(line: ReceiveJobLine): boolean {
   return !!line.barcode?.trim();
 }
@@ -2067,7 +2074,8 @@ function ReceiveSessionFlow({
   const getWorkNote = () => {
     const item = currentLine ? lineName(currentLine) : `${lines.length} lines`;
     const identity = currentLine
-      ? currentLine.barcode?.trim() || currentLine.sku || currentLine.lasyncro_variant_id || currentLine.receive_job_line_id
+      // GH-1341: operators see barcode/SKU, never internal UUIDs.
+      ? currentLine.barcode?.trim() || currentLine.sku || 'No SKU'
       : receiveJobId;
     const action = sessionPhase === 'brief'
       ? 'Brief'
@@ -2126,7 +2134,7 @@ function ReceiveSessionFlow({
   const currentItemLine = (line: ReceiveJobLine, withMedia = true) => (
     <ReceiveItemLine
       media={withMedia ? <LineMedia line={line} size={40} /> : undefined}
-      name={lineName(line)}
+      name={lineDisplayName(line)}
       identity={`${workNote.identity} · ${workNote.quantity}`}
     />
   );
@@ -2192,6 +2200,8 @@ function ReceiveSessionFlow({
           ...(wrap ? reviewWrapSx.meta : {}),
           color: 'var(--ink-3)',
         }}>
+          {/* GH-1341 — variant identity stays visible when the name truncates. */}
+          {line.variant_title && line.variant_title !== 'Default Title' && <>{line.variant_title} · </>}
           {meta}
         </Typography>
       </Button>
@@ -2456,18 +2466,28 @@ function ReceiveSessionFlow({
           accent={scanning ? 'good unit.' : undefined}
           titleSx={scanning ? undefined : { fontSize: { xs: 30, md: 44 } }}
         />
+        {/* GH-1341 — balanced desktop layout (Stow/Pick/Pack pattern): product
+            identity on the left, scanning, count and actions on the right.
+            Mobile keeps the single column. */}
         <Box
+          data-testid="receive-line-layout"
           sx={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: { xs: 1.5, md: 2 },
+            display: 'grid',
+            gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'minmax(0,5fr) minmax(0,7fr)' },
+            alignItems: 'center',
+            gap: { xs: 1.5, md: 4 },
+            width: { xs: 'auto', md: 'min(920px, calc(100vw - 48px))' },
+            alignSelf: 'center',
             borderRadius: '12px',
             bgcolor: flashLine === currentLine.receive_job_line_id ? 'var(--good-ghost, rgba(34,197,94,0.10))' : 'transparent',
             transition: 'background-color 180ms ease',
           }}
         >
+        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: { xs: 1.5, md: 2 }, minWidth: 0 }}>
           <ReceiveProductImage src={currentLine.image_url} />
           {currentItemLine(currentLine, false)}
+        </Box>
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: { xs: 1.5, md: 2 }, minWidth: 0 }}>
 
           {currentCanScan && (
             <Box
@@ -2630,6 +2650,7 @@ function ReceiveSessionFlow({
               </Box>
             )}
           </Box>
+        </Box>
         </Box>
 
         {submitError && <Alert severity="error">{submitError}</Alert>}
@@ -3493,6 +3514,9 @@ function ReceiveSessionFlow({
           <Typography sx={{ fontSize: 16, fontWeight: 500, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
             {identityDetailLine ? lineName(identityDetailLine) : ''}
           </Typography>
+          {identityDetailLine && <Typography sx={{ mt: 0.5, fontSize: 14, overflowWrap: 'anywhere' }}>
+            {variantName(identityDetailLine)}
+          </Typography>}
           <Typography sx={{ ...monoSx, mt: 1, fontSize: 13, color: 'var(--ink-3)', whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
             {identityDetailLine?.sku ?? identityDetailLine?.receive_job_line_id ?? ''}
           </Typography>
@@ -4882,9 +4906,33 @@ function GroupedReceiveCount({ props }: { props: ReceiveSessionPageProps }) {
             eyebrow="Count"
             title={lineName(current)}
             titleSx={{ fontSize: { xs: 30, md: 44 } }}
-            sub={<Box component="span" sx={{ ...monoSx, fontSize: 12, letterSpacing: '0.04em', color: 'var(--ink-3)' }}>{current.sku ?? '—'}</Box>}
+            sub={(
+              <>
+                {current.variant_title && current.variant_title !== 'Default Title' && (
+                  <Box component="span" sx={{ fontSize: 14, color: 'var(--ink-2)', mr: 1 }}>{current.variant_title}</Box>
+                )}
+                <Box component="span" sx={{ ...monoSx, fontSize: 12, letterSpacing: '0.04em', color: 'var(--ink-3)' }}>{current.sku ?? '—'}</Box>
+              </>
+            )}
           />
-          <ReceiveProductImage src={current.image_url} />
+          {/* GH-1341 — balanced desktop layout (Stow/Pick/Pack pattern): product
+              image on the left, scanning, count and actions on the right.
+              Mobile keeps the single column. */}
+          <Box
+            data-testid="receive-count-layout"
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'minmax(0,5fr) minmax(0,7fr)' },
+              alignItems: 'center',
+              gap: { xs: 1.5, md: 4 },
+              width: { xs: 'auto', md: 'min(920px, calc(100vw - 48px))' },
+              alignSelf: 'center',
+            }}
+          >
+          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: 0 }}>
+            <ReceiveProductImage src={current.image_url} />
+          </Box>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: { xs: 1.5, md: 2 }, minWidth: 0 }}>
           <Box
             sx={{
               display: 'flex',
@@ -5005,6 +5053,8 @@ function GroupedReceiveCount({ props }: { props: ReceiveSessionPageProps }) {
               </ReceiveTextAction>
             )}
           </ReceiveActions>
+          </Box>
+          </Box>
         </>
       ) : (
         <>

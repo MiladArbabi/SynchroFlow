@@ -26,7 +26,6 @@ import {
 } from 'lucide-react';
 import {
   DecisionConfirmationModal, SpotlightCoachMark } from '@lasyncro/shared/ui';
-import { ReceiveCta } from '../components/receive/ReceiveSessionShell.js';
 import { WmsSessionBrief } from '../components/WmsSessionBrief.js';
 import { recountErrorCode, recountErrorMessage } from '../components/recountErrorCopy.js';
 import { WmsConnectionBadge } from '../components/WmsConnectionBadge.js';
@@ -367,6 +366,28 @@ function removeLineFromTally(
  * The server reuses the same line for a repeated task+variant discovery, so
  * identity is the recount_line_id.
  */
+/** GH-1341 — reloaded lines keep the order already on screen; new lines append. */
+function preserveLineOrder(previous: CountingLine[], next: CountingLine[]): CountingLine[] {
+  const rank = new Map(previous.map((line, index) => [line.recount_line_id, index]));
+  return next
+    .map((line, index) => ({ line, index }))
+    .sort((a, b) =>
+      (rank.get(a.line.recount_line_id) ?? previous.length + a.index) -
+      (rank.get(b.line.recount_line_id) ?? previous.length + b.index))
+    .map(({ line }) => line);
+}
+
+/** GH-1341 — saved items are distinct from scans not yet saved. */
+function openingProgressLabel(lines: CountingLine[], tally: Record<string, number>): string {
+  const saved = lines.filter((line) => line.counted_at !== null || line.skipped_at !== null).length;
+  const unsaved = lines.reduce(
+    (sum, line) => sum + (line.counted_at === null && line.skipped_at === null ? (tally[line.recount_line_id] ?? 0) : 0),
+    0,
+  );
+  const savedText = `${saved} of ${lines.length} ${lines.length === 1 ? 'item' : 'items'} saved`;
+  return unsaved > 0 ? `${savedText} · ${unsaved} scanned, not saved` : savedText;
+}
+
 function mergeOpeningLine(
   currentLines: CountingLine[],
   created: CountingOpeningLine
@@ -1214,7 +1235,8 @@ export default function CountingSessionPage({
       }
     }
 
-    setLines(freshLines);
+    // GH-1341: keep the operator's row order stable across reconnects.
+    setLines(previous => preserveLineOrder(previous, freshLines));
     setFindings(freshFindings);
 
     const tallyKey=scanTallyStorageKey(
@@ -2037,7 +2059,7 @@ export default function CountingSessionPage({
     }
   };
 
-  // #1341: completing an opening bin settles its count, so both the empty and
+  // GH-1341: completing an opening bin settles its count, so both the empty and
   // the counted case confirm first through the canonical decision modal.
   const handleRequestBinCompletionConfirmation = () => {
     if (!activeBin || submitting) return;
@@ -2227,11 +2249,13 @@ export default function CountingSessionPage({
           gap: 1.25,
           py: 0.75,
           borderBottom: '1px solid var(--rule)',
-          opacity: resolved ? 0.5 : 1,
         }}
       >
+        {/* GH-1341 UX-16: saved status dims identity only; actions keep their
+            own enabled/disabled styling. */}
         <Box
           sx={{
+            opacity: resolved ? 0.6 : 1,
             width: 32,
             height: 32,
             flexShrink: 0,
@@ -2256,7 +2280,7 @@ export default function CountingSessionPage({
           )}
         </Box>
 
-        <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Box sx={{ flex: 1, minWidth: 0, opacity: resolved ? 0.6 : 1 }}>
           <Typography
             sx={{
               fontSize: 12,
@@ -2438,16 +2462,17 @@ export default function CountingSessionPage({
   return (
     <Box sx={{ p: '30px 24px', maxWidth: 720, mx: 'auto', ...COUNT_TOUCH_SX }}>
       <Box sx={{ mb: 3 }}>
-        <Typography
-          sx={{ fontSize: 12, fontWeight: 600, color: 'var(--accent-text)', mb: 0.5 }}
-        >
-          {task.label}
-        </Typography>
-        {isOpening && recovery && (
-          <Box sx={{ display: 'flex', mb: 0.75 }}>
+        {/* GH-1341 UX-15: connection badge shares the task-reference row. */}
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 0.5 }}>
+          <Typography
+            sx={{ fontSize: 12, fontWeight: 600, color: 'var(--accent-text)' }}
+          >
+            {task.label}
+          </Typography>
+          {isOpening && recovery && (
             <WmsConnectionBadge isOnline={isOnline} queuedCount={0} />
-          </Box>
-        )}
+          )}
+        </Box>
 
         <Typography
           sx={{
@@ -2457,14 +2482,15 @@ export default function CountingSessionPage({
             lineHeight: 1.1,
           }}
         >
-          Count inventory
+          {isOpening ? 'Count opening stock' : 'Count inventory'}
         </Typography>
 
         <Typography
           sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-3)', mt: 0.75 }}
         >
-          {binsComplete} of {bins.length}{' '}
-          {bins.length === 1 ? 'bin' : 'bins'} counted
+          {isOpening
+            ? 'Scan the location, then count the products stored there.'
+            : `${binsComplete} of ${bins.length} ${bins.length === 1 ? 'bin' : 'bins'} counted`}
         </Typography>
       </Box>
 
@@ -2473,7 +2499,7 @@ export default function CountingSessionPage({
         <Box data-testid="opening-inventory-count-spotlight" sx={{ mb: 2 }}>
           <SpotlightCoachMark
             title="Counting your opening stock"
-            body="Scan the bin label first, then scan each product you actually find in it. When you complete the bin, what you counted is recorded as its opening stock."
+            body="Scan the location label first, then scan or count each product you find there. Completing the location records its opening stock."
             isDismissed={openingInventorySpotlight.isDismissed}
             onDismiss={openingInventorySpotlight.dismiss}
           />
@@ -2523,7 +2549,9 @@ export default function CountingSessionPage({
                     with zero expected items. */}
                 {isOpening && activeBin.lines.length === 0
                   ? 'No items discovered yet'
-                  : `${activeBinResolved} of ${activeBin.lines.length} items`}
+                  : isOpening
+                    ? openingProgressLabel(activeBin.lines, scanTally)
+                    : `${activeBinResolved} of ${activeBin.lines.length} items`}
               </Typography>
             </Box>
             <LinearProgress
@@ -2654,10 +2682,12 @@ export default function CountingSessionPage({
                     transition: 'color 0.3s',
                   }}
                 >
-                  {isLocationPhase ? 'Up next' : 'Count Contents'}
+                  {isOpening ? 'Then' : isLocationPhase ? 'Up next' : 'Count Contents'}
                 </Typography>
                 <Typography sx={{ fontSize: 11, fontWeight: 500, color: 'text.primary', lineHeight: 1.3 }}>
-                  {activeBin.lines.length} {activeBin.lines.length === 1 ? 'item' : 'items'}
+                  {isOpening
+                    ? 'Scan products'
+                    : `${activeBin.lines.length} ${activeBin.lines.length === 1 ? 'item' : 'items'}`}
                 </Typography>
               </Box>
             </Box>
@@ -2946,9 +2976,10 @@ export default function CountingSessionPage({
         </DialogContent>
         <DialogActions>
           <Button disabled={locked} onClick={() => { setQuantityTarget(null); setError(null); }}>Cancel</Button>
-          <ReceiveCta disabled={!quantityValid || locked} onClick={() => void handleConfirmQuantity()}>
+          {/* GH-1341: canonical dialog primary (DecisionConfirmationModal). */}
+          <Button variant="contained" sx={{ textTransform: 'none' }} disabled={!quantityValid || locked} onClick={() => void handleConfirmQuantity()}>
             Confirm quantity
-          </ReceiveCta>
+          </Button>
         </DialogActions>
       </Dialog>
 

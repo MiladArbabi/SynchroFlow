@@ -1335,6 +1335,11 @@ describe('GH-1262 S1 H1 — PO variant picker eligibility', () => {
     // PostgreSQL ASC keeps empty SKUs first and null SKUs last. No stock
     // is seeded: catalog eligibility must not depend on warehouse quantity.
     expect(await searchIds(tenant.ownerToken, 'needle')).toEqual([emptySku, byProduct, byTitle, bySku, nullSku]);
+    await relabelVariant(tenant.shopId, emptySku, { productTitle: 'The Complete Snowboard', title: 'Dawn' });
+    await relabelVariant(tenant.shopId, nullSku, { productTitle: 'The Complete Snowboard', title: 'Ice' });
+    expect(await searchIds(tenant.ownerToken, 'The Complete Snowboard Dawn')).toEqual([emptySku]);
+    expect(await searchIds(tenant.ownerToken, 'Dawn')).toEqual([emptySku]);
+
     const supplierId = await createSupplier(tenant.shopId);
     for (const id of [emptySku, nullSku]) {
       const res = await postPo(tenant.ownerToken, { supplier_id: supplierId, line_items: [line(id)] });

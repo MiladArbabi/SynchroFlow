@@ -1761,7 +1761,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
   const modal = () => screen.getByTestId('entity-detail-modal');
   // GH-1164 — one combined modal: operator discovery, selection and the only
   // mutating CTA (Create opening count). There is no Start-counting step.
-  const openingModal = () => screen.findByLabelText('Start opening inventory count');
+  const openingModal = () => screen.findByLabelText('Count opening stock');
 
   beforeEach(() => {
     refresh = jest.fn().mockResolvedValue(undefined);
@@ -1787,7 +1787,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
 
     fireEvent.click(startButton());
 
-    expect(modal()).toHaveAttribute('aria-label', 'Start opening inventory count');
+    expect(modal()).toHaveAttribute('aria-label', 'Count opening stock');
     expect(getSpy).toHaveBeenCalledWith(RECOUNT_ASSIGNEES_URL);
     expect(within(modal()).getByRole('button', { name: 'Loading operators…' })).toBeDisabled();
     expect(postCount()).toBe(0);
@@ -1945,7 +1945,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
   const createButton = () =>
     within(modal()).getByRole('button', { name: 'Create opening count' });
 
-  it('single self assignee: radio starts unchecked and Create stays disabled until explicitly clicked', async () => {
+  it('GH-1341 UX-10: a single self assignee is preselected as "Me"; Create is enabled without any POST', async () => {
     getSpy.mockResolvedValueOnce({
       data: { operators: [{ user_id: 42, role: 'owner' }] },
     });
@@ -1954,18 +1954,14 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
     expandSetup();
     fireEvent.click(startButton());
 
-    const self = await within(modal()).findByRole('radio', { name: /User 42.*Me/ });
-    expect(self).toHaveAttribute('aria-checked', 'false');
-    expect(createButton()).toBeDisabled();
-
-    fireEvent.click(self);
-
+    const self = await within(modal()).findByRole('radio', { name: /^Me\b/ });
     expect(self).toHaveAttribute('aria-checked', 'true');
+    expect(within(modal()).queryByText(/User 42/)).toBeNull();
     expect(createButton()).toBeEnabled();
     expect(postCount()).toBe(0);
   });
 
-  it('cancel and reopen clears the previous explicit selection', async () => {
+  it('cancel and reopen restores the sole-assignee preselection without creating work', async () => {
     getSpy.mockResolvedValue({
       data: { operators: [{ user_id: 42, role: 'owner' }] },
     });
@@ -1974,16 +1970,15 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
     expandSetup();
     fireEvent.click(startButton());
 
-    fireEvent.click(await within(modal()).findByRole('radio', { name: /User 42.*Me/ }));
+    fireEvent.click(await within(modal()).findByRole('radio', { name: /^Me\b/ }));
     expect(createButton()).toBeEnabled();
 
     fireEvent.click(within(modal()).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByTestId('entity-detail-modal')).toBeNull();
     fireEvent.click(startButton());
 
-    const self = await within(modal()).findByRole('radio', { name: /User 42.*Me/ });
-    expect(self).toHaveAttribute('aria-checked', 'false');
-    expect(createButton()).toBeDisabled();
+    const self = await within(modal()).findByRole('radio', { name: /^Me\b/ });
+    expect(self).toHaveAttribute('aria-checked', 'true');
     expect(postCount()).toBe(0);
   });
 
@@ -2001,7 +1996,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
     expandSetup();
     fireEvent.click(startButton());
 
-    const self = await within(modal()).findByRole('radio', { name: /Mabu Owner.*Me/ });
+    const self = await within(modal()).findByRole('radio', { name: /^Me\b/ });
     const alex = within(modal()).getByRole('radio', { name: /Alex Operator/ });
     expect(self).toHaveAttribute('aria-checked', 'false');
     expect(alex).toHaveAttribute('aria-checked', 'false');
@@ -2038,15 +2033,15 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
       expect(getSpy).toHaveBeenCalledWith(RECOUNT_ASSIGNEES_URL)
     );
 
-    expect(modal()).toHaveAttribute('aria-label', 'Start opening inventory count');
-    expect(await within(modal()).findByText(/Mabu Owner.*Me/)).toBeInTheDocument();
+    expect(modal()).toHaveAttribute('aria-label', 'Count opening stock');
+    expect(await within(modal()).findByText('Me')).toBeInTheDocument();
     expect(
       within(modal()).getByRole('radiogroup', { name: 'Assign opening count to' })
     ).toBeInTheDocument();
     expect(within(modal()).getByText('Alex Operator')).toBeInTheDocument();
 
     // Selecting an operator is still pre-mutation; only Create opening count POSTs.
-    fireEvent.click(within(modal()).getByRole('radio', { name: /Mabu Owner.*Me/i }));
+    fireEvent.click(within(modal()).getByRole('radio', { name: /^Me\b/i }));
     expect(within(modal()).getByRole('button', { name: 'Create opening count' })).toBeEnabled();
     expect(postCount()).toBe(0);
     expect(refresh).not.toHaveBeenCalled();
@@ -2073,7 +2068,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
     const assignment = await openingModal();
 
     fireEvent.click(
-      await within(assignment).findByRole('radio', { name: /Mabu Owner.*Me/i })
+      await within(assignment).findByRole('radio', { name: /^Me\b/i })
     );
     fireEvent.click(
       within(assignment).getByRole('button', { name: 'Create opening count' })
@@ -2161,7 +2156,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
     const assignment = await openingModal();
 
     fireEvent.click(
-      await within(assignment).findByRole('radio', { name: /Mabu Owner.*Me/i })
+      await within(assignment).findByRole('radio', { name: /^Me\b/i })
     );
     fireEvent.click(
       within(assignment).getByRole('button', { name: 'Create opening count' })
@@ -2208,7 +2203,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
     const assignment = await openingModal();
 
     fireEvent.click(
-      await within(assignment).findByRole('radio', { name: /Mabu Owner.*Me/i })
+      await within(assignment).findByRole('radio', { name: /^Me\b/i })
     );
     fireEvent.click(
       within(assignment).getByRole('button', { name: 'Create opening count' })
@@ -2249,10 +2244,10 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
     fireEvent.click(startButton());
 
     const assignment = modal();
-    await within(assignment).findByRole('radio', { name: /Mabu Owner.*Me/i });
+    await within(assignment).findByRole('radio', { name: /^Me\b/i });
 
     fireEvent.click(
-      within(assignment).getByRole('radio', { name: /Mabu Owner.*Me/i })
+      within(assignment).getByRole('radio', { name: /^Me\b/i })
     );
 
     const assign = within(assignment).getByRole('button', {
@@ -2313,7 +2308,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
     const assignment = await openingModal();
 
     fireEvent.click(
-      await within(assignment).findByRole('radio', { name: /Mabu Owner.*Me/i })
+      await within(assignment).findByRole('radio', { name: /^Me\b/i })
     );
     fireEvent.click(
       within(assignment).getByRole('button', { name: 'Create opening count' })
@@ -2465,7 +2460,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
     const assignment = await openingModal();
 
     const self = await within(assignment).findByRole('radio', {
-      name: /Mabu Owner.*Me/i,
+      name: /^Me\b/i,
     });
     fireEvent.click(self);
 
@@ -2630,7 +2625,7 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
     const { container } = renderPanel({ alerts: [alert({ id: 'a1' })] });
 
     // The explanatory intro is the one-time Spotlight now, never rail content.
-    expect(screen.queryByText('Start here')).not.toBeInTheDocument();
+    expect(screen.queryByText('Your daily tasks')).not.toBeInTheDocument();
     expect(screen.queryByText(/See what needs your attention/)).not.toBeInTheDocument();
 
     const toggle = screen.getByTestId('ops-first-entry-setup-toggle');
@@ -2724,7 +2719,7 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
 
     expect(explanation).toHaveAttribute(
       'aria-label',
-      'Start opening inventory count'
+      'Count opening stock'
     );
 
     expect(
@@ -2738,7 +2733,7 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
     const assignment = explanation;
 
     expect(
-      await within(assignment).findByText(/Mabu Owner.*Me/)
+      await within(assignment).findByText('Me')
     ).toBeInTheDocument();
 
     expect(
@@ -2775,7 +2770,7 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
     });
     renderPanel({ alerts: [alert({ id: 'a1' })] });
 
-    expect(screen.queryByText('Start here')).not.toBeInTheDocument();
+    expect(screen.queryByText('Your daily tasks')).not.toBeInTheDocument();
     expect(screen.queryByTestId('ops-first-entry-setup-toggle')).not.toBeInTheDocument();
     const setup = screen.getByTestId('ops-setup-toggle');
     expect(setup).toHaveAttribute('aria-expanded', 'false');
@@ -2953,10 +2948,10 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
 
     const rail = screen.getByTestId('ops-console');
     const coach = spotlight()!;
-    expect(coach).toHaveTextContent('Start here');
+    expect(coach).toHaveTextContent('Your daily tasks');
     expect(coach).toHaveTextContent(
-      'Ops Console shows what needs your attention and what to do next. First, tell LaSyncro which Shopify Location this warehouse represents.');
-    expect(OPS_FIRST_CONTACT_SPOTLIGHT.title).toBe('Start here');
+      'See what needs your attention and take action — all in one place.');
+    expect(OPS_FIRST_CONTACT_SPOTLIGHT.title).toBe('Your daily tasks');
     expect(dimmer()).toBeInTheDocument();
     // Outside the rail: SETUP stays inline in the rail, never inside the coach.
     expect(rail.contains(coach)).toBe(false);
@@ -2974,14 +2969,13 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
     expect(dimmer()).toBeInTheDocument();
     expect(introPosts()).toBe(1);
 
+    // GH-1341 UX-02/04: instructional only — no action CTA, no "Got it"; the X dismisses.
     expect(within(coach).queryByRole('button', { name: 'Got it' })).toBeNull();
-    fireEvent.click(within(coach).getByRole('button', { name: 'Choose Shopify location' }));
+    expect(within(coach).queryByRole('button', { name: 'Choose Shopify location' })).toBeNull();
+    fireEvent.click(within(coach).getByRole('button', { name: 'Dismiss' }));
     expect(anySpotlight()).toBeNull();
     expect(dimmer()).toBeNull();
-    expect(trigger()).toHaveAttribute('aria-expanded', 'false');
-    expect(mockNavigate).toHaveBeenCalledWith('/settings/warehouse?guide=shopify-location', {
-      state: { backgroundLocation: mockLocation, onboardingJourney: 'first-entry-shopify-location' },
-    });
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it('xs first auto-open: the same coach renders inside the rail above location/map/count SETUP; dismissal removes the coach only', () => {
@@ -2993,9 +2987,9 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
 
     const rail = screen.getByTestId('ops-console');
     const inline = inlineSpotlight()!;
-    expect(inline).toHaveTextContent('Start here');
+    expect(inline).toHaveTextContent('Your daily tasks');
     expect(inline).toHaveTextContent(
-      'Ops Console shows what needs your attention and what to do next. First, tell LaSyncro which Shopify Location this warehouse represents.');
+      'See what needs your attention and take action — all in one place.');
     // Inside the rail's first-entry area, immediately above SETUP, never over its rows.
     const setupBlock = within(rail).getByTestId('ops-first-entry-setup');
     expect(setupBlock.contains(inline)).toBe(true);
@@ -3125,7 +3119,7 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
     expect(screen.getByTestId('ops-console')).toBeInTheDocument();
     expect(anySpotlight()).toBeNull();
     expect(dimmer()).toBeNull();
-    expect(screen.queryByText('Start here')).not.toBeInTheDocument();
+    expect(screen.queryByText('Your daily tasks')).not.toBeInTheDocument();
     expect(introPosts()).toBe(0);
   });
 
@@ -3198,7 +3192,7 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
     expect(screen.getByTestId('ops-console')).toBeInTheDocument();
     expect(anySpotlight()).toBeNull();
     expect(dimmer()).toBeNull();
-    expect(screen.queryByText('Start here')).not.toBeInTheDocument();
+    expect(screen.queryByText('Your daily tasks')).not.toBeInTheDocument();
     expect(introPosts()).toBe(0);
   });
 

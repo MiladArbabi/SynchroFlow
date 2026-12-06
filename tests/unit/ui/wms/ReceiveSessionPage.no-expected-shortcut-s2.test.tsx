@@ -237,3 +237,21 @@ it('S2-8b — a short physical count enters reconciliation and cannot finish the
   expect(screen.getByRole('button', { name: /finish line/i })).toBeDisabled();
   expect(props.onInspectLine).not.toHaveBeenCalled();
 });
+
+
+it('SF-IDENTITY: a SKU-less Dawn line rejects Ice and accepts Dawn by canonical identity', async () => {
+  const props = renderSession([line({ sku: null, variant_title: 'Dawn', barcode: '5012345678917' })], {
+    onResolveBarcode: jest.fn(async (value: string) => ({ lasyncro_variant_id: value === '5012345678917' ? VARIANT_ID : 'variant-ice' })),
+  });
+  await startCounting();
+  fireEvent.click(screen.getByRole('button', { name: /^scan$/i }));
+  const input = await screen.findByPlaceholderText(/scan barcode/i);
+  await waitFor(() => expect(provisionalWrites(props)).toEqual([0]));
+  fireEvent.change(input, { target: { value: '5012345678924' } });
+  fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
+  expect(await screen.findByText(/belongs to a different receive line/i)).toBeInTheDocument();
+  expect(provisionalWrites(props)).toEqual([0]);
+  fireEvent.change(input, { target: { value: '5012345678917' } });
+  fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
+  await waitFor(() => expect(provisionalWrites(props)).toEqual([0, 1]));
+});

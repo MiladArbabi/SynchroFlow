@@ -27,7 +27,7 @@ jest.mock('pages/wms/useOrderPool', () => ({ useBulkSetPriority: () => ({ mutate
 jest.mock('@lasyncro/floor-planning', () => ({ FloorPlanningModuleFT2: jest.requireActual('../../../../modules/floor-planning/src/ui/pages/FloorPlanningModuleFT2').default }), { virtual: true });
 jest.mock('components/CommercialGate', () => ({ CommercialGate: ({ children }: any) => children }));
 jest.mock('components/ModuleTabBar', () => ({ ModuleTabBar: () => null }));
-jest.mock('contexts/ToastContext', () => ({ useToast: () => ({ show: jest.fn() }) }));
+jest.mock('contexts/ToastContext', () => ({ useToast: () => ({ show: jest.fn() }), useOptionalToast: () => ({ show: jest.fn() }) }));
 import FloorPlanningPage from 'pages/ft2-pages/FloorPlanningPage';
 import { axiosInstance } from 'api/axiosConfig';
 import { AuthContext } from 'contexts/AuthContext';
@@ -83,7 +83,15 @@ function noExecution() {
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(mockNavigate).not.toHaveBeenCalled();
 }
+// GH-1341 UX-09: progress updates silently and the console never reopens on
+// its own; the Count handoff is presented when the merchant opens it.
 async function expectCoach() {
+  await tick(800);
+  if (!isOpen()) {
+    noHandoff();
+    fireEvent.click(screen.getByRole('button', { name: /Ops Console/ }));
+    await tick();
+  }
   await waitFor(() => expect(screen.getAllByText(TITLE).length).toBeGreaterThan(0));
   expect(isOpen()).toBe(true);
   expect(screen.getByRole('tab', { name: 'OPEN' })).toHaveAttribute('aria-selected', 'true');
@@ -172,18 +180,15 @@ afterEach(() => { cleanup(); clients.splice(0).forEach(c => c.clear()); jest.use
 // GH-1179 ratified location-first navigation, retaining the real readiness hook.
 describe('GH-1179 guided Shopify Location journey', () => {
   const LOCATION_TITLE = 'Choose your Shopify location';
-  it('Start here closes Ops and navigates to Settings, without a second coach', async () => {
+  it('GH-1341 UX-02: the intro is instructional only; the location action stays on its SETUP row', async () => {
     await mount({ initial: false, externalLocationMapped: false, flags: {} });
     await tick(OPS_CONSOLE_AUTO_OPEN_DELAY_MS);
     const coach = screen.getByTestId('ops-first-contact-spotlight');
-    expect(coach).toHaveTextContent('Ops Console shows what needs your attention and what to do next. First, tell LaSyncro which Shopify Location this warehouse represents.');
-    expect(within(coach).queryByRole('button', { name: 'Got it' })).toBeNull();
-    fireEvent.click(within(coach).getByRole('button', { name: 'Choose Shopify location' }));
-    expect(isOpen()).toBe(false);
-    expect(mockNavigate).toHaveBeenCalledWith('/settings/warehouse?guide=shopify-location', {
-      state: { backgroundLocation: mockLocation, onboardingJourney: 'first-entry-shopify-location' },
-    });
-    await tick(OPS_CONSOLE_AUTO_OPEN_DELAY_MS);
+    expect(coach).toHaveTextContent('Your daily tasks');
+    expect(coach).toHaveTextContent('See what needs your attention and take action — all in one place.');
+    expect(within(coach).getAllByRole('button').map(b => b.getAttribute('aria-label'))).toEqual(['Dismiss']);
+    expect(within(screen.getByTestId('ops-row-setup:first-entry-shopify-location')).getByRole('button', { name: /Choose location/ })).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
     expect(screen.queryAllByText(LOCATION_TITLE)).toHaveLength(0);
   });
   it('X dismisses only the intro and never raises a second location coach', async () => {
@@ -322,7 +327,7 @@ describe('GH-1179 guided Shopify Location journey', () => {
 
     // Dismissal retires only the coach; it performs no opening-count work.
     fireEvent.click(
-      screen.getAllByRole('button', { name: 'Got it' })[0],
+      screen.getAllByRole('button', { name: 'Dismiss' })[0],
     );
     await tick();
 
@@ -357,15 +362,17 @@ describe('GH-1179 guided Shopify Location journey', () => {
 });
 
 describe('GH-1183 one-time canonical map→count handoff', () => {
-  it('opens once on false→true, coaches Count, dismisses without execution, and preserves manual trigger', async () => {
+  it('false→true never reopens the console; the merchant opening it sees Count once, dismisses without execution, and keeps the manual trigger', async () => {
     const h = await mount(); expect(isOpen()).toBe(false);
-    await h.transition(true); await expectCoach();
+    await h.transition(true); await tick(800);
+    expect(isOpen()).toBe(false); expect(opens.filter(Boolean)).toHaveLength(0);
+    await expectCoach();
     expect(opens.filter(Boolean)).toHaveLength(1);
     await waitFor(() => expect(h.client.getQueryData(FLAGS)).toMatchObject({ [SEEN]: true }));
     expect((axiosInstance.post as jest.Mock).mock.calls.filter(([url]) => url === SEEN_URL)).toHaveLength(1);
     const readyBefore = h.client.getQueryData(READY);
     // Both responsive renderings share dismissal; choose the first coach control.
-    fireEvent.click(screen.getAllByRole('button', { name: 'Got it' })[0]); await tick();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Dismiss' })[0]); await tick();
     noHandoff(); expect(isOpen()).toBe(true); noExecution();
     expect(h.client.getQueryData(READY)).toEqual(readyBefore);
     expect(within(screen.getByTestId('ops-row-setup:first-entry-count')).getByRole('button', { name: 'Start opening count' })).toBeEnabled();
@@ -454,16 +461,16 @@ describe('GH-1183 Floor coaching uses canonical readiness', () => {
   it('canonical true ends stock coaching even while the floor layout still contains only a bounded root', async () => {
     await mount({ initial: true, floor: true }); await tick();
     expect(screen.getByRole('button', { name: 'Add Stock location' })).toBeInTheDocument();
-    expect(screen.queryByText('Add where you keep your stock')).not.toBeInTheDocument();
+    expect(screen.queryByText('Where do you keep your products?')).not.toBeInTheDocument();
     noHandoff(); noExecution();
   });
   it('successful canvas creation cannot end stock coaching while canonical readiness remains false', async () => {
     await mount({ floor: true }); await tick();
-    expect(screen.getByText('Add where you keep your stock')).toBeInTheDocument();
+    expect(screen.getByText('Where do you keep your products?')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add Stock location' }));
     fireEvent.keyDown(screen.getByLabelText('Location code'), { key: 'Enter' }); await tick();
     expect(axiosInstance.post).toHaveBeenCalledWith('/api/v1/floor-planning/zones', expect.objectContaining({ type: 'bin', zone_type: 'pick' }));
-    expect(screen.getByText('Add where you keep your stock')).toBeInTheDocument();
+    expect(screen.getByText('Where do you keep your products?')).toBeInTheDocument();
     expect(isOpen()).toBe(false); noHandoff(); noExecution();
   });
 });

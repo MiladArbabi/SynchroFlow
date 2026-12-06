@@ -252,7 +252,7 @@ describe('CONTRACT-1164-UI-06 — Opening Inventory count Spotlight', () => {
     const live = spotlight();
     renderSession({ ...buildProps(openingTask, []), openingInventorySpotlight: live } as ReturnType<typeof buildProps>);
     const mark = await screen.findByTestId(SPOTLIGHT);
-    fireEvent.click(within(mark).getByRole('button', { name: 'Got it' }));
+    fireEvent.click(within(mark).getByRole('button', { name: 'Dismiss' }));
     expect(live.dismiss).toHaveBeenCalledTimes(1);
   });
 
