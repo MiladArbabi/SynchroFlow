@@ -200,8 +200,18 @@ export async function handleOrdersCreate({
   });
 
   const existingOrder = await trx('orders')
-    .where({ lasyncro_order_id: lasyncroOrderId })
+    .where({
+      shop_id: shopId,
+      lasyncro_order_id: lasyncroOrderId,
+    })
+    .forUpdate()
     .first();
+
+  // Existing amended orders cannot be overwritten by
+  // historical creation or initial-sync replay.
+  if (existingOrder?.shopify_amendment_revision_hash) {
+    return;
+  }
 
   debugLog('[ORDER_EXISTENCE_CHECK]', {
     eventId: domain_event_id,

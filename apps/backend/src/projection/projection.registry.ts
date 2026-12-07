@@ -48,6 +48,9 @@ export type ProjectionHandler = (params: {
  * deterministic rebuild guarantees.
  */
 export const projectionRegistry: Record<string, ProjectionHandler> = {
+  // Amendment application is transactional.
+  // Retained evidence must never repeat physical mutations on replay.
+  'orders/amendment_applied': handleOrdersCanonicalDataRepaired,
   'orders/create': handleOrdersCreate,
   'orders/sync': handleOrdersCreate,
   'orders/sync_started': handleOrdersSyncStarted,

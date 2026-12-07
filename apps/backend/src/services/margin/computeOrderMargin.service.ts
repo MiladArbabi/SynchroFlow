@@ -45,11 +45,40 @@ export async function computeOrderMargin(
   // FILTER; cost_line_count drives the skip guard so genuinely cost-less
   // orders still produce no row. A cost-less line now correctly lowers
   // margin (full revenue, partial cost) instead of vanishing from revenue.
-  const row = await trx('order_revenue_units')
+  const order = await trx('orders')
+    .where({
+      shop_id: shopId,
+      lasyncro_order_id: orderId,
+    })
+    .first('shopify_amendment_revision_hash');
+
+  const amended = Boolean(order?.shopify_amendment_revision_hash);
+
+  const revenueColumn = amended ? 'net_revenue' : 'line_total';
+  const quantityColumn = amended ? 'net_quantity' : 'quantity';
+
+  if (amended) {
+    const incomplete = await trx('order_revenue_units_net')
+      .where({ lasyncro_order_id: orderId })
+      .where(function () {
+        this.whereNull('net_revenue')
+          .orWhereNull('net_quantity');
+      })
+      .first('lasyncro_revenue_unit_id');
+
+    if (incomplete) {
+      throw new Error('AMENDMENT_MARGIN_EVIDENCE_INCOMPLETE');
+    }
+  }
+
+  const row = await trx(
+    amended ? 'order_revenue_units_net' : 'order_revenue_units'
+  )
     .where({ lasyncro_order_id: orderId })
     .select(
-      trx.raw('SUM(line_total) as gross_revenue'),
-      trx.raw('SUM(quantity * estimated_unit_cost) FILTER (WHERE estimated_unit_cost > 0) as estimated_cost'),
+      trx.raw(`SUM(${revenueColumn}) as gross_revenue`),
+      trx.raw(`SUM(${quantityColumn} * estimated_unit_cost)
+        FILTER (WHERE estimated_unit_cost > 0) as estimated_cost`),
       trx.raw('COUNT(*) FILTER (WHERE estimated_unit_cost > 0) as cost_line_count')
     )
     .first();

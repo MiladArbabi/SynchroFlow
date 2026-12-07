@@ -222,3 +222,29 @@ describe('GH1305 hierarchy integrity', () => {
     }, { isolationLevel: 'repeatable read' })).rejects.toThrow('LOCATION_ISOLATION_UNSUPPORTED');
   });
 });
+
+// SF-SMB-MERCHANT-STRESS-001 / ratified rooted operational location contract.
+describe('rooted operational hierarchy', () => {
+  it('defaults parentless API and direct-SQL inserts to the configured root and preserves nesting', async () => {
+    const f = await fixture();
+    const response = await request(app).post('/api/v1/floor-planning/zones')
+      .set('Authorization', `Bearer ${f.token}`).send({ location_code: 'TOP', type: 'lane' });
+    expect(response.status).toBe(201);
+    await withTenant(f.shopId, async trx => {
+      const [direct] = await trx('warehouse_locations').insert({ shop_id: f.shopId, warehouse_id: f.warehouseId, location_code: 'DIRECT', type: 'bin', active: true, zone_type: 'pick' }).returning('*');
+      expect(direct.parent_location_code).toBe('ROOT');
+      const [nested] = await trx('warehouse_locations').insert({ shop_id: f.shopId, warehouse_id: f.warehouseId, location_code: 'NESTED', type: 'bin', parent_location_code: 'TOP', active: true, zone_type: 'pick' }).returning('*');
+      expect(nested.parent_location_code).toBe('TOP');
+      expect((await trx('warehouse_locations').where({ shop_id: f.shopId, location_code: 'TOP' }).first()).parent_location_code).toBe('ROOT');
+    });
+  });
+
+  it('rejects detachment, invalid root types, inactive ancestors and configured-root replacement', async () => {
+    const f = await fixture();
+    await expect(withTenant(f.shopId, trx => trx('warehouse_locations').where({ shop_id: f.shopId, location_code: 'A' }).update({ parent_location_code: null }))).rejects.toThrow('LOCATION_ROOT_REQUIRED');
+    await expect(withTenant(f.shopId, trx => trx('warehouse_locations').insert({ shop_id: f.shopId, warehouse_id: f.warehouseId, location_code: 'FAKE-ROOT', type: 'warehouse' }))).rejects.toThrow('LOCATION_ROOT_INVALID');
+    await expect(withTenant(f.shopId, trx => trx('warehouses').where({ shop_id: f.shopId, warehouse_id: f.warehouseId }).update({ root_location_code: 'A' }))).rejects.toThrow('LOCATION_ROOT_IMMUTABLE');
+    await withTenant(f.shopId, trx => trx('warehouse_locations').where({ shop_id: f.shopId, location_code: 'C' }).update({ active: false }));
+    await expect(withTenant(f.shopId, trx => trx('warehouse_locations').insert({ shop_id: f.shopId, warehouse_id: f.warehouseId, location_code: 'BAD-CHILD', type: 'bin', parent_location_code: 'C' }))).rejects.toThrow('LOCATION_PARENT_INVALID');
+  });
+});

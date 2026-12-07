@@ -335,7 +335,10 @@ async function convertLegacyBatchIfNeeded(
     .where({ 'pbo.pick_batch_id': batchId, 'pbo.shop_id': shopId })
     .whereIn('ows.status', STARTABLE_ORDER_STATUSES)
     .whereNotExists(trx('order_fulfillment_status as ofs')
-      .whereRaw('ofs.lasyncro_order_id = pbo.lasyncro_order_id').where('ofs.status', 'cancelled'))
+      .whereRaw('ofs.lasyncro_order_id = pbo.lasyncro_order_id').where('ofs.status', 'cancelled')
+      .whereNotExists(trx('pack_scan_log as psl')
+        .whereRaw('psl.lasyncro_order_id = pbo.lasyncro_order_id')
+        .whereRaw('psl.shop_id = pbo.shop_id').where('psl.status', 'confirmed')))
     .orderBy('pbo.lasyncro_order_id', 'asc')
     .pluck('pbo.lasyncro_order_id');
   if (orders.length === 0) return;
@@ -426,7 +429,10 @@ async function assertOrderStartable(
   const ows = await trx('order_warehouse_status').where({ lasyncro_order_id: input.orderId }).first('status');
   if (ows && PACKED_OR_LATER.includes(ows.status)) throw new PackSessionError('PACK_ORDER_ALREADY_PACKED');
   const fulfillment = await trx('order_fulfillment_status').where({ lasyncro_order_id: input.orderId }).first('status');
-  if (!ows || !STARTABLE_ORDER_STATUSES.includes(ows.status) || fulfillment?.status === 'cancelled'
+  const firstPackScan = fulfillment?.status === 'cancelled'
+    ? await trx('pack_scan_log').where({ shop_id: input.shopId, lasyncro_order_id: input.orderId, status: 'confirmed' }).first('scan_id')
+    : null;
+  if (!ows || !STARTABLE_ORDER_STATUSES.includes(ows.status) || (fulfillment?.status === 'cancelled' && !firstPackScan)
     || !STARTABLE_BATCH_STATUSES.includes(input.batch.status)) {
     throw new PackSessionError('PACK_ORDER_NOT_STARTABLE', undefined, {
       order_status: ows?.status ?? null, batch_status: input.batch.status, fulfillment_status: fulfillment?.status ?? null,

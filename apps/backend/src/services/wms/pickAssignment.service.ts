@@ -305,6 +305,7 @@ async function transitionOrdersToPicking(
 
     const lineItems = await trx('order_line_items')
       .where({ lasyncro_order_id: order.lasyncro_order_id })
+      .where('quantity', '>', 0)
       .select('lasyncro_line_item_id', 'lasyncro_order_id');
 
     for (const li of lineItems) {

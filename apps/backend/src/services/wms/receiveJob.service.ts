@@ -749,35 +749,24 @@ export interface CloseReceiveJobInput {
 }
 
 /**
- * REVALIDATE ORDERS AFFECTED BY RECEIVED STOCK (DF-04, 2026-07-01)
+ * REVALIDATE ORDERS AFFECTED BY RECEIVED OR STOWED STOCK (DF-04)
  * -------------------------------------------------------------------
- * Closes a confirmed gap: receiving stock updates inventory_truth
- * correctly, but nothing previously re-checked whether orders that
- * were blocked waiting on that exact stock could now unblock. Without
- * this, order_constraints stayed stale until an unrelated order event
- * happened to touch the same order, or an operator manually re-clicked
- * the order's "Acknowledge Stock Issue" action.
+ * Refresh existing variant-scoped inventory projections in both directions.
+ * Stow can move stock from the pickable warehouse root into a non-pick
+ * storage bin, so a previously inactive constraint may need to become active.
+ * Selecting only active constraints left these orders incorrectly ready until
+ * the independent batch-release guard rejected them (SF-SMB-READINESS-001).
  *
- * Scope is intentionally narrow: only orders with an ACTIVE inventory
- * constraint whose target_id is one of the variants just received.
- * Not a shop-wide sweep — see demand-velocity-reorder-playbook.md §6.
+ * Scope remains tenant + affected variants, not a shop-wide sweep. Include
+ * inactive projections only for unbatched orders (the Order Pool scope),
+ * retaining the existing active-constraint refresh for all affected orders.
+ * Let the canonical evaluator and projector decide
+ * availability, other constraints and terminal-order behavior. Allocation
+ * policy and the independently locked release boundary remain unchanged.
  *
- * Reuses the exact evaluate → persist pair projection.engine.ts already
- * uses for the normal domain-event path (evaluateOrderConstraints +
- * projectOrderConstraints) — no new constraint-writing logic, no risk
- * of colliding with orderConstraintProjection.ts's multi-writer guard.
- *
- * order_constraints has no shop_id column (RLS-only tenant isolation
- * via a join to orders — see migration 0070) — joined explicitly here
- * rather than relying on RLS alone for a cross-order lookup.
- */
-/**
- * INV-BLOCK-20 (2026-08-11): exported for the stow-confirm cascade.
- * Stock becoming *pickable* (stow into a pick bin) is the moment an
- * inventory block can actually clear — receive close lands stock at
- * ROOT, which the canonical pickable predicate excludes whenever the
- * tenant has active pick bins. Same evaluate → persist pair, one
- * definition, two triggers.
+ * order_constraints has no shop_id; scope explicitly through orders as well
+ * as the caller's RLS tenant context. The same evaluate/project pair is used
+ * by the domain-event path. No inventory projection rebuild is needed.
  */
 export async function revalidateOrdersForReceivedVariants(
   trx: Knex.Transaction,
@@ -790,7 +779,13 @@ export async function revalidateOrdersForReceivedVariants(
     .join('orders as o', 'o.lasyncro_order_id', 'oc.lasyncro_order_id')
     .where('o.shop_id', shopId)
     .where('oc.constraint_type', 'inventory')
-    .where('oc.is_active', true)
+    .where((candidate) => {
+      candidate.where('oc.is_active', true).orWhereNotExists(
+        trx('pick_batch_orders as pbo')
+          .whereRaw('pbo.lasyncro_order_id = oc.lasyncro_order_id')
+          .select(1)
+      );
+    })
     .whereIn('oc.target_id', receivedVariantIds)
     .distinct('oc.lasyncro_order_id')
     .select('oc.lasyncro_order_id');

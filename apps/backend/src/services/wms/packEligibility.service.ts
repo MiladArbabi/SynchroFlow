@@ -1,3 +1,4 @@
+import { pendingShopifyOrderUpdateSql } from '../shopify/orderUpdateReceipt.service.js';
 // apps/backend/src/services/wms/packEligibility.service.ts
 import { Knex } from 'knex';
 
@@ -101,6 +102,7 @@ export interface PackEligibilityLine {
 export interface OrderPackEligibility {
   lasyncroOrderId: string;
   status: PackEligibilityStatus;
+  amendmentHold?: string;
   /** True for full_pack and approved_partial only. */
   packable: boolean;
   /** True when any line lacks full physical evidence. */
@@ -121,6 +123,7 @@ export const PACK_ORDER_NOT_AUTHORIZED = 'PACK_ORDER_NOT_AUTHORIZED';
 export const PACK_QUANTITY_EXCEEDS_PICK_EVIDENCE = 'PACK_QUANTITY_EXCEEDS_PICK_EVIDENCE';
 
 interface EvidenceRow {
+  amendment_hold: string | null;
   lasyncro_order_id: string;
   lasyncro_line_item_id: string;
   lasyncro_variant_id: string;
@@ -185,13 +188,52 @@ async function loadBatchEvidence(
       FROM custody c
       LEFT JOIN inventory_units iu
         ON iu.shop_id = ? AND iu.lasyncro_unit_id = c.lasyncro_unit_id
-      WHERE c.exact_at_pick OR iu.label_printed_at IS NOT NULL
+      WHERE (c.exact_at_pick OR iu.label_printed_at IS NOT NULL)
+        AND NOT EXISTS (
+          SELECT 1
+          FROM order_line_items recovered_line
+          JOIN orders recovered_order
+            ON recovered_order.lasyncro_order_id =
+               recovered_line.lasyncro_order_id
+          WHERE recovered_line.lasyncro_line_item_id =
+                c.lasyncro_line_item_id
+            AND recovered_order.shopify_amendment_pending
+                ->'recovered_units' @> jsonb_build_array(
+                  jsonb_build_object(
+                    'line_id', c.lasyncro_line_item_id,
+                    'unit_id', c.lasyncro_unit_id
+                  )
+                )
+        )
     )
     SELECT
       pbo.lasyncro_order_id,
       oli.lasyncro_line_item_id,
       oli.lasyncro_variant_id,
       oli.quantity AS ordered_quantity,
+      CASE WHEN EXISTS (
+        SELECT 1 FROM pack_scan_log committed_pack
+        WHERE committed_pack.shop_id = pbo.shop_id
+          AND committed_pack.lasyncro_order_id = pbo.lasyncro_order_id
+          AND committed_pack.status = 'confirmed'
+      ) THEN NULL
+      WHEN ${pendingShopifyOrderUpdateSql('amendment_order')}
+        THEN 'changed_items'
+      WHEN jsonb_typeof(amendment_order.shopify_amendment_pending->'task_ids') = 'array'
+        AND jsonb_array_length(amendment_order.shopify_amendment_pending->'task_ids') > 0
+        AND NOT EXISTS (
+          SELECT 1
+          FROM jsonb_array_elements_text(amendment_order.shopify_amendment_pending->'task_ids') AS task_id(id)
+          LEFT JOIN problem_center_tasks pct
+            ON pct.shop_id = pbo.shop_id AND pct.problem_task_id = task_id.id::uuid
+          LEFT JOIN stow_tasks st
+            ON st.shop_id = pbo.shop_id AND st.source_task_id = pct.problem_task_id
+              AND st.trigger = 'order_cancelled_mid_pick'
+          WHERE pct.status IS DISTINCT FROM 'resolved'
+            OR st.status IS DISTINCT FROM 'completed'
+        ) THEN NULL
+      ELSE amendment_order.shopify_amendment_pending->>'kind' END
+        AS amendment_hold,
       to_jsonb(ows)->>'pack_verification_epoch' AS pack_exception_epoch,
       COALESCE(pick.qty, 0) AS picked_quantity,
       COALESCE(pack.qty, 0) AS packed_quantity,
@@ -209,6 +251,9 @@ async function loadBatchEvidence(
           AND pe.exception_type IN ('item_missing', 'short_pick')
       ) AS has_fulfillment_exception
     FROM pick_batch_orders pbo
+    JOIN orders amendment_order
+      ON amendment_order.lasyncro_order_id = pbo.lasyncro_order_id
+      AND amendment_order.shop_id = pbo.shop_id
     JOIN order_line_items oli
       ON oli.lasyncro_order_id = pbo.lasyncro_order_id
     LEFT JOIN order_warehouse_status ows ON ows.lasyncro_order_id = pbo.lasyncro_order_id
@@ -554,7 +599,13 @@ function buildOrderEligibility(
   // Until atomic, custody-backed resolution is integrated, EVERY new-cycle order stays blocked.
   // Legacy approval booleans cannot authorize it, even when Pick quantity appears complete.
   const exceptionCycleBlocked = evidence.some(row => row.pack_exception_epoch != null);
-  const status: PackEligibilityStatus = exceptionCycleBlocked
+  const amendmentHold = evidence.find(
+    row => row.amendment_hold
+  )?.amendment_hold;
+
+  const status: PackEligibilityStatus = amendmentHold
+    ? 'held'
+    : exceptionCycleBlocked
     ? restored?.status ?? 'authorization_required'
     : hasDeficit
       ? classifyDecisions(decisions)
@@ -587,6 +638,7 @@ function buildOrderEligibility(
   return {
     lasyncroOrderId,
     status,
+    ...(amendmentHold ? { amendmentHold } : {}),
     packable,
     hasDeficit,
     // Closure never waits on a unit that does not physically exist, and never
@@ -674,7 +726,7 @@ export async function assertOrderPackEligible(
   }
 
   if (!eligibility.packable) {
-    throw new Error(`${PACK_ORDER_NOT_AUTHORIZED}:${eligibility.status}`);
+    throw new Error(`${PACK_ORDER_NOT_AUTHORIZED}:${eligibility.amendmentHold ?? eligibility.status}`);
   }
 
   if (scope.lasyncroLineItemId && typeof scope.quantityConfirmed === 'number') {

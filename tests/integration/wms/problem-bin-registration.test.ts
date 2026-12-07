@@ -2,7 +2,10 @@ import {quarantineUnitToProblemBin} from 'api-src/services/inventory/problemBinQ
 // AUTHORED ONLY: requires an accepted disposable restricted-role DB context. Never run directly.
 import crypto from 'crypto';
 import request from 'supertest';
-import {Knex} from 'knex';
+import knexLib,{Knex} from 'knex';
+import * as rootedMigration from '../../../apps/backend/migrations/20261209120000_0251_rooted_operational_locations';
+import {repairOrphanedLocationParents} from 'api-src/services/inventory/locationHierarchyRepair.service';
+import {assertLocationLifecycleEligible} from 'api-src/services/inventory/locationLifecycleEligibility.service';
 import db,{setTenantContext,systemTransaction,withTenant,systemQuery} from '@lasyncro/backend-core/db.js';
 import {createTenantShop} from '@lasyncro/backend-core/services/pre-tenant.service.js';
 import {createApp} from 'api-src/bootstrap/express';
@@ -982,6 +985,16 @@ test('RC1330 race terminal record is immutable and request-bound',
 
 
 // RC1330 free stow — reuse the existing custody fixture.
+// FREE_STOW_ENABLED is a default-off production gate checked before operation
+// closure; opt in for these tests only, as the free-stow rc02 suites do.
+describe('RC1330 free stow operation recovery', () => {
+const previousFreeStowFlag = process.env.FREE_STOW_ENABLED;
+beforeAll(() => { process.env.FREE_STOW_ENABLED = 'true'; });
+afterAll(() => {
+  if (previousFreeStowFlag === undefined) delete process.env.FREE_STOW_ENABLED;
+  else process.env.FREE_STOW_ENABLED = previousFreeStowFlag;
+});
+
 async function rc1330FreeStowBody(f: Fixture) {
   const { inspectFreeStow } = await import(
     'api-src/services/wms/freeStow.service'
@@ -1069,6 +1082,7 @@ test('RC1330 free stow recovers a committed movement', async () => {
   expect(recovered.status).toBe(200);
   expect(recovered.body).toEqual(recorded.body);
   expect(await state(f)).toEqual(before);
+});
 });
 
 
@@ -1707,4 +1721,54 @@ test('physical presence leaves an active Pick reservation and order untouched', 
   expect(collect.status).toBe(200);
   expect(await snapshot()).toEqual(before);
   expect(await state(f)).toEqual(accounting);
+});
+
+// Legacy populated repair + custody integration. Reconstruct only the prior
+// schema in a disposable, unconditionally rolled-back migration transaction.
+test('root repair conserves populated custody and enables strict Problem Bin registration', async () => {
+  const f = await createFixture(1);
+  const admin = knexLib({ client: 'pg', connection: { host: process.env.PGHOST, port: Number(process.env.PGPORT), user: process.env.PGMIGRATION_USER, password: process.env.PGMIGRATION_PASSWORD, database: process.env.PGDATABASE }, pool: { min: 0, max: 1 } });
+  const rollback = new Error('ROOTED_REPAIR_TEST_ROLLBACK');
+  try {
+    await admin.transaction(async trx => {
+      await trx.raw('SET LOCAL row_security=off');
+      await setTenantContext(trx,f.shopId);
+      await trx.raw(`
+        DROP TRIGGER warehouse_locations_write_lock_0251 ON public.warehouse_locations;
+        DROP TRIGGER warehouse_locations_rooted_0251 ON public.warehouse_locations;
+        DROP TRIGGER warehouse_locations_root_delete_0251 ON public.warehouse_locations;
+        DROP TRIGGER warehouses_write_lock_0251 ON public.warehouses;
+        DROP TRIGGER warehouses_root_0251 ON public.warehouses;
+        DROP FUNCTION public.guard_rooted_location_0251();
+        DROP FUNCTION public.guard_warehouse_root_0251();
+        DROP FUNCTION public.resolve_location_parent_0251(integer,uuid,text,text,text,boolean);
+        DROP FUNCTION public.lock_location_hierarchy_write_0251();
+      `);
+      await trx('warehouse_locations').where({shop_id:f.shopId,location_code:A1}).update({parent_location_code:null});
+      await rootedMigration.up(trx);
+      await trx.raw('SET LOCAL ROLE sf_app');
+      await trx.raw('SET LOCAL row_security=on');
+      await trx.raw(`SET LOCAL "synchroflow.projection"='true'`);
+      const warehouse = await trx('warehouses').where({shop_id:f.shopId,root_location_code:f.rootCode}).first('warehouse_id');
+      const snapshot = async () => {
+        const result: Record<string,unknown> = {};
+        for (const table of ['inventory_truth','inventory_movements','inventory_units','variants','pick_reservation_allocations','pick_batches','stow_tasks']) result[table]=await trx(table).where({shop_id:f.shopId}).orderByRaw('to_jsonb(??)::text',[table]).select('*');
+        return result;
+      };
+      const before=await snapshot();
+      const input={shopId:f.shopId,warehouseId:warehouse.warehouse_id,actorId:f.ownerId,locationCodes:[A1],operationId:crypto.randomUUID(),reason:'Ratified legacy orphan repair regression'};
+      const repaired=await repairOrphanedLocationParents(trx,input);
+      expect(repaired.repaired_codes).toEqual([A1]);
+      expect(await snapshot()).toEqual(before);
+      expect((await repairOrphanedLocationParents(trx,input)).replayed).toBe(true);
+      await expect(assertLocationLifecycleEligible(trx,f.shopId,[A1])).rejects.toThrow('LOCATION_LIFECYCLE_BLOCKED');
+      const proof=await inspectRegistration(trx,f.shopId,f.lsus[0],PB);
+      const result=await registerExactUnit(trx,f.shopId,f.ownerId,{operation_id:crypto.randomUUID(),mode:'exact',lasyncro_unit_id:f.lsus[0],problem_bin_location:PB,custody_version:proof.custody_version!});
+      expect(result.quantity).toBe(1);
+      expect((await trx('inventory_units').where({shop_id:f.shopId,lasyncro_unit_id:f.lsus[0]}).first()).current_location_code).toBe(PB);
+      const total=await trx('inventory_truth').where({shop_id:f.shopId}).sum('on_hand_quantity as n').first();
+      expect(Number(total.n)).toBe(1);
+      throw rollback;
+    });
+  } catch(error) { if(error!==rollback)throw error; } finally { await admin.destroy(); }
 });

@@ -20,7 +20,8 @@ import db, { withTenant } from '@lasyncro/backend-core/db.js';
 import { app, claim, complete, createMember, fixture, seedOrder, shortPick, type Fx } from './pick-assign-sf-01.fixture';
 import { appendPackExceptionSource } from 'api-src/services/wms/packExceptionCycle.service';
 import { changeProblemCenterAccess } from 'api-src/services/permissions/problemCenterAccess.service';
-import { unwindCancelledOrder } from 'api-src/services/wms/cancellationUnwind.service';
+import { unwindCancelledOrder, raiseProblemTask } from 'api-src/services/wms/cancellationUnwind.service';
+import { confirmStow } from 'api-src/services/wms/stow.service';
 import { getOrderPackEligibility } from 'api-src/services/wms/packEligibility.service';
 import { executePackReplacementAcquisition } from 'api-src/services/wms/packOrderResolutionCommand.service';
 
@@ -377,8 +378,8 @@ async function labelledUnits(fx: Fx, variantId: string, bin: string, count: numb
 }
 
 /** Order of `qty` labelled units picked exactly (or short with `found` LSUs); Pack session open by A. */
-async function labelledOrder(qty: number, found = qty) {
-  const fx = await fixture();
+async function labelledOrder(qty: number, found = qty, reuseFx?: Fx, picker: 'A' | 'B' = 'A') {
+  const fx = reuseFx ?? await fixture();
   const shopId = fx.shop.shopId;
   const v = fx.variants[0];
   const bin = await stockBin(fx, v.lasyncro_variant_id, qty);
@@ -390,22 +391,22 @@ async function labelledOrder(qty: number, found = qty) {
   expect(rel.status).toBe(201);
   const batchId = rel.body.pick_batch_id as string;
   const [alloc] = await withTenant(shopId, (trx) => trx('pick_reservation_allocations').where({ shop_id: shopId, pick_batch_id: batchId }).select('*'));
-  const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
+  const gen = (await claim(fx[picker].token, batchId)).body.pick_claim_generation;
   const picked = lsus.slice(0, found);
   const pick = found === qty
-    ? await request(app).post('/api/v1/wms/pick/scan').set(bearer(fx.A.token)).send({
+    ? await request(app).post('/api/v1/wms/pick/scan').set(bearer(fx[picker].token)).send({
         pick_batch_id: batchId, lasyncro_line_item_id: alloc.lasyncro_line_item_id, lasyncro_variant_id: alloc.lasyncro_variant_id,
         reservation_allocation_id: alloc.allocation_id, location_code: alloc.location_code, quantity_confirmed: qty,
         lasyncro_unit_ids: picked, pick_claim_generation: gen })
-    : await request(app).post(`/api/v1/wms/batch/${batchId}/exception`).set(bearer(fx.A.token)).send({
+    : await request(app).post(`/api/v1/wms/batch/${batchId}/exception`).set(bearer(fx[picker].token)).send({
         lasyncro_line_item_id: alloc.lasyncro_line_item_id, lasyncro_variant_id: alloc.lasyncro_variant_id,
         reservation_allocation_id: alloc.allocation_id, location_code: alloc.location_code, exception_type: 'short_pick',
         stage: 'pick', quantity_required: qty, quantity_found: found, lasyncro_unit_ids: picked,
         device_event_id: uuid(), pick_claim_generation: gen });
   expect({ status: pick.status, body: pick.body }).toMatchObject({ status: 201 });
-  expect((await complete(fx.A.token, batchId, gen)).status).toBe(200);
+  expect((await complete(fx[picker].token, batchId, gen)).status).toBe(200);
   const lineId = alloc.lasyncro_line_item_id as string;
-  const open = await request(app).post(`/api/v1/wms/batch/${batchId}/pack/orders/${orderId}/open`).set(bearer(fx.A.token)).send({});
+  const open = await request(app).post(`/api/v1/wms/batch/${batchId}/pack/orders/${orderId}/open`).set(bearer(fx[picker].token)).send({});
   expect(open.status).toBe(200);
   const barcode = (await withTenant(shopId, (trx) => trx('variants').where({ shop_id: shopId, lasyncro_variant_id: v.lasyncro_variant_id })
     .first('barcode'))).barcode as string;
@@ -699,4 +700,214 @@ describe('Pack defect initiation (existing exception endpoint)', () => {
     expect((await recoveryEvidence(k)).movements).toEqual(kMoves);
     expect(await unitStatus(k, k.picked[1])).toBe('written_off');
   }));
+});
+
+
+describe('Partial cancellation before first Pack scan', () => {
+  it('recovers only the affected line and packs the remaining units', async () => {
+    const l = await labelledOrder(3);
+    const sibling = await labelledOrder(1, 1, l.fx, 'B');
+
+    // Seed the applied amendment boundary; exercise actual recovery services.
+    const taskId = await withTenant(l.shopId, async trx => {
+      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+
+      const id = await raiseProblemTask(trx, {
+        shopId: l.shopId,
+        lasyncroOrderId: l.orderId,
+        lasyncroLineItemId: l.lineId,
+        lasyncroVariantId: l.v.lasyncro_variant_id,
+        quantity: 1,
+      });
+
+      await trx('order_line_items')
+        .where({ lasyncro_line_item_id: l.lineId })
+        .update({ quantity: 2, line_total: '20.00' });
+
+      await trx('orders')
+        .where({ shop_id: l.shopId, lasyncro_order_id: l.orderId })
+        .update({
+          shopify_amendment_pending: JSON.stringify({
+            kind: 'cancelled_items',
+            revision: new Date().toISOString(),
+            task_ids: [id],
+          }),
+        });
+
+      return id;
+    });
+
+    const eligibility = () => withTenant(l.shopId, trx =>
+      getOrderPackEligibility(trx, {
+        shopId: l.shopId,
+        pickBatchId: l.batchId,
+        lasyncroOrderId: l.orderId,
+      })
+    );
+
+    expect(await eligibility()).toMatchObject({
+      packable: false,
+      amendmentHold: 'cancelled_items',
+    });
+
+    const resolved = await request(app)
+      .post(`/api/v1/wms/problem-center/${taskId}/resolve`)
+      .set(bearer(l.fx.shop.ownerToken))
+      .send({ resolution_action: 're_stow' });
+
+    expect({ status: resolved.status, body: resolved.body })
+      .toMatchObject({ status: 200 });
+
+    const stowTask = await withTenant(l.shopId, async trx => {
+      const row = await trx('stow_tasks')
+        .where({ shop_id: l.shopId, source_task_id: taskId })
+        .first();
+
+      expect(row.trigger).toBe('order_cancelled_mid_pick');
+
+      await trx('stow_tasks')
+        .where({ shop_id: l.shopId, stow_task_id: row.stow_task_id })
+        .update({
+          location_code: l.bin,
+          status: 'in_progress',
+          claimed_by: l.fx.shop.ownerId,
+          claimed_at: new Date(),
+        });
+
+      return row;
+    });
+
+    const place = (unitId: string) => withTenant(l.shopId, async trx => {
+      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+      return confirmStow(trx, {
+        shopId: l.shopId,
+        stowTaskId: stowTask.stow_task_id,
+        claimedBy: l.fx.shop.ownerId,
+        quantityPlaced: 1,
+        lasyncroUnitId: unitId,
+      });
+    });
+
+    const before = await recoveryEvidence(l);
+
+    await expect(place(sibling.picked[0]))
+      .rejects.toThrow('AMENDMENT_RECOVERY_WRONG_ORDER_LINE');
+
+    expect(await recoveryEvidence(l)).toEqual(before);
+
+    const stockBefore = await truthAt(l.shopId, l.v.lasyncro_variant_id, l.bin);
+    expect(await place(l.picked[0])).toMatchObject({ isFullyPlaced: true });
+
+    const stockAfter = await truthAt(l.shopId, l.v.lasyncro_variant_id, l.bin);
+    expect(stockAfter.onHand - stockBefore.onHand).toBe(1);
+
+    await expect(place(l.picked[0])).rejects.toThrow();
+
+    expect(await eligibility()).toMatchObject({
+      packable: true,
+      lines: [expect.objectContaining({
+        packableQuantity: 2,
+        lsuRequiredQuantity: 2,
+      })],
+    });
+
+    await exactScan(l, l.picked[1]);
+    await exactScan(l, l.picked[2]);
+
+    expect(await unitStatus(l, l.picked[0])).toBe('stowed');
+    expect(await unitStatus(l, l.picked[1])).toBe('packed');
+    expect(await unitStatus(l, l.picked[2])).toBe('packed');
+    expect(await unitStatus(sibling, sibling.picked[0])).toBe('picked');
+
+    const state = await recoveryEvidence(l);
+    expect(state.ows.status).toBe('packed');
+  });
+});
+
+describe('Order amendment receipt safety', () => {
+  it('holds before first Pack scan, retries safely, and preserves started Pack', async () => {
+    const l = await labelledOrder(2);
+
+    const { WebhookRouter } = await import('api-src/api/webhooks/webhookRouter');
+    const { prepareOrderUpdate } = await import(
+      'api-src/api/shopify/handlers/handleOrderUpdated'
+    );
+
+    const identity = await withTenant(l.shopId, trx =>
+      trx('external_order_identity_map')
+        .where({
+          shop_id: l.shopId,
+          lasyncro_order_id: l.orderId,
+          platform: 'shopify',
+        })
+        .first('external_order_id')
+    );
+
+    const eligibility = () => withTenant(l.shopId, trx =>
+      getOrderPackEligibility(trx, {
+        shopId: l.shopId,
+        pickBatchId: l.batchId,
+        lasyncroOrderId: l.orderId,
+      })
+    );
+
+    let unavailable = true;
+    let applied = 0;
+
+    WebhookRouter.register({
+      integration: 'shopify',
+      eventType: 'orders/updated',
+      prepare: prepareOrderUpdate,
+      attribute: async () => {
+        if (unavailable) throw new Error('PROVIDER_UNAVAILABLE');
+        return { available: true };
+      },
+      handle: async (_envelope, _trx, source) => {
+        if (!source) throw new Error('SOURCE_UNAVAILABLE');
+        applied++;
+      },
+    });
+
+    const deliver = (eventId: string) => WebhookRouter.dispatch({
+      integration: 'shopify',
+      eventType: 'orders/updated',
+      eventId,
+      shopId: l.shopId,
+      verified: true,
+      receivedAt: new Date(),
+      rawPayload: {
+        admin_graphql_api_id:
+          `gid://shopify/Order/${identity.external_order_id}`,
+        updated_at: new Date().toISOString(),
+      },
+    });
+
+    const eventId = uuid();
+
+    await expect(deliver(eventId))
+      .rejects.toThrow('SOURCE_UNAVAILABLE');
+
+    expect(await eligibility()).toMatchObject({
+      packable: false,
+      amendmentHold: 'changed_items',
+    });
+
+    unavailable = false;
+    await deliver(eventId);
+    await deliver(eventId);
+
+    expect(applied).toBe(1);
+    expect(await eligibility()).toMatchObject({ packable: true });
+
+    await exactScan(l, l.picked[0]);
+
+    unavailable = true;
+    await expect(deliver(uuid()))
+      .rejects.toThrow('SOURCE_UNAVAILABLE');
+
+    expect(await eligibility()).toMatchObject({ packable: true });
+
+    await exactScan(l, l.picked[1]);
+    expect((await recoveryEvidence(l)).ows.status).toBe('packed');
+  });
 });

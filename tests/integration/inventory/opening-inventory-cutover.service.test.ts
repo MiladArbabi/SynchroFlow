@@ -1021,20 +1021,26 @@ describe(
           inactive
         );
 
-        await withTenant(
-          inactive.shopId,
-          (trx) =>
-            trx('warehouses')
-              .where({
-                shop_id:
-                  inactive.shopId,
-                warehouse_id:
-                  inactive.warehouseId,
-              })
-              .update({
-                active: false,
-              })
-        );
+        await withTenant(inactive.shopId, async (trx) => {
+          const scope = {
+            shop_id: inactive.shopId,
+            warehouse_id: inactive.warehouseId,
+          };
+
+          await trx('warehouse_locations')
+            .where(scope)
+            .whereNot('location_code', inactive.rootCode)
+            .update({ active: false });
+
+          await trx('warehouse_locations')
+            .where(scope)
+            .where('location_code', inactive.rootCode)
+            .update({ active: false });
+
+          await trx('warehouses')
+            .where(scope)
+            .update({ active: false });
+        });
 
         await expect(
           prepareOpeningInventoryCutover({

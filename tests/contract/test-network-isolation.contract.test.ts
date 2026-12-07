@@ -106,6 +106,7 @@ describe('both CI jobs retain isolated database coverage', () => {
     'Run S4-2 held-unit safety regressions', 'Run GH-1305 hierarchy and identity integration',
     'Run Floor Planning S2A geometry integration', 'Run Stow barcode projection contract',
     'Run Stow location capacity S1 and Problem Bin integration',
+    'Run SMB merchant stress regressions',
   ];
   it.each([
     ['rls-security', expectedGeneral],

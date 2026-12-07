@@ -1813,7 +1813,11 @@ export const httpGetPackQueue = async (req: Request, res: Response) => {
         .where('pb.shop_id', shopId)
         .whereIn('pb.status', ['pick_complete', 'packing'])
         .whereIn('ows.status', ['picked', 'packing'])
-        .where((q) => q.whereNull('ofs.status').orWhereNot('ofs.status', 'cancelled'))
+        .where((q) => q.whereNull('ofs.status').orWhereNot('ofs.status', 'cancelled')
+          .orWhereExists(trx('pack_scan_log as psl').select(trx.raw('1'))
+            .whereRaw('psl.shop_id = pbo.shop_id')
+            .whereRaw('psl.lasyncro_order_id = pbo.lasyncro_order_id')
+            .where('psl.status', 'confirmed')))
         .orderBy([{ column: 'pb.created_at' }, { column: 'pbo.lasyncro_order_id' }])
         .select(
           'pb.pick_batch_id', 'pbo.lasyncro_order_id', 'eim.external_order_id', 'o.wms_barcode',
@@ -2257,9 +2261,12 @@ export const httpConfirmPackScan = async (req: Request, res: Response) => {
     if (message.startsWith(PACK_ORDER_NOT_AUTHORIZED)) {
       return res.status(409).json({
         error: PACK_ORDER_NOT_AUTHORIZED,
-        message:
-          'This order is not authorized for Pack. It has an unresolved ' +
-          'fulfillment deficit awaiting an owner decision.',
+        message: message.endsWith(':cancelled_items')
+          ? 'This order has a cancellation. Please register it in the Problem Bin.'
+          : message.endsWith(':changed_items')
+            ? 'This order has changed. Please contact Problem Center.'
+            : 'This order is not authorized for Pack. It has an unresolved ' +
+              'fulfillment deficit awaiting an owner decision.',
         detail: message.split(':')[1] ?? null,
       });
     }
@@ -2670,7 +2677,11 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
         if (!orderEligibility || !orderEligibility.packable) {
           return {
             error: 'order_not_pack_authorized',
-            message: orderEligibility?.hasDeficit
+            message: orderEligibility?.amendmentHold === 'cancelled_items'
+              ? 'This order has a cancellation. Please register it in the Problem Bin.'
+              : orderEligibility?.amendmentHold
+                ? 'This order has changed. Please contact Problem Center.'
+                : orderEligibility?.hasDeficit
               ? 'Known Pick shortage: this order is not authorized for Pack. This scan recorded no Pack progress. ' +
                 'Contact Problem Center. Keep present units with the order; never register missing units in a Problem Bin. ' +
                 'Picked or packed LSU diversion requires outbound custody support.'
@@ -4738,6 +4749,13 @@ export const httpConfirmPickScan = async (req: Request, res: Response) => {
       });
     }
 
+    if (message === 'PICK_ORDER_AMENDMENT_PENDING') {
+      return res.status(409).json({
+        error: 'This order has changed. Picking is paused until it is resolved.',
+        code: 'PICK_ORDER_AMENDMENT_PENDING',
+      });
+    }
+
     console.error('[WMS_PICK_SCAN_FAILED]', { shopId, userId, error: message });
     return res.status(500).json({ error: `Pick scan failed: ${message}`});
   }
@@ -5372,8 +5390,13 @@ export const httpResolveProblemTask = async (req: Request, res: Response) => {
         // 'problem_center' transfer would debit a problem bin that never
         // received the unit, so there is no generic fallback trigger.
         if (!outsideTruth) throw new Error('RESOLUTION_NOT_ELIGIBLE');
-        const stowTrigger =
-          task.exception_type === 'order_cancelled' ? 'order_cancelled_mid_pick' : 'return_restock';
+        const amendedLine = task.exception_type === 'order_amended'
+          ? await trx('order_line_items').where({ lasyncro_line_item_id: task.source_exception_id })
+            .first('lasyncro_order_id')
+          : null;
+        if (task.exception_type === 'order_amended' && !amendedLine) throw new Error('AMENDMENT_LINE_NOT_FOUND');
+        const cancelledPickRecovery = task.exception_type === 'order_cancelled' || task.exception_type === 'order_amended';
+        const stowTrigger = cancelledPickRecovery ? 'order_cancelled_mid_pick' : 'return_restock';
 
         await trx('stow_tasks').insert({
           shop_id: shopId,
@@ -5386,7 +5409,7 @@ export const httpResolveProblemTask = async (req: Request, res: Response) => {
           lasyncro_order_id:
             task.exception_type === 'order_cancelled'
               ? task.source_exception_id
-              : null,
+              : amendedLine?.lasyncro_order_id ?? null,
           created_at: new Date(),
           updated_at: new Date(),
         });
@@ -7537,7 +7560,7 @@ export const httpGetUnitLabels = async (req: Request, res: Response) => {
   if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
 
   const lineId = Array.isArray(req.params.lineId) ? req.params.lineId[0] : req.params.lineId;
-  if (!lineId) return res.status(400).json({ error: 'lineId required' });
+  if (!lineId || !UUID_RE.test(lineId)) return res.status(400).json({ error: 'A valid lineId is required' });
 
   try {
     const pdfBytes = await db.transaction(async (trx) => {
@@ -7554,7 +7577,7 @@ export const httpGetUnitLabels = async (req: Request, res: Response) => {
     return res.send(Buffer.from(pdfBytes));
   } catch (err: unknown) {
     console.error('[UNIT_LABELS_FAILED]', { shopId, lineId, error: getErrorMessage(err) });
-    return res.status(500).json({ error: `Failed to generate unit labels: ${getErrorMessage(err)}` });
+    return res.status(500).json({ error: 'Failed to generate unit labels' });
   }
 };
 

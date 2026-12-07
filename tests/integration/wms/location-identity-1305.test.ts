@@ -126,6 +126,7 @@ describe('GH1305 unambiguous location identity', () => {
     // Reconstruct a legacy identity collision explicitly in this disposable DB.
     // The production write guard stays enabled after the fixture transaction.
     await admin.transaction(async trx => {
+      await setTenantContext(trx, f.shopId);
       await trx.raw('SET LOCAL row_security = off');
       await trx.raw('ALTER TABLE warehouse_locations DISABLE TRIGGER warehouse_locations_integrity_1305');
       await trx('warehouse_locations').where({ shop_id: f.shopId, location_code: 'B' }).update({ barcode: 'A', active: false });

@@ -312,6 +312,35 @@ export async function confirmStow(
   // Hierarchy → Stow task → destination → existing unit/truth locks.
   await lockStowDestinationHierarchy(trx, shopId);
 
+  const amendmentScope = await trx('stow_tasks as st')
+    .join('problem_center_tasks as pct', function () {
+      this.on('pct.problem_task_id', '=', 'st.source_task_id')
+        .andOn('pct.shop_id', '=', 'st.shop_id');
+    })
+    .where({
+      'st.shop_id': shopId,
+      'st.stow_task_id': stowTaskId,
+      'pct.exception_type': 'order_amended',
+    })
+    .first('st.lasyncro_order_id', 'pct.problem_task_id');
+
+  const amendmentOrder = amendmentScope
+    ? await trx('orders')
+        .where({
+          shop_id: shopId,
+          lasyncro_order_id: amendmentScope.lasyncro_order_id,
+        })
+        .forUpdate()
+        .first('shopify_amendment_pending')
+    : null;
+
+  if (amendmentScope &&
+      !amendmentOrder?.shopify_amendment_pending?.task_ids?.includes(
+        amendmentScope.problem_task_id
+      )) {
+    throw new Error('AMENDMENT_RECOVERY_SCOPE_CHANGED');
+  }
+
   // 1. Validate task
   //
   // STOW-ACTIVE-LOCATION-01 — stow_tasks.location_code is now the CURRENT /
@@ -336,7 +365,9 @@ export async function confirmStow(
       'location_code',
       'trigger',
       'source_task_id',
-      'receive_job_line_id'
+      'receive_job_line_id',
+      'quantity_placed',
+      'quantity_excepted'
     )
     .first();
 
@@ -392,7 +423,7 @@ export async function confirmStow(
   }
 
     const completedAt = new Date();
-    const qty = quantityPlaced ?? task.quantity; // support partial stow
+    let qty = quantityPlaced ?? task.quantity; // support partial stow
     const isInboundStock = task.trigger === 'inbound_stock';
 
     if (isInboundStock) {
@@ -486,6 +517,63 @@ export async function confirmStow(
         throw new Error('[STOW_CONFIRM] Re-stow destination is not an active bin');
       }
     } else if (isCancelledPickRecovery) {
+      const recovery = await trx('problem_center_tasks')
+        .where({ shop_id: shopId, problem_task_id: task.source_task_id })
+        .first('exception_type', 'source_exception_id', 'status');
+
+      if (recovery?.exception_type === 'order_amended') {
+        if (!lasyncroUnitId || recovery.status !== 'resolved' ||
+            (quantityPlaced !== undefined && quantityPlaced !== 1)) {
+          throw new Error('AMENDMENT_RECOVERY_SINGLE_LSU_REQUIRED');
+        }
+
+        const proof = await trx.raw(`
+          SELECT 1
+          FROM pick_scan_log psl
+          JOIN order_line_items oli
+            ON oli.lasyncro_line_item_id = psl.lasyncro_line_item_id
+          JOIN pick_batch_orders pbo
+            ON pbo.lasyncro_order_id = oli.lasyncro_order_id
+            AND pbo.pick_batch_id = psl.pick_batch_id
+            AND pbo.shop_id = psl.shop_id
+          WHERE psl.shop_id = ?
+            AND psl.lasyncro_line_item_id = ?
+            AND psl.lasyncro_variant_id = ?
+            AND psl.status = 'confirmed'
+            AND (
+              EXISTS (
+                SELECT 1 FROM pick_scan_unit_lineage pul
+                WHERE pul.shop_id = psl.shop_id
+                  AND pul.scan_id = psl.scan_id
+                  AND pul.lasyncro_unit_id = ?
+              )
+              OR EXISTS (
+                SELECT 1 FROM pick_scan_unit_settlement pus
+                WHERE pus.shop_id = psl.shop_id
+                  AND pus.scan_id = psl.scan_id
+                  AND pus.lasyncro_unit_id = ?
+                  AND pus.released_at IS NULL
+              )
+            )
+        `, [
+          shopId, recovery.source_exception_id,
+          task.lasyncro_variant_id,
+          lasyncroUnitId, lasyncroUnitId
+        ]);
+
+        if (!proof.rows.length) {
+          throw new Error('AMENDMENT_RECOVERY_WRONG_ORDER_LINE');
+        }
+
+        if (!amendmentScope ||
+            Number(task.quantity_placed) +
+            Number(task.quantity_excepted) >= Number(task.quantity)) {
+          throw new Error('AMENDMENT_RECOVERY_QUANTITY_EXCEEDED');
+        }
+
+        qty = 1;
+      }
+
       if (!lasyncroUnitId) {
         throw new Error(
           '[STOW_CONFIRM] Cancelled-pick recovery requires an LSU scan'
@@ -937,6 +1025,47 @@ export async function confirmStow(
       quantity_placed_total: updatedTask.quantity_placed,
     },
   });
+
+  if (amendmentScope && amendmentOrder) {
+    const pending = amendmentOrder.shopify_amendment_pending;
+
+    const recovery = await trx('problem_center_tasks')
+      .where({
+        shop_id: shopId,
+        problem_task_id: amendmentScope.problem_task_id,
+      })
+      .first('source_exception_id');
+
+    if (!recovery || !lasyncroUnitId || placedNow !== 1) {
+      throw new Error('AMENDMENT_RECOVERY_EVIDENCE_INVALID');
+    }
+
+    const recovered = pending.recovered_units ?? [];
+
+    if (recovered.some((u: any) => u.unit_id === lasyncroUnitId)) {
+      throw new Error('AMENDMENT_RECOVERY_DUPLICATE_UNIT');
+    }
+
+    await trx('orders')
+      .where({
+        shop_id: shopId,
+        lasyncro_order_id: amendmentScope.lasyncro_order_id,
+      })
+      .update({
+        shopify_amendment_pending: JSON.stringify({
+          ...pending,
+          recovered_units: [
+            ...recovered,
+            {
+              line_id: recovery.source_exception_id,
+              unit_id: lasyncroUnitId,
+              task_id: amendmentScope.problem_task_id,
+              movement_id: firstCreditMovementId,
+            },
+          ],
+        }),
+      });
+  }
 
   if (isInventoryCredit) {
     await enqueueShopSnapshotJob(trx, shopId);

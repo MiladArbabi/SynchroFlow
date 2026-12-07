@@ -9,9 +9,9 @@
  *   a refusal rolls back the entire final scan (D3).
  * - Durable billing/overage domain_event + outbox, in the same transaction.
  * - Held orders never block metering of other packed orders.
- * - Cancelled, never-packed orders are nonbillable. An order cancelled before
- *   Pack closure is rejected at Pack: no Pack confirmation, metering or unit
- *   mutation. Already-metered orders are not automatically reversed.
+ * - Cancellation before the first committed Pack scan blocks physical work;
+ *   after that scan, established Pack requirements continue to closure and
+ *   meter once. Already-metered orders are not automatically reversed.
  * - Batch pack_complete is a separate lifecycle transition; the legacy
  *   pack-complete endpoint is idempotent and never meters (D1).
  * - Ship performs no metering; no historical backfill.
@@ -494,8 +494,8 @@ describe('SF-PACK-COMMERCIAL-B1 — per-order metering at Pack closure', () => {
   });
 
   // ── Owner-ratified cancellation rule (ATTEMPT 2) ──────────────────────────
-  // Cancelled before Pack closure → rejected, with no Pack confirmation,
-  // metering or unit mutation. Already-metered orders are never auto-reversed.
+  // Cancellation before the first committed Pack scan blocks packing.
+  // After that scan, the parcel completes and meters once.
 
   it('M1 — cancelled after Pick, before Pack open: open and final scan are refused with no effect', async () => {
     const b = await genericBatch([1, 1]);
@@ -514,21 +514,52 @@ describe('SF-PACK-COMMERCIAL-B1 — per-order metering at Pack closure', () => {
     }).toEqual({ openRefused: true, scanRefused: true, packed: false, state: before });
   });
 
-  it('M2 — cancelled mid-Pack (partially verified): the final scan is refused with no Pack, metering or unit effect', async () => {
+  it('M2 — cancellation after the first committed Pack scan preserves the parcel and meters once', async () => {
     const b = await genericBatch([2, 1]);
-    const [target] = b.orders; // the 1-unit sibling keeps the batch in packing after detachment
+    const [target] = b.orders;
     const barcode = await barcodeOf(b);
     expect((await openOrder(b, target.orderId)).status).toBe(200);
     const first = await productScan(b, target.orderId, barcode, 1);
     expect({ status: first.status, packed: first.body.order_packed }).toEqual({ status: 201, packed: false });
-    await cancelCanonically(b.shopId, target.orderId);
     const before = await writes(b);
+    const usageBefore = await readUsage(b.shopId, b.usagePeriodId);
+    await cancelCanonically(b.shopId, target.orderId);
+    expect(await writes(b)).toEqual(before);
     const final = await productScan(b, target.orderId, barcode, 1);
-    expect({
-      refused: final.status >= 400 && final.status < 500,
-      packed: final.body?.order_packed ?? false,
-      state: await writes(b),
-    }).toEqual({ refused: true, packed: false, state: before });
+    expect({ status: final.status, packed: final.body?.order_packed,
+      usageDelta: (await readUsage(b.shopId, b.usagePeriodId)) - usageBefore,
+    }).toEqual({ status: 201, packed: true, usageDelta: 1 });
+    expect((await withTenant(b.shopId, trx => trx('order_fulfillment_status')
+      .where({ lasyncro_order_id: target.orderId }).first('status')))?.status).toBe('cancelled');
+  });
+
+  it('Amended order: first Pack scan refuses cancelled items without physical or billing effects', async () => {
+    const b = await genericBatch([2, 1]);
+    const [target, sibling] = b.orders;
+
+    expect((await openOrder(b, target.orderId)).status).toBe(200);
+
+    await withTenant(b.shopId, async trx => {
+      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+      await trx('orders')
+        .where({ shop_id: b.shopId, lasyncro_order_id: target.orderId })
+        .update({
+          shopify_amendment_pending: JSON.stringify({
+            kind: 'cancelled_items',
+          }),
+        });
+    });
+
+    const before = await writes(b);
+    const scan = await productScan(b, target.orderId, await barcodeOf(b));
+
+    expect(scan.status).toBe(409);
+    expect(scan.body.message).toBe(
+      'This order has a cancellation. Please register it in the Problem Bin.'
+    );
+    expect(await writes(b)).toEqual(before);
+
+    expect((await packOrder(b, sibling.orderId, 1)).body.order_packed).toBe(true);
   });
 
   it('N — cancelling an already-packed, already-metered order does not reverse its metering', async () => {
@@ -541,7 +572,11 @@ describe('SF-PACK-COMMERCIAL-B1 — per-order metering at Pack closure', () => {
       billingEvents: await billingEventCount(b.shopId),
       periods: (await usageRows(b.shopId)).length,
     };
+    const physicalBefore = await writes(b);
+
     await cancelCanonically(b.shopId, o1.orderId);
+
+    expect(await writes(b)).toEqual(physicalBefore);
     const afterCancel = {
       usage: await readUsage(b.shopId, b.usagePeriodId),
       overage: (await overageEvents(b.shopId)).length,

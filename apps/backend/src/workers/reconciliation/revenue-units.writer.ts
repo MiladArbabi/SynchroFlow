@@ -71,7 +71,7 @@ export async function writeOrderRevenueUnits(
 
     const expected = await trx('order_line_items')
       .where({ lasyncro_order_id: lasyncroOrderId })
-      .count<{ count: string }>('lasyncro_variant_id as count')
+      .countDistinct<{ count: string }>('lasyncro_variant_id as count')
       .first();
 
     const existingUnits = Number(existing?.count ?? 0);
@@ -306,3 +306,120 @@ export async function writeOrderRevenueUnits(
       .ignore();
   };
 
+
+
+/**
+ * Materialize only genuinely new amendment variants.
+ * Existing economic snapshots are never overwritten.
+ */
+export async function materializeAmendmentRevenueVariants(
+  trx: Knex.Transaction,
+  input: {
+    shopId: number;
+    orderId: string;
+    revision: string;
+    newLineIds: Set<string>;
+  }
+): Promise<void> {
+  const { shopId, orderId, revision, newLineIds } = input;
+
+  const existing = new Set(
+    await trx('order_revenue_units')
+      .where({ lasyncro_order_id: orderId })
+      .pluck('lasyncro_variant_id')
+  );
+
+  const lines = await trx('order_line_items')
+    .where({ lasyncro_order_id: orderId })
+    .orderBy('lasyncro_variant_id');
+
+  const missing = [...new Set<string>(
+    lines.map(line => line.lasyncro_variant_id)
+  )].filter(id => !existing.has(id));
+
+  for (const variantId of missing) {
+    const group = lines.filter(
+      line => line.lasyncro_variant_id === variantId
+    );
+
+    if (group.some(
+      line => !newLineIds.has(line.external_line_item_id)
+    )) {
+      throw new Error('AMENDMENT_HISTORICAL_REVENUE_MISSING');
+    }
+
+    const variant = await trx('variants')
+      .where({
+        shop_id: shopId,
+        lasyncro_variant_id: variantId,
+      })
+      .first('unit_cost', 'title', 'sku');
+
+    if (!variant || variant.unit_cost == null) {
+      throw new Error('AMENDMENT_REVENUE_COST_UNRESOLVED');
+    }
+
+    const totals = await trx('order_line_items')
+      .where({
+        lasyncro_order_id: orderId,
+        lasyncro_variant_id: variantId,
+      })
+      .select(
+        trx.raw('SUM(quantity) AS quantity'),
+        trx.raw('SUM(line_total) AS line_total'),
+        trx.raw(`
+          SUM(line_total) / NULLIF(SUM(quantity), 0)
+          AS unit_price
+        `)
+      )
+      .first();
+
+    const quantity = Number(totals.quantity);
+
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+      throw new Error('AMENDMENT_REVENUE_QUANTITY_INVALID');
+    }
+
+    const revenueId = uuidv5(
+      `${orderId}:${variantId}`,
+      REVENUE_UNIT_NAMESPACE
+    );
+
+    await trx('order_revenue_units').insert({
+      lasyncro_revenue_unit_id: revenueId,
+      lasyncro_order_id: orderId,
+      lasyncro_product_id: group[0].lasyncro_product_id,
+      lasyncro_variant_id: variantId,
+      sku: variant.sku,
+      title: variant.title,
+      quantity,
+      unit_price: totals.unit_price,
+      line_total: totals.line_total,
+      estimated_unit_cost: variant.unit_cost,
+      created_at: revision,
+      updated_at: revision,
+    });
+
+    // Economic sale evidence, not physical Pick removal.
+    await trx('inventory_movements').insert({
+      lasyncro_inventory_movement_id: uuidv5(
+        `${revenueId}:inventory:sale`,
+        REVENUE_UNIT_NAMESPACE
+      ),
+      device_event_id: uuidv5(
+        `${revenueId}:sale`,
+        REVENUE_UNIT_NAMESPACE
+      ),
+      shop_id: shopId,
+      lasyncro_variant_id: variantId,
+      movement_type: 'sale',
+      quantity_delta: -quantity,
+      reference_type: 'order_revenue_unit',
+      reference_id: revenueId,
+      platform: null,
+      location_code: `WH-${shopId}-ROOT`,
+      triggered_by: 'reconciliation_unlocated',
+      occurred_at: revision,
+    });
+  }
+}

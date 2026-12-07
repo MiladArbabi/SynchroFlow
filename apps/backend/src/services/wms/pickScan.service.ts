@@ -1,3 +1,4 @@
+import { pendingShopifyOrderUpdateSql } from '../shopify/orderUpdateReceipt.service.js';
 // apps/backend/src/services/wms/pickScan.service.ts
 import { Knex } from 'knex';
 import { randomUUID } from 'crypto';
@@ -156,7 +157,7 @@ export async function confirmPickScan(
   const order = discoveredLine && await trx('orders')
     .where({ shop_id: shopId, lasyncro_order_id: discoveredLine.lasyncro_order_id })
     .forUpdate()
-    .first('lasyncro_order_id');
+    .first('lasyncro_order_id', 'shopify_amendment_pending');
   if (!order) {
     throw new Error(`[PICK_SCAN] Line item not found in batch: ${lasyncroLineItemId}`);
   }
@@ -206,6 +207,17 @@ export async function confirmPickScan(
       throw new Error(
         `[PICK_SCAN] Line item not found in batch: ${lasyncroLineItemId}`
       );
+    }
+
+    if (order.shopify_amendment_pending ||
+        await trx('orders as o')
+          .where({
+            'o.shop_id': shopId,
+            'o.lasyncro_order_id': order.lasyncro_order_id,
+          })
+          .whereRaw(pendingShopifyOrderUpdateSql('o'))
+          .first('o.lasyncro_order_id')) {
+      throw new Error('PICK_ORDER_AMENDMENT_PENDING');
     }
 
     const warehouseState =
@@ -809,6 +821,21 @@ export async function recordShortPickPhysicalOutcome(
 
   if (!Number.isInteger(quantityFound) || quantityFound <= 0) {
     throw new Error('[PICK_SHORT] QUANTITY_FOUND_INVALID');
+  }
+
+  const amendmentBlocked = await trx('orders as o')
+    .join('order_line_items as oli',
+      'oli.lasyncro_order_id', 'o.lasyncro_order_id')
+    .where({
+      'o.shop_id': shopId,
+      'oli.lasyncro_line_item_id': lasyncroLineItemId,
+    })
+    .where(q => q.whereNotNull('o.shopify_amendment_pending')
+      .orWhereRaw(pendingShopifyOrderUpdateSql('o')))
+    .first('o.lasyncro_order_id');
+
+  if (amendmentBlocked) {
+    throw new Error('PICK_ORDER_AMENDMENT_PENDING');
   }
 
   // SF-PICK-LOCATION-TRUTH-01 — the physical removal of found units is a Pick
