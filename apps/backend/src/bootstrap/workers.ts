@@ -599,6 +599,20 @@ async function startWorkersInternal(): Promise<void> {
     );
   }
   
+  // start Shopify orders/updated receipt recovery worker (SF-SMB-MERCHANT-STRESS-001)
+  try {
+    const orderUpdateRecovery = await import('../workers/shopifyOrderUpdateRecovery.worker.js');
+    if (stopRequested) return;
+    superviseWorker('shopify-order-update-recovery', () => orderUpdateRecovery.startShopifyOrderUpdateRecoveryWorker());
+    workerStopFns.push(async () => orderUpdateRecovery.stopShopifyOrderUpdateRecoveryWorker());
+    console.log('[bootstrap/workers] Shopify order update recovery worker started');
+  } catch (err) {
+    console.warn(
+      '[bootstrap/workers] Shopify order update recovery worker not available:',
+      err && (err as Error).message ? (err as Error).message : err
+    );
+  }
+
   // start #1114 carrier tracking reconciliation worker (fallback/self-healing
   // path for the same canonical carrier-truth pipeline webhooks feed —
   // webhooks remain primary, this repairs truth when one was missed)

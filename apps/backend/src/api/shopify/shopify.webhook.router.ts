@@ -44,6 +44,9 @@ router.post('/', async (req: Request, res: Response) => {
     // even the router's unsupported_event ledger/audit path runs.
     case 'orders/cancelled':
       return shopifyWebhookHandler(req, res);
+    // SF-SMB-MERCHANT-STRESS-001: order amendments (app-owned subscription).
+    case 'orders/updated':
+      return shopifyWebhookHandler(req, res);
     
     case 'refunds/create': 
       return shopifyWebhookHandler(req, res);

@@ -20,6 +20,7 @@ import type { WebhookEnvelope } from '../webhooks/types.js';
 import { recoverOrderIdentityAfterCommit } from '../../services/order-identity-guard.service.js';
 import { handleOrderPaid } from './handlers/handleOrderPaid.js';
 import { handleOrderCancelled } from './handlers/handleOrderCancelled.js';
+import { prepareOrderUpdate, attributeOrderUpdate, handleOrderUpdated } from './handlers/handleOrderUpdated.js';
 import { handleRefundCreated } from './handlers/handleRefundCreated.js';
 import { handleInventoryLevelUpdate } from './handlers/handleInventoryLevelUpdate.js';
 import { handleProductCreated } from './handlers/handleProductCreated.js';
@@ -108,6 +109,18 @@ WebhookRouter.register({
   integration: 'shopify',
   eventType: 'orders/cancelled',
   handle: handleOrderCancelled,
+});
+
+// Order amendments (SF-SMB-MERCHANT-STRESS-001). prepare records the receipt
+// (which holds Pick/Pack) and locks the order; attribute reads a fresh Shopify
+// snapshot outside the transaction; handle reconciles under the revision fence.
+// Unresolved receipts are recovered by shopifyOrderUpdateRecovery.worker.
+WebhookRouter.register({
+  integration: 'shopify',
+  eventType: 'orders/updated',
+  prepare: prepareOrderUpdate,
+  attribute: attributeOrderUpdate,
+  handle: handleOrderUpdated,
 });
 
 // Fulfillment lifecycle (execution truth)

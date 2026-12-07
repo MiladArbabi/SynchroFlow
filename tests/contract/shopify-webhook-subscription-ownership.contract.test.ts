@@ -10,6 +10,8 @@
  * Pinned here:
  *   - the TOML declares exactly one app-specific products/delete subscription,
  *     on the same verified ingress the shop-specific topics use;
+ *   - SF-SMB-MERCHANT-STRESS-001: orders/updated is app-owned on the same basis
+ *     (reaches existing connected stores) and is never registered per shop;
  *   - no other app-specific topic is declared;
  *   - compliance subscriptions, webhook api_version and the required scopes
  *     (including read_products) are unchanged;
@@ -201,9 +203,15 @@ describe('GH-1262 B2 — shopify.app.toml owns products/delete for every install
     expect(deleteSubscriptions).toEqual([{ topics: ['products/delete'], uri: VERIFIED_INGRESS }]);
   });
 
+  it('declares exactly one app-specific orders/updated subscription, on the verified ingress', () => {
+    const updateSubscriptions = subscriptions.filter(
+      (s) => Array.isArray(s.topics) && (s.topics as TomlScalar[]).includes('orders/updated'));
+    expect(updateSubscriptions).toEqual([{ topics: ['orders/updated'], uri: VERIFIED_INGRESS }]);
+  });
+
   it('declares no other app-specific topic (no app-owned product create/update)', () => {
     const appTopics = subscriptions.flatMap((s) => (Array.isArray(s.topics) ? (s.topics as TomlScalar[]) : []));
-    expect(appTopics).toEqual(['products/delete']);
+    expect(appTopics).toEqual(['products/delete', 'orders/updated']);
   });
 
   it('keeps the compliance subscription and webhook api_version unchanged', () => {
@@ -213,7 +221,7 @@ describe('GH-1262 B2 — shopify.app.toml owns products/delete for every install
       uri: VERIFIED_INGRESS,
       compliance_topics: ['customers/data_request', 'customers/redact', 'shop/redact'],
     }]);
-    expect(subscriptions).toHaveLength(2);
+    expect(subscriptions).toHaveLength(3);
   });
 
   it('keeps the required scopes, including read_products', () => {
@@ -263,12 +271,14 @@ describe('GH-1262 B2 — imperative registration never double-subscribes product
     const calls = await capturedRegistrations();
     expect(calls.map((c) => c.topic)).toEqual(EXPECTED_SHOP_SPECIFIC_TOPICS);
     expect(calls.map((c) => c.topic)).not.toContain('PRODUCTS_DELETE');
+    expect(calls.map((c) => c.topic)).not.toContain('ORDERS_UPDATED');
   });
 
   it('uses the same verified ingress as the app-specific subscription and calls only the shop domain', async () => {
     const calls = await capturedRegistrations();
-    const deleteSubscription = subscriptions.find((s) => Array.isArray(s.topics));
-    expect(new Set(calls.map((c) => c.callbackUrl))).toEqual(new Set([`${APP_BASE_URL}${deleteSubscription!.uri}`]));
+    const appOwned = subscriptions.filter((s) => Array.isArray(s.topics));
+    expect(new Set(appOwned.map((s) => s.uri))).toEqual(new Set([VERIFIED_INGRESS]));
+    expect(new Set(calls.map((c) => c.callbackUrl))).toEqual(new Set([`${APP_BASE_URL}${VERIFIED_INGRESS}`]));
     expect(new Set(calls.map((c) => c.host))).toEqual(new Set([SHOP_DOMAIN]));
   });
 });
