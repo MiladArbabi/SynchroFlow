@@ -453,6 +453,9 @@ describe('S2B review regressions — authoritative roots and per-edge legacy edi
           code = 'OTHER-ROOT';
           await trx('warehouses').insert({ shop_id: f.shopId, warehouse_id: otherId, name: 'Other', root_location_code: code });
           await trx('warehouse_locations').insert({ shop_id: f.shopId, warehouse_id: otherId, location_code: code, type: 'warehouse' });
+          await trx('warehouses')
+            .where({ shop_id: f.shopId, warehouse_id: otherId })
+            .update({ root_location_code: 'OTHER-CONFIG' });
         }
         await trx('warehouses').where({ shop_id: f.shopId, warehouse_id: f.warehouseId }).update({ root_location_code: code });
       }
