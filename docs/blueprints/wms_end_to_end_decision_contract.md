@@ -1,5 +1,14 @@
 # WMS End-to-End Architecture and Workflow Reference
 
+## Owner-ratified Ship operations contract — 2026-12-07
+
+[Ship Operations Decision Contract](ship_operations_decision_contract.md)
+is the authoritative forward product contract for parcel-aware Pack
+and automated shipping (SF-SHIP-OPERATIONS-001, D01–D09).
+Existing implementation evidence and certified contracts remain valid
+within their original scope. Implementation begins with S1.
+
+
 ## Owner-ratified amendment boundary — 2026-12-07
 
 - Before physical Pick: block outdated picking and release surplus reservations.
