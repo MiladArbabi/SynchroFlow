@@ -616,7 +616,7 @@ jobs:
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
         run: |
           npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns 'tests/unit/services/shopify/shopifyOrder(Agreements|AmendmentPlan|Snapshot)\.test\.ts$'
-          npm run test:integration -- --testPathPatterns '(wms/(pack-commercial-b1-order-metering|pack-recovery-certification|problem-bin-registration)|orders/inventory-outcome-attribution|overview/business-pulse-revenue-semantics|webhooks/webhook-redelivery-gh1224)\.test\.ts$'
+          npm run test:integration -- --testPathPatterns '(wms/(pack-commercial-b1-order-metering|pack-recovery-certification|problem-bin-registration)|orders/inventory-outcome-attribution|overview/business-pulse-revenue-semantics|webhooks/webhook-redelivery-gh1224|shopify/order-update-receipt-recovery|shopify/order-updated-webhook-activation)\.test\.ts$'
 
       - &restore-network
         name: Restore runner network

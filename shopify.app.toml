@@ -18,6 +18,12 @@ api_version = "2026-04"
   topics = [ "products/delete" ]
   uri = "/api/v1/shopify/webhooks"
 
+  # SF-SMB-MERCHANT-STRESS-001: orders/updated is app-owned for the same reason
+  # (reaches existing installations). It is never registered per shop.
+  [[webhooks.subscriptions]]
+  topics = [ "orders/updated" ]
+  uri = "/api/v1/shopify/webhooks"
+
 [access_scopes]
 # Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
 scopes = "read_products,read_orders,read_customers,read_inventory,write_inventory,read_locations,read_fulfillments,write_fulfillments,read_merchant_managed_fulfillment_orders,write_merchant_managed_fulfillment_orders"
