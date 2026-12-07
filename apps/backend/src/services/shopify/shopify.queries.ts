@@ -226,3 +226,120 @@ query getOrders($cursor: String) {
   }
 }
 `;
+
+/**
+ * Authoritative order snapshot for amendment reconciliation.
+ * Preserve original and current commercial quantities.
+ * Never infer physical custody from commercial quantities.
+ */
+export const GET_ORDER_SNAPSHOT_QUERY = `
+query getOrderSnapshot($id: ID!, $cursor: String) {
+  order(id: $id) {
+    id
+    name
+    createdAt
+    updatedAt
+    processedAt
+    cancelledAt
+    currencyCode
+    sourceName
+    displayFulfillmentStatus
+    displayFinancialStatus
+    subtotalPriceSet { shopMoney { amount } }
+    totalTaxSet { shopMoney { amount } }
+    totalPriceSet { shopMoney { amount currencyCode } }
+    currentSubtotalPriceSet { shopMoney { amount currencyCode } }
+    currentTotalTaxSet { shopMoney { amount currencyCode } }
+    currentTotalPriceSet { shopMoney { amount currencyCode } }
+    currentTotalDiscountsSet { shopMoney { amount currencyCode } }
+    customer { id }
+    shippingAddress {
+      name
+      address1
+      address2
+      city
+      zip
+      phone
+      provinceCode
+      countryCode
+    }
+    lineItems(first: 100, after: $cursor) {
+      edges {
+        node {
+          id
+          title
+          quantity
+          currentQuantity
+          unfulfilledQuantity
+          sku
+          product { id }
+          variant { id sku }
+          originalUnitPriceSet { shopMoney { amount } }
+          discountedUnitPriceSet { shopMoney { amount } }
+          originalTotalSet { shopMoney { amount } }
+          discountedTotalSet { shopMoney { amount } }
+          totalDiscountSet { shopMoney { amount } }
+        }
+      }
+      ${PAGE_INFO_FIELDS}
+    }
+  }
+}
+`;
+
+/**
+ * Commercial change evidence.
+ * Preserve edit, refund and return agreements separately.
+ * Both agreements and their sales require complete pagination.
+ */
+export const GET_ORDER_AGREEMENT_PAGE_QUERY = `
+query getOrderAgreementPage(
+  $id: ID!,
+  $agreementCursor: String,
+  $salesCursor: String
+) {
+  order(id: $id) {
+    id
+    updatedAt
+    agreements(first: 1, after: $agreementCursor) {
+      edges {
+        cursor
+        node {
+          __typename
+          id
+          reason
+          happenedAt
+          sales(first: 100, after: $salesCursor) {
+            edges {
+              node {
+                __typename
+                id
+                actionType
+                lineType
+                quantity
+                totalAmount {
+                  shopMoney { amount currencyCode }
+                }
+                totalTaxAmount {
+                  shopMoney { amount currencyCode }
+                }
+                totalDiscountAmountBeforeTaxes {
+                  shopMoney { amount currencyCode }
+                }
+                totalDiscountAmountAfterTaxes {
+                  shopMoney { amount currencyCode }
+                }
+                ... on ProductSale {
+                  lineItem { id }
+                }
+              }
+            }
+            ${PAGE_INFO_FIELDS}
+          }
+        }
+      }
+      ${PAGE_INFO_FIELDS}
+    }
+  }
+}
+`;

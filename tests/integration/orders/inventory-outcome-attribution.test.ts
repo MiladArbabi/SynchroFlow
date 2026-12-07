@@ -911,3 +911,40 @@ describe('OUTCOME-INV-09 — interventions track material purchasing change, not
     expect(outcomes.every((o) => o.outcome.status === 'pending_verification')).toBe(true);
   }, 180_000);
 });
+
+// SF-SMB-READINESS-REFRESH-001: availability can fall as well as rise.
+describe('inventory readiness invalidation after pickable capacity changes', () => {
+  it('re-raises an inactive inventory constraint and clears it again through the canonical refresh', async () => {
+    const { shopId } = await provisionTenant('readiness-refresh');
+    const catalogue = await seedCatalogue(shopId);
+    const orderId = await seedOrder(shopId, catalogue, 2);
+    await setStock(shopId, catalogue.variantId, PICK_BIN, 2);
+    await materialiseInventoryConstraint(shopId, orderId, new Date());
+    expect((await constraintsFor(shopId, orderId)).filter(c => c.constraint_type === 'inventory' && c.target_id === catalogue.variantId && c.is_active)).toHaveLength(0);
+    await setStock(shopId, catalogue.variantId, PICK_BIN, 0);
+    await canonicalRevalidate(shopId, catalogue.variantId);
+    expect(await activeInventoryConstraint(shopId, orderId, catalogue.variantId)).toBeDefined();
+    await setStock(shopId, catalogue.variantId, PICK_BIN, 2);
+    await canonicalRevalidate(shopId, catalogue.variantId);
+    expect((await constraintsFor(shopId, orderId)).filter(c => c.constraint_type === 'inventory' && c.target_id === catalogue.variantId && c.is_active)).toHaveLength(0);
+  });
+});
+
+// SF-SMB-READINESS-REFRESH-002: inventory readiness does not reopen batched work.
+describe('inactive batched inventory constraint refresh boundary', () => {
+  it('does not re-open an inactive constraint for an order already assigned to a batch', async () => {
+    const { shopId, userId } = await provisionTenant('readiness-batched');
+    const catalogue = await seedCatalogue(shopId);
+    const orderId = await seedOrder(shopId, catalogue, 2);
+    await setStock(shopId, catalogue.variantId, PICK_BIN, 2);
+    await materialiseInventoryConstraint(shopId, orderId, new Date());
+    const batchId = crypto.randomUUID();
+    await withTenant(shopId, async trx => {
+      await trx('pick_batches').insert({ pick_batch_id: batchId, shop_id: shopId, status: 'pending', release_trigger: 'manual', max_line_items: 1, total_line_items: 1, total_units: 2, released_by: userId, released_at: new Date() });
+      await trx('pick_batch_orders').insert({ pick_batch_id: batchId, shop_id: shopId, lasyncro_order_id: orderId });
+    });
+    await setStock(shopId, catalogue.variantId, PICK_BIN, 0);
+    await canonicalRevalidate(shopId, catalogue.variantId);
+    expect((await constraintsFor(shopId, orderId)).filter(c => c.constraint_type === 'inventory' && c.target_id === catalogue.variantId && c.is_active)).toHaveLength(0);
+  });
+});

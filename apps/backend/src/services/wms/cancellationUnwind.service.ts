@@ -105,18 +105,69 @@ async function lockBatchScope(
   return { memberBatchId: membership ? String(membership.pick_batch_id) : null };
 }
 
+export async function releaseUnpickedAmendedOrder(
+  trx: Knex.Transaction,
+  shopId: number,
+  orderId: string
+): Promise<boolean> {
+  const scope = await lockBatchScope(trx, shopId, orderId);
+  if (!scope.memberBatchId) return false;
+
+  const state = await trx('order_warehouse_status')
+    .where({ lasyncro_order_id: orderId })
+    .forUpdate()
+    .first('status', 'picked_at', 'packed_at', 'shipped_at');
+
+  if (!state ||
+      !['awaiting_pick', 'picking'].includes(state.status) ||
+      state.picked_at || state.packed_at || state.shipped_at) {
+    return false;
+  }
+
+  const lines = await trx('order_line_items')
+    .where({ lasyncro_order_id: orderId })
+    .pluck('lasyncro_line_item_id');
+
+  const scans = await trx('pick_scan_log')
+    .where({ shop_id: shopId })
+    .whereIn('lasyncro_line_item_id', lines)
+    .first('scan_id');
+
+  const exceptions = await trx('pick_exceptions')
+    .where({ shop_id: shopId })
+    .whereIn('lasyncro_line_item_id', lines)
+    .first('pick_exception_id');
+
+  if (!lines.length || scans || exceptions) return false;
+
+  await unwindCancelledOrder(trx, shopId, orderId, true);
+  return true;
+}
+
 export async function unwindCancelledOrder(
   trx: Knex.Transaction,
   shopId: number,
-  lasyncroOrderId: string
+  lasyncroOrderId: string,
+  requeueUnpicked = false
 ): Promise<void> {
   // 1-2. Order anchor, batch lock(s), then current membership.
   const scope = await lockBatchScope(trx, shopId, lasyncroOrderId);
 
-  await trx('order_warehouse_status')
+  const warehouseState = await trx('order_warehouse_status')
     .where({ lasyncro_order_id: lasyncroOrderId })
     .forUpdate()
-    .first('lasyncro_order_id');
+    .first('status');
+
+  // The first committed item scan fixes the physical Pack requirements.
+  // The order anchor above serializes this decision with every Pack scan.
+  const firstPackScan = await trx('pack_scan_log')
+    .where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId, status: 'confirmed' })
+    .first('scan_id');
+  if (firstPackScan ||
+      warehouseState?.status === 'packed' ||
+      warehouseState?.status === 'shipped') {
+    return;
+  }
 
   const orderLines = await trx('order_line_items')
     .where('lasyncro_order_id', lasyncroOrderId)
@@ -324,6 +375,13 @@ export async function unwindCancelledOrder(
     }
   }
 
+  if (requeueUnpicked) {
+    await detachCancelledOrderFromBatch(
+      trx, shopId, lasyncroOrderId, scope.memberBatchId, true
+    );
+    return;
+  }
+
   // 6. Per-line retention / Problem Center / status, on already-locked rows.
   for (const line of lines) {
     const status = line.warehouse_status;
@@ -512,11 +570,20 @@ async function detachCancelledOrderFromBatch(
   trx: Knex.Transaction,
   shopId: number,
   lasyncroOrderId: string,
-  memberBatchId: string | null
+  memberBatchId: string | null,
+  requeueUnpicked = false
 ): Promise<void> {
   const now = new Date();
 
-  await trx('order_warehouse_status')
+  if (requeueUnpicked) {
+    await trx('order_line_item_warehouse_status')
+      .where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId })
+      .delete();
+
+    await trx('order_warehouse_status')
+      .where({ lasyncro_order_id: lasyncroOrderId })
+      .delete();
+  } else await trx('order_warehouse_status')
     .where({ lasyncro_order_id: lasyncroOrderId })
     .update({
       status: 'cancelled',
@@ -599,9 +666,10 @@ export async function raiseProblemTask(
     lasyncroOrderId: string;
     lasyncroVariantId: string;
     quantity: number;
+    lasyncroLineItemId?: string;
   }
 ): Promise<string> {
-  const { shopId, lasyncroOrderId, lasyncroVariantId, quantity } = input;
+  const { shopId, lasyncroOrderId, lasyncroVariantId, quantity, lasyncroLineItemId } = input;
 
   const seqResult = await trx.raw(
     `UPDATE shop_wms_settings
@@ -624,10 +692,10 @@ export async function raiseProblemTask(
     source: 'pick',
     // problem_center_tasks has no order column; the returns writers store
     // their parent job id here for the same reason (returnJobs.service.ts:419).
-    source_exception_id: lasyncroOrderId,
+    source_exception_id: lasyncroLineItemId ?? lasyncroOrderId,
     lasyncro_variant_id: lasyncroVariantId,
     quantity,
-    exception_type: 'order_cancelled',
+    exception_type: lasyncroLineItemId ? 'order_amended' : 'order_cancelled',
     problem_bin_location: seqRow.problem_bin_location,
     notes: probLabel,
   }).returning('problem_task_id');

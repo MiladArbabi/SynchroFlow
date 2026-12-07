@@ -1,3 +1,4 @@
+import { EFFECTIVE_ORDER_DEMAND_SQL } from './effectiveOrderDemand.js';
 import { Knex } from 'knex';
 
 import { pickableLocationCondition } from './pickableLocation.js';
@@ -304,13 +305,13 @@ export async function buildInventoryAssist(
    * this order, and presenting catalogue-wide demand as "Need" would overstate
    * what this order is actually waiting on.
    */
-  const demandRows = await trx('order_revenue_units')
+  const demandRows = await trx('order_revenue_units as oru')
     .where('lasyncro_order_id', lasyncroOrderId)
     .whereIn('lasyncro_variant_id', variantIds)
     .groupBy('lasyncro_variant_id')
     .select(
       'lasyncro_variant_id',
-      trx.raw('SUM(quantity - fulfilled_quantity) as remaining_quantity')
+      trx.raw(`SUM(${EFFECTIVE_ORDER_DEMAND_SQL}) as remaining_quantity`)
     );
 
   const remainingByVariant = new Map<string, number>();

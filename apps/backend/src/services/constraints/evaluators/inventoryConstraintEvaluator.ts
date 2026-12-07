@@ -1,3 +1,4 @@
+import { EFFECTIVE_ORDER_DEMAND_SQL } from '../../inventory/effectiveOrderDemand.js';
 import { Knex } from 'knex';
 import { ConstraintEvaluationResult } from '../constraint.types.js';
 import {
@@ -30,12 +31,12 @@ export async function evaluateInventoryConstraint(
   const demandRows: Array<{
     lasyncro_variant_id: string;
     remaining_quantity: number | string;
-  }> = await trx('order_revenue_units')
+  }> = await trx('order_revenue_units as oru')
     .where('lasyncro_order_id', orderId)
     .select(
       'lasyncro_variant_id',
       trx.raw(
-        'SUM(quantity - fulfilled_quantity) as remaining_quantity'
+        `SUM(${EFFECTIVE_ORDER_DEMAND_SQL}) as remaining_quantity`
       )
     )
     .groupBy('lasyncro_variant_id');

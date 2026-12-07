@@ -1,3 +1,4 @@
+import { pendingShopifyOrderUpdateSql } from '../shopify/orderUpdateReceipt.service.js';
 import { lockLocationHierarchy } from '../inventory/locationHierarchy.service.js';
 import { currentFulfillmentSlaSql } from '../orders/fulfillmentSla.service.js';
 // apps/backend/src/services/wms/pickBatch.service.ts
@@ -247,6 +248,8 @@ export async function releaseBatch(
     // unresolved intake exception (fully non-WMS or partially mapped) is not
     // fully executable — fail closed here too, consistently with the pool query.
     .whereRaw(NO_ACTIVE_INTAKE_EXCEPTION_SQL)
+    .whereNull('o.shopify_amendment_pending')
+    .whereRaw(`NOT (${pendingShopifyOrderUpdateSql('o')})`)
     .select('o.lasyncro_order_id', 'ofs.is_priority_flagged', trx.raw(`${currentSla.breached} as is_shipping_sla_breached`), trx.raw(`${currentSla.state} as sla_state`))
     .orderByRaw(`ofs.is_priority_flagged DESC, ${currentSla.rank} DESC, o.order_created_at ASC, o.lasyncro_order_id ASC`);
   const eligibleOrders = await eligibleOrdersQuery.clone();
@@ -382,6 +385,7 @@ export async function releaseBatch(
   for (const orderId of idsToProcess) {
     const lineItems = await trx('order_line_items')
       .where({ lasyncro_order_id: orderId })
+      .where('quantity', '>', 0)
       .select('lasyncro_line_item_id', 'quantity');
     const orderLineCount = lineItems.length;
     const orderUnitCount = lineItems.reduce((sum, li) => sum + Number(li.quantity), 0);
@@ -448,6 +452,7 @@ export async function releaseBatch(
   if (selectedOrderIds.length === 0) return null;
   const selectedLines = await trx('order_line_items')
     .whereIn('lasyncro_order_id', selectedOrderIds)
+    .where('quantity', '>', 0)
     .select('quantity');
   runningLineItems = selectedLines.length;
   runningUnits = selectedLines.reduce((sum, line) => sum + Number(line.quantity), 0);
@@ -493,6 +498,7 @@ export async function releaseBatch(
    */
 let allLineItems = await trx('order_line_items')
     .whereIn('lasyncro_order_id', selectedOrderIds)
+    .where('quantity', '>', 0)
     .select(
       'lasyncro_order_id',
       'lasyncro_line_item_id',
@@ -851,6 +857,7 @@ let allLineItems = await trx('order_line_items')
   for (const orderId of selectedOrderIds) {
     const lineItems = await trx('order_line_items')
       .where({ lasyncro_order_id: orderId })
+      .where('quantity', '>', 0)
       .select('lasyncro_line_item_id', 'lasyncro_order_id');
 
     if (lineItems.length === 0) continue;

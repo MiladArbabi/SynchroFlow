@@ -104,6 +104,19 @@ export async function evaluateProblemResolutionEligibility(
   // SF-PACK-CYCLE-AUTHORITY-GUARD-001: an active Pack cycle owns its tasks.
   if (await findActivePackCycleOwner(trx, shopId, task)) return deny('pack_cycle_owned');
 
+  if (task.source === 'pick' && task.exception_type === 'order_amended') {
+    if (action !== 're_stow' || !task.source_exception_id || task.source_pick_exception_id) {
+      return deny('action_not_supported_for_incident');
+    }
+    const line = await trx('order_line_items as oli')
+      .join('orders as o', 'o.lasyncro_order_id', 'oli.lasyncro_order_id')
+      .where({ 'o.shop_id': shopId, 'oli.lasyncro_line_item_id': task.source_exception_id,
+        'oli.lasyncro_variant_id': task.lasyncro_variant_id })
+      .whereRaw("o.shopify_amendment_pending->>'kind' = 'cancelled_items'")
+      .first('oli.lasyncro_line_item_id');
+    return line ? { eligible: true, basis: 'outside_truth' } : deny('missing_system_evidence');
+  }
+
   if (isOutsideTruthIncident(task)) {
     if (!OUTSIDE_TRUTH_ACTIONS.has(action)) return deny('action_not_supported_for_incident');
     if (!task.source_exception_id) return deny('missing_system_evidence');

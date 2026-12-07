@@ -274,8 +274,8 @@ export async function closeOrderPackIfComplete(
   await closePackOrderSession(trx, { shopId, batchId: pickBatchId, orderId: lasyncroOrderId });
 
   // SF-PACK-COMMERCIAL-B1 — commercial enforcement for exactly this newly
-  // packed order, in this transaction. A refusal (cancelled order, Starter
-  // cap, unsupported provider) throws and rolls back the whole closure,
+  // packed order, in this transaction. A refusal (cancellation before the
+  // first committed scan, Starter cap, unsupported provider) rolls back closure,
   // including the scan that triggered it.
   const metering = await meterPackedOrder(trx, { shopId, pickBatchId, lasyncroOrderId, occurredAt: packedAt });
   const billingNotification = metering.metered ? metering.notification : null;
@@ -488,6 +488,23 @@ export async function confirmPackScan(
         AND a.pick_batch_id = ? AND a.lasyncro_line_item_id = ?
         AND a.lasyncro_variant_id = ?` : '';
   if (lasyncroUnitId) {
+    const recovered = await trx('orders')
+      .where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId })
+      .whereRaw(
+        "shopify_amendment_pending->'recovered_units' @> ?::jsonb",
+        [JSON.stringify([{
+          line_id: lasyncroLineItemId,
+          unit_id: lasyncroUnitId,
+        }])]
+      )
+      .first('lasyncro_order_id');
+
+    if (recovered) {
+      throw new Error(
+        `${PACK_UNIT_NOT_IN_PICK_CUSTODY}:${lasyncroUnitId}:recovered`
+      );
+    }
+
     const custody = await trx.raw(
       `
       SELECT 'pick_lineage' AS kind
@@ -693,6 +710,18 @@ export async function confirmPackScan(
       WHERE pus.shop_id = ? AND psl.pick_batch_id = ? AND psl.lasyncro_line_item_id = ?
         AND psl.status = 'confirmed' AND pus.released_at IS NULL
         AND iu.lasyncro_variant_id = ? AND iu.status = 'picked' AND iu.label_printed_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1
+          FROM order_line_items oli
+          JOIN orders o ON o.lasyncro_order_id = oli.lasyncro_order_id
+          WHERE oli.lasyncro_line_item_id = psl.lasyncro_line_item_id
+            AND o.shop_id = psl.shop_id
+            AND o.shopify_amendment_pending->'recovered_units'
+              @> jsonb_build_array(jsonb_build_object(
+                'line_id', psl.lasyncro_line_item_id,
+                'unit_id', iu.lasyncro_unit_id
+              ))
+        )
       ${cyclesEnabled ? `
       UNION
       SELECT iu.lasyncro_unit_id, iu.id

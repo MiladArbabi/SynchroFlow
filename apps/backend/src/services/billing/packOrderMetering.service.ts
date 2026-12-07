@@ -106,8 +106,8 @@ export function orderOverageIdempotencyKey(
 
 /**
  * Meter one order that THIS transaction just transitioned to `packed`.
- * Throws (refusing the closure) on a cancelled order, the Starter cap, or an
- * unsupported billing provider. Caller must hold a transaction with
+ * Throws on cancellation before the first committed Pack scan, the Starter
+ * cap, or an unsupported billing provider. Later cancellation preserves Pack. Caller must hold a transaction with
  * `app.current_tenant` set and the order's pick_batches row lock.
  */
 export async function meterPackedOrder(
@@ -120,7 +120,12 @@ export async function meterPackedOrder(
     .where({ lasyncro_order_id: lasyncroOrderId })
     .first('status');
   if (fulfillment?.status === 'cancelled') {
-    throw new Error(`${PACK_ORDER_CANCELLED}:${lasyncroOrderId}`);
+    // A cancellation after the first committed Pack scan is commercial evidence,
+    // not a reason to undo the established parcel or its single closure meter.
+    const firstPackScan = await trx('pack_scan_log')
+      .where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId, status: 'confirmed' })
+      .first('scan_id');
+    if (!firstPackScan) throw new Error(`${PACK_ORDER_CANCELLED}:${lasyncroOrderId}`);
   }
   if (!fulfillment) {
     // P2-1 fail-closed: never pack (and ship) an order that cannot be metered.

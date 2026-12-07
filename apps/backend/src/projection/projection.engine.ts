@@ -379,6 +379,7 @@ export async function projectDomainEventCore({
          * same constraint/risk orchestration as normal order changes.
          */
         'orders/canonical_data_repaired',
+        'orders/amendment_applied',
 
         /**
          * BL-01a

@@ -39,6 +39,11 @@ async function rolledBack(body: (trx: Knex.Transaction) => Promise<void>) {
 /** Reconstruct the actual pre-0229 shapes; never invoke the forward-only down. */
 async function previousSchema(trx: Knex.Transaction, production: boolean) {
   await trx.raw(`
+    DROP TRIGGER IF EXISTS warehouse_locations_write_lock_0251 ON public.warehouse_locations;
+    DROP TRIGGER IF EXISTS warehouse_locations_rooted_0251 ON public.warehouse_locations;
+    DROP TRIGGER IF EXISTS warehouse_locations_root_delete_0251 ON public.warehouse_locations;
+    DROP TRIGGER IF EXISTS warehouses_write_lock_0251 ON public.warehouses;
+    DROP TRIGGER IF EXISTS warehouses_root_0251 ON public.warehouses;
     DROP TRIGGER warehouse_locations_integrity_1305 ON public.warehouse_locations;
     DROP FUNCTION public.guard_location_integrity_1305();
     DROP FUNCTION public.assert_location_integrity_1305(integer, uuid, text, text, text);

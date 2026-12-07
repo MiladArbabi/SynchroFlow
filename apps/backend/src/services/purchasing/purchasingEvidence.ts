@@ -1,3 +1,4 @@
+import { EFFECTIVE_ORDER_DEMAND_SQL } from '../inventory/effectiveOrderDemand.js';
 import { Knex } from 'knex';
 
 /**
@@ -61,7 +62,7 @@ export async function getVariantOpenDemandQty(
     })
     .where('o.shop_id', shopId)
     .andWhere('oru.lasyncro_variant_id', variantId)
-    .sum({ demand: trx.raw('oru.quantity - oru.fulfilled_quantity') })
+    .sum({ demand: trx.raw(EFFECTIVE_ORDER_DEMAND_SQL) })
     .first();
 
   return Number(row?.demand ?? 0);

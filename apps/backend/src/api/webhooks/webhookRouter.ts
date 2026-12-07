@@ -40,6 +40,10 @@ interface RouteRegistration {
   attribute?: (envelope: WebhookEnvelope) => Promise<unknown>;
   /** Handler durably records deferred work; ledger remains received. */
   receiptOnly?: boolean;
+  prepare?: (
+    envelope: WebhookEnvelope,
+    trx: Knex.Transaction
+  ) => Promise<void>;
   afterFailure?: (envelope: WebhookEnvelope, error: unknown) => Promise<void>;
 }
 
@@ -169,6 +173,49 @@ export class WebhookRouter {
       // GH-979 C / D1: route-scoped attribution, outside the ledger transaction.
       const attributedRoute = WebhookRouter.routes.get(
         WebhookRouter.key(envelope.integration, normalizedEventType));
+      const receiptScope = {
+        shop_id: resolvedShopId,
+        integration: envelope.integration,
+        external_event_id: envelope.eventId,
+        event_type: normalizedEventType,
+      };
+
+      if (attributedRoute?.prepare) {
+        const proceed = await db.transaction(async trx => {
+          await trx.raw(
+            "SELECT set_config('app.current_tenant', ?, true)",
+            [String(resolvedShopId)]
+          );
+
+          await WebhookLedgerService.recordReceived({
+            shopId: resolvedShopId,
+            integration: envelope.integration,
+            externalEventId: envelope.eventId,
+            eventType: normalizedEventType,
+            payload: envelope.rawPayload,
+            idempotencyKey: `${envelope.integration}:${envelope.eventId}`,
+          }, trx);
+
+          const receipt = await trx('integration_webhook_events')
+            .where(receiptScope)
+            .forUpdate()
+            .first('processing_status');
+
+          if (!receipt) {
+            throw new Error('WEBHOOK_PREPARED_RECEIPT_MISSING');
+          }
+
+          if (['processed', 'ignored'].includes(receipt.processing_status)) {
+            return false;
+          }
+
+          await attributedRoute.prepare!(envelope, trx);
+          return true;
+        });
+
+        if (!proceed) return;
+      }
+
       let attribution: unknown;
       if (attributedRoute?.attribute) {
         try {
@@ -200,7 +247,14 @@ export class WebhookRouter {
       await db.transaction(async (trx) => {
         await trx.raw(`SET LOCAL app.current_tenant = '${resolvedShopId}'`);
 
-        const claimedForProcessing = await WebhookLedgerService.recordReceived({
+        const claimedForProcessing = attributedRoute?.prepare
+          ? await trx('integration_webhook_events')
+              .where(receiptScope)
+              .forUpdate()
+              .first('processing_status')
+              .then(row => !!row &&
+                ['received', 'failed'].includes(row.processing_status))
+          : await WebhookLedgerService.recordReceived({
           shopId: resolvedShopId,
           integration: envelope.integration,
           externalEventId: envelope.eventId,
@@ -238,7 +292,9 @@ export class WebhookRouter {
          *
          * Queued mode is forbidden without webhook worker.
          */
-        let dispatchMode = getWebhookDispatchMode();
+        let dispatchMode = attributedRoute?.prepare
+          ? 'sync'
+          : getWebhookDispatchMode();
 
         const canonicalEnabled =
           process.env.DISABLE_CANONICAL_LAYER !== 'true';

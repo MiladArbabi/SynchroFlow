@@ -1,5 +1,17 @@
 # WMS End-to-End Architecture and Workflow Reference
 
+## Owner-ratified amendment boundary — 2026-12-07
+
+- Before physical Pick: block outdated picking and release surplus reservations.
+- After Pick and before the first successfully committed Pack item scan: block the attempted scan and route cancelled items through Problem Bin and Problem Center; recover them through Stow. Valid remaining items continue to Pack.
+- An opened Pack session is not the physical cutoff. If every item is cancelled before the first scan, recover all picked items without Pack completion or metering.
+- After the first successfully committed Pack item scan: preserve established physical packing requirements and continue Pack normally. Commercial Shopify cancellation remains recorded separately.
+- After Pack completion or shipment: preserve parcel custody, warehouse history and metering; later physical recovery belongs to Returns.
+- Never invalidate a valid Pack scan, credit inventory twice, meter twice or reopen a completed parcel.
+
+Implementation and verification remain in progress under
+SF-SMB-MERCHANT-STRESS-001.
+
 ## Current implementation reference — 2026-12-04
 
 - **Documentation run:** `SF-WMS-E2E-DOCUMENTATION-001`, ATTEMPT 1; documentation revision r10.

@@ -246,6 +246,7 @@ export const EXCEPTION_TYPE_LABELS: Record<string, string> = {
   product_defect: 'Product defect',
   packaging_defect: 'Packaging defect',
   order_cancelled: 'Order cancelled',
+  order_amended: 'Cancelled items',
   wrong_item: 'Wrong item',
   stow_failure: 'Stow failure',
   receive_rejection: 'Receive rejection',
@@ -315,6 +316,9 @@ const hasLiveRecoveryStow = (t: ProblemTask) =>
  * Ordered: the first is the primary action.
  */
 export function genericResolutionActions(source: string, exceptionType: string): ResolutionAction[] {
+  if (source === 'pick' && exceptionType === 'order_amended') {
+    return ['re_stow'];
+  }
   if (
     (source === 'pick' && exceptionType === 'order_cancelled') ||
     (source === 'returns' && exceptionType === 'repackaging_required')

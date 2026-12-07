@@ -174,6 +174,35 @@ async function seedRevenueProjectionRows(
 }
 
 describe('OV-DATA-03 revenue_projection_daily semantics', () => {
+  it('revenue view isolates tenants without an explicit shop filter', async () => {
+    const shopA = await createShop();
+    const shopB = await createShop();
+    const day = new Date('2026-09-01T10:00:00.000Z');
+
+    const a = await seedRevenueOrder({
+      shopId: shopA, orderCreatedAt: day,
+    });
+
+    const b = await seedRevenueOrder({
+      shopId: shopB, orderCreatedAt: day,
+    });
+
+    for (const [shopId, own, foreign] of [
+      [shopA, a, b],
+      [shopB, b, a],
+    ] as const) {
+      const rows = await withTenant(shopId, trx =>
+        trx('order_revenue_units_net')
+          .whereIn('lasyncro_order_id', [
+            own.orderId, foreign.orderId,
+          ])
+          .pluck('lasyncro_order_id')
+      );
+
+      expect(rows).toEqual([own.orderId]);
+    }
+  });
+
   it('OV-REV-01 counts only paid orders', async () => {
     const shopId = await createShop('UTC');
     const day = new Date('2026-09-01T10:00:00.000Z');
