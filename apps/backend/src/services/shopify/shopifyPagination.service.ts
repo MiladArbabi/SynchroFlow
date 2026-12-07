@@ -332,7 +332,8 @@ export async function collectShopifyOrderAgreements({
         fail('UNEXPECTED_AGREEMENT_COUNT');
       }
 
-      const node = connection.edges[0]?.node;
+      const [edge] = connection.edges;
+      const node = edge?.node;
 
       if (!node || typeof node.id !== 'string' || !node.id) {
         fail('INVALID_AGREEMENT_ID');

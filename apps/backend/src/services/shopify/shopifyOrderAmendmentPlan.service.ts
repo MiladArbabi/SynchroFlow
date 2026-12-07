@@ -169,7 +169,12 @@ export function planShopifyOrderAmendment({
     previous.set(id, line.quantity);
   }
 
-  const changes = [];
+  const changes: {
+    externalLineItemId: string;
+    previousQuantity: number;
+    targetQuantity: number;
+    delta: number;
+  }[] = [];
 
   for (const [id, quantity] of target) {
     if (quantity < 0) fail('NEGATIVE_CONTRACT_QUANTITY');

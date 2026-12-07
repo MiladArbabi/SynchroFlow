@@ -506,8 +506,10 @@ async function preparePickedAmendmentRecovery(
     .where({ shop_id: shopId, pick_batch_id: membership.pick_batch_id, status: 'confirmed' })
     .whereIn('lasyncro_line_item_id', lines.map(l => l.lasyncro_line_item_id))
     .groupBy('lasyncro_line_item_id')
-    .select('lasyncro_line_item_id')
-    .sum({ quantity: 'quantity_confirmed' });
+    .select<{ lasyncro_line_item_id: string; quantity: string | number }[]>(
+      'lasyncro_line_item_id',
+      trx.raw('SUM(quantity_confirmed) AS quantity')
+    );
   const pickedByLine = new Map(picked.map(row => [String(row.lasyncro_line_item_id), Number(row.quantity)]));
   if (lines.some(line => pickedByLine.get(String(line.lasyncro_line_item_id)) !== Number(line.quantity))) return null;
 
