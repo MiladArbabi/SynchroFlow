@@ -10,10 +10,11 @@
  */
 
 import crypto from 'crypto';
+import knexLib, { Knex } from 'knex';
 import * as hierarchy from 'api-src/services/inventory/locationHierarchy.service';
 import request from 'supertest';
 import { createApp } from 'api-src/bootstrap/express';
-import { withTenant, runWithTenantContext } from '@lasyncro/backend-core/db.js';
+import { withTenant, runWithTenantContext, setTenantContext } from '@lasyncro/backend-core/db.js';
 import { resolveAuthUserByEmail } from '@lasyncro/backend-core/services/pre-tenant.service.js';
 import { seedFirstEntry } from 'api-src/scripts/seed_first_entry';
 import { wmsOnboardingSignalProvider } from 'api-src/onboarding/readiness.providers';
@@ -366,13 +367,67 @@ describe('FP-SPATIAL-S2B — warehouse boundary containment on every geometry wr
 });
 
 
+// Reconstruct historical invalid roots only inside the disposable test DB.
+// Restore the selected trigger before committing the legacy fixture.
+async function seedLegacyRoot(
+  shopId: number,
+  target: 'locations' | 'warehouses',
+  seed: (trx: Knex.Transaction) => Promise<void>
+) {
+  const database = process.env.PGDATABASE ?? '';
+  if (!/^synchroflow_test_[A-Za-z0-9_]+$/.test(database)) {
+    throw new Error('DISPOSABLE_TEST_CONTEXT_REQUIRED');
+  }
+
+  const admin = knexLib({
+    client: 'pg',
+    connection: {
+      host: process.env.PGHOST,
+      port: Number(process.env.PGPORT),
+      user: process.env.PGMIGRATION_USER,
+      password: process.env.PGMIGRATION_PASSWORD,
+      database,
+    },
+    pool: { min: 0, max: 1 },
+  });
+
+  const [table, trigger] = target === 'locations'
+    ? ['warehouse_locations', 'warehouse_locations_rooted_0251']
+    : ['warehouses', 'warehouses_root_0251'];
+
+  try {
+    await admin.transaction(async trx => {
+      const actual = await trx.raw('SELECT current_database() AS name');
+      expect(actual.rows[0].name).toBe(database);
+      await setTenantContext(trx, shopId);
+
+      await trx.raw('ALTER TABLE ?? DISABLE TRIGGER ??', [table, trigger]);
+      await seed(trx);
+      await trx.raw('ALTER TABLE ?? ENABLE TRIGGER ??', [table, trigger]);
+    });
+  } finally {
+    await admin.destroy();
+  }
+}
+
 describe('S2B review regressions — authoritative roots and per-edge legacy edits', () => {
   it('an earlier warehouse-type row with null dimensions cannot disable the configured boundary', async () => {
     const f = await createFixture();
     await setRoot(f, { position_x: 0, position_y: 0, width: 10, depth: 8 });
     const extra = await request(app).post('/api/v1/floor-planning/zones').set(auth(f))
       .send({ location_code: '000-EXTRA-ROOT', type: 'warehouse' });
-    expect(extra.status).toBe(201);
+    expect(extra.status).toBe(409);
+
+    await seedLegacyRoot(f.shopId, 'locations', async trx => {
+      await trx('warehouse_locations').insert({
+        shop_id: f.shopId,
+        warehouse_id: f.warehouseId,
+        location_code: '000-EXTRA-ROOT',
+        type: 'warehouse',
+        active: true,
+      });
+    });
+
     const before = await snapshot(f);
     expectBoundary422(await request(app).post('/api/v1/floor-planning/zones').set(auth(f))
       .send(createBody(f, 'BYPASS', { position_x: 40, position_y: 40 })), 'LOCATION_OUTSIDE_WAREHOUSE_BOUNDARY', ['BYPASS']);
@@ -383,7 +438,10 @@ describe('S2B review regressions — authoritative roots and per-edge legacy edi
     const f = await createFixture();
     await setRoot(f, { position_x: 0, position_y: 0, width: 10, depth: 8 });
     await insertLocation(f, 'WRONG-TYPE', { position_x: 1, position_y: 1 });
-    await withTenant(f.shopId, async trx => {
+    await seedLegacyRoot(
+      f.shopId,
+      fault === 'nested-root' ? 'locations' : 'warehouses',
+      async trx => {
       if (fault === 'nested-root') {
         await trx('warehouse_locations').where({ shop_id: f.shopId, location_code: 'WRONG-TYPE' }).update({ parent_location_code: null });
         await trx('warehouse_locations').where({ shop_id: f.shopId, location_code: f.rootLocationCode })
@@ -393,7 +451,7 @@ describe('S2B review regressions — authoritative roots and per-edge legacy edi
         if (fault === 'wrong-warehouse') {
           const otherId = crypto.randomUUID();
           code = 'OTHER-ROOT';
-          await trx('warehouses').insert({ shop_id: f.shopId, warehouse_id: otherId, name: 'Other', root_location_code: 'OTHER-CONFIG' });
+          await trx('warehouses').insert({ shop_id: f.shopId, warehouse_id: otherId, name: 'Other', root_location_code: code });
           await trx('warehouse_locations').insert({ shop_id: f.shopId, warehouse_id: otherId, location_code: code, type: 'warehouse' });
         }
         await trx('warehouses').where({ shop_id: f.shopId, warehouse_id: f.warehouseId }).update({ root_location_code: code });
