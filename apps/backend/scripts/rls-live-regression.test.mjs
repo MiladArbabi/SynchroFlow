@@ -51,7 +51,21 @@ before(async () => {
 
 after(async () => {
   if (createdShopId) {
-    await admin.query('DELETE FROM public.shops WHERE id = $1', [createdShopId]);
+    await admin.query('BEGIN');
+    try {
+      await admin.query(
+        "SELECT set_config('app.current_tenant', $1, true)",
+        [String(createdShopId)]
+      );
+      await admin.query(
+        'DELETE FROM public.shops WHERE id = $1',
+        [createdShopId]
+      );
+      await admin.query('COMMIT');
+    } catch (error) {
+      await admin.query('ROLLBACK');
+      throw error;
+    }
   }
   await admin.query(
     "DELETE FROM public.waitlist_signups WHERE source = 'ci-security-regression'"
