@@ -985,6 +985,16 @@ test('RC1330 race terminal record is immutable and request-bound',
 
 
 // RC1330 free stow — reuse the existing custody fixture.
+// FREE_STOW_ENABLED is a default-off production gate checked before operation
+// closure; opt in for these tests only, as the free-stow rc02 suites do.
+describe('RC1330 free stow operation recovery', () => {
+const previousFreeStowFlag = process.env.FREE_STOW_ENABLED;
+beforeAll(() => { process.env.FREE_STOW_ENABLED = 'true'; });
+afterAll(() => {
+  if (previousFreeStowFlag === undefined) delete process.env.FREE_STOW_ENABLED;
+  else process.env.FREE_STOW_ENABLED = previousFreeStowFlag;
+});
+
 async function rc1330FreeStowBody(f: Fixture) {
   const { inspectFreeStow } = await import(
     'api-src/services/wms/freeStow.service'
@@ -1072,6 +1082,7 @@ test('RC1330 free stow recovers a committed movement', async () => {
   expect(recovered.status).toBe(200);
   expect(recovered.body).toEqual(recorded.body);
   expect(await state(f)).toEqual(before);
+});
 });
 
 

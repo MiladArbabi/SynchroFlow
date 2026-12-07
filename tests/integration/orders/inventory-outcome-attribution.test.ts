@@ -363,6 +363,22 @@ async function materialiseInventoryConstraint(shopId: number, orderId: string, a
   });
 }
 
+/**
+ * An unblocked first evaluation writes no order_constraints row, so an
+ * "inactive constraint" exists only after a real block resolves. Reach that
+ * state through the canonical lifecycle: block at stock 0, resolve at stock 2.
+ */
+async function establishInactiveInventoryConstraint(shopId: number, orderId: string, variantId: string) {
+  await setStock(shopId, variantId, PICK_BIN, 0);
+  await materialiseInventoryConstraint(shopId, orderId, new Date(Date.now() - 60_000));
+  await activeInventoryConstraint(shopId, orderId, variantId);
+  await setStock(shopId, variantId, PICK_BIN, 2);
+  await materialiseInventoryConstraint(shopId, orderId, new Date());
+  const rows = (await constraintsFor(shopId, orderId)).filter(c => c.constraint_type === 'inventory' && c.target_id === variantId);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].is_active).toBe(false);
+}
+
 async function materialiseCustomerConstraint(shopId: number, orderId: string, anchor: Date) {
   await withTenant(shopId, async (trx) => {
     const evaluation = await evaluateCustomerConstraint(trx, orderId, shopId);
@@ -918,9 +934,7 @@ describe('inventory readiness invalidation after pickable capacity changes', () 
     const { shopId } = await provisionTenant('readiness-refresh');
     const catalogue = await seedCatalogue(shopId);
     const orderId = await seedOrder(shopId, catalogue, 2);
-    await setStock(shopId, catalogue.variantId, PICK_BIN, 2);
-    await materialiseInventoryConstraint(shopId, orderId, new Date());
-    expect((await constraintsFor(shopId, orderId)).filter(c => c.constraint_type === 'inventory' && c.target_id === catalogue.variantId && c.is_active)).toHaveLength(0);
+    await establishInactiveInventoryConstraint(shopId, orderId, catalogue.variantId);
     await setStock(shopId, catalogue.variantId, PICK_BIN, 0);
     await canonicalRevalidate(shopId, catalogue.variantId);
     expect(await activeInventoryConstraint(shopId, orderId, catalogue.variantId)).toBeDefined();
@@ -936,8 +950,7 @@ describe('inactive batched inventory constraint refresh boundary', () => {
     const { shopId, userId } = await provisionTenant('readiness-batched');
     const catalogue = await seedCatalogue(shopId);
     const orderId = await seedOrder(shopId, catalogue, 2);
-    await setStock(shopId, catalogue.variantId, PICK_BIN, 2);
-    await materialiseInventoryConstraint(shopId, orderId, new Date());
+    await establishInactiveInventoryConstraint(shopId, orderId, catalogue.variantId);
     const batchId = crypto.randomUUID();
     await withTenant(shopId, async trx => {
       await trx('pick_batches').insert({ pick_batch_id: batchId, shop_id: shopId, status: 'pending', release_trigger: 'manual', max_line_items: 1, total_line_items: 1, total_units: 2, released_by: userId, released_at: new Date() });
