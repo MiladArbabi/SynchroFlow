@@ -86,6 +86,7 @@ import {
   httpPackRegistrationRecovery,
   httpOpenPackOrder,
   httpTakeOverPackOrder,
+  httpOpenNextPackParcel,
   httpAuthorizePackTakeover,
   httpAcknowledgePackCustody,
   httpReleasePackOrder,
@@ -125,6 +126,11 @@ import {
   httpRevokeCarrierWebhookToken,
   httpSetCarrierWebhookSecret,
 } from './carrierWebhookToken.controller.js';
+import {
+  httpCreatePackagingProfile,
+  httpListPackagingProfiles,
+  httpUpdatePackagingProfile,
+} from './packagingProfiles.controller.js';
 import {
   httpListSenderAddresses,
   httpCreateSenderAddress,
@@ -275,6 +281,22 @@ router.post(
 router.get('/batch/:batchId/pack/orders/:orderId/registration-recovery', authenticateToken, requireFt2,
   requireCapability('warehouse.operations'), requireAction('wms:pack:scan'), httpPackRegistrationRecovery);
 // SF-PACK-B2-1-ORDER-SESSION (contract r6 §L2.11) — order-scoped Pack sessions.
+// SF-SHIP-OPERATIONS-S1 — "New package" (deployment-gated; see packParcel.service.ts).
+router.post(
+  '/batch/:batchId/pack/orders/:orderId/parcels/next',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:pack:scan'),
+  httpOpenNextPackParcel
+);
+// SF-SHIP-OPERATIONS-S1 (F3) — packaging profiles: read for operators, write for owner/admin.
+router.get('/packaging-profiles', authenticateToken, requireFt2, requireCapability('warehouse.operations'),
+  requireAction('wms:read'), httpListPackagingProfiles);
+router.post('/packaging-profiles', authenticateToken, requireFt2, requireCapability('warehouse.operations'),
+  requireAction('wms:settings:write'), httpCreatePackagingProfile);
+router.patch('/packaging-profiles/:profileId', authenticateToken, requireFt2, requireCapability('warehouse.operations'),
+  requireAction('wms:settings:write'), httpUpdatePackagingProfile);
 router.post(
   '/batch/:batchId/pack/orders/:orderId/takeover',
   authenticateToken,

@@ -2,6 +2,7 @@ import { lossDecisionErrorResponse } from './lossDecisionError.js';
 import { lockStowDestinationHierarchy as lockRecoveryHierarchy } from '../../services/wms/stowDestinationEligibility.service.js';
 import { assertScanActRecoveryRequest, recordScanActNoncommitment } from '../../services/inventory/scanActTerminalNoncommitment.service.js';
 import { anchorPackOrders, enterPackBatchPhase, isPackRetryableConflict } from '../../services/wms/packOrderAnchor.service.js';
+import { openNextParcel, PackParcelError, readOrderParcels } from '../../services/wms/packParcel.service.js';
 import type { Knex } from 'knex';
 import { readPickCommittedOutcome, PickOutcomeReadError } from '../../services/wms/pickCommittedOutcome.service.js';
 import { quarantineStowUnit } from '../../services/wms/stowQuarantine.service.js';
@@ -1625,7 +1626,12 @@ export const httpOpenPackOrder = async (req: Request, res: Response) => {
     const result = await inTenantTrx(shopId, async (trx) => {
       const started = await startPackOrderSession(trx, { shopId, batchId, orderId, userId });
       const context = await buildPackOrderContext(trx, { shopId, batchId, orderId });
-      return { started, context, recovery: await readPackRegistrationRecovery(trx, { shopId, userId, batchId, orderId, sessionId: started.session.id }) };
+      return {
+        started, context,
+        recovery: await readPackRegistrationRecovery(trx, { shopId, userId, batchId, orderId, sessionId: started.session.id }),
+        // SF-SHIP-OPERATIONS-S1: additive resume payload — exact active parcel and committed contents.
+        parcels: await readOrderParcels(trx, { shopId, batchId, orderId }),
+      };
     }, { isolationLevel: 'repeatable read' });
     dispatchPackSessionNotifications(shopId, result.started.notifications);
     console.info('[WMS_PACK_ORDER_OPENED]', {
@@ -1635,6 +1641,7 @@ export const httpOpenPackOrder = async (req: Request, res: Response) => {
     });
     return res.status(200).json({
       ...result.context, registration_recovery: result.recovery,
+      parcels: result.parcels,
       resumed: result.started.resumed,
       // DECISION-ACCESS-CORRECTION-001: the order is not Pack-authorized; this
       // session may raise a Pack decision, and every Pack write stays refused.
@@ -1647,6 +1654,35 @@ export const httpOpenPackOrder = async (req: Request, res: Response) => {
     const message = getErrorMessage(error);
     console.error('[WMS_PACK_ORDER_OPEN_FAILED]', { shopId, userId, batchId, orderId, error: message });
     return res.status(500).json({ error: 'PACK_ORDER_OPEN_FAILED', message: 'The Pack order could not be opened.' });
+  }
+};
+
+// POST /api/v1/wms/batch/:batchId/pack/orders/:orderId/parcels/next — SF-SHIP-OPERATIONS-S1 "New package".
+// Closes the nonempty open parcel and opens the next one atomically; idempotent per client_event_id.
+// Refused (409 PACK_MULTI_PARCEL_UNAVAILABLE) unless the PACK_MULTI_PARCEL_ENABLED deployment switch is on.
+export const httpOpenNextPackParcel = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const params = packOrderParams(req);
+  if (!params) return res.status(404).json({ error: 'PACK_ORDER_NOT_IN_BATCH', message: 'This order is not part of this Pack batch.' });
+  const { batchId, orderId } = params;
+  const { pack_session_id, client_event_id } = req.body ?? {};
+  try {
+    const result = await inTenantTrx(shopId, (trx) => openNextParcel(trx, {
+      shopId, batchId, orderId, userId, sessionId: pack_session_id, clientEventId: client_event_id,
+    }));
+    console.info('[WMS_PACK_PARCEL_NEXT]', {
+      shopId, userId, pick_batch_id: batchId, lasyncro_order_id: orderId,
+      active_sequence: result.active_parcel.sequence, idempotent: result.idempotent,
+    });
+    return res.status(200).json(result);
+  } catch (error) {
+    if (respondPackRetryableConflict(res, error)) return res;
+    if (error instanceof PackParcelError) return res.status(error.statusCode).json({ error: error.code, message: error.message });
+    if (error instanceof PackSessionError) return respondPackSessionError(res, error, { shopId, orderId });
+    console.error('[WMS_PACK_PARCEL_NEXT_FAILED]', { shopId, userId, batchId, orderId, error: getErrorMessage(error) });
+    return res.status(500).json({ error: 'PACK_PARCEL_NEXT_FAILED', message: 'The new package could not be started.' });
   }
 };
 
@@ -2246,6 +2282,7 @@ export const httpConfirmPackScan = async (req: Request, res: Response) => {
   } catch (error) {
     if (respondPackRetryableConflict(res, error)) return res;
     if (error instanceof PackSessionError) return respondPackSessionError(res, error);
+    if (error instanceof PackParcelError) return res.status(error.statusCode).json({ error: error.code, message: error.message });
     const commercial = mapPackCommercialError(error);
     if (commercial) return res.status(commercial.status).json(commercial.body);
     const message = error instanceof Error ? error.message : 'Unknown error';
@@ -2799,6 +2836,9 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
           order_complete: packScanResult.order_complete,
           order_packed: packScanResult.order_packed,
           batch_complete: packScanResult.batch_complete,
+          // SF-SHIP-OPERATIONS-S1: additive parcel allocation and contents-only readiness.
+          parcel: packScanResult.parcel,
+          parcel_readiness: packScanResult.parcel_readiness,
           // Wire compatibility: there is no batch claim any more.
           auto_claimed: false,
           // OD-3: this scan started the caller's session for a free order.
@@ -2842,6 +2882,7 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
         return respondPackSessionError(res, error,
           typeof expected_lasyncro_order_id === 'string' ? { shopId, orderId: expected_lasyncro_order_id } : undefined);
       }
+      if (error instanceof PackParcelError) return res.status(error.statusCode).json({ error: error.code, message: error.message });
       const commercial = mapPackCommercialError(error);
       if (commercial) return res.status(commercial.status).json(commercial.body);
       const message = error instanceof Error ? error.message : 'Unknown error';

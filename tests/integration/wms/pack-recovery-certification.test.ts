@@ -542,6 +542,51 @@ describe('Pack defect initiation (existing exception endpoint)', () => {
     expect(final.units.filter((u: any) => l.picked.includes(u.lasyncro_unit_id)).map((u: any) => u.status)).toEqual(['packed', 'packed']);
   }));
 
+  // SF-SHIP-OPERATIONS-S1-001 (criterion 7): parcel identity across a REAL resolved exception cycle.
+  it('S1: a unit re-verified under the resumption epoch stays in its original parcel; contents counted once', () => withRegistration(async () => {
+    const savedMulti = process.env.PACK_MULTI_PARCEL_ENABLED;
+    process.env.PACK_MULTI_PARCEL_ENABLED = 'true';
+    try {
+      const l = await labelledOrder(2);
+      const [u0, u1] = l.picked;
+      expect((await exactScan(l, u0)).body.parcel?.sequence).toBe(1);
+      const next = await request(app).post(`/api/v1/wms/batch/${l.batchId}/pack/orders/${l.orderId}/parcels/next`)
+        .set(bearer(l.fx.A.token)).send({ pack_session_id: l.sessionId, client_event_id: uuid() });
+      expect({ status: next.status, active: next.body.active_parcel?.sequence }).toEqual({ status: 200, active: 2 });
+      await withTenant(l.shopId, (trx) => changeProblemCenterAccess(trx, l.shopId, l.fx.shop.ownerId, l.fx.A.userId, true));
+      const d1 = await reportDefect(l, u1);
+      const r1 = await registerOutbound(l, u1);
+      const res1 = await resolveL(l, l.fx.A.token, d1.body.exception_cycle_id, { operation_id: uuid(), confirm: true,
+        disposition_overrides: [{ registration_id: r1, disposition: 'usable' }] });
+      expect({ status: res1.status, body: res1.body }).toMatchObject({ status: 200, body: { outcome: 'full' } });
+      const epoch = (await recoveryEvidence(l)).ows.pack_verification_epoch;
+      // Re-verified under the resumption epoch while P2 is the active parcel: stays in P1.
+      const again = await exactScan(l, u0);
+      expect({ parcel: again.body.parcel?.sequence, unit: await unitStatus(l, u0) }).toEqual({ parcel: 1, unit: 'packed' });
+      const last = await exactScan(l, u1);
+      expect({ parcel: last.body.parcel?.sequence, packed: last.body.order_packed }).toEqual({ parcel: 2, packed: true });
+      const rows = await withTenant(l.shopId, async (trx) => ({
+        parcels: (await trx('pack_parcels').where({ shop_id: l.shopId, lasyncro_order_id: l.orderId }).orderBy('sequence')
+          .select('sequence', 'status', 'closure_basis')).map((p: any) => `P${p.sequence}:${p.status}:${p.closure_basis}`),
+        current: (await trx('pack_parcel_contents as c').join('pack_parcels as p', 'p.id', 'c.parcel_id')
+          .where({ 'c.shop_id': l.shopId, 'c.lasyncro_order_id': l.orderId, 'c.verification_epoch': epoch })
+          .orderBy('p.sequence').select('p.sequence', 'c.lasyncro_unit_id')).map((c: any) => `P${c.sequence}:${c.lasyncro_unit_id}`),
+        unallocated: Number((await trx('pack_scan_log as s').leftJoin('pack_parcel_contents as c', 'c.scan_id', 's.scan_id')
+          .where({ 's.shop_id': l.shopId, 's.lasyncro_order_id': l.orderId, 's.status': 'confirmed' }).whereNull('c.scan_id')
+          .count('* as n'))[0].n),
+        ows: (await trx('order_warehouse_status').where({ lasyncro_order_id: l.orderId }).first('status')).status,
+      }));
+      expect(rows).toEqual({
+        parcels: ['P1:closed:next_parcel', 'P2:closed:contents_verified'],
+        current: [`P1:${u0}`, `P2:${u1}`],
+        unallocated: 0,
+        ows: 'packed',
+      });
+    } finally {
+      if (savedMulti === undefined) delete process.env.PACK_MULTI_PARCEL_ENABLED; else process.env.PACK_MULTI_PARCEL_ENABLED = savedMulti;
+    }
+  }));
+
   it('damaged item: management partial (write-off) and, separately, damaged replaced from another location (full)', () => withRegistration(async () => {
     // Partial: write-off by management (reporter ≠ resolver), no replacement.
     const p = await labelledOrder(2);
