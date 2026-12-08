@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // GH-1347 (SF-CI-EFFICIENCY-001) — targeted PostgreSQL regression selector.
 //
-//   TARGETS=id[,id...] node scripts/ci/select-db-targets.js validate
-//   TARGETS=id[,id...] node scripts/ci/select-db-targets.js run
+//   SYNCHROFLOW_TARGETED_SELECTION=id[,id...] node scripts/ci/select-db-targets.js validate
+//   SYNCHROFLOW_TARGETED_SELECTION=id[,id...] node scripts/ci/select-db-targets.js run
 //
 // `validate` runs before dependency installation and any database work; it
 // fails closed on an empty, malformed, duplicate or unknown selection. `run`
@@ -73,7 +73,7 @@ function main(argv = process.argv.slice(2), env = process.env, deps = {}) {
   try {
     if (mode !== 'validate' && mode !== 'run') throw new Error(`unknown mode: ${mode}`);
     const allowlist = loadAllowlist();
-    const ids = parseTargets(env.TARGETS, allowlist);
+    const ids = parseTargets(env.SYNCHROFLOW_TARGETED_SELECTION, allowlist);
     console.log(`TARGETED_SELECTION=${ids.join(',')}`);
     if (mode === 'validate') return 0;
     const failed = runTargets(ids, allowlist, deps);

@@ -738,7 +738,7 @@ jobs:
       - name: Validate targeted selection
         shell: bash
         env:
-          TARGETS: ${{ inputs.targets }}
+          SYNCHROFLOW_TARGETED_SELECTION: ${{ inputs.targets }}
         run: node scripts/ci/select-db-targets.js validate
 
       - *install
@@ -759,7 +759,7 @@ jobs:
           # Synthetic, CI-only executor credential; valid only inside this
           # job's disposable service cluster.
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
-          TARGETS: ${{ inputs.targets }}
+          SYNCHROFLOW_TARGETED_SELECTION: ${{ inputs.targets }}
         run: node scripts/ci/select-db-targets.js run
 
       - *restore-network

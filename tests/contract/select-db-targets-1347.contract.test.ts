@@ -37,8 +37,8 @@ describe('allowlist is exactly a subset of sealed certification steps', () => {
     expect(step).toBeDefined();
     expect(entry.commands).toEqual(step.run.split('\n').map((l: string) => l.trim()).filter(Boolean).map(words));
     // Same roles, credentials and isolated shell as the certified step.
-    const { TARGETS, ...env } = targetedRun.env;
-    expect(TARGETS).toBe('${{ inputs.targets }}');
+    const { SYNCHROFLOW_TARGETED_SELECTION, ...env } = targetedRun.env;
+    expect(SYNCHROFLOW_TARGETED_SELECTION).toBe('${{ inputs.targets }}');
     expect(step.env).toEqual(env);
     expect(step.shell).toBe(targetedRun.shell);
   });
@@ -48,6 +48,15 @@ describe('allowlist is exactly a subset of sealed certification steps', () => {
     expect(steps).not.toContain('Run OAuth callback regression with external egress blocked');
     expect(steps).not.toContain('Run live RLS and endpoint regressions');
     expect(new Set(steps).size).toBe(steps.length);
+  });
+
+  // Run 48058839501: the isolated shell forwards only allowlisted variables, so
+  // a selection variable outside that allowlist reached the selector empty.
+  it('the selection survives the isolated shell environment filter unchanged', () => {
+    const { childEnv } = require('../../scripts/ci/test-network-isolation');
+    const forwarded = childEnv({ testPath: '/usr/bin', id: '1_1', service: 's' },
+      { ...targetedRun.env, SYNCHROFLOW_TARGETED_SELECTION: 'stow-barcode-projection' });
+    expect(forwarded.SYNCHROFLOW_TARGETED_SELECTION).toBe('stow-barcode-projection');
   });
 });
 
@@ -73,15 +82,15 @@ describe('selection fails closed before any command runs', () => {
     expect(() => parseTargets(raw, allowlist)).toThrow(reason);
     const spawn = jest.fn();
     for (const mode of ['validate', 'run']) {
-      expect(silenced(() => main([mode], { TARGETS: raw }, { spawn }))).toBe(2);
+      expect(silenced(() => main([mode], { SYNCHROFLOW_TARGETED_SELECTION: raw }, { spawn }))).toBe(2);
     }
     expect(spawn).not.toHaveBeenCalled();
   });
 
   it('rejects an unknown mode without running anything', () => {
     const spawn = jest.fn();
-    expect(silenced(() => main(['exec'], { TARGETS: 'fresh-install' }, { spawn }))).toBe(2);
-    expect(silenced(() => main([], { TARGETS: 'fresh-install' }, { spawn }))).toBe(2);
+    expect(silenced(() => main(['exec'], { SYNCHROFLOW_TARGETED_SELECTION: 'fresh-install' }, { spawn }))).toBe(2);
+    expect(silenced(() => main([], { SYNCHROFLOW_TARGETED_SELECTION: 'fresh-install' }, { spawn }))).toBe(2);
     expect(spawn).not.toHaveBeenCalled();
   });
 });
@@ -90,13 +99,13 @@ describe('valid selections run allowlisted argv only, without a shell', () => {
   it('validate accepts a trimmed, ordered selection and spawns nothing', () => {
     expect(parseTargets(' smb-merchant-stress ,fresh-install', allowlist)).toEqual(['smb-merchant-stress', 'fresh-install']);
     const spawn = jest.fn();
-    expect(silenced(() => main(['validate'], { TARGETS: 'fresh-install' }, { spawn }))).toBe(0);
+    expect(silenced(() => main(['validate'], { SYNCHROFLOW_TARGETED_SELECTION: 'fresh-install' }, { spawn }))).toBe(0);
     expect(spawn).not.toHaveBeenCalled();
   });
 
   it('run executes every command of every selected id in order with shell: false', () => {
     const spawn = jest.fn(() => ({ status: 0 }));
-    expect(silenced(() => main(['run'], { TARGETS: 'smb-merchant-stress,fresh-install' }, { spawn }))).toBe(0);
+    expect(silenced(() => main(['run'], { SYNCHROFLOW_TARGETED_SELECTION: 'smb-merchant-stress,fresh-install' }, { spawn }))).toBe(0);
     const calls = spawn.mock.calls.map(([cmd, args, opts]: any) => {
       expect(opts.shell).toBe(false);
       return [cmd, ...args];

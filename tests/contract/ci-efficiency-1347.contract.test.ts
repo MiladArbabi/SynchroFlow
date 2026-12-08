@@ -176,7 +176,7 @@ describe('RC2 — targeted regressions are manual, allowlisted and never certifi
     const validate = job.steps.find((s: any) => s.name === 'Validate targeted selection');
     expect(validate.shell).toBe('bash');
     expect(validate.run.trim()).toBe('node scripts/ci/select-db-targets.js validate');
-    expect(validate.env).toEqual({ TARGETS: '${{ inputs.targets }}' });
+    expect(validate.env).toEqual({ SYNCHROFLOW_TARGETED_SELECTION: '${{ inputs.targets }}' });
     expect(validate.if).toBeUndefined();
     expect(validate['continue-on-error']).toBeUndefined();
   });
@@ -187,7 +187,7 @@ describe('RC2 — targeted regressions are manual, allowlisted and never certifi
     const rlsDbStep = security.jobs['rls-security'].steps.find((s: any) => s.name === 'Run fresh-install release path');
     expect(run.shell).toBe('node scripts/ci/test-network-isolation.js shell {0}');
     expect(run.run.trim()).toBe('node scripts/ci/select-db-targets.js run');
-    expect(run.env).toEqual({ ...rlsDbStep.env, TARGETS: '${{ inputs.targets }}' });
+    expect(run.env).toEqual({ ...rlsDbStep.env, SYNCHROFLOW_TARGETED_SELECTION: '${{ inputs.targets }}' });
     expect(run['continue-on-error']).toBeUndefined();
   });
 });
