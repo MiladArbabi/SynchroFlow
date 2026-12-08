@@ -4,16 +4,24 @@ on:
   # Manual dispatch selects the suite explicitly. The Fly release gate accepts
   # only a fully successful rls-security job and a successful cutover job, so a
   # general-only or cutover-only run never stands in for the other.
+  # GH-1347: targeted runs only the allowlisted ids in `targets`
+  # (scripts/ci/db-regression-targets.json) in the targeted-regression job; it
+  # is development evidence only and never satisfies the release gate.
   workflow_dispatch:
     inputs:
       suite:
-        description: 'general: rls-security only; cutover: cutover verification only; all: both'
+        description: 'general: rls-security only; cutover: cutover verification only; all: both; targeted: allowlisted ids only (not certification)'
         type: choice
         options:
           - all
           - general
           - cutover
+          - targeted
         default: all
+      targets:
+        description: 'suite=targeted only: comma-separated ids from scripts/ci/db-regression-targets.json'
+        type: string
+        required: false
   pull_request:
     branches: [main]
     paths:
@@ -181,9 +189,16 @@ on:
       - 'tests/integration/wms/location-identity-1305.test.ts'
       - 'tests/integration/wms/stow-task-barcode-projection.test.ts'
 
+# GH-1347: a newer commit cancels the superseded run of the same pull request.
+# Push and dispatch runs are release evidence: their group is unique per run
+# and they are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   rls-security:
-    if: github.event_name != 'workflow_dispatch' || inputs.suite != 'cutover'
+    if: github.event_name != 'workflow_dispatch' || (inputs.suite != 'cutover' && inputs.suite != 'targeted')
     runs-on: ubuntu-latest
     services: &disposable-postgres
       postgres:
@@ -630,6 +645,7 @@ jobs:
   # closed; manual dispatch runs it unless suite=general. The Fly release gate
   # applies the same classifier (--mode=release) to the release range.
   cutover-scope:
+    if: github.event_name != 'workflow_dispatch' || inputs.suite != 'targeted'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -700,5 +716,50 @@ jobs:
           # job's disposable service cluster.
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
         run: npm run test:integration -- --testPathPatterns 'inventory/opening-inventory-cutover\.service|inventory/opening-inventory-cutover-(ambiguity-recovery|continuation|execution|final-convergence|generation|modern-route|orchestration|regeneration)\.service|inventory/shopify-opening-inventory-cutover\.executor|inventory/shopify-recovery-inventory-sync-i4\.cutover|wms/stow-shopify-push-trigger-contract|wms/stow-inventory-credit-enqueue\.contract'
+
+      - *restore-network
+
+  # GH-1347 — development-only targeted PostgreSQL regressions. Reuses the
+  # certified service, environment and DB lifecycle steps unchanged. The
+  # selection is validated before installation, provisioning, migration or any
+  # test; commands are allowlisted argv arrays run without a shell. Never
+  # release evidence: the release gate reads only rls-security and the cutover job.
+  targeted-regression:
+    name: Targeted PostgreSQL regressions (development only)
+    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'targeted'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services: *disposable-postgres
+    env: *harness-env
+    steps:
+      - *checkout
+      - *setup-node
+
+      - name: Validate targeted selection
+        shell: bash
+        env:
+          TARGETS: ${{ inputs.targets }}
+        run: node scripts/ci/select-db-targets.js validate
+
+      - *install
+      - *generated-artifacts
+      - *build
+      - *block-egress
+      - *provision-roles
+      - *revoke-temp
+      - *migrate
+
+      - name: Run targeted regressions
+        shell: *isolated-db-shell
+        env:
+          PGUSER: sf_app
+          PGPASSWORD: sf_app_pass
+          PGMIGRATION_USER: sf_user
+          PGMIGRATION_PASSWORD: sf_pass
+          # Synthetic, CI-only executor credential; valid only inside this
+          # job's disposable service cluster.
+          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
+          TARGETS: ${{ inputs.targets }}
+        run: node scripts/ci/select-db-targets.js run
 
       - *restore-network
