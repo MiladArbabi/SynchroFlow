@@ -1,6 +1,8 @@
 name: CI — UI modules
+# GH-1347: pull requests run this once per commit; pushes run only on main.
 on:
   push:
+    branches: [main]
     paths:
       - 'modules/**'
       - 'packages/**'
@@ -32,6 +34,12 @@ on:
       - 'tests/unit/ui/wms/StowSessionPage.receive-recovery-exact-lsu-i5.test.tsx'
       - 'apps/frontend/**'
       - '.github/workflows/ci-ui-modules.yml'
+
+# GH-1347: a newer commit cancels the superseded run of the same pull request;
+# main push runs are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate-modules:
@@ -65,15 +73,3 @@ jobs:
 
       - name: Run Floor Planning UI regressions
         run: npx --no-install jest --selectProjects frontend --runInBand --watchman=false --testPathPatterns 'tests/unit/ui/floor-planning/|tests/unit/ui/wms/(StowSessionScanRail|StowSessionFocusUx|StowSessionPage[.]receive-recovery-exact-lsu-i5)[.]test[.]tsx$'
-
-  contract-tests:
-    runs-on: ubuntu-latest
-    needs: validate-modules
-    steps:
-      - name: Checkout (noop)
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Verify contract tests ran
-        run: echo "Contracts validated in validate-modules job"
