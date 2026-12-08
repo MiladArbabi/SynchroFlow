@@ -43,21 +43,58 @@ const dispatch = (suite: string, runId = 7) => ({
   inputs: { suite, targets: 'x' },
 });
 
+// SF-SHIP-OPERATIONS-S1-001: the only authorized additions since the seal.
+// They are split off exactly (content and position); the remainder must still
+// match the cd99f555 seal unchanged, so any other drift stays RED.
+const S1_STEPS = ['Run Ship Operations S1 migration 0254 round-trip', 'Run Ship Operations S1 parcel runtime'];
+const S1_STEPS_DIGEST = '50d946c7102fa10f';
+const S1_STEPS_AFTER = 'Run Stow location capacity S1 and Problem Bin integration';
+const S1_STEPS_BEFORE = 'Run SMB merchant stress regressions';
+const S1_PATHS = [
+  'tests/integration/wms/pack-parcel-s1.test.ts',
+  'tests/integration/wms/pack-lock-order-p1-dl.test.ts',
+  'tests/integration/migrations/pack-parcels-0254.migration.test.ts',
+  'tests/unit/backend/wms/pack-parcel-generic-reverification-s1.test.ts',
+];
+function splitS1Steps(steps: any[]) {
+  expect(steps.filter((s) => S1_STEPS.includes(s.name))).toHaveLength(S1_STEPS.length);
+  const at = steps.findIndex((s) => s.name === S1_STEPS[0]);
+  expect(at).toBeGreaterThan(0);
+  const added = steps.slice(at, at + S1_STEPS.length);
+  expect(added.map((s) => s.name)).toEqual(S1_STEPS);
+  expect(digest(added)).toBe(S1_STEPS_DIGEST);
+  expect(steps[at - 1].name).toBe(S1_STEPS_AFTER);
+  expect(steps[at + S1_STEPS.length].name).toBe(S1_STEPS_BEFORE);
+  return [...steps.slice(0, at), ...steps.slice(at + S1_STEPS.length)];
+}
+function splitS1Paths(trigger: any) {
+  for (const p of S1_PATHS) expect(trigger.paths.filter((x: string) => x === p)).toHaveLength(1);
+  expect(trigger.paths.slice(-S1_PATHS.length)).toEqual(S1_PATHS);
+  return { ...trigger, paths: trigger.paths.slice(0, -S1_PATHS.length) };
+}
+
 describe('SEAL — mandatory certification inventory is unchanged from cd99f555', () => {
+  it('rls-security holds the 29 sealed steps plus exactly the two authorized S1 steps', () => {
+    expect(security.jobs['rls-security'].steps).toHaveLength(29 + S1_STEPS.length);
+  });
+
   it.each([
     ['rls-security', { steps: 'c83d6efc937d4f55', count: 29, services: 'a8a68e15a7694e5b', env: '15ae1bec74286f7f' }],
     ['opening-inventory-cutover', { steps: '527955f1f87a143e', count: 11, services: 'a8a68e15a7694e5b', env: '15ae1bec74286f7f' }],
     ['cutover-scope', { steps: '9a13613e84fba01b', count: 2, services: '74234e98afe7498f', env: '74234e98afe7498f' }],
   ])('%s keeps every step, its service container and its environment', (job, seal) => {
     const j = security.jobs[job];
-    expect(j.steps).toHaveLength(seal.count);
-    expect(digest(j.steps)).toBe(seal.steps);
+    const steps = job === 'rls-security' ? splitS1Steps(j.steps) : j.steps;
+    expect(steps).toHaveLength(seal.count);
+    expect(digest(steps)).toBe(seal.steps);
     expect(digest(j.services)).toBe(seal.services);
     expect(digest(j.env)).toBe(seal.env);
   });
 
-  it('keeps the pull-request and push certification triggers (PR coverage)', () => {
-    expect(digest({ pr: security.on.pull_request, push: security.on.push })).toBe('92ac3fc02e7beda1');
+  it('keeps the pull-request and push certification triggers (PR coverage) plus exactly the S1 paths', () => {
+    const prPaths = splitS1Paths(security.on.pull_request);
+    const pushPaths = splitS1Paths(security.on.push);
+    expect(digest({ pr: prPaths, push: pushPaths })).toBe('92ac3fc02e7beda1');
   });
 
   it('keeps the independent cutover job, its classifier gating and the names the release gate reads', () => {
