@@ -105,6 +105,10 @@ on:
       - 'tests/integration/floor-planning/location-hierarchy-migration-1305.test.ts'
       - 'tests/integration/wms/location-identity-1305.test.ts'
       - 'tests/integration/wms/stow-task-barcode-projection.test.ts'
+      - 'tests/integration/wms/pack-parcel-s1.test.ts'
+      - 'tests/integration/wms/pack-lock-order-p1-dl.test.ts'
+      - 'tests/integration/migrations/pack-parcels-0254.migration.test.ts'
+      - 'tests/unit/backend/wms/pack-parcel-generic-reverification-s1.test.ts'
   push:
     branches: [main]
     paths:
@@ -188,6 +192,10 @@ on:
       - 'tests/integration/floor-planning/location-hierarchy-migration-1305.test.ts'
       - 'tests/integration/wms/location-identity-1305.test.ts'
       - 'tests/integration/wms/stow-task-barcode-projection.test.ts'
+      - 'tests/integration/wms/pack-parcel-s1.test.ts'
+      - 'tests/integration/wms/pack-lock-order-p1-dl.test.ts'
+      - 'tests/integration/migrations/pack-parcels-0254.migration.test.ts'
+      - 'tests/unit/backend/wms/pack-parcel-generic-reverification-s1.test.ts'
 
 # GH-1347: a newer commit cancels the superseded run of the same pull request.
 # Push and dispatch runs are release evidence: their group is unique per run
@@ -619,6 +627,36 @@ jobs:
           PGMIGRATION_PASSWORD: sf_pass
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
         run: npm run test:integration -- --testPathPatterns 'wms/stow-location-capacity-s1\.test\.ts$|wms/problem-bin-quarantine\.test\.ts$|wms/problem-bin-visibility-recount-b-s1\.test\.ts$|wms/problem-bin-resolution-b-s2\.test\.ts$'
+
+      # SF-SHIP-OPERATIONS-S1-001: migration 0254 round-trip (down/up, rolled
+      # back). Its own disposable database: runtime S1 suites commit parcel
+      # evidence and must never share a database with the round-trip.
+      - name: Run Ship Operations S1 migration 0254 round-trip
+        shell: *isolated-db-shell
+        timeout-minutes: 20
+        env:
+          PGUSER: sf_app
+          PGPASSWORD: sf_app_pass
+          PGMIGRATION_USER: sf_user
+          PGMIGRATION_PASSWORD: sf_pass
+          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
+        run: npm run test:integration -- --testPathPatterns 'migrations/pack-parcels-0254\.migration\.test\.ts$'
+
+      # SF-SHIP-OPERATIONS-S1-001: parcel runtime, Pack lock order and the pure
+      # generic re-verification decision (exact file; backend-legacy is not run
+      # broadly). Pack recovery certification and metering stay in the SMB step.
+      - name: Run Ship Operations S1 parcel runtime
+        shell: *isolated-db-shell
+        timeout-minutes: 30
+        env:
+          PGUSER: sf_app
+          PGPASSWORD: sf_app_pass
+          PGMIGRATION_USER: sf_user
+          PGMIGRATION_PASSWORD: sf_pass
+          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
+        run: |
+          npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns 'tests/unit/backend/wms/pack-parcel-generic-reverification-s1\.test\.ts$'
+          npm run test:integration -- --testPathPatterns 'wms/(pack-parcel-s1|pack-lock-order-p1-dl)\.test\.ts$'
 
       - name: Run SMB merchant stress regressions
         shell: *isolated-db-shell

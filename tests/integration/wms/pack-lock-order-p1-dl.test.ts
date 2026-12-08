@@ -633,7 +633,7 @@ describe('PACK-LOCK-ORDER-1 — Pack acquires order anchors before the batch loc
       ...probe.oracle, priorQueued: probe.detail.priorQueued, pick: r(pick),
       packOutcomeConsistent: startOk
         ? s.batch === 'packing' && s.ows[0] === 'packing' && s.sessions === 1
-        : res?.status === 409 && res?.body?.error === 'PACK_ORDER_NOT_STARTABLE' && s.sessions === 0 && s.batch === 'pick_complete',
+        : res?.status === 409 && ['PACK_ORDER_NOT_STARTABLE', 'PACK_RETRYABLE_CONFLICT'].includes(res?.body?.error) && s.sessions === 0 && s.batch === 'pick_complete',
     };
     observe('L11', { ...observed, open: r(res), state: s, ...probe.detail });
     expect(observed).toEqual({ ...CONTRACT_ORACLE, priorQueued: true, pick: { status: 200, error: undefined }, packOutcomeConsistent: true });

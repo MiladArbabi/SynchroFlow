@@ -8,6 +8,13 @@ import {
   type PackEligibilityLine,
 } from './packEligibility.service.js';
 import { resolveBarcode } from './barcodeResolution.service.js';
+import {
+  allocateScanToParcel,
+  finalizeOrderParcels,
+  readOrderParcels,
+  type ParcelReadiness,
+  type ParcelRef,
+} from './packParcel.service.js';
 import { meterPackedOrder } from '../billing/packOrderMetering.service.js';
 import type { BillingUsageNotificationIntent } from '../billing/billingUsageThreshold.service.js';
 import {
@@ -180,6 +187,10 @@ export interface PackScanResult {
   lasyncro_line_item_id: string;
   verification_method: 'exact_lsu' | 'product_barcode' | 'manual_fallback';
   lines: PackLineProgress[];
+  /** SF-SHIP-OPERATIONS-S1: the parcel this scan was allocated to; null for a legacy (pre-S1) order. */
+  parcel: ParcelRef | null;
+  /** S1 (F1): contents finality only; physical closure and dispatch readiness are never inferred. */
+  parcel_readiness: ParcelReadiness | null;
 }
 
 export interface PackClosureResult {
@@ -272,6 +283,11 @@ export async function closeOrderPackIfComplete(
   // transaction, immediately after the authoritative packing → packed
   // transition. A later refusal (e.g. metering) rolls it back with the closure.
   await closePackOrderSession(trx, { shopId, batchId: pickBatchId, orderId: lasyncroOrderId });
+
+  // SF-SHIP-OPERATIONS-S1 (F1) — the final verified contents finalize the open parcel in THIS
+  // transaction (logical closure only; never physical sealing or dispatch readiness). Rolls back with
+  // the closure. Legacy orders without parcels are untouched.
+  await finalizeOrderParcels(trx, { shopId, batchId: pickBatchId, orderId: lasyncroOrderId });
 
   // SF-PACK-COMMERCIAL-B1 — commercial enforcement for exactly this newly
   // packed order, in this transaction. A refusal (cancellation before the
@@ -642,6 +658,14 @@ export async function confirmPackScan(
     scanned_at: scannedAt,
   });
 
+  // 9b. SF-SHIP-OPERATIONS-S1 — allocate this exact evidence row to one parcel, atomically with it
+  //     (Package 1 opens implicitly). Still under the order anchor → batch → session prefix above.
+  const parcel = await allocateScanToParcel(trx, {
+    shopId, batchId: pickBatchId, orderId: lasyncroOrderId, sessionId: packSession.id, userId: scannedBy,
+    scanId, lineItemId: lasyncroLineItemId!, unitId: lasyncroUnitId ?? null, quantity: quantityConfirmed,
+    verificationEpoch, reverifiedUnit: reverifiedPackedUnit,
+  });
+
   // 10. UQ-07 provenance — append-only operator audit, written in THIS
   //     transaction and fail-closed (deliberately not the error-swallowing
   //     writeAuditLog helper): Pack evidence never commits without it.
@@ -773,6 +797,13 @@ export async function confirmPackScan(
     ? await closeOrderPackIfComplete(trx, { shopId, pickBatchId, lasyncroOrderId }, effects)
     : { orderPacked: false, transitioned: false, batchComplete: false };
 
+  const parcelView = parcel
+    ? await readOrderParcels(trx, { shopId, batchId: pickBatchId, orderId: lasyncroOrderId })
+    : null;
+  const allocatedParcel = parcel
+    ? (parcelView?.parcels.find((p) => p.id === parcel.id) ?? parcel)
+    : null;
+
   console.info('[PACK_SCAN_CONFIRMED]', {
     scan_id: scanId,
     pickBatchId,
@@ -793,5 +824,9 @@ export async function confirmPackScan(
     lasyncro_line_item_id: lasyncroLineItemId!,
     verification_method: verificationMethod,
     lines: after.lines.map((l) => toLineProgress(l, after.packable, l.lasyncroLineItemId)),
+    parcel: allocatedParcel
+      ? { id: allocatedParcel.id, sequence: allocatedParcel.sequence, status: allocatedParcel.status, closure_basis: allocatedParcel.closure_basis }
+      : null,
+    parcel_readiness: parcelView?.readiness ?? null,
   };
 }

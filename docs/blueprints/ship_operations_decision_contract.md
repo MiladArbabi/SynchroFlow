@@ -1,6 +1,6 @@
 # SF-SHIP-OPERATIONS-001 — Parcel-aware Pack and automated shipping lifecycle
 
-- **Status:** product/design workshop closed; D01–D09 (including D03A/B/C) owner-approved and ratified on 2026-12-07. S1–S8 implementation not started. No implementation certification, live provider acceptance, migration or release authorization is implied.
+- **Status:** product/design workshop closed; D01–D09 (including D03A/B/C) owner-approved and ratified on 2026-12-07. S1 implementation GREEN on targeted local PostgreSQL verification only (uncommitted, unreleased); S1 final certification is pending canonical-CI neighbor-regression attribution, CI execution of the ATTEMPT 3 corrections and independent certification; S2–S8 not started. No implementation certification, live provider acceptance, migration or release authorization is implied.
 - **Repository:** SynchroFlow (LaSyncro); workshop source baseline `a74b4d04b516d7c42dd0f521e553d86b2d4244d1`. This is source attribution, not an assertion of the current deployment configuration.
 - **Authority:** this is the forward product decision contract for parcel-aware Pack and post-Pack shipping. The [WMS E2E reference](wms_end_to_end_decision_contract.md) remains the source-backed implementation map and preserves prior certified decisions and the 2026-12-07 order-amendment boundary. The [engineering workflow](../agent_directives/engineering_workflow.md) and [product design principles](../agent_directives/product_design_principles.md) govern execution. This contract supersedes earlier proposals for a dedicated Ship workflow, order-equals-parcel assumptions, and conflicting historical design proposals only within this scope; it does not rewrite current implementation evidence or reopen certified modules.
 - **Canonical UX reference:** [owner-supplied Pack Session Proposal, C4 — Multiple products and packages](references/pack_session_proposal_c4.html#c4). Original HTML preserved as a reference, not executable production code. Only the packaging concept and agreed UX rules are ratified; other historical proposals in the HTML are not. The original export references `support.js` (not supplied), remote fonts, and contains malformed markup in C4; it is not guaranteed to render identically standalone. The operative C4 contract is restated below so it is usable without the export runtime.
@@ -35,10 +35,21 @@ Targets (not validated commercial claims): higher correctly packed parcels per o
 - Zero routine shipping-service selections per order. Merchant sets preferences once (onboarding/settings, reusing provider-side rules where appropriate). Respect customer-selected delivery commitment → merchant authorized service/routing rules → actual parcel characteristics/destination/restrictions → eligible services → optimize within merchant preferences (cost/delivery time). Cheapest is not sufficient if it violates service commitment. Pickup/nonshipping methods may need no label.
 - Automatically generate/prepare and print correct parcel labels under authorization wherever supported. Prefer existing authorized external labels, do not repurchase. Operator intervenes only when packaging reality or missing/ambiguous data requires it; authorized decisions remain role-gated. Association must reflect the actual parcel, including provider-supported multi-piece shipment relationships. Don't presume every parcel requires a separate carrier purchase.
 - Label purchase, durable label availability, printer output and physical dispatch are separate evidence. Preserve duplicate-purchase protection, uncertain-outcome reconciliation, explicit authorized resolution, safe reprint of existing label and feature-switch safety. No blind retry or fallback purchase. Do not fabricate measurement defaults for a paid label. Do not require label success to undo verified contents or cause double metering.
+- **Amendment A1 — Native Shopify Shipping first** (owner-ratified 2026-12-07, [GitHub #1350](https://github.com/MiladArbabi/SynchroFlow/issues/1350)):
+  - **Preference.** Native Shopify Shipping is preferred for an eligible merchant when the merchant's existing Shopify connection and authorized shipping arrangements can provide the correct official parcel labels without a separate carrier setup. Eligibility is determined automatically.
+  - **External providers stay.** Use the existing external providers when native shipping is unavailable or unsuitable for the merchant, or when the merchant prefers their current provider.
+  - **No switching.** Never force migration or silently switch purchasing authority.
+  - **Not a guarantee.** This is a binding integration preference. It does not guarantee API availability and does not authorize implementation.
+  - **Unchanged.** All other D03B rules still apply: duplicate-purchase protection, uncertain-outcome reconciliation, no fabricated measurements, and no automatic fallback purchase after an uncertain result.
 
 ### D03C — Carrier-independent interoperability
 - Shopify-first for shared fulfillment/tracking data, not a universal label-generation/printing API. Keep Sendcloud and Shippo direct adapters; consume external provider information via Shopify or direct integration where available. Minimal external label association or untracked dispatch for merchants without integration when appropriate. No forced migration or carrier-specific Pack layouts. One designated label-purchasing authority per shipment; coordinate fulfillment ownership to avoid competing writers.
 - Add direct provider integrations only for demonstrated demand or missing material capability. External providers' tracking/service rules, multi-piece APIs, account permissions and printer coverage require verification. Shopify tracking information may not expose complete carrier events, cost or labels. Do not promise uniform automation across all providers.
+- **Amendment A1 ([#1350](https://github.com/MiladArbabi/SynchroFlow/issues/1350)).**
+  - **Routing.** Route label preparation by capability. Use native Shopify Shipping when the merchant is eligible and authorized. Otherwise keep the existing Sendcloud/Shippo adapters and the merchant-chosen external-label path.
+  - **Authority.** There is still one designated label-purchasing authority per shipment, coordinated with fulfillment ownership.
+  - **Scope.** A1 supersedes only conflicting future provider-priority assumptions in this section, including the reading that Shopify is "not a label-generation API". It does not supersede prior certified implementation or release evidence.
+  - **Fallback.** If native access cannot be certified, preserve the existing external-provider paths and report the concrete limitation.
 
 ### D04 — Evidence-driven dispatch
 - Recognize actual departure per parcel from verified, correctly associated physical carrier collection/movement (or later reliable evidence of departure) or authorized operator physical handoff confirmation. Minimal individual/bulk fallback for merchants lacking automated evidence. Label creation, scheduled pickup, Pack complete or Shopify fulfilled alone are not physical dispatch proof.
@@ -73,14 +84,63 @@ Targets (not validated commercial claims): higher correctly packed parcels per o
 |---|---|
 | S1 — Parcel infrastructure | Durable parcel identity, exact contents/custody, packaging profiles, lifecycle and readiness boundary; reconcile legacy order-level shipment identity safely. |
 | S2 — Dynamic Pack UX | C4-based integration, one default package, additional packages, contextual selection and recovery; preserve existing verification contracts. |
-| S3 — Label intelligence | Merchant rules, reliable parcel measurements, service selection, authorized label purchase/reuse and supported printing. |
-| S4 — Carrier interoperability | Shopify-first import/association, existing provider adapters and external labels, coordinated authority. |
+| S3 — Label intelligence | Merchant rules, reliable parcel measurements, service selection, authorized label purchase/reuse and supported printing. Amendment A1 (#1350): native Shopify Shipping API feasibility and the label selection/purchase contract. |
+| S4 — Carrier interoperability | Shopify-first import/association, existing provider adapters and external labels, coordinated authority. Amendment A1 (#1350): native Shopify Shipping adapter and capability-based routing, only if verified feasible. |
 | S5 — Dispatch & reconciliation | Reliable parcel handoff and derived order status, authorized exact-quantity Shopify fulfillment and recovery. |
 | S6 — Shipment intelligence | Monitoring, context-aware exception detection and automatic resolution where safe. |
 | S7 — Returns cascade | Parcel-linked expected returns and existing physical recovery. |
 | S8 — Unified UX | Outbound and Ops Console integration, contextual navigation and coherent existing workspaces. |
 
 All milestones are pending. Sequence is dependency-driven; keep intermediate releases safe and compatible, and do not activate incomplete paid-purchase/dispatch paths. Confirm concrete dependencies and proportionate acceptance evidence at each milestone. No new scope, standalone transport platform, mandatory Ship session, indiscriminate provider expansion, redesign of certified modules, advanced 3D carton optimization or AI carrier optimization. Packaging recommendations may use reliable existing data; advanced optimization is excluded. No new merchant-facing scope implied by this record.
+
+### S1 rulings — F1–F4 (owner-ratified 2026-12-07)
+
+Ratified after the SF-SHIP-OPERATIONS-S1-001 read-only audit. They settle the S1 boundary that D03A leaves to engineering. They do not change D01–D09.
+
+- **F1 — Contents finalization.** The final verified scan finalizes parcel contents automatically. Pack completion and one-time metering do not change, and there is no completion button. Logical contents closure, physical sealing and dispatch readiness are distinct. Physical readiness is never inferred from contents verification alone.
+- **F2 — Legacy in-progress orders.** Orders that already have committed Pack evidence when S1 ships finish under the legacy Pack contract. There are no retrospective parcel assignments and no historical backfill.
+- **F3 — Packaging profiles.** S1 delivers the packaging-profile schema and an authorized API only. Configuration UX is deferred.
+- **F4 — Parcel count.** There is no arbitrary parcel-count limit, only justified technical safeguards.
+
+S1 implementation contract (SF-SHIP-OPERATIONS-S1-001, migration `0254_pack_parcels`):
+
+- **Tables.** Three additive tables: `packaging_profiles`, `pack_parcels` and the append-only `pack_parcel_contents`. All have forced RLS and narrowed `sf_app` grants (no DELETE or TRUNCATE, and identity columns are immutable).
+- **Parcel identity.** Parcel identity is per (shop, order, batch) and independent of the Pack session generation, so resume and takeover keep the exact active parcel. Package 1 opens implicitly on the first committed scan, and only one parcel is open at a time.
+- **Scan allocation.** Each committed `pack_scan_log` row is allocated to exactly one parcel, in the same transaction and under the existing PLO order anchor → batch → session prefix. The database verifies that the allocation mirrors the scan's identity:
+  - Exact LSU rows keep their unit. Generic rows never carry one.
+  - An exact unit never moves between parcels. Re-verifying it under a new epoch keeps it in its original parcel.
+  - Generic (count-only) re-verification under a new epoch never relocates contents. When every earlier count of the line is provably in one parcel, the re-verified count stays there (even if that parcel is closed). When earlier counts are split across parcels, or one scan straddles the previously verified quantity, the scan fails closed (`PACK_PARCEL_REVERIFICATION_AMBIGUOUS`, 409) and nothing is committed. Quantities beyond anything previously verified go to the active parcel.
+- **New package.** The "New package" command (`POST …/pack/orders/:orderId/parcels/next`) closes the nonempty open parcel and opens the next one atomically. It is idempotent per `client_event_id`. It is refused for an empty parcel and for legacy orders.
+- **Readiness.** At contents completion the open parcel is logically closed (`contents_verified`), or discarded if it is empty. The readiness view reports `physical_closure_confirmed: false` and `dispatch_ready: false` until later milestones provide that evidence.
+- **Activation gate.** Multi-parcel operation is refused unless the deployment switch `PACK_MULTI_PARCEL_ENABLED` is exactly `true`. It is not a merchant setting. Label purchase, dispatch and Shopify fulfillment remain order-level until S3/S5 make them parcel-aware, so the switch stays off until then.
+- **Verification status.** Implementation GREEN means targeted local PostgreSQL suites passed on an uncommitted tree. It is not final certification. Final certification requires canonical CI (including neighbor-regression attribution and the ATTEMPT 3 trigger/integration cases not executed locally) and independent certification.
+
+### Amendment A1 — S3/S4 discovery and acceptance gates (#1350)
+
+These gates apply to native Shopify Shipping. A1 adds no milestone and no prerequisite to S1/S2, and it preserves the S5 boundaries for physical dispatch and commercial reconciliation.
+
+- **API and eligibility.** Verify the official Shopify API: availability, the app's actual API version, access scopes, app and distribution restrictions, merchant and location eligibility, and charges/authorization. Reverify the reported 2026-07 native label API and its country coverage before relying on them. Do not assume Sweden or any other origin is eligible.
+- **Existing settings.** Establish whether native shipping can respect, without duplicate configuration:
+  - existing merchant shipping settings;
+  - the customer-selected service;
+  - rates;
+  - parcel dimensions and weight;
+  - pickup and customs requirements.
+- **Purchase lifecycle.** Verify:
+  - single- and multi-parcel booking;
+  - retrieval of the official printable label;
+  - tracking and parcel identity;
+  - label void and refund;
+  - durable purchase intent, reconciliation of uncertain outcomes, idempotency and safe reprints.
+  - No duplicate purchase and no fabricated measurements.
+- **Fulfillment side effects.** Verify whether buying a label changes Shopify fulfillment or sends customer notifications. Preserve independent physical dispatch evidence, exact authorized quantities and single-writer coordination. Fail closed if any of this is unsafe.
+- **Label timing and printing.** Prefer just-in-time label preparation for a finalized parcel where the provider supports it. Bookings the provider requires to be grouped must keep correct per-parcel associations. Verify printing capability; do not promise unattended browser printing.
+- **Routing.** Capability-based routing as in D03C A1. No automatic fallback purchase after an uncertain result.
+- **Validation.** Use safe, representative merchant scenarios and the applicable sandbox or authorized evidence. No live purchase or external side effect without explicit authorization.
+- **Related issues.** #1332 (regional carrier coverage discovery) and #1047 (printing).
+- **Starting references, to be verified:**
+  - https://shopify.dev/docs/api/admin-graphql
+  - https://help.shopify.com/en/manual/fulfillment/shopify-shipping
 
 ## 3. Source baseline and reusable evidence
 
