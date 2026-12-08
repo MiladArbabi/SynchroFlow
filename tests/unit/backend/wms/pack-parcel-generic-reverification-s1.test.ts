@@ -2,7 +2,7 @@
  * SF-SHIP-OPERATIONS-S1-001 ATTEMPT 3 — generic (count-only) re-verification under a new verification
  * epoch never silently relocates physical contents between parcels. Pure decision; no database.
  */
-import { chooseGenericReverificationTarget } from 'api-src/services/wms/packParcel.service';
+import { chooseGenericReverificationTarget } from 'api-src/services/wms/packParcelReverification';
 
 const P1 = 'p1';
 const P2 = 'p2';
