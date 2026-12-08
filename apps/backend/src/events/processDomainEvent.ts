@@ -51,6 +51,80 @@ import { reconcileOrderFulfillment } from '../workers/reconciliation/reconciliat
 import { computeShopOperationalSnapshot } from '../workers/projections/shopOperationalSnapshot.worker.js';
 
 /**
+ * RECONCILIATION BACKLOG DIAGNOSTICS (SF-CI-RECONCILIATION-BACKLOG-001 C1)
+ * -------------------------------------------------------------------------
+ * Identifies the intents behind a RECONCILIATION_BACKLOG_VIOLATION without
+ * changing when it is raised. Every query runs through the tenant-guarded `db`
+ * under the caller's tenant context (never systemQuery), so only the current
+ * tenant's rows are visible, exactly as for the backlog count itself.
+ * Identifiers, versions and timestamps only: no observed payload or merchant data.
+ */
+const BACKLOG_BASELINE_CAPTURE_LIMIT = 1000;
+const BACKLOG_DIAGNOSTIC_LIMIT = 5;
+
+type BacklogTracking = {
+  baselineIds: Set<string> | null; // null: baseline unknown (capture failed or truncated)
+  selectedIds: Set<string>;
+  mismatchIds: Set<string>;
+};
+
+async function captureBaselineIntentIds(): Promise<Set<string> | null> {
+  try {
+    const rows = await db('order_reconciliation_intents')
+      .select('reconciliation_intent_id')
+      .limit(BACKLOG_BASELINE_CAPTURE_LIMIT + 1);
+    if (rows.length > BACKLOG_BASELINE_CAPTURE_LIMIT) return null;
+    return new Set(rows.map((r: { reconciliation_intent_id: unknown }) => String(r.reconciliation_intent_id)));
+  } catch {
+    return null; // diagnostics only: never alters processing
+  }
+}
+
+async function describeBacklog(tracking: BacklogTracking): Promise<string> {
+  try {
+    const intents = await db('order_reconciliation_intents')
+      .select(
+        'reconciliation_intent_id',
+        'lasyncro_order_id',
+        'aggregate_version',
+        db.raw('created_at::text AS created_at_text')
+      )
+      .orderBy('created_at', 'asc')
+      .orderBy('reconciliation_intent_id', 'asc')
+      .limit(BACKLOG_DIAGNOSTIC_LIMIT);
+
+    const orderIds = [...new Set(intents.map((i: any) => i.lasyncro_order_id))];
+    const orders = orderIds.length
+      ? await db('orders')
+          .whereIn('lasyncro_order_id', orderIds)
+          .select('lasyncro_order_id', 'aggregate_version')
+      : [];
+    const orderVersion = new Map(
+      orders.map((o: any) => [String(o.lasyncro_order_id), Number(o.aggregate_version)])
+    );
+
+    const detail = intents.map((i: any) => {
+      const id = String(i.reconciliation_intent_id);
+      const order = String(i.lasyncro_order_id);
+      return {
+        reconciliation_intent_id: id,
+        order_id: order,
+        intent_version: Number(i.aggregate_version),
+        order_version: orderVersion.has(order) ? orderVersion.get(order) : null,
+        created_at: i.created_at_text ?? null,
+        existed_at_baseline: tracking.baselineIds ? tracking.baselineIds.has(id) : 'unknown',
+        selected: tracking.selectedIds.has(id),
+        version_mismatch: tracking.mismatchIds.has(id),
+      };
+    });
+    return `[RECONCILIATION_BACKLOG_DIAGNOSTICS] ${JSON.stringify({ shown: detail.length, intents: detail })}`;
+  } catch (err) {
+    const code = (err as { code?: string; name?: string })?.code ?? (err as Error)?.name ?? 'unknown';
+    return `[RECONCILIATION_BACKLOG_DIAGNOSTICS] unavailable code=${code}`;
+  }
+}
+
+/**
  * PROCESS DOMAIN EVENT
  * --------------------
  * Deterministic event execution entrypoint.
@@ -99,6 +173,13 @@ export async function processDomainEvent(
     const intentBaselineTime = intentBaselineRow?.created_at ?? null;
     const intentBaselineId = intentBaselineRow?.reconciliation_intent_id ?? null;
 
+    // C1 diagnostics: which intents already existed before this event's projection.
+    const backlogTracking: BacklogTracking = {
+      baselineIds: await captureBaselineIntentIds(),
+      selectedIds: new Set(),
+      mismatchIds: new Set(),
+    };
+
     /**
      * STAGE 1
      * --------
@@ -143,6 +224,7 @@ export async function processDomainEvent(
     });
 
   for (const intent of intents) {
+    backlogTracking.selectedIds.add(String(intent.reconciliation_intent_id));
   /* console.info('[PROCESS_DOMAIN_EVENT_RECONCILE]', {
     order: intent.lasyncro_order_id,
     version: intent.aggregate_version
@@ -219,6 +301,7 @@ export async function processDomainEvent(
     !orderRow ||
     intent.aggregate_version !== orderRow.aggregate_version
   ) {
+    backlogTracking.mismatchIds.add(String(intent.reconciliation_intent_id));
     console.warn('[PROCESS_DOMAIN_EVENT_VERSION_MISMATCH]', {
       order: intent.lasyncro_order_id,
       intent_version: intent.aggregate_version,
@@ -380,8 +463,11 @@ if (remainingIntents > 0) {
       remaining_intents: remainingIntents
     });
   } else {
+    // Identifier and condition unchanged; the diagnostics line is appended and
+    // describeBacklog() never throws, so it cannot mask this violation.
     throw new Error(
-      `[RECONCILIATION_BACKLOG_VIOLATION] remaining_intents=${remainingIntents}`
+      `[RECONCILIATION_BACKLOG_VIOLATION] remaining_intents=${remainingIntents}\n` +
+        (await describeBacklog(backlogTracking))
     );
   }
 }
