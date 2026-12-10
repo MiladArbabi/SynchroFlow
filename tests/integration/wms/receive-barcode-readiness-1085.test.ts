@@ -38,7 +38,7 @@ import {
   closeReceiveJob,
   confirmReceiveJobLineCount,
 } from 'api-src/services/wms/receiveJob.service';
-import { markLabelsPrinted } from 'api-src/services/wms/inventoryUnit.service';
+import { markLabelsPrinted, reprintLabel } from 'api-src/services/wms/inventoryUnit.service';
 import { issueTestToken } from '../../unit/helpers/auth';
 
 const app = createApp();
@@ -595,6 +595,36 @@ it('B7 — an operator can acknowledge a line\'s printed LSU- labels, which unlo
 
   expect(foreign.status).toBeGreaterThanOrEqual(400);
   expect(foreign.status).toBeLessThan(500);
+});
+
+it('L1 — PDF reads and failed print leave labels pending; repeat acknowledgment and reprint preserve identity and quantity', async () => {
+  const f = await receiveFixture({ externalBarcode: null, quantityOrdered: 1 });
+  await inspect(f, 1);
+  const before = await state(f);
+  const unitId = before.units[0].lasyncro_unit_id as string;
+
+  const pdf = await request(app)
+    .get(`/api/v1/wms/receive-job-lines/${f.receiveJobLineId}/unit-labels`)
+    .set(auth(f.token));
+  expect(pdf.status).toBe(200);
+  expect(pdf.headers['content-type']).toMatch(/application\/pdf/);
+  const afterPdf = await state(f);
+  expect(afterPdf.units[0].label_printed_at).toBeNull();
+  expect(await withTenant(f.shopId, (trx) => reprintLabel(trx, f.shopId, unitId))).toBeNull();
+
+  expect((await request(app).post(ACK_ROUTE(f.receiveJobLineId)).set(auth(f.token)).send({})).status).toBe(200);
+  const acknowledged = await state(f);
+  const firstPrintedAt = acknowledged.units[0].label_printed_at;
+  expect(firstPrintedAt).not.toBeNull();
+  expect((await request(app).post(ACK_ROUTE(f.receiveJobLineId)).set(auth(f.token)).send({})).status).toBe(200);
+  const repeated = await state(f);
+  expect(repeated.units[0].label_printed_at).toEqual(firstPrintedAt);
+  expect(repeated.units).toHaveLength(1);
+
+  expect(await withTenant(f.shopId, (trx) => reprintLabel(trx, f.shopId, unitId))).toMatchObject({ lasyncro_unit_id: unitId });
+  const reprinted = await state(f);
+  expect(reprinted.units[0].label_printed_at).toEqual(firstPrintedAt);
+  expect(reprinted.units).toHaveLength(1);
 });
 
 it('B8 — supplier receive-job GET exposes canonical label-hold readiness before and after acknowledgement', async () => {

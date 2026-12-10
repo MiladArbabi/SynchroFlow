@@ -16,7 +16,6 @@ import { useAlerts } from '../../pages/alerts/useAlerts';
 import { useShopLifecycle } from 'lifecycle/ShopLifecycleContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useBillingUsage } from '../../hooks/useBillingUsage';
-import { ShopifyConnectionBadge } from '../../components/ShopifyConnectionBadge/ShopifyConnectionBadge';
 
 // ─── TOPNAV COMPONENT ─────────────────────────────────────────────────────────
 
@@ -119,6 +118,7 @@ const TopnavbarContent: React.FC<TopnavbarContentProps> = ({ onToggleSidenav, mo
           aria-label="breadcrumb"
           sx={{
             minWidth: 0, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis",
+            '@media (max-width: 600px)': { display: 'none' },
             // WS-UX-01 S5-A — one line on mobile: labels truncate, Home never shrinks.
             '@media (max-width: 767.98px)': {
               '& .MuiBreadcrumbs-ol': { flexWrap: 'nowrap' },
@@ -146,10 +146,10 @@ const TopnavbarContent: React.FC<TopnavbarContentProps> = ({ onToggleSidenav, mo
         </MuiBreadcrumbs>
       </Box>
 
-      <Box sx={{ flex: "0 0 16px" }} />
+      <Box sx={{ flex: { xs: "0 0 4px", md: "0 0 16px" } }} />
 
       {/* RIGHT — BELL + CONTROLS */}
-      <Box display="flex" alignItems="center" gap={1} sx={{ flexShrink: 0, whiteSpace: "nowrap", ml: "auto" }}>
+      <Box display="flex" alignItems="center" gap={1} sx={{ flexShrink: 1, minWidth: 0, whiteSpace: "nowrap", ml: "auto" }}>
         {isFt2 && (
           <>
             {/* OPS CONSOLE — persistent right-side operational rail, left of bell.
@@ -237,7 +237,6 @@ const TopnavbarContent: React.FC<TopnavbarContentProps> = ({ onToggleSidenav, mo
           </>
         )}
 
-        {isFt2 && <ShopifyConnectionBadge />}
       </Box>
     </Box>
   );

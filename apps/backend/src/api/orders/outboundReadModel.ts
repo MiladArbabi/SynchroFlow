@@ -1,0 +1,284 @@
+// apps/backend/src/api/orders/outboundReadModel.ts
+//
+// CANONICAL OUTBOUND READ MODEL — the single definition of what Outbound IS.
+//
+// Extracted from orders.outbound.controller.ts (GET /api/v1/orders/outbound)
+// so the ledger and the `orders-outbound` export read ONE definition of
+// membership, period/state/search filters, tracking completeness and
+// multi-parcel status semantics. Never re-implement any of this elsewhere:
+// a second copy is how the export and the screen drift apart.
+//
+// MEMBERSHIP
+// - order_warehouse_status.status = 'shipped' AND shipped_at IS NOT NULL
+//   (physical shipment truth, written only by confirmShipment). Never
+//   order_fulfillment_status, which a Shopify-only fulfillment satisfies.
+// - partially_shipped and shipped -> cancelled history remain out of scope.
+//
+// TRACKING COMPLETENESS
+// - Test labels and voided-label tracking rows are excluded, so a voided or
+//   test label never presents itself as this order's tracking.
+// - Single-shipment orders read the latest order_shipment_tracking row
+//   (created_at DESC, id DESC) through a LATERAL LIMIT 1.
+//
+// MULTI-PARCEL SEMANTICS
+// - When the shipment has closed parcels, the parcel set is authoritative:
+//   tracking_number and carrier are reported only when unambiguous across
+//   every parcel, latest_status is the aggregate (exception > returned >
+//   mixed > delivered > in_transit > announced), and tracked/delivered counts
+//   say how complete the set is.
+
+export const STATES = ['all', 'needs_action', 'missing_tracking', 'in_transit', 'delivered'] as const;
+export const PERIODS = ['week', 'month', 'all'] as const;
+
+export type OutboundState = (typeof STATES)[number];
+export type OutboundPeriod = (typeof PERIODS)[number];
+
+export const STATE_PREDICATES: Record<OutboundState, string | null> = {
+  all: null,
+  missing_tracking: 'm.missing_tracking',
+  in_transit: 'm.has_transit',
+  delivered: `m.latest_status = 'delivered'`,
+  // A tracking number with latest_status NULL is not needs_action by itself.
+  needs_action: `(
+    m.missing_tracking
+    OR m.is_stalled = true
+    OR m.has_tracking_issue
+    OR m.has_shipping_alert
+  )`,
+};
+
+/** Lower shipped_at bound, computed in the shop's local calendar. */
+export const PERIOD_LOWER_BOUND: Record<OutboundPeriod, string | null> = {
+  // Postgres date_trunc('week') is ISO: Monday 00:00.
+  week: `(date_trunc('week', now() AT TIME ZONE s.timezone) AT TIME ZONE s.timezone)`,
+  month: `(date_trunc('month', now() AT TIME ZONE s.timezone) AT TIME ZONE s.timezone)`,
+  all: null,
+};
+
+/** Escape LIKE metacharacters so a search term matches literally. */
+export function likeContains(term: string): string {
+  return `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+
+/**
+ * The canonical Outbound population as SQL, ready to use as a CTE body.
+ * Bindings: :shopId. `period` bounds shipped_at in the SHOP calendar.
+ */
+export function outboundMembersSql(period: OutboundPeriod): string {
+  const periodBound = PERIOD_LOWER_BOUND[period];
+  return `
+      SELECT
+        o.lasyncro_order_id,
+        o.total_price,
+        o.currency,
+        o.order_created_at,
+        o.shipping_name,
+        ows.shipped_at,
+        (
+          SELECT eim.external_order_id
+          FROM external_order_identity_map AS eim
+          WHERE eim.lasyncro_order_id = o.lasyncro_order_id
+            AND eim.shop_id = o.shop_id
+          -- Canonical identity when an order has several mappings: the
+          -- earliest by id (same rule as the Outbound export).
+          ORDER BY eim.id ASC
+          LIMIT 1
+        ) AS external_order_id,
+        CASE WHEN ps.parcel_count > 0
+          THEN ps.tracking_number ELSE ost.tracking_number END AS tracking_number,
+        CASE WHEN ps.parcel_count > 0
+          THEN ps.carrier ELSE ost.provider_carrier_code END AS carrier,
+        CASE WHEN ps.parcel_count > 0
+          THEN ps.carrier_provider ELSE ost.carrier_code END AS carrier_provider,
+        CASE WHEN ps.parcel_count > 0
+          THEN ps.latest_status ELSE ost.latest_status END AS latest_status,
+        CASE WHEN ps.parcel_count > 0
+          THEN ps.latest_event_at ELSE ost.latest_event_at END AS latest_event_at,
+        CASE WHEN ps.parcel_count > 0
+          THEN ps.is_stalled ELSE ost.is_stalled END AS is_stalled,
+        ps.parcel_count,
+        ps.tracked_count,
+        ps.delivered_count,
+        CASE WHEN ps.parcel_count > 0
+          THEN ps.tracked_count < ps.parcel_count
+          ELSE ost.tracking_number IS NULL END AS missing_tracking,
+        CASE WHEN ps.parcel_count > 0
+          THEN ps.has_transit
+          ELSE COALESCE(ost.latest_status IN ('in_transit', 'out_for_delivery'), false)
+        END AS has_transit,
+        CASE WHEN ps.parcel_count > 0
+          THEN ps.has_tracking_issue
+          ELSE COALESCE(ost.latest_status IN ('exception', 'returned', 'unknown'), false)
+        END AS has_tracking_issue,
+        CASE
+          WHEN ps.parcel_count > 0 THEN ps.monitoring
+          WHEN ost.id IS NULL OR NOT COALESCE(ost.monitoring_connected, false)
+            THEN 'unavailable'
+          WHEN ost.latest_event_at IS NULL
+            OR ost.latest_status IS NULL
+            OR ost.latest_status = 'unknown' THEN 'unknown'
+          ELSE 'monitored'
+        END AS tracking_monitoring,
+        EXISTS (
+          SELECT 1 FROM alerts a
+          WHERE a.shop_id = o.shop_id
+            AND a.entity_type = 'order'
+            AND a.entity_id = o.lasyncro_order_id::text
+            AND a.is_active = true
+            AND a.alert_type IN (
+              'overdue_collection', 'label_without_movement',
+              'delivery_commitment_missed', 'carrier_stalled',
+              'carrier_unknown_status', 'carrier_return',
+              'physical_shipment_commercial_mismatch',
+              'shopify_writeback_uncertain'
+            )
+        ) AS has_shipping_alert
+      FROM orders AS o
+      JOIN order_warehouse_status AS ows
+        ON ows.lasyncro_order_id = o.lasyncro_order_id
+      JOIN shops AS s
+        ON s.id = o.shop_id
+      LEFT JOIN LATERAL (
+        SELECT t.*, (
+          t.carrier_code IN ('shippo', 'sendcloud')
+          AND NULLIF(btrim(t.tracking_number), '') IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM shop_carrier_settings c
+            WHERE c.shop_id = t.shop_id
+              AND c.carrier_code = t.carrier_code
+              AND c.is_active = true
+          )
+        ) AS monitoring_connected
+        FROM order_shipment_tracking AS t
+        WHERE t.lasyncro_order_id = o.lasyncro_order_id
+          AND t.shop_id = o.shop_id
+          AND t.test_label IS NOT TRUE
+          AND NOT EXISTS (
+            SELECT 1 FROM carrier_label_purchase_attempts a
+            WHERE a.shop_id = t.shop_id
+              AND a.shipment_tracking_id = t.id
+              AND a.state = 'voided'
+          )
+        ORDER BY t.created_at DESC, t.id DESC
+        LIMIT 1
+      ) AS ost ON true
+
+      LEFT JOIN LATERAL (
+        SELECT
+          count(*)::int AS parcel_count,
+          count(*) FILTER (WHERE x.tracking_number IS NOT NULL)::int AS tracked_count,
+          count(*) FILTER (WHERE x.latest_status = 'delivered')::int AS delivered_count,
+          CASE WHEN count(*) = 1 THEN min(x.tracking_number) END AS tracking_number,
+          CASE WHEN count(DISTINCT x.carrier) = 1 THEN min(x.carrier) END AS carrier,
+          CASE WHEN count(DISTINCT x.carrier_provider) = 1
+            THEN min(x.carrier_provider) END AS carrier_provider,
+          max(x.latest_event_at) AS latest_event_at,
+          COALESCE(bool_or(x.is_stalled), false) AS is_stalled,
+          COALESCE(bool_or(x.latest_status IN ('in_transit', 'out_for_delivery')), false)
+            AS has_transit,
+          COALESCE(bool_or(x.latest_status IN ('exception', 'returned', 'unknown')), false)
+            AS has_tracking_issue,
+          CASE
+            WHEN bool_or(x.latest_status = 'exception') THEN 'exception'
+            WHEN count(*) FILTER (WHERE x.latest_status = 'returned') = count(*)
+              THEN 'returned'
+            WHEN bool_or(x.latest_status = 'returned') THEN 'mixed'
+            WHEN count(*) FILTER (WHERE x.latest_status = 'delivered') = count(*)
+              THEN 'delivered'
+            WHEN bool_or(x.latest_status IN ('in_transit', 'out_for_delivery'))
+              THEN 'in_transit'
+            WHEN count(*) FILTER (WHERE x.latest_status = 'announced') = count(*)
+              THEN 'announced'
+            WHEN bool_or(x.latest_status = 'unknown') THEN 'unknown'
+            WHEN count(*) FILTER (WHERE x.latest_status = 'delivered') > 0
+              THEN 'mixed'
+            ELSE NULL
+          END AS latest_status,
+          CASE
+            WHEN count(*) FILTER (WHERE x.monitoring = 'monitored') = count(*)
+              THEN 'monitored'
+            WHEN bool_or(x.monitoring = 'monitored') THEN 'partial'
+            WHEN bool_or(x.monitoring = 'unknown') THEN 'unknown'
+            ELSE 'unavailable'
+          END AS monitoring
+        FROM (
+          SELECT
+            NULLIF(btrim(t.tracking_number), '') AS tracking_number,
+            t.provider_carrier_code AS carrier,
+            t.carrier_code AS carrier_provider,
+            t.latest_status,
+            t.latest_event_at,
+            t.is_stalled,
+            CASE
+              WHEN t.id IS NULL
+                OR NULLIF(btrim(t.tracking_number), '') IS NULL
+                OR t.carrier_code NOT IN ('shippo', 'sendcloud')
+                OR NOT EXISTS (
+                  SELECT 1 FROM shop_carrier_settings c
+                  WHERE c.shop_id = t.shop_id
+                    AND c.carrier_code = t.carrier_code
+                    AND c.is_active = true
+                ) THEN 'unavailable'
+              WHEN t.latest_event_at IS NULL
+                OR t.latest_status IS NULL
+                OR t.latest_status = 'unknown' THEN 'unknown'
+              ELSE 'monitored'
+            END AS monitoring
+          FROM pack_parcels p
+          LEFT JOIN carrier_label_attempt_parcels ap
+            ON ap.shop_id = p.shop_id
+            AND ap.parcel_id = p.id
+            AND ap.released_at IS NULL
+          LEFT JOIN carrier_label_purchase_attempts a
+            ON a.id = ap.attempt_id
+            AND a.shop_id = p.shop_id
+            AND a.state = 'purchased'
+          LEFT JOIN order_shipment_tracking t
+            ON t.id = a.shipment_tracking_id
+            AND t.shop_id = p.shop_id
+            AND t.lasyncro_order_id = p.lasyncro_order_id
+            AND t.test_label IS NOT TRUE
+          WHERE p.shop_id = o.shop_id
+            AND p.lasyncro_order_id = o.lasyncro_order_id
+            AND p.pick_batch_id = ows.pick_batch_id
+            AND p.status = 'closed'
+        ) x
+      ) ps ON true
+
+      WHERE o.shop_id = :shopId
+        AND ows.status = 'shipped'
+        AND ows.shipped_at IS NOT NULL
+        ${periodBound ? `AND ows.shipped_at >= ${periodBound}` : ''}
+    `;
+}
+
+/**
+ * The ledger working set inside the members CTE (aliased `m`): the state
+ * predicate and the search EXISTS. Bindings: :like when `q` is non-empty.
+ * States are not mutually exclusive; search never joins, so a multi-line
+ * order cannot fan out into several rows.
+ */
+export function outboundLedgerWhere(state: OutboundState, q: string): string {
+  const statePredicate = STATE_PREDICATES[state];
+  const searchPredicate = q
+        ? `AND (
+            m.external_order_id ILIKE :like
+            OR m.shipping_name ILIKE :like
+            OR EXISTS (
+              SELECT 1
+              FROM order_line_items AS oli
+              LEFT JOIN variants AS v
+                ON v.lasyncro_variant_id = oli.lasyncro_variant_id
+              WHERE oli.lasyncro_order_id = m.lasyncro_order_id
+                AND (oli.sku ILIKE :like OR v.sku ILIKE :like)
+            )
+          )`
+        : '';
+
+  return `
+      WHERE true
+        ${statePredicate ? `AND ${statePredicate}` : ''}
+        ${searchPredicate}
+    `;
+}

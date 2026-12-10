@@ -43,6 +43,9 @@ export interface ShopifyTrackingInfo {
   number: string;
   url?: string;
   company?: string;
+  /** S5: every package's tracking number when an order left in several packages (Shopify FulfillmentTrackingInput). */
+  numbers?: string[];
+  urls?: string[];
 }
 
 export interface ShopifyWritebackRequest {
@@ -284,8 +287,9 @@ export async function writeShopifyFulfillment(
     lineItemsByFulfillmentOrder: writable,
     ...(params.trackingInfo && {
       trackingInfo: {
-        number: params.trackingInfo.number,
-        url: params.trackingInfo.url ?? null,
+        ...(params.trackingInfo.numbers && params.trackingInfo.numbers.length > 1
+          ? { numbers: params.trackingInfo.numbers, urls: params.trackingInfo.urls ?? [] }
+          : { number: params.trackingInfo.number, url: params.trackingInfo.url ?? null }),
         company: params.trackingInfo.company ?? null,
       },
     }),

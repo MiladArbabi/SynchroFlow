@@ -2019,6 +2019,55 @@ describe('GH-1179 Slice E / E04 — opening inventory cutover final convergence'
     ]);
   });
 
+  it('E04-R05a — convergence resolves a stale oversell after opening stock becomes pickable', async () => {
+    const verifying = await prepareVerifying('one_batch');
+    const { shopId, variantId } = verifying.fixture;
+    const orderId = crypto.randomUUID();
+    const now = new Date();
+
+    await withTenant(shopId, async (trx) => {
+      const variant = await trx('variants')
+        .where({ shop_id: shopId, lasyncro_variant_id: variantId })
+        .first('lasyncro_product_id');
+      await trx('orders').insert({
+        lasyncro_order_id: orderId, shop_id: shopId, aggregate_version: 1,
+        payment_state: 'paid', currency: 'USD', total_price: '10.00',
+        subtotal_price: '10.00', total_tax: '0.00',
+        order_created_at: now, order_updated_at: now, created_at: now, updated_at: now,
+      });
+      await trx('order_revenue_units').insert({
+        lasyncro_revenue_unit_id: crypto.randomUUID(), lasyncro_order_id: orderId,
+        lasyncro_product_id: variant.lasyncro_product_id,
+        lasyncro_variant_id: variantId, title: 'Opening stock order',
+        quantity: 1, fulfilled_quantity: 0, unit_price: '10.00',
+        line_total: '10.00', estimated_unit_cost: '5.00',
+      });
+      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+      await trx('order_fulfillment_status').insert({
+        lasyncro_fulfillment_id: crypto.randomUUID(), lasyncro_order_id: orderId,
+        status: 'pending', status_updated_at: now,
+      });
+      await trx('order_constraints').insert({
+        constraint_id: crypto.randomUUID(), lasyncro_order_id: orderId,
+        constraint_type: 'inventory', block_type: 'oversell', target_id: variantId,
+        started_at: now, is_active: true, write_source: 'opening-cutover-test',
+      });
+    });
+
+    const { provider } = await convergeWithReads(verifying, 'e04-r05a', [
+      async () => locationPage(verifying.fixture, matchingLevels(verifying)),
+    ]);
+    await expectConverged(verifying, provider, [
+      presentMatch(verifying, verifying.fixture.itemGid),
+    ]);
+    const blocker = await withTenant(shopId, (trx) =>
+      trx('order_constraints').where({ lasyncro_order_id: orderId,
+        constraint_type: 'inventory', target_id: variantId }).first('is_active', 'resolved_at')
+    );
+    expect(blocker.is_active).toBe(false);
+    expect(blocker.resolved_at).not.toBeNull();
+  });
+
   it('E04-R05b — V2 capture and the converged writes share ONE final transaction that already holds the lease row', async () => {
     const verifying = await prepareVerifying('one_batch');
     const { shopId } = verifying.fixture;

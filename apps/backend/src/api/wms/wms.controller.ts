@@ -2,7 +2,7 @@ import { lossDecisionErrorResponse } from './lossDecisionError.js';
 import { lockStowDestinationHierarchy as lockRecoveryHierarchy } from '../../services/wms/stowDestinationEligibility.service.js';
 import { assertScanActRecoveryRequest, recordScanActNoncommitment } from '../../services/inventory/scanActTerminalNoncommitment.service.js';
 import { anchorPackOrders, enterPackBatchPhase, isPackRetryableConflict } from '../../services/wms/packOrderAnchor.service.js';
-import { openNextParcel, PackParcelError, readOrderParcels } from '../../services/wms/packParcel.service.js';
+import { openNextParcel, PackParcelError, readOrderParcels, setOpenParcelPackaging } from '../../services/wms/packParcel.service.js';
 import type { Knex } from 'knex';
 import { readPickCommittedOutcome, PickOutcomeReadError } from '../../services/wms/pickCommittedOutcome.service.js';
 import { quarantineStowUnit } from '../../services/wms/stowQuarantine.service.js';
@@ -172,7 +172,7 @@ import {
   PACK_ORDER_NOT_AUTHORIZED,
   PACK_QUANTITY_EXCEEDS_PICK_EVIDENCE,
 } from '../../services/wms/packEligibility.service.js';
-import { confirmShipment } from '../../services/wms/shipConfirmation.service.js';
+import { confirmShipment, dispatchParcels, requiredParcels } from '../../services/wms/shipConfirmation.service.js';
 import {
   acknowledgeUncertainWriteback,
   authorizeWritebackResend,
@@ -1623,7 +1623,9 @@ export const httpOpenPackOrder = async (req: Request, res: Response) => {
     if (!visible) return res.status(404).json({ error: 'PACK_BATCH_NOT_FOUND', message: 'Pack batch not found.' });
 
     res.set('Cache-Control', 'no-store');
-    const result = await inTenantTrx(shopId, async (trx) => {
+    // C06: start/resume is idempotent and fully rolled back on a serialization conflict (40001), e.g. Pick
+    // completion committing concurrently — retried once before the honest retryable 409 is returned.
+    const openOnce = () => inTenantTrx(shopId, async (trx) => {
       const started = await startPackOrderSession(trx, { shopId, batchId, orderId, userId });
       const context = await buildPackOrderContext(trx, { shopId, batchId, orderId });
       return {
@@ -1633,6 +1635,10 @@ export const httpOpenPackOrder = async (req: Request, res: Response) => {
         parcels: await readOrderParcels(trx, { shopId, batchId, orderId }),
       };
     }, { isolationLevel: 'repeatable read' });
+    const result = await openOnce().catch((e) => {
+      if ((e as { code?: unknown })?.code !== '40001') throw e;
+      return openOnce();
+    });
     dispatchPackSessionNotifications(shopId, result.started.notifications);
     console.info('[WMS_PACK_ORDER_OPENED]', {
       shopId, userId, pick_batch_id: batchId, lasyncro_order_id: orderId,
@@ -1683,6 +1689,32 @@ export const httpOpenNextPackParcel = async (req: Request, res: Response) => {
     if (error instanceof PackSessionError) return respondPackSessionError(res, error, { shopId, orderId });
     console.error('[WMS_PACK_PARCEL_NEXT_FAILED]', { shopId, userId, batchId, orderId, error: getErrorMessage(error) });
     return res.status(500).json({ error: 'PACK_PARCEL_NEXT_FAILED', message: 'The new package could not be started.' });
+  }
+};
+
+// PATCH /api/v1/wms/batch/:batchId/pack/orders/:orderId/parcels/:parcelId/packaging — SF-SHIP-S2 (D03A).
+// Records (or clears with null) the merchant packaging profile of the OPEN parcel. Optional, never defaulted.
+export const httpSetPackParcelPackaging = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const params = packOrderParams(req);
+  if (!params) return res.status(404).json({ error: 'PACK_ORDER_NOT_IN_BATCH', message: 'This order is not part of this Pack batch.' });
+  const { batchId, orderId } = params;
+  const parcelId = Array.isArray(req.params.parcelId) ? req.params.parcelId[0] : req.params.parcelId;
+  const { pack_session_id, packaging_profile_id } = req.body ?? {};
+  try {
+    const result = await inTenantTrx(shopId, (trx) => setOpenParcelPackaging(trx, {
+      shopId, batchId, orderId, userId, sessionId: pack_session_id, parcelId,
+      profileId: packaging_profile_id === undefined ? Symbol('missing') : packaging_profile_id,
+    }));
+    return res.status(200).json(result);
+  } catch (error) {
+    if (respondPackRetryableConflict(res, error)) return res;
+    if (error instanceof PackParcelError) return res.status(error.statusCode).json({ error: error.code, message: error.message });
+    if (error instanceof PackSessionError) return respondPackSessionError(res, error, { shopId, orderId });
+    console.error('[WMS_PACK_PARCEL_PACKAGING_FAILED]', { shopId, userId, batchId, orderId, error: getErrorMessage(error) });
+    return res.status(500).json({ error: 'PACK_PARCEL_PACKAGING_FAILED', message: 'The packaging could not be saved.' });
   }
 };
 
@@ -2273,6 +2305,7 @@ export const httpConfirmPackScan = async (req: Request, res: Response) => {
         shopId,
         // B2-S11 / OD-6: the order session fence runs inside confirmPackScan.
         packSessionId: pack_session_id,
+        firstPackagingProfileId: req.body?.first_packaging_profile_id,
       }, commitEffects);
     });
 
@@ -2364,7 +2397,12 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
   const userId = req.user?.userId;
   if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
 
-  const { scanned_value, expected_lasyncro_order_id, pack_session_id } = req.body;
+  // S7/RC05: `return_job_id` is the operator's explicit choice between several expected packages of
+  // the same order. Optional and ignored on every other scan outcome — Free Scan gains no mode.
+  const { scanned_value, expected_lasyncro_order_id, pack_session_id, return_job_id } = req.body;
+  if (return_job_id !== undefined && typeof return_job_id !== 'string') {
+    return res.status(400).json({ error: 'return_job_id must be a string' });
+  }
   if (!scanned_value || typeof scanned_value !== 'string') {
     return res.status(400).json({ error: 'scanned_value required' });
   }
@@ -2419,7 +2457,7 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
             .select('status')
             .first();
           if (shipStatus?.status === 'shipped' || shipStatus?.status === 'partially_shipped') {
-            const jobResult = await resolveOrCreateReturnJobForScan(shopId, order.lasyncro_order_id, userId);
+            const jobResult = await resolveOrCreateReturnJobForScan(shopId, order.lasyncro_order_id, userId, return_job_id);
             return { type: 'return', lasyncro_order_id: order.lasyncro_order_id, ...jobResult };
           }
           return { error: 'batch_not_packing', message: 'No active packing batch found for this order' };
@@ -2575,7 +2613,7 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
               lineItemForReturn.lasyncro_order_id !== expected_lasyncro_order_id) {
             return contextMismatch;
           }
-          const jobResult = await resolveOrCreateReturnJobForScan(shopId, lineItemForReturn.lasyncro_order_id, userId);
+          const jobResult = await resolveOrCreateReturnJobForScan(shopId, lineItemForReturn.lasyncro_order_id, userId, return_job_id);
           return { type: 'return', lasyncro_order_id: lineItemForReturn.lasyncro_order_id, ...jobResult };
         }
         // SF-PACK-POSTGRESQL-CERTIFICATION-001: a unit packed under a superseded
@@ -2762,6 +2800,7 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
           scannedBy: userId,
           shopId,
           packSessionId: sessionId,
+          firstPackagingProfileId: req.body?.first_packaging_profile_id,
         }, commitEffects);
 
         const progress = await getOrderPackEligibility(trx, {
@@ -2839,6 +2878,8 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
           // SF-SHIP-OPERATIONS-S1: additive parcel allocation and contents-only readiness.
           parcel: packScanResult.parcel,
           parcel_readiness: packScanResult.parcel_readiness,
+          // S2: the order's full parcel view after this scan, for the package ledger.
+          parcels: packScanResult.parcels,
           // Wire compatibility: there is no batch claim any more.
           auto_claimed: false,
           // OD-3: this scan started the caller's session for a free order.
@@ -3153,12 +3194,20 @@ export const httpConfirmShipment = async (req: Request, res: Response) => {
         throw new Error('ORDER_NOT_IN_BATCH');
       }
 
-      const outcome = await confirmShipment(trx, {
-        lasyncroOrderId: lasyncro_order_id,
-        shopId,
-        partialShipment: partial_shipment === true,
-        shippedAt: new Date(),
-      });
+      // SF-SHIP-S5 (D5): order-wide confirmation only where it is unambiguous. An order packed into packages is
+      // dispatched through package evidence: exactly one package → that package; several → refused (choose packages).
+      const packages = await requiredParcels(trx, shopId, lasyncro_order_id);
+      if (packages.length > 1) throw new Error('PARCEL_SELECTION_REQUIRED');
+      // A legacy order-wide PARTIAL confirmation keeps its certified behaviour (no unit moves, writeback suppressed).
+      const outcome = packages.length === 1 && partial_shipment !== true
+        ? await dispatchParcels(trx, { shopId, lasyncroOrderId: lasyncro_order_id, parcelIds: [packages[0].id],
+            source: 'operator', userId: Number(userId), departedAt: new Date() }).then((r) => r.status)
+        : await confirmShipment(trx, {
+            lasyncroOrderId: lasyncro_order_id,
+            shopId,
+            partialShipment: partial_shipment === true,
+            shippedAt: new Date(),
+          });
 
       console.info('[WMS_SHIPMENT_CONFIRMED]', {
         batchId,
@@ -3181,6 +3230,17 @@ export const httpConfirmShipment = async (req: Request, res: Response) => {
     const message = error instanceof Error ? error.message : 'Unknown error';
     if (message === 'ORDER_NOT_IN_BATCH') {
       return res.status(404).json({ error: 'Order not found in this batch' });
+    }
+    if (message === 'PARCEL_SELECTION_REQUIRED') {
+      return res.status(409).json({ error: 'PARCEL_SELECTION_REQUIRED',
+        message: 'This order was packed into several packages. Confirm the handover for each package in Packed orders.' });
+    }
+    if (message === 'ORDER_NOT_DISPATCHABLE' || message === 'PARCEL_NOT_DISPATCHABLE') {
+      return res.status(409).json({ error: message });
+    }
+    if (message === 'TEST_LABEL_NOT_DISPATCHABLE') {
+      return res.status(409).json({ error: 'TEST_LABEL_NOT_DISPATCHABLE',
+        message: 'This order has a carrier TEST label. Test labels cannot be shipped or fulfilled — void it and buy a commercial label.' });
     }
     console.error('[WMS_SHIPMENT_CONFIRM_FAILED]', { shopId, userId, batchId, error: message });
     return res.status(500).json({ error: `Shipment confirmation failed: ${message}` });
@@ -7350,22 +7410,26 @@ export const httpUpsertCarrierSettings = async (req: Request, res: Response) => 
   const shopId = req.user?.shopId;
   if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
 
-  const { carrier_code, public_key, private_key, api_token } = req.body;
+  const { carrier_code, public_key, private_key, api_token, booking_agreement } = req.body;
 
   if (!carrier_code) {
     return res.status(400).json({ error: 'carrier_code required' });
   }
 
-  const SUPPORTED = ['sendcloud', 'shippo'];
+  const SUPPORTED = ['sendcloud', 'shippo', 'shipmondo', 'nshift'];
   if (!SUPPORTED.includes(carrier_code)) {
     return res.status(400).json({ error: `Unsupported carrier: ${carrier_code}. Supported: ${SUPPORTED.join(', ')}` });
   }
 
-  const TWO_KEY_CARRIERS = ['sendcloud'];
+  const TWO_KEY_CARRIERS = ['sendcloud', 'shipmondo', 'nshift']; // Shipmondo: API user + API key; nShift: API key id + secret
   const SINGLE_TOKEN_CARRIERS = ['shippo'];
 
   if (TWO_KEY_CARRIERS.includes(carrier_code) && (!public_key || !private_key)) {
     return res.status(400).json({ error: 'public_key and private_key required for this carrier' });
+  }
+  // S4: Shipmondo bookings are charged under an agreement the merchant must choose explicitly (no default).
+  if (carrier_code === 'shipmondo' && !['provider', 'own'].includes(booking_agreement)) {
+    return res.status(400).json({ error: 'booking_agreement (provider or own) required for this carrier' });
   }
   if (SINGLE_TOKEN_CARRIERS.includes(carrier_code) && !api_token) {
     return res.status(400).json({ error: 'api_token required for this carrier' });
@@ -7382,6 +7446,7 @@ export const httpUpsertCarrierSettings = async (req: Request, res: Response) => 
     if (public_key)  updateFields.public_key  = JSON.stringify(encrypt(String(public_key).trim()));
     if (private_key) updateFields.private_key = JSON.stringify(encrypt(String(private_key).trim()));
     if (api_token)    updateFields.api_token   = JSON.stringify(encrypt(String(api_token).trim()));
+    if (carrier_code === 'shipmondo') updateFields.booking_agreement = booking_agreement;
 
     await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
@@ -7413,7 +7478,7 @@ export const httpGetCarrierSettings = async (req: Request, res: Response) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
       return trx('shop_carrier_settings')
         .where({ shop_id: shopId })
-        .select('carrier_code', 'is_active', 'created_at', 'updated_at');
+        .select('carrier_code', 'is_active', 'booking_agreement', 'created_at', 'updated_at');
     });
 
     // UX-CORRECTION-029: read-only availability of NEW label purchases, from the same deployment switch the
@@ -7495,9 +7560,15 @@ export const httpGetLabelPurchaseStatus = async (req: Request, res: Response) =>
       for (const role of roles) if (await isActionAllowed(shopId, action, role)) return true;
       return false;
     };
-    const canGenerate = (status.label as { status?: string })?.status === 'eligible' && await allowed('wms:pack:scan');
+    // S3: a package without a reliable measurement is recoverable by the operator (measure, then request).
+    const lbl = status.label as { status?: string; code?: string } | undefined;
+    const canGenerate = (lbl?.status === 'eligible' || (lbl?.status === 'blocked' && lbl.code === 'LABEL_MEASUREMENTS_MISSING'))
+      && await allowed('wms:pack:scan');
     const canEditCarrierSettings = await allowed('wms:batch:release');
-    return res.status(200).json({ ...status, can_generate: canGenerate, can_edit_carrier_settings: canEditCarrierSettings });
+    // S4: attaching a label bought elsewhere is the same boundary as manual resolution; only a still-unlabelled blocked order.
+    const canAttachExternal = lbl?.status === 'blocked' && await allowed('wms:label:reconcile');
+    return res.status(200).json({ ...status, can_generate: canGenerate, can_edit_carrier_settings: canEditCarrierSettings,
+      can_attach_external: canAttachExternal });
   } catch (err: unknown) {
     return res.status(500).json({ error: `Failed to read label purchase status: ${getErrorMessage(err)}` });
   }
@@ -7617,7 +7688,20 @@ export const httpGetUnitLabels = async (req: Request, res: Response) => {
     res.setHeader('Content-Disposition', `inline; filename="unit-labels-${lineId.slice(0, 8)}.pdf"`);
     return res.send(Buffer.from(pdfBytes));
   } catch (err: unknown) {
-    console.error('[UNIT_LABELS_FAILED]', { shopId, lineId, error: getErrorMessage(err) });
+    const message = getErrorMessage(err);
+    console.error('[UNIT_LABELS_FAILED]', { shopId, lineId, error: message });
+    // A label cannot be printed without its authoritative product identification (#1357).
+    if (message.includes('UNIT_LABEL_CONTEXT_MISSING') || message.includes('UNIT_LABEL_PRODUCT_NAME_REQUIRED')) {
+      return res.status(409).json({
+        error: 'UNIT_LABEL_CONTEXT_MISSING',
+        message: 'Label product identification is incomplete — resync this product before printing',
+      });
+    }
+    // Required identification is never silently abbreviated (#1357): no label is
+    // produced, and the operator is told exactly what will not fit.
+    if (message.includes('UNIT_LABEL_TEXT_DOES_NOT_FIT')) {
+      return res.status(409).json({ error: 'UNIT_LABEL_TEXT_DOES_NOT_FIT', message });
+    }
     return res.status(500).json({ error: 'Failed to generate unit labels' });
   }
 };

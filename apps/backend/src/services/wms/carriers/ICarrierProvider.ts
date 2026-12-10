@@ -33,7 +33,22 @@ export interface GenerateLabelInput {
   city: string;
   postalCode: string;
   countryCode: string;
+  /** @deprecated order-level weight of the pre-S3 contract; charge-capable paths use `parcel`. Never defaulted. */
   weightGrams?: number;
+  /**
+   * S3-3: the reliable measurement of the ONE parcel this purchase is for (actual or calculated from Shopify
+   * product weights + packaging tare; dimensions actual or from the packaging profile). Required for a purchase:
+   * a provider refuses definitively (before any paid request) when it is absent. Never defaulted.
+   */
+  /** Attempt 11: a provider TEST booking (recorded on the attempt at intent; never dispatchable). */
+  testBooking?: boolean;
+  parcel?: { weightGrams: number; lengthMm: number; widthMm: number; heightMm: number;
+    /** The EMPTY packaging's weight (packaging profile tare), when known. `weightGrams` is always the total. */
+    tareWeightGrams?: number | null };
+  /** S3-4: the selected service. `provider_rules` = the merchant's authorized provider-side shipping rules. */
+  service?: { kind: 'service'; code: string } | { kind: 'provider_rules' };
+  /** S3-4: optimization applied ONLY among rates of the selected service. */
+  optimize?: 'cheapest' | 'fastest';
   orderNumber: string;
   senderAddress: SenderAddress | null;
   /**
@@ -47,6 +62,13 @@ export interface GenerateLabelInput {
    * the purchase will use (Shippo: the selected rate id). If it rejects, the provider must not purchase.
    */
   onBeforePurchase?: (ref: { providerRateId: string }) => Promise<void>;
+  /** S4/5 (Shopify Shipping): the one open fulfillment order this label is for. */
+  shopifyFulfillmentOrderId?: string | null;
+  /**
+   * S4/5: called as soon as an asynchronous provider returns its purchase-result id, BEFORE polling, so a later lookup
+   * can find it. If it rejects, the provider classifies the outcome as uncertain + manual.
+   */
+  onProviderObject?: (ref: { providerObjectId: string }) => Promise<void>;
 }
 
 /**
@@ -66,6 +88,8 @@ export class CarrierPurchaseError extends Error {
 }
 
 export interface ReconcileLabelInput {
+  /** S4/5: required by providers whose lookup runs through the shop's own platform credential (Shopify Shipping). */
+  shopId?: number;
   purchaseReference: string;
   providerRateId: string | null;
   providerObjectId: string | null;
@@ -86,7 +110,7 @@ export type CarrierReconcileResult =
  * A non-null result is refused with HTTP 422 and no attempt row, no provider request.
  */
 export interface PurchasePreflightRefusal {
-  code: 'LABEL_SENDER_ADDRESS_MISSING' | 'LABEL_RECIPIENT_PHONE_MISSING' | 'LABEL_CARRIER_CREDENTIALS_MISSING';
+  code: 'LABEL_SENDER_ADDRESS_MISSING' | 'LABEL_RECIPIENT_PHONE_MISSING' | 'LABEL_CARRIER_CREDENTIALS_MISSING' | 'LABEL_CARRIER_AGREEMENT_UNCONFIRMED';
   message: string;
 }
 
@@ -155,12 +179,27 @@ export interface CarrierCredentials {
   publicKey: string | null;
   privateKey: string | null;
   apiToken: string | null;
+  /** S4: explicit merchant choice of whose agreement a booking is charged under (Shipmondo). Absent = not chosen. */
+  bookingAgreement?: 'provider' | 'own' | null;
+}
+
+/** S3-4 provider capabilities used by selection (no I/O). */
+export interface CarrierCapabilities {
+  /** The provider applies the merchant's own provider-side shipping rules. */
+  providerRules: boolean;
+  /** The provider accepts an explicit service. */
+  serviceSelection: boolean;
+  /** One purchase can cover several parcels (multi-piece). No current adapter does. */
+  multiPiece: boolean;
 }
 
 export interface ICarrierProvider {
   readonly carrierCode: string;
+  readonly capabilities?: CarrierCapabilities;
   /** Provider API recorded on purchase attempts (0236). */
-  readonly providerApi: 'shippo' | 'sendcloud_v3' | 'sendcloud_v2';
+  /** Whether NEW bookings of this provider are test bookings in this environment (decided once, at intent). */
+  testMode?(): boolean;
+  readonly providerApi: 'shippo' | 'sendcloud_v3' | 'sendcloud_v2' | 'shipmondo' | 'shopify_shipping' | 'nshift';
   generateLabel(
     input: GenerateLabelInput,
     credentials: CarrierCredentials

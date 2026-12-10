@@ -13,6 +13,8 @@ import { useToast } from '../../contexts/ToastContext';
 import { SettingsCard, SectionLabel, SaveButton, SettingsPageWrapper, InlineConfirm } from './ShopSettingsShared';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import { getShopTimezone } from 'api/shopSettings';
+import { ShippingRulesSection } from './ShopSettingsShippingRulesSection';
+import { PackagingSection } from './ShopSettingsPackagingSection';
 // ─── TYPES ────────────────────────────────────────────────────
 
 type ShopSettings = {
@@ -172,7 +174,7 @@ function useCarrierSettings() {
 function useUpsertCarrier() {
   const queryClient = useQueryClient();
   const { show } = useToast();
-  return useMutation<void, Error, { carrier_code: string; public_key?: string; private_key?: string; api_token?: string }>({
+  return useMutation<void, Error, { carrier_code: string; public_key?: string; private_key?: string; api_token?: string; booking_agreement?: string }>({
     mutationFn: async (body) => {
       await axiosInstance.put('/api/v1/wms/carrier-settings', body);
     },
@@ -387,7 +389,7 @@ function useSetDefaultSenderAddress() {
 // ─── SECTION: SENDER ADDRESS ─────────────────────────────────
 
 /** CORRECTION-005 (D6): carriers whose label purchase needs the shop's DEFAULT sender address. */
-const SENDER_REQUIRED_CARRIERS: Record<string, string> = { sendcloud: 'Sendcloud', shippo: 'Shippo' };
+const SENDER_REQUIRED_CARRIERS: Record<string, string> = { sendcloud: 'Sendcloud', shippo: 'Shippo', shipmondo: 'Shipmondo', nshift: 'nShift' };
 
 function SenderAddressSection() {
   const pal = useAppTheme();
@@ -655,10 +657,14 @@ type CarrierDef = {
   authMode: 'two-key' | 'single-token';
   credentialsHint: string;
   webhookHint: string;
-  /** UX-CORRECTION-029: hint while SynchroFlow label buying is unavailable (no live-tracking claim). */
-  webhookHintUnavailable: string;
   buildWebhookUrl: (rawToken: string) => string;
   showWebhookSecret: boolean;
+  /** S4: the merchant must choose whose agreement bookings are charged under (Shipmondo). No default. */
+  agreementChoice?: boolean;
+  /** S4: carriers without a SynchroFlow tracking webhook (Shipmondo). */
+  noWebhook?: boolean;
+  /** Field names shown for two-key carriers (default: public / private key). */
+  keyLabels?: [string, string];
 };
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
@@ -670,7 +676,6 @@ const CARRIERS: CarrierDef[] = [
     authMode: 'two-key',
     credentialsHint: 'Enter your Sendcloud API credentials. Found in Sendcloud → Settings → Integrations → API.',
     webhookHint: 'Register this URL in Sendcloud → Settings → Webhooks to get live parcel status in Outbound.',
-    webhookHintUnavailable: 'Optional for now: Sendcloud parcel updates apply only to labels bought in SynchroFlow, which isn’t available yet.',
     buildWebhookUrl: (rawToken) => `${API_BASE_URL}/api/v1/webhooks/carriers/sendcloud/tracking/${rawToken}`,
     showWebhookSecret: true,
   },
@@ -680,9 +685,31 @@ const CARRIERS: CarrierDef[] = [
     authMode: 'single-token',
     credentialsHint: 'Enter your Shippo API token. Found in Shippo → API configuration → Developer keys.',
     webhookHint: 'Paste this URL into Shippo → API configuration → Webhooks → Create webhook (Event Type: Track Updated).',
-    webhookHintUnavailable: 'Optional for now: Shippo tracking updates apply only to labels bought in SynchroFlow, which isn’t available yet.',
     buildWebhookUrl: (rawToken) => `${API_BASE_URL}/api/v1/webhooks/carriers/shippo/tracking?token=${rawToken}`,
     showWebhookSecret: false,
+  },
+  {
+    code: 'shipmondo',
+    label: 'Shipmondo',
+    authMode: 'two-key',
+    keyLabels: ['API user', 'API key'],
+    agreementChoice: true,
+    credentialsHint: 'Enter your Shipmondo API user and API key. Found in Shipmondo → Settings → Integrations → API.',
+    webhookHint: '',
+    buildWebhookUrl: () => '',
+    showWebhookSecret: false,
+    noWebhook: true,
+  },
+  {
+    code: 'nshift',
+    label: 'nShift',
+    authMode: 'two-key',
+    keyLabels: ['API key id', 'API key secret'],
+    credentialsHint: 'Enter your nShift Delivery API key id and secret. Your nShift account needs the REST API Print and REST API Shipment History licences, and your carrier customer numbers set up in nShift.',
+    webhookHint: '',
+    buildWebhookUrl: () => '',
+    showWebhookSecret: false,
+    noWebhook: true,
   },
 ];
 
@@ -696,6 +723,7 @@ function SingleCarrierCard({ carrier }: { carrier: CarrierDef }) {
 
   const [publicKey, setPublicKey] = useState('');
   const [privateKey, setPrivateKey] = useState('');
+  const [agreement, setAgreement] = useState<'' | 'provider' | 'own'>('');
   const [apiToken, setApiToken] = useState('');
   const [showPub, setShowPub] = useState(false);
   const [showPriv, setShowPriv] = useState(false);
@@ -707,13 +735,14 @@ function SingleCarrierCard({ carrier }: { carrier: CarrierDef }) {
   const purchasing = data?.label_purchasing_enabled === true; // 029: fail closed
 
   const canConnect = carrier.authMode === 'two-key'
-    ? publicKey.trim() && privateKey.trim()
+    ? publicKey.trim() && privateKey.trim() && (!carrier.agreementChoice || agreement !== '')
     : apiToken.trim();
 
   const handleConnect = () => {
     if (!canConnect) return;
     const body = carrier.authMode === 'two-key'
-      ? { carrier_code: carrier.code, public_key: publicKey.trim(), private_key: privateKey.trim() }
+      ? { carrier_code: carrier.code, public_key: publicKey.trim(), private_key: privateKey.trim(),
+          ...(carrier.agreementChoice ? { booking_agreement: agreement } : {}) }
       : { carrier_code: carrier.code, api_token: apiToken.trim() };
     upsert(body, {
       onSuccess: () => { setPublicKey(''); setPrivateKey(''); setApiToken(''); },
@@ -729,11 +758,22 @@ function SingleCarrierCard({ carrier }: { carrier: CarrierDef }) {
     <SettingsCard
       icon={<Truck size={16} />}
       title={carrier.label}
+      // SF-SHIP-S6: three distinct facts, never conflated — whether the account
+      // can be connected, whether SynchroFlow can buy labels at all
+      // (label_purchasing_enabled, the server's 027 switch), and whether this
+      // carrier has SynchroFlow tracking coverage. Only carriers with a
+      // tracking webhook (Sendcloud, Shippo) may claim parcel tracking.
       description={!purchasing
-        ? `Save your ${carrier.label} account details for when label buying is available. SynchroFlow does not buy ${carrier.label} labels or track ${carrier.label} parcels yet.`
+        ? carrier.noWebhook
+          // No tracking webhook: tracking is not pending, it does not exist.
+          ? `Save your ${carrier.label} account details for when label buying is available. SynchroFlow cannot buy ${carrier.label} labels yet, and it never receives ${carrier.label} parcel tracking.`
+          // Tracking coverage does NOT depend on who bought the label.
+          : `Save your ${carrier.label} account details for when label buying is available. SynchroFlow cannot buy ${carrier.label} labels yet, but it does track eligible ${carrier.label} shipments once you register the webhook below.`
         : carrier.code === 'sendcloud'
           ? 'Connect your shipping provider to generate labels at pack time and pass tracking numbers to Shopify.'
-          : `Connect ${carrier.label} to generate labels and get live tracking, using your own ${carrier.label} account.`}
+          : carrier.noWebhook
+            ? `Connect ${carrier.label} to generate labels at pack time, using your own ${carrier.label} account. SynchroFlow receives no ${carrier.label} parcel tracking, so Outbound shows no live status for these shipments.`
+            : `Connect ${carrier.label} to generate labels and get live tracking, using your own ${carrier.label} account.`}
     >
       {isLoading || wmsLoading ? (
         <Skeleton height={80} sx={{ borderRadius: '6px' }} />
@@ -743,7 +783,18 @@ function SingleCarrierCard({ carrier }: { carrier: CarrierDef }) {
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
               <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: 'success.main', flexShrink: 0 }} />
               <Typography sx={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>{carrier.label}</Typography>
+              {/* "Connected" is credential readiness ONLY. What that connection
+                  can actually do is stated separately and per carrier. */}
               <Typography sx={{ fontSize: 11, color: 'var(--ink-3)' }}>Connected</Typography>
+              <Typography data-testid={`carrier-readiness-${carrier.code}`} sx={{ fontSize: 11, color: 'var(--ink-4)' }}>
+                {!purchasing
+                  ? carrier.noWebhook
+                    ? `· label buying not available yet; no parcel tracking from ${carrier.label}`
+                    : '· label buying not available yet; tracking active for eligible shipments'
+                  : carrier.noWebhook
+                    ? `· labels available; no parcel tracking from ${carrier.label}`
+                    : '· labels and parcel tracking available'}
+              </Typography>
             </Box>
             <Box onClick={() => setConfirmingDisconnect(true)} sx={{ px: 1.25, py: 0.5, fontSize: 11, fontWeight: 500, color: 'error.main', border: '0.5px solid', borderColor: 'error.main', borderRadius: '6px', cursor: 'pointer', '&:hover': { opacity: 0.75 } }}>
               {disconnecting ? 'Disconnecting…' : 'Disconnect'}
@@ -774,12 +825,14 @@ function SingleCarrierCard({ carrier }: { carrier: CarrierDef }) {
             </Box>
           )}
 
-          <WebhookIntegrationSection
+          {!carrier.noWebhook && <WebhookIntegrationSection
             carrierCode={carrier.code}
-            registrationHint={purchasing ? carrier.webhookHint : carrier.webhookHintUnavailable}
+            // Tracking coverage is independent of label purchasing, so the
+            // registration instructions never change with the 027 switch.
+            registrationHint={carrier.webhookHint}
             buildUrl={carrier.buildWebhookUrl}
             showSecretField={carrier.showWebhookSecret}
-          />
+          />}
         </Box>
       ) : (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
@@ -788,23 +841,36 @@ function SingleCarrierCard({ carrier }: { carrier: CarrierDef }) {
           {carrier.authMode === 'two-key' ? (
             <>
               <Box>
-                <SectionLabel>Public key</SectionLabel>
+                <SectionLabel>{carrier.keyLabels?.[0] ?? 'Public key'}</SectionLabel>
                 <Box sx={{ position: 'relative', width: '100%' }}>
-                  <TextField size="small" fullWidth type={showPub ? 'text' : 'password'} placeholder={`${carrier.label} public key`} value={publicKey} onChange={(e) => setPublicKey(e.target.value)} inputProps={{ style: { fontSize: 13, paddingRight: 36 } }} />
+                  <TextField size="small" fullWidth type={showPub ? 'text' : 'password'} placeholder={`${carrier.label} ${(carrier.keyLabels?.[0] ?? 'public key').toLowerCase()}`} value={publicKey} onChange={(e) => setPublicKey(e.target.value)} inputProps={{ style: { fontSize: 13, paddingRight: 36 } }} />
                   <Box onClick={() => setShowPub(v => !v)} sx={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', cursor: 'pointer', color: 'var(--ink-3)', '&:hover': { color: 'var(--ink)' } }}>
                     {showPub ? <EyeOff size={14} /> : <Eye size={14} />}
                   </Box>
                 </Box>
               </Box>
               <Box>
-                <SectionLabel>Private key</SectionLabel>
+                <SectionLabel>{carrier.keyLabels?.[1] ?? 'Private key'}</SectionLabel>
                 <Box sx={{ position: 'relative', width: '100%' }}>
-                  <TextField size="small" fullWidth type={showPriv ? 'text' : 'password'} placeholder={`${carrier.label} private key`} value={privateKey} onChange={(e) => setPrivateKey(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') handleConnect(); }} inputProps={{ style: { fontSize: 13, paddingRight: 36 } }} />
+                  <TextField size="small" fullWidth type={showPriv ? 'text' : 'password'} placeholder={`${carrier.label} ${(carrier.keyLabels?.[1] ?? 'private key').toLowerCase()}`} value={privateKey} onChange={(e) => setPrivateKey(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') handleConnect(); }} inputProps={{ style: { fontSize: 13, paddingRight: 36 } }} />
                   <Box onClick={() => setShowPriv(v => !v)} sx={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', cursor: 'pointer', color: 'var(--ink-3)', '&:hover': { color: 'var(--ink)' } }}>
                     {showPriv ? <EyeOff size={14} /> : <Eye size={14} />}
                   </Box>
                 </Box>
               </Box>
+              {carrier.agreementChoice && (
+                <Box>
+                  <SectionLabel>Book and pay for labels under</SectionLabel>
+                  <FormControl size="small" fullWidth>
+                    <Select value={agreement} displayEmpty onChange={(e) => setAgreement(e.target.value as 'provider' | 'own')}
+                      inputProps={{ 'aria-label': 'Shipmondo booking agreement' }} sx={{ fontSize: 13 }}>
+                      <MenuItem value="" disabled>Choose an agreement</MenuItem>
+                      <MenuItem value="provider">Shipmondo’s agreement (Shipmondo bills you)</MenuItem>
+                      <MenuItem value="own">My own carrier agreement (the carrier bills you)</MenuItem>
+                    </Select>
+                  </FormControl>
+                </Box>
+              )}
             </>
           ) : (
             <Box>
@@ -839,9 +905,9 @@ function CarrierIntegrationSection() {
       {!isLoading && data?.label_purchasing_enabled !== true && (
         // UX-CORRECTION-029 (AC6): carrier configuration stays available; buying labels does not.
         <Alert severity="info" data-testid="label-purchasing-unavailable" sx={{ mb: 2, fontSize: 13 }}>
-          Buying shipping labels in SynchroFlow isn&apos;t available yet. You can save carrier account details below, but
-          SynchroFlow won&apos;t buy labels or track parcels until label buying is turned on. Create shipping labels in
-          Shopify or your carrier&apos;s tool.
+          Buying shipping labels in SynchroFlow isn&apos;t available yet — create them in Shopify or your carrier&apos;s tool.
+          Connecting a carrier account below still works, and tracking is unaffected: SynchroFlow follows eligible Sendcloud
+          and Shippo shipments whatever tool bought the label.
         </Alert>
       )}
       {CARRIERS.map(carrier => <SingleCarrierCard key={carrier.code} carrier={carrier} />)}
@@ -1012,6 +1078,8 @@ export default function ShopSettingsCarriersPage() {
       <CarrierCutoffSection settings={settings} saving={saving} onSave={patch} />
       <SenderAddressSection />
       <CarrierIntegrationSection />
+      <ShippingRulesSection />
+      <PackagingSection />
     </SettingsPageWrapper>
   );
 }

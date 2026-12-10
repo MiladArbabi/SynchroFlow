@@ -39,6 +39,16 @@ import { withTenant } from '@lasyncro/backend-core/db.js';
 import { Tier, TIERS } from '@lasyncro/backend-core/config/tiers.js';
 import { tierDataWindowSince } from '@lasyncro/backend-core/utils/tierDataWindow.js';
 import { enforceCapability } from '../../middleware/require-entitlement.middleware.js';
+// SF-SHIP-S6: the Outbound export reads the canonical Outbound read model —
+// one definition of membership, filters, tracking completeness and
+// multi-parcel status semantics, shared with GET /api/v1/orders/outbound.
+import {
+  PERIODS,
+  STATES,
+  likeContains,
+  outboundLedgerWhere,
+  outboundMembersSql,
+} from '../orders/outboundReadModel.js';
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
 function resolvedTier(req: Request): Tier {
@@ -58,6 +68,18 @@ const FULFILLMENT_STATUS_VALUES = [
   'failed',
   'address_corrected',
 ] as const;
+
+/** Validate a ledger dimension against the canonical read model's enum. */
+function parseOutboundEnum<T extends string>(
+  value: unknown, allowed: readonly T[], fallback: T, field: string
+): T {
+  if (value === undefined || value === '') return fallback;
+  if (typeof value === 'string' && (allowed as readonly string[]).includes(value)) return value as T;
+  throw new InvalidFilterError(
+    `INVALID_${field.toUpperCase()}_FILTER`,
+    `Invalid ${field} filter value: '${String(value)}'`
+  );
+}
 
 class InvalidFilterError extends Error {
   readonly code: string;
@@ -157,26 +179,30 @@ export const EXPORT_COLUMNS: Record<ExportResource, ColumnDef[]> = {
   // Canonical Outbound (physical shipment) dataset — same truth as
   // GET /api/v1/orders/outbound. Keyed 'outbound' so ColumnPicker's
   // resourceFromEndpoint('/api/v1/exports/orders/outbound') resolves it.
-  // `ost` is the single latest tracking row (see exportOutboundOrders).
+  // Shipment facts come from the shared members CTE `m` (outboundReadModel.ts).
   outbound: [
-    { key: 'order_id', label: 'Order ID', sql: 'o.lasyncro_order_id' },
-    // Scalar subquery, not a join: an order can map to more than one
-    // external identity, and a join would fan it out into several rows.
-    { key: 'external_order_id', label: 'Order number', sql: `COALESCE((
-      SELECT eim.external_order_id
-      FROM external_order_identity_map eim
-      WHERE eim.lasyncro_order_id = o.lasyncro_order_id AND eim.shop_id = o.shop_id
-      ORDER BY eim.id ASC
-      LIMIT 1
-    ), '—')` },
-    { key: 'shipped_at', label: 'Shipped', sql: "to_char(ows.shipped_at AT TIME ZONE s.timezone, 'YYYY-MM-DD HH24:MI:SS')" },
-    { key: 'total_price', label: 'Total', sql: 'o.total_price' },
-    { key: 'currency', label: 'Currency', sql: 'o.currency' },
-    { key: 'tracking_number', label: 'Tracking number', sql: "COALESCE(ost.tracking_number, '—')" },
-    // Physical carrier only. ost.carrier_code is the label PROVIDER
-    // (sendcloud / shippo) and is never exported as the carrier.
-    { key: 'carrier', label: 'Carrier', sql: "COALESCE(ost.provider_carrier_code, '—')" },
-    { key: 'live_status', label: 'Live status', sql: "COALESCE(ost.latest_status, '—')" },
+    { key: 'order_id', label: 'Order ID', sql: 'm.lasyncro_order_id' },
+    // The canonical identity (earliest mapping by id) is already resolved
+    // inside the shared members CTE as a scalar subquery, never a join:
+    // an order can map to more than one external identity.
+    { key: 'external_order_id', label: 'Order number', sql: "COALESCE(m.external_order_id, '—')" },
+    { key: 'shipped_at', label: 'Shipped', sql: "to_char(m.shipped_at AT TIME ZONE s.timezone, 'YYYY-MM-DD HH24:MI:SS')" },
+    { key: 'total_price', label: 'Total', sql: 'm.total_price' },
+    { key: 'currency', label: 'Currency', sql: 'm.currency' },
+    // Multi-parcel truth: reported only when the whole parcel set agrees, so a
+    // multi-parcel shipment never presents one parcel's number as the order's.
+    { key: 'tracking_number', label: 'Tracking number', sql: "COALESCE(m.tracking_number, '—')" },
+    // Physical carrier only. The label PROVIDER (sendcloud / shippo) is a
+    // separate column and is never exported as the carrier.
+    { key: 'carrier', label: 'Carrier', sql: "COALESCE(m.carrier, '—')" },
+    { key: 'carrier_provider', label: 'Label provider', sql: "COALESCE(m.carrier_provider, '—')" },
+    // Aggregate status across every parcel (exception > returned > mixed >
+    // delivered > in_transit > announced), exactly as the ledger shows it.
+    { key: 'live_status', label: 'Live status', sql: "COALESCE(m.latest_status, '—')" },
+    // Tracking completeness — why a tracking number may legitimately be blank.
+    { key: 'parcels', label: 'Packages', sql: 'COALESCE(m.parcel_count, 0)' },
+    { key: 'tracked_parcels', label: 'Packages tracked', sql: "CASE WHEN COALESCE(m.parcel_count, 0) > 0 THEN COALESCE(m.tracked_count, 0)::text WHEN m.tracking_number IS NOT NULL THEN '1' ELSE '0' END" },
+    { key: 'tracking_monitoring', label: 'Tracking monitoring', sql: 'm.tracking_monitoring' },
     { key: 'channel', label: 'Channel', sql: "COALESCE(o.source, '—')" },
     { key: 'sku_count', label: 'SKUs', sql: 'COALESCE(ru.sku_count, 0)' },
     { key: 'shipping_country', label: 'Ship-to country', sql: "COALESCE(o.shipping_country_code, '—')" },
@@ -380,17 +406,17 @@ export async function exportOrders(req: Request, res: Response) {
 /**
  * POST /api/v1/exports/orders/outbound
  *
- * Canonical Outbound report: the same physical-shipment domain as
- * GET /api/v1/orders/outbound. Deliberately separate from exportOrders —
- * that export's filters.status reads order_fulfillment_status, which a
- * Shopify-only fulfillment satisfies without any physical shipment.
+ * The canonical Outbound report. It reads the SAME read model as
+ * GET /api/v1/orders/outbound (outboundReadModel.ts) — one definition of
+ * membership, period/state/search filters, tracking completeness and
+ * multi-parcel status semantics — so the file can never disagree with the
+ * screen. Nothing about Outbound is re-implemented here.
  *
- * Membership: order_warehouse_status.status = 'shipped' AND shipped_at IS
- * NOT NULL. partially_shipped and shipped→cancelled history are out of scope.
- *
- * Tracking: the single latest order_shipment_tracking row per order —
- * created_at DESC, id DESC, the Outbound read model's convention — via
- * LEFT JOIN LATERAL ... LIMIT 1, so an order exports exactly one row.
+ * filters.period (week | month | all, default all) and filters.state
+ * (all | needs_action | missing_tracking | in_transit | delivered, default
+ * all) and filters.q are the ledger's own dimensions, validated against the
+ * read model's enums. Deliberately NOT the on-screen page/limit/sort: an
+ * export is the whole working set, ordered newest shipment first.
  *
  * shipped_at is shop-local (shops.timezone), 'YYYY-MM-DD HH24:MI:SS'.
  * The tier data window applies on order_created_at, exactly as exportOrders.
@@ -411,34 +437,39 @@ export async function exportOutboundOrders(req: Request, res: Response) {
 
     const columnDefs = resolveColumns('outbound', columns);
 
+    // The ledger's own dimensions, validated against the read model's enums.
+    const period = parseOutboundEnum(filters.period, PERIODS, 'all', 'period');
+    const state = parseOutboundEnum(filters.state, STATES, 'all', 'state');
+    const q = typeof filters.q === 'string' ? filters.q.trim() : '';
+    if (filters.q !== undefined && typeof filters.q !== 'string') {
+      throw new InvalidFilterError('INVALID_SEARCH_FILTER', `Invalid q filter value: '${filters.q}'`);
+    }
+
+    const membersSql = outboundMembersSql(period);
+    const ledgerWhere = outboundLedgerWhere(state, q);
+
     const rows = await withTenant(shopId, async (trx) => {
-      let query = trx('orders as o')
-        .join('shops as s', 's.id', 'o.shop_id')
-        .join('order_warehouse_status as ows', 'ows.lasyncro_order_id', 'o.lasyncro_order_id')
-        .joinRaw(`
-          LEFT JOIN LATERAL (
-            SELECT t.tracking_number, t.provider_carrier_code, t.latest_status
-            FROM order_shipment_tracking t
-            WHERE t.lasyncro_order_id = o.lasyncro_order_id
-              AND t.shop_id = o.shop_id
-            ORDER BY t.created_at DESC, t.id DESC
-            LIMIT 1
-          ) ost ON true
-        `)
-        .leftJoin(
-          trx('order_revenue_units').select('lasyncro_order_id').count('* as sku_count').groupBy('lasyncro_order_id').as('ru'),
-          'ru.lasyncro_order_id', 'o.lasyncro_order_id'
-        )
-        .where('o.shop_id', shopId)
-        .where('ows.status', 'shipped')
-        .whereNotNull('ows.shipped_at')
-        .select(...buildSelect(trx, columnDefs))
-        .orderBy('ows.shipped_at', 'desc')
-        .orderBy('o.lasyncro_order_id', 'asc');
-
-      if (since) query = query.where('o.order_created_at', '>=', since);
-
-      return query;
+      const result = await trx.raw(
+        `
+        WITH m AS (${membersSql})
+        SELECT ${columnDefs.map((c) => `${c.sql} AS "${c.key}"`).join(', ')}
+        FROM m
+        JOIN orders AS o
+          ON o.lasyncro_order_id = m.lasyncro_order_id
+          AND o.shop_id = :shopId
+        JOIN shops AS s ON s.id = o.shop_id
+        LEFT JOIN (
+          SELECT lasyncro_order_id, count(*)::int AS sku_count
+          FROM order_revenue_units
+          GROUP BY lasyncro_order_id
+        ) AS ru ON ru.lasyncro_order_id = m.lasyncro_order_id
+        ${ledgerWhere}
+          ${since ? 'AND o.order_created_at >= :since' : ''}
+        ORDER BY m.shipped_at DESC, m.lasyncro_order_id ASC
+        `,
+        { shopId, like: likeContains(q), ...(since ? { since } : {}) }
+      );
+      return result.rows as Array<Record<string, unknown>>;
     });
 
     res.setHeader('Content-Type', 'text/csv');

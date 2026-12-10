@@ -1,14 +1,18 @@
 // modules/wms/src/ui/pages/PackSessionPage.tsx
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { ExecutionSessionShell } from '../components/ExecutionSessionShell.js';
+import { ScannerField } from '../components/ScannerField.js';
+import { ReceiveCta, ReceiveExitSheet } from '../components/receive/ReceiveSessionShell';
 import { WmsConnectionBadge } from '../components/WmsConnectionBadge.js';
 import PackUnitProgress, { lineProductTitle, lineVariantLabel, progressedLine, type PackLatestUnit } from '../components/PackUnitProgress.js';
 import type { CreateProblemTaskParams } from './PickSessionPage.js';
-import type { PackFreeScanResult, PackFreeScanApiResponse } from './WmsModuleFT2.js';
+import type { PackFreeScanResult, PackFreeScanApiResponse, PackParcelView, PackPackagingProfile } from './WmsModuleFT2.js';
+import { PackContentsLedger, PackPackages, activePackageNumber } from '../components/PackParcelLedger.js';
+import { ParcelMeasurementPrompt, type MissingMeasurement } from '../components/ParcelMeasurementPrompt.js';
 import type { PackSession, PackRegistrationRecovery, ReadPackRecovery } from '../packSession.js';
 import { packErrorCode, packErrorMessage, packNeedsRecovery } from '../packSession.js';
 import {
-  Box, Paper, Typography, Button, Alert, Drawer, useMediaQuery,
+  Box, Typography, Button, Alert, Drawer, useMediaQuery,
   Dialog, DialogTitle, DialogContent, DialogActions,
   CircularProgress, TextField, useTheme,
 } from '@mui/material';
@@ -85,43 +89,19 @@ export interface PackOrder {
 
 // ── ScanInput — same pattern as StowSessionPage ───────────────────────────────
 function ScanInput({
-  hint, onSubmit, disabled = false,
+  hint, onSubmit, disabled = false, loading = false,
 }: {
   hint: string;
   onSubmit: (value: string) => void;
   disabled?: boolean;
+  loading?: boolean;
 }) {
   const [value, setValue] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (disabled) return;
-    const timer = setTimeout(() => inputRef.current?.focus(), 50);
-    return () => clearTimeout(timer);
-  }, [disabled]);
-
-  const handleSubmit = () => {
-    const val = value.trim();
-    if (val && !disabled) { onSubmit(val); setValue(''); }
-  };
-
+  // SF-SHIP-S2: the shared scanner field (Quick Scan look, no visible label). Enter / scanner suffix submits.
   return (
-    <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
-      <TextField
-        inputProps={{ 'aria-label': 'Item barcode' }} inputRef={inputRef} fullWidth size="small"
-        placeholder={hint} value={value} disabled={disabled}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); handleSubmit(); } }}
-        helperText="Scanner auto-submits · manual entry: press Enter"
-        autoComplete="off"
-      />
-      {value.trim() && !disabled && (
-        <Button variant="contained" size="small" onClick={handleSubmit}
-          sx={{ bgcolor: 'var(--accent)', color: 'var(--accent-ink)', borderRadius: '6px', fontWeight: 600, mt: '2px', flexShrink: 0 }}>
-          Scan
-        </Button>
-      )}
-    </Box>
+    <ScannerField testId="pack-scanner" ariaLabel="Item barcode" placeholder={hint} value={value} onChange={setValue}
+      disabled={disabled} loading={loading}
+      onSubmit={(val) => { onSubmit(val); setValue(''); }} />
   );
 }
 
@@ -149,6 +129,8 @@ export interface PackGenericConfirmResult {
   order_complete?: boolean;
   order_packed?: boolean;
   lines?: PackLineProgressUpdate[];
+  /** SF-SHIP-S2 — the order's parcel view after this scan (server-authoritative). */
+  parcels?: PackParcelView | null;
 }
 
 type ProgressLine = PackFreeScanResult['line_items'][number];
@@ -203,7 +185,23 @@ const invoiceNeedsAttention = (s: InvoiceState) => s === 'failed' || s === 'unce
 export const LABEL_UNCONFIRMED_TEXT = 'Shipping label status unconfirmed — reconciliation required.';
 /** 422 refusals made before any purchase attempt (CORRECTION-005 D7/D8). */
 const LABEL_CONFIGURATION_CODES = ['LABEL_SENDER_ADDRESS_MISSING', 'LABEL_CARRIER_NOT_CONFIGURED', 'LABEL_ADDRESS_INCOMPLETE',
-  'LABEL_RECIPIENT_PHONE_MISSING', 'LABEL_CARRIER_CREDENTIALS_MISSING'];
+  'LABEL_RECIPIENT_PHONE_MISSING', 'LABEL_CARRIER_CREDENTIALS_MISSING',
+  // S3: measurement, delivery commitment and merchant-rule refusals (no attempt, nothing bought).
+  'LABEL_MEASUREMENTS_MISSING', 'DELIVERY_COMMITMENT_UNKNOWN', 'DELIVERY_COMMITMENT_ABSENT', 'DELIVERY_COMMITMENT_AMBIGUOUS',
+  'SHIPPING_RULES_NOT_CONFIGURED', 'DELIVERY_SERVICE_UNMAPPED', 'SHIPPING_RULE_AMBIGUOUS', 'SHIPPING_RULE_CARRIER_MISMATCH',
+  'PROVIDER_RULES_NOT_AUTHORIZED', 'PROVIDER_RULES_UNSUPPORTED', 'SERVICE_SELECTION_UNSUPPORTED',
+  'DELIVERY_PICKUP_POINT_UNSUPPORTED'];
+/** S3-5: a pre-parcel label exists that cannot be matched to one package (409, human review). */
+const LABEL_BLOCKED_CONFLICT_CODES = ['LABEL_LEGACY_ASSOCIATION_AMBIGUOUS'];
+
+/**
+ * S3-6: what happened to the label document. `dispatched` = QZ Tray accepted the job (not proof of paper);
+ * `opened` = browser fallback; `not_required` = the delivery method needs no carrier label.
+ */
+export type PackLabelPrintOutcome =
+  | { status: 'dispatched'; printerName: string; count: number }
+  | { status: 'opened'; count: number }
+  | { status: 'not_required' };
 /** UX-CORRECTION-029: label buying is switched off for this deployment (027). Not an error and not fixable here. */
 const LABEL_PURCHASE_DISABLED = 'LABEL_PURCHASE_DISABLED';
 export const LABEL_EXTERNAL_TEXT =
@@ -213,7 +211,7 @@ export interface PackSessionPageProps {
   shopId?: number;
   readRecovery?: ReadPackRecovery;
   initialFreeScanResult: PackFreeScanResult;
-  onPackFreeScan: (scannedValue: string, expectedOrderId?: string) => Promise<PackFreeScanApiResponse>;
+  onPackFreeScan: (scannedValue: string, expectedOrderId?: string, returnJobId?: string) => Promise<PackFreeScanApiResponse>;
   /**
    * Generic Pack verification (POST /pack/scan): a product barcode the server
    * resolves, or an owner/admin manual fallback with a reason (UQ-07).
@@ -221,7 +219,10 @@ export interface PackSessionPageProps {
   onPackCountConfirm: (params: PackGenericConfirmParams) => Promise<void | PackGenericConfirmResult>;
   /** Automatic first print passes only the order id; an operator reprint passes `{ explicit: true }`. */
   onPrintInvoice: (orderId: string, options?: { explicit?: boolean }) => Promise<PackInvoicePrintOutcome | void>;
-  onPrintLabel: (orderId: string) => Promise<void>;
+  onPrintLabel: (orderId: string) => Promise<void | PackLabelPrintOutcome>;
+  /** S3-3: record a package's actual weight / size when the label is refused for missing measurements. */
+  onRecordParcelMeasurement?: (orderId: string, parcelId: string,
+    m: { weight_g?: number; length_mm?: number; width_mm?: number; height_mm?: number }) => Promise<void>;
   /**
    * UX-CORRECTION-029: server-reported availability of NEW label purchases (027 switch). Absent or false → no label
    * request is ever made; Pack completes into the neutral "label handled outside SynchroFlow" state.
@@ -256,6 +257,12 @@ export interface PackSessionPageProps {
   /** Warnings carried from previously completed orders (shown until dismissed). */
   carriedWarnings?: PackCarriedWarning[];
   onDismissCarriedWarning?: (orderId: string) => void;
+  /** SF-SHIP-S2 — "New package": closes the nonempty open package and opens the next (idempotent per event id). */
+  onNextParcel?: (clientEventId: string) => Promise<{ parcels: PackParcelView }>;
+  /** SF-SHIP-S2 — optional packaging of the open package (null clears). */
+  onSetParcelPackaging?: (parcelId: string, profileId: string | null) => Promise<{ parcels: PackParcelView }>;
+  /** SF-SHIP-S2 — the merchant's active packaging profiles; none → no packaging selector. */
+  loadPackagingProfiles?: () => Promise<PackPackagingProfile[]>;
 }
 
 export interface PackCarriedWarning {
@@ -325,11 +332,13 @@ export default function PackSessionPage({
   onPackCountConfirm,
   onPrintInvoice,
   onPrintLabel,
+  onRecordParcelMeasurement,
   labelPurchasingEnabled = false,
   onCreateProblemTask,
   onComplete, onRefreshOrder, onAcknowledgeCustody, onRelease, onRequestDecision, onReportPackProblem,
   onRegisterOutbound, shopId, readRecovery,
   onScanNext, onCarryWarning, carriedWarnings, onDismissCarriedWarning, onPackCompleted, onReturnToListening,
+  onNextParcel, onSetParcelPackaging, loadPackagingProfiles,
 }: PackSessionPageProps) {
   const theme = useTheme();
   const [currentResult, setCurrentResult] = useState<PackFreeScanResult>(initialFreeScanResult);
@@ -345,6 +354,9 @@ export default function PackSessionPage({
   const [labelState, setLabelState] = useState<'pending' | 'requesting' | 'done' | 'failed' | 'reconcile' | 'blocked' | 'external'>('pending');
   // CORRECTION-005 (D8): server refusal (422) for configuration/address — actionable, never an ineffective Retry.
   const [labelBlockedMessage, setLabelBlockedMessage] = useState<string | null>(null);
+  // S3: the package that needs a measurement (LABEL_MEASUREMENTS_MISSING), and what the label request produced.
+  const [labelMeasurementNeed, setLabelMeasurementNeed] = useState<null | { parcelId: string; sequence: number; missing: MissingMeasurement[] }>(null);
+  const [labelOutcome, setLabelOutcome] = useState<PackLabelPrintOutcome | null>(null);
   // 'check': lookup still possible (uncertain / in progress) — asking again only reconciles, never repurchases.
   // 'manual': an owner/admin must resolve it; no label action is offered here.
   const [labelRecovery, setLabelRecovery] = useState<null | 'check' | 'manual'>(null);
@@ -553,8 +565,10 @@ export default function PackSessionPage({
   // Label success never clears an invoice problem: the operator stays to retry or finish explicitly.
   const requestLabel = useCallback(async () => {
     setLabelState('requesting');
+    setLabelMeasurementNeed(null);
     try {
-      await onPrintLabel(orderId);
+      const outcome = await onPrintLabel(orderId);
+      setLabelOutcome(outcome || null);
       setLabelState('done');
       setLabelRecovery(null);
       if (invoiceNeedsAttention(invoiceStateRef.current)) setHeldAfterLabel(true);
@@ -569,9 +583,14 @@ export default function PackSessionPage({
         setLabelState('external');
         return;
       }
-      if (status === 422 && code && LABEL_CONFIGURATION_CODES.includes(code)) {
+      if ((status === 422 && code && LABEL_CONFIGURATION_CODES.includes(code))
+          || (status === 409 && code && LABEL_BLOCKED_CONFLICT_CODES.includes(code))) {
         // No attempt was created and nothing was bought; asking again cannot succeed until this is corrected.
         setLabelRecovery(null);
+        const detail = (err as { response?: { data?: { detail?: { parcel_id?: string; parcel_sequence?: number; missing?: MissingMeasurement[] } } } })
+          ?.response?.data?.detail;
+        setLabelMeasurementNeed(code === 'LABEL_MEASUREMENTS_MISSING' && detail?.parcel_id && Array.isArray(detail.missing)
+          ? { parcelId: detail.parcel_id, sequence: Number(detail.parcel_sequence ?? 1), missing: detail.missing } : null);
         setLabelBlockedMessage(packErrorMessage(err));
         setLabelState('blocked');
         return;
@@ -643,6 +662,7 @@ export default function PackSessionPage({
   const confirmGeneric = useCallback(async (params: PackGenericConfirmParams) => {
     const res = await onPackCountConfirm({ client_event_id: newClientEventId(), ...params });
     if (res && 'lines' in res) applyServerProgress(res.lines);
+    if (res && res.parcels) { const parcels = res.parcels; setCurrentResult((prev) => ({ ...prev, parcels })); }
     if (res) void ensureInvoice();
     setCountQty(1);
     if (isServerPacked(res)) void finishPack();
@@ -841,6 +861,43 @@ export default function PackSessionPage({
 
   const desktop = useMediaQuery(theme.breakpoints.up('md'));
   const [contentsOpen, setContentsOpen] = useState(false);
+
+  // ── SF-SHIP-S2 — packages (D03A). Server parcel view only; nothing optimistic. ──────────────────────────
+  const [profiles, setProfiles] = useState<PackPackagingProfile[]>([]);
+  useEffect(() => {
+    if (!loadPackagingProfiles) return;
+    let live = true;
+    loadPackagingProfiles().then((p) => { if (live) setProfiles(p); }, () => { /* optional: no selector */ });
+    return () => { live = false; };
+  }, [loadPackagingProfiles]);
+  // One event id per New-package attempt, kept until the server confirms, so a lost response replays it.
+  const nextParcelEventRef = useRef<string | null>(null);
+  const handleNewPackage = async () => {
+    if (!onNextParcel || sessionBusy || scanInFlightRef.current || contentsBlocked || packComplete) return;
+    setSessionBusy(true); setScanError(null); setScanNotice(null);
+    nextParcelEventRef.current ??= newClientEventId();
+    try {
+      const { parcels } = await onNextParcel(nextParcelEventRef.current);
+      nextParcelEventRef.current = null;
+      setCurrentResult((prev) => ({ ...prev, parcels }));
+      const closed = parcels.parcels.find((p) => p.sequence === (parcels.active_parcel?.sequence ?? 0) - 1);
+      setScanNotice(closed ? `Package ${closed.sequence} closed · scans now go to Package ${parcels.active_parcel?.sequence}` : null);
+    } catch (err) {
+      if ((err as { response?: unknown })?.response) nextParcelEventRef.current = null;
+      showPackFailure(err);
+    } finally { setSessionBusy(false); }
+  };
+  const [firstPackagingId, setFirstPackagingId] = useState<string | null | undefined>(undefined);
+  const handleSetPackaging = async (parcelId: string, profileId: string | null) => {
+    if (!onSetParcelPackaging || sessionBusy || scanInFlightRef.current || packComplete) return;
+    setSessionBusy(true); setScanError(null);
+    try {
+      const { parcels } = await onSetParcelPackaging(parcelId, profileId);
+      if (parcelId === '') { setFirstPackagingId(profileId); return; } // Package 1 not created yet (C02)
+      setCurrentResult((prev) => ({ ...prev, parcels }));
+    } catch (err) { showPackFailure(err); } finally { setSessionBusy(false); }
+  };
+  const activePackage = activePackageNumber(currentResult.parcels);
   const [online, setOnline] = useState(() => navigator.onLine);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -861,46 +918,23 @@ export default function PackSessionPage({
 
   // 1337 (B): identity is the order line the latest verified unit counted toward — never a SKU match.
   const active = latestUnit ? currentResult.line_items.find(line => line.lasyncro_line_item_id === latestUnit.lineId) : undefined;
+  // Desktop: packages sit under the ledger (C4 left panel). Mobile: the ledger is a sheet, so the packages and
+  // "New package" stay in the main column within thumb reach.
+  const packages = (
+    <PackPackages lines={currentResult.line_items} parcels={currentResult.parcels} profiles={profiles}
+      complete={packComplete} busy={sessionBusy || scanLoading || contentsBlocked}
+      onNewPackage={onNextParcel ? () => void handleNewPackage() : undefined}
+      onSetPackaging={onSetParcelPackaging ? (id, profile) => void handleSetPackaging(id, profile) : undefined}
+      firstPackagingId={firstPackagingId} compact />
+  );
   const contents = (
-    <Box sx={{ p: 2, bgcolor: 'var(--surface)', border: '1px solid var(--rule)', borderRadius: 2 }}>
-      <Typography variant="h6">Order contents</Typography>
-      {currentResult.line_items.map(line => {
-        const color = line.pack_scanned ? 'var(--good-ink)' : line === active ? 'var(--accent)' : 'var(--rule)';
-        return (
-          <Box key={line.lasyncro_line_item_id} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, my: 1, p: 1, borderLeft: '3px solid', borderColor: color }}>
-            {line.image_url ? <img src={line.image_url} width={44} height={44} alt="" style={{ objectFit: 'cover' }} /> : <Package size={28} />}
-            <Box sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
-              <Typography fontWeight={600}>{lineProductTitle(line)}</Typography>
-              <Typography variant="caption">{[lineVariantLabel(line, line === active ? latestUnit?.variantTitle : null), line.sku].filter(Boolean).join(' · ')}</Typography>
-            </Box>
-            {line.pack_scanned && <CheckCircle size={16} color={color} />}
-            <Typography variant="body2">{packedUnits(line)}/{requiredUnits(line)}</Typography>
-          </Box>
-        );
-      })}
+    // Single flow: the full ledger (per-line counts and P1/P2 allocation) is one tap away in a sheet.
+    <Box data-testid="pack-contents-sheet" sx={{ p: { xs: 2, md: 3 }, width: '100%', maxWidth: 720, mx: 'auto', boxSizing: 'border-box' }}>
+      <PackContentsLedger lines={currentResult.line_items} parcels={currentResult.parcels} activeLineId={active?.lasyncro_line_item_id ?? null} />
     </Box>
   );
-  return (
-    <ExecutionSessionShell workflowLabel="PACK" workflowAsHeading testId="pack-session-shell"
-      backAriaLabel="Pack mode" onExit={handleBack} exitDisabled={scanLoading || sessionBusy || problemLoading}
-      sourceLabel={currentResult.order?.external_order_id ? '#' + currentResult.order.external_order_id.replace(/^#/, '') : '#' + currentResult.lasyncro_order_id.slice(0, 8).toUpperCase()}
-      positionLabel={currentResult.pick_batch_id ? 'Batch ' + currentResult.pick_batch_id.slice(0, 8).toUpperCase() : ''}
-      progressLabel={scannedCount + ' of ' + totalCount + ' packed'}
-      bars={currentResult.line_items.map(line => line.pack_scanned ? 'done' : packedUnits(line) ? 'current' : 'idle')}
-      headerAccessory={<WmsConnectionBadge isOnline={online} queuedCount={0} />}
-      map={desktop ? contents : null} desktopMapLayout={desktop}
-      footer={<Box sx={{ width: '100%', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, maxHeight: '35dvh', overflowY: 'auto' }}>
-        {!desktop && <Button onClick={() => setContentsOpen(true)}>Order contents</Button>}
-      {/* PROBLEM CENTER */}
-      <Button size="small" startIcon={<AlertTriangle size={14} />}
-        disabled={packComplete || scanLoading || problemLoading}
-        onClick={() => setProblemDialogOpen(true)}
-        sx={{ color: 'text.secondary', fontSize: 12 }}>
-        Report a problem
-      </Button>
-
-      {/* PRINT STATUS — invoice and shipping label reported separately */}
-      {(() => {
+  // PRINT STATUS — invoice and shipping label reported separately
+  const printStatus = (() => {
         const failed = invoiceNeedsAttention(invoiceState) || labelState === 'failed' || labelState === 'reconcile' || labelState === 'blocked';
         const busy = invoiceState === 'printing' || labelState === 'requesting';
         // 029: labels are handled outside SynchroFlow (purchasing disabled), also for an order found already packed.
@@ -916,8 +950,8 @@ export default function PackSessionPage({
         // 1337 (B): theme tokens keep body-ink text on a tinted surface — readable in light and dark mode.
         return (
           <Box data-testid="pack-status-banner" data-tone={failed ? 'attention' : 'ok'} sx={{
-            display: 'flex', flex: '1 1 300px', alignItems: 'center', gap: 1,
-            p: 1, borderRadius: 1.5, flexWrap: 'wrap',
+            display: 'flex', flex: '0 0 auto', alignItems: 'center', gap: 1,
+            px: 1.5, py: 1, borderRadius: 1.5, flexWrap: 'wrap',
             bgcolor: failed ? 'var(--accent-ghost)' : 'var(--confirm-ghost)',
             border: '1px solid',
             borderColor: failed ? 'var(--accent-border)' : 'var(--confirm-border)',
@@ -933,7 +967,13 @@ export default function PackSessionPage({
               {labelState === 'pending' && !packedOnServer &&
                 (labelPurchasingEnabled ? 'Shipping label follows the last verified item' : 'Shipping label is created outside SynchroFlow')}
               {labelState === 'requesting' && 'Pack complete — getting shipping label…'}
-              {labelState === 'done' && 'Shipping label opened'}
+              {labelState === 'done' && (labelOutcome?.status === 'not_required'
+                ? 'No shipping label needed for this delivery method'
+                : labelOutcome?.status === 'dispatched'
+                  ? `Shipping label${labelOutcome.count > 1 ? `s (${labelOutcome.count})` : ''} sent to ${labelOutcome.printerName} — check the printout`
+                  : labelOutcome?.status === 'opened'
+                    ? `Shipping label${labelOutcome.count > 1 ? `s (${labelOutcome.count})` : ''} opened — print from the browser`
+                    : 'Shipping label opened')}
               {labelState === 'failed' &&
                 'Shipping label failed — no label was confirmed. Retry reuses any label already purchased for this order.'}
             </Typography>
@@ -944,8 +984,15 @@ export default function PackSessionPage({
             )}
             {labelState === 'blocked' && (
               <Alert severity="error" sx={{ width: '100%', py: 0.25, fontSize: 12 }}>
-                {labelBlockedMessage} No label was bought. Fix this before requesting the label again — a retry cannot succeed until it is corrected.
+                {labelBlockedMessage} No label was bought.{labelMeasurementNeed ? '' : ' Fix this before requesting the label again — a retry cannot succeed until it is corrected.'}
               </Alert>
+            )}
+            {labelState === 'blocked' && labelMeasurementNeed && onRecordParcelMeasurement && (
+              <ParcelMeasurementPrompt parcelSequence={labelMeasurementNeed.sequence} missing={labelMeasurementNeed.missing}
+                onSubmit={async (m) => {
+                  await onRecordParcelMeasurement(orderId, labelMeasurementNeed.parcelId, m);
+                  await requestLabel();
+                }} />
             )}
             {labelState === 'blocked' && nextOrder && <Box sx={{ width: '100%', display: 'flex', justifyContent: 'flex-end' }}>{nextOrder}</Box>}
             {external && (
@@ -984,28 +1031,44 @@ export default function PackSessionPage({
             )}
           </Box>
         );
-      })()}
-
+      })();
+  return (
+    <ExecutionSessionShell workflowLabel="PACK" workflowAsHeading testId="pack-session-shell"
+      backAriaLabel="Pack mode" onExit={handleBack} exitDisabled={scanLoading || sessionBusy || problemLoading}
+      sourceLabel={currentResult.order?.external_order_id ? '#' + currentResult.order.external_order_id.replace(/^#/, '') : '#' + currentResult.lasyncro_order_id.slice(0, 8).toUpperCase()}
+      positionLabel={currentResult.pick_batch_id ? 'Batch ' + currentResult.pick_batch_id.slice(0, 8).toUpperCase() : ''}
+      progressLabel={scannedCount + ' of ' + totalCount + ' packed'}
+      bars={currentResult.line_items.map(line => line.pack_scanned ? 'done' : packedUnits(line) ? 'current' : 'idle')}
+      headerAccessory={<WmsConnectionBadge isOnline={online} queuedCount={0} />}
+      map={null} desktopMapLayout={false} contentMaxWidth={760}
+      footer={<Box sx={{ width: '100%', maxWidth: 712, mx: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+        {/* Secondary actions, both quiet and always in reach: the order's contents and the exception path. */}
+        <Button aria-label="Order contents" variant="outlined" onClick={() => setContentsOpen(true)}
+          sx={{ flex: { xs: 1, sm: '0 0 auto' }, minHeight: 44, px: 2, whiteSpace: 'nowrap', borderRadius: '12px', borderColor: 'var(--rule-2)',
+            color: 'var(--ink)', textTransform: 'none', fontWeight: 600 }}>
+          Contents{activePackage ? ` · Package ${activePackage}` : ''}
+        </Button>
+        <Button data-testid="pack-report-problem" variant="outlined" startIcon={<AlertTriangle size={16} />}
+          disabled={packComplete || scanLoading || problemLoading}
+          onClick={() => setProblemDialogOpen(true)}
+          sx={{ flex: { xs: 1, sm: '0 0 auto' }, minHeight: 44, px: 2, whiteSpace: 'nowrap', borderRadius: '12px', textTransform: 'none', fontWeight: 600,
+            color: 'var(--ink-2)', borderColor: 'var(--rule-2)', '&:hover': { borderColor: 'var(--accent)', color: 'var(--accent-text)', bgcolor: 'var(--accent-ghost)' } }}>
+          Report a problem
+        </Button>
       </Box>}
       overlay={<>
-        <Drawer sx={{ zIndex: theme.zIndex.modal + 1 }} anchor="bottom" open={!desktop && contentsOpen} onClose={() => setContentsOpen(false)}>
+        <Drawer sx={{ zIndex: theme.zIndex.modal + 1 }} anchor="bottom" open={contentsOpen} onClose={() => setContentsOpen(false)}>
           {contents}
-          <Button onClick={() => setContentsOpen(false)}>Close contents</Button>
+          <Button onClick={() => setContentsOpen(false)} sx={{ mb: 2, mx: 'auto', display: 'flex', textTransform: 'none' }}>Close contents</Button>
         </Drawer>
-      {/* BACK NAV GUARD */}
-      <Dialog open={backNavDialogOpen} onClose={() => setBackNavDialogOpen(false)}>
-        <DialogTitle>Abandon pack session?</DialogTitle>
-        <DialogContent>
-          <Typography variant="body2">
-            {scannedCount} of {totalCount} items confirmed for this order.
-            Leaving now requires re-scanning all items on return.
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setBackNavDialogOpen(false)}>Stay</Button>
-          <Button color="error" onClick={onComplete}>Abandon</Button>
-        </DialogActions>
-      </Dialog>
+      {/* C04 — EXIT: the Stow exit pattern. Scans, package contents and packaging are committed server-side and
+          resume on return; leaving does not release the order (Release order is a separate action). */}
+      <ReceiveExitSheet open={backNavDialogOpen} eyebrow="Leave pack" title="Progress is" accent="saved."
+        body={`${scannedCount} of ${totalCount} items are packed. Exiting keeps them, their packages and packaging; this order stays assigned to you and resumes where you left off.`}
+        onDismiss={() => setBackNavDialogOpen(false)}>
+        <ReceiveCta onClick={() => setBackNavDialogOpen(false)}>Keep packing</ReceiveCta>
+        <ReceiveCta tier="secondary" onClick={() => { setBackNavDialogOpen(false); onComplete(); }}>Back to Warehouse</ReceiveCta>
+      </ReceiveExitSheet>
 
       {/* MANUAL FALLBACK (UQ-07) — owner/admin only, reasoned, audited server-side */}
       <Dialog open={manualOpen} onClose={() => setManualOpen(false)} fullWidth maxWidth="xs">
@@ -1153,7 +1216,9 @@ export default function PackSessionPage({
       </Dialog>
 
       </>}>
-      <Typography variant="h4" component="h1">
+      {/* C02: invoice / shipping-label status sits at the top of the task panel, with its reprint action. */}
+      {printStatus}
+      <Typography variant="h4" component="h1" sx={{ fontSize: { xs: 18, md: 20 }, fontWeight: 600, textAlign: 'center', color: 'var(--ink-2)' }}>
         {checkState === 'checking' ? 'Checking registration' : checkState === 'failed' ? 'Registration could not be verified' : packComplete ? 'Packing complete' : contentsBlocked ? 'Packing paused' : !online ? 'Reconnect to scan' : 'Scan item label'}
       </Typography>
       {/* 1337 (A): unresolved document/label warnings of earlier orders stay visible until dismissed. */}
@@ -1164,34 +1229,7 @@ export default function PackSessionPage({
         </Alert>
       ))}
       {/* 1337 (B): per-unit progression in the main column — visible at every breakpoint, no drawer needed. */}
-      {checkState === 'ready' && <PackUnitProgress lines={currentResult.line_items} latest={latestUnit} />}
-      <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 2 }}>
-        {onRefreshOrder && <Button size="small" disabled={sessionBusy || scanLoading} onClick={async () => {
-          setSessionBusy(true);
-          const epoch = recoveryEpochRef.current;
-          try {
-            const next = await onRefreshOrder(); setCurrentResult(next);
-            reconcileMissedInvoice(next.invoice_printed === true,
-              next.line_items.some((li) => (li.packed_quantity ?? 0) > 0 || li.pack_scanned));
-            if (epoch === recoveryEpochRef.current) { setRecoveryRequired(false); setScanError(null); }
-          }
-          catch (err) {
-            if (packErrorCode(err) === 'PACK_ORDER_ALREADY_PACKED') {
-              // Server truth: this order is packed. Keep its identity on screen, never run the label request from
-              // here (finishStartedRef), and expose invoice recovery explicitly.
-              finishStartedRef.current = true;
-              setPackedOnServer(true);
-              setPackComplete(true);
-              reconcileMissedInvoice(false, true);
-            }
-            showPackFailure(err);
-          } finally { setSessionBusy(false); }
-        }}>Refresh order</Button>}
-        {onRelease && <Button size="small" disabled={sessionBusy || scanLoading || packComplete} onClick={async () => {
-          setSessionBusy(true);
-          try { await onRelease(); onComplete(); } catch (err) { showPackFailure(err); } finally { setSessionBusy(false); }
-        }}>Release order</Button>}
-      </Box>
+      {checkState === 'ready' && <PackUnitProgress lines={currentResult.line_items} latest={latestUnit} flow />}
       {custodyRequired && <Alert severity="warning" sx={{ mb: 2 }}>
         Confirm that you physically have this order's items before continuing.
         <Button disabled={sessionBusy || !onAcknowledgeCustody} onClick={async () => {
@@ -1225,9 +1263,16 @@ export default function PackSessionPage({
       )}
 
       {/* SCAN INPUT — one scanner: LSU- (exact) or product barcode (generic) */}
-      <Paper variant="outlined" sx={{ p: 2, mb: 2, borderRadius: 2 }}>
-        <ScanInput hint={scanHint} onSubmit={handleScan}
-          disabled={!online || (!desktop && contentsOpen) || problemDialogOpen || manualOpen || backNavDialogOpen || (packComplete ? !nextScanReady : contentsBlocked) || sessionBusy || scanLoading || labelState === 'requesting'} />
+      {/* One surface per panel: the scanner sits directly on the task panel (no nested bordered box). */}
+      <Box data-testid="pack-scan-zone" sx={{ '& > .MuiTypography-caption, & > .MuiTypography-overline': { textAlign: 'center' } }}>
+        {!packComplete && activePackage !== null && (
+          <Typography variant="overline" data-testid="pack-active-package"
+            sx={{ display: 'block', color: 'var(--accent-text)', lineHeight: 1.4, mb: 0.75 }}>
+            Scanning into Package {activePackage}
+          </Typography>
+        )}
+        <ScanInput hint={scanHint} onSubmit={handleScan} loading={scanLoading}
+          disabled={!online || contentsOpen || problemDialogOpen || manualOpen || backNavDialogOpen || (packComplete ? !nextScanReady : contentsBlocked) || sessionBusy || scanLoading || labelState === 'requesting'} />
         {!packComplete && !contentsBlocked && (lsuOutstanding > 0 || genericOutstanding > 0) && (
           <Typography variant="caption" color="text.secondary" data-testid="pack-requirement"
             sx={{ display: 'block', mt: 1 }}>
@@ -1265,7 +1310,39 @@ export default function PackSessionPage({
             Product barcode unreadable?
           </Button>
         )}
-      </Paper>
+      </Box>
+      {packages}
+      {/* Refresh / Release are recovery tools, not part of the normal scan flow: shown only while Pack is blocked
+          (lost response, custody, decision, problem cycle, registration check). Handlers and endpoints unchanged. */}
+      {contentsBlocked && (
+      <Box data-testid="pack-order-actions" sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', justifyContent: 'center', '& button': { color: 'var(--ink-3)', textTransform: 'none', fontSize: 13 } }}>
+        {onRefreshOrder && <Button size="small" disabled={sessionBusy || scanLoading} onClick={async () => {
+          setSessionBusy(true);
+          const epoch = recoveryEpochRef.current;
+          try {
+            const next = await onRefreshOrder(); setCurrentResult(next);
+            reconcileMissedInvoice(next.invoice_printed === true,
+              next.line_items.some((li) => (li.packed_quantity ?? 0) > 0 || li.pack_scanned));
+            if (epoch === recoveryEpochRef.current) { setRecoveryRequired(false); setScanError(null); }
+          }
+          catch (err) {
+            if (packErrorCode(err) === 'PACK_ORDER_ALREADY_PACKED') {
+              // Server truth: this order is packed. Keep its identity on screen, never run the label request from
+              // here (finishStartedRef), and expose invoice recovery explicitly.
+              finishStartedRef.current = true;
+              setPackedOnServer(true);
+              setPackComplete(true);
+              reconcileMissedInvoice(false, true);
+            }
+            showPackFailure(err);
+          } finally { setSessionBusy(false); }
+        }}>Refresh order</Button>}
+        {onRelease && <Button size="small" disabled={sessionBusy || scanLoading || packComplete} onClick={async () => {
+          setSessionBusy(true);
+          try { await onRelease(); onComplete(); } catch (err) { showPackFailure(err); } finally { setSessionBusy(false); }
+        }}>Release order</Button>}
+      </Box>
+      )}
 
       {checkState === 'failed' && <Button onClick={() => void refreshRegistration()}>Check registration</Button>}
       {checkState === 'ready' && recovery?.cycle_state === 'open' && recovery.reports.map((r, i) =>

@@ -12,6 +12,7 @@ import {
   httpSetOwnerDecision,
   httpGetReturnJob,
   httpAddManualReturnLine,
+  httpScanReturn,
 } from './returnJobs.controller.js';
 import { authenticateToken } from '@lasyncro/backend-core/middleware/auth.middleware.js';
 import { requireFt2 } from '../../middleware/require-ft2.middleware.js';
@@ -45,6 +46,13 @@ router.patch('/settings',
 );
 
 // ── Return Jobs — operator workflow (mobile + web) ────────────────────────────
+
+// This operation can both create and claim a return. Preserve both permissions.
+router.post('/scan',
+  authenticateToken, requireFt2, requireCapability('returns.intake'),
+  requireAction('returns:job:create'), requireAction('returns:job:process'),
+  httpScanReturn
+);
 
 router.get('/jobs',
   authenticateToken, requireFt2, requireCapability('returns.intake'), requireAction('returns:read'),

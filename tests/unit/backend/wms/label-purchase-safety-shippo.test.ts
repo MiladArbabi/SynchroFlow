@@ -12,11 +12,13 @@ const INPUT = {
   shopId: 1, lasyncroOrderId: '11111111-1111-1111-1111-111111111111', pickBatchId: null,
   recipientName: 'R', recipientPhone: '+15555550100', recipientState: 'CA', address1: '1 St', address2: null,
   city: 'C', postalCode: '90210', countryCode: 'US', weightGrams: 500, orderNumber: 'LB4',
+  // S3: a purchase carries the parcel's reliable measurement and the selected service (no defaults).
+  parcel: { weightGrams: 500, lengthMm: 200, widthMm: 150, heightMm: 100 }, service: { kind: 'service', code: 'usps_priority' },
   senderAddress: { name: 'S', street1: '1 S', street2: null, city: 'S', state: 'NY', postalCode: '10001', countryCode: 'US', phone: '+15555550101', email: 's@example.com' },
 } as GenerateLabelInput;
 const RATES = { rates: [
-  { object_id: 'rate_cheap', amount: '5.00', currency: 'USD', provider: 'USPS', carrier_account: 'ca_1' },
-  { object_id: 'rate_next', amount: '7.00', currency: 'USD', provider: 'UPS', carrier_account: 'ca_2' },
+  { object_id: 'rate_cheap', amount: '5.00', currency: 'USD', provider: 'USPS', carrier_account: 'ca_1', servicelevel: { token: 'usps_priority' } },
+  { object_id: 'rate_next', amount: '7.00', currency: 'USD', provider: 'UPS', carrier_account: 'ca_2', servicelevel: { token: 'usps_priority' } },
 ] };
 
 function fakeFetch(firstTransaction: () => any) {

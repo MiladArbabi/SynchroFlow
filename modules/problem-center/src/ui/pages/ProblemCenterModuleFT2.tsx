@@ -22,7 +22,7 @@ import {
 } from 'react';
 import { Box, useMediaQuery } from '@mui/material';
 import { ArrowRight, Check, Search } from 'lucide-react';
-import { ModuleErrorBoundary, ModuleLoadingSkeleton } from '@lasyncro/shared/ui';
+import { FilterChipGroup, ModuleErrorBoundary, ModuleLoadingSkeleton } from '@lasyncro/shared/ui';
 import {
   PACK_PROBLEM_LABEL,
   STAGES,
@@ -35,6 +35,7 @@ import {
   lineName,
   packOrderRef,
   resolutionLabel,
+  shippingOrderLabel,
   type Bucket,
   type PackCycle,
   type Filters,
@@ -44,11 +45,12 @@ import {
   type ProblemTask,
   type QueueItem,
   type RecoverySync,
+  type ShippingProblem,
   type StageKey,
   type StatusFilter,
 } from './problemCenterModel.js';
 
-export type { ProblemTask, PackDecisionItem, PackDecisionCopy, RecoverySync, PackCycle, PackCycleLine, PackCycleRegistration } from './problemCenterModel.js';
+export type { ProblemTask, PackDecisionItem, PackDecisionCopy, RecoverySync, PackCycle, PackCycleLine, PackCycleRegistration, ShippingProblem } from './problemCenterModel.js';
 export { lineName, packOrderRef, PACK_PROBLEM_LABEL } from './problemCenterModel.js';
 
 /** Host-rendered Pack cycle journey: body in the detail scroll, footer in the action bar. */
@@ -103,8 +105,34 @@ export type ProblemCenterModuleFT2Props = {
   renderPackCycleDetail?: (cycle: PackCycle) => PackCycleDetailParts;
   /** A host operation is in flight: keep the current selection. */
   selectionLocked?: boolean;
+  /**
+   * SF-S8-FIND-REPLACEMENT-001 — a deep link asked for one specific queue
+   * entry (e.g. the global Replacement Finder entry resolving a scan to its
+   * exception). Honoured once, only while that entry is selectable; the host
+   * is told when it has been consumed so the URL can be cleaned up.
+   */
+  requestedKey?: string | null;
+  onRequestedKeyConsumed?: () => void;
   /** SF-PACK-UX-1337 (C): optional shortcut from the resolution notice into Pack (never required). */
   onReturnToPack?: (batchId: string) => void;
+  // ── SF-SHIP-S6: shipping exceptions in the one canonical queue ──
+  /** GET /wms/problem-center/shipping items. Absent = not loaded yet. */
+  shippingProblems?: ShippingProblem[];
+  /** The shipping endpoint's own can_resolve (wms:writeback:resolve). */
+  canResolveShipping?: boolean;
+  /** The shipping read failed and produced no list — never shown as "nothing wrong". */
+  shippingIsError?: boolean;
+  /** A shipping retry is in flight. */
+  shippingIsFetching?: boolean;
+  /** Retry the shipping read only (the projection is refreshed by onRefresh). */
+  onRetryShipping?: () => void;
+  /**
+   * Existing writeback resolution (POST /wms/orders/:id/shopify-writeback/:attemptId/resolve).
+   * Resolves to the operator notice for the outcome the host received.
+   */
+  onResolveShipping?: (problem: ShippingProblem, action: 'reconcile' | 'acknowledge', note: string) => Promise<string | void>;
+  /** Open the existing surface that resolves the condition. */
+  onOpenShipping?: (target: 'handover' | 'outbound') => void;
 };
 
 const TONE: Record<Bucket, { bg: string; fg: string; border: string }> = {
@@ -128,6 +156,14 @@ const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
   { value: 'resolved', label: 'Completed' },
 ];
 
+/** Stage chips: every stage the queue can hold, Shipping included. */
+const STAGE_OPTIONS: { key: 'all' | StageKey; label: string }[] = [
+  { key: 'all', label: 'All stages' },
+  ...STAGES.map((s) => ({ key: s.key as 'all' | StageKey, label: s.label })),
+];
+const STATUS_CHIP_OPTIONS: { key: StatusFilter; label: string }[] =
+  STATUS_OPTIONS.map((o) => ({ key: o.value, label: o.label }));
+
 const EMPTY_FILTERS: Filters = { q: '', stage: 'all', status: 'open', mine: false };
 const FOCUS_RING = { outline: '2px solid var(--accent)', outlineOffset: '2px' };
 const EYEBROW = { fontSize: 11, fontWeight: 500, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)' } as const;
@@ -146,6 +182,8 @@ const sameAction = (a: ItemAction, b: ItemAction) => {
   if (a.kind === 'resolve' && b.kind === 'resolve') return a.action === b.action;
   if (a.kind === 'pack_decision' && b.kind === 'pack_decision') return a.status === b.status;
   if (a.kind === 'open_stow' && b.kind === 'open_stow') return a.stowTaskId === b.stowTaskId;
+  if (a.kind === 'shipping_resolve' && b.kind === 'shipping_resolve') return a.action === b.action;
+  if (a.kind === 'shipping_open' && b.kind === 'shipping_open') return a.target === b.target;
   return false;
 };
 
@@ -210,6 +248,8 @@ function Section({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function whatHappened(item: QueueItem): string {
+  // Shipping: the server owns the operator copy for each condition.
+  if (item.shipping) return item.shipping.message;
   if (item.cycle) {
     const c = item.cycle;
     const problems = c.lines.map((l) => `${(PACK_PROBLEM_LABEL[l.exception_type] ?? item.type).toLowerCase()} (${lineName(l)})`).join(', ');
@@ -238,6 +278,15 @@ function receiveBlockReason(t: ProblemTask): string | null {
 }
 
 function facts(item: QueueItem): { k: string; v: string }[] {
+  if (item.shipping) {
+    const p = item.shipping;
+    return [
+      { k: 'Order', v: p.external_order_id ?? shortId(p.lasyncro_order_id) },
+      { k: 'Stage', v: 'Shipping' },
+      { k: 'Problem', v: item.type },
+      { k: 'Attempt', v: p.attempt_id ? shortId(p.attempt_id) : '—' },
+    ];
+  }
   if (item.cycle) {
     const c = item.cycle;
     const regs = c.outbound_registrations ?? [];
@@ -278,6 +327,7 @@ function facts(item: QueueItem): { k: string; v: string }[] {
 }
 
 function timeline(item: QueueItem, now: number): { text: string; t: string }[] {
+  if (item.shipping) return [{ text: `Detected at Shipping · ${item.type}`, t: `${fmtAge(item.createdAt, now)} ago` }];
   if (item.cycle) return [{ text: `Reported at Pack · ${item.type}`, t: `${fmtAge(item.createdAt, now)} ago` }];
   if (item.decision) return [{ text: `Decision requested · ${item.type}`, t: `${fmtAge(item.createdAt, now)} ago` }];
   const t = item.task!;
@@ -300,6 +350,9 @@ function ProblemCenterModuleFT2Inner({
   data, settlementRecovery, settlementSuspended=false, isLoading, isError, isRefreshing = false, updatedAt, onResolve, onRefresh, canResolve = false, canDecideLoss = false,
   currentUserId = null, packDecisions, onPackDecision, packDecisionCopy, onOpenStowTask,
   packCycles, renderPackCycleDetail, selectionLocked = false, onStartShortageRecovery, onReturnToPack,
+  requestedKey = null, onRequestedKeyConsumed,
+  shippingProblems, canResolveShipping = false, shippingIsError = false, shippingIsFetching = false,
+  onRetryShipping, onResolveShipping, onOpenShipping,
 }: ProblemCenterModuleFT2Props) {
   const [custodySelection,setCustodySelection] = useState<CustodyItem|null>(null);
   const currentCustodySelection=data?.custody?.find(item=>item.kind===custodySelection?.kind&&item.id===custodySelection?.id&&item.lasyncro_unit_id===custodySelection?.lasyncro_unit_id&&item.problem_bin_location===custodySelection?.problem_bin_location)??null;
@@ -310,6 +363,8 @@ function ProblemCenterModuleFT2Inner({
   const [note, setNote] = useState('');
   const [pending, setPending] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  /** Per-item outcome copy from a completed action (shipping reconcile/acknowledge). */
+  const [notices, setNotices] = useState<Record<string, string>>({});
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -495,11 +550,14 @@ function ProblemCenterModuleFT2Inner({
     const opts = {
       canResolve, canDecideLoss, currentUserId,
       canStartShortageRecovery: !!onStartShortageRecovery,
-      recoverySync: data.recovery_sync ?? null
+      recoverySync: data.recovery_sync ?? null,
+      canResolveShipping: canResolveShipping && !!onResolveShipping,
     };
     // One entry per Pack cycle; only the tasks a cycle claims are folded into it.
-    return buildQueue(data.tasks, packCycles ?? [], packDecisions ?? [], opts, packDecisionCopy);
-  }, [data, packCycles, packDecisions, packDecisionCopy, canResolve, canDecideLoss, currentUserId, onStartShortageRecovery]);
+    // Shipping exceptions join the same queue; they are never folded into anything.
+    return buildQueue(data.tasks, packCycles ?? [], packDecisions ?? [], opts, packDecisionCopy, shippingProblems ?? []);
+  }, [data, packCycles, packDecisions, packDecisionCopy, canResolve, canDecideLoss, currentUserId, onStartShortageRecovery,
+    shippingProblems, canResolveShipping, onResolveShipping]);
 
   const visible = useMemo(() => filterAndSort(allItems, filters), [allItems, filters]);
   // Actions are submitted only for an item visible in the CURRENT queue.
@@ -514,11 +572,25 @@ function ProblemCenterModuleFT2Inner({
     .filter((i) => i.cycle?.resolved_locally).flatMap((i) => i.cycle!.claimed_problem_task_ids ?? [])), [allItems]);
   const selectable = useCallback((i: QueueItem) =>
     !i.cycle?.resolved_locally && !(i.task && resolvedClaims.has(i.task.problem_task_id)), [resolvedClaims]);
+  // A deep-linked entry wins over the default first-selectable pick, but only
+  // while it is really present and selectable — a stale link never hijacks the
+  // queue, and never suppresses the normal selection.
+  const requestedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!requestedKey || requestedRef.current === requestedKey) return;
+    const target = visible.find((i) => i.key === requestedKey && selectable(i));
+    if (!target && !hasData) return; // data not in yet — try again on the next pass
+    requestedRef.current = requestedKey;
+    if (target) setSelectedKey(target.key);
+    onRequestedKeyConsumed?.();
+  }, [requestedKey, visible, selectable, hasData, onRequestedKeyConsumed]);
+
   useEffect(() => {
     if (selectedKey !== null) return;
+    if (requestedKey && requestedRef.current !== requestedKey) return;
     const first = visible.find(selectable);
     if (first) setSelectedKey(first.key);
-  }, [selectedKey, visible, selectable]);
+  }, [selectedKey, visible, selectable, requestedKey]);
 
   const selected = selectedKey ? allItems.find((i) => i.key === selectedKey) ?? null : null;
   // A just-resolved Pack cycle (host receipt) stays on screen with its success
@@ -559,7 +631,34 @@ function ProblemCenterModuleFT2Inner({
     const live = visibleRef.current.find((i) => i.key === item.key);
     if (!live || !live.actions.some((a) => sameAction(a, action))) return;
     if (action.kind === 'open_stow') { onOpenStowTask?.(action.stowTaskId); return; }
+    if (action.kind === 'shipping_open') { onOpenShipping?.(action.target); return; }
     if (action.kind === 'resolve' && action.unavailable) return;
+    if (action.kind === 'shipping_resolve') {
+      // The existing writeback resolve endpoint, through the host. Acknowledge
+      // must carry what the owner confirmed in Shopify.
+      const text = note.trim();
+      if (!onResolveShipping || !canResolveShipping) return;
+      if (action.noteRequired && text === '') return;
+      actionInFlight.current = true;
+      setPending(item.key);
+      setErrors(({ [item.key]: _cleared, ...rest }) => rest);
+      setNotices(({ [item.key]: _old, ...rest }) => rest);
+      try {
+        const outcome = await onResolveShipping(item.shipping!, action.action, text);
+        if (mounted.current) {
+          setConfirm(null);
+          setNote('');
+          if (typeof outcome === 'string' && outcome) setNotices((n) => ({ ...n, [item.key]: outcome }));
+        }
+      } catch (err) {
+        if (mounted.current) setErrors((e) => ({ ...e, [item.key]: actionErrorMessage(err) }));
+      } finally {
+        try { await onRefresh(); } catch { /* the stale notice reports a failed refresh */ }
+        actionInFlight.current = false;
+        if (mounted.current) setPending(null);
+      }
+      return;
+    }
     const shortage = action.kind === 'resolve' &&
       action.action === 'start_shortage_recovery';
 
@@ -589,11 +688,12 @@ function ProblemCenterModuleFT2Inner({
       actionInFlight.current = false;
       if (mounted.current) setPending(null);
     }
-  }, [canResolve, note, onOpenStowTask, onPackDecision, onRefresh, onResolve, onStartShortageRecovery]);
+  }, [canResolve, canResolveShipping, note, onOpenShipping, onOpenStowTask, onPackDecision, onRefresh, onResolve,
+    onResolveShipping, onStartShortageRecovery]);
 
   const run = useCallback((item: QueueItem, action: ItemAction) => {
     if (pending) return;
-    if (action.kind !== 'open_stow' && action.confirm && confirm?.key !== item.key) {
+    if (action.kind !== 'open_stow' && action.kind !== 'shipping_open' && action.confirm && confirm?.key !== item.key) {
       setConfirm({ key: item.key, action });
       setNote('');
       return;
@@ -647,6 +747,9 @@ function ProblemCenterModuleFT2Inner({
     const isPending = pending === item.key;
     const error = errors[item.key];
     const confirming = confirm?.key === item.key ? confirm.action : null;
+    const requiresNote = confirming?.kind === 'shipping_resolve' && confirming.noteRequired === true;
+    const noteLabel = confirming?.kind === 'shipping_resolve' && confirming.noteLabel ? confirming.noteLabel : 'Note (optional)';
+    const noteMissing = requiresNote && note.trim() === '';
     const primary = item.actions.find((a) => a.tone === 'primary');
     const others = item.actions.filter((a) => a !== primary);
     const t = item.task;
@@ -661,6 +764,8 @@ function ProblemCenterModuleFT2Inner({
           ? 'An owner or admin decides how this exception is resolved.'
           : item.state === 'investigating'
             ? 'Replacement search is underway. The exception stays open until it is resolved.'
+            : item.shipping
+              ? 'This exception is derived from current state and clears by itself once the condition is resolved. Nothing is recorded here.'
             : item.state === 'needs_investigation'
               ? (t && receiveBlockReason(t)) ?? 'No verified safe resolution exists for this exception type. Investigate on the floor; it stays open until resolved.'
               : null;
@@ -675,7 +780,8 @@ function ProblemCenterModuleFT2Inner({
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
               <StateChip item={item} />
               <Box component="span" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
-                {fmtAge(item.createdAt, now)} · {item.cycle ? `Order ${packOrderRef(item.cycle)}` : item.mine ? 'Assigned to you' : item.task?.assigned_operator_id ? 'Assigned' : 'Unassigned'}
+                {/* Shipping exceptions have no assignment — show the order, never an invented assignment state. */}
+                {fmtAge(item.createdAt, now)} · {item.shipping ? shippingOrderLabel(item.shipping) : item.cycle ? `Order ${packOrderRef(item.cycle)}` : item.mine ? 'Assigned to you' : item.task?.assigned_operator_id ? 'Assigned' : 'Unassigned'}
               </Box>
             </Box>
             <Box component="h2" sx={{ m: 0, fontSize: 20, fontWeight: 600, lineHeight: 1.25, letterSpacing: '-0.01em', color: 'var(--ink)' }}>{item.name}</Box>
@@ -752,6 +858,9 @@ function ProblemCenterModuleFT2Inner({
           {error && (
             <Box role="alert" sx={{ fontSize: 13, lineHeight: 1.5, color: 'var(--critical-text)', px: 1.5, py: 1.25, borderRadius: '8px', border: '1px solid var(--critical-border)', bgcolor: 'var(--critical-ghost)' }}>{error}</Box>
           )}
+          {notices[item.key] && (
+            <Box role="status" data-testid="pc-action-notice" sx={{ fontSize: 13, lineHeight: 1.5, color: 'var(--ink-2)', px: 1.5, py: 1.25, borderRadius: '8px', bgcolor: 'var(--bg-2)' }}>{notices[item.key]}</Box>
+          )}
           {isPending && <Box role="status" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>Saving and refreshing…</Box>}
 
           {item.cycle ? (
@@ -760,7 +869,7 @@ function ProblemCenterModuleFT2Inner({
                 Resolve this Pack problem from the Pack recovery journey.
               </Box>
             )
-          ) : confirming && confirming.kind !== 'open_stow' ? (
+          ) : confirming && confirming.kind !== 'open_stow' && confirming.kind !== 'shipping_open' ? (
             <Box
               role="group"
               aria-label="Confirm action"
@@ -768,10 +877,12 @@ function ProblemCenterModuleFT2Inner({
               sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}
             >
               <Box sx={{ fontSize: 13, lineHeight: 1.5, color: 'var(--ink)' }}>{confirming.confirm}</Box>
+              {/* Most decisions take an optional note; a shipping acknowledge
+                  records what the owner actually verified, so it is required. */}
               <Box
                 component="input"
-                aria-label="Note (optional)"
-                placeholder="Note (optional)"
+                aria-label={noteLabel}
+                placeholder={noteLabel}
                 value={note}
                 disabled={isPending}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setNote(e.target.value)}
@@ -779,7 +890,7 @@ function ProblemCenterModuleFT2Inner({
               />
               <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
                 <ActionButton ref={keepOpenRef} tone="secondary" disabled={isPending} onClick={() => setConfirm(null)}>Keep open</ActionButton>
-                <ActionButton tone={confirming.tone === 'primary' ? 'primary' : 'destructive'} disabled={isPending} onClick={() => run(item, confirming)}>
+                <ActionButton tone={confirming.tone === 'primary' ? 'primary' : 'destructive'} disabled={isPending || noteMissing} onClick={() => run(item, confirming)}>
                   {confirming.label}
                 </ActionButton>
               </Box>
@@ -872,30 +983,11 @@ function ProblemCenterModuleFT2Inner({
               component="input"
               type="search"
               aria-label="Search exceptions"
-              placeholder="Search SKU, unit, bin"
+              placeholder="Search order, SKU, unit, bin"
               value={filters.q}
               onChange={(e: ChangeEvent<HTMLInputElement>) => setFilters((f) => ({ ...f, q: e.target.value }))}
               sx={{ ...CONTROL, width: 200, pl: '32px', pr: 1.5, fontWeight: 400, color: 'var(--ink)' }}
             />
-          </Box>
-          <Box
-            component="select"
-            aria-label="Stage"
-            value={filters.stage}
-            onChange={(e: ChangeEvent<HTMLSelectElement>) => setFilters((f) => ({ ...f, stage: e.target.value as 'all' | StageKey }))}
-            sx={{ ...CONTROL, px: 1.25 }}
-          >
-            <option value="all">All stages</option>
-            {STAGES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
-          </Box>
-          <Box
-            component="select"
-            aria-label="Status"
-            value={filters.status}
-            onChange={(e: ChangeEvent<HTMLSelectElement>) => setFilters((f) => ({ ...f, status: e.target.value as StatusFilter }))}
-            sx={{ ...CONTROL, px: 1.25 }}
-          >
-            {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </Box>
           <Box
             component="button"
@@ -913,12 +1005,48 @@ function ProblemCenterModuleFT2Inner({
         </Box>
       </Box>
 
+      {/* ── STAGE / STATUS FILTERS ───────────────────────────────
+          The shared canonical FilterChipGroup (@lasyncro/shared/ui), the exact
+          component and styling the Outbound ledger uses. Stage and status are
+          separate dimensions and stack vertically, left-aligned with the
+          panels below. */}
+      <Box sx={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 1 }}>
+        <FilterChipGroup
+          label="Stage"
+          options={STAGE_OPTIONS}
+          active={filters.stage}
+          onSelect={(stage) => setFilters((f) => ({ ...f, stage }))}
+        />
+        <FilterChipGroup
+          label="Status"
+          options={STATUS_CHIP_OPTIONS}
+          active={filters.status}
+          onSelect={(status) => setFilters((f) => ({ ...f, status }))}
+        />
+      </Box>
+
       {stale && (
         <Box role="status" sx={{ flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, px: 1.75, py: 1, borderRadius: '8px', border: '1px solid var(--warning-border)', bgcolor: 'var(--warning-ghost)', fontSize: 13, color: 'var(--warning-text)' }}>
           <span>
             Couldn&apos;t refresh. Showing the queue as of {updatedAt ? new Date(updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'the last update'} — it may be out of date.
           </span>
           <ActionButton tone="secondary" disabled={isRefreshing} onClick={() => void onRefresh()}>{isRefreshing ? 'Retrying…' : 'Retry'}</ActionButton>
+        </Box>
+      )}
+
+      {/* SF-SHIP-S6: a failed shipping read is never silent — an empty queue must
+          not be read as "no shipping problems". Same guarantee as before, now
+          inside the one canonical queue. */}
+      {shippingIsError && shippingProblems == null && (
+        <Box role="status" data-testid="pc-shipping-error" sx={{ flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, px: 1.75, py: 1, borderRadius: '8px', border: '1px solid var(--critical-border)', bgcolor: 'var(--critical-ghost)', fontSize: 13, color: 'var(--critical-text)' }}>
+          <span>
+            Shipping problems could not be loaded. Shipping exceptions are not shown, so this queue is not proof that there are none.
+          </span>
+          {onRetryShipping && (
+            <ActionButton tone="secondary" disabled={shippingIsFetching} onClick={() => onRetryShipping()}>
+              {shippingIsFetching ? 'Retrying…' : 'Try again'}
+            </ActionButton>
+          )}
         </Box>
       )}
 
@@ -1020,7 +1148,7 @@ function ProblemCenterModuleFT2Inner({
                         <Box component="span" sx={{ flex: '1 1 auto', minWidth: 0, display: 'flex', gap: 1, whiteSpace: 'nowrap', overflow: 'hidden' }}>
                           <Box component="span" sx={{ flex: 'none', color: 'var(--ink-2)', fontWeight: 500 }}>{it.stageLabel}</Box>
                           <Box component="span" sx={{ flex: 'none', fontVariantNumeric: 'tabular-nums', color: aged ? 'var(--accent-text)' : 'var(--ink-3)' }}>{fmtAge(it.createdAt, now)}</Box>
-                          <Box component="span" sx={{ flex: 'none', fontVariantNumeric: 'tabular-nums' }}>Qty {it.qty}</Box>
+                          {it.qty > 0 && <Box component="span" sx={{ flex: 'none', fontVariantNumeric: 'tabular-nums' }}>Qty {it.qty}</Box>}
                           {it.location && <Box component="span" sx={{ flex: 'none', color: 'var(--ink-2)' }}>{it.location}</Box>}
                           <Box component="span" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.type}</Box>
                         </Box>

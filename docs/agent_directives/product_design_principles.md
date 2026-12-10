@@ -31,6 +31,35 @@ Win the Shopify-first SMB warehouse market through exceptional ease of understan
 11. **Scanner-first interactions where operationally appropriate.** Keep scanning focused on the active operational task, with clear feedback and an accessible supported fallback.
 12. **Self-Service by Design.** Enable users to understand, complete and recover from supported workflows through intuitive UX and appropriate self-service guidance, with human support when necessary.
 
+## Binding rule — canonical component reuse
+
+Ratified 2026-12-09 (SF-S8-FIND-REPLACEMENT-001). This is a binding rule, not
+a preference: it applies to every new or reworked surface and is verified in
+review alongside principles 5 and 8.
+
+- **Never hand-build a surface a canonical component already owns.** Shells,
+  controls and inputs come from the shared library; a native MUI primitive is
+  used only where no canonical equivalent exists.
+- **The canonical set, by purpose:**
+  | Purpose | Use |
+  |---|---|
+  | Entity/task modal shell | `EntityDetailModal` (`@lasyncro/shared/ui`) — header, subtitle, body, `footerActions`, and `entityId: null` to suspend |
+  | Confirming an irreversible step | `DecisionConfirmationModal` |
+  | Buttons and text actions | `ActionButton` / `TextLink` |
+  | Scanner input | `ScannerField` (`modules/wms/src/ui/components`) |
+  | Warehouse spatial presentation | `IsometricCanvas`, with its own selection, pulse and `destinationHighlight` grammar |
+  | Filter chips | `FilterChipGroup` |
+- **Reusing the shell does not relax behavioural guarantees.** Focus order,
+  suspension, and close/dismiss guards for pending or uncertain operations are
+  preserved exactly when a surface migrates onto a canonical component. A
+  pending consequential operation stays undismissable.
+- **A bespoke variant needs a recorded reason.** If the canonical component
+  genuinely cannot express the need, extend it rather than forking it, and
+  record why in the issue contract.
+- **Semantic treatments are reused, not re-invented.** For example a confirmed
+  spatial target takes `IsometricCanvas`'s existing green `destinationHighlight`
+  tone rather than a new colour.
+
 ## Applied patterns
 
 These patterns apply principles 2, 4 and 7 and are implemented in Opening Inventory (#1341):

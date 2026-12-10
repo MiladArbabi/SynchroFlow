@@ -427,7 +427,7 @@ function UnitLabelCoverageSection() {
 // SHOP-REV-01j: product_label added by migration 0136 — LSP- product
 // identity labels. Without it here the role is unassignable in the UI and
 // printViaQz finds no default printer, silently falling back to a tab.
-type PrinterRole = 'unit_label' | 'invoice' | 'problem_label' | 'location_label' | 'product_label' | 'general';
+type PrinterRole = 'unit_label' | 'invoice' | 'problem_label' | 'location_label' | 'product_label' | 'shipping_label' | 'general';
 type ConnectionType = 'usb' | 'wifi' | 'bluetooth';
 const ROLE_LABELS: Record<PrinterRole, string> = {
   unit_label:     'Unit labels (LSU-)',
@@ -435,6 +435,8 @@ const ROLE_LABELS: Record<PrinterRole, string> = {
   problem_label:  'Problem bin labels',
   location_label: 'Location labels (bin/lane)',
   product_label:  'Product labels (LSP-)',
+  // S3-6 (migration 0255): carrier shipping labels printed from Pack.
+  shipping_label: 'Shipping labels (carrier)',
   general:        'General',
 };
 
@@ -444,6 +446,7 @@ const ROLE_COLORS: Record<PrinterRole, string> = {
   problem_label:  '#EAB308',
   location_label: '#3B82F6',
   product_label:  '#A855F7',
+  shipping_label: '#F97316',
   general:        'var(--ink-3)',
 };
 

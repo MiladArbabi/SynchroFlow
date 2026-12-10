@@ -23,6 +23,7 @@ import { handleOrderCancelled } from './handlers/handleOrderCancelled.js';
 import { prepareOrderUpdate, attributeOrderUpdate, handleOrderUpdated } from './handlers/handleOrderUpdated.js';
 import { handleRefundCreated } from './handlers/handleRefundCreated.js';
 import { handleInventoryLevelUpdate } from './handlers/handleInventoryLevelUpdate.js';
+import { handleInventoryItemUpdated } from './handlers/handleInventoryItemUpdated.js';
 import { handleProductCreated } from './handlers/handleProductCreated.js';
 import { handleProductUpdated } from './handlers/handleProductUpdated.js';
 import { handleProductDeleted } from './handlers/handleProductDeleted.js';
@@ -172,12 +173,8 @@ WebhookRouter.register({
 WebhookRouter.register({
   integration: 'shopify',
   eventType: 'inventory_items/update',
-  handle: async (envelope) => {
-    console.info('[SHOPIFY_INVENTORY_ITEM_METADATA_EVENT]', {
-      shopDomain: envelope.shopDomain,
-      eventId: envelope.eventId
-    });
-  },
+  // S3-3: applies Shopify measurement metadata (weight, requires_shipping), fenced by updated_at.
+  handle: handleInventoryItemUpdated,
 });
 
 // Catalog sync — new and updated Shopify products ingested automatically

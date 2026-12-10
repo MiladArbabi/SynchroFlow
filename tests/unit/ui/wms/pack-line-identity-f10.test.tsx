@@ -94,14 +94,15 @@ describe('Hero and thumbnails identity', () => {
     expect(hero).toHaveTextContent('Large · MCS · LSU-L');
     expect(hero.querySelector('img')).toBeNull(); // missing image fallback
     const titles = screen.getAllByTestId('pack-unit-thumb').map((t) => t.getAttribute('title'));
-    expect(titles).toEqual(['Merino Crew Sweater · Small · not verified yet', 'Wool Beanie · not verified yet']);
+    // SF-SHIP-S2 single flow: thumbnails cover every unit, including the hero's own (verified) slot.
+    expect(titles).toEqual(['Merino Crew Sweater · Small · not verified yet', 'Merino Crew Sweater · Large · verified', 'Wool Beanie · not verified yet']);
     expect(screen.getByTestId('pack-unit-progress')).toHaveAttribute('aria-label', '1 of 3 units verified');
   });
 
   it('a refused scan leaves progress and identity unchanged', async () => {
     setup(base, jest.fn().mockRejectedValue(new Error('pack_context_mismatch')));
     await scan('LSU-X');
-    expect(screen.queryByTestId('pack-unit-hero')).toBeNull();
+    expect(screen.getByTestId('pack-unit-hero')).toHaveAttribute('data-verified', 'false'); // still the next unit to scan
     expect(screen.getByTestId('pack-unit-progress')).toHaveAttribute('aria-label', '0 of 3 units verified');
   });
 

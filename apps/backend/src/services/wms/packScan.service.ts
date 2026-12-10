@@ -13,6 +13,7 @@ import {
   finalizeOrderParcels,
   readOrderParcels,
   type ParcelReadiness,
+  type OrderParcelView,
   type ParcelRef,
 } from './packParcel.service.js';
 import { meterPackedOrder } from '../billing/packOrderMetering.service.js';
@@ -145,6 +146,8 @@ export interface PackScanInput {
    * batch row lock before any read that could lead to a write.
    */
   packSessionId: unknown;
+  /** S3 C02: packaging chosen for Package 1 before its first scan (validated; else the shop default applies). */
+  firstPackagingProfileId?: unknown;
 }
 
 /** Server-confirmed per-line Pack progress (snake_case for API responses). */
@@ -191,6 +194,8 @@ export interface PackScanResult {
   parcel: ParcelRef | null;
   /** S1 (F1): contents finality only; physical closure and dispatch readiness are never inferred. */
   parcel_readiness: ParcelReadiness | null;
+  /** S2: the order's full parcel view after this scan (same transaction); null for a legacy order. */
+  parcels: OrderParcelView | null;
 }
 
 export interface PackClosureResult {
@@ -663,7 +668,7 @@ export async function confirmPackScan(
   const parcel = await allocateScanToParcel(trx, {
     shopId, batchId: pickBatchId, orderId: lasyncroOrderId, sessionId: packSession.id, userId: scannedBy,
     scanId, lineItemId: lasyncroLineItemId!, unitId: lasyncroUnitId ?? null, quantity: quantityConfirmed,
-    verificationEpoch, reverifiedUnit: reverifiedPackedUnit,
+    verificationEpoch, reverifiedUnit: reverifiedPackedUnit, firstPackagingProfileId: input.firstPackagingProfileId,
   });
 
   // 10. UQ-07 provenance — append-only operator audit, written in THIS
@@ -828,5 +833,6 @@ export async function confirmPackScan(
       ? { id: allocatedParcel.id, sequence: allocatedParcel.sequence, status: allocatedParcel.status, closure_basis: allocatedParcel.closure_basis }
       : null,
     parcel_readiness: parcelView?.readiness ?? null,
+    parcels: parcelView,
   };
 }

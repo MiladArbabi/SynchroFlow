@@ -146,3 +146,29 @@
     transition-duration: 0s !important;
   }
 }
+
+
+/* S8: platform connections belong to the sidenav. */
+[data-testid="platform-connections"] .shopify-connection-badge {
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 36px;
+  white-space: normal;
+  text-align: left;
+}
+
+[data-testid="platform-connections"] .shopify-connection-badge strong {
+  display: inline;
+}
+
+.shopify-connection-badge[data-compact="true"] {
+  width: 36px;
+  min-height: 36px;
+  justify-content: center;
+  padding: 0;
+}
+
+.shopify-connection-badge[data-compact="true"] > span {
+  display: none;
+}

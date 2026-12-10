@@ -233,7 +233,8 @@ describe('R5 — completed only after the confirmed recovery Stow', () => {
       recovery_stow_task_id: STOW_ID, recovery_stow_status: 'completed', recovery_stow_location_code: 'A-02-06',
     })]);
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'resolved' } });
+    fireEvent.click(within(screen.getByRole('group', { name: 'Status' }))
+      .getByRole('button', { name: 'Completed' }));
     fireEvent.click(queueOptions()[0]);
 
     expect(within(detail()).getAllByText('Recovered').length).toBeGreaterThan(0);
@@ -244,7 +245,8 @@ describe('R5 — completed only after the confirmed recovery Stow', () => {
   it('a discarded unit is completed without any credit claim', () => {
     renderModule([base({ status: 'resolved', resolution_action: 'discard', resolved_at: '2026-11-02T08:00:00.000Z', unit_status: 'discarded' })]);
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'resolved' } });
+    fireEvent.click(within(screen.getByRole('group', { name: 'Status' }))
+      .getByRole('button', { name: 'Completed' }));
     fireEvent.click(queueOptions()[0]);
 
     expect(within(detail()).getByTestId('pc-inventory')).toHaveTextContent(/never added to inventory/);
@@ -428,7 +430,7 @@ describe('R9 — keyboard and accessible controls', () => {
   it('filters are labelled; indicators expose and toggle their filter state', () => {
     renderModule([heldRecoverable, awaitingStow]);
 
-    expect(screen.getByRole('combobox', { name: 'Stage' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Stage' })).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: /Assigned to me/ })).toHaveAttribute('aria-checked', 'false');
     const awaiting = screen.getByRole('button', { name: 'Awaiting action: 1' });
     expect(awaiting).toHaveAttribute('aria-pressed', 'false');

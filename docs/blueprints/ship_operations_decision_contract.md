@@ -1,6 +1,6 @@
 # SF-SHIP-OPERATIONS-001 — Parcel-aware Pack and automated shipping lifecycle
 
-- **Status:** product/design workshop closed; D01–D09 (including D03A/B/C) owner-approved and ratified on 2026-12-07. S1 implementation GREEN on targeted local PostgreSQL verification only (uncommitted, unreleased); S1 final certification is pending canonical-CI neighbor-regression attribution, CI execution of the ATTEMPT 3 corrections and independent certification; S2–S8 not started. No implementation certification, live provider acceptance, migration or release authorization is implied.
+- **Status:** product/design workshop closed; D01–D09 (including D03A/B/C) owner-approved and ratified on 2026-12-07. Roadmap status refreshed 2026-12-10 (SF-S8-E2E-ACCEPTANCE-001): S1–S7 owner-accepted on local verification (uncommitted, unreleased); S8 — Unified UX is in implementation with S8.1 browser acceptance partially executed and S8.2–S8.4 redesigns not started. Ratified decisions D01–D09 are unchanged by this refresh. No implementation certification, live provider acceptance, migration or release authorization is implied, and canonical-CI certification remains outstanding.
 - **Repository:** SynchroFlow (LaSyncro); workshop source baseline `a74b4d04b516d7c42dd0f521e553d86b2d4244d1`. This is source attribution, not an assertion of the current deployment configuration.
 - **Authority:** this is the forward product decision contract for parcel-aware Pack and post-Pack shipping. The [WMS E2E reference](wms_end_to_end_decision_contract.md) remains the source-backed implementation map and preserves prior certified decisions and the 2026-12-07 order-amendment boundary. The [engineering workflow](../agent_directives/engineering_workflow.md) and [product design principles](../agent_directives/product_design_principles.md) govern execution. This contract supersedes earlier proposals for a dedicated Ship workflow, order-equals-parcel assumptions, and conflicting historical design proposals only within this scope; it does not rewrite current implementation evidence or reopen certified modules.
 - **Canonical UX reference:** [owner-supplied Pack Session Proposal, C4 — Multiple products and packages](references/pack_session_proposal_c4.html#c4). Original HTML preserved as a reference, not executable production code. Only the packaging concept and agreed UX rules are ratified; other historical proposals in the HTML are not. The original export references `support.js` (not supplied), remote fonts, and contains malformed markup in C4; it is not guaranteed to render identically standalone. The operative C4 contract is restated below so it is usable without the export runtime.
@@ -91,7 +91,7 @@ Targets (not validated commercial claims): higher correctly packed parcels per o
 | S7 — Returns cascade | Parcel-linked expected returns and existing physical recovery. |
 | S8 — Unified UX | Outbound and Ops Console integration, contextual navigation and coherent existing workspaces. |
 
-All milestones are pending. Sequence is dependency-driven; keep intermediate releases safe and compatible, and do not activate incomplete paid-purchase/dispatch paths. Confirm concrete dependencies and proportionate acceptance evidence at each milestone. No new scope, standalone transport platform, mandatory Ship session, indiscriminate provider expansion, redesign of certified modules, advanced 3D carton optimization or AI carrier optimization. Packaging recommendations may use reliable existing data; advanced optimization is excluded. No new merchant-facing scope implied by this record.
+S1–S7 are accepted on local verification and S8 is in progress (see Status); none is CI-certified or released. Sequence is dependency-driven; keep intermediate releases safe and compatible, and do not activate incomplete paid-purchase/dispatch paths. Confirm concrete dependencies and proportionate acceptance evidence at each milestone. No new scope, standalone transport platform, mandatory Ship session, indiscriminate provider expansion, redesign of certified modules, advanced 3D carton optimization or AI carrier optimization. Packaging recommendations may use reliable existing data; advanced optimization is excluded. No new merchant-facing scope implied by this record.
 
 ### S1 rulings — F1–F4 (owner-ratified 2026-12-07)
 
@@ -142,6 +142,14 @@ These gates apply to native Shopify Shipping. A1 adds no milestone and no prereq
   - https://shopify.dev/docs/api/admin-graphql
   - https://help.shopify.com/en/manual/fulfillment/shopify-shipping
 
+### Amendment A2 — S6 closure deferrals (owner-approved 2026-12-09)
+
+Recorded at SF-SHIP-S6-CLOSURE-001. A2 adds no milestone and no new scope; it only fixes where three already-identified items are owed.
+
+- **Carrier/service-specific monitoring thresholds — deferred.** S6 monitoring stays shop-level: `shop_shipping_rules` (collection overdue, initial movement, transit stall) applies uniformly to every carrier and service. Per-carrier and per-service thresholds are out of S6 and are not implied by it.
+- **Carrier-provided ETAs — deferred.** S6 derives delivery-deadline exceptions from `order_delivery_commitments` only. Carrier-supplied ETAs are not ingested, stored or displayed, and no screen may present an estimated delivery date as carrier truth.
+- **Problem Center detail compactness and remaining layout refinements — deferred to S8.** Shipping exceptions are queue items of the one canonical Problem Center queue as of S6. The remaining presentation work — detail-panel compactness and the outstanding layout refinements — belongs to S8 "Unified UX", alongside the already-binding S8 requirements (Problem Center filter unification, exact Outbound styling reuse, symmetrical geometry and a scroll-free desktop layout).
+
 ## 3. Source baseline and reusable evidence
 
 Source-backed workshop findings at the named SHA (not new tests or runtime certification):
@@ -171,3 +179,56 @@ These are traceability/verification anchors derived from approved decisions, not
 ## 5. Next executable engineering action
 
 Start **S1 — Parcel infrastructure** with a focused read-only AUDIT against the actual clean worktree/main baseline. Confirm current schema, Pack scan/settlement/exception/replacement ownership, order-amendment boundary, label purchase identity, dispatch and Shopify fulfillment dependencies; identify the minimal additive/reusable parcel contract and migration compatibility. Produce S1 scope, risk classification, regression/acceptance contract and exact implementation boundary under the engineering workflow. No S2–S8 implementation, provider charges, migrations or releases until their applicable authorization and gates. Previously ratified product decisions do not need to be reopened unless a concrete material contradiction is found.
+
+## S8.1C — Canonical Replacement Finder (narrowed)
+
+Owner-ratified: 2026-12-09. Narrowed by owner clarification the same day
+(SF-S8-FIND-REPLACEMENT-001 ATTEMPT 2), which supersedes the original
+"Global Find Replacement and controlled pickup" wording below it.
+
+**Purpose.** Find Replacement serves an EXISTING order exception from Pick or
+Pack, with the order's remaining items held in the Problem Bin. One canonical
+Finder is shared by every entry context.
+
+- Opened within the known order exception context.
+- Scan LSP/EAN and verify the exact variant against the affected order line.
+  Exact variant identity is sufficient; no schema expansion.
+- Left: canonical `IsometricCanvas` highlighting eligible stock.
+  Right: matching available quantities and locations.
+  Location selection is synchronized between both panels.
+- Take item → verify physical location and unit identity → confirm acquisition
+  through the existing `acquirePackReplacement()`.
+- Existing exception resolution, custody, recovery and Pack resumption rules
+  are preserved unchanged.
+- Global Free Scan entry uses the SAME shared map/list panels. **Discovery is
+  independent of order exceptions** (owner clarification, ATTEMPT 4): scanning
+  a variant always shows its matching warehouse stock and physical locations,
+  distinguishing available from unavailable quantities, even with zero
+  outstanding exceptions. **Take item remains restricted to an eligible order
+  exception** and keeps the existing acquisition authority and verification —
+  the global entry discovers and routes, it never acquires.
+- The topnav Free Scan trigger is icon-only at all viewport widths, with its
+  tooltip and accessible name carrying the label and a coarse-pointer touch
+  target preserved.
+
+**Decisions.**
+
+- **B1 — Out of scope.** Stock transfers and generic operational deductions are
+  excluded. There is no movement authority for an order-free withdrawal of good
+  stock, and none is introduced: the only available movement types would be
+  `manual_adjustment` or `shrinkage`, i.e. the arbitrary deduction this
+  contract forbids. Free Stow remains the sole stock-transfer path, unchanged.
+- **B2 — Context is supplied, never chosen; discovery is unconditional.** The
+  existing order exception supplies purpose and destination. There is no
+  purpose selector and no destination selector. A global scan always discovers
+  the variant's stock, and separately resolves the open exception contexts for
+  it; the operator picks which order, and the Finder then opens with full
+  cycle scope. Zero contexts suppresses Take item, never discovery.
+- **B3 — Task-specific operational map at Core+.** The Finder's map is
+  task-scoped warehouse GEOMETRY only, served with the replacement discovery
+  it belongs to. It carries no stock, occupancy or inspection payload, so it
+  does not unlock the broader Growth+ Inventory Live Map. This follows the
+  GH-1222 precedent that read-only geometry is operational infrastructure.
+
+**Supersedes** the exception-first-only global Finder proposal, and the
+purpose/destination selection model of the original S8.1C text.

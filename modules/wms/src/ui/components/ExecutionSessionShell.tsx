@@ -48,6 +48,11 @@ export interface ExecutionSessionShellProps {
   map: ReactNode;
   /** Map and task as two equal panels; everything task-related stays on the right. */
   desktopMapLayout: boolean;
+  /** Pack only (S2 C01): on desktop the two panels fill the viewport height and a wider max width instead of
+   * being vertically centred. Off by default — other workflows keep their layout. */
+  fillViewport?: boolean;
+  /** Pack only (S2 single flow): desktop max width of the single task column (default 600). */
+  contentMaxWidth?: number;
   footer?: ReactNode;
   overlay: ReactNode;
   children: ReactNode;
@@ -68,11 +73,14 @@ export function ExecutionSessionShell({
   exitDisabled,
   map,
   desktopMapLayout,
+  fillViewport = false,
+  contentMaxWidth,
   footer,
   overlay,
   children,
 }: ExecutionSessionShellProps) {
   const hasDesktopMapColumn = Boolean(map && desktopMapLayout);
+  const fill = fillViewport && hasDesktopMapColumn;
   return (
     <Box
       data-testid={testId}
@@ -193,10 +201,10 @@ export function ExecutionSessionShell({
         <Box
           sx={{
             width: '100%',
-            maxWidth: hasDesktopMapColumn ? 1240 : { xs: '100%', md: 600 },
-            m: { xs: 0, md: 'auto' },
+            maxWidth: fill ? 1600 : hasDesktopMapColumn ? 1240 : { xs: '100%', md: contentMaxWidth ?? 600 },
+            m: fill ? '0 auto' : { xs: 0, md: 'auto' },
             boxSizing: 'border-box',
-            flex: { xs: '1 0 auto', md: '0 0 auto' },
+            flex: fill ? '1 0 auto' : { xs: '1 0 auto', md: '0 0 auto' },
             display: 'grid',
             gridTemplateColumns: hasDesktopMapColumn ? 'minmax(0, 1fr) minmax(0, 1fr)' : 'minmax(0, 1fr)',
             gap: { xs: 1.5, md: 4 },
@@ -218,7 +226,7 @@ export function ExecutionSessionShell({
               minWidth: 0,
               ...(hasDesktopMapColumn && {
                 p: { md: 2, lg: 3 },
-                justifyContent: 'space-between',
+                justifyContent: fill ? 'flex-start' : 'space-between',
                 border: '1px solid var(--rule)',
                 borderRadius: '12px',
                 bgcolor: 'var(--surface)',

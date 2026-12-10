@@ -93,10 +93,14 @@ export interface SetLineOwnerDecisionInput {
 }
 
 export interface ScanIntakeResult {
-  returnJobId: string;
+  // null only when `ambiguous` is true: several expected packages of this order could be the one in
+  // the operator's hands, and S7 refuses to pick one for them (RC05).
+  returnJobId: string | null;
   status: string;
   isNew: boolean;
   claimedByOther: boolean;
+  ambiguous?: boolean;
+  candidates?: Array<{ returnJobId: string; parcelSequence: number | null }>;
 }
 
 // ─── Create: Undelivered Return, from Carrier Webhook ─────────────────────────
@@ -119,6 +123,7 @@ export interface CreateReturnJobFromCarrierEventInput {
   shopId: number;
   lasyncroOrderId: string;
   triggeringParcelTrackingEventId: string;
+  shipmentTrackingId?: string;
   notes?: string;
 }
 
@@ -143,12 +148,12 @@ export interface CreateReturnJobFromCarrierEventInput {
 //
 // Still exported as a standalone-callable function (trx omitted) for
 // any future caller that isn't already inside a transaction.
-export interface CreateReturnJobFromCarrierEventInput {
-  shopId: number;
-  lasyncroOrderId: string;
-  triggeringParcelTrackingEventId: string;
-  notes?: string;
-}
+//
+// S7 (SF-SHIP-S7-RETURNS-CASCADE-001): shipmentTrackingId names the
+// tracking row the 'returned' event landed on, so the specific dispatched
+// package can be identified where reliable evidence exists. It stays
+// OPTIONAL — a caller without that evidence takes the order-level path,
+// which is the honest fallback, not an error.
 
 export interface CreateManualReturnLineInput {
   shopId: number;
@@ -341,26 +346,220 @@ export async function createUndeliveredReturnJob(
   });
 }
 
+/**
+ * S7 / RC02 — which dispatched package is this carrier return expected back from?
+ *
+ * Two evidence sources, strongest first, and both must name EXACTLY ONE package:
+ *   1. pack_parcel_departures — the package whose own departure was recorded against this tracking row.
+ *   2. the unreleased label claim that bought this tracking row (carrier_label_attempt_parcels).
+ *
+ * Zero or several candidates return null, which is the order-level fallback (RC06). Nothing is guessed:
+ * a return is never attributed to a package the evidence does not single out.
+ */
+interface ExpectedParcelEvidence {
+  parcelId: string;
+  pickBatchId: string;
+  basis: 'departure' | 'label_claim';
+}
+
+async function resolveExpectedParcel(
+  qb: Knex | Knex.Transaction,
+  input: { shopId: number; lasyncroOrderId: string; shipmentTrackingId: string }
+): Promise<ExpectedParcelEvidence | null> {
+  const { shopId, lasyncroOrderId, shipmentTrackingId } = input;
+
+  const departures = await qb('pack_parcel_departures')
+    .where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId, shipment_tracking_id: shipmentTrackingId })
+    .distinct('parcel_id', 'pick_batch_id');
+
+  if (departures.length === 1) {
+    return { parcelId: departures[0].parcel_id, pickBatchId: departures[0].pick_batch_id, basis: 'departure' };
+  }
+  if (departures.length > 1) {
+    console.warn('[RETURN_EXPECTED_PARCEL_AMBIGUOUS_DEPARTURES]', { shopId, lasyncroOrderId, shipmentTrackingId, candidates: departures.length });
+    return null;
+  }
+
+  // RC02: a claim row alone proves nothing — an attempt in 'intent'/'calling'/'uncertain' may never
+  // have produced a label, a voided one no longer governs the parcel, and a test booking never leaves
+  // the building (shipConfirmation refuses its dispatch). Only a purchased, unvoided, genuine label on
+  // a package that was really closed can identify the package a carrier returned. Mirrors S5's
+  // departedTracking join.
+  const claims = await qb('carrier_label_attempt_parcels as c')
+    .join('carrier_label_purchase_attempts as a', 'a.id', 'c.attempt_id')
+    .join('order_shipment_tracking as t', 't.id', 'a.shipment_tracking_id')
+    .join('pack_parcels as p', function joinParcel() {
+      this.on('p.id', '=', 'c.parcel_id').andOn('p.shop_id', '=', 'c.shop_id');
+    })
+    .where({ 'c.shop_id': shopId, 'c.lasyncro_order_id': lasyncroOrderId, 'a.shipment_tracking_id': shipmentTrackingId })
+    .where('a.state', 'purchased')
+    .whereNull('a.voided_at')
+    .where('t.test_label', false)
+    .where('p.status', 'closed')
+    .whereNull('c.released_at')
+    .distinct('c.parcel_id', 'p.pick_batch_id');
+
+  if (claims.length === 1) {
+    return { parcelId: claims[0].parcel_id, pickBatchId: claims[0].pick_batch_id, basis: 'label_claim' };
+  }
+  if (claims.length > 1) {
+    console.warn('[RETURN_EXPECTED_PARCEL_AMBIGUOUS_LABELS]', { shopId, lasyncroOrderId, shipmentTrackingId, candidates: claims.length });
+  }
+  return null;
+}
+
+/**
+ * S7 / RC02 — append-only snapshot of what that package was verified to hold at Pack time.
+ *
+ * Reuses S5's certified aggregation: contents of the order's CURRENT pack verification epoch only
+ * (shipConfirmation.service.ts's dispatchedLineQuantities). Exact LSU rows stay one unit each, generic
+ * counts stay summed counts, and a package with no contents evidence gets no rows — never a default,
+ * a conversion or an invented quantity. This is expectation, not receipt: inventory still moves only
+ * through the existing physical return-line cascade.
+ */
+async function snapshotExpectedContents(
+  qb: Knex | Knex.Transaction,
+  input: { shopId: number; returnJobId: string; parcelId: string; lasyncroOrderId: string }
+): Promise<number> {
+  const { shopId, returnJobId, parcelId, lasyncroOrderId } = input;
+
+  const ows = await qb('order_warehouse_status')
+    .where({ lasyncro_order_id: lasyncroOrderId })
+    .first(qb.raw("to_jsonb(order_warehouse_status)->>'pack_verification_epoch' AS epoch") as any);
+  const epoch: string | null = (ows as any)?.epoch ?? null;
+
+  const scope = qb('pack_parcel_contents')
+    .where({ shop_id: shopId, parcel_id: parcelId, lasyncro_order_id: lasyncroOrderId })
+    .whereRaw('verification_epoch::text IS NOT DISTINCT FROM ?::text', [epoch]);
+
+  // Exact units: one row per unit (quantity is 1 by pack_parcel_contents_exact_ck — never summed, so a
+  // same-epoch duplicate allocation can never inflate it past the one physical unit it describes).
+  const exact = await scope.clone()
+    .whereNotNull('lasyncro_unit_id')
+    .distinct('lasyncro_line_item_id', 'lasyncro_unit_id');
+
+  // Generic counts: summed per line, exactly as S5 derives dispatched quantities.
+  const generic = await scope.clone()
+    .whereNull('lasyncro_unit_id')
+    .groupBy('lasyncro_line_item_id')
+    .select('lasyncro_line_item_id', qb.raw('SUM(quantity)::int AS q'));
+
+  const rows = [
+    ...exact.map((r: any) => ({
+      shop_id: shopId,
+      return_job_id: returnJobId,
+      parcel_id: parcelId,
+      lasyncro_line_item_id: r.lasyncro_line_item_id,
+      lasyncro_unit_id: r.lasyncro_unit_id,
+      expected_quantity: 1,
+      verification_epoch: epoch,
+    })),
+    ...generic.map((r: any) => ({
+      shop_id: shopId,
+      return_job_id: returnJobId,
+      parcel_id: parcelId,
+      lasyncro_line_item_id: r.lasyncro_line_item_id,
+      lasyncro_unit_id: null,
+      expected_quantity: Number(r.q),
+      verification_epoch: epoch,
+    })),
+  ];
+
+  if (rows.length === 0) return 0;
+  await qb('return_job_expected_contents').insert(rows);
+  return rows.length;
+}
+
 export async function createReturnJobFromCarrierEvent(
   input: CreateReturnJobFromCarrierEventInput,
   trx?: Knex | Knex.Transaction
 ): Promise<string> {
-  const { shopId, lasyncroOrderId, triggeringParcelTrackingEventId, notes } = input;
+  const { shopId, lasyncroOrderId, triggeringParcelTrackingEventId, shipmentTrackingId, notes } = input;
 
   const runWith = async (qb: Knex | Knex.Transaction): Promise<string> => {
-    const existing = await qb('return_jobs')
-      .where({ lasyncro_order_id: lasyncroOrderId, origin: 'undelivered_return' })
-      .whereNotIn('status', ['complete'])
-      .select('return_job_id')
+    // RC03: the triggering carrier event is this return's natural key. A replayed webhook resolves to
+    // the same parcel_tracking_events row, so this check — before any other — makes a duplicate return
+    // impossible at every status, a completed one included, with or without package identity.
+    const existingForEvent = await qb('return_jobs')
+      .where({ shop_id: shopId, triggering_parcel_tracking_event_id: triggeringParcelTrackingEventId })
+      .select('return_job_id', 'status')
       .first();
-    if (existing) {
-      console.info('[RETURN_JOB_CARRIER_EVENT_SKIPPED_EXISTING]', {
+    if (existingForEvent) {
+      console.info('[RETURN_JOB_CARRIER_EVENT_SKIPPED_REPLAY]', {
         shopId,
         lasyncroOrderId,
-        existingReturnJobId: existing.return_job_id,
         triggeringParcelTrackingEventId,
+        existingReturnJobId: existingForEvent.return_job_id,
+        existingStatus: existingForEvent.status,
       });
-      return existing.return_job_id;
+      return existingForEvent.return_job_id;
+    }
+
+    // RC02: identify the dispatched package first — the dedup key depends on whether we have one.
+    const parcel = shipmentTrackingId
+      ? await resolveExpectedParcel(qb, { shopId, lasyncroOrderId, shipmentTrackingId })
+      : null;
+
+    if (parcel) {
+      // RC03: one return per package, for the package's lifetime. A replayed event — before or after
+      // that return completed — finds the existing row. A SIBLING package of the same order is not
+      // consulted here at all, so its own return stays independently creatable and processable.
+      const existingForParcel = await qb('return_jobs')
+        .where({ shop_id: shopId, expected_from_parcel_id: parcel.parcelId })
+        .select('return_job_id', 'status')
+        .first();
+      if (existingForParcel) {
+        console.info('[RETURN_JOB_CARRIER_EVENT_SKIPPED_EXISTING_PARCEL]', {
+          shopId,
+          lasyncroOrderId,
+          parcelId: parcel.parcelId,
+          existingReturnJobId: existingForParcel.return_job_id,
+          existingStatus: existingForParcel.status,
+          triggeringParcelTrackingEventId,
+        });
+        return existingForParcel.return_job_id;
+      }
+    } else {
+      // RC04/RC06: no package identity. Reconcile against the order's OPEN return work, which is two
+      // different questions:
+      //
+      //   a. Work an operator is already doing (scan intake, or an operator-created undelivered
+      //      return) is the same physical parcel arriving. Reuse it — a second job would duplicate the
+      //      custody record and the order constraint.
+      //   b. Another carrier-created return of this order is only the same parcel if it came from the
+      //      SAME shipment. Two shipments of one order are two physical parcels, and suppressing the
+      //      second would silently lose one (RC03's "distinct returned parcels stay independent" with
+      //      the only identity this path has).
+      //
+      // Refund evidence is deliberately NOT consulted at all: a refund is a commercial fact, never
+      // proof of physical receipt, and must never suppress a legitimate carrier return.
+      const openJobs = await qb('return_jobs as rj')
+        .leftJoin('parcel_tracking_events as pte', 'pte.id', 'rj.triggering_parcel_tracking_event_id')
+        .where({ 'rj.shop_id': shopId, 'rj.lasyncro_order_id': lasyncroOrderId })
+        .whereNot('rj.status', 'complete')
+        .orderBy('rj.created_at', 'desc')
+        .select('rj.return_job_id', 'rj.origin', 'rj.status', 'rj.source', 'pte.shipment_tracking_id');
+
+      const operatorWork = openJobs.find((j: any) => j.source !== 'carrier_webhook');
+      const sameShipment = openJobs.find(
+        (j: any) =>
+          j.source === 'carrier_webhook' &&
+          (!shipmentTrackingId || j.shipment_tracking_id === shipmentTrackingId)
+      );
+      const existing = operatorWork ?? sameShipment;
+
+      if (existing) {
+        console.info('[RETURN_JOB_CARRIER_EVENT_SKIPPED_EXISTING]', {
+          shopId,
+          lasyncroOrderId,
+          existingReturnJobId: existing.return_job_id,
+          existingOrigin: existing.origin,
+          existingStatus: existing.status,
+          reconciledOn: operatorWork ? 'operator_work' : 'same_shipment',
+          triggeringParcelTrackingEventId,
+        });
+        return existing.return_job_id;
+      }
     }
 
     const order = await qb('orders')
@@ -376,13 +575,19 @@ export async function createReturnJobFromCarrierEvent(
         origin: 'undelivered_return',
         lasyncro_order_id: lasyncroOrderId,
         lasyncro_refund_execution_id: null,
-        status: 'awaiting_decision',
+        // RC01: carrier evidence creates an EXPECTED return — a package believed to be on its way back.
+        // It is not an inspected return awaiting disposition: 'expected' keeps it out of the owner
+        // decision queue (listItemsAwaitingDecision) and out of completion and disposition entirely
+        // until an operator physically receives it through the existing scan-intake path.
+        status: 'expected',
         // Closest fit of the existing UndeliveredReason enum — not
         // necessarily accurate fault attribution (migration 0123
         // usually can't say why), just the best available label.
         undelivered_reason: 'carrier_error',
         source: 'carrier_webhook',
         triggering_parcel_tracking_event_id: triggeringParcelTrackingEventId,
+        expected_from_parcel_id: parcel?.parcelId ?? null,
+        expected_from_pick_batch_id: parcel?.pickBatchId ?? null,
         claimed_by: null,
         claimed_at: null,
         notes: notes ?? null,
@@ -390,6 +595,36 @@ export async function createReturnJobFromCarrierEvent(
       .returning('return_job_id');
     const returnJobId = job.return_job_id ?? job;
 
+    const expectedLines = parcel
+      ? await snapshotExpectedContents(qb, { shopId, returnJobId, parcelId: parcel.parcelId, lasyncroOrderId })
+      : 0;
+
+    // RC04: refund evidence is reconciled, never attributed here. Nothing in a carrier return-to-sender
+    // event matches a refund to a package: not recency, not a single-package order, not the absence of
+    // package identity. The reliable match already exists elsewhere — refunds.create.ts links an
+    // arriving refund to the order's unlinked return job (WEB-RETURN-02), and an open return of any
+    // origin was reused above rather than duplicated. So this path leaves the refund alone and only
+    // records that it exists; no new matching is invented, and no money is tied to a parcel unproven.
+    const unlinkedRefunds = await qb('refund_executions as re')
+      .leftJoin('return_jobs as rj', 'rj.lasyncro_refund_execution_id', 're.lasyncro_refund_execution_id')
+      .where({ 're.lasyncro_order_id': lasyncroOrderId })
+      .whereNull('rj.return_job_id')
+      .limit(2)
+      .select('re.lasyncro_refund_execution_id');
+
+    if (unlinkedRefunds.length > 0) {
+      console.info('[RETURN_JOB_CARRIER_EVENT_REFUND_LEFT_UNLINKED]', {
+        returnJobId,
+        shopId,
+        lasyncroOrderId,
+        unlinkedRefunds: unlinkedRefunds.length,
+      });
+    }
+
+    // Unchanged from the pre-S7 contract and verified against its consumers: this constraint drives the
+    // manual `open_return_job` navigation only (decision.engine.ts) — it credits no inventory, authorizes
+    // no refund and performs no disposition, so an expected return may carry it from the moment the
+    // package is known to be coming back.
     await ensureReturnedUndeliveredConstraint(qb, {
       lasyncroOrderId,
       returnJobId,
@@ -400,6 +635,10 @@ export async function createReturnJobFromCarrierEvent(
       returnJobId,
       shopId,
       lasyncroOrderId,
+      status: 'expected',
+      expectedFromParcelId: parcel?.parcelId ?? null,
+      parcelEvidence: parcel?.basis ?? 'none',
+      expectedLines,
       triggeringParcelTrackingEventId,
     });
 
@@ -410,7 +649,17 @@ export async function createReturnJobFromCarrierEvent(
       actionType: 'return_job_create',
       entityType: 'return_job',
       entityId: returnJobId,
-      metadata: { origin: 'undelivered_return', source: 'carrier_webhook', lasyncroOrderId, triggeringParcelTrackingEventId },
+      metadata: {
+        origin: 'undelivered_return',
+        source: 'carrier_webhook',
+        status: 'expected',
+        lasyncroOrderId,
+        triggeringParcelTrackingEventId,
+        expected_from_parcel_id: parcel?.parcelId ?? null,
+        parcel_evidence: parcel?.basis ?? 'none',
+        expected_lines: expectedLines,
+        unlinked_refunds: unlinkedRefunds.length,
+      },
     });
 
     return returnJobId;
@@ -577,6 +826,11 @@ export async function completeReturnJob(
       .select('status', 'origin', 'lasyncro_refund_execution_id')
       .first();
     if (!job) throw new Error(`[RETURN_JOB_COMPLETE] Job not found: ${returnJobId}`);
+    // RC01/RC07: an expected return has not been physically received. Completing it would close a
+    // custody record for goods nobody has inspected, on carrier evidence alone.
+    if (job.status === 'expected') {
+      throw new Error(`[RETURN_JOB_COMPLETE] Expected return not physically received — scan the parcel first`);
+    }
     if (job.status === 'awaiting_decision') {
       throw new Error(`[RETURN_JOB_COMPLETE] Job has items awaiting owner decision — cannot complete`);
     }
@@ -636,6 +890,11 @@ export async function setOwnerDecision(
       .first();
 
     if (!job) throw new Error(`[OWNER_DECISION] Job not found: ${returnJobId}`);
+    // RC07: carrier observations never authorize disposition. 'reship', 'initiate_refund' and
+    // 'write_off' all presuppose an inspected physical parcel; an expected return has none yet.
+    if (job.status === 'expected') {
+      throw new Error(`[OWNER_DECISION] Expected return not physically received — no disposition is authorized yet`);
+    }
 
     const now = new Date();
 
@@ -1050,21 +1309,60 @@ export async function listItemsAwaitingDecision(shopId: number): Promise<ReturnD
  *    claimedByOther flags if a different operator holds it, so the UI
  *    can warn rather than silently reassign.
  */
+/**
+ * Physical return intake. S7 additions (RC05/RC08):
+ *   - an EXPECTED return (created from carrier return-to-sender evidence) can be claimed here: the
+ *     physical scan is the receipt that carrier evidence alone never was, and it moves the job to
+ *     'in_progress' so the existing inspection and disposition path applies unchanged;
+ *   - when several expected packages of the same order are outstanding, the scan resolves none of
+ *     them. It reports the candidates and writes nothing; `preferredReturnJobId` lets the operator's
+ *     explicit choice come back. Picking "the newest" would attach the wrong package's expected
+ *     contents to the parcel in the operator's hands.
+ * Every pre-S7 status behaves exactly as before.
+ */
 export async function resolveOrCreateReturnJobForScan(
   shopId: number,
   lasyncroOrderId: string,
-  operatorId: number
+  operatorId: number,
+  preferredReturnJobId?: string
 ): Promise<ScanIntakeResult> {
   return withTenant(shopId, async (trx) => {
-    const existing = await trx('return_jobs')
+    // Serialize scan claims even before the first return job exists.
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [
+      `return-scan:${shopId}:${lasyncroOrderId}`,
+    ]);
+    const rows = await trx('return_jobs')
       .where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId })
       .whereNotIn('status', ['complete'])
       .orderBy('created_at', 'desc')
-      .first();
+      .select('return_job_id', 'status', 'claimed_by', 'expected_from_parcel_id')
+      .forUpdate();
 
     const now = new Date();
 
-    if (!existing) {
+    const claimExpected = async (job: any): Promise<ScanIntakeResult> => {
+      await trx('return_jobs')
+        .where({ return_job_id: job.return_job_id, shop_id: shopId })
+        .update({ status: 'in_progress', claimed_by: operatorId, claimed_at: now, updated_at: now });
+
+      await writeAuditLog(trx as Knex.Transaction, {
+        shopId,
+        operatorId,
+        actionType: 'return_job_claim',
+        entityType: 'return_job',
+        entityId: job.return_job_id,
+        metadata: { via: 'scan_intake', from_status: 'expected', expected_from_parcel_id: job.expected_from_parcel_id ?? null },
+      });
+
+      console.info('[RETURN_JOB_EXPECTED_RECEIVED]', { returnJobId: job.return_job_id, shopId, lasyncroOrderId, operatorId });
+
+      return { returnJobId: job.return_job_id, status: 'in_progress', isNew: false, claimedByOther: false };
+    };
+
+    if (rows.length === 0) {
+      if (preferredReturnJobId) {
+        throw new Error(`[RETURN_SCAN] Return job is not an open return of this order: ${preferredReturnJobId}`);
+      }
       const [job] = await trx('return_jobs')
         .insert({
           shop_id: shopId,
@@ -1094,9 +1392,67 @@ export async function resolveOrCreateReturnJobForScan(
       return { returnJobId, status: 'in_progress', isNew: true, claimedByOther: false };
     }
 
+    // An explicit operator choice wins, but only over this order's own open jobs.
+    if (preferredReturnJobId) {
+      const chosen = rows.find((r: any) => r.return_job_id === preferredReturnJobId);
+      if (!chosen) {
+        throw new Error(`[RETURN_SCAN] Return job is not an open return of this order: ${preferredReturnJobId}`);
+      }
+      if (chosen.status === 'expected') return claimExpected(chosen);
+      if (chosen.status === 'pending') {
+        await trx('return_jobs')
+          .where({ return_job_id: chosen.return_job_id, shop_id: shopId })
+          .update({ status: 'in_progress', claimed_by: operatorId, claimed_at: now, updated_at: now });
+        await writeAuditLog(trx as Knex.Transaction, {
+          shopId,
+          operatorId,
+          actionType: 'return_job_claim',
+          entityType: 'return_job',
+          entityId: chosen.return_job_id,
+          metadata: { via: 'scan_intake' },
+        });
+        return { returnJobId: chosen.return_job_id, status: 'in_progress', isNew: false, claimedByOther: false };
+      }
+      return {
+        returnJobId: chosen.return_job_id,
+        status: chosen.status,
+        isNew: false,
+        claimedByOther: chosen.claimed_by !== null && chosen.claimed_by !== operatorId,
+      };
+    }
+
+    // Preserve legacy order-level resumption, but never silently select one of several parcel returns.
+    const active = rows.find((r: any) => r.status === 'pending' || r.status === 'in_progress');
+    const expected = rows.filter((r: any) => r.status === 'expected');
+    const processable = rows.filter((r: any) => ['expected', 'pending', 'in_progress'].includes(r.status));
+    const candidates = processable.length > 1 && processable.some((r: any) => r.expected_from_parcel_id)
+      ? processable
+      : !active ? expected : [];
+    if (candidates.length > 1) {
+        const parcels = await trx('pack_parcels')
+          .where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId })
+          .select('id', 'sequence');
+        const sequenceOf = new Map(parcels.map((p: any) => [p.id, Number(p.sequence)]));
+        console.warn('[RETURN_SCAN_EXPECTED_AMBIGUOUS]', { shopId, lasyncroOrderId, candidates: candidates.length });
+        return {
+          returnJobId: null,
+          status: 'expected',
+          isNew: false,
+          claimedByOther: false,
+          ambiguous: true,
+          candidates: candidates.map((r: any) => ({
+            returnJobId: r.return_job_id,
+            parcelSequence: sequenceOf.get(r.expected_from_parcel_id) ?? null,
+          })),
+        };
+    }
+    if (!active && expected.length === 1) return claimExpected(expected[0]);
+
+    const existing = active ?? rows[0];
+
     if (existing.status === 'pending') {
       await trx('return_jobs')
-        .where({ return_job_id: existing.return_job_id })
+        .where({ return_job_id: existing.return_job_id, shop_id: shopId })
         .update({ status: 'in_progress', claimed_by: operatorId, claimed_at: now, updated_at: now });
 
       await writeAuditLog(trx as Knex.Transaction, {

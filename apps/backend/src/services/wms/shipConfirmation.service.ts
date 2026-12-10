@@ -109,6 +109,11 @@ export async function confirmShipment(
     );
   }
 
+  // SF-SHIP-S4 attempt 11: a provider TEST label never authorizes dispatch or a Shopify fulfillment.
+  const testLabel = await trx('order_shipment_tracking')
+    .where({ lasyncro_order_id: lasyncroOrderId, test_label: true }).first('id');
+  if (testLabel) throw new Error('TEST_LABEL_NOT_DISPATCHABLE');
+
   const newWarehouseStatus = partialShipment ? 'partially_shipped' : 'shipped';
 
   // 2. Transition order warehouse status → shipped/partially_shipped
@@ -279,9 +284,14 @@ export async function planShopifyWriteback(
     ).map((row: any) => [String(row.lasyncro_line_item_id), shopifyNumericId(row.external_line_item_id)])
   );
 
+  // SF-SHIP-S5.3: with package evidence, Shopify is told exactly what physically left: the verified contents of the
+  // departed packages, less what Shopify already fulfilled. The executor then requires this to equal Shopify's open
+  // fulfillment-order scope exactly; any difference is refused (no partial or excess fulfillment) and surfaced.
+  const dispatched = await dispatchedLineQuantities(trx, shopId, lasyncroOrderId);
   const expectedRemaining: Record<string, number> = {};
   for (const line of states) {
-    const remaining = Math.max(0, line.orderedQuantity - line.effective);
+    const physical = dispatched ? (dispatched.get(line.lasyncroLineItemId) ?? 0) : line.orderedQuantity;
+    const remaining = Math.max(0, physical - line.effective);
     if (remaining === 0) continue;
     const shopifyLineId = externalIds.get(line.lasyncroLineItemId);
     if (!shopifyLineId) return { kind: 'suppressed', reason: 'order_line_identity_missing' };
@@ -292,16 +302,23 @@ export async function planShopifyWriteback(
     return { kind: 'suppressed', reason: 'already_fulfilled_in_shopify' };
   }
 
-  // WM-38: tracking from the latest shipment tracking row, when one exists.
-  const tracking = await trx('order_shipment_tracking')
+  // WM-38: tracking from the latest shipment tracking row, when one exists. S5 (D6): with package evidence, every
+  // genuine tracking number of the departed packages' labels (carrier-bought or merchant-entered external labels).
+  const parcelTracking = dispatched ? await departedTracking(trx, shopId, lasyncroOrderId) : [];
+  const tracking = parcelTracking[0] ?? await trx('order_shipment_tracking')
     .where({ lasyncro_order_id: lasyncroOrderId })
     .orderBy('created_at', 'desc')
     .first('tracking_number', 'tracking_url', 'carrier_code');
+  const company = (code: string | null | undefined) => (code && code !== 'external' ? code : undefined);
   const trackingInfo: ShopifyTrackingInfo | undefined = tracking?.tracking_number
     ? {
         number: tracking.tracking_number,
         url: tracking.tracking_url ?? undefined,
-        company: tracking.carrier_code ?? undefined,
+        company: tracking.external_carrier ?? company(tracking.carrier_code),
+        ...(parcelTracking.length > 1 && {
+          numbers: parcelTracking.map((t) => t.tracking_number),
+          urls: parcelTracking.map((t) => t.tracking_url).filter((u): u is string => !!u),
+        }),
       }
     : undefined;
 
@@ -315,6 +332,43 @@ export async function planShopifyWriteback(
       trackingInfo,
     },
   };
+}
+
+/**
+ * Line quantities verified into DEPARTED packages (current Pack verification epoch), or null when the order has no
+ * package departure evidence (legacy / historical orders keep the ordered-minus-fulfilled derivation).
+ */
+async function dispatchedLineQuantities(trx: Knex.Transaction, shopId: number, lasyncroOrderId: string): Promise<Map<string, number> | null> {
+  const any = await trx('pack_parcel_departures').where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId }).first('id');
+  if (!any) return null;
+  const ows = await trx('order_warehouse_status').where({ lasyncro_order_id: lasyncroOrderId })
+    .first(trx.raw("to_jsonb(order_warehouse_status)->>'pack_verification_epoch' AS epoch"));
+  const rows = await trx('pack_parcel_contents as c')
+    .join('pack_parcel_departures as d', function joinDeparture() {
+      this.on('d.parcel_id', '=', 'c.parcel_id').andOn('d.shop_id', '=', 'c.shop_id');
+    })
+    .where({ 'c.shop_id': shopId, 'c.lasyncro_order_id': lasyncroOrderId })
+    .whereRaw('c.verification_epoch::text IS NOT DISTINCT FROM ?::text', [ows?.epoch ?? null])
+    .groupBy('c.lasyncro_line_item_id')
+    .select('c.lasyncro_line_item_id', trx.raw('SUM(c.quantity)::int AS q'));
+  return new Map(rows.map((r: any) => [String(r.lasyncro_line_item_id), Number(r.q)]));
+}
+
+/** Genuine (non-test, non-voided) tracking of the departed packages' labels, in package order. */
+async function departedTracking(trx: Knex.Transaction, shopId: number, lasyncroOrderId: string): Promise<Array<{
+  tracking_number: string; tracking_url: string | null; carrier_code: string | null; external_carrier: string | null }>> {
+  return trx('pack_parcel_departures as d')
+    .join('pack_parcels as p', 'p.id', 'd.parcel_id')
+    .join('carrier_label_attempt_parcels as c', function joinClaim() {
+      this.on('c.parcel_id', '=', 'd.parcel_id').andOn('c.shop_id', '=', 'd.shop_id');
+    })
+    .join('carrier_label_purchase_attempts as a', 'a.id', 'c.attempt_id')
+    .join('order_shipment_tracking as t', 't.id', 'a.shipment_tracking_id')
+    .where({ 'd.shop_id': shopId, 'd.lasyncro_order_id': lasyncroOrderId, 'a.state': 'purchased', 't.test_label': false })
+    .whereNull('c.released_at').whereNotNull('t.tracking_number')
+    .orderBy('p.sequence', 'asc')
+    .select('t.tracking_number', 't.tracking_url', 't.carrier_code',
+      trx.raw("CASE WHEN a.provider_api = 'external' THEN (a.resolution_evidence::jsonb)->>'carrier' END AS external_carrier"));
 }
 
 /** Locks the order anchor row (tenant predicate + caller's RLS). Re-locking in the same transaction is a no-op. */
@@ -349,15 +403,27 @@ async function surfaceMismatchAfterCommit(
     flagPhysicalCommercialMismatch(trx, { shopId, lasyncroOrderId, occurredAt, trigger }));
 }
 
-export type CarrierHandoffResult = 'shipped' | 'already_shipped' | 'not_packed';
+export type CarrierHandoffResult = 'shipped' | 'partially_shipped' | 'already_shipped' | 'not_packed' | 'ambiguous';
+
+export interface CarrierHandoffInput extends ShipConfirmationInput {
+  /** The order_shipment_tracking row the carrier movement was observed on. */
+  shipmentTrackingId?: string | null;
+  trackingNumber?: string | null;
+  carrierEventType?: string | null;
+}
 
 /**
- * Converts the first physical carrier-movement event into shipment truth.
- * The row lock makes repeated or concurrent carrier webhooks idempotent.
+ * Converts a physical carrier-movement event into departure evidence for EXACTLY the package(s) its label belongs to
+ * (SF-SHIP-S5 G1). A movement on one package's label never dispatches a sibling package.
+ *   - label claims exactly one package → that package departs (order partially/fully dispatched as derived);
+ *   - legacy order-level label, order has ≤ 1 package → unambiguous, dispatched as before;
+ *   - tracking number on more than one label, label claiming several packages, or an order-level label on a
+ *     multi-package order → 'ambiguous': nothing dispatched, an operator alert is raised.
+ * The row lock (via dispatchParcels / confirmShipment) makes repeated or concurrent carrier webhooks idempotent.
  */
 export async function confirmShipmentFromCarrierHandoff(
   trx: Knex.Transaction,
-  input: ShipConfirmationInput
+  input: CarrierHandoffInput
 ): Promise<CarrierHandoffResult> {
   await lockShipmentOrderAnchor(trx, input.shopId, input.lasyncroOrderId); // H1 lock order: orders first
   const warehouseStatus = await trx('order_warehouse_status')
@@ -372,11 +438,9 @@ export async function confirmShipmentFromCarrierHandoff(
     );
   }
 
-  if (['shipped', 'partially_shipped'].includes(warehouseStatus.status)) {
-    return 'already_shipped';
-  }
+  if (warehouseStatus.status === 'shipped') return 'already_shipped';
 
-  if (warehouseStatus.status !== 'packed') {
+  if (!['packed', 'partially_shipped'].includes(warehouseStatus.status)) {
     console.warn('[CARRIER_HANDOFF_SKIPPED_NOT_PACKED]', {
       lasyncroOrderId: input.lasyncroOrderId,
       shopId: input.shopId,
@@ -385,14 +449,184 @@ export async function confirmShipmentFromCarrierHandoff(
     return 'not_packed';
   }
 
+  const sameNumber = input.trackingNumber ? await trx('order_shipment_tracking')
+    .where({ shop_id: input.shopId, tracking_number: input.trackingNumber })
+    .count<{ n: string }[]>('id as n') : [{ n: '0' }];
+  const claimed: string[] = !input.shipmentTrackingId ? [] : await trx('carrier_label_purchase_attempts as a')
+    .join('carrier_label_attempt_parcels as c', function joinClaim() {
+      this.on('c.attempt_id', '=', 'a.id').andOn('c.shop_id', '=', 'a.shop_id');
+    })
+    .where({ 'a.shop_id': input.shopId, 'a.shipment_tracking_id': input.shipmentTrackingId, 'a.state': 'purchased' })
+    .whereNull('c.released_at')
+    .pluck('c.parcel_id');
+  const required = await requiredParcels(trx, input.shopId, input.lasyncroOrderId);
+
+  let parcelIds: string[] | null = null; // null = legacy order without packages
+  let ambiguity: string | null = null;
+  if (Number(sameNumber[0]?.n ?? 0) > 1) ambiguity = 'tracking_number_on_several_labels';
+  else if (claimed.length > 1) ambiguity = 'label_claims_several_packages';
+  else if (claimed.length === 1) parcelIds = claimed;
+  else if (required.length > 1) ambiguity = 'order_level_label_on_multi_package_order';
+  // Without the observed label's identity (direct internal callers) no package evidence is fabricated: the order-level
+  // path stays as before for a single-package order.
+  else if (required.length === 1 && input.shipmentTrackingId) parcelIds = [required[0].id];
+
+  if (ambiguity) {
+    await raiseAmbiguousHandoffAlert(trx, { ...input, reason: ambiguity });
+    console.warn('[CARRIER_HANDOFF_AMBIGUOUS]', { lasyncroOrderId: input.lasyncroOrderId, shopId: input.shopId, reason: ambiguity });
+    return 'ambiguous';
+  }
+
   await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
-  await confirmShipment(trx, input);
+  if (parcelIds === null) {
+    // D10: order packed before packages existed — unchanged order-level behaviour.
+    if (warehouseStatus.status !== 'packed') return 'already_shipped';
+    await confirmShipment(trx, { ...input, partialShipment: false });
+    return 'shipped';
+  }
 
-  console.info('[CARRIER_HANDOFF_SHIPMENT_CONFIRMED]', {
-    lasyncroOrderId: input.lasyncroOrderId,
-    shopId: input.shopId,
-    shippedAt: input.shippedAt,
+  const outcome = await dispatchParcels(trx, {
+    shopId: input.shopId, lasyncroOrderId: input.lasyncroOrderId, parcelIds, source: 'carrier',
+    shipmentTrackingId: input.shipmentTrackingId, carrierEventType: input.carrierEventType,
+    departedAt: input.shippedAt ?? new Date(),
   });
+  console.info('[CARRIER_HANDOFF_PARCEL_DEPARTED]', { lasyncroOrderId: input.lasyncroOrderId, shopId: input.shopId, parcelIds, outcome: outcome.status });
+  return outcome.status;
+}
 
-  return 'shipped';
+async function raiseAmbiguousHandoffAlert(
+  trx: Knex.Transaction,
+  input: CarrierHandoffInput & { reason: string }
+): Promise<void> {
+  await trx('alerts')
+    .insert({
+      shop_id: input.shopId,
+      alert_key: `carrier_handoff_ambiguous:${input.shipmentTrackingId ?? input.lasyncroOrderId}`,
+      source: 'carrier_webhook',
+      alert_type: 'carrier_handoff_ambiguous',
+      severity: 'warning',
+      title: 'Carrier pickup could not be matched to a package',
+      message: `The carrier reported movement for tracking ${input.trackingNumber ?? '(unknown)'}, but it cannot be tied to exactly one package `
+        + `(${input.reason.replace(/_/g, ' ')}). Nothing was marked as dispatched. Confirm the handover for the right package in Packed orders.`,
+      entity_id: input.lasyncroOrderId,
+      entity_type: 'order',
+      category: 'revenue_at_risk',
+      audience: 'all',
+      is_active: true,
+    })
+    .onConflict(['shop_id', 'alert_key'])
+    .ignore();
+}
+
+// ── S5.1 parcel departure evidence ─────────────────────────────────────────────
+
+export interface RequiredParcel { id: string; sequence: number; pick_batch_id: string }
+
+/** The packages an order must hand over: every closed package (discarded empties excluded). Read-only. */
+export async function requiredParcels(trx: Knex.Transaction, shopId: number, lasyncroOrderId: string): Promise<RequiredParcel[]> {
+  return trx('pack_parcels')
+    .where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId, status: 'closed' })
+    .orderBy('sequence', 'asc')
+    .select('id', 'sequence', 'pick_batch_id');
+}
+
+export interface DispatchParcelsInput {
+  shopId: number;
+  lasyncroOrderId: string;
+  parcelIds: string[];
+  source: 'carrier' | 'operator';
+  userId?: number | null;
+  shipmentTrackingId?: string | null;
+  carrierEventType?: string | null;
+  departedAt?: Date;
+}
+
+export interface DispatchParcelsResult {
+  status: 'shipped' | 'partially_shipped' | 'already_shipped';
+  /** Packages whose departure was recorded by THIS call. */
+  departed: string[];
+  /** Packages that had already departed (idempotent repeat). */
+  alreadyDeparted: string[];
+  remaining: number;
+}
+
+export class DispatchError extends Error {
+  constructor(readonly code: 'ORDER_NOT_DISPATCHABLE' | 'PARCEL_NOT_DISPATCHABLE' | 'TEST_LABEL_NOT_DISPATCHABLE') { super(code); }
+}
+
+/**
+ * The ONE canonical dispatch path for packages (carrier evidence, operator handover, unambiguous legacy route).
+ * Under the order lock: records one append-only departure per package (UNIQUE → idempotent), moves only the
+ * departed packages' exact units to 'shipped', then derives the order state from its closed packages:
+ *   some departed → 'partially_shipped' (Shopify writeback HELD, D2); all departed → confirmShipment (full), whose
+ *   writeback quantities come from the dispatched contents (S5.3). No Pick debit, no metering.
+ */
+export async function dispatchParcels(trx: Knex.Transaction, input: DispatchParcelsInput): Promise<DispatchParcelsResult> {
+  const { shopId, lasyncroOrderId } = input;
+  const departedAt = input.departedAt ?? new Date();
+  await lockShipmentOrderAnchor(trx, shopId, lasyncroOrderId);
+  const ows = await trx('order_warehouse_status').where({ lasyncro_order_id: lasyncroOrderId })
+    .forUpdate().first('status', trx.raw("to_jsonb(order_warehouse_status)->>'pack_verification_epoch' AS epoch"));
+  if (!ows) throw new DispatchError('ORDER_NOT_DISPATCHABLE');
+
+  const required = await requiredParcels(trx, shopId, lasyncroOrderId);
+  const ids = [...new Set(input.parcelIds)];
+  const byId = new Map(required.map((p) => [p.id, p]));
+  if (ids.length === 0 || ids.some((id) => !byId.has(id))) throw new DispatchError('PARCEL_NOT_DISPATCHABLE');
+
+  const prior = new Set<string>(await trx('pack_parcel_departures')
+    .where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId }).pluck('parcel_id'));
+  const repeat = ids.filter((id) => prior.has(id));
+  const fresh = ids.filter((id) => !prior.has(id));
+
+  if (ows.status === 'shipped') {
+    // Fully dispatched already (or a historical shipment with no package evidence, D4): never fabricate rows.
+    return { status: 'already_shipped', departed: [], alreadyDeparted: ids, remaining: 0 };
+  }
+  if (!['packed', 'partially_shipped'].includes(ows.status)) throw new DispatchError('ORDER_NOT_DISPATCHABLE');
+  if (fresh.length === 0) {
+    return { status: ows.status === 'partially_shipped' ? 'partially_shipped' : 'already_shipped', departed: [],
+      alreadyDeparted: repeat, remaining: required.filter((p) => !prior.has(p.id)).length };
+  }
+
+  // SF-SHIP-S4: a provider TEST label never authorizes dispatch or a Shopify fulfillment.
+  const testLabel = await trx('order_shipment_tracking')
+    .where({ lasyncro_order_id: lasyncroOrderId, test_label: true }).first('id');
+  if (testLabel) throw new DispatchError('TEST_LABEL_NOT_DISPATCHABLE');
+
+  await trx('pack_parcel_departures').insert(fresh.map((id) => ({
+    shop_id: shopId, parcel_id: id, lasyncro_order_id: lasyncroOrderId, pick_batch_id: byId.get(id)!.pick_batch_id,
+    source: input.source, shipment_tracking_id: input.shipmentTrackingId ?? null,
+    carrier_event_type: input.source === 'carrier' ? (input.carrierEventType ?? null) : null,
+    departed_at: departedAt, recorded_by: input.userId ?? null,
+  })));
+
+  // Exact custody: only units verified into a departed package move to 'shipped'. Generic counts carry no unit
+  // identity; those units move with the order-level custody sweep once every package has departed.
+  const exactUnits: string[] = await trx('pack_parcel_contents')
+    .where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId })
+    .whereIn('parcel_id', fresh).whereNotNull('lasyncro_unit_id')
+    .whereRaw('verification_epoch::text IS NOT DISTINCT FROM ?::text', [ows.epoch ?? null])
+    .pluck('lasyncro_unit_id');
+  if (exactUnits.length) {
+    await trx('inventory_units').where({ shop_id: shopId, status: 'packed' }).whereIn('lasyncro_unit_id', exactUnits)
+      .update({ status: 'shipped', updated_at: departedAt });
+  }
+
+  const remaining = required.filter((p) => !prior.has(p.id) && !fresh.includes(p.id)).length;
+  if (remaining === 0) {
+    await confirmShipment(trx, { lasyncroOrderId, shopId, partialShipment: false, shippedAt: departedAt });
+    // S5.5: every package has departed → an unmatched carrier pickup for this order is no longer actionable.
+    await trx('alerts').where({ shop_id: shopId, entity_id: lasyncroOrderId, alert_type: 'carrier_handoff_ambiguous', is_active: true })
+      .update({ is_active: false, resolved_at: departedAt, updated_at: departedAt });
+    return { status: 'shipped', departed: fresh, alreadyDeparted: repeat, remaining: 0 };
+  }
+  if (ows.status === 'packed') {
+    // D2: accurate partial physical dispatch; the Shopify fulfillment waits for the remaining packages.
+    await trx('order_warehouse_status').where({ lasyncro_order_id: lasyncroOrderId })
+      .update({ status: 'partially_shipped', shipped_at: departedAt, status_updated_at: departedAt, updated_at: departedAt });
+    await trx('order_line_item_warehouse_status').where({ lasyncro_order_id: lasyncroOrderId })
+      .update({ status: 'partially_shipped', status_updated_at: departedAt, updated_at: departedAt });
+  }
+  return { status: 'partially_shipped', departed: fresh, alreadyDeparted: repeat, remaining };
 }

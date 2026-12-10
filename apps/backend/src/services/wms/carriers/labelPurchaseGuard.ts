@@ -40,3 +40,28 @@ export class LabelPurchaseDisabledError extends Error {
 export function assertLabelPurchaseEnabled(): void {
   if (!isLabelPurchaseEnabled()) throw new LabelPurchaseDisabledError();
 }
+
+/**
+ * SF-SHIP-S4 — provider-specific activation for native Shopify Shipping purchases. Disabled unless exactly 'true',
+ * independently of CARRIER_LABEL_PURCHASE_ENABLED (both must be on). Off → shipments fall back to Carrier Settings
+ * before any Shopify call (an explicit Shopify Shipping preference is refused); existing attempts still reconcile.
+ * Must stay off until live Shopify Shipping certification has passed.
+ */
+export const SHOPIFY_SHIPPING_PURCHASE_ENV = 'SHOPIFY_SHIPPING_PURCHASE_ENABLED';
+export function isShopifyShippingPurchaseEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[SHOPIFY_SHIPPING_PURCHASE_ENV] === 'true';
+}
+
+/**
+ * SF-SHIP-S4 attempt 11 — provider-specific activation for new purchases, default OFF, independent of the global
+ * switch (both must be on). Off → the purchase is refused before any attempt or request; it never moves to another
+ * provider. Reconciliation of existing attempts is unaffected. Shippo/Sendcloud are governed by the global switch.
+ */
+export const PROVIDER_PURCHASE_ENVS: Readonly<Record<string, string>> = {
+  shopify_shipping: SHOPIFY_SHIPPING_PURCHASE_ENV, nshift: 'NSHIFT_PURCHASE_ENABLED', shipmondo: 'SHIPMONDO_PURCHASE_ENABLED',
+};
+export const LABEL_PROVIDER_NOT_ACTIVATED = 'LABEL_PROVIDER_NOT_ACTIVATED';
+export function isProviderPurchaseEnabled(carrierCode: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const key = PROVIDER_PURCHASE_ENVS[carrierCode];
+  return key ? env[key] === 'true' : true;
+}

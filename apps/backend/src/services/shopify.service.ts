@@ -5,6 +5,7 @@ import {
   GET_PRODUCTS_QUERY,
   GET_PRODUCT_VARIANTS_QUERY,
   GET_ORDERS_QUERY,
+  GET_ORDER_DELIVERY_QUERY,
 } from './shopify/shopify.queries.js';
 import { collectShopifyCatalogProducts } from './shopify/shopifyCatalogPagination.service.js';
 import { paginateShopify } from './shopify/shopifyPagination.service.js';
@@ -266,6 +267,27 @@ export const performInitialSync = async (
         totalOrdersIngested,
       });
     });
+
+    /**
+     * SF-SHIP-S3 C01 — customer delivery commitments (shipping lines + fulfillment-order delivery methods).
+     * Isolated: a failure never fails the order sync; an order left without a commitment stays "unknown" and is
+     * refreshed read-only at label time (no label is bought on an unknown commitment).
+     */
+    try {
+      const { recordDeliveryCommitmentsFromOrderPage } = await import('./shipping/deliveryCommitment.service.js');
+      const totals = { recorded: 0, stale: 0, skipped: 0 };
+      await paginateShopify({
+        shopId,
+        fetchPage: async (cursor) => (await client.request(GET_ORDER_DELIVERY_QUERY, { variables: cursor ? { cursor } : {} })).data,
+        handlePage: async (page) => {
+          const r = await withTenant(shopId, (trx) => recordDeliveryCommitmentsFromOrderPage(trx, shopId, page.orders.edges));
+          totals.recorded += r.recorded; totals.stale += r.stale; totals.skipped += r.skipped;
+        },
+      });
+      console.info('[SHOPIFY_DELIVERY_COMMITMENT_SYNC]', { shopId, ...totals });
+    } catch (err) {
+      console.warn('[SHOPIFY_DELIVERY_COMMITMENT_SYNC_FAILED]', { shopId, error: err instanceof Error ? err.message : String(err) });
+    }
 
     console.info('[SHOPIFY_SYNC_COMPLETED]', {
       shopId,

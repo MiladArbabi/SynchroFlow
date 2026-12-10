@@ -32,6 +32,7 @@ import PickSessionPage, {
   type CreateProblemTaskParams,
 } from './PickSessionPage.js';
 import PackSessionPage, {
+  type PackLabelPrintOutcome,
   type PackOrder,
   type PackLineProgressUpdate,
   type PackInvoicePrintOutcome,
@@ -352,7 +353,7 @@ export type WmsModuleFT2Props = {
    * record Pack evidence). Used only inside Pack execution, never by the
    * Operations overview Quick Scan.
    */
-  onPackFreeScan: (scannedValue: string, expectedOrderId?: string) => Promise<PackFreeScanApiResponse>;
+  onPackFreeScan: (scannedValue: string, expectedOrderId?: string, returnJobId?: string) => Promise<PackFreeScanApiResponse>;
   /**
    * WMS-OPS-LIFECYCLE-IA-02 — read-only Operations overview Quick Scan
    * (POST /api/v1/wms/scan/resolve). Identifies, never mutates. Kept separate
@@ -401,7 +402,16 @@ export type WmsModuleFT2Props = {
   packShopId?: number;
   onReadPackRecovery?: ReadPackRecovery;
   onRegisterPackOutbound?: (params: PackOutboundRegistrationParams) => Promise<PackOutboundRegistrationResult>;
-  onPrintLabel: (orderId: string) => Promise<void>;
+  onPrintLabel: (orderId: string) => Promise<void | PackLabelPrintOutcome>;
+  /** S3-3: record a package's actual weight / size (asked only when a label is refused for missing measurements). */
+  onRecordParcelMeasurement?: (orderId: string, parcelId: string,
+    m: { weight_g?: number; length_mm?: number; width_mm?: number; height_mm?: number }) => Promise<void>;
+  /** S3 C04: print the stored label document of one shipment (never buys). */
+  onOpenLabel?: (orderId: string, shipmentTrackingId: string) => Promise<unknown>;
+  /** S4: attach a label bought outside SynchroFlow to a package (never buys). */
+  onAttachExternalLabel?: (orderId: string, parcelId: string, body: import('../components/PackedOrdersAccess').ExternalLabelInput) => Promise<unknown>;
+  /** S5.2: manual carrier handover of packages (individual or bulk). */
+  onConfirmHandover?: (items: import('../components/PackedOrdersAccess').HandoverItem[]) => Promise<import('../components/PackedOrdersAccess').HandoverResult[]>;
   /** UX-CORRECTION-029: server-reported availability of new label purchases (027 switch). Absent → disabled. */
   labelPurchasingEnabled?: boolean;
   onPrintInvoice: (orderId: string, options?: { explicit?: boolean }) => Promise<PackInvoicePrintOutcome | void>;
@@ -461,6 +471,11 @@ export type WmsModuleFT2Props = {
   queuedCount: number;
   /** App-owned Ops Console state. Presentation only; this module does not own Console state. */
   isOpsConsoleOpen?: boolean;
+  hideLocalFreeScan?: boolean;
+  requestedFreeScanMode?: string | null;
+  freeStowRecoveryReady?: boolean;
+  onScannerBusyChange?: (busy: boolean) => void;
+  onFreeScanRequestHandled?: () => void;
   /**
    * WMS-OPS-NEEDS-ATTENTION-01 — app-derived, read-only projection of canonical
    * Ops Console NOW. The app owns eligibility, order, count and routes; this
@@ -522,6 +537,12 @@ export type WmsModuleFT2Props = {
    * the server's refusal.
    */
   onOpenPackOrder?: (batchId: string, orderId: string) => Promise<PackFreeScanResult>;
+  /** SF-SHIP-S2 — "New package" for the active Pack order (idempotent per client event id). */
+  onNextPackParcel?: (batchId: string, orderId: string, clientEventId: string) => Promise<{ parcels: PackParcelView }>;
+  /** SF-SHIP-S2 — optional packaging of the open package. */
+  onSetPackParcelPackaging?: (batchId: string, orderId: string, parcelId: string, profileId: string | null) => Promise<{ parcels: PackParcelView }>;
+  /** SF-SHIP-S2 — the merchant's active packaging profiles. */
+  onLoadPackagingProfiles?: () => Promise<PackPackagingProfile[]>;
   /** Called when operator enters a pack session — parent sets URL param for refresh recovery. */
   onPackSessionEnter?: (batchId: string) => void;
 
@@ -1552,6 +1573,28 @@ export interface PackFreeScanLineItem {
   generic_remaining_quantity?: number;
 }
 
+/** SF-SHIP-S2 — the order's server-authoritative parcel view (S1 readOrderParcels). */
+export interface PackParcelView {
+  mode: 'parcel' | 'legacy';
+  active_parcel: { id: string; sequence: number } | null;
+  parcels: Array<{
+    id: string; sequence: number; status: 'open' | 'closed' | 'discarded' | string; closure_basis: string | null;
+    packaging_profile_id?: string | null;
+    lines: Array<{ lasyncro_line_item_id: string; quantity: number; exact_units: string[] }>;
+  }>;
+  readiness?: unknown;
+  /** Deployment switch: "New package" is offered only when the server would accept it. */
+  multi_parcel_enabled?: boolean;
+}
+
+/** SF-SHIP-S2 — a merchant packaging profile (S1 packaging_profiles API, read-only here). */
+export interface PackPackagingProfile {
+  id: string; name: string; packaging_type: string; active: boolean;
+  /** S3 C02: the shop's default packaging (new packages start with it). */
+  is_default?: boolean;
+  length_mm?: number | null; width_mm?: number | null; height_mm?: number | null;
+}
+
 /**
  * Shape of POST /wms/pack/free-scan LSU- happy-path response (WEB-PACK-02),
  * and of POST /wms/batch/:batchId/pack/orders/:orderId/open
@@ -1609,12 +1652,20 @@ export interface PackFreeScanResult {
   }[];
   /** SF-PACK-UI-INTEGRATION-001 — the order's open Pack exception cycle, if any. */
   exception_cycle_id?: string | null;
+  /** SF-SHIP-S2 — parcel view (open/resume and every committed scan); absent on older payloads. */
+  parcels?: PackParcelView | null;
 }
 
 export type PackFreeScanApiResponse =
   | PackFreeScanResult
   | { type: 'packed'; lasyncro_order_id: string; external_order_id: string; pick_batch_id: string; batch_complete: boolean }
-  | { type: 'return'; lasyncro_order_id: string; returnJobId: string; status: string; isNew: boolean; claimedByOther: boolean }
+  /**
+   * SF-SHIP-S7 — `returnJobId` is null only when `ambiguous` is true: the order has several packages
+   * expected back from the carrier and the server resolved none of them. The operator names the
+   * package in their hands and the same scan is sent again with that `returnJobId`.
+   */
+  | { type: 'return'; lasyncro_order_id: string; returnJobId: string | null; status: string; isNew: boolean; claimedByOther: boolean;
+      ambiguous?: boolean; candidates?: Array<{ returnJobId: string; parcelSequence: number | null }> }
   | { error: string; message: string };
 
 const CountingTaskCard = memo(function CountingTaskCard({
@@ -2387,6 +2438,11 @@ function WmsModuleFT2Inner({
   isLoading,
   isError,
   isOpsConsoleOpen = false,
+  hideLocalFreeScan = false,
+  requestedFreeScanMode,
+  freeStowRecoveryReady = true,
+  onScannerBusyChange,
+  onFreeScanRequestHandled,
   needsAttention = null,
   onNeedsAttentionAction,
   onOpenHistory,
@@ -2444,6 +2500,10 @@ function WmsModuleFT2Inner({
   onReportPackException,
   packShopId, onReadPackRecovery, onRegisterPackOutbound,
   onPrintLabel,
+  onRecordParcelMeasurement,
+  onOpenLabel,
+  onAttachExternalLabel,
+  onConfirmHandover,
   labelPurchasingEnabled = false,
   onPrintInvoice,
   onPackComplete,
@@ -2483,6 +2543,9 @@ function WmsModuleFT2Inner({
   pendingPackOrderId,
   onPackOrderEnter,
   onOpenPackOrder,
+  onNextPackParcel,
+  onSetPackParcelPackaging,
+  onLoadPackagingProfiles,
   onPackSessionEnter,
   onRaisePackDecision,
   onPollPackDecision,
@@ -3313,6 +3376,10 @@ function WmsModuleFT2Inner({
     try { await onPrintInvoice(orderId, { explicit: true }); } catch { ok = false; }
     setPackCompleted((c) => (c && c.orderId === orderId ? { ...c, reprint: ok ? 'sent' : 'failed' } : c));
   };
+  // SF-SHIP-S7 RC05 — several packages of this order are expected back; the operator says which one
+  // they are holding. One prompt, no arbitrary pick, and the scan continues from their answer.
+  const [returnChoice, setReturnChoice] =
+    useState<null | { scannedValue: string; candidates: Array<{ returnJobId: string; parcelSequence: number | null }> }>(null);
   // SF-PACK-INTEGRATION-F04 G1 — a session-free scan whose outcome is unknown (no HTTP response).
   const [packEntryUncertain, setPackEntryUncertain] =
     useState<null | { value: string; phase: 'offline' | 'checking' | 'failed' }>(null);
@@ -3360,9 +3427,96 @@ function WmsModuleFT2Inner({
   useEffect(() => {
     if (restoreFreeScanFocus.current && !freeScanOpen && !scanInfoOpen && !countDialogOpen && !activeSession && !isOpsConsoleOpen) {
       restoreFreeScanFocus.current = false;
-      freeScanTriggerRef.current?.focus();
+      (freeScanTriggerRef.current ?? document.getElementById('global-free-scan-trigger'))?.focus();
     }
   }, [freeScanOpen, scanInfoOpen, countDialogOpen, activeSession, isOpsConsoleOpen]);
+  const handleReconcile = () => {
+    if (recountLocked) {
+      onRecountUpgrade?.();
+      return;
+    }
+    void openCountDialog();
+  };
+
+  const selectFreeScanMode = (mode: FreeScanMode) => {
+    // Unmount the launcher before a child mounts; never stack modal surfaces.
+    setFreeScanOpen(false);
+    restoreFreeScanFocus.current = true;
+    if (mode === 'stow' && freeStowRecovery) {
+      setActiveSession({ type: 'free_stow' });
+    } else if (mode === 'problem') {
+      if (physicalPresence || (onResolveProblemBin && onQuarantineProblemBin && problemBinRecovery)) setActiveSession({ type: 'problem_bin' });
+    } else if (mode === 'reconcile') {
+      if (operationsShell !== 'operator' && canManageRecount) handleReconcile();
+    } else if (mode === 'info' && onScanInfoLookup) {
+      setScanInfoOpen(true);
+    }
+  };
+
+
+  const scannerBusy = Boolean(
+    activeSession || loadingSession || pendingPackBatchId ||
+    pendingReturnJobId || pendingPickBatchId || pendingReceiveSession ||
+    pendingStowTaskId || pendingCountTaskId ||
+    freeScanOpen || scanInfoOpen || countDialogOpen ||
+    packEntryUncertain || quickScanResult || stageListStage || reviewTaskId
+  );
+  useEffect(() => {
+    onScannerBusyChange?.(scannerBusy || Boolean(requestedFreeScanMode));
+  }, [scannerBusy, requestedFreeScanMode, onScannerBusyChange]);
+
+  useEffect(() => () => onScannerBusyChange?.(false), [onScannerBusyChange]);
+
+  const consumedFreeScanMode = useRef<string | null>(null);
+  useEffect(() => {
+    const mode = requestedFreeScanMode;
+    if (!mode) {
+      consumedFreeScanMode.current = null;
+      return;
+    }
+    if (consumedFreeScanMode.current === mode ||
+        isLoading || loadingSession || isOpsConsoleOpen) return;
+
+    const consume = () => {
+      consumedFreeScanMode.current = mode;
+      onFreeScanRequestHandled?.();
+    };
+
+    if (scannerBusy) { consume(); return; }
+
+    let stow: 'none' | 'pending' | 'unavailable' = 'none';
+    let problem: 'none' | 'pending' | 'unavailable' = 'none';
+    try { if (freeStowRecovery?.read()) stow = 'pending'; }
+    catch { stow = 'unavailable'; }
+    try { if (problemBinRecovery?.read()) problem = 'pending'; }
+    catch { problem = 'unavailable'; }
+
+    if (mode === 'stow' && !freeStowRecoveryReady &&
+        isOnline && stow === 'none') return;
+
+    setStowRecoveryState(stow);
+    setProblemRecoveryState(problem);
+    consume();
+
+    const available =
+      mode === 'stow'
+        ? Boolean(freeStowRecovery && (freeStowRecovery.writesEnabled || stow !== 'none'))
+      : mode === 'problem'
+        ? Boolean(physicalPresence || (onResolveProblemBin && problemBinRecovery &&
+            ((problemBinEnabled && onQuarantineProblemBin && problemBinRecovery.writesEnabled)
+              || problem !== 'none')))
+      : mode === 'reconcile'
+        ? operationsShell !== 'operator' && canManageRecount
+      : mode === 'info'
+        ? Boolean(onScanInfoLookup)
+      : false;
+
+    if (available) selectFreeScanMode(mode as FreeScanMode);
+    else setFreeScanOpen(true);
+  }, [requestedFreeScanMode, scannerBusy, isLoading, loadingSession,
+      isOpsConsoleOpen, freeStowRecoveryReady, freeStowRecovery,
+      problemBinRecovery, selectFreeScanMode, onFreeScanRequestHandled]);
+
   const packEntryInputRef = useRef<HTMLInputElement>(null);
   const packErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Operations overview Quick Scan (Pack) — coexists with Scan & Act's Free
@@ -3437,14 +3591,14 @@ function WmsModuleFT2Inner({
     if (document.activeElement === document.body) packEntryInputRef.current?.focus();
   }, [pendingPackBatchId, activeSession, packScanLoading, packEntryUncertain, isOnline, isOpsConsoleOpen]);
 
-  const handlePackFreeScan = async (scannedValue: string) => {
+  const handlePackFreeScan = async (scannedValue: string, chosenReturnJobId?: string) => {
     if (packEntryInFlightRef.current) return;
     packEntryInFlightRef.current = true;
     if (packErrorTimerRef.current) clearTimeout(packErrorTimerRef.current);
     setPackScanLoading(true);
     setPackScanError(null);
     try {
-      const result = await onPackFreeScan(scannedValue);
+      const result = await onPackFreeScan(scannedValue, undefined, chosenReturnJobId);
       if ('error' in result) {
         setPackScanError(result.message);
         packErrorTimerRef.current = setTimeout(() => setPackScanError(null), 3500);
@@ -3461,6 +3615,12 @@ function WmsModuleFT2Inner({
           packErrorTimerRef.current = setTimeout(() => setPackScanError(null), 3500);
           return;
         }
+        // RC05: never open a return session for an unresolved package. Ask, then continue.
+        if (result.ambiguous || !result.returnJobId) {
+          setReturnChoice({ scannedValue, candidates: result.candidates ?? [] });
+          return;
+        }
+        setReturnChoice(null);
         setActiveSession({ type: 'return', returnJobId: result.returnJobId });
       }
     } catch (err: any) {
@@ -3710,6 +3870,7 @@ function WmsModuleFT2Inner({
         }}
         onPrintInvoice={onPrintInvoice}
         onPrintLabel={onPrintLabel}
+        onRecordParcelMeasurement={onRecordParcelMeasurement}
         labelPurchasingEnabled={labelPurchasingEnabled}
         onCreateProblemTask={onCreateProblemTask}
         onComplete={exitSession}
@@ -3721,6 +3882,9 @@ function WmsModuleFT2Inner({
         onPackCompleted={(c) => setPackCompleted({ ...c, reprint: 'idle' })}
         carriedWarnings={packCarried}
         onDismissCarriedWarning={dismissPackWarning}
+        onNextParcel={onNextPackParcel ? (eventId) => onNextPackParcel(activeSession.freeScanResult.pick_batch_id, activeSession.freeScanResult.lasyncro_order_id, eventId) : undefined}
+        onSetParcelPackaging={onSetPackParcelPackaging ? (parcelId, profileId) => onSetPackParcelPackaging(activeSession.freeScanResult.pick_batch_id, activeSession.freeScanResult.lasyncro_order_id, parcelId, profileId) : undefined}
+        loadPackagingProfiles={onLoadPackagingProfiles}
       />
     );
   }
@@ -3994,6 +4158,26 @@ function WmsModuleFT2Inner({
             {packScanError}
           </Alert>
         )}
+        {returnChoice && (
+          <Alert severity="info" role="status" data-testid="return-package-choice" onClose={() => setReturnChoice(null)}
+            sx={{ mt: 1, py: 0.5, fontSize: 13, borderRadius: '8px',
+              '& .MuiAlert-message': { display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', minWidth: 0 } }}>
+            <span>This order has more than one package coming back. Which package are you holding?</span>
+            {returnChoice.candidates.map((candidate, index) => (
+              <Button
+                key={candidate.returnJobId}
+                size="small"
+                variant="text"
+                disabled={packScanLoading}
+                data-testid={`return-package-choice-${candidate.returnJobId}`}
+                onClick={() => void handlePackFreeScan(returnChoice.scannedValue, candidate.returnJobId)}
+                sx={{ minHeight: 32, py: 0 }}
+              >
+                {candidate.parcelSequence ? `Package ${candidate.parcelSequence}` : `Return ${index + 1}`}
+              </Button>
+            ))}
+          </Alert>
+        )}
         {packEntryUncertain && (
           <Alert severity="warning" role="status" data-testid="pack-entry-uncertain" sx={{ mt: 1, py: 0.5, fontSize: 13, borderRadius: '8px' }}
             action={packEntryUncertain.phase === 'failed' ? (
@@ -4036,6 +4220,9 @@ function WmsModuleFT2Inner({
               onGenerateLabel={onGeneratePackedLabel}
               onReconcileLabel={onReconcilePackedLabel}
               onOpenCarrierSettings={onOpenCarrierSettings}
+              onRecordParcelMeasurement={onRecordParcelMeasurement}
+              onOpenLabel={onOpenLabel}
+              onAttachExternalLabel={onAttachExternalLabel} onConfirmHandover={onConfirmHandover}
             />
           </Box>
         )}
@@ -4241,6 +4428,9 @@ function WmsModuleFT2Inner({
       onGenerateLabel={onGeneratePackedLabel}
       onReconcileLabel={onReconcilePackedLabel}
       onOpenCarrierSettings={onOpenCarrierSettings}
+      onRecordParcelMeasurement={onRecordParcelMeasurement}
+      onOpenLabel={onOpenLabel}
+      onAttachExternalLabel={onAttachExternalLabel} onConfirmHandover={onConfirmHandover}
     />
   ) : null;
 
@@ -4335,29 +4525,6 @@ function WmsModuleFT2Inner({
     : [];
   const reconcileDueCount = countingTasks.length + reviewTasks.length;
   const reconcileOpensCountReveal = !recountLocked && reconcileDueCount > 0;
-  const handleReconcile = () => {
-    if (recountLocked) {
-      onRecountUpgrade?.();
-      return;
-    }
-    void openCountDialog();
-  };
-
-  const selectFreeScanMode = (mode: FreeScanMode) => {
-    // Unmount the launcher before a child mounts; never stack modal surfaces.
-    setFreeScanOpen(false);
-    restoreFreeScanFocus.current = true;
-    if (mode === 'stow' && freeStowRecovery) {
-      setActiveSession({ type: 'free_stow' });
-    } else if (mode === 'problem') {
-      if (physicalPresence || (onResolveProblemBin && onQuarantineProblemBin && problemBinRecovery)) setActiveSession({ type: 'problem_bin' });
-    } else if (mode === 'reconcile') {
-      if (!isOperatorShell && canManageRecount) handleReconcile();
-    } else if (mode === 'info' && onScanInfoLookup) {
-      setScanInfoOpen(true);
-    }
-  };
-
   // Operator shell — Current work (claimed / in progress, resumable by this
   // operator) and Up next (assigned, then available). Ordering is a total
   // order over current data, never input-array order: tier, then oldest,
@@ -5163,12 +5330,14 @@ function WmsModuleFT2Inner({
             Count tasks ({reconcileDueCount})
           </Button>
         )}
+      {(!hideLocalFreeScan || isOperatorShell) && (
       <Button ref={freeScanTriggerRef} variant="contained" startIcon={<ScanBarcode size={20} />}
         disabled={isLoading || loadingSession} aria-haspopup="dialog" aria-expanded={freeScanOpen}
         onClick={() => setFreeScanOpen(true)}
         sx={{ minHeight: 44, justifySelf: { xs: 'stretch', md: 'end' }, bgcolor: 'var(--accent)', color: 'var(--accent-ink)', fontWeight: 500 }}>
         Free Scan
       </Button>
+      )}
       </Box>
 
       {/* Operations overview Quick Scan (Pack) — read-only identification next to

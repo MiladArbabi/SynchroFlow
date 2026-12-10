@@ -15,6 +15,9 @@ import { getOrRotateOpenUsagePeriod } from 'api-src/api/billing/usagePeriod.serv
 import { encrypt } from 'api-src/security/encryption.service';
 import { shippoCarrierService } from 'api-src/services/wms/carriers/shippo.carrier.service';
 import { app, claim, complete, fixture } from './pick-assign-sf-01.fixture';
+// S3 (SF-SHIP-S3-LABEL-INTELLIGENCE-001): purchases need a customer commitment, a merchant rule and a reliable parcel
+// measurement; the purchase / reuse / reconciliation contract asserted here is unchanged.
+import { makeLabelReady } from './label-intelligence-s3.fixture';
 
 const mockDispatchNotification = jest.fn().mockResolvedValue(undefined);
 jest.mock('api-src/services/notifications/notificationDispatch.service', () => ({
@@ -151,6 +154,7 @@ async function packedOrders(count: number) {
     const st = await withTenant(shopId, (trx) => trx('order_warehouse_status').where({ lasyncro_order_id: o }).first('status'));
     expect(st.status).toBe('packed');
   }
+  await makeLabelReady(shopId, fx.A.userId, orders);
   return { fx, shopId, batchId, orders };
 }
 type P = Awaited<ReturnType<typeof packedOrders>>;

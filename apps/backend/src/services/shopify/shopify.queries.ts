@@ -33,6 +33,14 @@ inventoryItem {
   unitCost {
     amount
   }
+  updatedAt
+  requiresShipping
+  measurement {
+    weight {
+      value
+      unit
+    }
+  }
 }
 `;
 
@@ -228,6 +236,32 @@ query getOrders($cursor: String) {
 `;
 
 /**
+ * SF-SHIP-S3 C01 — customer delivery commitments for bulk order synchronization. A separate, small query so the
+ * bulk order query (and its cost) is unchanged; fields are the ones verified for the order snapshot (2026-04).
+ */
+export const GET_ORDER_DELIVERY_QUERY = `
+query getOrderDelivery($cursor: String) {
+  orders(first: 25, after: $cursor, sortKey: CREATED_AT, reverse: false) {
+    edges {
+      node {
+        id
+        updatedAt
+        shippingLines(first: 5) {
+          edges { node { title code source carrierIdentifier deliveryCategory isRemoved originalPriceSet { shopMoney { amount currencyCode } } } }
+          pageInfo { hasNextPage }
+        }
+        fulfillmentOrders(first: 5) {
+          edges { node { deliveryMethod { methodType serviceCode presentedName minDeliveryDateTime maxDeliveryDateTime } } }
+          pageInfo { hasNextPage }
+        }
+      }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+`;
+
+/**
  * Authoritative order snapshot for amendment reconciliation.
  * Preserve original and current commercial quantities.
  * Never infer physical custody from commercial quantities.
@@ -262,6 +296,34 @@ query getOrderSnapshot($id: ID!, $cursor: String) {
       phone
       provinceCode
       countryCode
+    }
+    shippingLines(first: 10) {
+      edges {
+        node {
+          title
+          code
+          source
+          carrierIdentifier
+          deliveryCategory
+          isRemoved
+          originalPriceSet { shopMoney { amount currencyCode } }
+        }
+      }
+      pageInfo { hasNextPage }
+    }
+    fulfillmentOrders(first: 10) {
+      edges {
+        node {
+          deliveryMethod {
+            methodType
+            serviceCode
+            presentedName
+            minDeliveryDateTime
+            maxDeliveryDateTime
+          }
+        }
+      }
+      pageInfo { hasNextPage }
     }
     lineItems(first: 100, after: $cursor) {
       edges {
