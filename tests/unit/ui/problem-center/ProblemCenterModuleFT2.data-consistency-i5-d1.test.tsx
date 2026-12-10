@@ -208,11 +208,13 @@ describe('C6 — actions belong to a visible queue item', () => {
     fireEvent.click(within(detail()).getByRole('button', { name: /Ship partial/ }));
     expect(within(detail()).getByRole('group', { name: 'Confirm action' })).toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Stage' }), { target: { value: 'pick' } });
+    fireEvent.click(within(screen.getByRole('group', { name: 'Stage' }))
+      .getByRole('button', { name: 'Pick' }));
     expect(rowFor('Copper kettle')).toBeNull();
     expect(screen.queryByRole('group', { name: 'Confirm action' })).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Stage' }), { target: { value: 'all' } });
+    fireEvent.click(within(screen.getByRole('group', { name: 'Stage' }))
+      .getByRole('button', { name: 'All stages' }));
     fireEvent.click(rowFor('Copper kettle') as HTMLElement);
     expect(screen.queryByRole('group', { name: 'Confirm action' })).not.toBeInTheDocument();
     expect(p.onPackDecision).not.toHaveBeenCalled();

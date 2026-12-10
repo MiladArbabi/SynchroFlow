@@ -661,3 +661,73 @@ describe('S1 — lock order (criterion 12)', () => {
     expect((await parcels(g.shopId, o)).parcels).toEqual(['P1:closed:next_parcel', 'P2:open']);
   });
 });
+
+// ── SF-SHIP-S2-DYNAMIC-PACK-UX-001 — additive server integration for the Dynamic Pack UX (D03A) ───────────
+const setPackaging = (token: string, batchId: string, orderId: string, parcelId: unknown, sessionId: unknown, profileId: unknown) =>
+  send(request(app).patch(`${orderPath(batchId, orderId)}/parcels/${parcelId}/packaging`).set(bearer(token))
+    .send({ pack_session_id: sessionId, packaging_profile_id: profileId }));
+
+describe('S2 — Dynamic Pack server integration', () => {
+  it('S2-01 — every committed scan returns the full parcel view (same as resume); the switch state is reported', async () => {
+    const g = await genericBatch([2]);
+    const o = g.orders[0];
+    const a = await open(g.A.token, g.batchId, o);
+    expect(a.body.parcels).toMatchObject({ mode: 'parcel', parcels: [], active_parcel: null, multi_parcel_enabled: false });
+    const first = await productScan(g.A.token, g.batchId, o, g.barcode, 1, sid(a));
+    expect(first.status).toBe(201);
+    const resumed = (await open(g.A.token, g.batchId, o)).body.parcels;
+    expect(first.body.parcels).toEqual(resumed);
+    expect(first.body.parcels.parcels.map((p: any) => [p.sequence, p.status, p.packaging_profile_id, p.lines[0].quantity]))
+      .toEqual([[1, 'open', null, 1]]);
+    enableMulti();
+    expect((await open(g.A.token, g.batchId, o)).body.parcels.multi_parcel_enabled).toBe(true);
+  });
+
+  it('S2-02 — exact-LSU free-scan also returns the parcel view with the unit identity', async () => {
+    const l = await labelledOrder();
+    const a = await open(l.A.token, l.batchId, l.orderId);
+    const res = await lsu(l.A.token, l.units[0], l.orderId, sid(a));
+    expect(res.status).toBe(200);
+    expect(res.body.parcels.parcels.map((p: any) => [p.sequence, p.status, p.lines[0].exact_units]))
+      .toEqual([[1, 'open', [l.units[0]]]]);
+  });
+
+  it('S2-03 — packaging: optional, only on the open parcel, only active same-tenant profiles; never alters contents or completion', async () => {
+    enableMulti();
+    const g = await genericBatch([2]);
+    const other = await fixture();
+    const o = g.orders[0];
+    const profileOf = async (token: string, name: string) =>
+      (await send(request(app).post('/api/v1/wms/packaging-profiles').set(bearer(token)).send({ name, packaging_type: 'box' }))).body.profile.id as string;
+    const box = await profileOf(g.fx.shop.ownerToken, `S2 box ${crypto.randomUUID()}`);
+    const retired = await profileOf(g.fx.shop.ownerToken, `S2 retired ${crypto.randomUUID()}`);
+    await send(request(app).patch(`/api/v1/wms/packaging-profiles/${retired}`).set(bearer(g.fx.shop.ownerToken)).send({ active: false }));
+    const foreign = await profileOf(other.shop.ownerToken, `S2 foreign ${crypto.randomUUID()}`);
+
+    const a = await open(g.A.token, g.batchId, o);
+    await productScan(g.A.token, g.batchId, o, g.barcode, 1, sid(a));
+    const [p1] = (await parcels(g.shopId, o)).ids;
+    const before = (await parcels(g.shopId, o)).contents;
+
+    const set = await setPackaging(g.A.token, g.batchId, o, p1, sid(a), box);
+    expect({ status: set.status, profile: set.body.parcels?.parcels[0]?.packaging_profile_id }).toEqual({ status: 200, profile: box });
+    expect(r(await setPackaging(g.A.token, g.batchId, o, p1, sid(a), retired))).toEqual({ status: 409, error: 'PACKAGING_PROFILE_UNAVAILABLE' });
+    expect(r(await setPackaging(g.A.token, g.batchId, o, p1, sid(a), foreign))).toEqual({ status: 409, error: 'PACKAGING_PROFILE_UNAVAILABLE' });
+    expect(r(await setPackaging(g.A.token, g.batchId, o, p1, sid(a), 'not-a-uuid'))).toEqual({ status: 400, error: 'PACK_PARCEL_EVENT_INVALID' });
+    expect((await setPackaging(g.A.token, g.batchId, o, p1, crypto.randomUUID(), null)).status).not.toBe(200); // session fence
+    const cleared = await setPackaging(g.A.token, g.batchId, o, p1, sid(a), null);
+    expect({ status: cleared.status, profile: cleared.body.parcels.parcels[0].packaging_profile_id }).toEqual({ status: 200, profile: null });
+    await setPackaging(g.A.token, g.batchId, o, p1, sid(a), box);
+
+    // Closing P1 keeps its packaging; it can no longer change. P2 carries none unless chosen.
+    expect((await nextParcel(g.A.token, g.batchId, o, sid(a))).status).toBe(200);
+    expect(r(await setPackaging(g.A.token, g.batchId, o, p1, sid(a), null))).toEqual({ status: 409, error: 'PACK_PARCEL_NOT_OPEN' });
+    const last = await productScan(g.A.token, g.batchId, o, g.barcode, 1, sid(a));
+    expect(last.body.order_packed).toBe(true); // completion never waits for packaging
+    const final = await withTenant(g.shopId, (trx) => trx('pack_parcels').where({ shop_id: g.shopId, lasyncro_order_id: o })
+      .orderBy('sequence').select('sequence', 'status', 'packaging_profile_id'));
+    expect(final.map((p: any) => [p.sequence, p.status, p.packaging_profile_id])).toEqual([[1, 'closed', box], [2, 'closed', null]]);
+    expect((await parcels(g.shopId, o)).contents).toEqual([...before, 'P2:genericx1']);
+    expect((await commercial(g.shopId, g.periodId, o)).usage).toBe(USED + 1);
+  });
+});

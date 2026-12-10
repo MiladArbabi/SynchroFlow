@@ -15,7 +15,7 @@
 //
 // RULES: No alpha(). No useTheme(). No fontFamily overrides. 1px borders. 12px inner cards, 14px table.
 import { useMemo, useState, useCallback, ReactNode, ChangeEvent } from 'react';
-import { EntityDetailModal, OperationalContextShell } from '@lasyncro/shared/ui';
+import { EntityDetailModal, FilterChipGroup, OperationalContextShell } from '@lasyncro/shared/ui';
 import { OrderDetailModalBody } from 'pages/orders/OrderDetailModalBody';
 import { useBulkSetPriority } from '../wms/useOrderPool';
 import { useEntitlements } from 'contexts/EntitlementsContext';
@@ -47,11 +47,17 @@ interface OutboundOrder {
   latest_status: string | null;
   latest_event_at: string | null;
   is_stalled: boolean | null;
+  parcel_count?: number;
+  tracked_count?: number;
+  delivered_count?: number;
+  tracking_monitoring?: 'monitored' | 'partial' | 'unknown' | 'unavailable';
+  has_shipping_alert?: boolean;
 }
 
 /** Period-scoped Shipping State summary. Never narrowed by state, q or page. */
 interface OutboundSummary {
   shipped_count: number;
+  monitored_count?: number;
   with_tracking_count: number;
   missing_tracking_count: number;
   tracking_coverage_pct: number | null;
@@ -171,6 +177,7 @@ const fmtRelative = (iso: string): string => {
 };
 
 const STATUS_LABEL: Record<string, string> = {
+  mixed: 'Mixed parcel status',
   announced: 'Label created',
   in_transit: 'In transit',
   out_for_delivery: 'Out for delivery',
@@ -276,38 +283,8 @@ function StateMetric({ label, value, tone = 'neutral' }: { label: string; value:
 }
 
 // ─── LEDGER FILTER CHIPS ──────────────────────────────
-
-function FilterChipGroup<T extends string>({ label, options, active, onSelect }: {
-  label: string;
-  options: { key: T; label: string }[];
-  active: T;
-  onSelect: (key: T) => void;
-}) {
-  return (
-    <Box role="group" aria-label={label} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-      {options.map(option => (
-        <Box
-          key={option.key}
-          component="button"
-          type="button"
-          aria-pressed={active === option.key}
-          onClick={() => onSelect(option.key)}
-          sx={{
-            px: 1.5, py: 0.625, borderRadius: '6px', cursor: 'pointer',
-            fontSize: 12, fontWeight: 500, fontFamily: 'inherit',
-            bgcolor: active === option.key ? 'var(--accent)' : 'var(--surface)',
-            color: active === option.key ? 'var(--accent-ink)' : 'var(--ink-3)',
-            border: '1px solid',
-            borderColor: active === option.key ? 'var(--accent)' : 'var(--rule)',
-            transition: 'all 0.12s ease',
-          }}
-        >
-          {option.label}
-        </Box>
-      ))}
-    </Box>
-  );
-}
+// FilterChipGroup is the shared canonical implementation (@lasyncro/shared/ui);
+// the Problem Center stage/status filters reuse the exact same component.
 
 // ─── MAIN ─────────────────────────────────────────────
 export default function OrdersOutboundPage() {
@@ -497,7 +474,7 @@ export default function OrdersOutboundPage() {
               Shipped orders
             </Typography>
 
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
+          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 1 }}>
             {/* Operational state and shipped period are separate, simultaneously
                 selected dimensions. */}
             <FilterChipGroup label="Shipping state filter" options={STATE_OPTIONS} active={shippingState} onSelect={handleStateChange} />
@@ -616,7 +593,11 @@ export default function OrdersOutboundPage() {
                 </Typography>
 
                 {/* Tracking — the canonical tracking number, or Missing. */}
-                {order.tracking_number ? (
+                {(order.parcel_count ?? 0) > 1 ? (
+                  <Typography sx={{ fontSize: 11, fontWeight: 500, color: 'var(--ink-3)' }}>
+                    {order.tracked_count ?? 0}/{order.parcel_count} tracked
+                  </Typography>
+                ) : order.tracking_number ? (
                   <Typography sx={{ fontSize: 11, fontWeight: 500, color: 'var(--ink-3)', letterSpacing: '0.04em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {order.tracking_number}
                   </Typography>
@@ -635,16 +616,31 @@ export default function OrdersOutboundPage() {
                 </Typography>
 
                 {/* Live status */}
+                <Box>
                 {order.latest_status ? (
                   <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, px: 1, py: 0.25, borderRadius: '4px', bgcolor: LIVE_TONE_STYLE[live.tone].bg, width: 'fit-content' }}>
                     <Typography sx={{ fontSize: 11, fontWeight: 500, color: LIVE_TONE_STYLE[live.tone].ink }}>
                       {live.label}
+                      {(order.parcel_count ?? 0) > 1 &&
+                        ` · ${order.delivered_count ?? 0}/${order.parcel_count} delivered`}
                       {order.latest_event_at ? ` · ${fmtRelative(order.latest_event_at)}` : ''}
                     </Typography>
                   </Box>
                 ) : (
                   <Typography sx={{ fontSize: 11, fontWeight: 300, color: 'var(--ink-4)' }}>{live.label}</Typography>
                 )}
+
+                {order.tracking_monitoring &&
+                  order.tracking_monitoring !== 'monitored' && (
+                  <Typography sx={{ fontSize: 11, fontWeight: 300, color: 'var(--ink-4)' }}>
+                    {({
+                      partial: 'Partial monitoring',
+                      unknown: 'Awaiting tracking updates',
+                      unavailable: 'No live tracking',
+                    })[order.tracking_monitoring]}
+                  </Typography>
+                )}
+                </Box>
 
                 {/* Action */}
                 <Box
@@ -764,6 +760,10 @@ export default function OrdersOutboundPage() {
                   label="Tracking coverage"
                   value={summary?.tracking_coverage_pct != null ? fmtPct(summary.tracking_coverage_pct) : '—'}
                   tone={summary?.tracking_coverage_pct != null ? (summary.tracking_coverage_pct > 0 ? 'good' : 'critical') : 'neutral'}
+                />
+                <StateMetric
+                  label="Fully monitored"
+                  value={summary?.monitored_count ?? '—'}
                 />
                 <StateMetric
                   label="Avg time to ship"

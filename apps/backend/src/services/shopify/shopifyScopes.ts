@@ -14,6 +14,22 @@ export const SHOPIFY_REQUIRED_SCOPES = [
 export const SHOPIFY_REQUIRED_SCOPE_STRING =
   SHOPIFY_REQUIRED_SCOPES.join(',');
 
+/**
+ * SF-SHIP-S4 (owner-authorized): OPTIONAL scopes (shopify.app.toml [access_scopes].optional_scopes). Never requested at
+ * install / reconnect; requested only through Shopify's optional-scope consent URL when the merchant enables Shopify
+ * Shipping. Declined or revoked → Shopify Shipping is not used (checked live before every purchase); external carriers
+ * are unaffected.
+ */
+export const SHOPIFY_OPTIONAL_SCOPES = ['write_orders'] as const;
+
+/** Shopify's documented optional-scope request URL (Shopify-managed installation). */
+export function buildOptionalScopeRequestUrl(shopDomain: string, clientId: string, scopes: readonly string[]): string {
+  const store = shopDomain.replace(/\.myshopify\.com$/i, '');
+  if (!/^[a-z0-9][a-z0-9-]*$/i.test(store)) throw new Error('Invalid shop domain');
+  return `https://admin.shopify.com/store/${store}/oauth/install?client_id=${encodeURIComponent(clientId)}`
+    + `&optional_scopes=${encodeURIComponent(scopes.join(','))}`;
+}
+
 export function normalizeAndValidateShopifyGrantedScopes(
   rawScope: unknown
 ): string {
@@ -32,6 +48,10 @@ export function normalizeAndValidateShopifyGrantedScopes(
 // Persist the effective grant set so local scope state matches
 // currentAppInstallation.accessScopes rather than only the compact
 // token-response representation.
+if (grantedScopeSet.has('write_orders')) {
+  grantedScopeSet.add('read_orders');
+}
+
 if (grantedScopeSet.has('write_inventory')) {
   grantedScopeSet.add('read_inventory');
 }

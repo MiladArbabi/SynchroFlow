@@ -25,6 +25,20 @@ export const ALERT_ROUTE_MAP: Record<string, { route: string; label: string }> =
   wms_receive_arrived:     { route: '/wms',            label: 'Warehouse' },
   wms_receive_exception:   { route: '/problem-center', label: 'Problem Center' },
   inventory_reconciliation_conflict: { route: '/problem-center', label: 'Problem Center' },
+  // SF-SHIP-S5.5: shipping recovery lives in Problem Center (Shipping section).
+  shopify_writeback_uncertain:          { route: '/problem-center', label: 'Problem Center' },
+  shopify_writeback_stale_pending:      { route: '/problem-center', label: 'Problem Center' },
+  shopify_writeback_skipped:            { route: '/problem-center', label: 'Problem Center' },
+  shopify_writeback_skipped_incomplete: { route: '/problem-center', label: 'Problem Center' },
+  shopify_writeback_resend_authorization: { route: '/problem-center', label: 'Problem Center' },
+  physical_shipment_commercial_mismatch: { route: '/problem-center', label: 'Problem Center' },
+  carrier_handoff_ambiguous:            { route: '/problem-center', label: 'Problem Center' },
+  overdue_collection: { route: '/problem-center', label: 'Problem Center' },
+  label_without_movement: { route: '/problem-center', label: 'Problem Center' },
+  delivery_commitment_missed: { route: '/problem-center', label: 'Problem Center' },
+  carrier_stalled: { route: '/problem-center', label: 'Problem Center' },
+  carrier_unknown_status: { route: '/problem-center', label: 'Problem Center' },
+  carrier_return: { route: '/problem-center', label: 'Problem Center' },
   // FIX (2026-06-30): was routing to /demand — Sourcing module didn't
   // exist when this was written. Real path confirmed in
   // purchasingSubTabs.ts. alertDeepLink() already appends ?variantId=

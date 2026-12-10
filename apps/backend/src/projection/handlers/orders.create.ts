@@ -18,6 +18,17 @@ import { writeOrderRevenueUnits } from '../../workers/reconciliation/revenue-uni
 import { debugLog } from '../projection.utils.js';
 import { evaluateAlertRulesForOrder } from '../../services/alerts/alertRules.service.js';
 import { upsertOrderIntakeException } from '../orderIntakeException.js';
+import { commitmentFromRestOrder, recordDeliveryCommitment } from '../../services/shipping/deliveryCommitment.service.js';
+
+/**
+ * S3-1: the customer-selected delivery commitment comes from the RAW provider payload (REST shipping_lines).
+ * The canonical payload never carries shipping lines, so it is never used here (no fabricated "none").
+ */
+async function projectDeliveryCommitment(trx: Knex.Transaction, shopId: number, orderId: string, raw: any) {
+  await recordDeliveryCommitment(trx, {
+    shopId, orderId, commitment: commitmentFromRestOrder(raw), sourceKind: 'rest_webhook', sourceUpdatedAt: raw?.updated_at,
+  });
+}
 
 const ORDER_UUID_NAMESPACE =
   '6ba7b810-9dad-11d1-80b4-00c04fd430c8';
@@ -262,6 +273,10 @@ export async function handleOrdersCreate({
       }
     }
 
+  if (existingOrder) {
+    await projectDeliveryCommitment(trx, shopId, lasyncroOrderId, domainEvent.event_payload);
+  }
+
   if (!existingOrder) {
 
     /**
@@ -393,6 +408,7 @@ export async function handleOrdersCreate({
       updated_at: canonicalEventTime,
     });
     debugLog('[ORDER_INSERTED]', { lasyncroOrderId });
+    await projectDeliveryCommitment(trx, shopId, lasyncroOrderId, domainEvent.event_payload);
 
     /**
      * ALERT RULES EVALUATION (PP3-01, PP3-02)

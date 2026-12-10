@@ -29,6 +29,7 @@ import { warehouseNavigationPath } from '../../pages/ft2-pages/warehouseModuleTa
 import { useCommercialAccess } from '../../runtime/commercialContext';
 import { axiosInstance } from '../../api/axiosConfig';
 import { ThemeToggle } from '../../components/ThemeToggle';
+import { ShopifyConnectionBadge } from '../../components/ShopifyConnectionBadge/ShopifyConnectionBadge';
 import { useEntitlements } from '../../contexts/EntitlementsContext';
 
 type SidenavState = 'EXPANDED' | 'COMPACT';
@@ -535,6 +536,16 @@ const SidenavContent: React.FC<SidenavProps> = ({ sidenavState, isFt2Ready }) =>
             flexShrink: 0,
           }}
         >
+          <Box data-testid="platform-connections" sx={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: isCompact ? 'center' : 'stretch',
+            gap: 0.75,
+            pb: 1,
+            minWidth: 0,
+          }}>
+            <ShopifyConnectionBadge compact={isCompact} />
+          </Box>
           <ThemeToggle variant={isExpanded ? 'row' : 'icon'} />
 
           {/* SETTINGS — permanent shell navigation (OV-V1-1A). Geometry mirrors

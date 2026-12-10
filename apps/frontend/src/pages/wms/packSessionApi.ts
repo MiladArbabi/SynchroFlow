@@ -1,7 +1,7 @@
 import type { AxiosRequestConfig, AxiosInstance } from 'axios';
 import type { PackRegistrationRecovery, PackSession, PackQueueOrder } from '../../../../../modules/wms/src/ui/packSession';
 import { packErrorCode } from '../../../../../modules/wms/src/ui/packSession';
-import type { PackFreeScanResult, PackFreeScanApiResponse } from '../../../../../modules/wms/src/ui/pages/WmsModuleFT2';
+import type { PackFreeScanResult, PackFreeScanApiResponse, PackParcelView, PackPackagingProfile } from '../../../../../modules/wms/src/ui/pages/WmsModuleFT2';
 import type { PackGenericConfirmResult, PackInvoicePrintOutcome } from '../../../../../modules/wms/src/ui/pages/PackSessionPage';
 
 /** Per authenticated page scope; tokens are never reconstructed, persisted, or auto-refreshed on a write. */
@@ -39,6 +39,9 @@ export function createPackSessionApi(http: Pick<AxiosInstance, 'get' | 'post' | 
     return session;
   };
   const path = (batch: string, order: string) => `/api/v1/wms/batch/${batch}/pack/orders/${order}`;
+  // S3 C02: packaging chosen for Package 1 before its first scan (null = none). Ignored by the server once Package 1 exists.
+  const pendingFirstPackaging = new Map<string, string | null>();
+  const firstPackaging = (order: string) => (pendingFirstPackaging.has(order) ? { first_packaging_profile_id: pendingFirstPackaging.get(order) } : {});
   const write = async <T,>(order: string, action: (s: PackSession) => Promise<T>): Promise<T> => {
     const session = required(order);
     try { return await action(session); }
@@ -74,20 +77,38 @@ export function createPackSessionApi(http: Pick<AxiosInstance, 'get' | 'post' | 
     release: async (batch: string, order: string) => write(order, async (s) => {
       await http.post(`${path(batch, order)}/release`, { pack_session_id: s.id }); sessions.delete(order);
     }),
-    freeScan: async (value: string, order?: string): Promise<PackFreeScanApiResponse> => {
+    // SF-SHIP-S7 RC05: `returnJobId` carries the operator's answer when this order has several
+    // packages expected back from the carrier. It names one of that order's own open returns; the
+    // server refuses anything else, and it is ignored on every non-return outcome.
+    freeScan: async (value: string, order?: string, returnJobId?: string): Promise<PackFreeScanApiResponse> => {
       if (order) return write(order, async (s) => {
         const { data } = await http.post('/api/v1/wms/pack/free-scan', {
-          scanned_value: value, expected_lasyncro_order_id: order, pack_session_id: s.id,
+          scanned_value: value, expected_lasyncro_order_id: order, pack_session_id: s.id, ...firstPackaging(order),
+          ...(returnJobId ? { return_job_id: returnJobId } : {}),
         }); remember(data.pack_session); return data;
       });
       // OD-3 is the only session-free contents entry. The server atomically starts a FREE order.
       if (!value.startsWith('LSU-')) throw Object.assign(new Error('Choose and open an order before scanning its invoice or product.'), { code: 'PACK_SESSION_REQUIRED' });
-      const { data } = await http.post('/api/v1/wms/pack/free-scan', { scanned_value: value });
+      const { data } = await http.post('/api/v1/wms/pack/free-scan', {
+        scanned_value: value,
+        ...(returnJobId ? { return_job_id: returnJobId } : {}),
+      });
       remember(data.pack_session); return data;
     },
+    // SF-SHIP-S2 — "New package": idempotent per client_event_id, so the auth-only replay is safe.
+    nextParcel: async (batch: string, order: string, clientEventId: string): Promise<{ parcels: PackParcelView }> =>
+      write(order, async (s) => (await postWithAuthReplay<{ parcels: PackParcelView }>(http, `${path(batch, order)}/parcels/next`,
+        { pack_session_id: s.id, client_event_id: clientEventId })).data),
+    // SF-SHIP-S2 — optional packaging of the open parcel (null clears). Never defaulted by the client.
+    // S3 C02: parcelId '' = Package 1 before its first scan — the choice travels with that scan (no parcel yet).
+    setParcelPackaging: async (batch: string, order: string, parcelId: string, profileId: string | null): Promise<{ parcels: PackParcelView }> =>
+      parcelId === '' ? (pendingFirstPackaging.set(order, profileId), { parcels: null as unknown as PackParcelView }) : write(order, async (s) => (await http.patch(`${path(batch, order)}/parcels/${parcelId}/packaging`,
+        { pack_session_id: s.id, packaging_profile_id: profileId })).data),
+    packagingProfiles: async (): Promise<PackPackagingProfile[]> =>
+      ((await http.get('/api/v1/wms/packaging-profiles')).data.profiles ?? []).filter((p: PackPackagingProfile) => p.active),
     scan: async (batch: string, params: { lasyncro_order_id: string } & Record<string, unknown>): Promise<PackGenericConfirmResult & { order_complete: boolean }> =>
       write(params.lasyncro_order_id, async (s) => (await http.post('/api/v1/wms/pack/scan', {
-        ...params, pick_batch_id: batch, pack_session_id: s.id,
+        ...params, ...firstPackaging(params.lasyncro_order_id), pick_batch_id: batch, pack_session_id: s.id,
       })).data),
     exception: async (batch: string, order: string, params: Record<string, unknown>) => write(order, async (s) =>
       (await postWithAuthReplay(http, `/api/v1/wms/batch/${batch}/exception`, { ...params, stage: 'pack', pack_session_id: s.id })).data),

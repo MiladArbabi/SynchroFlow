@@ -28,7 +28,7 @@
 import fs from 'fs';
 import path from 'path';
 import { registerShopifyWebhooks } from 'api-src/services/shopify/shopifyWebhooks.core';
-import { SHOPIFY_REQUIRED_SCOPE_STRING } from 'api-src/services/shopify/shopifyScopes';
+import { SHOPIFY_REQUIRED_SCOPE_STRING, SHOPIFY_OPTIONAL_SCOPES } from 'api-src/services/shopify/shopifyScopes';
 
 const REPO = path.resolve(__dirname, '..', '..');
 const TOML_PATH = path.join(REPO, 'shopify.app.toml');
@@ -224,9 +224,11 @@ describe('GH-1262 B2 — shopify.app.toml owns products/delete for every install
     expect(subscriptions).toHaveLength(3);
   });
 
-  it('keeps the required scopes, including read_products', () => {
+  it('keeps the required scopes, including read_products; write_orders is optional only (SF-SHIP-S4)', () => {
     const scopes = (config.access_scopes as TomlTable).scopes as string;
     expect(scopes).toBe(SHOPIFY_REQUIRED_SCOPE_STRING);
+    expect(scopes.split(',')).not.toContain('write_orders');
+    expect((config.access_scopes as TomlTable).optional_scopes).toEqual([...SHOPIFY_OPTIONAL_SCOPES]);
     expect(scopes.split(',')).toContain('read_products');
   });
 });

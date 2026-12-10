@@ -6,10 +6,17 @@ export interface ReturnScanResult {
   lasyncroOrderId: string;
   externalOrderId: string | null;
   resolutionMethod: 'lso' | 'lsu';
-  returnJobId: string;
+  /**
+   * null only when `ambiguous` is true: this order has several expected packages coming back from the
+   * carrier and the scan resolved none of them (S7/RC05). Ask the operator which package is in their
+   * hands and re-send the scan with that `returnJobId`.
+   */
+  returnJobId: string | null;
   status: string;
   isNew: boolean;
   claimedByOther: boolean;
+  ambiguous?: boolean;
+  candidates?: Array<{ returnJobId: string; parcelSequence: number | null }>;
 }
 
 function extractErrorMessage(err: unknown): string {
@@ -18,10 +25,15 @@ function extractErrorMessage(err: unknown): string {
 }
 
 export function useReturnScan() {
-  return useMutation<ReturnScanResult, Error, string>({
-    mutationFn: async (scannedValue: string) => {
+  return useMutation<ReturnScanResult, Error, string | { scannedValue: string; returnJobId?: string }>({
+    retry: false,
+    mutationFn: async (input: string | { scannedValue: string; returnJobId?: string }) => {
+      const { scannedValue, returnJobId } = typeof input === 'string' ? { scannedValue: input, returnJobId: undefined } : input;
       try {
-        const { data } = await axiosInstance.post('/api/v1/wms/returns/scan', { scanned_value: scannedValue });
+        const { data } = await axiosInstance.post('/api/v1/modules/returns/scan', {
+          scanned_value: scannedValue,
+          ...(returnJobId ? { return_job_id: returnJobId } : {}),
+        });
         return data as ReturnScanResult;
       } catch (err: unknown) {
         throw new Error(extractErrorMessage(err));

@@ -1,10 +1,13 @@
 import { Box, Typography } from '@mui/material';
-import { Archive, ClipboardList, Info, TriangleAlert } from 'lucide-react';
+import { Archive, ClipboardList, Info, TriangleAlert, PackageSearch, RotateCcw } from 'lucide-react';
 import { EntityDetailModal } from '@lasyncro/shared/ui';
 
-export type FreeScanMode = 'stow' | 'problem' | 'reconcile' | 'info';
+export type FreeScanMode = 'stow' | 'problem' | 'reconcile' | 'info' | 'replacement' | 'return';
 interface FreeScanModeDialogProps {
   suspended?: boolean;
+  extended?: boolean;
+  replacementAvailable?: boolean;
+  returnAvailable?: boolean;
   stowAvailable?: boolean;
   commerciallyLocked?: boolean;
   onClose: () => void;
@@ -16,7 +19,8 @@ interface FreeScanModeDialogProps {
 }
 
 /** Discovery only. Existing child flows retain all write and access authority. */
-export default function FreeScanModeDialog({ suspended = false, onClose, onSelect, reportAvailable, recoveryState, canReconcile, recountLocked, commerciallyLocked = false, stowAvailable = false }: FreeScanModeDialogProps) {
+export default function FreeScanModeDialog({ suspended = false, onClose, onSelect, reportAvailable, recoveryState, canReconcile, recountLocked, commerciallyLocked = false, stowAvailable = false, extended = false,
+    replacementAvailable = false, returnAvailable = false }: FreeScanModeDialogProps) {
   const modes = [
     { label: 'Free Stow', icon: Archive, disabled: commerciallyLocked || !stowAvailable, hint: commerciallyLocked ? 'Core required · Not available yet' : stowAvailable ? 'Move stock between locations' : 'Not available yet', mode: 'stow' },
     { label: 'Register into Problem Bin', icon: TriangleAlert, disabled: !reportAvailable && !commerciallyLocked,
@@ -24,9 +28,15 @@ export default function FreeScanModeDialog({ suspended = false, onClose, onSelec
     { label: 'Reconcile Inventory', icon: ClipboardList, disabled: !canReconcile,
       hint: !canReconcile ? (commerciallyLocked ? 'Core required · Restricted to your role' : 'Restricted to your role') : recountLocked ? 'Core required' : 'Review or start a count', mode: 'reconcile' },
     { label: 'Scan Info', icon: Info, disabled: false, hint: 'Look up a barcode', mode: 'info' },
+    ...(extended ? [
+      { label: 'Find Replacement', icon: PackageSearch, disabled: !replacementAvailable,
+        hint: 'Find matching stock', mode: 'replacement' as const },
+      { label: 'Scan a Return', icon: RotateCcw, disabled: !returnAvailable,
+        hint: 'Receive a returned package', mode: 'return' as const },
+    ] : []),
   ] as const;
   return <EntityDetailModal entityId={suspended ? null : "free-scan"} title="Free Scan" subtitle="Choose what you want to do" onClose={onClose} maxWidth="md">
-    <Box component="ul" aria-label="Free Scan modes" sx={{ m: 0, p: 0, listStyle: 'none', display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))' }, gap: { xs: 0.75, sm: 1.5 } }}>
+    <Box component="ul" aria-label="Free Scan modes" sx={{ m: 0, p: 0, listStyle: 'none', display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: extended ? 'repeat(3, minmax(0, 1fr))' : 'repeat(4, minmax(0, 1fr))' }, gap: { xs: 0.75, sm: 1.5 } }}>
       {modes.map(({ label, icon: Icon, disabled, hint, mode }) => <Box component="li" key={label} sx={{ minWidth: 0 }}>
         <Box component="button" type="button" aria-label={label} disabled={disabled} onClick={() => { if (mode) onSelect(mode); }}
           sx={{ width: '100%', minHeight: { xs: 116, sm: 140 }, height: '100%', p: { xs: 1, sm: 2 }, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1,

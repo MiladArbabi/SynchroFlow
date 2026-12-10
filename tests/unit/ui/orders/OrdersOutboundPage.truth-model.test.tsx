@@ -32,9 +32,16 @@ jest.mock('@lasyncro/shared/ui', () => {
   const { OperationalContextShell } = jest.requireActual(
     '../../../../modules/shared/src/ui/OperationalContextShell'
   );
+  // SF-SHIP-S6: FilterChipGroup is the shared canonical chip group (the same
+  // component the Problem Center reuses) — kept REAL so the ledger's filter
+  // contracts still exercise the actual control.
+  const { FilterChipGroup } = jest.requireActual(
+    '../../../../modules/shared/src/ui/FilterChipGroup'
+  );
   return {
     __esModule: true,
     OperationalContextShell,
+    FilterChipGroup,
     EntityDetailModal: ({ children }: any) => React.createElement(React.Fragment, {}, children),
     PulseCard: ({ title }: any) => React.createElement('section', {}, React.createElement('h2', {}, title)),
   };

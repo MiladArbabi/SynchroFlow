@@ -53,9 +53,11 @@ describe('model', () => {
 });
 
 describe('PackSessionPage gallery', () => {
-  it('before any verification: every unit is an unverified thumbnail, no hero', () => {
+  // SF-SHIP-S2 single flow: before any verification the hero is the next unit to scan (unverified, grey border).
+  it('before any verification: every unit is an unverified thumbnail; the hero is the next unit to scan', () => {
     setup(jest.fn());
-    expect(screen.queryByTestId('pack-unit-hero')).toBeNull();
+    expect(screen.getByTestId('pack-unit-hero')).toHaveAttribute('data-verified', 'false');
+    expect(screen.getByTestId('pack-unit-hero')).toHaveTextContent(/scan next/i);
     expect(thumbs().map((t) => t.getAttribute('data-verified'))).toEqual(['false', 'false', 'false']);
     expect(screen.getByTestId('pack-unit-progress')).toHaveAttribute('aria-label', '0 of 3 units verified');
   });
@@ -72,7 +74,9 @@ describe('PackSessionPage gallery', () => {
     expect(within(hero).getByTestId('pack-unit-hero-title')).toHaveTextContent('Blue Mug'); // shared SKU, still correct
     expect(hero).toHaveTextContent('LSU-blue0001');
     expect(hero.querySelector('img')).toBeNull(); // image fallback (icon)
-    expect(thumbs().map((t) => t.getAttribute('data-verified'))).toEqual(['false', 'false']);
+    // SF-SHIP-S2: thumbnails show EVERY unit (the hero's own slot is marked active).
+    expect(thumbs().filter((t) => t.getAttribute('data-verified') === 'true')).toHaveLength(1);
+    expect(thumbs().filter((t) => t.getAttribute('data-active') === 'true')).toHaveLength(1);
 
     await scan('LSU-red00001');
     hero = screen.getByTestId('pack-unit-hero');
@@ -80,15 +84,15 @@ describe('PackSessionPage gallery', () => {
     expect(within(hero).getByTestId('pack-unit-hero-title')).toHaveTextContent('Red Mug');
     expect(hero.querySelector('img')).toHaveAttribute('src', 'https://img.test/red.png');
     const verified = thumbs().filter((t) => t.getAttribute('data-verified') === 'true');
-    expect(verified).toHaveLength(1); // the earlier Blue unit
-    expect(within(verified[0]).getByLabelText('verified')).toBeInTheDocument();
+    expect(verified).toHaveLength(2); // the earlier Blue unit + the hero's Red unit
+    verified.forEach((t) => expect(within(t).getByLabelText('verified')).toBeInTheDocument());
     expect(thumbs().filter((t) => t.getAttribute('data-verified') === 'false')).toHaveLength(1);
   });
 
   it('a refused scan never moves progress (authoritative only)', async () => {
     setup(jest.fn().mockResolvedValue({ error: 'not_picked', message: 'Not picked' }));
     await scan('LSU-red00001');
-    expect(screen.queryByTestId('pack-unit-hero')).toBeNull();
+    expect(screen.getByTestId('pack-unit-hero')).toHaveAttribute('data-verified', 'false');
     expect(thumbs().every((t) => t.getAttribute('data-verified') === 'false')).toBe(true);
   });
 

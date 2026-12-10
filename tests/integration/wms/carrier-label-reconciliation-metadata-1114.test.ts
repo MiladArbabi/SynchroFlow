@@ -116,6 +116,9 @@ function baseLabelInput(shopId: number, orderId: string) {
     postalCode: '90210',
     countryCode: 'US',
     weightGrams: 500,
+    // S3: the adapter needs the parcel's reliable measurements and an explicit service (nothing assumed).
+    parcel: { weightGrams: 500, lengthMm: 200, widthMm: 150, heightMm: 100 },
+    service: { kind: 'service' as const, code: 'usps_priority' },
   };
 }
 
@@ -141,7 +144,7 @@ function mockShippoFetch(carrierAccountLookup: CarrierAccountLookupMode) {
               amount: '5.00',
               currency: 'USD',
               provider: 'USPS',
-              servicelevel: { name: 'Priority' },
+              servicelevel: { name: 'Priority', token: 'usps_priority' },
               carrier_account: 'ca_fixture_1114',
             },
           ],

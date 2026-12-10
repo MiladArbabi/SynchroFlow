@@ -1,7 +1,8 @@
 /**
  * SF-PACK-B2-1-UX-CORRECTION-029 (AC6) — Settings → Carriers separates carrier configuration from label buying.
- * label_purchasing_enabled (server, 027 switch) false or absent → "unavailable" banner, no claims that SynchroFlow
- * generates labels or tracks parcels, no "labels are blocked" sender notice. true → the existing copy and notice.
+ * label_purchasing_enabled (server, 027 switch) false or absent → "unavailable" banner, no claim that SynchroFlow
+ * generates labels, no "labels are blocked" sender notice. true → the existing copy and notice.
+ * Tracking claims are NOT gated on this switch (corrected at SF-SHIP-S6-CLOSURE-001).
  */
 import React from 'react';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
@@ -40,7 +41,10 @@ describe('029 Settings → Carriers: label buying availability', () => {
     carrierSettings = data;
     mount();
     expect(await screen.findByTestId('label-purchasing-unavailable')).toHaveTextContent(/isn.t available yet/);
-    await screen.findAllByText(/does not buy .* labels or track .* parcels yet/);
+    // SF-SHIP-S6-CLOSURE-001: AC6's label-buying refusal stands; its tracking
+    // half did not — tracking never depended on the 027 switch, so the copy now
+    // withholds label buying only (see ShopSettingsCarriersPage.readiness-copy-s6).
+    await screen.findAllByText(/cannot buy .* labels yet/);
     await waitFor(() => expect(mockGet).toHaveBeenCalledWith('/api/v1/wms/sender-addresses'));
     expect(document.body).not.toHaveTextContent(CLAIMS);
     expect(screen.queryByText(SENDER_BLOCK)).toBeNull();

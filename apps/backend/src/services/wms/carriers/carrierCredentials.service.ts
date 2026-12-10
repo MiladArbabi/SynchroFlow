@@ -38,11 +38,12 @@ export async function resolveCarrierCredentials(
     );
   }
 
-  const decryptContext = `wms.carrier.${carrierCode}` as 'wms.carrier.sendcloud' | 'wms.carrier.shippo';
+  const decryptContext = `wms.carrier.${carrierCode}` as 'wms.carrier.sendcloud' | 'wms.carrier.shippo' | 'wms.carrier.nshift' | 'wms.carrier.shipmondo';
 
   return {
     publicKey: settings.public_key ? decrypt(JSON.parse(settings.public_key), decryptContext) : null,
     privateKey: settings.private_key ? decrypt(JSON.parse(settings.private_key), decryptContext) : null,
     apiToken: settings.api_token ? decrypt(JSON.parse(settings.api_token), decryptContext) : null,
+    bookingAgreement: settings.booking_agreement === 'own' || settings.booking_agreement === 'provider' ? settings.booking_agreement : null,
   };
 }

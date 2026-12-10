@@ -19,6 +19,8 @@ import { chooseGenericReverificationTarget } from './packParcelReverification.js
  *                          open parcel's contents become final. This is LOGICAL closure only: it never records
  *                          physical sealing, label readiness or dispatch.
  *   readOrderParcels       additive resume/progress view (current verification epoch only).
+ *   setOpenParcelPackaging S2 (D03A): record or clear the merchant packaging profile of the OPEN parcel only,
+ *                          under the same lock prefix and session fence. Optional; never defaulted or inferred.
  *
  * Legacy (F2): an order that already has committed Pack evidence but no parcel finishes under the legacy
  * contract. No retrospective assignment and no backfill.
@@ -43,7 +45,9 @@ export type PackParcelErrorCode =
   | 'PACK_PARCEL_ORDER_NOT_OPEN'
   | 'PACK_PARCEL_STATE_INVALID'
   | 'PACK_PARCEL_EVENT_INVALID'
-  | 'PACK_PARCEL_REVERIFICATION_AMBIGUOUS';
+  | 'PACK_PARCEL_REVERIFICATION_AMBIGUOUS'
+  | 'PACK_PARCEL_NOT_OPEN'
+  | 'PACKAGING_PROFILE_UNAVAILABLE';
 
 const PARCEL_MESSAGES: Record<PackParcelErrorCode, string> = {
   PACK_MULTI_PARCEL_UNAVAILABLE: 'Packing an order into more than one package is not available yet. Pack this order into one package.',
@@ -54,6 +58,8 @@ const PARCEL_MESSAGES: Record<PackParcelErrorCode, string> = {
   PACK_PARCEL_EVENT_INVALID: 'The request identifier is invalid.',
   PACK_PARCEL_REVERIFICATION_AMBIGUOUS: 'These items were already split across packages, so the package this scan belongs to cannot be '
     + 'confirmed. The scan was not recorded. Ask a manager to resolve this order in Problem Center.',
+  PACK_PARCEL_NOT_OPEN: 'This package is already closed. Packaging can only be changed on the open package.',
+  PACKAGING_PROFILE_UNAVAILABLE: 'This packaging is not available. Choose another or leave it unset.',
 };
 
 export class PackParcelError extends Error {
@@ -81,9 +87,13 @@ export interface OrderParcelView {
   mode: 'parcel' | 'legacy';
   active_parcel: { id: string; sequence: number } | null;
   parcels: Array<ParcelRef & {
+    /** S2: merchant packaging profile recorded on this parcel; null when none was chosen (never defaulted). */
+    packaging_profile_id: string | null;
     lines: Array<{ lasyncro_line_item_id: string; quantity: number; exact_units: string[] }>;
   }>;
   readiness: ParcelReadiness | null;
+  /** S2: deployment switch state, so the client offers "New package" only when the server would accept it. */
+  multi_parcel_enabled: boolean;
 }
 
 interface Scope { shopId: number; batchId: string; orderId: string }
@@ -95,6 +105,21 @@ const EVENT_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const toRef = (p: any): ParcelRef => ({
   id: p.id, sequence: Number(p.sequence), status: p.status, closure_basis: p.closure_basis ?? null,
 });
+
+/**
+ * S3 C02 — packaging a new package starts with: the operator's explicit choice for Package 1 (made before its first
+ * scan; null = "No packaging") when it is an active profile of this shop, else the shop's default profile, else none.
+ * An unknown / inactive / foreign id never fails the scan: it falls back to the default.
+ */
+async function initialPackaging(trx: Knex.Transaction, shopId: number, chosen: unknown): Promise<string | null> {
+  if (chosen === null) return null;
+  if (typeof chosen === 'string' && /^[0-9a-f-]{36}$/i.test(chosen)) {
+    const ok = await trx('packaging_profiles').where({ shop_id: shopId, id: chosen, active: true }).first('id');
+    if (ok) return ok.id;
+  }
+  const def = await trx('packaging_profiles').where({ shop_id: shopId, active: true, is_default: true }).first('id');
+  return def?.id ?? null;
+}
 
 async function lockOpenParcel(trx: Knex.Transaction, s: Scope) {
   return trx('pack_parcels')
@@ -125,6 +150,7 @@ export async function allocateScanToParcel(
   input: Scope & {
     sessionId: string; userId: number; scanId: string; lineItemId: string;
     unitId: string | null; quantity: number; verificationEpoch: string | null; reverifiedUnit: boolean;
+    firstPackagingProfileId?: unknown;
   }
 ): Promise<ParcelRef | null> {
   const scope: Scope = { shopId: input.shopId, batchId: input.batchId, orderId: input.orderId };
@@ -182,6 +208,7 @@ export async function allocateScanToParcel(
       const [created] = await trx('pack_parcels').insert({
         shop_id: input.shopId, pick_batch_id: input.batchId, lasyncro_order_id: input.orderId,
         sequence: 1, opened_session_id: input.sessionId, opened_by: input.userId,
+        packaging_profile_id: await initialPackaging(trx, input.shopId, input.firstPackagingProfileId),
       }).returning(['id', 'sequence', 'status', 'closure_basis']);
       target = toRef(created);
     }
@@ -232,13 +259,13 @@ export async function readOrderParcels(trx: Knex.Transaction, scope: Scope): Pro
   const rows = await trx('pack_parcels')
     .where({ shop_id: scope.shopId, lasyncro_order_id: scope.orderId, pick_batch_id: scope.batchId })
     .orderBy('sequence', 'asc')
-    .select('id', 'sequence', 'status', 'closure_basis');
+    .select('id', 'sequence', 'status', 'closure_basis', 'packaging_profile_id');
   const ows = await trx('order_warehouse_status as ows')
     .where({ 'ows.lasyncro_order_id': scope.orderId })
     .first('ows.status', trx.raw("to_jsonb(ows)->>'pack_verification_epoch' AS epoch"));
   const orderPacked = !!ows && PACKED_OR_LATER.includes(ows.status);
   if (rows.length === 0 && await committedScanExists(trx, scope)) {
-    return { mode: 'legacy', active_parcel: null, parcels: [], readiness: null };
+    return { mode: 'legacy', active_parcel: null, parcels: [], readiness: null, multi_parcel_enabled: isMultiParcelEnabled() };
   }
   const contents = rows.length === 0 ? [] : await trx('pack_parcel_contents')
     .where({ shop_id: scope.shopId, lasyncro_order_id: scope.orderId, pick_batch_id: scope.batchId })
@@ -254,7 +281,7 @@ export async function readOrderParcels(trx: Knex.Transaction, scope: Scope): Pro
       if (c.lasyncro_unit_id) line.exact_units.push(c.lasyncro_unit_id);
       lines.set(c.lasyncro_line_item_id, line);
     }
-    return { ...toRef(p), lines: [...lines.values()].sort((a, b) => a.lasyncro_line_item_id.localeCompare(b.lasyncro_line_item_id)) };
+    return { ...toRef(p), packaging_profile_id: p.packaging_profile_id ?? null, lines: [...lines.values()].sort((a, b) => a.lasyncro_line_item_id.localeCompare(b.lasyncro_line_item_id)) };
   });
   const open = parcels.find((p) => p.status === 'open');
   const view: OrderParcelView = {
@@ -262,6 +289,7 @@ export async function readOrderParcels(trx: Knex.Transaction, scope: Scope): Pro
     active_parcel: open ? { id: open.id, sequence: open.sequence } : null,
     parcels,
     readiness: null,
+    multi_parcel_enabled: isMultiParcelEnabled(),
   };
   view.readiness = evaluateParcelReadiness(view, orderPacked);
   return view;
@@ -322,6 +350,7 @@ export async function openNextParcel(
   const [next] = await trx('pack_parcels').insert({
     shop_id: input.shopId, pick_batch_id: input.batchId, lasyncro_order_id: input.orderId,
     sequence: Number(open.sequence) + 1, opened_session_id: session.id, opened_by: input.userId,
+    packaging_profile_id: await initialPackaging(trx, input.shopId, undefined),
     open_event_id: typeof eventId === 'string' ? eventId : null,
   }).returning(['id', 'sequence', 'status', 'closure_basis']);
 
@@ -338,4 +367,53 @@ export async function openNextParcel(
   });
   await recordPackSessionActivity(trx, { shopId: input.shopId, sessionId: session.id });
   return { active_parcel: toRef(next), closed_parcel: toRef(closed), idempotent: false, parcels: await readOrderParcels(trx, scope) };
+}
+
+/**
+ * S2 (D03A) — record or clear the merchant packaging profile of the OPEN parcel.
+ * Same lock prefix and session fence as openNextParcel (PLO-1/PLO-2). A closed or discarded parcel is never
+ * changed (the 0254 trigger also refuses it). Not gated by the multi-parcel switch: a single package may carry
+ * its packaging too. Nothing is inferred: null clears the choice.
+ */
+export async function setOpenParcelPackaging(
+  trx: Knex.Transaction,
+  input: Scope & { userId: number; sessionId: unknown; parcelId: unknown; profileId: unknown }
+): Promise<{ parcel_id: string; packaging_profile_id: string | null; parcels: OrderParcelView }> {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (typeof input.parcelId !== 'string' || !uuid.test(input.parcelId)) throw new PackParcelError('PACK_PARCEL_EVENT_INVALID');
+  if (input.profileId !== null && (typeof input.profileId !== 'string' || !uuid.test(input.profileId))) {
+    throw new PackParcelError('PACK_PARCEL_EVENT_INVALID');
+  }
+  const scope: Scope = { shopId: input.shopId, batchId: input.batchId, orderId: input.orderId };
+
+  if (!(await anchorPackOrders(trx, input.shopId, [input.orderId]))) throw new PackSessionError('PACK_ORDER_NOT_IN_BATCH');
+  enterPackBatchPhase(trx);
+  const batch = await trx('pick_batches').where({ pick_batch_id: input.batchId, shop_id: input.shopId })
+    .forUpdate().first('status');
+  if (!batch) throw new PackSessionError('PACK_ORDER_NOT_IN_BATCH');
+  const session = await assertPackSessionWrite(trx, {
+    shopId: input.shopId, batchId: input.batchId, orderId: input.orderId, userId: input.userId, sessionId: input.sessionId,
+  });
+  if (!WRITABLE_BATCH_STATUSES.includes(batch.status)) throw new PackParcelError('PACK_PARCEL_ORDER_NOT_OPEN');
+
+  const open = await lockOpenParcel(trx, scope);
+  if (!open || open.id !== input.parcelId) throw new PackParcelError('PACK_PARCEL_NOT_OPEN');
+  if (typeof input.profileId === 'string') {
+    const profile = await trx('packaging_profiles')
+      .where({ id: input.profileId, shop_id: input.shopId, active: true }).first('id');
+    if (!profile) throw new PackParcelError('PACKAGING_PROFILE_UNAVAILABLE');
+  }
+  await trx('pack_parcels').where({ id: open.id, shop_id: input.shopId, status: 'open' })
+    .update({ packaging_profile_id: input.profileId });
+  await trx('operator_audit_log').insert({
+    shop_id: input.shopId, operator_id: input.userId, action_type: 'pack_parcel_packaging',
+    entity_type: 'pack_parcel', entity_id: open.id,
+    metadata: JSON.stringify({
+      lasyncro_order_id: input.orderId, pick_batch_id: input.batchId, pack_session_id: session.id,
+      sequence: Number(open.sequence), packaging_profile_id: input.profileId,
+    }),
+    occurred_at: trx.fn.now(),
+  });
+  await recordPackSessionActivity(trx, { shopId: input.shopId, sessionId: session.id });
+  return { parcel_id: open.id, packaging_profile_id: input.profileId as string | null, parcels: await readOrderParcels(trx, scope) };
 }

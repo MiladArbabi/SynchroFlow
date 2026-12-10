@@ -19,6 +19,10 @@ import {
 } from '../../../services/shopify/shopifyPagination.service.js';
 
 import {
+  commitmentFromGraphqlSnapshot,
+  recordDeliveryCommitment,
+} from '../../../services/shipping/deliveryCommitment.service.js';
+import {
   reconcileShopifyOrderAmendment,
   applyUnallocatedAmendmentLines,
 } from '../../../services/shopify/shopifyOrderAmendment.service.js';
@@ -158,4 +162,16 @@ export async function handleOrderUpdated(
     agreements: source.agreements,
     apply: applyUnallocatedAmendmentLines,
   });
+  // S3-1: the authoritative snapshot also maintains the customer-selected delivery commitment (fenced by
+  // the snapshot's updatedAt; a snapshot that did not carry the fields records nothing).
+  const match = /^gid:\/\/shopify\/Order\/([1-9]\d*)$/.exec(String(source.snapshot?.id ?? ''));
+  const identity = match ? await trx('external_order_identity_map')
+    .where({ shop_id: shopId, platform: 'shopify', external_order_id: match[1] })
+    .first('lasyncro_order_id') : null;
+  if (identity) {
+    await recordDeliveryCommitment(trx, {
+      shopId, orderId: identity.lasyncro_order_id, commitment: commitmentFromGraphqlSnapshot(source.snapshot),
+      sourceKind: 'graphql_snapshot', sourceUpdatedAt: source.snapshot.updatedAt,
+    });
+  }
 }

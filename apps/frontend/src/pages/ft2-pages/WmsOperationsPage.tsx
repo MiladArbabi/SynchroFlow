@@ -1,3 +1,4 @@
+import { setWarehouseScannerBusy } from '../../utils/warehouseScannerOwnership';
 import { createRecountRecovery } from '../wms/recountRecoveryApi';
 import type { RecountRecovery } from '../../../../../modules/wms/src/ui/recountPendingRecovery';
 import { resolvePendingProblemBinOperation } from '../../../../../modules/wms/src/ui/problemBinPendingRecovery';
@@ -24,6 +25,7 @@ import useConfig from 'hooks/useConfig';
 import { useReadyToPack } from '../wms/useReadyToPack';
 import { createPackSessionApi, postWithAuthReplay, printPackInvoiceOnce } from '../wms/packSessionApi';
 import type { PackInvoicePrintOutcome, PackOutboundRegistrationParams, PackOutboundRegistrationResult } from '../../../../../modules/wms/src/ui/pages/PackSessionPage';
+import type { ExternalLabelInput, HandoverItem, HandoverResult } from '../../../../../modules/wms/src/ui/components/PackedOrdersAccess';
 import { axiosInstance } from 'api/axiosConfig';
 import type {
   ConfirmScanParams,
@@ -986,20 +988,43 @@ export default function WmsOperationsPage() {
 
   const handlePrintLabel = useCallback(async (orderId: string) => {
     /**
-     * Generate the carrier label before shipment.
-     * Failure must reject so Pack Session shows a truthful, non-blocking warning.
+     * Get (buy or reuse) the label of every package, then print each stored label document.
+     * S3-6: the PDF comes from SynchroFlow (stored on first retrieval), so a reprint never re-buys and never depends
+     * on the carrier link. QZ Tray dispatch is reported as "sent to printer" (not proof of paper); otherwise the PDF
+     * opens in the browser. Failure must reject so Pack Session shows a truthful, non-blocking warning.
      */
     try {
       const { data } = await axiosInstance.post(
         `/api/v1/wms/orders/${orderId}/generate-label`,
         {}
       );
-
-      if (!data?.labelUrl) {
-        throw new Error('Carrier returned no printable shipping-label URL');
+      if (data?.label_required === false) return { status: 'not_required' as const };
+      const labels: Array<{ shipmentTrackingId?: string | null; labelUrl?: string | null }> =
+        Array.isArray(data?.labels) && data.labels.length > 0 ? data.labels
+          : [{ shipmentTrackingId: data?.shipmentTrackingId ?? null, labelUrl: data?.labelUrl ?? null }];
+      let printerName: string | null = null;
+      let opened = 0;
+      for (const label of labels) {
+        if (!label.shipmentTrackingId) {
+          if (!label.labelUrl) throw new Error('Carrier returned no printable shipping label');
+          window.open(label.labelUrl, '_blank', 'noopener,noreferrer');
+          opened += 1;
+          continue;
+        }
+        const response = await axiosInstance.get(
+          `/api/v1/wms/orders/${orderId}/labels/${label.shipmentTrackingId}/document`,
+          { responseType: 'blob' }
+        );
+        const blob = new Blob([response.data], { type: 'application/pdf' });
+        const dispatch = await printViaQz(blob, 'shipping_label', axiosInstance);
+        if (dispatch.status === 'dispatched') { printerName = dispatch.printerName; continue; }
+        if (!openBlobInTab(blob)) throw new Error('Shipping label PDF popup blocked');
+        if (!hasQzPromptBeenDismissed()) setShowQzPrompt(true);
+        opened += 1;
       }
-
-      window.open(data.labelUrl, '_blank', 'noopener,noreferrer');
+      return opened === 0 && printerName
+        ? { status: 'dispatched' as const, printerName, count: labels.length }
+        : { status: 'opened' as const, count: labels.length };
     } catch (error) {
       console.error('[WMS] Shipping label generation failed', {
         orderId,
@@ -1007,6 +1032,50 @@ export default function WmsOperationsPage() {
       });
       throw error;
     }
+  }, [openBlobInTab]);
+
+  // S3 C04: print/open the label SynchroFlow stored for one shipment. Reads the stored document only; never buys.
+  const handleOpenStoredLabel = useCallback(async (orderId: string, shipmentTrackingId: string) => {
+    let response;
+    try {
+      response = await axiosInstance.get(
+        `/api/v1/wms/orders/${orderId}/labels/${shipmentTrackingId}/document`, { responseType: 'blob' });
+    } catch (err) {
+      // S4: a label bought elsewhere is opened from its own https link; the server never fetches it.
+      const data = (err as { response?: { status?: number; data?: Blob } })?.response;
+      if (data?.status === 409 && data.data && typeof data.data.text === 'function') {
+        const body = JSON.parse(await data.data.text()) as { error?: string; label_url?: string | null };
+        if (body.error === 'LABEL_DOCUMENT_EXTERNAL' && body.label_url && /^https:\/\//i.test(body.label_url)) {
+          if (!window.open(body.label_url, '_blank', 'noopener,noreferrer')) throw new Error('Label link popup blocked');
+          return { status: 'opened' as const };
+        }
+      }
+      throw err;
+    }
+    const blob = new Blob([response.data], { type: 'application/pdf' });
+    const dispatch = await printViaQz(blob, 'shipping_label', axiosInstance);
+    if (dispatch.status === 'dispatched') return dispatch;
+    if (!openBlobInTab(blob)) throw new Error('Shipping label PDF popup blocked');
+    return { status: 'opened' as const };
+  }, [openBlobInTab]);
+
+  // S4: attach a label bought outside SynchroFlow to one closed package (never buys).
+  const handleAttachExternalLabel = useCallback(async (orderId: string, parcelId: string, body: ExternalLabelInput) => {
+    const res = await axiosInstance.post(`/api/v1/wms/orders/${orderId}/parcels/${parcelId}/external-label`, body);
+    return res.data;
+  }, []);
+
+  // S5.2: packages handed to the carrier (one, an order's, or a bulk collection). A refused item is reported per order.
+  const handleConfirmHandover = useCallback(async (items: HandoverItem[]): Promise<HandoverResult[]> => {
+    const res = await axiosInstance.post('/api/v1/wms/outbound/handover', { items },
+      { validateStatus: (s) => s === 200 || s === 409 });
+    return (res.data?.results ?? []) as HandoverResult[];
+  }, []);
+
+  // S3-3: a package's actual weight / size, recorded only when the label was refused for missing measurements.
+  const handleRecordParcelMeasurement = useCallback(async (orderId: string, parcelId: string,
+    m: { weight_g?: number; length_mm?: number; width_mm?: number; height_mm?: number }) => {
+    await axiosInstance.post(`/api/v1/wms/orders/${orderId}/parcels/${parcelId}/measurement`, m);
   }, []);
 
   const handlePackComplete = useCallback(async (batchId: string) => {
@@ -1675,6 +1744,14 @@ export default function WmsOperationsPage() {
       isLoading={isLoading}
       isError={isError}
       isOpsConsoleOpen={isOpsConsoleOpen}
+      requestedFreeScanMode={searchParams.get('freeScanMode')}
+      freeStowRecoveryReady={freeStowReadiness?.key === freeStowReadyKey}
+      onScannerBusyChange={setWarehouseScannerBusy}
+      onFreeScanRequestHandled={() => setSearchParams(previous => {
+        const next = new URLSearchParams(previous);
+        next.delete('freeScanMode');
+        return next;
+      }, { replace: true })}
       needsAttention={needsAttention}
       onNeedsAttentionAction={handleNeedsAttentionAction}
       onOpenHistory={handleOpenHistory}
@@ -1827,6 +1904,10 @@ export default function WmsOperationsPage() {
       onReadPackRecovery={packApi.recovery}
       onRegisterPackOutbound={handleRegisterPackOutbound}
       onPrintLabel={handlePrintLabel}
+      onRecordParcelMeasurement={handleRecordParcelMeasurement}
+      onOpenLabel={handleOpenStoredLabel}
+      onAttachExternalLabel={handleAttachExternalLabel}
+      onConfirmHandover={handleConfirmHandover}
       labelPurchasingEnabled={labelPurchasingEnabled}
       onPrintInvoice={handlePrintInvoice}
       onFetchPackedOrders={handleFetchPackedOrders}
@@ -1887,6 +1968,9 @@ export default function WmsOperationsPage() {
       pendingPackBatchId={searchParams.get('packBatchId')}
       pendingPackOrderId={searchParams.get('packOrderId')}
       onOpenPackOrder={handleOpenPackOrder}
+      onNextPackParcel={packApi.nextParcel}
+      onSetPackParcelPackaging={packApi.setParcelPackaging}
+      onLoadPackagingProfiles={packApi.packagingProfiles}
       onPackOrderEnter={(batchId, orderId) => setSearchParams({ packBatchId: batchId, packOrderId: orderId }, { replace: true })}
       // Entry and automatic completion both land here. Replacing the query drops the order resume target.
       onPackSessionEnter={(id) => setSearchParams({ packBatchId: id }, { replace: true })}

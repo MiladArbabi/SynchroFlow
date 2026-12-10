@@ -19,6 +19,8 @@ import { issueTestToken } from '../../unit/helpers/auth';
 import { rebuildInventoryProjectionForVariants } from 'api-src/services/inventory/rebuildInventoryProjection';
 import { encrypt } from 'api-src/security/encryption.service';
 import { shippoCarrierService } from 'api-src/services/wms/carriers/shippo.carrier.service';
+import { makeLabelReady } from './label-intelligence-s3.fixture';
+
 
 const app = createApp();
 jest.setTimeout(180000);
@@ -309,6 +311,7 @@ describe('SF-PACK-UX-01 shipping-label timing', () => {
     // retry idempotency rather than re-failing on the auto-complete contract above.
     const verified = await scan(f, f.unitIds[0]);
     expect(verified.body.order_complete).toBe(true);
+    await makeLabelReady(f.shopId, f.userId, [f.orderId]); // S3: commitment + rule + parcel measurement
     const [a, b] = await Promise.all([generateLabel(f), generateLabel(f)]);
     const after = await state(f);
     expect({ statuses: [a.status, b.status].sort(), providerCalls: labelSpy.mock.calls.length,

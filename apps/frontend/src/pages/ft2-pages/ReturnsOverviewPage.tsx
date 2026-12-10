@@ -30,6 +30,7 @@ import { CommercialGate } from '../../components/CommercialGate';
 import { useCommercialAccess } from '../../runtime/commercialContext';
 import { ExportDrawer } from 'components/ExportDrawer';
 import { useState } from 'react';
+import ReturnScanDialog from '../returns/ReturnScanDialog';
 
 // ─── Theme ───────────────────────────────────────────────────────────────────
 // RT2-AUD-27: replaced hardcoded hex with CSS var tokens per the modules
@@ -200,6 +201,7 @@ function VariantRow({ row }: { row: ReturnsByVariant }) {
 export default function ReturnsOverviewPage() {
   const pal = useReturnsTheme();
   const navigate = useNavigate();
+  const [returnScanOpen, setReturnScanOpen] = useState(false);
   // COMMERCIAL-ACCESS-ARCH-01 P0-A3-3: the one canonical AccessDecision for
   // Returns supplier/batch analysis. Never reconstruct eligibility from a raw
   // tier compare, and never fetch premium data before it is granted.
@@ -262,7 +264,7 @@ export default function ReturnsOverviewPage() {
           </Box>
 
           <Box
-            onClick={() => navigate('/wms')}
+            onClick={() => setReturnScanOpen(true)}
             sx={{
               display: 'inline-flex', alignItems: 'center', gap: 0.75,
               px: 1.25, py: 0.5, fontSize: 11, fontWeight: 600,
@@ -277,6 +279,14 @@ export default function ReturnsOverviewPage() {
         </Box>
       </Box>
 
+      {returnScanOpen && <ReturnScanDialog onClose={() => setReturnScanOpen(false)}
+        onResolved={(result) => {
+          if (!result.returnJobId) return;
+          setReturnScanOpen(false);
+          const id = encodeURIComponent(result.returnJobId);
+          navigate(result.status === 'awaiting_decision'
+            ? `/returns/items?returnJobId=${id}` : `/wms?returnJobId=${id}`);
+        }} />}
       <ExportDrawer
         open={exportDrawerOpen}
         onClose={() => setExportDrawerOpen(false)}

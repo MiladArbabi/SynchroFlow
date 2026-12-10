@@ -26,6 +26,7 @@ function setup(statuses: PackedLabelStatus[], over: Record<string, jest.Mock> = 
     onGenerateLabel: jest.fn().mockResolvedValue({ labelUrl: null }),
     onReconcileLabel: jest.fn().mockResolvedValue({}),
     onOpenCarrierSettings: jest.fn(),
+    onOpenLabel: jest.fn().mockResolvedValue({ status: 'opened' }),
     ...over,
   };
   render(<PackedOrdersAccess {...(props as any)} />);
@@ -43,24 +44,25 @@ describe('Packed Orders label recovery (SAFE-CUTOVER-009)', () => {
   beforeEach(() => { jest.spyOn(window, 'open').mockImplementation(() => null); });
   afterEach(() => jest.restoreAllMocks());
 
-  it('F1 existing → "Open label" only; no generate', async () => {
-    const p = setup([st({ status: 'existing', tracking_number: 'TRK-1', label_url: 'https://l/1.pdf' })]);
+  it('F1 existing → "Print label" (stored document, S3 C04) only; never the carrier URL; no generate', async () => {
+    const p = setup([st({ status: 'existing', tracking_number: 'TRK-1', label_url: 'https://l/1.pdf', shipment_tracking_id: 'st-1' })]);
     await openLabel(p);
-    fireEvent.click(await screen.findByRole('button', { name: `Open label for ${TITLE}` }));
-    expect(window.open).toHaveBeenCalledWith('https://l/1.pdf', '_blank', 'noopener,noreferrer');
+    fireEvent.click(await screen.findByRole('button', { name: `Print label for ${TITLE}` }));
+    expect(p.onOpenLabel).toHaveBeenCalledWith(ORDER.lasyncro_order_id, 'st-1');
+    expect(window.open).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: /Generate label/ })).toBeNull();
     expect(writes(p)).toBe(0);
   });
 
   it('F1 eligible + can_generate → Generate (one POST, double-click guarded) then a status re-read', async () => {
     let resolve!: (v: unknown) => void;
-    const p = setup([st({ status: 'eligible' }, { can_generate: true }), st({ status: 'existing', tracking_number: 'TRK-2', label_url: 'https://l/2.pdf' })],
+    const p = setup([st({ status: 'eligible' }, { can_generate: true }), st({ status: 'existing', tracking_number: 'TRK-2', label_url: 'https://l/2.pdf', shipment_tracking_id: 'st-2' })],
       { onGenerateLabel: jest.fn(() => new Promise((r) => { resolve = r; })) });
     await openLabel(p);
     const btn = await screen.findByRole('button', { name: `Generate label for ${TITLE}` });
     fireEvent.click(btn); fireEvent.click(btn);
     await act(async () => { resolve({ labelUrl: 'https://l/2.pdf' }); });
-    await screen.findByRole('button', { name: `Open label for ${TITLE}` });
+    await screen.findByRole('button', { name: `Print label for ${TITLE}` });
     expect({ posts: p.onGenerateLabel.mock.calls.length, reads: p.onFetchLabelStatus.mock.calls.length }).toEqual({ posts: 1, reads: 2 });
   });
 
@@ -118,14 +120,14 @@ describe('Packed Orders label recovery (SAFE-CUTOVER-009)', () => {
   });
 
   it('F3 lost Generate response → outcome unknown, no automatic repeat; Recheck reads only', async () => {
-    const p = setup([st({ status: 'eligible' }, { can_generate: true }), st({ status: 'existing', tracking_number: 'TRK-3', label_url: 'https://l/3.pdf' })],
+    const p = setup([st({ status: 'eligible' }, { can_generate: true }), st({ status: 'existing', tracking_number: 'TRK-3', label_url: 'https://l/3.pdf', shipment_tracking_id: 'st-3' })],
       { onGenerateLabel: jest.fn().mockRejectedValue(lost()) });
     await openLabel(p);
     await act(async () => { fireEvent.click(await screen.findByRole('button', { name: `Generate label for ${TITLE}` })); });
     await screen.findByText(/outcome is unknown/);
     expect(screen.queryByRole('button', { name: /Generate label/ })).toBeNull();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: `Recheck label status for ${TITLE}` })); });
-    await screen.findByRole('button', { name: `Open label for ${TITLE}` });
+    await screen.findByRole('button', { name: `Print label for ${TITLE}` });
     expect({ posts: p.onGenerateLabel.mock.calls.length, reads: p.onFetchLabelStatus.mock.calls.length }).toEqual({ posts: 1, reads: 2 });
   });
 
@@ -148,5 +150,21 @@ describe('Packed Orders label recovery (SAFE-CUTOVER-009)', () => {
     await screen.findByText(/Invoice opened/);
     expect({ reprint: p.onReprintInvoice.mock.calls.length, reads: p.onFetchLabelStatus.mock.calls.length, writes: writes(p) })
       .toEqual({ reprint: 1, reads: 0, writes: 0 });
+  });
+
+  it('S3 C03 every package label is listed behind one "Show"; each prints its own stored label; nothing is bought', async () => {
+    const parcel = (n: number) => ({ parcel_id: `p${n}`, parcel_sequence: n, shipment_tracking_id: `st-p${n}`,
+      label: { status: 'existing', tracking_number: `TRK-P${n}` } });
+    const p = setup([st({ status: 'existing', tracking_number: 'TRK-P1', label_url: 'https://l/p1.pdf', shipment_tracking_id: 'st-p1' },
+      { parcels: [parcel(1), parcel(2)] })]);
+    await openLabel(p);
+    expect(await screen.findByText('2 of 2 package labels ready')).toBeTruthy();
+    expect(screen.queryByText(/TRK-P2/)).toBeNull(); // progressive disclosure
+    fireEvent.click(screen.getByRole('button', { name: 'Show' }));
+    expect(screen.getByText('Package 2 · TRK-P2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: `Print label for ${TITLE}, package 2` }));
+    expect(p.onOpenLabel).toHaveBeenCalledWith(ORDER.lasyncro_order_id, 'st-p2');
+    expect(window.open).not.toHaveBeenCalled();
+    expect(writes(p)).toBe(0);
   });
 });

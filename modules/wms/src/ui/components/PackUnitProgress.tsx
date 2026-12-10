@@ -84,9 +84,19 @@ function Img({ line, size }: { line: PackUnitProgressLine; size: number }) {
       </Box>;
 }
 
-export default function PackUnitProgress({ lines, latest }: { lines: PackUnitProgressLine[]; latest: PackLatestUnit | null }) {
+export default function PackUnitProgress({ lines, latest, heroOnly = false, flow = false, packageLabel }: {
+  lines: PackUnitProgressLine[]; latest: PackLatestUnit | null;
+  /** SF-SHIP-S2: only the verified-unit hero is rendered here. */
+  heroOnly?: boolean;
+  /** SF-SHIP-S2 single-flow stage: a large centred hero (latest verified unit, else the next unit to scan) above a
+   * thumbnail row of EVERY unit (green border = verified, grey = not yet). */
+  flow?: boolean;
+  /** Where the next scan goes, e.g. "Package 2" (shown on the stage). */
+  packageLabel?: string | null;
+}) {
   const slots = unitSlots(lines);
   if (slots.length === 0) return null;
+  if (flow) return <PackUnitStage slots={slots} lines={lines} latest={latest} packageLabel={packageLabel ?? null} />;
   // Hero: the latest verified unit = the last verified slot of the line that progressed.
   const latestLine = latest ? lines.find((l) => l.lasyncro_line_item_id === latest.lineId) : undefined;
   const hero = latestLine && packed(latestLine) > 0
@@ -119,7 +129,7 @@ export default function PackUnitProgress({ lines, latest }: { lines: PackUnitPro
           </Box>
         </Box>
       )}
-      <Box component="ul" aria-label="Units in this order" sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+      {!heroOnly && <Box component="ul" aria-label="Units in this order" sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexWrap: 'wrap', gap: 1 }}>
         {thumbs.map((s) => (
           <Box component="li" key={s.key} data-testid="pack-unit-thumb" data-verified={s.verified ? 'true' : 'false'}
             title={`${[lineProductTitle(s.line), lineVariantLabel(s.line)].filter(Boolean).join(' · ')}${s.verified ? ' · verified' : ' · not verified yet'}`}
@@ -130,6 +140,71 @@ export default function PackUnitProgress({ lines, latest }: { lines: PackUnitPro
             {s.verified && (
               <Box aria-label="verified" sx={{ position: 'absolute', bottom: 2, right: 2, width: 16, height: 16, borderRadius: '50%',
                 bgcolor: VERIFIED, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Check size={11} /></Box>
+            )}
+          </Box>
+        ))}
+      </Box>}
+    </Box>
+  );
+}
+
+const PENDING_BORDER = 'var(--rule-2, #bdbdbd)';
+
+function PackUnitStage({ slots, lines, latest, packageLabel }: {
+  slots: Slot[]; lines: PackUnitProgressLine[]; latest: PackLatestUnit | null; packageLabel: string | null;
+}) {
+  const latestLine = latest ? lines.find((l) => l.lasyncro_line_item_id === latest.lineId) : undefined;
+  const verifiedHero = latestLine && packed(latestLine) > 0
+    ? slots.find((s) => s.line === latestLine && s.index === packed(latestLine) - 1) ?? null
+    : null;
+  const nextSlot = slots.find((s) => !s.verified) ?? null;
+  const hero = verifiedHero ?? nextSlot ?? slots[slots.length - 1];
+  const done = slots.filter((s) => s.verified).length;
+  const verified = hero.verified;
+  const variant = lineVariantLabel(hero.line, verified ? latest?.variantTitle : null);
+  const meta = [variant, hero.line.sku, verified ? latest?.unitId : null].filter(Boolean).join(' · ');
+  return (
+    <Box data-testid="pack-unit-progress" aria-label={`${done} of ${slots.length} units verified`}
+      sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
+      <Box data-testid="pack-unit-hero" data-line-id={hero.line.lasyncro_line_item_id} data-verified={verified ? 'true' : 'false'}
+        sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.25, minWidth: 0, textAlign: 'center' }}>
+        <Box sx={{ position: 'relative', width: { xs: 140, md: 176 }, height: { xs: 140, md: 176 }, borderRadius: '18px', overflow: 'hidden',
+          bgcolor: 'var(--surface)', border: `3px solid ${verified ? VERIFIED : PENDING_BORDER}`,
+          '& img, & > div > *': { width: '100% !important', height: '100% !important', borderRadius: 0 } }}>
+          <Box sx={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Img line={hero.line} size={216} />
+          </Box>
+          {verified && (
+            <Box aria-hidden sx={{ position: 'absolute', top: 10, right: 10, width: 28, height: 28, borderRadius: '50%', bgcolor: VERIFIED,
+              color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Check size={17} /></Box>
+          )}
+        </Box>
+        <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+          <Typography variant="caption" sx={{ color: verified ? VERIFIED : 'var(--ink-3)', fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+            {verified ? 'Verified' : 'Scan next'}{packageLabel ? ` · ${packageLabel}` : ''}
+          </Typography>
+          <Typography fontWeight={600} sx={{ fontSize: { xs: 18, md: 20 }, color: 'var(--ink)' }} data-testid="pack-unit-hero-title">
+            {lineProductTitle(hero.line)}
+          </Typography>
+          {meta && <Typography variant="body2" sx={{ color: 'var(--ink-3)' }}>{meta}</Typography>}
+        </Box>
+      </Box>
+      <Box component="ul" aria-label="Units in this order"
+        sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 1 }}>
+        {slots.map((s) => (
+          <Box component="li" key={s.key} data-testid="pack-unit-thumb" data-verified={s.verified ? 'true' : 'false'}
+            data-active={s === hero ? 'true' : 'false'}
+            title={`${[lineProductTitle(s.line), lineVariantLabel(s.line)].filter(Boolean).join(' · ')}${s.verified ? ' · verified' : ' · not verified yet'}`}
+            sx={{ position: 'relative', width: 52, height: 52, borderRadius: '10px', overflow: 'hidden', bgcolor: 'var(--surface)',
+              border: `2px solid ${s.verified ? VERIFIED : PENDING_BORDER}`,
+              outline: s === hero ? '2px solid var(--accent)' : 'none', outlineOffset: 2,
+              '& img': { width: '100% !important', height: '100% !important', borderRadius: 0 } }}>
+            <Box sx={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Img line={s.line} size={48} />
+            </Box>
+            {s.verified && (
+              <Box aria-label="verified" sx={{ position: 'absolute', bottom: 2, right: 2, width: 15, height: 15, borderRadius: '50%',
+                bgcolor: VERIFIED, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Check size={10} /></Box>
             )}
           </Box>
         ))}

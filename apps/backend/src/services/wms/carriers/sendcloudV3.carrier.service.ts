@@ -71,6 +71,12 @@ function interpret(shipment: V3Shipment | undefined, carrierCode: string):
 export class SendcloudV3CarrierService implements ICarrierProvider {
   readonly carrierCode = 'sendcloud';
   readonly providerApi = 'sendcloud_v3' as const;
+  /**
+   * S3-4: Sendcloud applies the merchant's own shipping rules (announce-with-shipping-rules) and accepts an
+   * explicit shipping option (ship_with). The ship_with / dimensions request shape is an unverified provider
+   * item until Sendcloud sandbox certification.
+   */
+  readonly capabilities = { providerRules: true, serviceSelection: true, multiPiece: false };
 
   /**
    * CORRECTION-005 (D6/D7): v3 needs the shop's default sender address (v2 took it from the Sendcloud account).
@@ -105,6 +111,14 @@ export class SendcloudV3CarrierService implements ICarrierProvider {
     if (!input.purchaseReference) {
       throw new CarrierPurchaseError('[SENDCLOUD_V3] Purchase reference required', 'definitive');
     }
+    // S3-3 / S3-4: the parcel's reliable measurement and a selected service (or authorized provider rules).
+    const parcel = input.parcel;
+    if (!parcel || !(parcel.weightGrams > 0) || !(parcel.lengthMm > 0) || !(parcel.widthMm > 0) || !(parcel.heightMm > 0)) {
+      throw new CarrierPurchaseError('[SENDCLOUD_V3] Parcel weight and dimensions are required; none are assumed', 'definitive', { stage: 'preflight' });
+    }
+    if (!input.service) {
+      throw new CarrierPurchaseError('[SENDCLOUD_V3] A selected service or authorized shipping rules are required', 'definitive', { stage: 'preflight' });
+    }
     const s = input.senderAddress;
     const body = {
       external_reference_id: input.purchaseReference,
@@ -119,7 +133,14 @@ export class SendcloudV3CarrierService implements ICarrierProvider {
         postal_code: s.postalCode, city: s.city, country_code: s.countryCode,
         ...(s.phone ? { phone_number: s.phone } : {}), ...(s.email ? { email: s.email } : {}),
       },
-      parcels: [{ weight: { value: input.weightGrams ? (input.weightGrams / 1000).toFixed(3) : '1.000', unit: 'kg' } }],
+      parcels: [{
+        weight: { value: (parcel.weightGrams / 1000).toFixed(3), unit: 'kg' },
+        dimensions: { length: (parcel.lengthMm / 10).toFixed(1), width: (parcel.widthMm / 10).toFixed(1), height: (parcel.heightMm / 10).toFixed(1), unit: 'cm' },
+      }],
+      // Explicit service; omitted → the merchant's authorized Sendcloud shipping rules decide.
+      ...(input.service.kind === 'service'
+        ? { ship_with: { type: 'shipping_option_code', properties: { shipping_option_code: input.service.code } } }
+        : {}),
     };
 
     let res: Response;

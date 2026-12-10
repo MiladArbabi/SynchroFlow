@@ -142,11 +142,15 @@ export async function ingestCarrierTrackingObservation(
 
     // Only explicitly mapped physical-movement statuses prove carrier handoff.
     if (mappedEventType && CARRIER_HANDOFF_EVENTS.has(mappedEventType)) {
+      // SF-SHIP-S5 G1: the movement proves departure of THIS label's package only.
       await confirmShipmentFromCarrierHandoff(trx, {
         lasyncroOrderId: shipment.lasyncro_order_id,
         shopId,
         partialShipment: false,
         shippedAt: eventTimestamp,
+        shipmentTrackingId: shipment.id,
+        trackingNumber,
+        carrierEventType: mappedEventType,
       });
     }
 
@@ -277,6 +281,9 @@ export async function ingestCarrierTrackingObservation(
           shopId,
           lasyncroOrderId: shipment.lasyncro_order_id,
           triggeringParcelTrackingEventId: triggeringEventId,
+          // S7: lets Returns identify the exact dispatched package this parcel is coming back from,
+          // where the departure or label evidence names one unambiguously.
+          shipmentTrackingId: shipment.id,
         },
         trx
       );

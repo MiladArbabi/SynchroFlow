@@ -3,4 +3,6 @@ export type { ProblemCenterData, ProblemTask, PackDecisionItem, PackDecisionCopy
 // SF-PACK-PROBLEM-CENTER-UNIFICATION-001 — Pack cycle contract + shared primitives for the host journey.
 export type { PackCycle, PackCycleLine, PackCycleRegistration, PackCycleDetailParts } from './pages/ProblemCenterModuleFT2.js';
 export { ActionButton, lineName, packOrderRef, PACK_PROBLEM_LABEL } from './pages/ProblemCenterModuleFT2.js';
+// SF-SHIP-S6 — shipping exceptions are queue items of the same canonical queue.
+export type { ShippingProblem } from './pages/ProblemCenterModuleFT2.js';
 export { default } from './ModuleEntry.js';

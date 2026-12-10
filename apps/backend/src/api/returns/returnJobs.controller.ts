@@ -13,6 +13,7 @@
 //   PATCH  /api/v1/modules/returns/items/:id/decision — owner sets decision (web)
 
 import { Request, Response } from 'express';
+import { withTenant } from '@lasyncro/backend-core/db.js';
 import {
   createCustomerReturnJob,
   createUndeliveredReturnJob,
@@ -27,7 +28,64 @@ import {
   CustomerReturnReason,
   createManualReturnLine,
   setLineOwnerDecision,
+  resolveOrCreateReturnJobForScan,
 } from '../../services/returns/returnJobs.service.js';
+
+// S7 — explicit return intake, independent of Pack session authority.
+export const httpScanReturn = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const operatorId = req.user?.userId;
+  if (!shopId || !operatorId) return res.status(401).json({ error: 'Unauthorized' });
+  const { scanned_value, return_job_id } = req.body ?? {};
+  const value = typeof scanned_value === 'string' ? scanned_value.trim() : '';
+  if ((!value.startsWith('LSO-') && !value.startsWith('LSU-')) || value.length > 256 ||
+      (return_job_id !== undefined && (typeof return_job_id !== 'string' || !return_job_id.trim()))) {
+    return res.status(400).json({ error: 'Scan an invoice or shipped unit barcode.' });
+  }
+  const resolutionMethod = value.startsWith('LSO-') ? 'lso' : 'lsu';
+  try {
+    const match = await withTenant(shopId, async (trx) => {
+      let orderId: string;
+      if (resolutionMethod === 'lso') {
+        const orders = await trx('orders').where({ shop_id: shopId, wms_barcode: value })
+          .select('lasyncro_order_id').limit(2);
+        if (orders.length !== 1) return null;
+        orderId = orders[0].lasyncro_order_id;
+      } else {
+        const unit = await trx('inventory_units').where({ shop_id: shopId, lasyncro_unit_id: value }).first('status');
+        if (unit?.status !== 'shipped') return null;
+        // Unlike a first-match lookup, this refuses ambiguous historical order evidence.
+        const orders = await trx('pick_scan_log as p')
+          .join('order_line_items as l', 'l.lasyncro_line_item_id', 'p.lasyncro_line_item_id')
+          .where({ 'p.shop_id': shopId, 'p.lasyncro_unit_id': value, 'p.status': 'confirmed' })
+          .distinct('l.lasyncro_order_id').limit(2);
+        if (orders.length !== 1) return null;
+        orderId = orders[0].lasyncro_order_id;
+      }
+      const status = await trx('order_warehouse_status').where({ lasyncro_order_id: orderId }).first('status');
+      const external = await trx('external_order_identity_map')
+        .where({ shop_id: shopId, lasyncro_order_id: orderId, platform: 'shopify' }).first('external_order_id');
+      return { orderId, status: status?.status, externalOrderId: external?.external_order_id ?? null };
+    });
+    if (!match) return res.status(404).json({ error: 'Barcode not recognised or return order could not be identified.' });
+    if (!['shipped', 'partially_shipped'].includes(match.status ?? '')) {
+      return res.status(409).json({ error: 'This order has not been dispatched.' });
+    }
+    const result = await resolveOrCreateReturnJobForScan(shopId, match.orderId, operatorId, return_job_id);
+    return res.status(200).json({
+      lasyncroOrderId: match.orderId,
+      externalOrderId: match.externalOrderId == null ? null : String(match.externalOrderId),
+      resolutionMethod, ...result,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    if (message.startsWith('[RETURN_SCAN] Return job is not an open return of this order:')) {
+      return res.status(409).json({ error: 'That return is no longer available for this order. Scan again.' });
+    }
+    console.error('[RETURN_SCAN_FAILED]', { shopId, error: message });
+    return res.status(500).json({ error: 'Return intake could not be confirmed. Retry the same scan.' });
+  }
+};
 
 const VALID_ITEM_CONDITIONS: ItemCondition[] = ['resellable', 'repackable', 'damaged', 'unsellable'];
 const VALID_UNDELIVERED_REASONS: UndeliveredReason[] = ['wrong_address', 'not_claimed', 'customs', 'carrier_error', 'other'];

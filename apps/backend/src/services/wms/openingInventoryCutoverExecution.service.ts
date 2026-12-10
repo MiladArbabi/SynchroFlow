@@ -38,6 +38,8 @@ import {
 } from '@shopify/shopify-api';
 
 import { withTenant } from '@lasyncro/backend-core/db.js';
+import { evaluateOrderConstraints } from '../constraints/constraintEngine.js';
+import { projectOrderConstraints } from '../../projections/orderConstraintProjection.js';
 
 import { resolveShopifyAdminCredentialForConsumer } from '../shopify/shopifyAdminCredentialConsumer.service.js';
 import { generationFingerprint } from './openingInventoryCutoverGeneration.service.js';
@@ -2660,6 +2662,39 @@ async function finalizeConvergence(
         throw new Error(
           '[OPENING_CUTOVER_CONVERGENCE_INTERNAL] Completion marker could not be written'
         );
+      }
+
+      // Physical stock can make pre-opening oversell constraints stale. Resolve
+      // them through the canonical evaluator/projector in the same transaction
+      // as the completion marker, so a successful cutover leaves Order Flow
+      // consistent with the newly pickable inventory.
+      const variants = await trx(GENERATION_ENTRIES)
+        .where({ shop_id: lease.shopId, generation_id: lease.generationId })
+        .whereNotNull('lasyncro_variant_id')
+        .distinct('lasyncro_variant_id')
+        .select('lasyncro_variant_id');
+      const variantIds = variants.map((row) => String(row.lasyncro_variant_id));
+      if (variantIds.length > 0) {
+        const affected = await trx('order_constraints as oc')
+          .join('orders as o', 'o.lasyncro_order_id', 'oc.lasyncro_order_id')
+          .where('o.shop_id', lease.shopId)
+          .where('oc.constraint_type', 'inventory')
+          .where('oc.is_active', true)
+          .whereIn('oc.target_id', variantIds)
+          .distinct('oc.lasyncro_order_id', 'o.aggregate_version');
+        for (const order of affected) {
+          if (!order.aggregate_version) {
+            throw new Error('[OPENING_CUTOVER_CONVERGENCE_INTERNAL] Blocked order has no aggregate version');
+          }
+          const evaluations = await evaluateOrderConstraints(
+            trx, order.lasyncro_order_id, lease.shopId
+          );
+          await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+          await projectOrderConstraints(
+            trx, order.lasyncro_order_id, lease.shopId,
+            order.aggregate_version, new Date(), evaluations
+          );
+        }
       }
 
       return result('converged', { ...ids, code: OPENING_CUTOVER_CONVERGED });

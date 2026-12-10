@@ -7,6 +7,10 @@
  */
 import knexLib, { Knex } from 'knex';
 import * as migration0254 from '../../../apps/backend/migrations/20261210120000_0254_pack_parcels';
+// S3: 0255 depends on 0254 (parcel claims / measurements); it is rolled back first and restored last.
+import * as migration0255 from '../../../apps/backend/migrations/20261211120000_0255_label_intelligence';
+// S3 C02: 0256 adds packaging_profiles.is_default (updatable by sf_app); rolled back before 0255, restored last.
+import * as migration0256 from '../../../apps/backend/migrations/20261212120000_0256_default_packaging';
 
 jest.setTimeout(180_000);
 
@@ -61,7 +65,7 @@ it('M0: head carries every 0254 object; RLS forced; sf_app SELECT + INSERT and l
     ]);
     expect(head.columnUpdates.map((g: any) => [g.table_name, g.cols])).toEqual([
       ['pack_parcels', ['closed_at', 'closed_by', 'closure_basis', 'packaging_profile_id', 'status']],
-      ['packaging_profiles', ['active', 'cost_amount', 'cost_currency', 'height_mm', 'length_mm', 'max_load_g', 'name',
+      ['packaging_profiles', ['active', 'cost_amount', 'cost_currency', 'height_mm', 'is_default', 'length_mm', 'max_load_g', 'name',
         'packaging_type', 'tare_weight_g', 'updated_at', 'width_mm']],
     ]);
     expect(head.functions).toEqual(Object.fromEntries(FUNCTIONS.map((f) => [f, true])));
@@ -71,12 +75,23 @@ it('M0: head carries every 0254 object; RLS forced; sf_app SELECT + INSERT and l
 
 it('M1: down removes exactly the 0254 objects and leaves every pre-existing table unchanged; up restores head', async () => {
   await rolledBack(async (trx) => {
+    // 0255 down refuses while parcel-scoped purchases exist (other suites in this DB create them). Inside this
+    // rolled-back transaction only, remove them with triggers/FKs suspended so the schema round-trip can run.
+    await trx.raw(`SET LOCAL session_replication_role = replica`);
+    await trx.raw(`DELETE FROM carrier_label_attempt_parcels; DELETE FROM carrier_label_purchase_attempts WHERE label_scope = 'parcel'`);
+    await trx.raw(`SET LOCAL session_replication_role = origin`);
+    await migration0256.down(trx);
+    await migration0255.down(trx);
+    const pre = await state(trx);
     await migration0254.down(trx);
     const down = await state(trx);
     expect({ tables: down.tables, grants: down.grants, functions: down.functions })
       .toEqual({ tables: [], grants: [], functions: Object.fromEntries(FUNCTIONS.map((f) => [f, false])) });
-    expect(down.unchanged).toEqual(head.unchanged);
+    expect(down.unchanged).toEqual(pre.unchanged);
     await migration0254.up(trx);
+    expect(await state(trx)).toEqual(pre);
+    await migration0255.up(trx);
+    await migration0256.up(trx);
     expect(await state(trx)).toEqual(head);
   });
 });

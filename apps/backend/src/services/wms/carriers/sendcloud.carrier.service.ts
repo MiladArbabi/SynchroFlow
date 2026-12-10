@@ -29,6 +29,7 @@ import type {
   ReconcileLabelInput,
   CarrierReconcileResult,
 } from './ICarrierProvider.js';
+import { CarrierPurchaseError } from './ICarrierProvider.js';
 
 const SENDCLOUD_API_BASE = 'https://panel.sendcloud.sc/api/v2';
 const SENDCLOUD_TRACKING_API_BASE = 'https://panel.sendcloud.sc/api/v3';
@@ -85,6 +86,11 @@ export class SendcloudCarrierService implements ICarrierProvider, ICarrierTracki
       countryCode,
       weightGrams,
     } = input;
+    // S3-3: v2 is reconcile-only (not used for new purchases), but this charge-capable path never assumes a weight.
+    const grams = input.parcel?.weightGrams ?? weightGrams;
+    if (!(typeof grams === 'number' && grams > 0)) {
+      throw new CarrierPurchaseError('[SENDCLOUD] Parcel weight is required; none is assumed', 'definitive', { stage: 'preflight' });
+    }
 
     const authHeader = 'Basic ' + Buffer.from(
       `${credentials.publicKey}:${credentials.privateKey}`
@@ -99,7 +105,7 @@ export class SendcloudCarrierService implements ICarrierProvider, ICarrierTracki
         postal_code: postalCode,
         country: countryCode,
         order_number: orderNumber,
-        weight: weightGrams ? (weightGrams / 1000).toFixed(3) : '1.000',
+        weight: (grams / 1000).toFixed(3),
         request_label: true,
         apply_shipping_rules: true,
       },

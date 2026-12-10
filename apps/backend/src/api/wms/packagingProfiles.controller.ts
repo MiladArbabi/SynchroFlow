@@ -13,7 +13,7 @@ const TYPES = ['box', 'mailer', 'envelope', 'tube', 'custom'] as const;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const COLUMNS = [
   'id', 'name', 'packaging_type', 'length_mm', 'width_mm', 'height_mm', 'tare_weight_g', 'max_load_g',
-  'cost_amount', 'cost_currency', 'active', 'created_at', 'updated_at',
+  'cost_amount', 'cost_currency', 'active', 'is_default', 'created_at', 'updated_at',
 ];
 const DIMENSIONS = ['length_mm', 'width_mm', 'height_mm'] as const;
 
@@ -80,6 +80,13 @@ function parseProfile(body: unknown, full: boolean): Record<string, unknown> {
   if (!full && has('active')) {
     if (typeof b.active !== 'boolean') throw new InvalidProfile('active must be true or false');
     out.active = b.active;
+    if (b.active === false) out.is_default = false; // a retired profile is never the default
+  }
+  // S3 C02: one optional shop default; new packages start with it.
+  if (!full && has('is_default')) {
+    if (typeof b.is_default !== 'boolean') throw new InvalidProfile('is_default must be true or false');
+    if (b.is_default && b.active === false) throw new InvalidProfile('An inactive profile cannot be the default');
+    out.is_default = b.is_default;
   }
   return out;
 }
@@ -130,9 +137,14 @@ export const httpUpdatePackagingProfile = async (req: Request, res: Response) =>
   try {
     const values = parseProfile(req.body, false);
     if (Object.keys(values).length === 0) throw new InvalidProfile('No changes given');
-    const [profile] = await inTenant(shopId, (trx) => trx('packaging_profiles')
-      .where({ id: profileId, shop_id: shopId })
-      .update({ ...values, updated_at: trx.fn.now() }).returning(COLUMNS));
+    const [profile] = await inTenant(shopId, async (trx) => {
+      if (values.is_default === true) {
+        await trx('packaging_profiles').where({ shop_id: shopId, is_default: true }).whereNot({ id: profileId })
+          .update({ is_default: false, updated_at: trx.fn.now() });
+      }
+      return trx('packaging_profiles').where({ id: profileId, shop_id: shopId })
+        .update({ ...values, updated_at: trx.fn.now() }).returning(COLUMNS);
+    });
     if (!profile) return res.status(404).json({ error: 'PACKAGING_PROFILE_NOT_FOUND' });
     return res.status(200).json({ profile });
   } catch (error) {

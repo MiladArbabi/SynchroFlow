@@ -3,6 +3,7 @@ import { httpInspectPhysicalPresence, httpPhysicalPresenceOutcome, httpWritePhys
 import { requireProblemCenterRoute, httpProblemCenterAccess, httpProblemCenterMembers, httpChangeProblemCenterAccess, httpSettleExact, httpRegistrationOutcome, httpResolveRegistrationSettlementOutcome, httpResolveLegacySettlementOutcome, httpResolveRegistrationOutcome } from './problemBinRegistration.controller.js';
 import { httpPreviewFreeStow, httpMoveFreeStow, httpFreeStowOutcome, httpResolveFreeStowOutcome } from './freeStow.controller.js';
 import { httpGetScanInfo } from './scanInfo.controller.js';
+import { httpGetShippingRules, httpPutShippingRules, httpRecordParcelMeasurement, httpGetLabelDocument, httpAssociateExternalLabel, httpGetShopifyShippingPermission } from './shipping.controller.js';
 // apps/backend/src/api/wms/wms.routes.ts
 import { Router } from 'express';
 import { authenticateToken } from '@lasyncro/backend-core/middleware/auth.middleware.js';
@@ -87,6 +88,7 @@ import {
   httpOpenPackOrder,
   httpTakeOverPackOrder,
   httpOpenNextPackParcel,
+  httpSetPackParcelPackaging,
   httpAuthorizePackTakeover,
   httpAcknowledgePackCustody,
   httpReleasePackOrder,
@@ -95,7 +97,7 @@ import {
   httpGetLiveActivity,
   httpGetOrdersLiveActivity,
 } from './wms.controller.js';
-import { httpGetPackedHandoffQueue } from './wms.handoff.controller.js';
+import { httpGetPackedHandoffQueue, httpConfirmParcelHandover, httpGetShippingProblems } from './wms.handoff.controller.js';
 import {
   httpGetPickAnalytics,
   httpGetLiveCapacity,
@@ -289,6 +291,15 @@ router.post(
   requireCapability('warehouse.operations'),
   requireAction('wms:pack:scan'),
   httpOpenNextPackParcel
+);
+// SF-SHIP-S2 (D03A) — optional packaging of the open parcel; same authority as scanning into it.
+router.patch(
+  '/batch/:batchId/pack/orders/:orderId/parcels/:parcelId/packaging',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:pack:scan'),
+  httpSetPackParcelPackaging
 );
 // SF-SHIP-OPERATIONS-S1 (F3) — packaging profiles: read for operators, write for owner/admin.
 router.get('/packaging-profiles', authenticateToken, requireFt2, requireCapability('warehouse.operations'),
@@ -557,6 +568,26 @@ router.get(
   requireCapability('warehouse.operations'),
   requireAction('wms:read'),
   httpGetPackedHandoffQueue
+);
+
+// SF-SHIP-S5.5: shipping problems (writeback recovery, Shopify mismatch, unmatched carrier pickup). Read-only.
+router.get(
+  '/problem-center/shipping',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:read'),
+  httpGetShippingProblems
+);
+
+// SF-SHIP-S5 (D1): manual package handover — individual or bulk; same permission as order-level ship confirmation.
+router.post(
+  '/outbound/handover',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:ship:confirm'),
+  httpConfirmParcelHandover
 );
 
 router.post(
@@ -947,6 +978,48 @@ router.post(
   requireAction('wms:pack:scan'),
   httpGenerateShippingLabel
 );
+// SF-SHIP-S3-LABEL-INTELLIGENCE-001: merchant label rules (owner/admin edit), actual parcel measurements (Pack
+// operators) and the stored label document for printing / reprinting. None of these buys a label.
+router.get(
+  '/shipping-rules',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:read'),
+  httpGetShippingRules
+);
+router.get(
+  '/shopify-shipping/permission',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:batch:release'),
+  httpGetShopifyShippingPermission
+);
+router.put(
+  '/shipping-rules',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:batch:release'),
+  httpPutShippingRules
+);
+router.post(
+  '/orders/:orderId/parcels/:parcelId/measurement',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:pack:scan'),
+  httpRecordParcelMeasurement
+);
+router.get(
+  '/orders/:orderId/labels/:shipmentTrackingId/document',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:read'),
+  httpGetLabelDocument
+);
 // SF-PACK-B2-1-LABEL-SAFETY (0236): purchase-attempt status (read) and owner/admin manual reconciliation.
 router.get(
   '/orders/:orderId/label-purchase',
@@ -964,6 +1037,15 @@ router.post(
   requireCapability('warehouse.operations'),
   requireAction('wms:pack:scan'),
   httpReconcileLabelPurchase
+);
+// SF-SHIP-S4: attach an externally generated label to one closed package (owner/admin, same boundary as resolution).
+router.post(
+  '/orders/:orderId/parcels/:parcelId/external-label',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:label:reconcile'),
+  httpAssociateExternalLabel
 );
 router.post(
   '/orders/:orderId/label-purchase/:attemptId/resolve',

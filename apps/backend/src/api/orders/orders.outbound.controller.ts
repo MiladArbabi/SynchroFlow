@@ -2,6 +2,15 @@
 
 import { Request, Response } from 'express';
 import { withTenant } from '@lasyncro/backend-core/db.js';
+import {
+  PERIODS,
+  STATES,
+  likeContains,
+  outboundLedgerWhere,
+  outboundMembersSql,
+  type OutboundPeriod,
+  type OutboundState,
+} from './outboundReadModel.js';
 
 /**
  * GET /api/v1/orders/outbound
@@ -50,44 +59,12 @@ import { withTenant } from '@lasyncro/backend-core/db.js';
  * - Server owns filtering, total, sorting and pagination
  */
 
-const STATES = ['all', 'needs_action', 'missing_tracking', 'in_transit', 'delivered'] as const;
-const PERIODS = ['week', 'month', 'all'] as const;
-
-type OutboundState = (typeof STATES)[number];
-type OutboundPeriod = (typeof PERIODS)[number];
-
-const STATE_PREDICATES: Record<OutboundState, string | null> = {
-  all: null,
-  missing_tracking: 'm.tracking_number IS NULL',
-  in_transit: `m.latest_status IN ('in_transit', 'out_for_delivery')`,
-  delivered: `m.latest_status = 'delivered'`,
-  // A tracking number with latest_status NULL is not needs_action by itself.
-  needs_action: `(
-    m.tracking_number IS NULL
-    OR m.is_stalled = true
-    OR m.latest_status IN ('exception', 'returned', 'unknown')
-  )`,
-};
-
-/** Lower shipped_at bound, computed in the shop's local calendar. */
-const PERIOD_LOWER_BOUND: Record<OutboundPeriod, string | null> = {
-  // Postgres date_trunc('week') is ISO: Monday 00:00.
-  week: `(date_trunc('week', now() AT TIME ZONE s.timezone) AT TIME ZONE s.timezone)`,
-  month: `(date_trunc('month', now() AT TIME ZONE s.timezone) AT TIME ZONE s.timezone)`,
-  all: null,
-};
-
 const SORT_FIELDS: Record<string, string> = {
   shipped_at: 'm.shipped_at',
   total_price: 'm.total_price',
   latest_event_at: 'm.latest_event_at',
   external_order_id: 'm.external_order_id',
 };
-
-/** Escape LIKE metacharacters so a search term matches literally. */
-function likeContains(term: string): string {
-  return `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-}
 
 function parseEnum<T extends string>(
   value: unknown,
@@ -128,81 +105,10 @@ export const httpGetOutboundOrders = async (
 
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
 
-    const periodBound = PERIOD_LOWER_BOUND[period];
-    const statePredicate = STATE_PREDICATES[state];
-
-    /**
-     * Period-scoped membership with the latest tracking row attached. Both the
-     * summary and the ledger read from this one population, so the summary can
-     * never disagree with what the ledger would show under state = 'all'.
-     */
-    const membersSql = `
-      SELECT
-        o.lasyncro_order_id,
-        o.total_price,
-        o.currency,
-        o.order_created_at,
-        o.shipping_name,
-        ows.shipped_at,
-        (
-          SELECT eim.external_order_id
-          FROM external_order_identity_map AS eim
-          WHERE eim.lasyncro_order_id = o.lasyncro_order_id
-            AND eim.shop_id = o.shop_id
-          -- Canonical identity when an order has several mappings: the
-          -- earliest by id (same rule as the Outbound export).
-          ORDER BY eim.id ASC
-          LIMIT 1
-        ) AS external_order_id,
-        ost.tracking_number,
-        ost.provider_carrier_code AS carrier,
-        ost.carrier_code AS carrier_provider,
-        ost.latest_status,
-        ost.latest_event_at,
-        ost.is_stalled
-      FROM orders AS o
-      JOIN order_warehouse_status AS ows
-        ON ows.lasyncro_order_id = o.lasyncro_order_id
-      JOIN shops AS s
-        ON s.id = o.shop_id
-      LEFT JOIN LATERAL (
-        SELECT t.*
-        FROM order_shipment_tracking AS t
-        WHERE t.lasyncro_order_id = o.lasyncro_order_id
-          AND t.shop_id = o.shop_id
-        ORDER BY t.created_at DESC, t.id DESC
-        LIMIT 1
-      ) AS ost ON true
-      WHERE o.shop_id = :shopId
-        AND ows.status = 'shipped'
-        AND ows.shipped_at IS NOT NULL
-        ${periodBound ? `AND ows.shipped_at >= ${periodBound}` : ''}
-    `;
-
-    /**
-     * Search is an EXISTS over line items, never a join, so a multi-line order
-     * cannot fan out into several ledger rows.
-     */
-    const searchPredicate = q
-      ? `AND (
-          m.external_order_id ILIKE :like
-          OR m.shipping_name ILIKE :like
-          OR EXISTS (
-            SELECT 1
-            FROM order_line_items AS oli
-            LEFT JOIN variants AS v
-              ON v.lasyncro_variant_id = oli.lasyncro_variant_id
-            WHERE oli.lasyncro_order_id = m.lasyncro_order_id
-              AND (oli.sku ILIKE :like OR v.sku ILIKE :like)
-          )
-        )`
-      : '';
-
-    const ledgerWhere = `
-      WHERE true
-        ${statePredicate ? `AND ${statePredicate}` : ''}
-        ${searchPredicate}
-    `;
+    // ONE definition of membership, filters, tracking completeness and
+    // multi-parcel semantics — shared with the `orders-outbound` export.
+    const membersSql = outboundMembersSql(period);
+    const ledgerWhere = outboundLedgerWhere(state, q);
 
     const bindings = { shopId, like: likeContains(q), limit, offset };
 
@@ -212,8 +118,9 @@ export const httpGetOutboundOrders = async (
         WITH m AS (${membersSql})
         SELECT
           COUNT(*)::int AS shipped_count,
-          COUNT(*) FILTER (WHERE m.tracking_number IS NOT NULL)::int AS with_tracking_count,
-          COUNT(*) FILTER (WHERE m.tracking_number IS NULL)::int AS missing_tracking_count,
+          COUNT(*) FILTER (WHERE NOT m.missing_tracking)::int AS with_tracking_count,
+          COUNT(*) FILTER (WHERE m.missing_tracking)::int AS missing_tracking_count,
+          COUNT(*) FILTER (WHERE m.tracking_monitoring = 'monitored')::int AS monitored_count,
           AVG(EXTRACT(EPOCH FROM (m.shipped_at - m.order_created_at)) / 3600.0)
             FILTER (WHERE m.order_created_at IS NOT NULL) AS avg_time_to_ship_hours
         FROM m
@@ -243,7 +150,12 @@ export const httpGetOutboundOrders = async (
           m.carrier_provider,
           m.latest_status,
           m.latest_event_at,
-          m.is_stalled
+          m.is_stalled,
+          m.parcel_count,
+          m.tracked_count,
+          m.delivered_count,
+          m.tracking_monitoring,
+          m.has_shipping_alert
         FROM m
         ${ledgerWhere}
         ORDER BY ${sortField} ${sortDir} NULLS LAST, m.lasyncro_order_id ASC
@@ -261,6 +173,7 @@ export const httpGetOutboundOrders = async (
         total: Number(countResult.rows[0].total),
         summary: {
           shipped_count: shippedCount,
+          monitored_count: Number(s.monitored_count),
           with_tracking_count: withTracking,
           missing_tracking_count: Number(s.missing_tracking_count),
           tracking_coverage_pct: shippedCount === 0 ? null : (withTracking / shippedCount) * 100,

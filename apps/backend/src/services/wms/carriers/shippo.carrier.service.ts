@@ -62,6 +62,8 @@ interface ShippoSenderAddress {
 export class ShippoCarrierService implements ICarrierProvider, ICarrierTrackingProvider {
   readonly carrierCode = 'shippo';
   readonly providerApi = 'shippo' as const;
+  /** S3-4: Shippo has no merchant-side shipping rules; a service is always named explicitly. */
+  readonly capabilities = { providerRules: false, serviceSelection: true, multiPiece: false };
 
   async generateLabel(
   input: GenerateLabelInput,
@@ -73,6 +75,15 @@ export class ShippoCarrierService implements ICarrierProvider, ICarrierTrackingP
   }
   if (!input.senderAddress) {
     throw definitive('[SHIPPO] No sender address configured for this shop — add one in Settings → Carriers before generating Shippo labels');
+  }
+  // S3-3 / S3-4: a purchase needs the parcel's reliable measurement and an explicitly selected service.
+  const parcel = input.parcel;
+  if (!parcel || !(parcel.weightGrams > 0) || !(parcel.lengthMm > 0) || !(parcel.widthMm > 0) || !(parcel.heightMm > 0)) {
+    throw definitive('[SHIPPO] Parcel weight and dimensions are required; none are assumed', { stage: 'preflight' });
+  }
+  const service = input.service;
+  if (!service || service.kind !== 'service') {
+    throw definitive('[SHIPPO] A selected service is required (Shippo applies no shipping rules of its own)', { stage: 'preflight' });
   }
 
   if (!input.recipientPhone) {
@@ -104,9 +115,11 @@ export class ShippoCarrierService implements ICarrierProvider, ICarrierTrackingP
       country: input.countryCode,
       phone: input.recipientPhone,
     },
+    // S3-3: the parcel's reliable measurement only — never a default (no 10×10×10 cm / 1 kg fallback).
     parcels: [{
-      length: '10', width: '10', height: '10', distance_unit: 'cm',
-      weight: input.weightGrams ? (input.weightGrams / 1000).toString() : '1',
+      length: (parcel.lengthMm / 10).toFixed(1), width: (parcel.widthMm / 10).toFixed(1), height: (parcel.heightMm / 10).toFixed(1),
+      distance_unit: 'cm',
+      weight: (parcel.weightGrams / 1000).toFixed(3),
       mass_unit: 'kg',
     }],
     async: false,
@@ -137,7 +150,16 @@ export class ShippoCarrierService implements ICarrierProvider, ICarrierTrackingP
 
     // SF-PACK-B2-1-LABEL-SAFETY (R3): exactly ONE rate per purchase attempt. The former automatic
     // next-rate loop could buy a second label when a failed-looking response had in fact charged.
-    const cheapest = [...rates].sort((a, b) => Number(a.amount) - Number(b.amount))[0];
+    // S3-4: only rates of the selected service are eligible; optimization never leaves that service.
+    const eligible = rates.filter((r) => r?.servicelevel?.token === service.code);
+    if (eligible.length === 0) {
+      throw definitive(`[SHIPPO] No rate offered for the selected service ${service.code}`, {
+        stage: 'shipment', service: service.code, offered: rates.map((r) => r?.servicelevel?.token ?? null).slice(0, 20),
+      });
+    }
+    const days = (r: any) => (Number.isFinite(Number(r?.estimated_days)) ? Number(r.estimated_days) : Number.POSITIVE_INFINITY);
+    const cheapest = [...eligible].sort((a, b) => (input.optimize === 'fastest' ? days(a) - days(b) : 0)
+      || Number(a.amount) - Number(b.amount))[0];
     if (input.onBeforePurchase) {
       try { await input.onBeforePurchase({ providerRateId: String(cheapest.object_id) }); }
       catch (err) { throw definitive(`[SHIPPO] Purchase not attempted: ${(err as Error)?.message ?? String(err)}`, { stage: 'record_rate' }); }

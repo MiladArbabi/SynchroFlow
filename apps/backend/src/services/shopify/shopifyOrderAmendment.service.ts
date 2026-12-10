@@ -27,7 +27,9 @@ export function amendmentFingerprint(
   snapshot: any,
   agreements: any[]
 ): string {
-  const { lineItems, ...header } = snapshot;
+  // S3-1: delivery-commitment fields (shippingLines, fulfillmentOrders) are not commercial amendment evidence;
+  // they are excluded so the fingerprint stays identical to the pre-S3 revision contract.
+  const { lineItems, shippingLines: _shippingLines, fulfillmentOrders: _fulfillmentOrders, ...header } = snapshot;
 
   const normalized = {
     ...header,

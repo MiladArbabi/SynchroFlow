@@ -11,6 +11,8 @@ const INPUT = {
   shopId: 1, lasyncroOrderId: '22222222-2222-2222-2222-222222222222', pickBatchId: null, recipientName: 'R',
   recipientPhone: null, recipientState: null, address1: '1 St', address2: null, city: 'C', postalCode: '1000AA',
   countryCode: 'NL', weightGrams: 1200, orderNumber: 'LB7', purchaseReference: 'attempt-lb7',
+  // S3: a purchase carries the parcel's reliable measurement and the selected service (no defaults).
+  parcel: { weightGrams: 1200, lengthMm: 300, widthMm: 200, heightMm: 100 }, service: { kind: 'provider_rules' },
   senderAddress: { name: 'S', street1: '1 S', street2: null, city: 'S', state: null, postalCode: '1000BB', countryCode: 'NL', phone: '+31600000000', email: null },
 } as unknown as GenerateLabelInput;
 const shipment = (code: string, withLabel: boolean, errors: unknown[] = []) => ({

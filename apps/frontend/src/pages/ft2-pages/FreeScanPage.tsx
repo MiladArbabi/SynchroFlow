@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import { readSettlement, resolvePendingSettlement } from '../../../../../modules/problem-center/src/ui/problemBinResolutionRecovery';
 import { getProblemBinSettlementOutcome, resolveProblemBinSettlementOutcome } from '../wms/problemBinApi';
 import { readPendingFreeStow, resolvePendingFreeStowOperation } from '../../../../../modules/wms/src/ui/freeStowPendingRecovery';
@@ -193,6 +194,8 @@ function isUnresolvedStarterReceipt(
 }
 
 function StarterScan(){
+ const [params, setParams] = useSearchParams();
+ const requested = params.get('freeScanMode');
  const {user}=useAuth();const {decide}=useCommercialAccess();
  const [launcher,setLauncher]=useState(false);const [info,setInfo]=useState(false);
  const [locked,setLocked]=useState<string|null>(null);
@@ -277,6 +280,20 @@ function StarterScan(){
   setLocked(null);
   setTimeout(()=>trigger.current?.focus(),0);
  };
+
+ useEffect(() => {
+  if (!requested) return;
+  setLauncher(false);
+  if (requested === 'info') setInfo(true);
+  else if (requested === 'problem') setLocked('Register into Problem Bin');
+  else if (requested === 'reconcile' && (user?.role === 'owner' || user?.role === 'admin'))
+    setLocked('Reconcile Inventory');
+  setParams(previous => {
+    const next = new URLSearchParams(previous);
+    next.delete('freeScanMode');
+    return next;
+  }, { replace: true });
+ }, [requested, setParams, user?.role]);
 
  const lookupInfo=async(scan:string):Promise<ScanInfoResponse>=>{
   const {data}=await axiosInstance.get('/api/v1/wms/scan-info',{params:{scan}});return data;

@@ -158,7 +158,8 @@ describe('T18 — Shopify is claimed only when its I4 row proves it', () => {
     ['skipped_included', '+1 credited at A-02-06 · Shopify updated'],
   ])('sync status %s', (status, text) => {
     renderModule([recovered(status)], AVAILABLE);
-    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'resolved' } });
+    fireEvent.click(within(screen.getByRole('group', { name: 'Status' }))
+      .getByRole('button', { name: 'Completed' }));
     fireEvent.click(within(screen.getByRole('listbox', { name: 'Exceptions' })).getAllByRole('option')[0]);
     expect(within(detail()).getByTestId('pc-inventory')).toHaveTextContent(text);
   });

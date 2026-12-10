@@ -10,7 +10,7 @@ import { getErrorMessage } from '@lasyncro/backend-core';
 // 0136) was missing here, so an owner could never register a product-label
 // printer and the QZ silent path for Floor Planning → Barcodes product labels
 // was permanently unreachable.
-const VALID_PRINTER_ROLES = ['unit_label', 'invoice', 'problem_label', 'location_label', 'product_label', 'general'] as const;
+const VALID_PRINTER_ROLES = ['unit_label', 'invoice', 'problem_label', 'location_label', 'product_label', 'general', 'shipping_label'] as const;
 /**
  * PRINTERS CONTROLLER (WM-47)
  * ----------------------------

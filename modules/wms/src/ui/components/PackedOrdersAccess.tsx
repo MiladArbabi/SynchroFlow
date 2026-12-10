@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material';
 import type { PackInvoicePrintOutcome } from '../pages/PackSessionPage.js';
+import { ParcelMeasurementPrompt, type MissingMeasurement } from './ParcelMeasurementPrompt.js';
 
 /**
  * SF-PACK-B2-1-IMPL-C2-PACKED-INVOICE-ACCESS-005 — Packed orders / invoice reprint.
@@ -27,16 +28,31 @@ export interface PackedOrderSummary {
   lasyncro_order_id: string;
   external_order_id?: string | null;
   packed_at?: string | null;
+  /** S5.4: 'partially_shipped' = some packages already handed to the carrier. */
+  dispatch_status?: 'packed' | 'partially_shipped';
+  /** S5.4: closed packages with their departure (null = still here). */
+  parcels?: Array<{ parcel_id: string; sequence: number; departed_at: string | null; departure_source?: 'carrier' | 'operator' | null }>;
 }
+
+/** S5.2: one order's packages confirmed as handed to the carrier. */
+export interface HandoverItem { lasyncro_order_id: string; parcel_ids: string[] }
+export interface HandoverResult { lasyncro_order_id: string; ok: boolean; status?: string; error?: string; message?: string; remaining?: number }
 
 export interface PackedLabelStatus {
   label: {
     status: 'existing' | 'eligible' | 'blocked' | 'in_progress' | 'reconciliation_required' | 'not_packed' | 'not_found';
     code?: string; message?: string; fix_in?: 'carrier_settings' | 'order' | 'none';
-    tracking_number?: string | null; label_url?: string | null; attempt_state?: string; lookup_allowed?: boolean;
+    tracking_number?: string | null; label_url?: string | null; shipment_tracking_id?: string | null; attempt_state?: string; lookup_allowed?: boolean;
+    /** S3: LABEL_MEASUREMENTS_MISSING names the package and what is missing. */
+    detail?: { parcel_id?: string; parcel_sequence?: number; missing?: MissingMeasurement[] };
   };
   can_generate?: boolean;
   can_edit_carrier_settings?: boolean;
+  /** S4: this user may attach a label bought outside SynchroFlow (wms:label:reconcile). Advisory; the server re-checks. */
+  can_attach_external?: boolean;
+  /** S3 C03: one entry per package (parcel mode). */
+  parcels?: Array<{ parcel_id: string; parcel_sequence: number; shipment_tracking_id?: string | null;
+    label: { status: string; tracking_number?: string | null } }>;
 }
 
 export interface PackedOrdersAccessProps {
@@ -50,7 +66,17 @@ export interface PackedOrdersAccessProps {
   /** Purchase-free reconciliation (POST …/label-purchase/reconcile): carrier lookup only. */
   onReconcileLabel?: (orderId: string) => Promise<unknown>;
   onOpenCarrierSettings?: () => void;
+  /** S3: record the package's actual weight / size (asked only when unknown); then the label is requested. */
+  onRecordParcelMeasurement?: (orderId: string, parcelId: string, m: { weight_g?: number; length_mm?: number; width_mm?: number; height_mm?: number }) => Promise<void>;
+  /** S3 C04: print / open the label SynchroFlow stored for this shipment. Never buys. */
+  onOpenLabel?: (orderId: string, shipmentTrackingId: string) => Promise<unknown>;
+  /** S4: attach a label bought outside SynchroFlow to one package (POST …/parcels/:id/external-label). Never buys. */
+  onAttachExternalLabel?: (orderId: string, parcelId: string, body: ExternalLabelInput) => Promise<unknown>;
+  /** S5.2: authorized manual handover (POST /outbound/handover) — one package, an order, or several orders. */
+  onConfirmHandover?: (items: HandoverItem[]) => Promise<HandoverResult[]>;
 }
+
+export interface ExternalLabelInput { tracking_number: string; carrier: string; tracking_url?: string | null; label_url?: string | null; reason: string }
 
 /**
  * C2-006 — every returned order stays reachable (no truncation). Newest packed first by the
@@ -101,7 +127,10 @@ const errorText = (err: unknown) => {
 };
 
 export default function PackedOrdersAccess({
-  onFetchPackedOrders, onReprintInvoice, onFetchLabelStatus, onGenerateLabel, onReconcileLabel, onOpenCarrierSettings,
+  onFetchPackedOrders, onReprintInvoice, onFetchLabelStatus, onGenerateLabel, onReconcileLabel, onOpenCarrierSettings, onRecordParcelMeasurement,
+  onOpenLabel,
+  onAttachExternalLabel,
+  onConfirmHandover,
 }: PackedOrdersAccessProps) {
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState<{ data: PackedOrderSummary[] | null; loading: boolean; error: string | null }>(
@@ -142,6 +171,7 @@ export default function PackedOrdersAccess({
 
   // ── label recovery (reads are the only automatic requests) ───────────────────
   const [labels, setLabels] = useState<Record<string, LabelPanel>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const labelReads = useRef<Record<string, number>>({});
   const labelActing = useRef(new Set<string>());
   const readLabel = useCallback(async (orderId: string, notice?: string) => {
@@ -179,9 +209,7 @@ export default function PackedOrdersAccess({
     labelActing.current.add(orderId);
     setLabels((l) => ({ ...l, [orderId]: { phase: 'acting', data } }));
     try {
-      const out = await fn(orderId);
-      const url = (out as { labelUrl?: string | null } | undefined)?.labelUrl;
-      if (kind === 'generate' && url) window.open(url, '_blank', 'noopener,noreferrer');
+      await fn(orderId); // C04: never opens the carrier URL; the refreshed row prints the stored document.
       await readLabel(orderId);
     } catch (err) {
       if (noResponse(err)) {
@@ -194,6 +222,75 @@ export default function PackedOrdersAccess({
     } finally {
       labelActing.current.delete(orderId);
     }
+  };
+
+  // S4: attach a label bought elsewhere (one package). An explicit, single submit; the result is re-read.
+  const [attachFor, setAttachFor] = useState<string | null>(null);
+  const [attach, setAttach] = useState<ExternalLabelInput>({ tracking_number: '', carrier: '', tracking_url: '', label_url: '', reason: '' });
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const attachBusy = useRef(false);
+  // Packages that still have no label; each one gets its own attach action (one label per package).
+  const attachTargets = (data: PackedLabelStatus): Array<{ parcel_id: string; parcel_sequence: number | null }> => {
+    const ps = (data.parcels ?? []).filter((p) => !p.shipment_tracking_id && p.label.status !== 'existing');
+    if (ps.length) return ps.map((p) => ({ parcel_id: p.parcel_id, parcel_sequence: (data.parcels ?? []).length > 1 ? p.parcel_sequence : null }));
+    const only = data.label.detail?.parcel_id;
+    return only ? [{ parcel_id: only, parcel_sequence: null }] : [];
+  };
+  const submitAttach = async (orderId: string, parcelId: string) => {
+    if (!onAttachExternalLabel || attachBusy.current) return;
+    attachBusy.current = true;
+    setAttachError(null);
+    try {
+      await onAttachExternalLabel(orderId, parcelId, {
+        tracking_number: attach.tracking_number.trim(), carrier: attach.carrier.trim(), reason: attach.reason.trim(),
+        tracking_url: attach.tracking_url?.trim() || null, label_url: attach.label_url?.trim() || null });
+      setAttachFor(null);
+      setAttach({ tracking_number: '', carrier: '', tracking_url: '', label_url: '', reason: '' });
+      await readLabel(orderId);
+    } catch (err) {
+      setAttachError(noResponse(err) ? 'The outcome is unknown. Recheck the label status before trying again.' : serverMessage(err));
+    } finally {
+      attachBusy.current = false;
+    }
+  };
+  const attachControl = (orderId: string, title: string, data: PackedLabelStatus) => {
+    const targets = data.can_attach_external && onAttachExternalLabel ? attachTargets(data) : [];
+    if (!targets.length) return null;
+    const open = targets.find((t) => attachFor === `${orderId}:${t.parcel_id}`);
+    if (!open) {
+      return (
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+          {targets.map((t) => {
+            const which = t.parcel_sequence == null ? '' : `, package ${t.parcel_sequence}`;
+            return <Button key={t.parcel_id} size="small" aria-label={`Attach a label bought elsewhere for ${title}${which}`}
+              onClick={() => { setAttachFor(`${orderId}:${t.parcel_id}`); setAttachError(null); }}>
+              {t.parcel_sequence == null ? 'Attach a label bought elsewhere' : `Attach a label bought elsewhere (package ${t.parcel_sequence})`}</Button>;
+          })}
+        </Box>
+      );
+    }
+    const parcelId = open.parcel_id;
+    const valid = attach.tracking_number.trim() && attach.carrier.trim() && attach.reason.trim()
+      && (!attach.label_url?.trim() || /^https:\/\//i.test(attach.label_url.trim()))
+      && (!attach.tracking_url?.trim() || /^https:\/\//i.test(attach.tracking_url.trim()));
+    const field = (k: keyof ExternalLabelInput, label: string, required = false) => (
+      <TextField size="small" label={label} required={required} value={attach[k] ?? ''} inputProps={{ 'aria-label': label }}
+        onChange={(e) => setAttach((a) => ({ ...a, [k]: e.target.value }))} />
+    );
+    return (
+      <Box data-testid="external-label-form" sx={{ display: 'grid', gap: 1, mt: 1 }}>
+        {field('tracking_number', 'Tracking number', true)}
+        {field('carrier', 'Carrier', true)}
+        {field('tracking_url', 'Tracking link (https, optional)')}
+        {field('label_url', 'Label PDF link (https, optional)')}
+        {field('reason', 'Why it was bought elsewhere', true)}
+        {attachError && <Typography role="alert" sx={{ fontSize: 12, color: 'var(--critical-ink)' }}>{attachError}</Typography>}
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          <Button size="small" variant="contained" disabled={!valid} onClick={() => void submitAttach(orderId, parcelId)}>Attach label</Button>
+          <Button size="small" onClick={() => setAttachFor(null)}>Cancel</Button>
+        </Box>
+      </Box>
+    );
   };
 
   const renderLabel = (orderId: string, title: string) => {
@@ -209,13 +306,38 @@ export default function PackedOrdersAccess({
     const busy = panel.phase === 'acting';
     const l = data.label;
     const notice = panel.phase === 'ready' && panel.notice ? <Typography sx={{ fontSize: 12, color: 'var(--critical-ink)' }}>{panel.notice}</Typography> : null;
+    const ready = (data.parcels ?? []).filter((p) => p.label.status === 'existing' && p.shipment_tracking_id);
+    const printOne = (p: { shipment_tracking_id?: string | null }) => void onOpenLabel?.(orderId, p.shipment_tracking_id as string);
+    // C03: every package label of the order; more than one is behind a single "Show" (progressive disclosure).
+    const parcelLabels = ready.length === 0 || !onOpenLabel ? null : (
+      <Box data-testid="packed-parcel-labels" sx={{ display: 'grid', gap: 0.5 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+          <Typography sx={{ fontSize: 12, flex: 1 }}>
+            {ready.length === 1 && (data.parcels ?? []).length === 1
+              ? `Label ready${ready[0].label.tracking_number ? ` · ${ready[0].label.tracking_number}` : ''}`
+              : `${ready.length} of ${(data.parcels ?? []).length} package labels ready`}
+          </Typography>
+          {ready.length === 1 && (data.parcels ?? []).length === 1
+            ? <Button size="small" variant="outlined" aria-label={`Print label for ${title}`} onClick={() => printOne(ready[0])}>Print label</Button>
+            : <Button size="small" aria-expanded={!!expanded[orderId]} onClick={() => setExpanded((x) => ({ ...x, [orderId]: !x[orderId] }))}>
+                {expanded[orderId] ? 'Hide' : 'Show'}</Button>}
+        </Box>
+        {expanded[orderId] && ready.length + (data.parcels ?? []).length > 1 && ready.map((p) => (
+          <Box key={p.parcel_id} data-testid="packed-parcel-label" sx={{ display: 'flex', alignItems: 'center', gap: 1, pl: 1 }}>
+            <Typography sx={{ fontSize: 12, flex: 1 }}>{`Package ${p.parcel_sequence}${p.label.tracking_number ? ` · ${p.label.tracking_number}` : ''}`}</Typography>
+            <Button size="small" variant="outlined" aria-label={`Print label for ${title}, package ${p.parcel_sequence}`} onClick={() => printOne(p)}>Print</Button>
+          </Box>
+        ))}
+      </Box>
+    );
+    if (l.status === 'existing' && parcelLabels) return parcelLabels;
     if (l.status === 'existing') {
       return (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
           <Typography sx={{ fontSize: 12, flex: 1 }}>{`Label ready${l.tracking_number ? ` · ${l.tracking_number}` : ''}`}</Typography>
-          {l.label_url && (
-            <Button size="small" variant="outlined" aria-label={`Open label for ${title}`}
-              onClick={() => window.open(l.label_url as string, '_blank', 'noopener,noreferrer')}>Open label</Button>
+          {l.shipment_tracking_id && onOpenLabel && (
+            <Button size="small" variant="outlined" aria-label={`Print label for ${title}`}
+              onClick={() => void onOpenLabel(orderId, l.shipment_tracking_id as string)}>Print label</Button>
           )}
         </Box>
       );
@@ -237,9 +359,26 @@ export default function PackedOrdersAccess({
     if (l.status === 'blocked' && l.code === 'LABEL_PURCHASE_DISABLED') {
       // UX-CORRECTION-029: label buying is off for this deployment — neutral, and no action can change it here.
       return (
-        <Typography role="status" data-testid="packed-label-external" sx={{ fontSize: 12, color: 'var(--ink-2)' }}>
-          Shipping label: created outside SynchroFlow, in Shopify or your carrier&apos;s tool.
-        </Typography>
+        <Box>
+          <Typography role="status" data-testid="packed-label-external" sx={{ fontSize: 12, color: 'var(--ink-2)' }}>
+            Shipping label: created outside SynchroFlow, in Shopify or your carrier&apos;s tool.
+          </Typography>
+          {parcelLabels}
+          {attachControl(orderId, title, data)}
+        </Box>
+      );
+    }
+    if (l.status === 'blocked' && l.code === 'LABEL_MEASUREMENTS_MISSING' && l.detail?.parcel_id && Array.isArray(l.detail.missing)
+        && data.can_generate && onGenerateLabel && onRecordParcelMeasurement) {
+      const parcelId = l.detail.parcel_id;
+      return (
+        <Alert severity="warning" action={recheck}>
+          {parcelLabels}
+          {l.message}
+          <ParcelMeasurementPrompt parcelSequence={Number(l.detail.parcel_sequence ?? 1)} missing={l.detail.missing}
+            onSubmit={async (m) => { await onRecordParcelMeasurement(orderId, parcelId, m); await act(orderId, data, 'generate'); }} />
+          {notice}
+        </Alert>
       );
     }
     if (l.status === 'blocked') {
@@ -251,6 +390,8 @@ export default function PackedOrdersAccess({
             ? <Box component="span"> <Button size="small" onClick={onOpenCarrierSettings}>Open Carrier Settings</Button></Box>
             : ' Ask an owner or admin to update Carrier Settings.')}
           {notice}
+          {parcelLabels}
+          {attachControl(orderId, title, data)}
         </Alert>
       );
     }
@@ -272,7 +413,69 @@ export default function PackedOrdersAccess({
     return <Alert severity="info" action={recheck}>{l.status === 'not_packed' ? 'This order is no longer packed.' : 'Order not found.'}</Alert>;
   };
 
-  const close = () => { requestRef.current++; setOpen(false); setRows({}); setQuery(''); setLabels({}); labelReads.current = {}; };
+  // ── S5.2 manual handover ────────────────────────────────────────────────────
+  const [handoverNote, setHandoverNote] = useState<Record<string, { ok: boolean; text: string }>>({});
+  const [bulkConfirm, setBulkConfirm] = useState(false);
+  const handoverBusy = useRef(false);
+  const waiting = (o: PackedOrderSummary) => (o.parcels ?? []).filter((p) => !p.departed_at);
+  const handover = async (items: HandoverItem[]) => {
+    if (!onConfirmHandover || handoverBusy.current || items.length === 0) return;
+    handoverBusy.current = true;
+    try {
+      const results = await onConfirmHandover(items);
+      setHandoverNote((n) => {
+        const next = { ...n };
+        for (const r of results) {
+          next[r.lasyncro_order_id] = r.ok
+            ? { ok: true, text: r.status === 'shipped' ? 'Handed to the carrier. All packages have left.'
+              : `Handed to the carrier. ${r.remaining ?? 0} ${r.remaining === 1 ? 'package is' : 'packages are'} still here.` }
+            : { ok: false, text: r.message ?? r.error ?? 'The handover was not recorded.' };
+        }
+        return next;
+      });
+    } catch (err) {
+      const text = noResponse(err) ? 'The outcome is unknown. Refresh before trying again.' : serverMessage(err);
+      setHandoverNote((n) => ({ ...n, ...Object.fromEntries(items.map((i) => [i.lasyncro_order_id, { ok: false, text }])) }));
+    } finally {
+      handoverBusy.current = false;
+      setBulkConfirm(false);
+      await load();
+    }
+  };
+  const renderHandover = (o: PackedOrderSummary, title: string) => {
+    const parcels = o.parcels ?? [];
+    const left = waiting(o);
+    const note = handoverNote[o.lasyncro_order_id];
+    if (parcels.length === 0 && !note) return null;
+    return (
+      <Box data-testid="packed-handover" sx={{ display: 'grid', gap: 0.5 }}>
+        {parcels.length > 1 && parcels.map((p) => (
+          <Box key={p.parcel_id} data-testid="packed-parcel-departure" sx={{ display: 'flex', alignItems: 'center', gap: 1, pl: 1 }}>
+            <Typography sx={{ fontSize: 12, flex: 1 }}>
+              {`Package ${p.sequence} · ${p.departed_at ? `left ${new Date(p.departed_at).toLocaleString()}${p.departure_source === 'carrier' ? ' (carrier scan)' : ''}` : 'waiting for the carrier'}`}
+            </Typography>
+            {!p.departed_at && onConfirmHandover && (
+              <Button size="small" aria-label={`Handed to carrier: ${title}, package ${p.sequence}`}
+                onClick={() => void handover([{ lasyncro_order_id: o.lasyncro_order_id, parcel_ids: [p.parcel_id] }])}>Handed to carrier</Button>
+            )}
+          </Box>
+        ))}
+        {left.length > 0 && onConfirmHandover && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <Typography sx={{ fontSize: 12, flex: 1, color: 'var(--ink-3)' }}>
+              {o.dispatch_status === 'partially_shipped' ? 'Partly handed to the carrier.' : 'Not yet handed to the carrier.'}
+            </Typography>
+            <Button size="small" variant="outlined" aria-label={`Handed to carrier: ${title}${parcels.length > 1 ? ', all waiting packages' : ''}`}
+              onClick={() => void handover([{ lasyncro_order_id: o.lasyncro_order_id, parcel_ids: left.map((p) => p.parcel_id) }])}>
+              {parcels.length > 1 ? `Hand over all ${left.length}` : 'Handed to carrier'}</Button>
+          </Box>
+        )}
+        {note && <Typography role={note.ok ? 'status' : 'alert'} sx={{ fontSize: 12, color: note.ok ? 'var(--ink-3)' : 'var(--critical-ink)' }}>{note.text}</Typography>}
+      </Box>
+    );
+  };
+
+  const close = () => { requestRef.current++; setOpen(false); setRows({}); setQuery(''); setLabels({}); labelReads.current = {}; setHandoverNote({}); setBulkConfirm(false); };
   const q = normalize(query);
   const shown = (q ? read.data?.filter((o) => matches(o, q)) : read.data) ?? [];
 
@@ -307,6 +510,22 @@ export default function PackedOrdersAccess({
           {read.data && read.data.length > 0 && q && shown.length === 0 && (
             <Typography sx={{ fontSize: 13 }}>{`No packed order matches “${query.trim()}”.`}</Typography>
           )}
+          {onConfirmHandover && shown.some((o) => waiting(o).length > 0) && (() => {
+            const items = shown.filter((o) => waiting(o).length > 0)
+              .map((o) => ({ lasyncro_order_id: o.lasyncro_order_id, parcel_ids: waiting(o).map((p) => p.parcel_id) }));
+            const count = items.reduce((n, i) => n + i.parcel_ids.length, 0);
+            return (
+              <Box data-testid="bulk-handover" sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}>
+                {!bulkConfirm
+                  ? <Button size="small" variant="outlined" onClick={() => setBulkConfirm(true)}>{`Carrier collected: hand over ${count} ${count === 1 ? 'package' : 'packages'}`}</Button>
+                  : <>
+                      <Typography sx={{ fontSize: 12, flex: 1 }}>{`Confirm the carrier collected ${count} ${count === 1 ? 'package' : 'packages'} from ${items.length} ${items.length === 1 ? 'order' : 'orders'} shown?`}</Typography>
+                      <Button size="small" variant="contained" onClick={() => void handover(items)}>Confirm handover</Button>
+                      <Button size="small" onClick={() => setBulkConfirm(false)}>Cancel</Button>
+                    </>}
+              </Box>
+            );
+          })()}
           {shown.length > 0 && (
             <Box component="ul" aria-label="Packed orders" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 1 }}>
               {shown.map((o) => {
@@ -329,6 +548,7 @@ export default function PackedOrdersAccess({
                       )}
                     </Box>
                     {renderLabel(o.lasyncro_order_id, label)}
+                    {renderHandover(o, label)}
                     {state && <Typography role="status" sx={{ fontSize: 12, color: state === 'failed' ? 'var(--critical-ink)' : 'var(--ink-3)' }}>{ROW_TEXT[state]}</Typography>}
                   </Box>
                 );

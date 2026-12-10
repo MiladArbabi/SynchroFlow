@@ -438,6 +438,7 @@ export async function markLabelsPrinted(
   unitIds: string[]
 ): Promise<void> {
   if (unitIds.length === 0) return;
+  if (new Set(unitIds).size !== unitIds.length) throw new Error('UNIT_LABEL_DUPLICATE_ID');
 
   const parents = await trx('inventory_units as iu')
     .join('receive_job_lines as l', 'l.receive_job_line_id', 'iu.receive_job_line_id')
@@ -446,15 +447,32 @@ export async function markLabelsPrinted(
     .whereIn('iu.lasyncro_unit_id', unitIds).distinct('j.po_id', 'j.receive_job_id').orderBy('j.po_id').orderBy('j.receive_job_id');
   for (const parent of parents) await lockReceiveJob(trx, shopId, parent.receive_job_id);
 
+  const units = await trx('inventory_units')
+    .where({ shop_id: shopId })
+    .whereIn('lasyncro_unit_id', unitIds)
+    .orderBy('lasyncro_unit_id')
+    .forUpdate()
+    .select('lasyncro_unit_id', 'label_printed_at');
+  if (units.length !== unitIds.length) throw new Error('UNIT_LABEL_UNIT_NOT_FOUND');
+
   await trx('inventory_units')
     .whereIn('lasyncro_unit_id', unitIds)
     .where({ shop_id: shopId })
+    .whereNull('label_printed_at')
     .update({
       label_printed_at: new Date(),
       updated_at: new Date(),
     });
 
-  await refreshReadinessForUnits(trx, shopId, unitIds);
+  const newlyAcknowledged = units.filter((unit) => unit.label_printed_at == null).map((unit) => unit.lasyncro_unit_id);
+  if (newlyAcknowledged.length > 0) await refreshReadinessForUnits(trx, shopId, newlyAcknowledged);
+}
+
+/** Unit-scoped physical acknowledgement; Receive's line action is its batch adapter. */
+export async function markUnitLabelPrinted(
+  trx: Knex.Transaction, shopId: number, unitId: string
+): Promise<void> {
+  await markLabelsPrinted(trx, shopId, [unitId]);
 }
 
 /**
@@ -468,6 +486,8 @@ export async function reprintLabel(
 ): Promise<InventoryUnitRow | null> {
   const unit = await trx('inventory_units')
     .where({ shop_id: shopId, lasyncro_unit_id: lasyncroUnitId })
+    .whereNotNull('label_printed_at')
+    .forUpdate()
     .select('id', 'lasyncro_unit_id', 'receive_sequence')
     .first();
 
@@ -475,6 +495,7 @@ export async function reprintLabel(
 
   await trx('inventory_units')
     .where({ shop_id: shopId, lasyncro_unit_id: lasyncroUnitId })
+    .whereNotNull('label_printed_at')
     .update({
       reprint_count: trx.raw('reprint_count + 1'),
       label_last_reprinted_at: new Date(),

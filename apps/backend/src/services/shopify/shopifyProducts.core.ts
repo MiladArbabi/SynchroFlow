@@ -1,5 +1,6 @@
 import { Knex } from 'knex';
 import { ensureVariantBarcode } from '../wms/productBarcode.service.js';
+import { applyVariantMeasurement, measurementFromGraphqlVariant } from './shopifyMeasurement.js';
 
 /**
  * mapShopifyProductType
@@ -490,6 +491,10 @@ export async function syncProducts(
           image_url: variant.image?.url || node.featuredImage?.url || null, // merchant may add image after initial sync
           updated_at: new Date().toISOString(),
         });
+
+      // S3-3: Shopify product measurements, fenced by InventoryItem.updatedAt. A source that did not carry
+      // them (REST products/* webhooks) leaves the stored values untouched.
+      await applyVariantMeasurement(trx, shopId, variantId, measurementFromGraphqlVariant(variant));
 
       /**
        * 2b. LASYNCRO PRODUCT IDENTITY (GH-1085 / BARCODE-LIFECYCLE-01)

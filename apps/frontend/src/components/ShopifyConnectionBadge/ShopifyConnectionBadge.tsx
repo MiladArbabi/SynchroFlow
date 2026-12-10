@@ -65,7 +65,7 @@ function ShopifyStatusGlyph() {
   );
 }
 
-export function ShopifyConnectionBadge() {
+export function ShopifyConnectionBadge({ compact = false }: { compact?: boolean } = {}) {
   const navigate = useNavigate();
   const location = useLocation();
   const statusQuery = useQuery<unknown>({
@@ -91,6 +91,7 @@ export function ShopifyConnectionBadge() {
     <button
       type="button"
       className="shopify-connection-badge"
+      data-compact={compact || undefined}
       data-state={presentation.tone}
       aria-label={accessibleStatus}
       title={accessibleStatus}

@@ -149,6 +149,37 @@ export type PackCycle = {
   resolved_locally?: boolean;
 };
 
+// ── Shipping exceptions (SF-SHIP-S6) ──────────────────────────────────────────
+
+/**
+ * One shipping exception from the EXISTING endpoint
+ * GET /wms/problem-center/shipping. The list is derived server-side from
+ * current state, so an entry disappears by itself once its condition is gone —
+ * there is no shipping lifecycle to track here and nothing is ever assigned.
+ */
+export type ShippingProblem = {
+  kind: 'writeback_uncertain' | 'shopify_not_fulfilled' | 'handover_ambiguous' | 'carrier_attention';
+  severity?: 'warning' | 'error';
+  lasyncro_order_id: string;
+  external_order_id: string | null;
+  attempt_id?: string;
+  since: string;
+  title: string;
+  message: string;
+  actions: Array<'reconcile' | 'acknowledge' | 'handover' | 'outbound'>;
+};
+
+export const shippingOrderLabel = (p: Pick<ShippingProblem, 'external_order_id' | 'lasyncro_order_id'>) =>
+  p.external_order_id ? `Order ${p.external_order_id}` : `Order ${p.lasyncro_order_id.slice(0, 8).toUpperCase()}`;
+
+/** Short problem type per shipping condition — the server's own title stays the detail copy. */
+export const SHIPPING_TYPE_LABEL: Record<ShippingProblem['kind'], string> = {
+  writeback_uncertain: 'Shopify outcome unknown',
+  shopify_not_fulfilled: 'Not fulfilled in Shopify',
+  handover_ambiguous: 'Unmatched carrier pickup',
+  carrier_attention: 'Shipment needs attention',
+};
+
 export const packOrderRef = (c: Pick<PackCycle, 'external_order_id' | 'lasyncro_order_id'>) =>
   c.external_order_id ? `#${c.external_order_id}` : c.lasyncro_order_id.slice(0, 8).toUpperCase();
 
@@ -218,13 +249,14 @@ export const STATE_LABEL: Record<OperationalState, string> = {
 
 const BUCKET_ORDER: Record<Bucket, number> = { decision: 0, awaiting: 1, progress: 2, resolved: 3 };
 
-export type StageKey = 'receive' | 'stow' | 'pick' | 'pack' | 'returns' | 'inventory';
+export type StageKey = 'receive' | 'stow' | 'pick' | 'pack' | 'shipping' | 'returns' | 'inventory';
 
 export const STAGES: { key: StageKey; label: string }[] = [
   { key: 'receive', label: 'Receive' },
   { key: 'stow', label: 'Stow' },
   { key: 'pick', label: 'Pick' },
   { key: 'pack', label: 'Pack' },
+  { key: 'shipping', label: 'Shipping' },
   { key: 'returns', label: 'Returns' },
   { key: 'inventory', label: 'Inventory' },
 ];
@@ -285,7 +317,24 @@ export type ItemAction =
       hint?: string;
       confirm: string;
     }
-  | { kind: 'open_stow'; stowTaskId: string; label: string; tone: 'primary'; hint?: string };
+  | { kind: 'open_stow'; stowTaskId: string; label: string; tone: 'primary'; hint?: string }
+  /**
+   * SF-SHIP-S6: the EXISTING shipping writeback resolution endpoint
+   * (POST /wms/orders/:id/shopify-writeback/:attemptId/resolve). No new engine.
+   */
+  | {
+      kind: 'shipping_resolve';
+      action: 'reconcile' | 'acknowledge';
+      label: string;
+      tone: 'primary' | 'secondary' | 'destructive';
+      hint?: string;
+      confirm?: string;
+      /** Acknowledge records what the owner verified in Shopify — never blank. */
+      noteRequired?: true;
+      noteLabel?: string;
+    }
+  /** Navigation into the existing surface that resolves the condition. */
+  | { kind: 'shipping_open'; target: 'handover' | 'outbound'; label: string; tone: 'primary' | 'secondary'; hint?: string };
 
 /** I2 (receiveHeldResolution.service RECOVERABLE_HELD_EXCEPTION_TYPES). */
 export const RECOVERABLE_HELD_TYPES = ['defect', 'packaging_damage'];
@@ -407,15 +456,17 @@ export type InventoryNote = {
 
 export type QueueItem = {
   key: string;
-  kind: 'task' | 'pack_decision' | 'pack_cycle';
+  kind: 'task' | 'pack_decision' | 'pack_cycle' | 'shipping';
   task?: ProblemTask;
   decision?: PackDecisionItem;
   cycle?: PackCycle;
+  shipping?: ShippingProblem;
   name: string;
   sku: string | null;
   stage: StageKey;
   stageLabel: string;
   type: string;
+  /** Units affected. 0 for order-level exceptions that count no units (shipping). */
   qty: number;
   location: string | null;
   createdAt: string;
@@ -487,7 +538,9 @@ function receiveInventory(t: ProblemTask, state: OperationalState): InventoryNot
  * canDecideLoss: owner/admin loss decisions (discard, write off). Omitted means
  * hidden (fail closed); the backend's 403 ACTION_FORBIDDEN stays authoritative.
  */
-export type BuildOptions = { canStartShortageRecovery?: boolean; canResolve: boolean; canDecideLoss?: boolean; currentUserId?: number | null; recoverySync?: RecoverySync | null };
+export type BuildOptions = { canStartShortageRecovery?: boolean; canResolve: boolean; canDecideLoss?: boolean; currentUserId?: number | null; recoverySync?: RecoverySync | null;
+  /** SF-SHIP-S6: GET /wms/problem-center/shipping can_resolve (wms:writeback:resolve). */
+  canResolveShipping?: boolean };
 
 /** Loss decisions reserved to owner/admin. */
 export const LOSS_DECISION_ACTIONS: readonly ResolutionAction[] = ['discard', 'write_off'];
@@ -652,6 +705,78 @@ export function cycleToItem(c: PackCycle): QueueItem {
 }
 
 /**
+ * One queue entry per shipping exception. Only the actions the endpoint itself
+ * offered are built, and resolution goes to the existing writeback endpoint.
+ * Shipping exceptions carry no assignment and no lifecycle of their own: the
+ * state is derived from whether a decision is actually offered, using the
+ * existing operational states only.
+ */
+export function shippingToItem(p: ShippingProblem, opts: Pick<BuildOptions, 'canResolve'>): QueueItem {
+  const offered = new Set(p.actions);
+  const actions: ItemAction[] = [];
+
+  // reconcile / acknowledge are gated by the shipping endpoint's own
+  // can_resolve (wms:writeback:resolve) — passed in as canResolve.
+  if (opts.canResolve && offered.has('reconcile')) {
+    actions.push({
+      kind: 'shipping_resolve', action: 'reconcile', tone: 'primary', label: 'Check Shopify',
+      hint: 'Asks Shopify whether the fulfillment exists. Nothing is sent to Shopify.',
+    });
+  }
+  if (opts.canResolve && offered.has('acknowledge')) {
+    actions.push({
+      kind: 'shipping_resolve', action: 'acknowledge', tone: 'secondary', label: 'Acknowledge',
+      confirm: 'Acknowledge this attempt? Record what you confirmed in Shopify — SynchroFlow will not send it again.',
+      noteRequired: true, noteLabel: 'What you confirmed in Shopify',
+    });
+  }
+  if (offered.has('handover')) {
+    actions.push({
+      kind: 'shipping_open', target: 'handover', tone: actions.length === 0 ? 'primary' : 'secondary',
+      label: 'Open Packed orders', hint: 'Confirm the carrier handover for the packages that are still waiting.',
+    });
+  }
+  if (offered.has('outbound')) {
+    actions.push({
+      kind: 'shipping_open', target: 'outbound', tone: actions.length === 0 ? 'primary' : 'secondary',
+      label: 'Open Outbound', hint: 'Check the shipment and its tracking in the Outbound ledger.',
+    });
+  }
+
+  const decides = actions.some((a) => a.kind === 'shipping_resolve');
+  const state: OperationalState = decides ? 'needs_decision' : 'needs_investigation';
+  const name = shippingOrderLabel(p);
+  const first = actions[0];
+  return {
+    key: `shipping:${p.kind}:${p.lasyncro_order_id}`,
+    kind: 'shipping',
+    shipping: p,
+    name,
+    sku: null,
+    stage: 'shipping',
+    stageLabel: 'Shipping',
+    type: SHIPPING_TYPE_LABEL[p.kind],
+    // Order-level: no unit count is recorded for a shipping exception.
+    qty: 0,
+    location: null,
+    createdAt: p.since,
+    state,
+    bucket: BUCKET_OF[state],
+    actions,
+    // Not a management hold: the condition is resolved outside this queue.
+    awaitingManager: false,
+    next: first ? `Next: ${first.label}` : 'Next: fix the order in Shopify',
+    // Shipping exceptions are never assigned to an operator.
+    mine: false,
+    inventory: null,
+    searchText: [
+      name, p.external_order_id, p.lasyncro_order_id, p.kind, p.title, p.message,
+      SHIPPING_TYPE_LABEL[p.kind], 'shipping',
+    ].filter(Boolean).join(' ').toLowerCase(),
+  };
+}
+
+/**
  * The unified queue. A task is folded into its cycle ONLY when the cycle
  * claims its exact problem_task_id and the task is still open; nothing is
  * hidden by source or type. Without cycle data (no Problem Center access) the
@@ -659,13 +784,15 @@ export function cycleToItem(c: PackCycle): QueueItem {
  */
 export function buildQueue(
   tasks: ProblemTask[], cycles: PackCycle[], decisions: PackDecisionItem[],
-  opts: BuildOptions, copy?: PackDecisionCopy,
+  opts: BuildOptions, copy?: PackDecisionCopy, shipping: ShippingProblem[] = [],
 ): QueueItem[] {
   const claimed = new Set(cycles.filter((c) => !c.resolved_locally).flatMap((c) => c.claimed_problem_task_ids ?? []));
   return [
     ...cycles.map(cycleToItem),
     ...tasks.filter((t) => !(claimed.has(t.problem_task_id) && isOpen(t))).map((t) => taskToItem(t, opts)),
     ...decisions.map((d) => decisionToItem(d, opts, copy)),
+    // Shipping resolution authority is the shipping endpoint's own can_resolve.
+    ...shipping.map((p) => shippingToItem(p, { canResolve: opts.canResolveShipping === true })),
   ];
 }
 
