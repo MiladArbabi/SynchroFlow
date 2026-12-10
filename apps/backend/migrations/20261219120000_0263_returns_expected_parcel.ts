@@ -92,6 +92,7 @@ export async function down(knex: Knex): Promise<void> {
   await knex.raw(`
     DROP TABLE return_job_expected_contents;
     DROP INDEX IF EXISTS return_jobs_expected_parcel_uq;
+    DROP INDEX IF EXISTS return_jobs_triggering_event_uq;
     ALTER TABLE return_jobs
       DROP CONSTRAINT return_jobs_expected_parcel_fk,
       DROP CONSTRAINT return_jobs_expected_parcel_ck,

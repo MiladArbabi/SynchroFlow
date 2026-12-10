@@ -12,6 +12,14 @@ import * as migration0255 from '../../../apps/backend/migrations/20261211120000_
 // S3 C02: 0256 adds packaging_profiles.is_default (updatable by sf_app); rolled back before 0255, restored last.
 import * as migration0256 from '../../../apps/backend/migrations/20261212120000_0256_default_packaging';
 
+import * as migration0257 from '../../../apps/backend/migrations/20261213120000_0257_carrier_interoperability';
+import * as migration0258 from '../../../apps/backend/migrations/20261214120000_0258_shopify_shipping';
+import * as migration0259 from '../../../apps/backend/migrations/20261215120000_0259_nshift_carrier';
+import * as migration0260 from '../../../apps/backend/migrations/20261216120000_0260_carrier_test_bookings';
+import * as migration0261 from '../../../apps/backend/migrations/20261217120000_0261_parcel_departures';
+import * as migration0262 from '../../../apps/backend/migrations/20261218120000_0262_shipment_monitoring';
+import * as migration0263 from '../../../apps/backend/migrations/20261219120000_0263_returns_expected_parcel';
+
 jest.setTimeout(180_000);
 
 let admin: Knex;
@@ -80,6 +88,13 @@ it('M1: down removes exactly the 0254 objects and leaves every pre-existing tabl
     await trx.raw(`SET LOCAL session_replication_role = replica`);
     await trx.raw(`DELETE FROM carrier_label_attempt_parcels; DELETE FROM carrier_label_purchase_attempts WHERE label_scope = 'parcel'`);
     await trx.raw(`SET LOCAL session_replication_role = origin`);
+    await migration0263.down(trx);
+    await migration0262.down(trx);
+    await migration0261.down(trx);
+    await migration0260.down(trx);
+    await migration0259.down(trx);
+    await migration0258.down(trx);
+    await migration0257.down(trx);
     await migration0256.down(trx);
     await migration0255.down(trx);
     const pre = await state(trx);
@@ -92,6 +107,13 @@ it('M1: down removes exactly the 0254 objects and leaves every pre-existing tabl
     expect(await state(trx)).toEqual(pre);
     await migration0255.up(trx);
     await migration0256.up(trx);
+    await migration0257.up(trx);
+    await migration0258.up(trx);
+    await migration0259.up(trx);
+    await migration0260.up(trx);
+    await migration0261.up(trx);
+    await migration0262.up(trx);
+    await migration0263.up(trx);
     expect(await state(trx)).toEqual(head);
   });
 });
