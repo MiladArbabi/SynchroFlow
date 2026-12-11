@@ -155,6 +155,18 @@ Every issue moves through one lifecycle:
 9. **One blocker at a time.** Resolve the current decisive blocker before expanding investigation. Record non-blocking discoveries separately in GitHub within authorized tracking scope; if writes are unavailable, include a concise tracking handoff. Do not expand or delay active implementation for them.
 10. **Progress forward.** Failures return only to the relevant earlier stage (LIFECYCLE-01).
 
+
+**Owner direction — 2026-12-10 (L2 engineering lessons):**
+
+11. **Minimum viable complexity.** Start from the simplest safe merchant outcome, not the most comprehensive technical architecture.
+12. **Reuse before creation.** Prefer existing services, data, components, contracts, fixtures and infrastructure. New abstractions, persistence or safeguards must address a demonstrated requirement or material risk.
+13. **Challenge complexity early.** Establish why each additional dependency, restriction or confirmation is necessary. Avoid speculative architecture and operational restrictions broader than the actual risk.
+14. **Complete the interaction before implementation.** For material UX changes, settle the primary interaction, essential states, recovery, closure and operational visibility within FLOW-05. Do not defer ratified requirements merely to fragment implementation.
+15. **Consolidate execution.** Minimize elapsed time, token usage, agent rounds, manual exchanges and database provisioning cycles. Prefer one coherent implementation and verification loop and consolidated browser acceptance. Reuse valid evidence after corrections.
+16. **Factual execution.** Ground manual acceptance instructions in actual environment data, eligible records and implemented behavior, not hypothetical values.
+
+These refinements add no new gate, artifact, approval round or certification phase. All SAFE invariants remain binding.
+
 GATE-ECONOMY-01 applies these rules gate by gate.
 
 ### Gate inventory
@@ -778,3 +790,16 @@ State the current lifecycle position and next action when they help the decision
 ### EXCEPT-01 — Exceptions
 
 Any deviation from a MUST in this document requires an explicit, recorded owner decision naming the rule ID, scope and duration. Exceptions never extend to section 2 without that decision, and never apply to later issues by implication.
+
+## Owner directive — No hidden operational restrictions
+
+Ratified: 2026-12-11.
+
+Technical safeguards must not silently become business requirements.
+Before introducing a merchant-facing restriction, explicitly disclose
+its operational impact, concrete risk, less restrictive alternatives
+and obtain owner approval.
+
+Challenge existing restrictions when they obstruct normal workflows.
+Preserve legitimate security, custody and data integrity safeguards.
+Apply within the existing engineering workflow; no additional gate.

@@ -131,6 +131,13 @@ function renderVariantBody(overrides: Partial<CatalogVariant> = {}) {
   );
 }
 
+it('offers Inventory Items LSU labeling through the selected variant action', () => {
+  const open = jest.fn();
+  render(<VariantDetailModalBody variant={variant} onPrintUnitLabels={open} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Print LSU Labels' }));
+  expect(open).toHaveBeenCalledTimes(1);
+});
+
 beforeEach(() => {
   jest.clearAllMocks();
 

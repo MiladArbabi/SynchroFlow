@@ -17,6 +17,9 @@ const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 const rootOf = (fx: Fx) => `WH-${fx.shop.shopId}-ROOT`;
 const lineItems = (token: string, batchId: string) =>
   request(app).get(`/api/v1/wms/batch/${batchId}/line-items`).set(bearer(token));
+const attachLabel = (fx: Fx, id: string) => withTenant(fx.shop.shopId, trx =>
+  trx('inventory_units').where({ shop_id: fx.shop.shopId, lasyncro_unit_id: id })
+    .update({ label_printed_at: new Date() }));
 const scanUnits = (token: string, batchId: string, a: any, generation: string, unitIds: string[], quantity = Number(a.quantity)) =>
   request(app).post('/api/v1/wms/pick/scan').set(bearer(token)).send({
     pick_batch_id: batchId, lasyncro_line_item_id: a.lasyncro_line_item_id, lasyncro_variant_id: a.lasyncro_variant_id,
@@ -180,18 +183,18 @@ test('ACT-R2 root received labelled stock ×2: a complete eligible LSU is projec
   const notRoot = await seedReceivedUnits(fx, v.lasyncro_variant_id, 1, false);
   const ordered = await withTenant(fx.shop.shopId, (trx) => trx('inventory_units').where({ shop_id: fx.shop.shopId })
     .whereIn('lasyncro_unit_id', received.ids).orderBy('id').pluck('lasyncro_unit_id')) as string[];
+  await attachLabel(fx, ordered[0]);
   const { batchId, alloc } = await releaseOne(fx, v, 2);
   const [li] = await line(fx.A.token, batchId);
-  expect(li).toMatchObject({ unit_scan_required: 1, location_code: rootOf(fx), quantity: 2 });
+  // SF-PICK-ADAPTIVE-001 — the root's unlabelled stock covers 2: the label is optional, still projected.
+  expect(li).toMatchObject({ unit_scan_required: 0, location_code: rootOf(fx), quantity: 2 });
   expect(li.scan_unit_id).toBe(ordered[0]);
   expect(li.scan_unit_id).toMatch(/^LSU-[0-9a-f]{8}$/);
   expect(li.scan_unit_id).not.toBe(notRoot.ids[0]);
 
   const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
-  // Displaying the LSU is not verification: no scanned label → refused, nothing written.
+  // Displaying the LSU is not verification evidence; an ineligible label is refused, nothing written.
   const before = await evidence(fx.shop.shopId, batchId);
-  const unscanned = await scanUnits(fx.A.token, batchId, alloc, gen, []);
-  expect({ status: unscanned.status, code: unscanned.body.code }).toEqual({ status: 409, code: 'PICK_UNIT_IDENTITY_REQUIRED' });
   const openReceive = await scanUnits(fx.A.token, batchId, alloc, gen, [notRoot.ids[0]]);
   expect({ status: openReceive.status, code: openReceive.body.code }).toEqual({ status: 409, code: 'PICK_UNIT_IDENTITY_MISMATCH' });
   expect(await evidence(fx.shop.shopId, batchId)).toEqual(before);
@@ -208,6 +211,7 @@ test('ACT-R3 PICK-A1 labelled ×2 plus root remainder: the bin line projects a b
   const w = fx.variants[1];
   const bin = await stockBin(fx, v.lasyncro_variant_id, 2, 'PICK-A1');
   const shelf = await shelfUnits(fx, v.lasyncro_variant_id, 2, bin);
+  await attachLabel(fx, shelf[0]);
   const otherBin = await stockBin(fx, v.lasyncro_variant_id, 0);
   const elsewhere = await shelfUnits(fx, v.lasyncro_variant_id, 1, otherBin);
   await stockBin(fx, w.lasyncro_variant_id, 1, bin);
@@ -243,6 +247,7 @@ test('ACT-T tenant isolation: another tenant never receives this tenant\'s proje
   const other = await fixture();
   const v = fx.variants[0];
   const received = await seedReceivedUnits(fx, v.lasyncro_variant_id, 1);
+  await attachLabel(fx, received.ids[0]);
   const { batchId } = await releaseOne(fx, v, 1);
   const [li] = await line(fx.A.token, batchId);
   expect(li.scan_unit_id).toBe(received.ids[0]);
@@ -252,6 +257,7 @@ test('ACT-T tenant isolation: another tenant never receives this tenant\'s proje
   // The other tenant's own labelled task projects only its own LSU.
   const o = other.variants[0];
   const oRec = await seedReceivedUnits(other, o.lasyncro_variant_id, 1);
+  await attachLabel(other, oRec.ids[0]);
   const oRel = await releaseOne(other, o, 1);
   const [oLi] = await line(other.A.token, oRel.batchId);
   expect(oLi.scan_unit_id).toBe(oRec.ids[0]);

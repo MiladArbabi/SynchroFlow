@@ -363,7 +363,16 @@ async function twoOrders() {
 
 describe('SF-PACK-LSU-ENFORCEMENT-01 — UQ-01 Option D', () => {
   it.each([1, 2])('OD-A%s — acknowledged-label units (one Pick-scanned, one settled): that quantity with a correct product barcode is refused with zero mutation', async (quantity) => {
-    const f = await labelledLine('custody', [true, true]);
+    const f = await labelledLine('custody', [false, true]);
+
+    // Seed historical acknowledged-label custody without bypassing
+    // the current Pick identity requirements.
+    const updated = await withTenant(f.shopId, (trx) =>
+      trx('inventory_units')
+        .where({ shop_id: f.shopId, lasyncro_unit_id: f.shelf[0] })
+        .update({ label_printed_at: new Date() }));
+    expect(updated).toBe(1);
+
     await packClaim(f);
     const before = await state(f);
     const res = await genericPack(f, quantity, { barcode: await productBarcode(f) });

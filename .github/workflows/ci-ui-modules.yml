@@ -71,5 +71,18 @@ jobs:
       - name: Run contract tests
         run: npx jest tests/contract --runInBand
 
+      - name: Run Release A LSU compatibility UI regressions
+        run: >-
+          npx --no-install jest --selectProjects frontend --runInBand --watchman=false
+          --runTestsByPath
+          tests/unit/ui/wms/unit-label-entry-l2.test.tsx
+          tests/unit/ui/products/products-catalog-variant-modal.test.tsx
+          tests/unit/ui/wms/PickSessionPage.adaptive-01.test.tsx
+          tests/unit/ui/wms/PickSessionPage.location-truth-01.test.tsx
+          tests/unit/ui/wms/PickSessionPage.p2-corrections.test.tsx
+          tests/unit/ui/wms/PickSessionPage.product-identity-001.test.tsx
+          tests/unit/ui/wms/PickSessionPage.scan-ux-01.test.tsx
+          tests/unit/ui/ops-console/ops-console-global-search.test.tsx
+
       - name: Run Floor Planning UI regressions
         run: npx --no-install jest --selectProjects frontend --runInBand --watchman=false --testPathPatterns 'tests/unit/ui/floor-planning/|tests/unit/ui/wms/(StowSessionScanRail|StowSessionFocusUx|StowSessionPage[.]receive-recovery-exact-lsu-i5)[.]test[.]tsx$'

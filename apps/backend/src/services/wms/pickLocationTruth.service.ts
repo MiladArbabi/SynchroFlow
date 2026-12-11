@@ -18,10 +18,9 @@ import { fireStowTaskAlert } from './wmsAlerts.service.js';
  *
  * Unit identity (owner decision, Option B as revised by
  * SF-PICK-UX-ADAPTIVE-01-QUANTITY-CUSTODY-001 — root and pick bins alike):
- * - When eligible LSU records exist for the variant at the Pick location, one
- *   scanned LSU verifies the product/location; further units are settled by
- *   the confirmed quantity and recorded as NOT individually verified.
- * - When none exist, product-only picking is allowed.
+ * - Generated LSU records alone do not require a physical LSU scan.
+ *   Physically attached labels need exact identity; unlabelled units can be
+ *   settled by confirmed quantity without verified LSU lineage.
  * - A scanned identity is never invented; settled records are chosen under
  *   lock and never written as verified lineage.
  * - Picked and settled records leave the eligible set in the same transaction
@@ -192,6 +191,9 @@ interface EligibleUnitRow {
   status: 'received' | 'stowed';
   receive_job_line_id: string | null;
   identity_unverified: boolean;
+  label_printed_at: Date | null;
+  held_placed_at: Date | null;
+  quarantined_from_location: string | null;
 }
 
 /** A unit record settled by quantity: physically counted, NOT individually verified. */
@@ -202,6 +204,14 @@ export interface QuantitySettledUnit {
 }
 
 export interface ResolvedPickUnits {
+  /** Digital rows available at this location; any remaining truth is legacy quantity. */
+  eligibleUnitCount: number;
+  /** Attached-label records settled only when the entire variant leaves this location. */
+  protectedSettledCount: number;
+  /** SF-PICK-ADAPTIVE-001 — eligible records that quantity settlement may not consume. */
+  protectedCount: number;
+  /** Protected records among the scanned LSUs. */
+  providedProtectedCount: number;
   /** The LSUs the operator actually scanned (verified evidence); never inferred. */
   unitIds: string[];
   /**
@@ -220,6 +230,65 @@ export interface ResolvedPickUnits {
   stowTasks: LockedStowObligation[];
 }
 
+/** SF-PICK-ADAPTIVE-001 — a record quantity settlement may never consume silently. */
+const isProtectedUnit = (r: { label_printed_at: unknown; held_placed_at: unknown; quarantined_from_location: unknown }) =>
+  r.label_printed_at != null || r.held_placed_at != null || r.quarantined_from_location != null;
+
+/**
+ * SF-PICK-ADAPTIVE-001 — identity scans a Pick of `quantity` needs. Safe
+ * capacity is the location's stock minus protected records; only the part
+ * of the quantity that capacity cannot cover needs exact LSU scans. The mere
+ * presence of labelled units therefore never forces a scan.
+ */
+export function requiredIdentityScans(quantity: number, onHand: number, protectedCount: number): number {
+  if (protectedCount <= 0) return 0;
+  return Math.min(protectedCount, quantity, Math.max(0, quantity - Math.max(0, onHand - protectedCount)));
+}
+
+/** Projection twin of resolvePickUnits' requirement (display only; writes recheck under lock). */
+export async function pickIdentityRequirement(
+  trx: Knex | Knex.Transaction, shopId: number, locationCode: string, variantId: string, quantity: number
+): Promise<number> {
+  const atRoot = isRootLocation(shopId, locationCode);
+  const [truth, units] = await Promise.all([
+    trx('inventory_truth').where({ shop_id: shopId, location_code: locationCode, lasyncro_variant_id: variantId })
+      .first('on_hand_quantity'),
+    trx.raw(
+      `SELECT iu.label_printed_at, iu.held_placed_at, iu.quarantined_from_location
+         FROM inventory_units iu
+        WHERE iu.shop_id = ? AND iu.lasyncro_variant_id = ?
+          AND ${atRoot ? ROOT_ELIGIBLE_UNIT_SQL : BIN_ELIGIBLE_UNIT_SQL}`,
+      [shopId, variantId, locationCode]),
+  ]);
+  const protectedCount = (units.rows as any[]).filter(isProtectedUnit).length;
+  return requiredIdentityScans(quantity, Number(truth?.on_hand_quantity ?? 0), protectedCount);
+}
+
+/**
+ * Variant-scoped visual Pick eligibility; digital LSU coverage is optional.
+ * SF-PICK-ADAPTIVE-001 — labelled siblings do not block it when the safely
+ * available (unprotected) stock covers the quantity.
+ */
+export async function visualPickEligible(
+  trx: Knex | Knex.Transaction, shopId: number, locationCode: string, variantId: string, quantity = 1
+): Promise<boolean> {
+  if (isRootLocation(shopId, locationCode)) return false;
+  const location = await readDestination(trx, shopId, locationCode);
+  if (pickDestinationProblem(location)) return false;
+  const truth = await trx('inventory_truth').where({ shop_id: shopId, location_code: locationCode,
+    lasyncro_variant_id: variantId }).first('on_hand_quantity');
+  if (!truth || Number(truth.on_hand_quantity) < quantity) return false;
+  const units = await trx('inventory_units').where({ shop_id: shopId, current_location_code: locationCode,
+    lasyncro_variant_id: variantId })
+    .select('status', 'label_printed_at', 'held_placed_at', 'quarantined_from_location');
+  const onHand = Number(truth.on_hand_quantity);
+  // Genuine custody conflicts (held, quarantined, non-stowed records) still refuse visual Pick.
+  if (units.length > onHand || units.some((u: any) => u.status !== 'stowed' ||
+      u.held_placed_at != null || u.quarantined_from_location != null)) return false;
+  const protectedCount = units.filter(isProtectedUnit).length;
+  return onHand - protectedCount >= quantity;
+}
+
 /**
  * Pick identity gate for any Pick destination (owner decision B, revised by
  * SF-PICK-UX-ADAPTIVE-01-QUANTITY-CUSTODY-001). Locks, in Stow's order
@@ -228,17 +297,15 @@ export interface ResolvedPickUnits {
  *     consumed here (root only);
  *  2. every eligible unit of the variant at the location.
  *
- * When eligible labelled units exist, at least one scanned LSU is required as
- * verification that the operator is at the right product and location. Every
- * scanned LSU must be eligible here. The remaining min(quantity, eligible) −
- * scanned unit records are settled by quantity and recorded as unverified;
+ * Physically attached labels require exact scans. Every scanned LSU must be
+ * eligible here. Unlabelled digital records may be settled by quantity;
  * the siblings left behind lose identity trust (which physical ones remain is
  * unknown). Product-only picking is allowed only when no eligible labelled
  * unit of the variant is at the location. Throws before any write.
  */
 export async function resolvePickUnits(
   trx: Knex.Transaction,
-  input: { shopId: number; locationCode: string; lasyncroVariantId: string; quantity: number; unitIds: readonly string[]; operatorId?: number }
+  input: { shopId: number; locationCode: string; lasyncroVariantId: string; quantity: number; unitIds: readonly string[]; operatorId?: number; allowFullLocationSettlement?: boolean }
 ): Promise<ResolvedPickUnits> {
   const { shopId, locationCode, lasyncroVariantId, quantity } = input;
   const provided = input.unitIds.map((id) => id.trim()).filter(Boolean);
@@ -282,7 +349,8 @@ export async function resolvePickUnits(
   // 2. The eligible set, locked. Concurrent Picks of this variant here queue on it.
   const eligibleRows: EligibleUnitRow[] = (
     await trx.raw(
-      `SELECT iu.lasyncro_unit_id, iu.status, iu.receive_job_line_id, iu.identity_unverified
+      `SELECT iu.lasyncro_unit_id, iu.status, iu.receive_job_line_id, iu.identity_unverified,
+              iu.label_printed_at, iu.held_placed_at, iu.quarantined_from_location
          FROM inventory_units iu
         WHERE iu.shop_id = ?
           AND iu.lasyncro_variant_id = ?
@@ -302,7 +370,8 @@ export async function resolvePickUnits(
       if (eligibleIds.has(id)) continue;
       const swapped = await reverifySettledUnit(trx, {
         shopId, lasyncroVariantId, locationCode, unitId: id,
-        candidates: eligibleRows.filter((r) => r.identity_unverified && !provided.includes(r.lasyncro_unit_id)),
+        candidates: eligibleRows.filter((r) => r.identity_unverified && r.label_printed_at == null &&
+          !provided.includes(r.lasyncro_unit_id)),
         operatorId: input.operatorId ?? null,
       });
       if (!swapped) continue;
@@ -313,8 +382,19 @@ export async function resolvePickUnits(
     }
   }
 
-  const capacity = Math.min(quantity, eligibleRows.length);
-  const required = capacity > 0 ? 1 : 0;
+  // SF-PICK-ADAPTIVE-001 — scans are needed only for the quantity safe
+  // capacity cannot cover. Callers recheck against the locked truth row.
+  const protectedRows = eligibleRows.filter(isProtectedUnit);
+  const observedTruth = await trx('inventory_truth')
+    .where({ shop_id: shopId, lasyncro_variant_id: lasyncroVariantId, location_code: locationCode })
+    .first('on_hand_quantity');
+  const required = observedTruth
+    ? requiredIdentityScans(quantity, Number(observedTruth.on_hand_quantity), protectedRows.length)
+    : Math.min(quantity, protectedRows.length);
+  if (provided.length === 0 && eligibleRows.some((r) => r.held_placed_at != null ||
+      r.quarantined_from_location != null)) {
+    throw new PickUnitIdentityError('PICK_UNIT_IDENTITY_REQUIRED', Math.max(1, required));
+  }
   const eligible = new Map(eligibleRows.map((r) => [r.lasyncro_unit_id, r]));
 
   if (
@@ -330,8 +410,16 @@ export async function resolvePickUnits(
 
   const providedSet = new Set(provided);
   const others = eligibleRows.filter((r) => !providedSet.has(r.lasyncro_unit_id));
-  const settledRows = others.slice(0, capacity - provided.length);
-  const remainingRows = others.slice(capacity - provided.length);
+  const settleable = others.filter((r) => r.label_printed_at == null && r.held_placed_at == null &&
+    r.quarantined_from_location == null);
+  const freelySettled = settleable.slice(0, quantity - provided.length);
+  const protectedSettled = input.allowFullLocationSettlement
+    ? others.filter((r) => r.label_printed_at != null && r.held_placed_at == null &&
+        r.quarantined_from_location == null).slice(0, quantity - provided.length - freelySettled.length)
+    : [];
+  const settledRows = [...freelySettled, ...protectedSettled];
+  const settledIds = new Set(settledRows.map((r) => r.lasyncro_unit_id));
+  const remainingRows = others.filter((r) => !settledIds.has(r.lasyncro_unit_id));
 
   const receivedByLine = new Map<string, string[]>();
   for (const row of [...provided.map((id) => eligible.get(id)!), ...settledRows]) {
@@ -359,13 +447,20 @@ export async function resolvePickUnits(
   }
 
   return {
+    eligibleUnitCount: eligibleRows.length,
+    protectedSettledCount: protectedSettled.length,
+    protectedCount: protectedRows.length,
+    providedProtectedCount: provided.filter((id) => isProtectedUnit(eligible.get(id)!)).length,
     unitIds: provided,
     settledUnits: settledRows.map((r) => ({
       lasyncro_unit_id: r.lasyncro_unit_id,
       origin_status: r.status,
       receive_job_line_id: r.receive_job_line_id,
     })),
-    uncertainUnitIds: settledRows.length > 0 ? remainingRows.map((r) => r.lasyncro_unit_id) : [],
+    // Protected siblings keep their identity evidence: an unrelated quantity
+    // settlement never consumed them, so only unprotected records become uncertain.
+    uncertainUnitIds: settledRows.length > 0
+      ? remainingRows.filter((r) => !isProtectedUnit(r)).map((r) => r.lasyncro_unit_id) : [],
     locationCode,
     receivedByLine,
     stowTasks,
@@ -397,7 +492,7 @@ async function reverifySettledUnit(
     .where({ shop_id: shopId, lasyncro_unit_id: unitId, lasyncro_variant_id: lasyncroVariantId, status: 'picked' })
     .whereNull('current_location_code')
     .forUpdate()
-    .first('lasyncro_unit_id', 'receive_job_line_id');
+    .first('lasyncro_unit_id', 'receive_job_line_id', 'label_printed_at', 'held_placed_at', 'quarantined_from_location');
   if (!unit) return null;
   const settlement = await trx('pick_scan_unit_settlement')
     .where({ shop_id: shopId, lasyncro_unit_id: unitId, origin_location_code: locationCode })
@@ -423,6 +518,9 @@ async function reverifySettledUnit(
       status: settlement.origin_status,
       receive_job_line_id: unit.receive_job_line_id,
       identity_unverified: false,
+      label_printed_at: unit.label_printed_at,
+      held_placed_at: unit.held_placed_at,
+      quarantined_from_location: unit.quarantined_from_location,
     },
   };
 }

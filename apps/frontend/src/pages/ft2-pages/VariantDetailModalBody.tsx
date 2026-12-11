@@ -6,6 +6,7 @@ import type { CatalogVariant } from '../products/useProductsCatalog';
 import { useVariantWarehouseBins, type VariantWarehouseBin } from '../floor-planning/useVariantWarehouseBins';
 import { useCommercialAccess } from '../../runtime/commercialContext';
 import { AuthContext } from 'contexts/AuthContext';
+import { ActionButton } from '@lasyncro/problem-center';
 
 function uniqueBins(bins: VariantWarehouseBin[]) {
   const byCode = new Map<string, number>();
@@ -93,17 +94,19 @@ export function PhysicalUnitSection({ unit }: { unit: PhysicalUnitDetail }) {
   </Box>;
 }
 
-export function VariantDetailModalBody({ variant, physicalUnit, readOnly = false }: {
+export function VariantDetailModalBody({ variant, physicalUnit, readOnly = false, onPrintUnitLabels }: {
   variant: CatalogVariant;
   /** Scanned exact LSU: its own identity, status, custody and location. */
   physicalUnit?: PhysicalUnitDetail;
   /** Read-only inspection (Scan Info): no cost editing or label printing. */
   readOnly?: boolean;
+  onPrintUnitLabels?: () => void;
 }) {
   const { decide, isResolved } = useCommercialAccess();
   // Placement uses the existing floor-planning fact endpoint and its capability.
   // It does not acquire floor geometry or require the Intelligence map capability.
   const placementAllowed = isResolved && decide('warehouse.floor_planning').allowed;
+  const labelingAllowed = isResolved && decide('warehouse.operations').allowed;
   const binsQuery = useVariantWarehouseBins(variant.lasyncro_variant_id, placementAllowed);
   const bins = useMemo(() => uniqueBins(binsQuery.data?.bins ?? []), [binsQuery.data?.bins]);
   const [editingCost, setEditingCost] = useState(false);
@@ -127,6 +130,7 @@ export function VariantDetailModalBody({ variant, physicalUnit, readOnly = false
       <Fact label="LaSyncro LSP identity" value={variant.lasyncro_barcode || '—'} />
       <Fact label="Scan identity" value={variant.scan_identity_issue === true ? 'Identity issue' : variant.scan_identity_issue === false ? 'LSP established' : 'Unavailable'} />
       {!readOnly && <LabelPrint key={variant.lasyncro_variant_id} variantId={variant.lasyncro_variant_id} enabled={placementAllowed} />}
+      {!readOnly && onPrintUnitLabels && labelingAllowed && <ActionButton tone="secondary" onClick={onPrintUnitLabels}>Print LSU Labels</ActionButton>}
     </Box>
     <Box sx={section}>
       <Typography sx={heading}>{physicalUnit ? 'Variant inventory (all units)' : 'Inventory'}</Typography>

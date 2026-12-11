@@ -576,6 +576,7 @@ describe('SF-STOW-B1: legacy Pick unit eligibility', () => {
   it('refuses a product-only Pick while a labelled unit is on the shelf, with zero writes', async () => {
     const s = await b1Shop();
     const u = await b1Unit(s, s.binA);
+    await b1SetUnit(s, u, { label_printed_at: new Date() });
     const l = await b1Line(s);
     const before = await b1State(s, l, u);
     const r = await b1Scan(s, l, undefined, s.binA);

@@ -126,6 +126,51 @@ async function fixture(count = 1, stowed = true) {
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 const post = (f: Pick<Fixture, 'shopId' | 'token'>, body: object, token = f.token) => request(app).post('/api/v1/wms/free-stow/placements').set('Authorization', `Bearer ${token}`).send(body);
 const outcome = (f: Pick<Fixture, 'shopId' | 'token'>, id: string, token = f.token) => request(app).get(`/api/v1/wms/free-stow/operations/${id}/outcome`).set('Authorization', `Bearer ${token}`);
+
+test('LSU issuance permits Free Stow while preserving custody and issuance history', async () => {
+  const f = await fixture(1);
+  const unitId = f.lasyncroUnitIds[0];
+  await withTenant(f.shopId, async trx => {
+    const unit = await trx('inventory_units').where({ shop_id: f.shopId, lasyncro_unit_id: unitId }).first('id');
+    const truth = await trx('inventory_truth').where({ shop_id: f.shopId, lasyncro_variant_id: f.variantId, location_code: BIN }).first('updated_at');
+    await trx('unit_label_issuances').insert({ shop_id: f.shopId, unit_id: unit.id, operation_id: crypto.randomUUID(),
+      operator_id: f.operatorId, variant_id: f.variantId, location_code: BIN, requested_quantity: 1,
+      stock_version: truth.updated_at });
+  });
+  const before = await state(f);
+  const issuanceBefore = await withTenant(f.shopId, trx =>
+    trx('unit_label_issuances').where({ shop_id: f.shopId }));
+
+  expect(issuanceBefore).toHaveLength(1);
+
+  const body = await envelope(f, unitId, BIN, 'B');
+  expect(await state(f)).toEqual(before);
+
+  const response = await post(f, body);
+  expect(response.status).toBe(200);
+
+  const after = await state(f);
+  const issuanceAfter = await withTenant(f.shopId, trx =>
+    trx('unit_label_issuances').where({ shop_id: f.shopId }));
+
+  expect(issuanceAfter).toEqual(issuanceBefore);
+  expect(after.units).toHaveLength(1);
+  expect(after.units[0]).toMatchObject({
+    lasyncro_unit_id: unitId,
+    status: 'stowed',
+    current_location_code: 'B',
+  });
+  expect(Number(after.truth.find(r => r.location_code === BIN)?.on_hand_quantity)).toBe(0);
+  expect(Number(after.truth.find(r => r.location_code === 'B')?.on_hand_quantity)).toBe(1);
+  expect(after.truth.reduce((n, r) => n + Number(r.on_hand_quantity), 0))
+    .toBe(before.truth.reduce((n, r) => n + Number(r.on_hand_quantity), 0));
+  expect(after.receipts).toHaveLength(before.receipts.length + 1);
+
+  const movements = after.movements.filter(m => m.reference_type === 'free_stow');
+  expect(movements).toHaveLength(2);
+  expect(movements.map(m => Number(m.quantity_delta)).sort((a, b) => a - b))
+    .toEqual([-1, 1]);
+});
 async function envelope(f: Fixture, unit = f.lasyncroUnitIds[0], source = 'A', destination = 'B') {
   const r = await request(app).get('/api/v1/wms/free-stow/preview').set('Authorization', `Bearer ${f.token}`).query({ source_scan: source, destination_scan: destination, lasyncro_unit_id: unit });
   expect({ status: r.status, body: r.body }).toMatchObject({ status: 200 });

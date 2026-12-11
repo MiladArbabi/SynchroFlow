@@ -130,6 +130,10 @@ async function shelfUnits(fx: Fx, variantId: string, count: number, bin: string)
   return ordered as string[];
 }
 
+const attachLabel = (fx: Fx, unitId: string) => withTenant(fx.shop.shopId, trx =>
+  trx('inventory_units').where({ shop_id: fx.shop.shopId, lasyncro_unit_id: unitId })
+    .update({ label_printed_at: new Date() }));
+
 const truthAt = async (fx: Fx, variantId: string, location: string) => {
   const row = await withTenant(fx.shop.shopId, (trx) => trx('inventory_truth')
     .where({ shop_id: fx.shop.shopId, lasyncro_variant_id: variantId, location_code: location }).first());
@@ -168,8 +172,10 @@ test('QC-01 one LSU scan + quantity 1 at a bin: verified lineage only, no settle
   const v = fx.variants[0];
   const bin = await stockBin(fx, v.lasyncro_variant_id, 2);
   const shelf = await shelfUnits(fx, v.lasyncro_variant_id, 2, bin);
+  await attachLabel(fx, shelf[1]);
   const { batchId, alloc } = await releaseOne(fx, v, 1, bin);
-  expect((await lineItems(fx.A.token, batchId)).body.line_items[0]).toMatchObject({ unit_scan_required: 1 });
+  // SF-PICK-ADAPTIVE-001 — one unlabelled unit covers the quantity: the LSU scan is optional evidence.
+  expect((await lineItems(fx.A.token, batchId)).body.line_items[0]).toMatchObject({ unit_scan_required: 0 });
   const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
 
   const before = await truthAt(fx, v.lasyncro_variant_id, bin);
@@ -190,22 +196,23 @@ test('QC-02 one LSU scan + quantity 2 from a bin holding 3: one verified, one se
   const w = fx.variants[1];
   const bin = await stockBin(fx, v.lasyncro_variant_id, 3);
   const shelf = await shelfUnits(fx, v.lasyncro_variant_id, 3, bin);
+  await attachLabel(fx, shelf[2]);
   const otherBin = await stockBin(fx, v.lasyncro_variant_id, 0);
   const elsewhere = await shelfUnits(fx, v.lasyncro_variant_id, 1, otherBin);
   const otherVariantBin = await stockBin(fx, w.lasyncro_variant_id, 1, bin);
   const otherVariant = await shelfUnits(fx, w.lasyncro_variant_id, 1, otherVariantBin);
 
   const { batchId, alloc } = await releaseOne(fx, v, 2, bin);
-  expect((await lineItems(fx.A.token, batchId)).body.line_items[0]).toMatchObject({ unit_scan_required: 1 });
+  // SF-PICK-ADAPTIVE-001 — two unlabelled units cover the quantity: no scan is required.
+  expect((await lineItems(fx.A.token, batchId)).body.line_items[0]).toMatchObject({ unit_scan_required: 0 });
   const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
 
   const before = await evidence(fx.shop.shopId, batchId);
   const refusals: [string[], string, number][] = [
-    [[], 'PICK_UNIT_IDENTITY_REQUIRED', 1],
-    [[elsewhere[0]], 'PICK_UNIT_IDENTITY_MISMATCH', 1],     // different bin
-    [[otherVariant[0]], 'PICK_UNIT_IDENTITY_MISMATCH', 1],  // different variant, same bin
-    [[shelf[0], shelf[0]], 'PICK_UNIT_IDENTITY_MISMATCH', 1],
-    [[shelf[0], shelf[1], shelf[2]], 'PICK_UNIT_IDENTITY_MISMATCH', 1], // more labels than quantity
+    [[elsewhere[0]], 'PICK_UNIT_IDENTITY_MISMATCH', 0],     // different bin
+    [[otherVariant[0]], 'PICK_UNIT_IDENTITY_MISMATCH', 0],  // different variant, same bin
+    [[shelf[0], shelf[0]], 'PICK_UNIT_IDENTITY_MISMATCH', 0],
+    [[shelf[0], shelf[1], shelf[2]], 'PICK_UNIT_IDENTITY_MISMATCH', 0], // more labels than quantity
   ];
   for (const [ids, code, n] of refusals) {
     const r = await scanUnits(fx.A.token, batchId, alloc, gen, ids);
@@ -270,8 +277,10 @@ test('QC-04 more requested than labelled, and insufficient stock: labelled recor
   const fx = await fixture();
   const v = fx.variants[0];
   const received = await seedReceivedUnits(fx, v.lasyncro_variant_id, 2);
+  await attachLabel(fx, received.ids[1]);
   const { batchId, alloc } = await releaseOne(fx, v, 3);
-  expect((await lineItems(fx.A.token, batchId)).body.line_items[0]).toMatchObject({ unit_scan_required: 1 });
+  // SF-PICK-ADAPTIVE-001 — the root's unlabelled stock covers 3: no scan is required.
+  expect((await lineItems(fx.A.token, batchId)).body.line_items[0]).toMatchObject({ unit_scan_required: 0 });
   const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
 
   // Insufficient physical stock at confirm time (test-only drain after Release).
@@ -306,13 +315,16 @@ test('QC-05 Short Pick: one scan + found 2 of 3 settles one record; the shortfal
   const v = fx.variants[0];
   const bin = await stockBin(fx, v.lasyncro_variant_id, 3);
   const shelf = await shelfUnits(fx, v.lasyncro_variant_id, 3, bin);
+  await attachLabel(fx, shelf[1]);
   const { batchId, alloc } = await releaseOne(fx, v, 3, bin);
   const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
 
   const before = await evidence(fx.shop.shopId, batchId);
+  // SF-PICK-ADAPTIVE-001 — two unlabelled units cover the found quantity: no
+  // label is required, but some genuine verification still is.
   const unlabelled = await shortPickUnits(fx.A.token, batchId, alloc, gen, 2, []);
-  expect({ status: unlabelled.status, code: unlabelled.body.code, n: unlabelled.body.units_required })
-    .toEqual({ status: 409, code: 'PICK_UNIT_IDENTITY_REQUIRED', n: 1 });
+  expect({ status: unlabelled.status, code: unlabelled.body.code })
+    .toEqual({ status: 409, code: 'PICK_PRODUCT_VERIFICATION_REQUIRED' });
   expect(await evidence(fx.shop.shopId, batchId)).toEqual(before);
 
   const truthBefore = await truthAt(fx, v.lasyncro_variant_id, bin);
@@ -531,4 +543,315 @@ test('QC-10 a settled record returned to stock by another route is settled again
     expect.objectContaining({ scan_id: scan2.scan_id, lasyncro_unit_id: shelf[0], released_at: null }),
   ]));
   expect(rows).toHaveLength(2);
+});
+
+test.each([1, 2])('AP-01 visual Pick settles %i unlabeled units without LSU lineage', async quantity => {
+  const fx = await fixture();
+  const v = fx.variants[0];
+  const bin = await stockBin(fx, v.lasyncro_variant_id, 3);
+  const shelf = await shelfUnits(fx, v.lasyncro_variant_id, 3, bin);
+  const { batchId, alloc } = await releaseOne(fx, v, quantity, bin);
+  const generation = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
+
+  const verified = await request(app)
+    .post('/api/v1/wms/pick/location/verify')
+    .set(bearer(fx.A.token))
+    .send({
+      pick_batch_id: batchId,
+      lasyncro_line_item_id: alloc.lasyncro_line_item_id,
+      reservation_allocation_id: alloc.allocation_id,
+      scanned_value: bin,
+    });
+  expect(verified.status).toBe(200);
+
+  const before = await truthAt(fx, v.lasyncro_variant_id, bin);
+
+  const result = await request(app)
+    .post('/api/v1/wms/pick/scan')
+    .set(bearer(fx.A.token))
+    .send({
+      pick_batch_id: batchId,
+      lasyncro_line_item_id: alloc.lasyncro_line_item_id,
+      lasyncro_variant_id: v.lasyncro_variant_id,
+      reservation_allocation_id: alloc.allocation_id,
+      location_code: bin,
+      quantity_confirmed: quantity,
+      pick_claim_generation: generation,
+      lasyncro_unit_ids: [],
+      verification_method: 'location_visual',
+      scanned_location_value: bin,
+    });
+
+  expect({ status: result.status, body: result.body })
+    .toMatchObject({ status: 201 });
+
+  expect(await truthAt(fx, v.lasyncro_variant_id, bin)).toEqual({
+    on_hand: before!.on_hand - quantity,
+    reserved: before!.reserved - quantity,
+  });
+  expect(await lineageOf(fx, shelf)).toEqual([]);
+  expect(await settlementsOf(fx, shelf)).toHaveLength(quantity);
+  expect(await pickedRecords(fx, v.lasyncro_variant_id)).toBe(quantity);
+});
+
+test.each(['picked', 'packed', 'shipped'])(
+  'AP-01 consecutive visual Picks retain sibling uncertainty after first unit reaches %s', async outboundStatus => {
+  const fx = await fixture();
+  const v = fx.variants[0];
+  const bin = await stockBin(fx, v.lasyncro_variant_id, 3);
+  const shelf = await shelfUnits(fx, v.lasyncro_variant_id, 3, bin);
+  for (let picked = 1; picked <= 2; picked++) {
+    const { batchId, alloc } = await releaseOne(fx, v, 1, bin);
+    const generation = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
+    expect((await request(app).post('/api/v1/wms/pick/location/verify').set(bearer(fx.A.token)).send({
+      pick_batch_id: batchId, lasyncro_line_item_id: alloc.lasyncro_line_item_id,
+      reservation_allocation_id: alloc.allocation_id, scanned_value: bin,
+    })).status).toBe(200);
+    expect((await lineItems(fx.A.token, batchId)).body.line_items[0].visual_pick_eligible).toBe(true);
+    const result = await request(app).post('/api/v1/wms/pick/scan').set(bearer(fx.A.token)).send({
+      pick_batch_id: batchId, lasyncro_line_item_id: alloc.lasyncro_line_item_id,
+      lasyncro_variant_id: v.lasyncro_variant_id, reservation_allocation_id: alloc.allocation_id,
+      location_code: bin, quantity_confirmed: 1, pick_claim_generation: generation,
+      lasyncro_unit_ids: [], verification_method: 'location_visual', scanned_location_value: bin,
+    });
+    expect({ status: result.status, body: result.body }).toMatchObject({ status: 201 });
+    expect(await lineageOf(fx, shelf)).toEqual([]);
+    expect(await settlementsOf(fx, shelf)).toHaveLength(picked);
+    const remaining = await custody(fx, shelf.slice(picked));
+    expect(Object.values(remaining)).toEqual(Array(3 - picked).fill(
+      { status: 'stowed', at: bin, unverified: true }));
+    expect((await complete(fx.A.token, batchId, generation)).status).toBe(200);
+    if (picked === 1 && outboundStatus !== 'picked') {
+      // The outbound writers retain the active Pick settlement while moving
+      // its consumed unit through packed and shipped custody.
+      await withTenant(fx.shop.shopId, async trx => {
+        await trx('inventory_units').where({ shop_id: fx.shop.shopId, lasyncro_unit_id: shelf[0], status: 'picked' })
+          .update({ status: 'packed', updated_at: new Date() });
+        if (outboundStatus === 'shipped') {
+          await trx('inventory_units').where({ shop_id: fx.shop.shopId, lasyncro_unit_id: shelf[0], status: 'packed' })
+            .update({ status: 'shipped', updated_at: new Date() });
+        }
+      });
+      expect((await settlementsOf(fx, shelf))[0].released_at).toBeNull();
+    }
+  }
+  expect(await truthAt(fx, v.lasyncro_variant_id, bin)).toEqual({ on_hand: 1, reserved: 0 });
+});
+
+test.each(['mixed_bin', 'no_digital_units', 'partial_digital_units', 'issued_unacknowledged'])(
+  'AP-01 visual Pick preserves variant quantity with %s', async scenario => {
+  const fx = await fixture();
+  const v = fx.variants[0];
+  const bin = await stockBin(fx, v.lasyncro_variant_id, 2);
+  const digitalCount = scenario === 'no_digital_units' ? 0 : scenario === 'partial_digital_units' ? 1 : 2;
+  const shelf = digitalCount ? await shelfUnits(fx, v.lasyncro_variant_id, digitalCount, bin) : [];
+  if (scenario === 'mixed_bin') {
+    const other = fx.variants[1];
+    await stockBin(fx, other.lasyncro_variant_id, 1, bin);
+    await shelfUnits(fx, other.lasyncro_variant_id, 1, bin);
+  }
+  if (scenario === 'issued_unacknowledged') {
+    await withTenant(fx.shop.shopId, async trx => {
+      const unit = await trx('inventory_units').where({ shop_id: fx.shop.shopId,
+        lasyncro_unit_id: shelf[0] }).first('id');
+      const truth = await trx('inventory_truth').where({ shop_id: fx.shop.shopId,
+        lasyncro_variant_id: v.lasyncro_variant_id, location_code: bin }).first('updated_at');
+      await trx('unit_label_issuances').insert({ shop_id: fx.shop.shopId, unit_id: unit.id,
+        operation_id: crypto.randomUUID(), operator_id: fx.A.userId,
+        variant_id: v.lasyncro_variant_id, location_code: bin, requested_quantity: 1,
+        stock_version: truth.updated_at });
+    });
+  }
+  const { batchId, alloc } = await releaseOne(fx, v, 1, bin);
+  const generation = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
+  expect((await lineItems(fx.A.token, batchId)).body.line_items[0]).toMatchObject({
+    visual_pick_eligible: true, unit_scan_required: 0,
+  });
+  expect((await request(app).post('/api/v1/wms/pick/location/verify').set(bearer(fx.A.token)).send({
+    pick_batch_id: batchId, lasyncro_line_item_id: alloc.lasyncro_line_item_id,
+    reservation_allocation_id: alloc.allocation_id, scanned_value: bin,
+  })).status).toBe(200);
+  const before = await truthAt(fx, v.lasyncro_variant_id, bin);
+  const result = await request(app).post('/api/v1/wms/pick/scan').set(bearer(fx.A.token)).send({
+    pick_batch_id: batchId, lasyncro_line_item_id: alloc.lasyncro_line_item_id,
+    lasyncro_variant_id: v.lasyncro_variant_id, reservation_allocation_id: alloc.allocation_id,
+    location_code: bin, quantity_confirmed: 1, pick_claim_generation: generation,
+    lasyncro_unit_ids: [], verification_method: 'location_visual', scanned_location_value: bin,
+  });
+  expect({ status: result.status, body: result.body }).toMatchObject({ status: 201 });
+  expect(await truthAt(fx, v.lasyncro_variant_id, bin)).toEqual({ on_hand: before!.on_hand - 1,
+    reserved: before!.reserved - 1 });
+  expect(await lineageOf(fx, shelf)).toEqual([]);
+  expect(await settlementsOf(fx, shelf)).toHaveLength(digitalCount ? 1 : 0);
+});
+
+test('AP-01 legacy product verification settles unlabelled digital units without LSU scan evidence', async () => {
+  const fx = await fixture();
+  const v = fx.variants[0];
+  const bin = await stockBin(fx, v.lasyncro_variant_id, 2);
+  const shelf = await shelfUnits(fx, v.lasyncro_variant_id, 2, bin);
+  const { batchId, alloc } = await releaseOne(fx, v, 1, bin);
+  const generation = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
+  expect((await lineItems(fx.A.token, batchId)).body.line_items[0].unit_scan_required).toBe(0);
+  expect((await scanUnits(fx.A.token, batchId, alloc, generation, [])).status).toBe(201);
+  expect(await lineageOf(fx, shelf)).toEqual([]);
+  expect(await settlementsOf(fx, shelf)).toHaveLength(1);
+});
+
+test('AP-01 rechecks custody after another supported Pick consumes a sibling', async () => {
+  const fx = await fixture();
+  const v = fx.variants[0];
+  const bin = await stockBin(fx, v.lasyncro_variant_id, 2);
+  const shelf = await shelfUnits(fx, v.lasyncro_variant_id, 2, bin);
+  const first = await releaseOne(fx, v, 1, bin);
+  const firstGeneration = (await claim(fx.A.token, first.batchId)).body.pick_claim_generation;
+  const second = await releaseOne(fx, v, 1, bin);
+  const secondGeneration = (await claim(fx.B.token, second.batchId)).body.pick_claim_generation;
+  expect((await scanUnits(fx.B.token, second.batchId, second.alloc, secondGeneration, [shelf[0]])).status).toBe(201);
+  expect((await complete(fx.B.token, second.batchId, secondGeneration)).status).toBe(200);
+  expect((await request(app).post('/api/v1/wms/pick/location/verify').set(bearer(fx.A.token)).send({
+    pick_batch_id: first.batchId, lasyncro_line_item_id: first.alloc.lasyncro_line_item_id,
+    reservation_allocation_id: first.alloc.allocation_id, scanned_value: bin,
+  })).status).toBe(200);
+  const result = await request(app).post('/api/v1/wms/pick/scan').set(bearer(fx.A.token)).send({
+    pick_batch_id: first.batchId, lasyncro_line_item_id: first.alloc.lasyncro_line_item_id,
+    lasyncro_variant_id: v.lasyncro_variant_id, reservation_allocation_id: first.alloc.allocation_id,
+    location_code: bin, quantity_confirmed: 1, pick_claim_generation: firstGeneration,
+    lasyncro_unit_ids: [], verification_method: 'location_visual', scanned_location_value: bin,
+  });
+  expect(result.status).toBe(201);
+  expect(await truthAt(fx, v.lasyncro_variant_id, bin)).toEqual({ on_hand: 0, reserved: 0 });
+  expect((await lineageOf(fx, shelf)).map((row: any) => row.lasyncro_unit_id)).toEqual([shelf[0]]);
+  expect((await settlementsOf(fx, shelf)).map((row: any) => row.lasyncro_unit_id)).toEqual([shelf[1]]);
+});
+
+test('AP-01 refuses visual Pick after reservation changes', async () => {
+  const fx = await fixture();
+  const v = fx.variants[0];
+  const bin = await stockBin(fx, v.lasyncro_variant_id, 2);
+  const shelf = await shelfUnits(fx, v.lasyncro_variant_id, 2, bin);
+  const { batchId, alloc } = await releaseOne(fx, v, 1, bin);
+  const generation = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
+  expect((await request(app).post('/api/v1/wms/pick/location/verify').set(bearer(fx.A.token)).send({
+    pick_batch_id: batchId, lasyncro_line_item_id: alloc.lasyncro_line_item_id,
+    reservation_allocation_id: alloc.allocation_id, scanned_value: bin,
+  })).status).toBe(200);
+  await withTenant(fx.shop.shopId, trx => trx('inventory_truth')
+    .where({ shop_id: fx.shop.shopId, lasyncro_variant_id: v.lasyncro_variant_id, location_code: bin })
+    .update({ reserved_quantity: 0 }));
+  const before = await truthAt(fx, v.lasyncro_variant_id, bin);
+  const result = await request(app).post('/api/v1/wms/pick/scan').set(bearer(fx.A.token)).send({
+    pick_batch_id: batchId, lasyncro_line_item_id: alloc.lasyncro_line_item_id,
+    lasyncro_variant_id: v.lasyncro_variant_id, reservation_allocation_id: alloc.allocation_id,
+    location_code: bin, quantity_confirmed: 1, pick_claim_generation: generation,
+    lasyncro_unit_ids: [], verification_method: 'location_visual', scanned_location_value: bin,
+  });
+  expect(result.status).toBe(409);
+  expect(await truthAt(fx, v.lasyncro_variant_id, bin)).toEqual(before);
+  expect(await lineageOf(fx, shelf)).toEqual([]);
+  expect(await settlementsOf(fx, shelf)).toEqual([]);
+});
+
+
+// ── SF-PICK-ADAPTIVE-001 — same-variant mixed LSU/legacy stock ──────────────
+// One bin: 10 units of one variant, 2 with attached labels, 8 unlabelled.
+async function mixedBin(fx: Fx) {
+  const v = fx.variants[0];
+  const bin = await stockBin(fx, v.lasyncro_variant_id, 10);
+  const shelf = await shelfUnits(fx, v.lasyncro_variant_id, 10, bin);
+  const labelled = [shelf[0], shelf[1]];
+  for (const id of labelled) await attachLabel(fx, id);
+  return { v, bin, shelf, labelled, unlabelled: shelf.slice(2) };
+}
+const visualScan = (token: string, batchId: string, a: any, generation: string, bin: string) =>
+  request(app).post('/api/v1/wms/pick/scan').set(bearer(token)).send({
+    pick_batch_id: batchId, lasyncro_line_item_id: a.lasyncro_line_item_id, lasyncro_variant_id: a.lasyncro_variant_id,
+    reservation_allocation_id: a.allocation_id, location_code: a.location_code, quantity_confirmed: Number(a.quantity),
+    verification_method: 'location_visual', scanned_location_value: bin, pick_claim_generation: generation,
+  });
+const visualShort = (token: string, batchId: string, a: any, generation: string, found: number, bin: string) =>
+  request(app).post(`/api/v1/wms/batch/${batchId}/exception`).set(bearer(token)).send({
+    lasyncro_line_item_id: a.lasyncro_line_item_id, lasyncro_variant_id: a.lasyncro_variant_id,
+    reservation_allocation_id: a.allocation_id, location_code: a.location_code, exception_type: 'short_pick',
+    stage: 'pick', quantity_required: Number(a.quantity), quantity_found: found, device_event_id: crypto.randomUUID(),
+    verification_method: 'location_visual', scanned_location_value: bin, pick_claim_generation: generation,
+  });
+
+test('QC-11 mixed 2 labelled + 8 unlabelled, pick 4 visually: no scan, protected labels untouched and still trusted', async () => {
+  const fx = await fixture();
+  const { v, bin, shelf, labelled } = await mixedBin(fx);
+  const { batchId, alloc } = await releaseOne(fx, v, 4, bin);
+  expect((await lineItems(fx.A.token, batchId)).body.line_items[0])
+    .toMatchObject({ unit_scan_required: 0, visual_pick_eligible: true });
+  const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
+
+  const truthBefore = await truthAt(fx, v.lasyncro_variant_id, bin);
+  expect((await visualScan(fx.A.token, batchId, alloc, gen, bin)).status).toBe(201);
+  expect(await truthAt(fx, v.lasyncro_variant_id, bin)).toEqual({ on_hand: truthBefore!.on_hand - 4, reserved: truthBefore!.reserved - 4 });
+  const after = await custody(fx, shelf);
+  for (const id of labelled) expect(after[id]).toEqual({ status: 'stowed', at: bin, unverified: false });
+  expect((await settlementsOf(fx, shelf)).map((r: any) => r.lasyncro_unit_id).sort()).toEqual(shelf.slice(2, 6).sort());
+  expect(await lineageOf(fx, shelf)).toEqual([]); // nothing fabricated as verified identity
+});
+
+test('QC-12 mixed stock, 1 labelled scanned + 3 counted: LSU lineage plus quantity settlement; the other label untouched; Pack-ready', async () => {
+  const fx = await fixture();
+  const { v, bin, shelf, labelled } = await mixedBin(fx);
+  const { batchId, alloc } = await releaseOne(fx, v, 4, bin);
+  const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
+
+  expect((await scanUnits(fx.A.token, batchId, alloc, gen, [labelled[0]])).status).toBe(201);
+  const scan = await scanOf(fx, batchId);
+  expect(await lineageOf(fx, shelf)).toEqual([{ scan_id: scan.scan_id, lasyncro_unit_id: labelled[0] }]);
+  expect((await settlementsOf(fx, shelf)).map((r: any) => r.lasyncro_unit_id).sort()).toEqual(shelf.slice(2, 5).sort());
+  expect((await custody(fx, [labelled[1]]))[labelled[1]]).toEqual({ status: 'stowed', at: bin, unverified: false });
+
+  // Independent Pack: the batch completes into Pack's queue; Pack keeps its own verification.
+  expect((await complete(fx.A.token, batchId, gen)).status).toBe(200);
+  const rtp = await request(app).get('/api/v1/wms/batches/ready-to-pack').set(bearer(fx.shop.ownerToken));
+  expect(rtp.status).toBe(200);
+  expect((rtp.body.orders ?? []).some((o: any) => o.lasyncro_order_id === alloc.lasyncro_order_id)).toBe(true);
+});
+
+test('QC-13 mixed stock, quantity 9 exceeds the 8 unlabelled: identity evidence is required; with one label it settles and leaves the other label trusted', async () => {
+  const fx = await fixture();
+  const { v, bin, shelf, labelled } = await mixedBin(fx);
+  const { batchId, alloc } = await releaseOne(fx, v, 9, bin);
+  expect((await lineItems(fx.A.token, batchId)).body.line_items[0])
+    .toMatchObject({ unit_scan_required: 1, visual_pick_eligible: false });
+  const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
+
+  const before = await evidence(fx.shop.shopId, batchId);
+  const missing = await scanUnits(fx.A.token, batchId, alloc, gen, []);
+  expect({ status: missing.status, code: missing.body.code, n: missing.body.units_required })
+    .toEqual({ status: 409, code: 'PICK_UNIT_IDENTITY_REQUIRED', n: 1 });
+  const visual = await visualScan(fx.A.token, batchId, alloc, gen, bin);
+  expect({ status: visual.status, code: visual.body.code }).toEqual({ status: 409, code: 'PICK_UNIT_IDENTITY_REQUIRED' });
+  // An unlabelled LSU is not evidence for the protected shortfall.
+  const wrongKind = await scanUnits(fx.A.token, batchId, alloc, gen, [shelf[2]]);
+  expect({ status: wrongKind.status, code: wrongKind.body.code }).toEqual({ status: 409, code: 'PICK_UNIT_IDENTITY_REQUIRED' });
+  expect(await evidence(fx.shop.shopId, batchId)).toEqual(before);
+
+  const truthBefore = await truthAt(fx, v.lasyncro_variant_id, bin);
+  expect((await scanUnits(fx.A.token, batchId, alloc, gen, [labelled[1]])).status).toBe(201);
+  expect(await truthAt(fx, v.lasyncro_variant_id, bin)).toEqual({ on_hand: truthBefore!.on_hand - 9, reserved: truthBefore!.reserved - 9 });
+  expect((await custody(fx, [labelled[0]]))[labelled[0]]).toEqual({ status: 'stowed', at: bin, unverified: false });
+  expect((await settlementsOf(fx, shelf)).map((r: any) => r.lasyncro_unit_id).sort()).toEqual(shelf.slice(2).sort());
+});
+
+test('QC-14 mixed stock Short Pick: found 3 of 4 visually settles unlabelled records only; the shortfall stays reserved', async () => {
+  const fx = await fixture();
+  const { v, bin, shelf, labelled } = await mixedBin(fx);
+  const { batchId, alloc } = await releaseOne(fx, v, 4, bin);
+  const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
+
+  const truthBefore = await truthAt(fx, v.lasyncro_variant_id, bin);
+  const ok = await visualShort(fx.A.token, batchId, alloc, gen, 3, bin);
+  expect(ok.status).toBe(201);
+  expect(await truthAt(fx, v.lasyncro_variant_id, bin)).toEqual({ on_hand: truthBefore!.on_hand - 3, reserved: truthBefore!.reserved - 3 });
+  for (const id of labelled) expect((await custody(fx, [id]))[id]).toEqual({ status: 'stowed', at: bin, unverified: false });
+  expect((await settlementsOf(fx, shelf)).map((r: any) => r.lasyncro_unit_id).sort()).toEqual(shelf.slice(2, 5).sort());
+  const tasks = await withTenant(fx.shop.shopId, (trx) => trx('problem_center_tasks')
+    .where({ shop_id: fx.shop.shopId, source_pick_exception_id: ok.body.pick_exception_id }).select('quantity'));
+  expect(tasks.map((t: any) => Number(t.quantity))).toEqual([1]);
 });

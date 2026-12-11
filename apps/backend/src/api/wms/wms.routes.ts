@@ -69,6 +69,7 @@ import {
   httpResolveShopifyWriteback,
   httpReconcileLabelPurchase,
   httpGetUnitLabels,
+  httpIssueUnitLabels, httpGetIssuedUnitLabels, httpListPendingUnitLabels, httpGetUnitLabelStock, httpGetUnitLabelHistory, httpGetIssuedUnitLabelsPdf,
   httpAcknowledgeUnitLabelsPrinted,
   httpGetUnitLabelCoverage,
   httpResolveProblemTask,
@@ -1064,6 +1065,20 @@ router.post(
   requireAction('wms:writeback:resolve'),
   httpResolveShopifyWriteback
 );
+router.post('/unit-label-issuances', authenticateToken, requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('receive-job:inspect'),
+  httpIssueUnitLabels);
+router.get('/unit-label-issuances/pending', authenticateToken, requireFt2,
+  requireCapability('warehouse.operations'), requireAction('wms:read'), httpListPendingUnitLabels);
+router.get('/unit-label-issuances/stock', authenticateToken, requireFt2,
+  requireCapability('warehouse.operations'), requireAction('wms:read'), httpGetUnitLabelStock);
+router.get('/unit-label-issuances/history', authenticateToken, requireFt2,
+  requireCapability('warehouse.operations'), requireAction('wms:read'), httpGetUnitLabelHistory);
+router.get('/unit-label-issuances/:operationId', authenticateToken, requireFt2,
+  requireCapability('warehouse.operations'), requireAction('wms:read'), httpGetIssuedUnitLabels);
+router.get('/unit-label-issuances/:operationId/pdf', authenticateToken, requireFt2,
+  requireCapability('warehouse.operations'), requireAction('wms:read'), httpGetIssuedUnitLabelsPdf);
 router.get(
   '/receive-job-lines/:lineId/unit-labels',
   authenticateToken,
