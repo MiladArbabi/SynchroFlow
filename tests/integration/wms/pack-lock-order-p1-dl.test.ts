@@ -230,6 +230,8 @@ async function deficitBatch(): Promise<D> {
   const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
   const ah = allocs.find((x: any) => x.lasyncro_order_id === healthy);
   const as = allocs.find((x: any) => x.lasyncro_order_id === short);
+  const row = await withTenant(shopId, (trx) => trx('variants').where({ shop_id: shopId, lasyncro_variant_id: v.lasyncro_variant_id }).first('barcode'));
+  expect(row?.barcode).toBeTruthy();
   const pick = await request(app).post('/api/v1/wms/pick/scan').set(bearer(fx.A.token)).send({
     pick_batch_id: batchId, lasyncro_line_item_id: ah.lasyncro_line_item_id, lasyncro_variant_id: ah.lasyncro_variant_id,
     reservation_allocation_id: ah.allocation_id, location_code: ah.location_code, quantity_confirmed: Number(ah.quantity), pick_claim_generation: gen,
@@ -238,11 +240,10 @@ async function deficitBatch(): Promise<D> {
   const ex = await request(app).post(`/api/v1/wms/batch/${batchId}/exception`).set(bearer(fx.A.token)).send({
     lasyncro_line_item_id: as.lasyncro_line_item_id, lasyncro_variant_id: as.lasyncro_variant_id, reservation_allocation_id: as.allocation_id,
     location_code: as.location_code, exception_type: 'short_pick', stage: 'pick', quantity_required: Number(as.quantity), quantity_found: 2,
-    device_event_id: crypto.randomUUID(), pick_claim_generation: gen,
+    device_event_id: crypto.randomUUID(), pick_claim_generation: gen, scanned_product_value: row.barcode,
   });
   expect({ status: ex.status, body: ex.body }).toMatchObject({ status: 201 });
   expect((await complete(fx.A.token, batchId, gen)).status).toBe(200);
-  const row = await withTenant(shopId, (trx) => trx('variants').where({ shop_id: shopId, lasyncro_variant_id: v.lasyncro_variant_id }).first('barcode'));
   return { fx, shopId, batchId, periodId, barcode: row.barcode, healthy, short, shortLine: as.lasyncro_line_item_id };
 }
 
