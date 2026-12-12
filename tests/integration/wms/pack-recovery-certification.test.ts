@@ -103,7 +103,10 @@ async function shortPickedCycle(reporter: 'A' | 'B' = 'A') {
     .where({ shop_id: shopId, pick_batch_id: batchId }).select('*'));
   expect({ location: alloc.location_code, quantity: Number(alloc.quantity) }).toEqual({ location: bin, quantity: 3 });
   const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
-  const sp = await shortPick(fx.A.token, batchId, alloc, gen);
+  const barcode = (await withTenant(shopId, (trx) => trx('variants').where({ shop_id: shopId, lasyncro_variant_id: v.lasyncro_variant_id })
+    .first('barcode'))).barcode as string;
+  expect(barcode).toBeTruthy();
+  const sp = await shortPick(fx.A.token, batchId, alloc, gen, barcode);
   expect({ status: sp.status, body: sp.body }).toMatchObject({ status: 201 });
   expect((await complete(fx.A.token, batchId, gen)).status).toBe(200);
   const lineId = alloc.lasyncro_line_item_id as string;
@@ -117,8 +120,6 @@ async function shortPickedCycle(reporter: 'A' | 'B' = 'A') {
     shopId, actorId: actor.userId, batchId, orderId, lineId, sourceExceptionId: source.pick_exception_id,
     deviceEventId: uuid(), packSessionId,
   }));
-  const barcode = (await withTenant(shopId, (trx) => trx('variants').where({ shop_id: shopId, lasyncro_variant_id: v.lasyncro_variant_id })
-    .first('barcode'))).barcode as string;
   return { fx, shopId, v, bin, orderId, batchId, lineId, sourceId: source.pick_exception_id as string,
     cycleId: raised.exception_cycle_id as string, packSessionId, barcode, actor };
 }

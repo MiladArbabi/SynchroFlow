@@ -141,12 +141,13 @@ export const ack = (token: string, batchId: string, generation: string) =>
 export const complete = (token: string, batchId: string, generation?: string) =>
   request(app).post(`/api/v1/wms/batch/${batchId}/pick-complete`).set('Authorization', `Bearer ${token}`)
     .send(generation ? { pick_claim_generation: generation } : {});
-export const shortPick = (token: string, batchId: string, a: any, generation?: string) =>
+export const shortPick = (token: string, batchId: string, a: any, generation?: string, scannedProductValue?: string) =>
   request(app).post(`/api/v1/wms/batch/${batchId}/exception`).set('Authorization', `Bearer ${token}`).send({
     lasyncro_line_item_id: a.lasyncro_line_item_id, lasyncro_variant_id: a.lasyncro_variant_id,
     reservation_allocation_id: a.allocation_id, location_code: a.location_code, exception_type: 'short_pick',
     stage: 'pick', quantity_required: Number(a.quantity), quantity_found: 1, device_event_id: crypto.randomUUID(),
     ...(generation ? { pick_claim_generation: generation } : {}),
+    ...(scannedProductValue ? { scanned_product_value: scannedProductValue } : {}),
   });
 
 export async function ageBatch(shopId: number, batchId: string, cols: { idleMinutes?: number; assignedMinutes?: number }) {
