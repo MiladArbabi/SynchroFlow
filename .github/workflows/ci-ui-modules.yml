@@ -1,39 +1,12 @@
 name: CI — UI modules
 # GH-1347: pull requests run this once per commit; pushes run only on main.
 on:
+  # Stable check identity for all development changes. The selector makes
+  # unrelated documentation and marketing changes explicitly not applicable.
   push:
     branches: [main]
-    paths:
-      - 'modules/**'
-      - 'packages/**'
-      - 'package.json'
-      - '.gitignore'
-      - '.dockerignore'
-      - 'Dockerfile'
-      - 'scripts/**'
-      - 'tests/contract/**'
-      - 'tests/unit/ui/floor-planning/**'
-      - 'tests/unit/ui/wms/StowSessionScanRail.test.tsx'
-      - 'tests/unit/ui/wms/StowSessionFocusUx.test.tsx'
-      - 'tests/unit/ui/wms/StowSessionPage.receive-recovery-exact-lsu-i5.test.tsx'
-      - 'apps/frontend/**'
-      - '.github/workflows/ci-ui-modules.yml'
   pull_request:
-    paths:
-      - 'modules/**'
-      - 'packages/**'
-      - 'package.json'
-      - '.gitignore'
-      - '.dockerignore'
-      - 'Dockerfile'
-      - 'scripts/**'
-      - 'tests/contract/**'
-      - 'tests/unit/ui/floor-planning/**'
-      - 'tests/unit/ui/wms/StowSessionScanRail.test.tsx'
-      - 'tests/unit/ui/wms/StowSessionFocusUx.test.tsx'
-      - 'tests/unit/ui/wms/StowSessionPage.receive-recovery-exact-lsu-i5.test.tsx'
-      - 'apps/frontend/**'
-      - '.github/workflows/ci-ui-modules.yml'
+    branches: [main]
 
 # GH-1347: a newer commit cancels the superseded run of the same pull request;
 # main push runs are never cancelled.
@@ -44,45 +17,51 @@ concurrency:
 jobs:
   validate-modules:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      - name: Classify UI and contract impact
+        id: impact
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/ui-impact.js
+
       - name: Setup Node
+        if: steps.impact.outputs.contract == 'true'
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 20.20.0
           cache: 'npm'
 
       - name: Install deps
+        if: steps.impact.outputs.contract == 'true'
         run: npm ci
 
       - name: Build workspace dependencies
+        if: steps.impact.outputs.contract == 'true'
         run: npm run build:deps
 
       - name: Validate generated artifact ownership
+        if: steps.impact.outputs.contract == 'true'
         run: npm run check:generated-artifacts
 
       - name: Validate module descriptors
+        if: steps.impact.outputs.contract == 'true'
         run: node scripts/validate-modules.js
 
       - name: Run contract tests
-        run: npx jest tests/contract --runInBand
+        if: steps.impact.outputs.contract == 'true'
+        run: npx --no-install jest --selectProjects contract --runInBand --watchman=false
 
-      - name: Run Release A LSU compatibility UI regressions
-        run: >-
-          npx --no-install jest --selectProjects frontend --runInBand --watchman=false
-          --runTestsByPath
-          tests/unit/ui/wms/unit-label-entry-l2.test.tsx
-          tests/unit/ui/products/products-catalog-variant-modal.test.tsx
-          tests/unit/ui/wms/PickSessionPage.adaptive-01.test.tsx
-          tests/unit/ui/wms/PickSessionPage.location-truth-01.test.tsx
-          tests/unit/ui/wms/PickSessionPage.p2-corrections.test.tsx
-          tests/unit/ui/wms/PickSessionPage.product-identity-001.test.tsx
-          tests/unit/ui/wms/PickSessionPage.scan-ux-01.test.tsx
-          tests/unit/ui/ops-console/ops-console-global-search.test.tsx
-
-      - name: Run Floor Planning UI regressions
-        run: npx --no-install jest --selectProjects frontend --runInBand --watchman=false --testPathPatterns 'tests/unit/ui/floor-planning/|tests/unit/ui/wms/(StowSessionScanRail|StowSessionFocusUx|StowSessionPage[.]receive-recovery-exact-lsu-i5)[.]test[.]tsx$'
+      # Jest inventory proof: the frontend project includes all 8 Release A
+      # and 21 Floor Planning / Stow tests previously named below.
+      - name: Run frontend regressions
+        if: steps.impact.outputs.frontend == 'true'
+        run: npx --no-install jest --selectProjects frontend --runInBand --watchman=false

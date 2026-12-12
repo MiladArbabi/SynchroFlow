@@ -1,5 +1,5 @@
 // GH-1347 (SF-CI-EFFICIENCY-001) — targeted selection fails closed and runs
-// only the exact argv of sealed certification steps, without a shell.
+// only the exact test argv of comprehensive certification steps, without a shell.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -28,17 +28,19 @@ function silenced<T>(fn: () => T): T {
   try { return fn(); } finally { err.mockRestore(); log.mockRestore(); }
 }
 
-describe('allowlist is exactly a subset of sealed certification steps', () => {
+describe('allowlist is exactly a subset of comprehensive certification steps', () => {
   const targetedRun = workflow.jobs['targeted-regression'].steps.find((s: any) => s.name === 'Run targeted regressions');
 
   it.each(Object.entries(allowlist))('%s mirrors its certification step', (_, entry: any) => {
     const step = workflow.jobs[entry.job].steps.find((s: any) => s.name === entry.step);
     expect(['rls-security', 'opening-inventory-cutover']).toContain(entry.job);
     expect(step).toBeDefined();
-    expect(entry.commands).toEqual(step.run.split('\n').map((l: string) => l.trim()).filter(Boolean).map(words));
+    expect(entry.commands).toEqual(step.run.split('\n').map((l: string) => l.trim())
+      .filter((line: string) => line && line !== 'set -euo pipefail').map(words));
     // Same roles, credentials and isolated shell as the certified step.
     const { SYNCHROFLOW_TARGETED_SELECTION, ...env } = targetedRun.env;
-    expect(SYNCHROFLOW_TARGETED_SELECTION).toBe('${{ inputs.targets }}');
+    expect(SYNCHROFLOW_TARGETED_SELECTION)
+      .toBe("${{ github.event_name == 'workflow_dispatch' && inputs.targets || needs.impact-scope.outputs.targets }}");
     expect(step.env).toEqual(env);
     expect(step.shell).toBe(targetedRun.shell);
   });
@@ -120,6 +122,7 @@ describe('valid selections run allowlisted argv only, without a shell', () => {
     const ids = ['smb-merchant-stress', 'fresh-install', 'stow-barcode-projection'];
     expect(runTargets(ids, allowlist, { spawn, log: (l: string) => lines.push(l) })).toBe(3);
     expect(lines.filter((l) => / status=FAIL /.test(l))).toHaveLength(3);
+    expect(lines.filter((l) => l.startsWith('TARGETED_REPRODUCE '))).toHaveLength(3);
     expect(spawn).toHaveBeenCalledTimes(4);
   });
 });

@@ -2,18 +2,19 @@ name: CI / RLS Security Boundary
 
 on:
   # Manual dispatch selects the suite explicitly. The Fly release gate accepts
-  # only a fully successful rls-security job and a successful cutover job, so a
-  # general-only or cutover-only run never stands in for the other.
+  # only the comprehensive certification check together with fully successful
+  # security and applicable cutover jobs on main for the exact release SHA.
   # GH-1347: targeted runs only the allowlisted ids in `targets`
   # (scripts/ci/db-regression-targets.json) in the targeted-regression job; it
   # is development evidence only and never satisfies the release gate.
   workflow_dispatch:
     inputs:
       suite:
-        description: 'general: rls-security only; cutover: cutover verification only; all: both; targeted: allowlisted ids only (not certification)'
+        description: 'certify: complete exact-SHA certification; general/cutover/all: diagnostics; targeted: allowlisted development checks'
         type: choice
         options:
           - all
+          - certify
           - general
           - cutover
           - targeted
@@ -22,180 +23,16 @@ on:
         description: 'suite=targeted only: comma-separated ids from scripts/ci/db-regression-targets.json'
         type: string
         required: false
+  # Weekly UTC sweep detects stale or unselected coverage. The cron is the
+  # configurable cadence; it is deliberately not release authorization.
+  schedule:
+    - cron: '30 2 * * 0'
+  # The stable development gate must exist for every PR and main push.
+  # The selector decides which expensive jobs are applicable.
   pull_request:
     branches: [main]
-    paths:
-      - 'apps/backend/**'
-      - 'packages/epistemic/**'
-      - 'packages/backend-core/**'
-      - 'packages/commercial-policy/**'
-      - 'modules/shared/src/**'
-      - 'modules/shared/package.json'
-      - 'scripts/ci/**'
-      - 'tests/setup/**'
-      - 'jest.config.js'
-      - 'babel.config.js'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'scripts/check-conflict-usage.sh'
-      - '.github/workflows/ci-security.yml'
-      - 'fly.toml'
-      - 'tests/integration/fresh-install-release-path.test.ts'
-      - 'tests/integration/settings/locked-action-runtime-gh1242.test.ts'
-      - 'tests/integration/oauth-callback-provider-mocked.test.ts'
-      - 'tests/unit/helpers/auth.ts'
-      - 'scripts/with-test-db.js'
-      - 'tests/contract/test-network-isolation.contract.test.ts'
-      - 'tests/contract/test-db-safety.contract.test.ts'
-      - 'scripts/test-db-safety.js'
-      - 'scripts/shopify-reconnect-prerequisites.js'
-      - 'tests/setup/backend-integration.runtime-db-guard.js'
-      - 'tests/contract/shopify-reconnect-provisioning.contract.test.ts'
-      - 'tests/integration/lifecycle/gh1068-*.test.ts'
-      - 'tests/integration/lifecycle/gh1101-*.test.ts'
-      - 'tests/integration/shopify/gh1101-*.test.ts'
-      - 'tests/integration/auth/auth-admission-01.db.test.ts'
-      - 'tests/unit/backend/shopify/gh1068-*.test.ts'
-      - 'tests/unit/backend/workers/b4-s1-sync-consumer-shutdown.test.ts'
-      - 'tests/integration/lifecycle/shopify-sync-authority.fixture.ts'
-      - 'tests/integration/auth/auth-tenant-01.db.test.ts'
-      - 'tests/integration/suppliers/po-create-gh1262-s1.test.ts'
-      - 'tests/integration/suppliers/purchase-order-display-number-1109.test.ts'
-      - 'tests/integration/suppliers/sourcing-targeted-contract.test.ts'
-      - 'tests/integration/suppliers/sourcing-worklist-contract.test.ts'
-      - 'tests/integration/orders/inventory-treatment-assist-contract.test.ts'
-      - 'tests/integration/wms/receive-line-recount-s8c5.test.ts'
-      - 'tests/integration/wms/receive-recoverable-foundation-0224-migration-safety.test.ts'
-      - 'tests/integration/wms/receive-delivery-accounting-0208-migration-safety.test.ts'
-      - 'tests/integration/wms/receive-barcode-readiness-1085.test.ts'
-      - 'tests/integration/wms/stow-receive-lineage-contract.test.ts'
-      - 'tests/integration/wms/stow-placements-read-contract.test.ts'
-      - 'tests/integration/wms/stow-location-capacity-s1.test.ts'
-      - 'tests/integration/wms/problem-bin-quarantine.test.ts'
-      - 'tests/integration/wms/problem-bin-visibility-recount-b-s1.test.ts'
-      - 'apps/backend/src/services/inventory/problemBinQuarantine.service.ts'
-      - 'apps/backend/migrations/20261109150000_0231_problem_bin_quarantine_custody.ts'
-      - 'tests/integration/wms/problem-bin-resolution-b-s2.test.ts'
-      - 'apps/backend/src/services/inventory/problemBinResolution.service.ts'
-      - 'apps/backend/migrations/20261110150000_0232_problem_bin_resolution.ts'
-      - 'apps/backend/src/services/wms/stowLocationCapacity.service.ts'
-      - 'apps/backend/migrations/20261109120000_0230_add_enforce_location_capacity.ts'
-      - 'tests/integration/wms/stow-assignment-claim-contract.test.ts'
-      - 'tests/integration/wms/receive-held-safety-s4-2.test.ts'
-      - 'tests/integration/wms/receive-finalization-held-0225-migration-safety.test.ts'
-      - 'tests/integration/wms/receive-grouped-reconciliation-gh1241-s3b.test.ts'
-      - 'tests/integration/wms/receive-held-capture-s4-3.test.ts'
-      - 'tests/integration/wms/receive-held-custody-0226-migration-safety.test.ts'
-      - 'tests/integration/wms/receive-held-recovery-0227-migration-safety.test.ts'
-      - 'tests/integration/wms/receive-held-custody-close-s4-4b.test.ts'
-      - 'tests/integration/wms/receive-held-grouped-custody-s4-4c.test.ts'
-      - 'tests/integration/wms/receive-held-resolution-s4-5-i2.test.ts'
-      - 'tests/integration/wms/receive-held-recovery-stow-s4-5-i3.test.ts'
-      - 'tests/integration/wms/problem-center-v2-projection-s4-5-i5.test.ts'
-      - 'tests/integration/wms/shopify-recovery-inventory-sync-*.test.ts'
-      - 'tests/integration/inventory/shopify-recovery-inventory-sync-i4.cutover.test.ts'
-      - 'tests/integration/inventory/opening-inventory-cutover*.test.ts'
-      - 'tests/integration/inventory/shopify-opening-inventory-cutover.executor.test.ts'
-      - 'tests/integration/wms/stow-shopify-push-trigger-contract.test.ts'
-      - 'tests/integration/wms/stow-inventory-credit-enqueue.contract.test.ts'
-      - 'tests/contract/shopify-recovery-inventory-sync-i4.contract.test.ts'
-      - 'tests/unit/workers/shopify-recovery-inventory-sync.activation.test.ts'
-      - 'tests/integration/floor-planning/location-hierarchy-1305.test.ts'
-      - 'tests/integration/floor-planning/barcode-print.test.ts'
-      - 'tests/integration/floor-planning/location-hierarchy-migration-1305.test.ts'
-      - 'tests/integration/wms/location-identity-1305.test.ts'
-      - 'tests/integration/wms/stow-task-barcode-projection.test.ts'
-      - 'tests/integration/wms/pack-parcel-s1.test.ts'
-      - 'tests/integration/wms/pack-lock-order-p1-dl.test.ts'
-      - 'tests/integration/migrations/pack-parcels-0254.migration.test.ts'
-      - 'tests/unit/backend/wms/pack-parcel-generic-reverification-s1.test.ts'
   push:
     branches: [main]
-    paths:
-      - 'apps/backend/**'
-      - 'packages/epistemic/**'
-      - 'packages/backend-core/**'
-      - 'packages/commercial-policy/**'
-      - 'modules/shared/src/**'
-      - 'modules/shared/package.json'
-      - 'scripts/ci/**'
-      - 'tests/setup/**'
-      - 'jest.config.js'
-      - 'babel.config.js'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'scripts/check-conflict-usage.sh'
-      - '.github/workflows/ci-security.yml'
-      - 'fly.toml'
-      - 'tests/integration/fresh-install-release-path.test.ts'
-      - 'tests/integration/settings/locked-action-runtime-gh1242.test.ts'
-      - 'tests/integration/oauth-callback-provider-mocked.test.ts'
-      - 'tests/unit/helpers/auth.ts'
-      - 'scripts/with-test-db.js'
-      - 'tests/contract/test-network-isolation.contract.test.ts'
-      - 'tests/contract/test-db-safety.contract.test.ts'
-      - 'scripts/test-db-safety.js'
-      - 'scripts/shopify-reconnect-prerequisites.js'
-      - 'tests/setup/backend-integration.runtime-db-guard.js'
-      - 'tests/contract/shopify-reconnect-provisioning.contract.test.ts'
-      - 'tests/integration/lifecycle/gh1068-*.test.ts'
-      - 'tests/integration/lifecycle/gh1101-*.test.ts'
-      - 'tests/integration/shopify/gh1101-*.test.ts'
-      - 'tests/integration/auth/auth-admission-01.db.test.ts'
-      - 'tests/unit/backend/shopify/gh1068-*.test.ts'
-      - 'tests/unit/backend/workers/b4-s1-sync-consumer-shutdown.test.ts'
-      - 'tests/integration/lifecycle/shopify-sync-authority.fixture.ts'
-      - 'tests/integration/auth/auth-tenant-01.db.test.ts'
-      - 'tests/integration/suppliers/po-create-gh1262-s1.test.ts'
-      - 'tests/integration/suppliers/purchase-order-display-number-1109.test.ts'
-      - 'tests/integration/suppliers/sourcing-targeted-contract.test.ts'
-      - 'tests/integration/suppliers/sourcing-worklist-contract.test.ts'
-      - 'tests/integration/orders/inventory-treatment-assist-contract.test.ts'
-      - 'tests/integration/wms/receive-line-recount-s8c5.test.ts'
-      - 'tests/integration/wms/receive-recoverable-foundation-0224-migration-safety.test.ts'
-      - 'tests/integration/wms/receive-delivery-accounting-0208-migration-safety.test.ts'
-      - 'tests/integration/wms/receive-barcode-readiness-1085.test.ts'
-      - 'tests/integration/wms/stow-receive-lineage-contract.test.ts'
-      - 'tests/integration/wms/stow-placements-read-contract.test.ts'
-      - 'tests/integration/wms/stow-location-capacity-s1.test.ts'
-      - 'tests/integration/wms/problem-bin-quarantine.test.ts'
-      - 'tests/integration/wms/problem-bin-visibility-recount-b-s1.test.ts'
-      - 'apps/backend/src/services/inventory/problemBinQuarantine.service.ts'
-      - 'apps/backend/migrations/20261109150000_0231_problem_bin_quarantine_custody.ts'
-      - 'tests/integration/wms/problem-bin-resolution-b-s2.test.ts'
-      - 'apps/backend/src/services/inventory/problemBinResolution.service.ts'
-      - 'apps/backend/migrations/20261110150000_0232_problem_bin_resolution.ts'
-      - 'apps/backend/src/services/wms/stowLocationCapacity.service.ts'
-      - 'apps/backend/migrations/20261109120000_0230_add_enforce_location_capacity.ts'
-      - 'tests/integration/wms/stow-assignment-claim-contract.test.ts'
-      - 'tests/integration/wms/receive-held-safety-s4-2.test.ts'
-      - 'tests/integration/wms/receive-finalization-held-0225-migration-safety.test.ts'
-      - 'tests/integration/wms/receive-grouped-reconciliation-gh1241-s3b.test.ts'
-      - 'tests/integration/wms/receive-held-capture-s4-3.test.ts'
-      - 'tests/integration/wms/receive-held-custody-0226-migration-safety.test.ts'
-      - 'tests/integration/wms/receive-held-recovery-0227-migration-safety.test.ts'
-      - 'tests/integration/wms/receive-held-custody-close-s4-4b.test.ts'
-      - 'tests/integration/wms/receive-held-grouped-custody-s4-4c.test.ts'
-      - 'tests/integration/wms/receive-held-resolution-s4-5-i2.test.ts'
-      - 'tests/integration/wms/receive-held-recovery-stow-s4-5-i3.test.ts'
-      - 'tests/integration/wms/problem-center-v2-projection-s4-5-i5.test.ts'
-      - 'tests/integration/wms/shopify-recovery-inventory-sync-*.test.ts'
-      - 'tests/integration/inventory/shopify-recovery-inventory-sync-i4.cutover.test.ts'
-      - 'tests/integration/inventory/opening-inventory-cutover*.test.ts'
-      - 'tests/integration/inventory/shopify-opening-inventory-cutover.executor.test.ts'
-      - 'tests/integration/wms/stow-shopify-push-trigger-contract.test.ts'
-      - 'tests/integration/wms/stow-inventory-credit-enqueue.contract.test.ts'
-      - 'tests/contract/shopify-recovery-inventory-sync-i4.contract.test.ts'
-      - 'tests/unit/workers/shopify-recovery-inventory-sync.activation.test.ts'
-      - 'tests/integration/floor-planning/location-hierarchy-1305.test.ts'
-      - 'tests/integration/floor-planning/barcode-print.test.ts'
-      - 'tests/integration/floor-planning/location-hierarchy-migration-1305.test.ts'
-      - 'tests/integration/wms/location-identity-1305.test.ts'
-      - 'tests/integration/wms/stow-task-barcode-projection.test.ts'
-      - 'tests/integration/wms/pack-parcel-s1.test.ts'
-      - 'tests/integration/wms/pack-lock-order-p1-dl.test.ts'
-      - 'tests/integration/migrations/pack-parcels-0254.migration.test.ts'
-      - 'tests/unit/backend/wms/pack-parcel-generic-reverification-s1.test.ts'
 
 # GH-1347: a newer commit cancels the superseded run of the same pull request.
 # Push and dispatch runs are release evidence: their group is unique per run
@@ -205,8 +42,30 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  impact-scope:
+    name: Classify development impact
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+      targets: ${{ steps.select.outputs.targets }}
+      base: ${{ steps.select.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select affected verification
+        id: select
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/impact-selection.js
+
   rls-security:
-    if: github.event_name != 'workflow_dispatch' || (inputs.suite != 'cutover' && inputs.suite != 'targeted')
+    needs: impact-scope
+    if: needs.impact-scope.outputs.mode == 'full' && (github.event_name != 'workflow_dispatch' || (inputs.suite != 'cutover' && inputs.suite != 'targeted'))
     runs-on: ubuntu-latest
     services: &disposable-postgres
       postgres:
@@ -374,6 +233,7 @@ jobs:
         run: npm run migrate -w apps/backend
 
       - name: Run live RLS and endpoint regressions
+        id: live-rls
         shell: *isolated-db-shell
         env:
           NODE_ENV: production
@@ -403,6 +263,7 @@ jobs:
       # bin-rich tenant rebuild runs — the root-only fresh-install fixture stays
       # owned by tests/integration/fresh-install-release-path.test.ts.
       - name: Run fresh-install release path
+        if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
         env:
           PGUSER: sf_app
@@ -417,6 +278,7 @@ jobs:
       # STOCK-SUPPLY-01: expected assertion RED until the approved F1/F2 fix.
       # Reuse the existing service, isolation policy, roles and scratch-DB lifecycle.
       - name: Run STOCK-SUPPLY-01 targeted purchasing regressions
+        if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
         env:
           PGUSER: sf_app
@@ -430,6 +292,7 @@ jobs:
           --testNamePattern 'STOCK-SUPPLY-01'
 
       - name: Run GH-1242 locked-action runtime regression
+        if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
         env:
           PGUSER: sf_app
@@ -442,6 +305,7 @@ jobs:
         run: npm run test:integration -- --testPathPatterns locked-action-runtime-gh1242.test.ts
 
       - name: Run OAuth callback regression with external egress blocked
+        if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -510,6 +374,7 @@ jobs:
           npm run test:integration -- --testPathPatterns oauth-callback-provider-mocked.test.ts
 
       - name: Run GH-1046 credential lifecycle regressions
+        if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -521,6 +386,7 @@ jobs:
         run: npm run test:integration -- --testPathPatterns 'shopify-admin-credential-(lifecycle-state-red3|resolution-red3b|final-architecture)'
 
       - name: Run GH-1068 reconnect executor regressions with real principals
+        if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -541,6 +407,7 @@ jobs:
       # with ZERO Slice-E evidence, so they never share a database with the
       # behavioural cutover suites that commit executions and verifications.
       - name: Run GH-1101 connection truth, manual recovery and GH-1262 S1 purchasing regressions
+        if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -568,6 +435,7 @@ jobs:
       # S4-5 I4 discovery commits the same recovery evidence through the real
       # Receive flow (plus 0228 sync rows), so it runs here too.
       - name: Run S4-2 held-unit safety regressions
+        if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -582,6 +450,7 @@ jobs:
 
       # GH-1305: isolated hierarchy, identity and migration verification.
       - name: Run GH-1305 hierarchy and identity integration
+        if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -593,6 +462,7 @@ jobs:
         run: npm run test:integration -- --testPathPatterns '(floor-planning/(location-hierarchy(-migration)?-1305|barcode-print)|wms/location-identity-1305)\.test\.ts$'
 
       - name: Run Floor Planning S2A geometry integration
+        if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -605,6 +475,7 @@ jobs:
 
       # SF-STOW-UX-REFINEMENT-01: Stow task barcode projection contract.
       - name: Run Stow barcode projection contract
+        if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -618,6 +489,7 @@ jobs:
       # SF-STOW-SAD-PATH-01 S1: opt-in hard Stow capacity and migration 0230.
       # SF-PROBLEM-BIN Phase B S2: resolution, problem-solver authority, migration 0232.
       - name: Run Stow location capacity S1 and Problem Bin integration
+        if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -631,6 +503,7 @@ jobs:
       # Release A: focused LSU issuance and mixed-stock custody regressions.
       # The canonical harness owns one disposable database and cleanup.
       - name: Run Release A LSU compatibility regressions
+        if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
         timeout-minutes: 30
         env:
@@ -654,6 +527,7 @@ jobs:
       # back). Its own disposable database: runtime S1 suites commit parcel
       # evidence and must never share a database with the round-trip.
       - name: Run Ship Operations S1 migration 0254 round-trip
+        if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -668,6 +542,7 @@ jobs:
       # generic re-verification decision (exact file; backend-legacy is not run
       # broadly). Pack recovery certification and metering stay in the SMB step.
       - name: Run Ship Operations S1 parcel runtime
+        if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
         timeout-minutes: 30
         env:
@@ -677,10 +552,12 @@ jobs:
           PGMIGRATION_PASSWORD: sf_pass
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
         run: |
+          set -euo pipefail
           npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns 'tests/unit/backend/wms/pack-parcel-generic-reverification-s1\.test\.ts$'
           npm run test:integration -- --testPathPatterns 'wms/(pack-parcel-s1|pack-lock-order-p1-dl)\.test\.ts$'
 
       - name: Run SMB merchant stress regressions
+        if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
         timeout-minutes: 30
         env:
@@ -690,6 +567,7 @@ jobs:
           PGMIGRATION_PASSWORD: sf_pass
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
         run: |
+          set -euo pipefail
           npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns 'tests/unit/services/shopify/shopifyOrder(Agreements|AmendmentPlan|Snapshot)\.test\.ts$'
           npm run test:integration -- --testPathPatterns '(wms/(pack-commercial-b1-order-metering|pack-recovery-certification|problem-bin-registration)|orders/inventory-outcome-attribution|overview/business-pulse-revenue-semantics|webhooks/webhook-redelivery-gh1224|shopify/order-update-receipt-recovery|shopify/order-updated-webhook-activation)\.test\.ts$'
 
@@ -705,6 +583,7 @@ jobs:
   # closed; manual dispatch runs it unless suite=general. The Fly release gate
   # applies the same classifier (--mode=release) to the release range.
   cutover-scope:
+    needs: impact-scope
     if: github.event_name != 'workflow_dispatch' || inputs.suite != 'targeted'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -721,9 +600,9 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ needs.impact-scope.outputs.base }}
+          PR_HEAD_SHA: ${{ github.sha }}
+          PUSH_BEFORE_SHA: ${{ needs.impact-scope.outputs.base }}
           SUITE: ${{ inputs.suite }}
         run: |
           set -euo pipefail
@@ -783,10 +662,11 @@ jobs:
   # certified service, environment and DB lifecycle steps unchanged. The
   # selection is validated before installation, provisioning, migration or any
   # test; commands are allowlisted argv arrays run without a shell. Never
-  # release evidence: the release gate reads only rls-security and the cutover job.
+  # release evidence: the release gate requires the separate certification job.
   targeted-regression:
     name: Targeted PostgreSQL regressions (development only)
-    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'targeted'
+    needs: impact-scope
+    if: (github.event_name == 'workflow_dispatch' && inputs.suite == 'targeted') || ((github.event_name == 'pull_request' || github.event_name == 'push') && needs.impact-scope.outputs.mode == 'targeted')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     services: *disposable-postgres
@@ -798,7 +678,7 @@ jobs:
       - name: Validate targeted selection
         shell: bash
         env:
-          SYNCHROFLOW_TARGETED_SELECTION: ${{ inputs.targets }}
+          SYNCHROFLOW_TARGETED_SELECTION: ${{ github.event_name == 'workflow_dispatch' && inputs.targets || needs.impact-scope.outputs.targets }}
         run: node scripts/ci/select-db-targets.js validate
 
       - *install
@@ -819,7 +699,123 @@ jobs:
           # Synthetic, CI-only executor credential; valid only inside this
           # job's disposable service cluster.
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
-          SYNCHROFLOW_TARGETED_SELECTION: ${{ inputs.targets }}
+          SYNCHROFLOW_TARGETED_SELECTION: ${{ github.event_name == 'workflow_dispatch' && inputs.targets || needs.impact-scope.outputs.targets }}
         run: node scripts/ci/select-db-targets.js run
 
       - *restore-network
+
+  development-gate:
+    name: Development verification gate
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'push')
+    needs: [impact-scope, rls-security, cutover-scope, opening-inventory-cutover, targeted-regression]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require every selected result
+        env:
+          MODE: ${{ needs.impact-scope.outputs.mode }}
+          CLASSIFY_RESULT: ${{ needs.impact-scope.result }}
+          FULL_RESULT: ${{ needs.rls-security.result }}
+          TARGETED_RESULT: ${{ needs.targeted-regression.result }}
+          CUTOVER_SCOPE_RESULT: ${{ needs.cutover-scope.result }}
+          CUTOVER_REQUIRED: ${{ needs.cutover-scope.outputs.required }}
+          CUTOVER_RESULT: ${{ needs.opening-inventory-cutover.result }}
+        run: |
+          set -euo pipefail
+          echo "RESULTS mode=$MODE classify=$CLASSIFY_RESULT full=$FULL_RESULT targeted=$TARGETED_RESULT cutover_scope=$CUTOVER_SCOPE_RESULT cutover_required=$CUTOVER_REQUIRED cutover=$CUTOVER_RESULT"
+          echo "RUN=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if [ "$CLASSIFY_RESULT" != success ] || [ "$CUTOVER_SCOPE_RESULT" != success ]; then
+            echo 'Classification failed; inspect Classify development impact or cutover-scope logs.' >&2
+            exit 1
+          fi
+          case "$MODE" in
+            full) if [ "$FULL_RESULT" != success ]; then
+                    echo 'Comprehensive development verification failed; rerun the named failed step on the tested SHA.' >&2; exit 1
+                  fi ;;
+            targeted) if [ "$TARGETED_RESULT" != success ]; then
+                        echo 'Targeted regression failed; use TARGETED_REPRODUCE from its log.' >&2; exit 1
+                      fi ;;
+            none) : ;;
+            *) echo "Unknown impact mode: $MODE" >&2; exit 1 ;;
+          esac
+          if [ "$CUTOVER_REQUIRED" = true ]; then
+            if [ "$CUTOVER_RESULT" != success ]; then
+              echo 'Cutover verification failed; inspect its named regression step.' >&2; exit 1
+            fi
+          elif [ "$CUTOVER_REQUIRED" != false ]; then
+            echo 'Cutover classification absent' >&2; exit 1
+          fi
+          echo "Development verification passed: mode=$MODE cutover=$CUTOVER_REQUIRED"
+      - name: Measure CI execution
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/measure-run.js
+
+  release-ui:
+    name: Comprehensive UI and contract verification
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.suite == 'certify')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20.20.0
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - run: npm run build:deps
+      - run: npm run check:generated-artifacts
+      - run: node scripts/validate-modules.js
+      - run: npx --no-install jest --selectProjects contract --runInBand --watchman=false
+      - run: npx --no-install jest --selectProjects frontend --runInBand --watchman=false
+
+  release-certification:
+    name: Comprehensive release certification
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.suite == 'certify'
+    needs: [impact-scope, rls-security, cutover-scope, opening-inventory-cutover, release-ui]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require complete exact-run verification
+        env:
+          CLASSIFY_RESULT: ${{ needs.impact-scope.result }}
+          FULL_RESULT: ${{ needs.rls-security.result }}
+          CUTOVER_SCOPE_RESULT: ${{ needs.cutover-scope.result }}
+          CUTOVER_RESULT: ${{ needs.opening-inventory-cutover.result }}
+          CUTOVER_REQUIRED: ${{ needs.cutover-scope.outputs.required }}
+          UI_RESULT: ${{ needs.release-ui.result }}
+        run: |
+          set -euo pipefail
+          [ "$CLASSIFY_RESULT" = success ]
+          [ "$FULL_RESULT" = success ]
+          [ "$CUTOVER_SCOPE_RESULT" = success ]
+          [ "$CUTOVER_REQUIRED" = true ]
+          [ "$CUTOVER_RESULT" = success ]
+          [ "$UI_RESULT" = success ]
+          echo "Comprehensive certification passed for $GITHUB_SHA"
+      - name: Measure CI execution
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/measure-run.js
+
+  sweep-measurement:
+    name: Weekly sweep measurement
+    if: always() && github.event_name == 'schedule'
+    needs: [rls-security, opening-inventory-cutover, release-ui]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Measure CI execution
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/measure-run.js

@@ -1,0 +1,243 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { execFileSync, spawnSync } from 'node:child_process';
+
+const root = path.resolve(__dirname, '../..');
+const registry = JSON.parse(fs.readFileSync(path.join(root, 'scripts/ci/db-regression-targets.json'), 'utf8'));
+const { classifyFiles, classifyRange, lastSuccessfulCheckSha } = require('../../scripts/ci/impact-selection.js');
+const { importClosure, cutoverDependencies } = require('../../scripts/ci/cutover-impact.js');
+const { classify: classifyUi } = require('../../scripts/ci/ui-impact.js');
+const { measure } = require('../../scripts/ci/measure-run.js');
+
+describe('CI efficiency v2 safety contract', () => {
+  jest.setTimeout(30000);
+  it('registers source-backed impact metadata for every existing regression group', () => {
+    for (const [id, target] of Object.entries<any>(registry.targets)) {
+      expect(target).toMatchObject({ domain: expect.any(String), sources: expect.any(Array), layer: expect.any(String) });
+      expect(target.sources.length).toBeGreaterThan(0);
+      expect(target.requiredEnvironment).toContain('disposable-postgres');
+      expect(target.releaseApplicability).toBe('full-certification-and-development');
+      expect(id).toBeTruthy();
+    }
+  });
+
+  it('keeps every targeted command mapped to exactly its current Jest test inventory', () => {
+    for (const [id, target] of Object.entries<any>(registry.targets)) {
+      const actual = new Set<string>();
+      for (const argv of target.commands) {
+        const pattern = argv[argv.indexOf('--testPathPatterns') + 1];
+        expect(pattern).toBeTruthy();
+        const project = argv.includes('backend-legacy') ? 'backend-legacy' : 'backend-integration';
+        const output = execFileSync(path.join(root, 'node_modules/.bin/jest'),
+          ['--selectProjects', project, '--listTests', '--runInBand', '--watchman=false', '--testPathPatterns', pattern],
+          { cwd: root, encoding: 'utf8' });
+        for (const line of output.split('\n').filter((s) => s.startsWith(root))) actual.add(path.relative(root, line));
+      }
+      expect([...actual].sort()).toEqual([...target.sources].sort());
+      expect(actual.size).toBeGreaterThan(0);
+      expect(id).toBeTruthy();
+    }
+  });
+
+  it('backs every downstream consumer edge with a common imported source', () => {
+    for (const [id, target] of Object.entries<any>(registry.targets)) {
+      const closure = importClosure(target.sources, new Set()).files;
+      for (const consumer of target.consumers) {
+        const evidence = target.consumerEvidence[consumer];
+        expect(evidence).toBeTruthy();
+        expect(closure.has(evidence)).toBe(true);
+        expect(importClosure(registry.targets[consumer].sources, new Set()).files.has(evidence)).toBe(true);
+      }
+      expect(id).toBeTruthy();
+    }
+  });
+
+  it('keeps comprehensive certification separate from targeted development evidence', () => {
+    const workflow = fs.readFileSync(path.join(root, '.github/workflows/ci-security.yml'), 'utf8');
+    const gate = fs.readFileSync(path.join(root, 'scripts/ci/release-gate.js'), 'utf8');
+    expect(workflow).toContain('release-certification:');
+    expect(gate).toContain("CERTIFICATION_JOB = 'Comprehensive release certification'");
+  });
+
+  it('selects exact registered tests and transitive consumers deterministically', () => {
+    expect(classifyFiles(['tests/integration/floor-planning/location-hierarchy-1305.test.ts']).selected.map(([id]: any) => id))
+      .toEqual(['floor-planning-s2a', 'gh1305-hierarchy', 'stow-barcode-projection']);
+    expect(classifyFiles(['tests/integration/fresh-install-release-path.test.ts']).mode).toBe('targeted');
+    expect(classifyFiles(['tests/integration/suppliers/sourcing-targeted-contract.test.ts']).mode).toBe('full');
+    const cutoverTest = 'tests/integration/inventory/opening-inventory-cutover.service.test.ts';
+    expect(classifyFiles([cutoverTest]).mode).toBe('none');
+    expect(cutoverDependencies().files.has(cutoverTest)).toBe(true);
+  });
+
+  it.each([
+    ['apps/backend/migrations/20261129120000_0239_fulfillment_increment_and_authorized_regression.ts', 'full'],
+    ['apps/backend/src/services/wms/pick.service.ts', 'full'],
+    ['tests/integration/lifecycle/unknown.test.ts', 'full'],
+    ['tests/integration/lifecycle/shopify-sync-authority.fixture.ts', 'full'],
+    ['scripts/ci/impact-selection.js', 'full'],
+    ['docs/blueprints/ci_cd_decision_contract.md', 'full'],
+    ['docs/help.md', 'none'],
+    ['apps/marketing/src/page.tsx', 'none'],
+  ])('classifies %s conservatively', (file, mode) => {
+    expect(classifyFiles([file]).mode).toBe(mode);
+  });
+
+  it.each([
+    'tests/integration/wms/pick-assign-sf-01.fixture.ts',
+    'apps/backend/src/services/wms/pickRecovery.service.ts',
+    'apps/backend/src/services/inventory/locationHierarchy.service.ts',
+    'apps/backend/src/services/shopify/shopifyOAuthAcquisition.service.ts',
+    'apps/backend/migrations/20261129120000_0239_fulfillment_increment_and_authorized_regression.ts',
+    'packages/backend-core/src/middleware/auth.middleware.ts',
+    'tests/integration/wms/free-stow-concurrency.rc02.test.ts',
+  ])('covers cross-domain and Release A safety inputs with the complete fallback: %s', (file) => {
+    const result = classifyFiles([file]);
+    expect(result.mode).toBe('full');
+    expect(result.selected.map(([id]: any) => id)).toEqual(Object.keys(registry.targets).sort());
+  });
+
+  it('fails closed on ambiguous ancestry', () => {
+    expect(() => classifyRange('', 'a'.repeat(40))).toThrow();
+  });
+
+  it('reuses only a successful ancestor check from an earlier run', async () => {
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+    const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url: any) => ({
+      ok: true,
+      json: async () => String(url).includes('/runs?')
+        ? { workflow_runs: [
+          { id: 8, head_sha: head, status: 'completed', event: 'push' },
+          { id: 7, head_sha: head, status: 'completed', event: 'push' },
+        ] }
+        : { jobs: [{ name: 'Development verification gate', conclusion: String(url).includes('/8/') ? 'success' : 'failure',
+          steps: [{ name: 'Require every selected result', conclusion: 'success' }] }] },
+    } as any));
+    try {
+      await expect(lastSuccessfulCheckSha('owner/repo', 'token', head, 9,
+        'ci-security.yml', 'Development verification gate')).resolves.toBe(head);
+    } finally { fetchMock.mockRestore(); }
+  });
+
+  it('refuses reuse after a newer failed check on the same SHA', async () => {
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+    const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url: any) => ({
+      ok: true,
+      json: async () => String(url).includes('/runs?')
+        ? { workflow_runs: [
+          { id: 8, head_sha: head, status: 'completed', event: 'push' },
+          { id: 7, head_sha: head, status: 'completed', event: 'push' },
+        ] }
+        : { jobs: [{ name: 'Development verification gate', conclusion: String(url).includes('/8/') ? 'failure' : 'success',
+          steps: [{ name: 'Require every selected result', conclusion: 'success' }] }] },
+    } as any));
+    try {
+      await expect(lastSuccessfulCheckSha('owner/repo', 'token', head, 9,
+        'ci-security.yml', 'Development verification gate')).rejects.toThrow('unresolved');
+    } finally { fetchMock.mockRestore(); }
+  });
+
+  it('keeps stable development gate outcomes and full weekly sweeps', () => {
+    const yaml = require('js-yaml');
+    const workflow = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/ci-security.yml'), 'utf8'));
+    expect(workflow.on.pull_request.paths).toBeUndefined();
+    expect(workflow.on.push.paths).toBeUndefined();
+    expect(workflow.on.schedule).toHaveLength(1);
+    expect(workflow.jobs['development-gate'].name).toBe('Development verification gate');
+    expect(workflow.jobs['development-gate'].if).toContain('always()');
+    expect(workflow.jobs['release-certification'].if).toContain("inputs.suite == 'certify'");
+  });
+
+  it('keeps UI checks stable and classifies unrelated changes explicitly', () => {
+    expect(classifyUi(['docs/help.md'])).toMatchObject({ contract: false, frontend: false });
+    expect(classifyUi(['apps/marketing/src/page.tsx'])).toMatchObject({ contract: false, frontend: false });
+    expect(classifyUi(['apps/backend/src/db.ts'])).toMatchObject({ contract: true, frontend: false });
+    expect(classifyUi(['apps/frontend/src/App.tsx'])).toMatchObject({ contract: true, frontend: true });
+    expect(classifyUi(['scripts/ci/ui-impact.js'])).toMatchObject({ contract: true, frontend: true });
+    expect(classifyUi(['unknown/file'])).toMatchObject({ contract: true, frontend: true });
+  });
+
+  it('keeps production dispatch SHA-bound, manual and post-deploy verified', () => {
+    const yaml = require('js-yaml');
+    const deploy = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/fly-deploy.yml'), 'utf8'));
+    expect(deploy.on.push).toBeUndefined();
+    expect(deploy.on.workflow_dispatch.inputs.expected_sha.required).toBe(true);
+    expect(deploy.concurrency).toEqual({ group: 'fly-production-deploy', 'cancel-in-progress': false });
+    expect(deploy.jobs['migrate-and-deploy'].needs).toBe('release-gate');
+    expect(deploy.jobs['migrate-and-deploy'].concurrency).toBe('deploy-group');
+    const steps = deploy.jobs['migrate-and-deploy'].steps;
+    expect(steps.find((s: any) => s.name === 'Deploy runtime').run).toContain('SOURCE_SHA="$EXPECTED_SHA"');
+    expect(steps.find((s: any) => s.name === 'Verify deployed revision and runtime health').run)
+      .toContain('grep -Fx "$EXPECTED_SHA"');
+    expect(fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8')).toContain('/app/REVISION');
+  });
+
+  it('verifies the revision on every running application machine', () => {
+    const { selectRunningAppMachines } = require('../../scripts/ci/select-fly-machines.js');
+    const machines = [
+      { id: 'a'.repeat(16), state: 'started', config: { metadata: { fly_process_group: 'app' } } },
+      { id: 'b'.repeat(16), state: 'started', config: { metadata: { fly_process_group: 'app' } } },
+      { id: 'c'.repeat(16), state: 'stopped', config: { metadata: { fly_process_group: 'app' } } },
+      { id: 'd'.repeat(16), state: 'started', config: { metadata: { fly_process_group: 'worker' } } },
+    ];
+    expect(selectRunningAppMachines(machines)).toEqual(['a'.repeat(16), 'b'.repeat(16)]);
+    expect(selectRunningAppMachines([{ id: 'd5683003add8e9', state: 'started',
+      config: { metadata: { fly_process_group: 'app' } } }])).toEqual(['d5683003add8e9']);
+    expect(() => selectRunningAppMachines([{ id: 'a'.repeat(16), state: 'mystery' }])).toThrow();
+    expect(() => selectRunningAppMachines([])).toThrow();
+    const deploy = fs.readFileSync(path.join(root, '.github/workflows/fly-deploy.yml'), 'utf8');
+    expect(deploy).toContain('flyctl machine list --json');
+    expect(deploy).toContain('--machine "$machine_id"');
+  });
+
+  it('fails the post-deploy shell if either running app Machine has the wrong revision', () => {
+    const yaml = require('js-yaml');
+    const workflow = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/fly-deploy.yml'), 'utf8'));
+    const script = workflow.jobs['migrate-and-deploy'].steps.find((s: any) =>
+      s.name === 'Verify deployed revision and runtime health').run;
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fly-revision-contract-'));
+    const machines = [
+      { id: 'a'.repeat(16), state: 'started', config: { metadata: { fly_process_group: 'app' } } },
+      { id: 'b'.repeat(16), state: 'started', config: { metadata: { fly_process_group: 'app' } } },
+    ];
+    try {
+      fs.writeFileSync(path.join(directory, 'machines.json'), JSON.stringify(machines));
+      fs.writeFileSync(path.join(directory, 'flyctl'), `#!/bin/sh
+if [ "$1" = status ]; then exit 0; fi
+if [ "$1" = machine ] && [ "$2" = list ]; then cat "$MACHINES_JSON"; exit 0; fi
+if [ "$1" = ssh ] && [ "$2" = console ]; then
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = --machine ]; then shift; id="$1"; break; fi
+    shift
+  done
+  if [ "$id" = "$BAD_MACHINE" ]; then echo wrong; else echo "$EXPECTED_SHA"; fi
+  exit 0
+fi
+exit 2
+`);
+      fs.writeFileSync(path.join(directory, 'curl'), '#!/bin/sh\nexit 0\n');
+      fs.chmodSync(path.join(directory, 'flyctl'), 0o755);
+      fs.chmodSync(path.join(directory, 'curl'), 0o755);
+      const baseEnv = { ...process.env, PATH: `${directory}:${process.env.PATH}`,
+        MACHINES_JSON: path.join(directory, 'machines.json'), EXPECTED_SHA: 'c'.repeat(40) };
+      expect(spawnSync('bash', ['-c', script], { cwd: root, env: { ...baseEnv, BAD_MACHINE: '' } }).status).toBe(0);
+      expect(spawnSync('bash', ['-c', script], { cwd: root,
+        env: { ...baseEnv, BAD_MACHINE: 'b'.repeat(16) } }).status).not.toBe(0);
+    } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+  });
+
+  it('calculates runner time from completed jobs and fails on truncated metadata', async () => {
+    const fetcher = async (url: string) => ({ ok: true, json: async () => url.endsWith('/jobs?filter=latest&per_page=100')
+      ? { total_count: 2, jobs: [
+        { started_at: '2026-12-12T10:00:00Z', completed_at: '2026-12-12T10:03:00Z' },
+        { started_at: '2026-12-12T10:01:00Z', completed_at: '2026-12-12T10:06:00Z' },
+      ] } : { created_at: '2026-12-12T10:00:00Z' } });
+    const result = await measure({ repository: 'owner/repo', runId: '123', token: 'test', fetcher });
+    expect(result.runnerMinutes).toBe(8);
+    expect(result.measuredJobs).toBe(2);
+    await expect(measure({ repository: 'owner/repo', runId: '123', token: 'test',
+      fetcher: async (url: string) => ({ ok: true, json: async () => url.includes('/jobs?')
+        ? { total_count: 2, jobs: [] } : { created_at: '2026-12-12T10:00:00Z' } }),
+    })).rejects.toThrow('job list truncated');
+  });
+});

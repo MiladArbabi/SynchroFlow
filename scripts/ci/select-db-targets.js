@@ -62,7 +62,11 @@ function runTargets(ids, allowlist, { spawn = spawnSync, log = console.log } = {
       const status = result.error ? 1 : result.status === null ? 1 : result.status;
       const seconds = Math.round((Date.now() - started) / 1000);
       log(`TARGETED_RESULT id=${id} status=${status === 0 ? 'PASS' : 'FAIL'} exit=${status} seconds=${seconds}`);
-      if (status !== 0) failed += 1;
+      if (status !== 0) {
+        log(`TARGETED_FAILURE id=${id} argv=${JSON.stringify(argv)} run=${process.env.GITHUB_RUN_ID || 'local'}`);
+        log(`TARGETED_REPRODUCE gh workflow run ci-security.yml --ref <tested-ref> -f suite=targeted -f targets=${id}`);
+        failed += 1;
+      }
     }
   }
   return failed;
