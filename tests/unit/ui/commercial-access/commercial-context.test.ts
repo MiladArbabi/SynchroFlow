@@ -64,11 +64,15 @@ function adapterSource(): string {
 
 // The canonical Growth standard module/flag floor, mirrored as literal data
 // (see nav-surface-parity.test.tsx for why the frontend project mirrors).
+// COMMERCIAL-REMODEL-ALIGN-01 (2026-09-06): Growth = Starter (overview,
+// products, alerts) + Core (order-nexus, fulfillment, wms, returns) + demand,
+// floor-planning, problem-center, suppliers-portal. Paused/deprecated
+// finances/customers and internal plumbing are never standard tier grants.
 const GROWTH_MODULES = [
-  'overview', 'order-nexus', 'fulfillment', 'alerts', 'shopify_integration',
-  'wms', 'barcodes', 'suppliers-portal', 'returns', 'products',
-  'problem-center', 'customers', 'finances', 'demand', 'floor-planning',
+  'overview', 'products', 'alerts', 'order-nexus', 'fulfillment', 'wms',
+  'returns', 'demand', 'floor-planning', 'problem-center', 'suppliers-portal',
 ];
+const NEVER_STANDARD_MODULES = ['customers', 'finances', 'echo-hub'];
 const GROWTH_FLAGS = [
   'wms.analytics', 'demand.forecasting', 'alerts.rules', 'returns.analysis',
   'exports.column_selection',
@@ -95,11 +99,14 @@ describe('B1 — frontend commercial-access adapter', () => {
 
   it('EXPECTED RED: context modules = tier floor ∪ snapshot.modules (additive)', () => {
     expect(typeof buildContext).toBe('function'); // RED gate — clean failure
-    const ctx = buildContext({ tier: 'growth', snapshot: { modules: new Set(['echo-hub']), flags: new Set() } });
+    // Additive grant: `barcodes` is live internal plumbing outside the Growth
+    // floor (echo-hub is discontinued and never an effective grant).
+    const ctx = buildContext({ tier: 'growth', snapshot: { modules: new Set(['barcodes']), flags: new Set() } });
     const modules: Set<string> = ctx.modules;
     expect(ctx.tier).toBe('growth');
     for (const m of GROWTH_MODULES) expect({ m, has: modules.has(m) }).toEqual({ m, has: true });
-    expect(modules.has('echo-hub')).toBe(true);
+    expect(modules.has('barcodes')).toBe(true);
+    for (const m of NEVER_STANDARD_MODULES) expect({ m, has: modules.has(m) }).toEqual({ m, has: false });
   });
 
   it('EXPECTED RED: context flags = tier floor ∪ snapshot.flags (additive)', () => {

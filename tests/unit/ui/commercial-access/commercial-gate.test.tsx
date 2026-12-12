@@ -43,27 +43,19 @@ jest.mock('components/UpgradePrompt', () => ({
 // CommercialGate's own require() of its decision source.
 let mockAllowed = true;
 let mockDecision: AccessDecision | undefined;
-for (const rel of [
-  'commercial/commercialContext',
-  'commercial/commercialAccess',
-  'navigation/commercialContext',
-  'hooks/useCommercialAccess',
-  'runtime/commercialContext',
-]) {
-  try {
-    jest.mock(rel, () => ({
-      __esModule: true,
-      useCommercialAccess: () => ({
-        decide: () => mockDecision ?? ({ allowed: mockAllowed, reason: mockAllowed ? 'ALLOWED' : 'TIER_TOO_LOW', requiredTier: 'growth' }),
-        isResolved: true,
-      }),
-      buildCommercialContext: () => ({ tier: 'starter', modules: new Set<string>(), flags: new Set<string>() }),
-      decideCapability: () => ({ allowed: mockAllowed, reason: mockAllowed ? 'ALLOWED' : 'TIER_TOO_LOW', requiredTier: 'growth' }),
-    }), { virtual: true });
-  } catch {
-    /* alias not resolvable — harmless */
-  }
-}
+// CommercialGate's decision source is `runtime/commercialContext` (P0-A2B).
+// A literal, hoisted mock binds before CommercialGate is required; the earlier
+// dynamic `{ virtual: true }` registration keyed the unresolved alias and no
+// longer intercepted the mapped module.
+jest.mock('runtime/commercialContext', () => ({
+  __esModule: true,
+  useCommercialAccess: () => ({
+    decide: () => mockDecision ?? ({ allowed: mockAllowed, reason: mockAllowed ? 'ALLOWED' : 'TIER_TOO_LOW', requiredTier: 'growth' }),
+    isResolved: true,
+  }),
+  buildCommercialContext: () => ({ tier: 'starter', modules: new Set<string>(), flags: new Set<string>() }),
+  decideCapability: () => ({ allowed: mockAllowed, reason: mockAllowed ? 'ALLOWED' : 'TIER_TOO_LOW', requiredTier: 'growth' }),
+}));
 
 // ---- resilient component probe (no hard import → no wrong-reason crash) ----
 const GATE_CANDIDATES = [

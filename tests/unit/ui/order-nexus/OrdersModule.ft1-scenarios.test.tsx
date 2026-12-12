@@ -13,7 +13,10 @@
 
 // tests/unit/ui/order-nexus/OrdersModule.ft1-scenarios.test.tsx
 import { render, screen } from '@testing-library/react';
-import OrdersModule, {
+// The package default export is the ModuleEntry registration; the FT1 surface
+// is the named OrdersModule export consumed by pages/ft1-pages/OrdersPage.
+import {
+  OrdersModule,
   useOrdersFt1Scenario,
 } from '@lasyncro/order-nexus';
 

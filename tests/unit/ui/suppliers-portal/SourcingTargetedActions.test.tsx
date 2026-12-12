@@ -46,7 +46,9 @@ jest.mock('@lasyncro/shared/ui', () => {
       React.createElement(React.Fragment, {}, children),
     ModuleLoadingSkeleton: () => React.createElement('div', { 'data-testid': 'skeleton' }),
     SpotlightCoachMark: ({ title }: any) => React.createElement('div', {}, title),
-    EntityDetailModal: () => null,
+    // CreatePoDialog / AssignSupplierDialog render through the shared modal:
+    // keep it real so the PO dialog contract (playbook §13.14) is observable.
+    EntityDetailModal: jest.requireActual('../../../../modules/shared/src/ui/EntityDetailModal').EntityDetailModal,
     PulseCard: ({ title }: any) =>
       React.createElement('section', { 'data-testid': 'pulse-card' }, title),
   };

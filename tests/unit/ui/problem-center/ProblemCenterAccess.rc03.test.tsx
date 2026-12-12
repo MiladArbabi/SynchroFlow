@@ -15,7 +15,7 @@ jest.mock('api/axiosConfig',()=>({axiosInstance:{
 jest.mock('../../../../apps/frontend/src/pages/problem-center/useProblemCenterAccess',()=>({useProblemCenterAccess:()=>({resolved:true,canAccess:true,canResolve:mockCanResolve,canManageAccess:true,enabled:true}),setProblemCenterAccess:(...a:any[])=>mockSet(...a)}));
 jest.mock('../../../../apps/frontend/src/pages/problem-center/useProblemCenter',()=>({useProblemCenter:()=>({refetch:mockRefetch})}));
 jest.mock('../../../../apps/frontend/src/pages/problem-center/usePackDecisions',()=>({usePackDecisions:()=>({refetch:jest.fn()}),useResolvePackDecision:()=>({mutateAsync:jest.fn()})}));
-jest.mock('@lasyncro/problem-center',()=>({ProblemCenterModuleFT2:(p:any)=>{mockModuleProps=p;return <div>Queue</div>;}}),{virtual:true});
+jest.mock('@lasyncro/problem-center',()=>({ProblemCenterModuleFT2:(p:any)=>{mockModuleProps=p;return <div>Queue</div>;}}));
 jest.mock('../../../../apps/frontend/src/components/CommercialGate',()=>({CommercialGate:({children}:any)=><>{children}</>}));
 jest.mock('../../../../apps/frontend/src/components/ModuleTabBar',()=>({ModuleTabBar:()=>null}));
 beforeEach(()=>{

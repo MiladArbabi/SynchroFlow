@@ -14,6 +14,8 @@ jest.mock('@lasyncro/shared/ui', () => ({
   WarehouseGrid: () => null,
   DecisionConfirmationModal: () => null,
   SpotlightCoachMark: jest.requireActual('../../../../modules/shared/src/ui/SpotlightCoachMark').SpotlightCoachMark,
+  // Pure geometry helpers consumed by the real Floor Planning canvas.
+  ...jest.requireActual('../../../../modules/shared/src/ui/warehouseGeometry'),
 }));
 jest.mock('components/OpsConsole/useGlobalSearch', () => ({ useGlobalSearch: () => ({ results: [], isFetching: false, isError: false }) }));
 jest.mock('pages/operations/useHistory', () => ({ useHistory: () => ({ data: { items: [] }, isLoading: false, isError: false }) }));
@@ -34,6 +36,9 @@ import { AuthContext } from 'contexts/AuthContext';
 import { ConfigProvider } from 'contexts/ConfigContext';
 import useConfig from 'hooks/useConfig';
 import { OpsConsoleButton, OPS_CONSOLE_AUTO_OPEN_DELAY_MS } from 'components/OpsConsole/OpsConsole';
+
+// SF-CI-EFFICIENCY-002 F: full-shape entitlements (useCommercialAccess reads snapshot/hasResolved).
+jest.mock('contexts/EntitlementsContext', () => ({ useEntitlements: () => require('../__fixtures__/shellStubs').entitlements({ tier: 'growth' }) }));
 
 const READY = ['onboarding', 'readiness'];
 const FLAGS = ['user-state', 'onboarding-flags'];

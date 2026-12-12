@@ -60,6 +60,9 @@ import SidenavContent from '../../../../apps/frontend/src/layouts/AppLayout/Side
 import { ModuleTabBar } from 'components/ModuleTabBar';
 import { WAREHOUSE_MODULE_TABS } from 'pages/ft2-pages/warehouseModuleTabs';
 
+// SF-CI-EFFICIENCY-002 F: shared shell-child stubs (see __fixtures__/shellStubs).
+jest.mock('components/ShopifyConnectionBadge/ShopifyConnectionBadge', () => require('../__fixtures__/shellStubs').shopifyConnectionBadge);
+
 type Tier = 'starter' | 'core' | 'growth' | 'scale';
 type EntitlementsFetch = 'pending' | 'error' | { tier: Tier };
 
@@ -177,15 +180,23 @@ describe('GH-1209 A — Sidenav while commercial truth is UNRESOLVED', () => {
 });
 
 describe('GH-1209 B — Sidenav RESOLVED DENY control', () => {
-  it('GREEN CONTROL: resolved Starter keeps Warehouse Core lock, badge and upgrade prompt', async () => {
+  // Warehouse is gated by `warehouse.free_scan` (no paid floor; WMS E2E
+  // decision contract §74), so resolved Starter keeps the Warehouse entry open
+  // and the Core lock moves to Operations (`warehouse.operations`, Core+).
+  it('GREEN CONTROL: resolved Starter keeps Warehouse open and Operations Core lock, badge and upgrade prompt', async () => {
     await renderSidenav({ tier: 'starter' });
-    const row = navRow('Warehouse');
+    const warehouse = navRow('Warehouse');
+    expect(tierBadge(warehouse)).toBeNull();
+    expect(warehouse).not.toHaveStyle({ opacity: LOCKED_OPACITY });
+
+    const row = navRow('Operations');
     expect(tierBadge(row)).toHaveTextContent('Core');
     expect(row).toHaveStyle({ opacity: LOCKED_OPACITY });
 
+    const before = screen.getByTestId('location').textContent;
     fireEvent.click(row);
     expect(screen.getByTestId('upgrade-prompt')).toHaveAttribute('data-required-tier', 'core');
-    expect(screen.getByTestId('location')).toHaveTextContent('/wms');
+    expect(screen.getByTestId('location').textContent).toBe(before);
   });
 
   // GH-1222: Problem Center was removed from this list. Its BASE navigation is

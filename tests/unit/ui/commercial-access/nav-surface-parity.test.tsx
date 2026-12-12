@@ -177,11 +177,16 @@ function tabAllows(tabs: typeof WAREHOUSE_MODULE_TABS, label: string, tier: type
 }
 
 // ===========================================================================
-// WAREHOUSE OPERATIONS — ratified Starter+, must ALLOW everywhere
+// WAREHOUSE OPERATIONS — canonical Core+ (COMMERCIAL-REMODEL-ALIGN-01);
+// Starter keeps Warehouse via warehouse.free_scan, not Operations.
 // ===========================================================================
 describe('C5 — Warehouse Operations parity', () => {
-  it('GREEN: ModuleTabBar allows Warehouse Operations for every tier', () => {
-    for (const t of TIERS) expect(tabAllows(WAREHOUSE_MODULE_TABS, 'Operations', t)).toBe(true);
+  it('GREEN: ModuleTabBar Operations decision equals canonical warehouse.operations at every tier', () => {
+    for (const t of TIERS) {
+      expect({ t, tab: tabAllows(WAREHOUSE_MODULE_TABS, 'Operations', t) })
+        .toEqual({ t, tab: policyAllows('warehouse.operations', t) });
+    }
+    expect(policyAllows('warehouse.operations', 'starter')).toBe(false);
   });
 
   it('GREEN: canonical warehouse.operations capability allows Warehouse for every tier', () => {
@@ -225,9 +230,9 @@ function purchasingNavRegion(): string {
 }
 
 describe('PUR-C2/PUR-C3 — Purchasing / Sourcing parity (ratified split)', () => {
-  it('GREEN CONTROL: the canonical engine denies Purchasing at Starter and Sourcing below Growth', () => {
+  it('GREEN CONTROL: the canonical engine denies Purchasing and Sourcing below Growth', () => {
     expect(TIERS.map((t) => [t, policyAllows('purchasing.core', t)])).toEqual([
-      ['starter', false], ['core', true], ['growth', true], ['scale', true],
+      ['starter', false], ['core', false], ['growth', true], ['scale', true],
     ]);
     expect(TIERS.map((t) => [t, policyAllows('purchasing.sourcing', t)])).toEqual([
       ['starter', false], ['core', false], ['growth', true], ['scale', true],
@@ -255,12 +260,12 @@ describe('PUR-C2/PUR-C3 — Purchasing / Sourcing parity (ratified split)', () =
     }
   });
 
-  it('EXPECTED RED: a Core merchant sees Open POs and Suppliers but NOT Sourcing', () => {
+  it('GREEN: a Core merchant sees none of Open POs, Suppliers or Sourcing (purchasing is Growth+)', () => {
     expect({
       openPos: tabAllows(PURCHASING_SUB_TABS, 'Open POs', 'core'),
       suppliers: tabAllows(PURCHASING_SUB_TABS, 'Suppliers', 'core'),
       sourcing: tabAllows(PURCHASING_SUB_TABS, 'Sourcing', 'core'),
-    }).toEqual({ openPos: true, suppliers: true, sourcing: false });
+    }).toEqual({ openPos: false, suppliers: false, sourcing: false });
   });
 
   it('GREEN CONTROL: Growth and Scale see Sourcing', () => {
@@ -319,18 +324,18 @@ describe('C5 — Demand parity (GREEN control)', () => {
     sidenavAllows('inventory', tier) && RANK[tier] >= RANK.growth;
 
   it('GREEN: Demand denied at Core, allowed at Growth/Scale — on BOTH surfaces', () => {
-    expect(tabAllows(INVENTORY_MODULE_TABS, 'Demand', 'core')).toBe(false);
+    expect(tabAllows(INVENTORY_MODULE_TABS, 'Replenishment', 'core')).toBe(false);
     expect(demandSidenavAllows('core')).toBe(false);
 
     for (const t of ['growth', 'scale'] as const) {
-      expect(tabAllows(INVENTORY_MODULE_TABS, 'Demand', t)).toBe(true);
+      expect(tabAllows(INVENTORY_MODULE_TABS, 'Replenishment', t)).toBe(true);
       expect(demandSidenavAllows(t)).toBe(true);
     }
   });
 
   it('GREEN: tab decision equals sidenav decision for Demand at every tier', () => {
     for (const t of TIERS) {
-      expect(tabAllows(INVENTORY_MODULE_TABS, 'Demand', t)).toBe(demandSidenavAllows(t));
+      expect(tabAllows(INVENTORY_MODULE_TABS, 'Replenishment', t)).toBe(demandSidenavAllows(t));
     }
   });
 });
@@ -358,6 +363,7 @@ import * as path from 'path';
 import {
   isModuleId,
   MODULE_CLASSIFICATION,
+  isEffectivePersistedGrant,
   CAPABILITY_REQUIREMENTS,
   evaluateAccess,
   standardContextForTier,
@@ -490,7 +496,7 @@ describe('B12 — ratified decision matrix (GREEN CONTROL: the target every surf
     // Demand sidenav model: parent `products` granted AND child requiredTier 'growth'.
     const demandNav = (t: string) => sidenavAllows('inventory', t) && RANK[t] >= RANK.growth;
     for (const t of TIERS) {
-      expect({ t, tab: tabAllows(INVENTORY_MODULE_TABS, 'Demand', t) })
+      expect({ t, tab: tabAllows(INVENTORY_MODULE_TABS, 'Replenishment', t) })
         .toEqual({ t, tab: canonicalAllows('demand.forecasting', t) });
       expect({ t, nav: demandNav(t) })
         .toEqual({ t, nav: canonicalAllows('demand.forecasting', t) });
@@ -569,9 +575,8 @@ const HARDCODED_EMPTY_SNAPSHOT_CAPABILITY_CONTEXT =
   /snapshot:\s*\{\s*modules:\s*new\s+Set\(\s*\)\s*,\s*flags:\s*new\s+Set\(\s*\)\s*\}/;
 
 describe('P0-A2B-VERIFY-CONTRACT-02 — additive-grant cross-surface parity', () => {
-  it('GREEN CONTROL: echo-hub is a real, permanently grant-only ModuleId (never in any tier floor)', () => {
-    expect(isModuleId('echo-hub')).toBe(true);
-    expect(MODULE_CLASSIFICATION['echo-hub']).toBe('grant_only');
+  it('GREEN CONTROL: echo-hub is discontinued — never an effective persisted grant, never in any tier floor', () => {
+    expect(isEffectivePersistedGrant({ moduleKey: 'echo-hub' })).toBe(false);
     for (const t of TIERS) {
       const floorOnly = buildCommercialContext({ tier: t, snapshot: { modules: new Set(), flags: new Set() } });
       expect({ t, hasEchoHub: floorOnly.modules.has('echo-hub') }).toEqual({ t, hasEchoHub: false });

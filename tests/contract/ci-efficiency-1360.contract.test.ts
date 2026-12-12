@@ -7,11 +7,58 @@ const root = path.resolve(__dirname, '../..');
 const registry = JSON.parse(fs.readFileSync(path.join(root, 'scripts/ci/db-regression-targets.json'), 'utf8'));
 const { classifyFiles, classifyRange, lastSuccessfulCheckSha } = require('../../scripts/ci/impact-selection.js');
 const { importClosure, cutoverDependencies } = require('../../scripts/ci/cutover-impact.js');
-const { classify: classifyUi } = require('../../scripts/ci/ui-impact.js');
+const { classify: classifyUi, frontendInventory, selectFrontendTests } = require('../../scripts/ci/ui-impact.js');
 const { measure } = require('../../scripts/ci/measure-run.js');
 
 describe('CI efficiency v2 safety contract', () => {
   jest.setTimeout(30000);
+  it('registers every frontend suite and selects domain consumers without defaulting to full', () => {
+    const inventory = frontendInventory();
+    expect(inventory.files).toHaveLength(436);
+    expect(Object.keys(inventory.groups).sort()).toEqual(['core', ...registry.frontendGroups].sort());
+    const selected = selectFrontendTests(['modules/wms/src/ui/pages/WmsModuleFT2.tsx']);
+    expect(selected.mode).toBe('targeted');
+    expect(selected.files.length).toBeLessThan(inventory.files.length);
+    expect(selected.files).toContain('tests/unit/ui/wms/WmsModuleFT2.operations-lifecycle-ia.test.tsx');
+    expect(selected.files).toContain('tests/unit/ui/wms/unit-label-entry-l2.test.tsx');
+  });
+
+  it('keeps certification-mandatory suites in the inventory but selects them only when impacted', () => {
+    const { MANDATORY } = require('../../scripts/ci/ui-impact.js');
+    const inventory = frontendInventory();
+    const floorPlanning = inventory.groups['floor-planning'];
+    expect(MANDATORY).toHaveLength(11);
+    expect(MANDATORY.length + floorPlanning.length).toBe(28);
+    for (const file of [...MANDATORY, ...floorPlanning]) expect(inventory.files).toContain(file);
+    const unrelated = selectFrontendTests(['modules/alerts/src/ui/index.ts']);
+    expect(unrelated.mode).toBe('targeted');
+    for (const file of [...MANDATORY, ...floorPlanning]) expect(unrelated.files).not.toContain(file);
+    expect(selectFrontendTests(['modules/floor-planning/src/ui/index.ts']).files).toEqual(expect.arrayContaining(floorPlanning));
+  });
+
+  it('refuses ratified retired suites without a new disposition', () => {
+    const { RETIRED } = require('../../scripts/ci/ui-impact.js');
+    expect(RETIRED).toHaveLength(27);
+    for (const file of RETIRED) expect(fs.existsSync(path.join(root, file))).toBe(false);
+    for (const [key, entry] of Object.entries<any>(registry.frontendRetirements)) {
+      if (key === '_comment') continue;
+      for (const file of entry.replacement || []) expect(fs.existsSync(path.join(root, file))).toBe(true);
+    }
+  });
+
+  it('fails closed for shared UI and unknown frontend dependencies', () => {
+    expect(selectFrontendTests(['modules/ui-ft2/src/layout/FT2Row.tsx']).mode).toBe('full');
+    expect(selectFrontendTests(['apps/frontend/src/unknown/new.ts']).mode).toBe('full');
+    expect(classifyUi(['tests/unit/frontend/qzPrint.test.ts'])).toMatchObject({ frontend: true });
+  });
+
+  it('runs the selected test inventory while certification retains the full project', () => {
+    const ui = fs.readFileSync(path.join(root, '.github/workflows/ci-ui-modules.yml'), 'utf8');
+    const release = fs.readFileSync(path.join(root, '.github/workflows/ci-security.yml'), 'utf8');
+    expect(ui).toContain('ui-selected-tests.json');
+    expect(ui).toContain('--runTestsByPath "${tests[@]}"');
+    expect(release).toContain('jest --selectProjects frontend --runInBand --watchman=false');
+  });
   it('registers source-backed impact metadata for every existing regression group', () => {
     for (const [id, target] of Object.entries<any>(registry.targets)) {
       expect(target).toMatchObject({ domain: expect.any(String), sources: expect.any(Array), layer: expect.any(String) });

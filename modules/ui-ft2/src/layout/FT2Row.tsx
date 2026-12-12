@@ -46,9 +46,8 @@ type LayoutChildProps = {
  * Mirrors FT2Panel development instrumentation to allow
  * development-only instrumentation inside FT2Row.
  */
-const __DEV__ =
-  typeof import.meta !== 'undefined' &&
-  (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV === true;
+declare const process: { env: { NODE_ENV?: string } };
+const __DEV__ = process.env.NODE_ENV !== 'production';
 
 export type FT2RowIntent =
   | 'kpi'

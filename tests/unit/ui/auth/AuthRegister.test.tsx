@@ -35,7 +35,7 @@ describe('AuthRegister UI invariants', () => {
   it('blocks submission when required fields are missing', async () => {
     renderRegister();
 
-    fireEvent.click(screen.getByRole('button', { name: /sign up/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^continue/i }));
 
     await waitFor(() => {
       expect(axiosInstance.post).not.toHaveBeenCalled();
@@ -45,15 +45,15 @@ describe('AuthRegister UI invariants', () => {
   it('requires Terms & Conditions to be checked', async () => {
     renderRegister();
 
-    fireEvent.change(screen.getByLabelText(/first name/i), {
+    fireEvent.change(screen.getByPlaceholderText(/first name/i), {
     target: { value: 'Owner' },
     });
 
-    fireEvent.change(screen.getByLabelText(/last name/i), {
+    fireEvent.change(screen.getByPlaceholderText(/last name/i), {
     target: { value: 'User' },
     });
 
-    fireEvent.change(screen.getByLabelText(/email/i), {
+    fireEvent.change(screen.getByPlaceholderText(/work email/i), {
       target: { value: 'owner@test.com' },
     });
     const passwordInput = document.querySelector(
@@ -64,7 +64,7 @@ describe('AuthRegister UI invariants', () => {
     target: { value: 'StrongPassword123!' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /sign up/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^continue/i }));
 
     await waitFor(() => {
       expect(axiosInstance.post).not.toHaveBeenCalled();
@@ -86,15 +86,15 @@ describe('AuthRegister UI invariants', () => {
 
     renderRegister();
 
-    fireEvent.change(screen.getByLabelText(/first name/i), {
+    fireEvent.change(screen.getByPlaceholderText(/first name/i), {
     target: { value: 'Owner' },
     });
 
-    fireEvent.change(screen.getByLabelText(/last name/i), {
+    fireEvent.change(screen.getByPlaceholderText(/last name/i), {
     target: { value: 'User' },
     });
 
-    fireEvent.change(screen.getByLabelText(/email/i), {
+    fireEvent.change(screen.getByPlaceholderText(/work email/i), {
       target: { value: 'owner@test.com' },
     });
     const passwordInput = document.querySelector(
@@ -106,7 +106,7 @@ describe('AuthRegister UI invariants', () => {
     });
     fireEvent.click(screen.getByLabelText(/terms/i));
 
-    fireEvent.click(screen.getByRole('button', { name: /sign up/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^continue/i }));
 
     await waitFor(() => {
     expect(localStorage.getItem('accessToken')).toBeNull();
@@ -124,15 +124,15 @@ describe('AuthRegister UI invariants', () => {
 
     renderRegister();
 
-    fireEvent.change(screen.getByLabelText(/first name/i), {
+    fireEvent.change(screen.getByPlaceholderText(/first name/i), {
         target: { value: 'Owner' },
     });
 
-    fireEvent.change(screen.getByLabelText(/last name/i), {
+    fireEvent.change(screen.getByPlaceholderText(/last name/i), {
         target: { value: 'User' },
     });
 
-    fireEvent.change(screen.getByLabelText(/email/i), {
+    fireEvent.change(screen.getByPlaceholderText(/work email/i), {
       target: { value: 'owner@test.com' },
     });
     const passwordInput = document.querySelector(
@@ -144,7 +144,7 @@ describe('AuthRegister UI invariants', () => {
     });
     fireEvent.click(screen.getByLabelText(/terms/i));
 
-    fireEvent.click(screen.getByRole('button', { name: /sign up/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^continue/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/email already in use/i)).toBeInTheDocument();

@@ -91,6 +91,9 @@ jest.mock('components/UpgradePrompt', () => ({
 import TopnavbarContent from 'layouts/AppLayout/TopnavbarContent';
 import SidenavContent from '../../../../apps/frontend/src/layouts/AppLayout/SidenavContent';
 
+// SF-CI-EFFICIENCY-002 F: shared shell-child stubs (see __fixtures__/shellStubs).
+jest.mock('components/ShopifyConnectionBadge/ShopifyConnectionBadge', () => require('../__fixtures__/shellStubs').shopifyConnectionBadge);
+
 function renderTopnav() {
   return render(
     <MemoryRouter initialEntries={['/overview']}>

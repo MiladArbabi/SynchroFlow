@@ -37,8 +37,7 @@ function props(overrides: Record<string, unknown> = {}) {
 }
 
 function openReconcile() {
-  fireEvent.click(screen.getByRole('button', { name: 'Free Scan' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Free Scan' })).getByRole('button', { name: 'Reconcile Inventory' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Count tasks \(1\)$/i }));
 }
 
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });

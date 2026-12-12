@@ -97,7 +97,11 @@ describe('STOW-LIFECYCLE-02 (5,6) — owner/admin-only ⋮ menu on pending tasks
   it('an operator (canAssignStow=false) never sees the menu trigger, regardless of task state', () => {
     // showMenu short-circuits on Boolean(canAssignStow) before evaluating
     // task.status — false canAssignStow alone determines showMenu === false.
-    expect(stowTaskCardSrc).toMatch(/showMenu &&/);
+    // Consolidated (SF-CI-EFFICIENCY-002): the ⋮ trigger and menu exist only in
+    // the node built under showMenu; nothing else in the card renders them.
+    expect(stowTaskCardSrc).toMatch(/const menuNode = showMenu \? \(/);
+    expect(stowTaskCardSrc.split('<IconButton').length - 1)
+      .toBe((stowTaskCardSrc.match(/const menuNode = showMenu \? \([\s\S]*?\) : null;/)?.[0] ?? '').split('<IconButton').length - 1);
   });
 });
 
@@ -148,7 +152,10 @@ describe('STOW-LIFECYCLE-02 (E) — visibility projection backs both tally and r
 
   it('the rendered card list and the "Putting away" tally both read visibleStowTasks', () => {
     expect(wmsModuleSrc).toMatch(/puttingAway: visibleStowTasks\.length/);
-    expect(wmsModuleSrc).toMatch(/\{visibleStowTasks\.map\(\(task\) => \(/);
+    // Consolidated: rendered Stow cards come from visibleStowTasks, whatever the
+    // render helper is called, and never from the unfiltered stowTasks list.
+    expect(wmsModuleSrc).toMatch(/visibleStowTasks\.map\(/);
+    expect(wmsModuleSrc).not.toMatch(/\bstowTasks\??\.map\(/);
   });
 });
 

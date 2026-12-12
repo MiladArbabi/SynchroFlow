@@ -1,5 +1,116 @@
 {
   "_comment": "Canonical CI regression inventory. targets are safe development allowlist commands and source-backed dependency metadata; certificationInventory preserves every full-security Jest group. OAuth and live RLS require their dedicated full-certification steps.",
+  "frontendGroups": [
+    "activation",
+    "alerts",
+    "api",
+    "auth",
+    "billing",
+    "commercial-access",
+    "components",
+    "contexts",
+    "floor-planning",
+    "ft1",
+    "ft2",
+    "hooks",
+    "layouts",
+    "lifecycle",
+    "navigation",
+    "operational-episode",
+    "ops-console",
+    "order-nexus",
+    "orders",
+    "overview",
+    "pages",
+    "problem-center",
+    "products",
+    "returns",
+    "routes",
+    "routing",
+    "settings",
+    "shared",
+    "suppliers-portal",
+    "utils",
+    "wiring",
+    "wms"
+  ],
+  "frontendRetirements": {
+    "_comment": "Ratified SF-CI-EFFICIENCY-002 D1-D3 retirements. Listed files must not return to the inventory without a new disposition; replacements name the retained guarantee.",
+    "finances-ft2-deprecated": {
+      "decision": "D1",
+      "replacement": null,
+      "files": [
+        "tests/unit/ui/finances/FinancesModuleFT2.test.tsx",
+        "tests/unit/ui/ft2/FinancesFT2Page.dateRange.wiring.test.tsx",
+        "tests/unit/ui/ft2/FinancesFT2Page.dateRange.presetAuthority.test.tsx",
+        "tests/unit/ui/pages/finances/useFinancesFt2Adapter.test.ts"
+      ]
+    },
+    "customers-ft2-deprecated": {
+      "decision": "D2",
+      "replacement": null,
+      "files": [
+        "tests/unit/ui/customers/CustomersModuleFT2.test.tsx",
+        "tests/unit/ui/ft2/CustomersFT2Page.dateRange.wiring.test.tsx",
+        "tests/unit/ui/ft2/CustomersFT2Page.dateRange.presetAuthority.test.tsx",
+        "tests/unit/ui/pages/customers/useCustomersFt2Adapter.test.ts"
+      ]
+    },
+    "frontend-lifecycle-promotion-superseded": {
+      "decision": "D3",
+      "replacement": [
+        "tests/unit/ui/lifecycle/reducer/lifecycleReducer.backend-authority.test.ts",
+        "tests/unit/ui/lifecycle/reducer/lifecycleReducer.authority.test.ts",
+        "tests/unit/ui/lifecycle/LifecycleProvider.ft2-hard-refresh.test.tsx",
+        "tests/unit/ui/lifecycle/LifecycleProvider.ft2-restore.test.tsx"
+      ],
+      "files": [
+        "tests/unit/ui/lifecycle/lifecycleReducer.ft1-promotion.test.ts",
+        "tests/unit/ui/lifecycle/lifecycleReducer.ft2-restore.test.ts",
+        "tests/unit/ui/lifecycle/lifecycleReducer.ft2-seal.test.ts",
+        "tests/unit/ui/lifecycle/lifecycleReducer.invariants.test.ts",
+        "tests/unit/ui/lifecycle/lifecycleReducer.reset-semantics.test.ts",
+        "tests/unit/ui/lifecycle/lifecycleReducer.test.ts",
+        "tests/unit/ui/lifecycle/reducer/lifecycleReducer.ft0.test.ts",
+        "tests/unit/ui/lifecycle/reducer/lifecycleReducer.ft1.test.ts",
+        "tests/unit/ui/lifecycle/reducer/lifecycleReducer.ft2.test.ts",
+        "tests/unit/ui/lifecycle/lifecycleEffects.ft1-skip-dwell.test.ts",
+        "tests/unit/ui/lifecycle/deriveInitialLifecycleState.hydration.test.ts",
+        "tests/unit/ui/lifecycle/deriveInitialLifecycleState.test.ts"
+      ]
+    },
+    "page-level-ft2-switching-superseded": {
+      "decision": "D3",
+      "replacement": [
+        "tests/unit/ui/lifecycle/LifecycleRouteHost.phase-route-authority.test.tsx"
+      ],
+      "files": [
+        "tests/unit/ui/lifecycle/OrdersPage.ft2-data-does-not-upgrade.test.tsx",
+        "tests/unit/ui/lifecycle/OrdersPage.ft2-route-authority.test.tsx",
+        "tests/unit/ui/lifecycle/ShopLifecycleGate.ft2-routing.test.tsx"
+      ]
+    },
+    "deleted-orders-timeseries-adapter": {
+      "decision": "authorized",
+      "replacement": [
+        "tests/unit/ui/pages/orders/useOrdersFt2Adapter.test.ts"
+      ],
+      "files": [
+        "tests/unit/ui/orders/useOrdersFt2FactsAdapter.test.ts"
+      ]
+    },
+    "obsolete-date-range-ui": {
+      "decision": "D8",
+      "replacement": [
+        "tests/unit/ui/ft2/ProductsFT2Page.dateRange.presetAuthority.test.tsx"
+      ],
+      "files": [
+        "tests/unit/ui/ft2/OrdersFT2Page.dateRange.wiring.test.tsx",
+        "tests/unit/ui/ft2/OrdersFT2Page.dateRange.presetAuthority.test.tsx",
+        "tests/unit/ui/ft2/ProductsFT2Page.dateRange.wiring.test.tsx"
+      ]
+    }
+  },
   "targets": {
     "fresh-install": {
       "job": "rls-security",

@@ -77,6 +77,9 @@ jest.mock('components/ThemeToggle', () => ({
 
 import SidenavContent from 'layouts/AppLayout/SidenavContent';
 
+// SF-CI-EFFICIENCY-002 F: shared shell-child stubs (see __fixtures__/shellStubs).
+jest.mock('components/ShopifyConnectionBadge/ShopifyConnectionBadge', () => require('../__fixtures__/shellStubs').shopifyConnectionBadge);
+
 function LocationProbe() {
   const location = useLocation();
   const state = location.state as

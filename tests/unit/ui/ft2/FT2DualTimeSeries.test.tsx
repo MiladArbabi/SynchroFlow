@@ -71,7 +71,7 @@ describe('FT2DualTimeSeries', () => {
     );
 
     expect(
-      screen.getByTestId('ft2-empty-state')
+      document.querySelector('[data-ft2-empty-state="true"]')
     ).toBeInTheDocument();
   });
 

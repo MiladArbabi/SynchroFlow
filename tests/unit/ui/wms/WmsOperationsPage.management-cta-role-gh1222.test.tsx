@@ -18,7 +18,7 @@
 // the HTTP boundary and UpgradePrompt rendering.
 
 import React, { type ReactNode } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -34,7 +34,7 @@ jest.mock('api/axiosConfig', () => ({
   axiosInstance: { get: jest.fn(), post: jest.fn(), patch: jest.fn() },
 }));
 jest.mock('contexts/AuthContext', () => ({
-  useAuth: () => ({ user: { id: 3, role: mockRole } }),
+  useAuth: () => ({ user: { id: 3, shop_id: 7, role: mockRole } }),
 }));
 jest.mock('components/UpgradePrompt', () => ({
   UpgradePrompt: (props: { open?: boolean; featureName?: string }) => (props.open
@@ -75,6 +75,11 @@ jest.mock('hooks/useSpotlight', () => ({
   useSpotlight: () => ({ isDismissed: true, isLoading: false, dismiss: jest.fn() }),
 }));
 jest.mock('@lasyncro/wms', () => ({
+  // Pick / problem-bin pending recovery are real page dependencies of
+  // WmsOperationsPage (shop/user-scoped stores); keep them actual.
+  ...jest.requireActual('../../../../modules/wms/src/ui/pickPendingRecovery'),
+  ...jest.requireActual('../../../../modules/wms/src/ui/problemBinPendingRecovery'),
+  isUncertainPickOutcome: jest.requireActual('../../../../modules/wms/src/ui/pages/PickSessionPage').isUncertainPickOutcome,
   WmsModuleFT2: jest.requireActual('../../../../modules/wms/src/ui/pages/WmsModuleFT2').default,
   useOfflineScanQueue: () => ({ isOnline: true, queuedCount: 0, submitScan: jest.fn() }),
   useWebPush: jest.fn(),
@@ -130,7 +135,15 @@ async function renderOperations(role: Role, path = '/wms') {
   await settle();
 }
 
-const reconcileButton = () => screen.queryByRole('button', { name: /Reconcile inventory/ });
+async function renderReconcileLauncher(role: Role) {
+  await renderOperations(role);
+  fireEvent.click(screen.getByRole('button', { name: /^Free Scan$/i }));
+  expect(await screen.findByRole('dialog', { name: 'Free Scan' })).toBeInTheDocument();
+}
+
+const reconcileButton = () => within(
+  screen.getByRole('dialog', { name: 'Free Scan' })
+).getByRole('button', { name: /^Reconcile Inventory$/i });
 const isUsable = (el: HTMLElement | null) => el !== null && !(el as HTMLButtonElement).disabled;
 
 /** Open the Reconcile dialog when (and only when) the CTA is usable. */
@@ -144,19 +157,19 @@ async function openReconcileIfUsable() {
 
 describe('GH-1222 G — OPERATOR receives no management CTAs', () => {
   it('G1 EXPECTED RED: operator has no usable "Reconcile inventory" management CTA', async () => {
-    await renderOperations('operator');
+    await renderReconcileLauncher('operator');
     expect(isUsable(reconcileButton())).toBe(false);
   });
 
   it('G2 EXPECTED RED: operator cannot reach the "Set up bins" management CTA', async () => {
-    await renderOperations('operator');
+    await renderReconcileLauncher('operator');
     await openReconcileIfUsable();
     expect(screen.queryByRole('button', { name: 'Set up bins' })).toBeNull();
   });
 
   it('G3 EXPECTED RED: operator sees no commercial upsell for the role-forbidden recount management action', async () => {
     mockRecountLocked = true;
-    await renderOperations('operator');
+    await renderReconcileLauncher('operator');
 
     const btn = reconcileButton();
     if (btn) {
@@ -172,7 +185,7 @@ describe('GH-1222 G — OWNER / ADMIN retain management CTAs', () => {
   it.each(['owner', 'admin'] as const)(
     'G4 GREEN CONTROL: %s has a usable "Reconcile inventory" CTA that reaches "Set up bins"',
     async (role) => {
-      await renderOperations(role);
+      await renderReconcileLauncher(role);
       expect(isUsable(reconcileButton())).toBe(true);
 
       await openReconcileIfUsable();
@@ -182,7 +195,7 @@ describe('GH-1222 G — OWNER / ADMIN retain management CTAs', () => {
 
   it('G5 GREEN CONTROL: owner on a recount-locked plan still gets the existing Core upsell', async () => {
     mockRecountLocked = true;
-    await renderOperations('owner');
+    await renderReconcileLauncher('owner');
 
     fireEvent.click(reconcileButton() as HTMLElement);
     await settle();

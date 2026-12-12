@@ -38,10 +38,10 @@ test('recognized location after product 404 is read-only and never replaces the 
 });
 test.each([
  [404,'FREE_STOW_PRODUCT_NOT_FOUND','Product not found. Scan a product barcode or unit label.'],
- [409,'FREE_STOW_STOCK_RESERVED','Stock is reserved for another task.'],
+ [409,'FREE_STOW_STOCK_RESERVED','This stock is reserved for another task. Move available stock instead.'],
  [403,'FORBIDDEN','You do not have permission to move stock.'],
  [500,'INTERNAL_ERROR','Could not verify this scan. Try again.'],
- [409,'FREE_STOW_COHORT_INDIVIDUAL_SCAN_REQUIRED','Scan unit label.'],
+ [409,'FREE_STOW_COHORT_INDIVIDUAL_SCAN_REQUIRED','Scan the individual unit label.'],
 ])('preview errors %s/%s are contextual and never submit',async(status,code,message)=>{
  const r=recovery();await selectSource(r);r.preview.mockRejectedValue(Object.assign(new Error(`Request failed with status code ${status}`),{response:{status,data:{error:code}}}));scan('UNKNOWN');expect(await screen.findByRole('alert')).toHaveTextContent(message);expect(screen.queryByText(/Request failed/)).not.toBeInTheDocument();expect(r.submit).not.toHaveBeenCalled();await waitFor(()=>expect(screen.getByRole('textbox',{name:code==='FREE_STOW_COHORT_INDIVIDUAL_SCAN_REQUIRED'?'Scan unit label':'Scan product'})).toHaveFocus());
 });

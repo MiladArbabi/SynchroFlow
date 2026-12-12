@@ -12,6 +12,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import OverviewPageFT2 from 'pages/ft2-pages/OverviewFT2Page';
 
+// SF-CI-EFFICIENCY-002 F: shared shell-child stubs (see __fixtures__/shellStubs).
+jest.mock('hooks/useActivationChecklist', () => require('../__fixtures__/shellStubs').activationChecklist);
+
 const mockNavigate = jest.fn();
 const mockUseMorningBriefSnapshot = jest.fn();
 const mockRefreshMorningBrief = jest.fn();
@@ -32,6 +35,8 @@ const mockOverviewModuleFT2 = jest.fn((props: Record<string, unknown>) => (
 
 jest.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
+  useSearchParams: () => [new URLSearchParams(), jest.fn()],
+  useLocation: () => ({ pathname: '/overview', search: '', hash: '', state: null }),
 }));
 
 jest.mock('@lasyncro/overview', () => ({
@@ -54,7 +59,7 @@ jest.mock('contexts/AuthContext', () => ({
 }));
 
 jest.mock('contexts/EntitlementsContext', () => ({
-  useEntitlements: () => ({
+  useEntitlements: () => require('../__fixtures__/shellStubs').entitlements({
     displayCurrency: 'USD',
     tier: 'scale',
     hasResolved: true,
@@ -159,6 +164,12 @@ jest.mock('../../../../apps/frontend/src/hooks/useIdleAlerts', () => ({
   }),
 }));
 
+// OV-ADDR: address-resolution session hooks added to Overview after OV-UX-18;
+// closed session (not requested) keeps this suite on the refresh boundary.
+jest.mock('pages/orders/useAddressResolutionOrders', () => ({
+  useAddressResolutionOrders: () => ({ data: undefined, isLoading: false, isError: false }),
+  useInvalidateAddressResolutionOrders: () => jest.fn(),
+}));
 jest.mock('pages/problem-center/useProblemCenter', () => ({
   useProblemCenter: () => ({
     data: { tasks: [] },

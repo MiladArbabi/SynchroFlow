@@ -3,6 +3,9 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import TopnavbarContent from 'layouts/AppLayout/TopnavbarContent';
 
+// SF-CI-EFFICIENCY-002 F: full-shape entitlements (useCommercialAccess reads snapshot/hasResolved).
+jest.mock('contexts/EntitlementsContext', () => ({ useEntitlements: () => require('../__fixtures__/shellStubs').entitlements({ tier: 'growth' }) }));
+
 const mockNavigate = jest.fn();
 let mockRole = 'owner';
 let mockUsage: any = null;

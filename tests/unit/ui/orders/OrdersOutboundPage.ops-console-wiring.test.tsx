@@ -27,9 +27,12 @@ jest.mock('@lasyncro/shared/ui', () => {
   const { OperationalContextShell } = jest.requireActual(
     '../../../../modules/shared/src/ui/OperationalContextShell'
   );
+  // FilterChipGroup is a real page dependency (filter chips); keep it actual.
+  const { FilterChipGroup } = jest.requireActual('../../../../modules/shared/src/ui/FilterChipGroup');
   return {
     __esModule: true,
     OperationalContextShell,
+    FilterChipGroup,
     EntityDetailModal: ({ children }: any) => React.createElement(React.Fragment, {}, children),
     PulseCard: ({ title }: any) => React.createElement('section', {}, React.createElement('h2', {}, title)),
   };

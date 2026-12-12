@@ -27,7 +27,7 @@ describe('FT2Stat', () => {
 
   test('renders empty state when value is null', () => {
     renderWithTheme(<FT2Stat value={null} />);
-    expect(screen.getByTestId('ft2-empty-state')).toBeInTheDocument();
+    expect(document.querySelector('[data-ft2-empty-state="true"]')).toBeInTheDocument();
   });
 
   test('is deterministic across renders', () => {

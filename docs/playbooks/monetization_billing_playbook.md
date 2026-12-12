@@ -240,6 +240,13 @@ Finances, Cash Flow, and Margin remain **PAUSED**, not deprecated. Their
 implementation and historical schema/data are intentionally preserved for a
 possible future product review.
 
+> **Superseded for Finances FT2 (2026-12-12, owner disposition D1,
+> SF-CI-EFFICIENCY-002):** the Finances FT2 merchant surface is **DEPRECATED**,
+> not paused, and is not expected to return. Its obsolete regression coverage is
+> retired (`scripts/ci/db-regression-targets.json` → `frontendRetirements`).
+> Component/module removal is deferred under #1362. Cash Flow and Margin status
+> is unchanged by this disposition.
+
 The immediate containment slice removed merchant-facing runtime reachability:
 
 - `/api/v1/modules/finances` is no longer mounted;
@@ -4211,12 +4218,12 @@ Tier order is unchanged: `starter < core < growth < scale`.
 
 | Area | Status | Meaning |
 |---|---|---|
-| Finances | **PAUSED** | withdrawn from sale, **may return in a future release** |
+| Finances (FT2) | **DEPRECATED** (owner D1, 2026-12-12) | not expected to return; removal deferred under #1362 |
 | Customers | **DEPRECATED** | not expected to return |
 | Specter | **DISCONTINUED / RETIRED** | runtime gutted by COMMERCIAL-DEAD-SURFACE-01D-2 |
 
 The distinction is load-bearing: it decides whether cleanup should ever be
-scheduled. **Finances must never be described as permanently deprecated.**
+scheduled. *(Superseded 2026-12-12 by owner disposition D1: Finances FT2 is deprecated. Cash Flow and Margin keep their prior status.)*
 
 `CapabilityStatus` is now `active | paused | deprecated | legacy | disabled`
 (`legacy` kept as a compatibility alias). Paused and deprecated entries carry **no

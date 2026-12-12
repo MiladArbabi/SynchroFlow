@@ -64,12 +64,19 @@ jest.mock('../../../../apps/frontend/src/pages/ft2-pages/WmsOperationsPage', () 
     },
   };
 });
+jest.mock('../../../../apps/frontend/src/pages/ft2-pages/FreeScanPage', () => ({
+  __esModule: true,
+  default: () => <div data-testid="free-scan" />,
+}));
 jest.mock('../../../../apps/frontend/src/pages/ft2-pages/WmsAnalyticsPage', () => ({
   __esModule: true,
   default: () => null,
 }));
 
 import WmsFT2Page from '../../../../apps/frontend/src/pages/ft2-pages/WmsFT2Page';
+
+// SF-CI-EFFICIENCY-002 F: shared shell-child stubs (see __fixtures__/shellStubs).
+jest.mock('pages/problem-center/useProblemCenterAccess', () => require('../__fixtures__/shellStubs').problemCenterAccess);
 
 const ALLOW = { allowed: true, reason: 'ALLOWED' };
 const DENY = { allowed: false, reason: 'TIER_TOO_LOW', requiredTier: 'core' };
@@ -97,11 +104,13 @@ beforeEach(() => {
 });
 
 describe('STOW-UX-01 — floor data is acquired only with entitlement', () => {
+  // Current contract: Warehouse is gated by warehouse.free_scan, so a denied
+  // warehouse.operations redirects /wms to Free Scan instead of a paywall.
   it('warehouse.operations denied: the page never mounts and no floor data is requested', async () => {
     mockDecide = (id) => (id === 'warehouse.operations' ? DENY : ALLOW);
     renderWms();
 
-    expect(await screen.findByTestId('upgrade-prompt')).toBeInTheDocument();
+    expect(await screen.findByTestId('free-scan')).toBeInTheDocument();
     expect(screen.queryByTestId('wms-operations')).not.toBeInTheDocument();
     expect(mockGet).not.toHaveBeenCalled();
   });

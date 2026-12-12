@@ -34,9 +34,9 @@ jest.mock('api/axiosConfig', () => ({ axiosInstance: {
   patch: jest.fn().mockResolvedValue({ data: {} }),
 } }));
 jest.mock('contexts/AuthContext', () => ({
-  useAuth: () => ({ user: { id: 3, role: mockRole } }),
+  useAuth: () => ({ user: { id: 3, shop_id: 1, role: mockRole } }),
   // Canonical entity bodies read role through the context (fail closed).
-  AuthContext: jest.requireActual('react').createContext({ get user() { return { id: 3, role: mockRole }; } }),
+  AuthContext: jest.requireActual('react').createContext({ get user() { return { id: 3, shop_id: 1, role: mockRole }; } }),
 }));
 jest.mock('components/UpgradePrompt', () => ({ UpgradePrompt: () => null }));
 jest.mock('pages/wms/useWms', () => ({ useWms: () => mockWms }));
@@ -56,6 +56,11 @@ jest.mock('pages/wms/useReadyToPack', () => ({ useReadyToPack: () => mockReadyTo
 jest.mock('pages/floor-planning/useWarehouseGrid', () => ({ useWarehouseGrid: () => ({ data: { locations: [] } }) }));
 jest.mock('hooks/useSpotlight', () => ({ useSpotlight: () => ({ isDismissed: true, dismiss: jest.fn() }) }));
 jest.mock('@lasyncro/wms', () => ({
+  // Pick / problem-bin pending recovery are real page dependencies of
+  // WmsOperationsPage (shop/user-scoped stores); keep them actual.
+  ...jest.requireActual('../../../../modules/wms/src/ui/pickPendingRecovery'),
+  ...jest.requireActual('../../../../modules/wms/src/ui/problemBinPendingRecovery'),
+  isUncertainPickOutcome: jest.requireActual('../../../../modules/wms/src/ui/pages/PickSessionPage').isUncertainPickOutcome,
   WmsModuleFT2: jest.requireActual('../../../../modules/wms/src/ui/pages/WmsModuleFT2').default,
   useOfflineScanQueue: () => ({ isOnline: true, queuedCount: 0, submitScan: mockSubmitScan }),
   useWebPush: jest.fn(), WmsConnectionBadge: () => null,
@@ -500,7 +505,7 @@ describe('OWNER-PIPELINE-01 — Owner/Admin default five-stage pipeline overview
 });
 
 describe('OWNER-PIPELINE-02 — Pick and Pack entry from the pipeline keep existing claim/custody semantics', () => {
-  it('Pack stage: ready → Start packing, same owner → Resume packing, other owner → static Packing in progress; entering Pack performs no Pack mutation', async () => {
+  it('Pack stage: ready and packing batches offer order selection without Pack mutation', async () => {
     renderOperationsAs('owner', lifecycleWms(), readyOrders);
     const pack = stageRegion('Pack');
     const ready = within(pack).getByRole('article', { name: batchName(READY_ID) });
@@ -509,9 +514,8 @@ describe('OWNER-PIPELINE-02 — Pick and Pack entry from the pipeline keep exist
 
     const start = within(ready).getByRole('button', { name: /^start packing\s*→?$/i });
     expect(start).toBeEnabled();
-    expect(within(own).getByRole('button', { name: /^resume packing\s*→?$/i })).toBeEnabled();
-    expect(within(other).getByText('Packing in progress')).toBeInTheDocument();
-    expect(within(other).queryAllByRole('button')).toHaveLength(0);
+    expect(within(own).getByRole('button', { name: /^choose pack order/i })).toBeEnabled();
+    expect(within(other).getByRole('button', { name: /^choose pack order/i })).toBeEnabled();
 
     await act(async () => { fireEvent.click(start); });
     // Navigation-only handoff of the exact batch; no claim, scan, completion or shipment write.
@@ -535,11 +539,23 @@ describe('OWNER-PIPELINE-02 — Pick and Pack entry from the pipeline keep exist
     serveLineItems();
     renderOperationsAs('owner', lifecycleWms(), readyOrders);
     const picking = within(stageRegion('Pick')).getByRole('article', { name: batchName(PICKING_ID) });
+    (axiosInstance.post as jest.Mock).mockResolvedValueOnce({
+      data: {
+        pick_batch_id: PICKING_ID,
+        status: 'picking',
+        pick_claim_generation: 'existing-generation',
+        custody_ack_required: false,
+        units_picked: 0,
+        takeover: null,
+      },
+    });
     fireEvent.click(within(picking).getByRole('button', { name: /^continue picking/i }));
     expect(await screen.findByPlaceholderText(/^scan location$/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^start picking/i })).not.toBeInTheDocument();
     expect(param('batchId')).toBe(PICKING_ID);
-    expect(axiosInstance.post).not.toHaveBeenCalled();
+    expect((axiosInstance.post as jest.Mock).mock.calls).toEqual([
+      [`/api/v1/wms/batch/${PICKING_ID}/claim`, { resume_only: true }],
+    ]);
   });
 });
 
@@ -603,7 +619,7 @@ describe('OPERATOR-SHELL-01 — Operator task-focused shell', () => {
     expect(screen.getByRole('region', { name: /^current work$/i })).toBeInTheDocument();
   });
 
-  it('Up Next entry opens the Pick Brief without claiming; current work resumes without claiming', async () => {
+  it('Up Next opens the Pick Brief without claiming; current work verifies existing custody', async () => {
     serveLineItems();
     const first = renderOperationsAs('operator', { data: { batches: operatorBatches() } });
     const next = within(screen.getByRole('region', { name: /^up next$/i })).getAllByRole('article')[0];
@@ -614,10 +630,22 @@ describe('OPERATOR-SHELL-01 — Operator task-focused shell', () => {
 
     renderOperationsAs('operator', { data: { batches: operatorBatches() } });
     const current = within(screen.getByRole('region', { name: /^current work$/i })).getByRole('article', { name: batchName(PICKING_ID) });
+    (axiosInstance.post as jest.Mock).mockResolvedValueOnce({
+      data: {
+        pick_batch_id: PICKING_ID,
+        status: 'picking',
+        pick_claim_generation: 'existing-generation',
+        custody_ack_required: false,
+        units_picked: 0,
+        takeover: null,
+      },
+    });
     fireEvent.click(within(current).getByRole('button', { name: /^continue picking/i }));
     expect(await screen.findByPlaceholderText(/^scan location$/i)).toBeInTheDocument();
     expect(param('batchId')).toBe(PICKING_ID);
-    expect(axiosInstance.post).not.toHaveBeenCalled();
+    expect((axiosInstance.post as jest.Mock).mock.calls).toEqual([
+      [`/api/v1/wms/batch/${PICKING_ID}/claim`, { resume_only: true }],
+    ]);
   });
 });
 

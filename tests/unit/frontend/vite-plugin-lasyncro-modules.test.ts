@@ -24,7 +24,7 @@ function invokeConfigResolved(
 }
 
 // ─────────────────────────────────────────────
-// fs mock — package.json–only world
+// fs mock — registered ModuleEntry packages
 // ─────────────────────────────────────────────
 jest.mock('fs', () => {
   const realFs = jest.requireActual('fs');
@@ -42,6 +42,8 @@ jest.mock('fs', () => {
         '.': './dist/index.js',
       },
     }),
+    '/repo/modules/order-nexus/src/ui/ModuleEntry.tsx': 'export default {}',
+    '/repo/modules/shared/src/ui/ModuleEntry.ts': 'export default {}',
   };
 
   return {
@@ -80,12 +82,12 @@ const mockImportSpy = jest.fn();
 jest.mock('@lasyncro/order-nexus', () => {
   mockImportSpy('@lasyncro/order-nexus');
   return { default: { id: 'order-nexus' } };
-});
+}, { virtual: true });
 
 jest.mock('@lasyncro/shared', () => {
   mockImportSpy('@lasyncro/shared');
   return { default: { id: 'shared' } };
-});
+}, { virtual: true });
 
 // ─────────────────────────────────────────────
 // System under test
@@ -98,12 +100,12 @@ function loadVirtualModule(plugin: any): string {
   return plugin.load(resolvedId);
 }
 
-describe('vite-plugin-lasyncro-modules (RED)', () => {
+describe('vite-plugin-lasyncro-modules', () => {
   beforeEach(() => {
     mockImportSpy.mockClear();
   });
 
-  test('discovers modules via package.json only (no src scanning)', () => {
+  test('discovers only registered ModuleEntry packages', () => {
     const plugin = lasyncroModulesPlugin();
 
     invokeConfigResolved(plugin, { root: '/repo/apps/frontend' });
@@ -114,7 +116,7 @@ describe('vite-plugin-lasyncro-modules (RED)', () => {
     expect(code).toContain("id: 'order-nexus'");
     expect(code).toContain("id: 'shared'");
 
-    // HARD FAIL CONDITIONS
+    // Generated imports resolve package exports, never source paths.
     expect(code).not.toContain('/src/');
     expect(code).not.toContain('ModuleEntry');
     expect(code).not.toContain('modules/');
@@ -127,10 +129,14 @@ describe('vite-plugin-lasyncro-modules (RED)', () => {
 
     const code = loadVirtualModule(plugin);
 
-    // Execute virtual module
+    // Vite consumes ESM; translate only the module syntax for Jest's CJS
+    // evaluator while retaining the generated package import targets.
+    const cjs = code
+      .replace('export default', 'exports.default =')
+      .replace(/import\('([^']+)'\)/g, 'Promise.resolve(require("$1"))');
     const exports: any = {};
     // eslint-disable-next-line no-new-func
-    new Function('exports', 'require', code)(exports, require);
+    new Function('exports', 'require', cjs)(exports, require);
 
     const modules = exports.default;
     expect(Array.isArray(modules)).toBe(true);

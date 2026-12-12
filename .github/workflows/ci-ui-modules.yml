@@ -64,4 +64,9 @@ jobs:
       # and 21 Floor Planning / Stow tests previously named below.
       - name: Run frontend regressions
         if: steps.impact.outputs.frontend == 'true'
-        run: npx --no-install jest --selectProjects frontend --runInBand --watchman=false
+        run: |
+          set -euo pipefail
+          node -e 'for (const file of require(process.argv[1])) console.log(file)' "$RUNNER_TEMP/ui-selected-tests.json" > "$RUNNER_TEMP/ui-selected-tests.txt"
+          mapfile -t tests < "$RUNNER_TEMP/ui-selected-tests.txt"
+          if [ "${#tests[@]}" -eq 0 ]; then echo 'UI selection is empty'; exit 1; fi
+          npx --no-install jest --selectProjects frontend --runInBand --watchman=false --runTestsByPath "${tests[@]}"

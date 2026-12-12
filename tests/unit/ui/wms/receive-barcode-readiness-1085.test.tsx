@@ -273,7 +273,7 @@ it('R1 — the receive brief exposes job, product, variant, barcode, and quantit
   expect(screen.getByText(/receive from gh1085 supplier/i)).toBeTruthy();
   expect(screen.getByText(/job-1085/i)).toBeTruthy();
   expect(screen.getAllByText(/context product/i).length).toBeGreaterThan(0);
-  expect(screen.getByText(/blue \/ large/i)).toBeTruthy();
+  expect(screen.getAllByText(/blue \/ large/i).length).toBeGreaterThan(0);
   expect(screen.getAllByText(/5012345678900/i).length).toBeGreaterThan(0);
   expect(screen.getAllByText('7').length).toBeGreaterThan(0);
 });

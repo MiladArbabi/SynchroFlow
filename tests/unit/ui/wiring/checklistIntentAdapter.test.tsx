@@ -26,14 +26,12 @@ describe('Checklist intent adapter → analytics', () => {
     });
 
     expect(mockEmit).toHaveBeenCalledTimes(1);
-    expect(mockEmit).toHaveBeenCalledWith({
-      event: 'ui.intent',
-      payload: {
-        action: 'task_click:sync-orders',
-        surface: 'ft1_checklist',
-        moduleId: 'order-nexus',
-        taskId: "sync-orders"
-      },
+    // useUiEvents().emit(event, payload) — current two-argument signature.
+    expect(mockEmit).toHaveBeenCalledWith('ui.intent', {
+      action: 'task_click:sync-orders',
+      surface: 'ft1_checklist',
+      moduleId: 'order-nexus',
+      taskId: 'sync-orders',
     });
   });
 
@@ -46,10 +44,11 @@ describe('Checklist intent adapter → analytics', () => {
       taskId: 'sync-orders',
     });
 
-    const call = mockEmit.mock.calls[0][0];
+    const [event, payload] = mockEmit.mock.calls[0];
 
-    expect(call.payload.phase).toBeUndefined();
-    expect(call.payload.entitlement).toBeUndefined();
-    expect(call.payload.ft).toBeUndefined();
+    expect(event).toBe('ui.intent');
+    expect(payload.phase).toBeUndefined();
+    expect(payload.entitlement).toBeUndefined();
+    expect(payload.ft).toBeUndefined();
   });
 });

@@ -49,7 +49,7 @@ jest.mock('@lasyncro/wms', () => ({
   useOfflineScanQueue: () => ({ isOnline: true, queuedCount: 0, submitScan: mockSubmitScan, rejectedScans: [], dismissRejectedScan: jest.fn() }),
   useWebPush: jest.fn(),
   WmsConnectionBadge: () => null,
-}), { virtual: true });
+}));
 
 
 const post = axiosInstance.post as jest.Mock;

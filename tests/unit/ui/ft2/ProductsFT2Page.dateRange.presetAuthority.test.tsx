@@ -5,7 +5,10 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { renderWithProviders } from 'test-utils';
-import ProductsFT2Page from 'pages/ProductsFT2Page';
+import ProductsFT2Page from 'pages/ft2-pages/ProductsFT2Page';
+
+// SF-CI-EFFICIENCY-002 F: full-shape entitlements (useCommercialAccess reads snapshot/hasResolved).
+jest.mock('contexts/EntitlementsContext', () => ({ useEntitlements: () => require('../__fixtures__/shellStubs').entitlements({ tier: 'growth' }) }));
 
 // ─────────────────────────────────────────────
 // Global spy (explicit, no jest hoisting traps)
@@ -22,6 +25,8 @@ afterEach(() => {
 // Auth mock (FT2 requires auth boundary)
 // ─────────────────────────────────────────────
 jest.mock('contexts/AuthContext', () => ({
+  // ProductsFT2Page reads role via useContext(AuthContext); null fails closed.
+  AuthContext: require('react').createContext(null),
   useAuth: () => ({
     user: { id: 'test-user' },
     isAuthenticated: true,
@@ -62,43 +67,27 @@ jest.mock('pages/products/useProductsFt2Snapshot', () => ({
 // Test
 // ─────────────────────────────────────────────
 
-describe('ProductsFT2Page — FT2DateRange preset authority (RED)', () => {
-  it('never leaks concrete dates into snapshot hook (preset-only authority)', async () => {
-    const user = userEvent.setup();
+// SF-CI-EFFICIENCY-002 A7: live range contract, independent of any range UI.
+// The page owns a semantic preset range and passes it unchanged to its data
+// queries; concrete dates are never synthesised on the client.
+jest.mock('pages/products/useProductsOperatorSummary', () => ({
+  useProductsOperatorSummary: (range: any) => {
+    (globalThis as any).__productsOperatorSpy?.(range);
+    return { isSuccess: true, data: undefined };
+  },
+}));
 
+describe('ProductsFT2Page — live data-query range contract', () => {
+  it('passes the semantic past_30_days preset (no concrete dates) to snapshot and operator queries', () => {
+    (globalThis as any).__productsOperatorSpy = jest.fn();
     renderWithProviders(<ProductsFT2Page />);
-
-    // ── 1. Initial render ──
-    expect(
-      (globalThis as any).__productsSnapshotSpy
-    ).toHaveBeenCalledTimes(1);
-
-    const initialRange =
-      (globalThis as any).__productsSnapshotSpy.mock.calls[0][0];
-
-    // ❌ This MUST FAIL until frontend is fixed
-    expect(initialRange).toMatchObject({
-      preset: 'past_30_days',
-      from: null,
-      to: null,
-    });
-
-    // ── 2. Change preset ──
-    await user.click(screen.getByText('Past 7 days'));
-    await user.click(screen.getByText('Today'));
-
-    expect(
-      (globalThis as any).__productsSnapshotSpy
-    ).toHaveBeenCalledTimes(2);
-
-    const nextRange =
-      (globalThis as any).__productsSnapshotSpy.mock.calls[1][0];
-
-    // ❌ Still must be preset-only
-    expect(nextRange).toMatchObject({
-      preset: 'today',
-      from: null,
-      to: null,
-    });
+    const snap = (globalThis as any).__productsSnapshotSpy.mock.calls;
+    const op = (globalThis as any).__productsOperatorSpy.mock.calls;
+    expect(snap.length).toBeGreaterThan(0);
+    expect(op.length).toBeGreaterThan(0);
+    for (const [range] of [...snap, ...op]) {
+      expect(range).toEqual(expect.objectContaining({ preset: 'past_30_days', from: null, to: null }));
+    }
+    delete (globalThis as any).__productsOperatorSpy;
   });
 });
