@@ -285,7 +285,7 @@ test('real Pick scan and Free Stow compete for the same locked LSU; only Pick co
   const pid=Number((await trx.raw('SELECT pg_backend_pid() AS pid')).rows[0].pid);
   await trx('inventory_units').where({shop_id:f.shopId,lasyncro_unit_id:body.lasyncro_unit_id}).forUpdate().first();
   const pick=request(app).post('/api/v1/wms/pick/scan').set('Authorization',`Bearer ${f.token}`).send({pick_batch_id:batch,lasyncro_line_item_id:allocation.lasyncro_line_item_id,lasyncro_variant_id:f.variantId,reservation_allocation_id:allocation.allocation_id,location_code:'A',quantity_confirmed:1,lasyncro_unit_ids:[body.lasyncro_unit_id],pick_claim_generation:generation});
-  calls=[Promise.resolve(pick),Promise.resolve(post(f,body))];await blockedBy(trx,pid,2);
+  calls=[Promise.resolve(pick),Promise.resolve(post(f,body))];await blockedBy(trx,pid,2,true);
  });
  const [picked,moved]=await Promise.all(calls);expect(picked.status).toBe(201);expect(moved.status).toBe(409);
  const s=await state(f);expect(s.receipts).toHaveLength(0);expect(s.units[0].status).toBe('picked');expect(s.truth.reduce((n,r)=>n+Number(r.on_hand_quantity),0)).toBe(0);
