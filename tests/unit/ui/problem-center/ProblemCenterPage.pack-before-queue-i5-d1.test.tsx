@@ -226,7 +226,12 @@ describe('operator', () => {
     await waitFor(() => expect(rowFor('Cancelled Gadget')).not.toBeNull());
     expect(rowFor('Copper Kettle')).toBeNull();
     fireEvent.click(rowFor('Cancelled Gadget') as HTMLElement);
-    expect(within(detail()).queryAllByRole('button')).toHaveLength(0);
+    expect(within(detail()).queryAllByRole('button', {
+      name: /Ship partial|Hold order|Write off|Discard/i,
+    })).toHaveLength(0);
+    expect(within(detail()).getAllByRole('button', {
+      name: /Re-stow/i,
+    }).length).toBeGreaterThan(0);
     expect(packDecisionQueries()).toHaveLength(0);
     expect(mockPost).not.toHaveBeenCalled();
   });
