@@ -73,11 +73,16 @@ describe('CI efficiency v2 safety contract', () => {
     for (const [id, target] of Object.entries<any>(registry.targets)) {
       const actual = new Set<string>();
       for (const argv of target.commands) {
-        const pattern = argv[argv.indexOf('--testPathPatterns') + 1];
-        expect(pattern).toBeTruthy();
+        const exactIndex = argv.indexOf('--runTestsByPath');
+        const patternIndex = argv.indexOf('--testPathPatterns');
+        expect((exactIndex >= 0) !== (patternIndex >= 0)).toBe(true);
+        const selection = exactIndex >= 0
+          ? argv.slice(exactIndex)
+          : argv.slice(patternIndex, patternIndex + 2);
+        expect(selection.length).toBeGreaterThan(1);
         const project = argv.includes('backend-legacy') ? 'backend-legacy' : 'backend-integration';
         const output = execFileSync(path.join(root, 'node_modules/.bin/jest'),
-          ['--selectProjects', project, '--listTests', '--runInBand', '--watchman=false', '--testPathPatterns', pattern],
+          ['--selectProjects', project, '--listTests', '--runInBand', '--watchman=false', ...selection],
           { cwd: root, encoding: 'utf8' });
         for (const line of output.split('\n').filter((s) => s.startsWith(root))) actual.add(path.relative(root, line));
       }
@@ -137,11 +142,24 @@ describe('CI efficiency v2 safety contract', () => {
     'apps/backend/src/services/shopify/shopifyOAuthAcquisition.service.ts',
     'apps/backend/migrations/20261129120000_0239_fulfillment_increment_and_authorized_regression.ts',
     'packages/backend-core/src/middleware/auth.middleware.ts',
-    'tests/integration/wms/free-stow-concurrency.rc02.test.ts',
   ])('covers cross-domain and Release A safety inputs with the complete fallback: %s', (file) => {
     const result = classifyFiles([file]);
     expect(result.mode).toBe('full');
     expect(result.selected.map(([id]: any) => id)).toEqual(Object.keys(registry.targets).sort());
+  });
+
+  it('routes registered Release A tests to their exact targeted command', () => {
+    const files = registry.certificationInventory[
+      'Run Release A LSU compatibility regressions'
+    ][0].tests;
+
+    for (const file of files) {
+      const result = classifyFiles([file]);
+      expect(result.mode).toBe('targeted');
+      expect(result.selected.map(([id]: any) => id))
+        .toEqual(['release-a-lsu']);
+      expect(result.full).toEqual([]);
+    }
   });
 
   it('fails closed on ambiguous ancestry', () => {

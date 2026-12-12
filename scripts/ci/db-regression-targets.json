@@ -541,6 +541,47 @@
       "releaseApplicability": "full-certification-and-development",
       "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
       "fixtureDependencies": []
+    },
+    "release-a-lsu": {
+      "job": "rls-security",
+      "step": "Run Release A LSU compatibility regressions",
+      "commands": [
+        [
+          "npm",
+          "run",
+          "test:integration",
+          "--",
+          "--runTestsByPath",
+          "tests/integration/wms/bulk-unit-label-issuance-l2.test.ts",
+          "tests/integration/wms/pick-location-truth-01.test.ts",
+          "tests/integration/wms/pick-quantity-custody-001.test.ts",
+          "tests/integration/wms/pick-actionable-id-001.test.ts",
+          "tests/integration/wms/pick-line-items-sku-001.test.ts",
+          "tests/integration/wms/pick-unit-lineage.test.ts",
+          "tests/integration/wms/pack-lsu-enforcement-01.test.ts",
+          "tests/integration/wms/free-stow-concurrency.rc02.test.ts"
+        ]
+      ],
+      "domain": "pick-pack",
+      "layer": "L4",
+      "sources": [
+        "tests/integration/wms/bulk-unit-label-issuance-l2.test.ts",
+        "tests/integration/wms/free-stow-concurrency.rc02.test.ts",
+        "tests/integration/wms/pack-lsu-enforcement-01.test.ts",
+        "tests/integration/wms/pick-actionable-id-001.test.ts",
+        "tests/integration/wms/pick-line-items-sku-001.test.ts",
+        "tests/integration/wms/pick-location-truth-01.test.ts",
+        "tests/integration/wms/pick-quantity-custody-001.test.ts",
+        "tests/integration/wms/pick-unit-lineage.test.ts"
+      ],
+      "consumers": [],
+      "consumerEvidence": {},
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": [
+        "./pick-assign-sf-01.fixture"
+      ]
     }
   },
   "certificationInventory": {
