@@ -191,7 +191,7 @@ describe('verifyPickLocationScan — server-confirmed location scan', () => {
 });
 
 describe('resolvePickUnits — unit identity at root and bins (owner decision B)', () => {
-  type Unit = { lasyncro_unit_id: string; status: string; receive_job_line_id: string };
+  type Unit = { lasyncro_unit_id: string; status: string; receive_job_line_id: string; label_printed_at: Date | null; held_placed_at: null; quarantined_from_location: null };
   /**
    * trx.raw answers with the locked eligible units; table reads answer the
    * scanned units' Receive lines and their open inbound Stow tasks.
@@ -199,7 +199,7 @@ describe('resolvePickUnits — unit identity at root and bins (owner decision B)
    * re-read (an inbound Stow task created after the lock). Writes are recorded
    * so a refusal can prove that nothing was written.
    */
-  const trxWith = (eligible: Unit[], stowTasks: Record<string, unknown>[] = [], lateStowTasks: Record<string, unknown>[] = []) => {
+  const trxWith = (eligible: Unit[], stowTasks: Record<string, unknown>[] = [], lateStowTasks: Record<string, unknown>[] = [], onHand = eligible.length) => {
     const raws: { sql: string; bindings: unknown[] }[] = [];
     const reads: { table: string; forUpdate: boolean }[] = [];
     const writes: { table: string; op: string }[] = [];
@@ -209,6 +209,7 @@ describe('resolvePickUnits — unit identity at root and bins (owner decision B)
       const excluded: { column: string; values: unknown[] }[] = [];
       const rows = () => {
         const base = table === 'inventory_units' ? eligible.filter((u) => u.status === 'received')
+          : table === 'inventory_truth' ? [{ on_hand_quantity: onHand }]
           : read.forUpdate ? stowTasks : [...stowTasks, ...lateStowTasks];
         return (base as Record<string, unknown>[]).filter((r) => excluded.every((x) => !x.values.includes(r[x.column])));
       };
@@ -230,9 +231,12 @@ describe('resolvePickUnits — unit identity at root and bins (owner decision B)
     trx.raw = async (sql: string, bindings: unknown[]) => { raws.push({ sql, bindings }); return { rows: eligible }; };
     return { trx, raws, reads, writes };
   };
-  const u = (id: string, status = 'stowed', line = 'line-1'): Unit => ({ lasyncro_unit_id: id, status, receive_job_line_id: line });
-  const resolve = (eligible: Unit[], quantity: number, unitIds: string[], locationCode = 'PICK-0A') =>
-    resolvePickUnits(trxWith(eligible).trx, { shopId: SHOP, locationCode, lasyncroVariantId: 'v-1', quantity, unitIds });
+  const u = (id: string, status = 'stowed', line = 'line-1', labelled = false): Unit => ({
+    lasyncro_unit_id: id, status, receive_job_line_id: line,
+    label_printed_at: labelled ? new Date(0) : null, held_placed_at: null, quarantined_from_location: null,
+  });
+  const resolve = (eligible: Unit[], quantity: number, unitIds: string[], locationCode = 'PICK-0A', onHand = Math.max(quantity, eligible.length)) =>
+    resolvePickUnits(trxWith(eligible, [], [], onHand).trx, { shopId: SHOP, locationCode, lasyncroVariantId: 'v-1', quantity, unitIds });
   const refusal = (p: Promise<unknown>) => p.catch((e) => e as PickUnitIdentityError);
 
   it('a bin locks its stowed units at that bin; the root locks closed-receive received units or units stowed at the root', async () => {
@@ -241,7 +245,7 @@ describe('resolvePickUnits — unit identity at root and bins (owner decision B)
     expect(bin.raws[0].sql).toContain('FOR UPDATE OF iu');
     expect(bin.raws[0].sql).toContain(BIN_ELIGIBLE_UNIT_SQL);
     expect(bin.raws[0].bindings).toEqual([SHOP, 'v-1', 'PICK-0A']);
-    expect(bin.reads).toEqual([]);
+    expect(bin.reads).toEqual([{ table: 'inventory_truth', forUpdate: false }]);
 
     const root = trxWith([]);
     await resolvePickUnits(root.trx, { shopId: SHOP, locationCode: 'WH-1-ROOT', lasyncroVariantId: 'v-1', quantity: 1, unitIds: [] });
@@ -255,21 +259,20 @@ describe('resolvePickUnits — unit identity at root and bins (owner decision B)
     expect(await refusal(resolve([], 1, ['LSU-X']))).toMatchObject({ code: 'PICK_UNIT_IDENTITY_MISMATCH', unitsRequired: 0 });
   });
 
-  // CI-CORRECTION-003 — replaces the pre-custody "exactly min(quantity, eligible)
-  // scanned identities" rule with the ratified custody rule
-  // (SF-PICK-UX-ADAPTIVE-01-QUANTITY-CUSTODY-001): one verified LSU scan, the rest
-  // settled by count, never written as verified lineage.
-  it('labelled units: one verified LSU scan; the rest are settled by quantity, never verified lineage', async () => {
-    const shelf = [u('LSU-A'), u('LSU-B'), u('LSU-C')];
+  it('only attached labels require exact scans beyond safe unprotected capacity', async () => {
+    const shelf = [u('LSU-A', 'stowed', 'line-1', true), u('LSU-B'), u('LSU-C')];
     // Scanned identities are kept exactly as scanned (never reordered or inferred).
     await expect(resolve(shelf, 2, ['LSU-C', 'LSU-A'])).resolves.toMatchObject({ unitIds: ['LSU-C', 'LSU-A'], settledUnits: [] });
-    // At least one scan is still required while labelled units are eligible.
-    expect(await refusal(resolve(shelf, 2, []))).toMatchObject({ code: 'PICK_UNIT_IDENTITY_REQUIRED', unitsRequired: 1 });
+    // Two unprotected units cover a quantity of two; a third requires the attached LSU.
+    await expect(resolve(shelf, 2, [])).resolves.toMatchObject({ unitIds: [] });
+    expect(await refusal(resolve(shelf, 3, []))).toMatchObject({ code: 'PICK_UNIT_IDENTITY_REQUIRED', unitsRequired: 1 });
 
     const resolved = await resolve(shelf, 3, ['LSU-A']);
     expect(resolved.unitIds).toEqual(['LSU-A']);
     expect(resolved.settledUnits.map((x) => x.lasyncro_unit_id)).toEqual(['LSU-B', 'LSU-C']);
     expect(resolved.uncertainUnitIds).toEqual([]);
+    expect(resolved.protectedCount).toBe(1);
+    expect(resolved.providedProtectedCount).toBe(1);
 
     // Drive the real settlement and record what it writes.
     const inserts: { table: string; rows: Record<string, unknown>[] }[] = [];
@@ -299,8 +302,8 @@ describe('resolvePickUnits — unit identity at root and bins (owner decision B)
   });
 
   it('mixed stock: labelled units identified, the unlabelled remainder is product-only', async () => {
-    await expect(resolve([u('LSU-A')], 3, ['LSU-A'])).resolves.toMatchObject({ unitIds: ['LSU-A'] });
-    expect(await refusal(resolve([u('LSU-A')], 3, []))).toMatchObject({ code: 'PICK_UNIT_IDENTITY_REQUIRED', unitsRequired: 1 });
+    await expect(resolve([u('LSU-A', 'stowed', 'line-1', true)], 3, ['LSU-A'])).resolves.toMatchObject({ unitIds: ['LSU-A'] });
+    expect(await refusal(resolve([u('LSU-A', 'stowed', 'line-1', true)], 3, []))).toMatchObject({ code: 'PICK_UNIT_IDENTITY_REQUIRED', unitsRequired: 1 });
   });
 
   it('root: received units are grouped by Receive line and their open Stow tasks are locked before the units', async () => {
@@ -317,6 +320,7 @@ describe('resolvePickUnits — unit identity at root and bins (owner decision B)
     expect(w.reads).toEqual([
       { table: 'inventory_units', forUpdate: false },
       { table: 'stow_tasks', forUpdate: true },
+      { table: 'inventory_truth', forUpdate: false },
       { table: 'stow_tasks', forUpdate: false },
     ]);
     expect(w.raws).toHaveLength(1); // the unit lock follows the Stow-task lock

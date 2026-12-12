@@ -20,6 +20,8 @@ import { Package } from 'lucide-react';
 import { useScanSourceDetector } from '../hooks/useScanSourceDetector.js';
 import { WmsSessionBrief } from '../components/WmsSessionBrief.js';
 import { ScanProductCard } from '../components/ScanProductCard.js';
+import { ScannerField } from '../components/ScannerField.js';
+import { ExecutionStageRail, type ExecutionStage } from '../components/ExecutionStageRail.js';
 import { WMS_TIER1_ACTION_SX } from './CountingSessionPage.js';
 import { WmsConnectionBadge } from '../components/WmsConnectionBadge.js';
 import { ExecutionSessionShell, type ExecutionProgressTone } from '../components/ExecutionSessionShell.js';
@@ -107,11 +109,12 @@ export interface LineItem {
   location_scan_required?: boolean;
   /**
    * SF-PICK-LOCATION-TRUTH-01 / SF-PICK-UX-ADAPTIVE-01-QUANTITY-CUSTODY-001:
-   * 1 when eligible labelled units are at the location (one LSU scan verifies
-   * product and location; the quantity is counted), else 0. Root and bins
-   * alike. The server re-checks on every write.
+   * Number of physically labelled units requiring exact scans for this task;
+   * generated digital identities alone do not add a scan step. The server
+   * re-checks on every write.
    */
   unit_scan_required?: number;
+  visual_pick_eligible?: boolean;
   /**
    * SF-PICK-UX-ADAPTIVE-01-ACTIONABLE-ID-001: one eligible LSU for this exact
    * task from the server (same eligibility as unit_scan_required). Display
@@ -125,6 +128,9 @@ export interface LineItem {
    * scan step when the server provides it. Display only; never sent.
    */
   barcode?: string | null;
+  /** Scanner-verified product identifiers for this variant; display only. */
+  scan_sku?: string | null;
+  scan_lsp?: string | null;
   /** WEB-PICK-UNIT-01: stowed LSU- unit IDs for this variant; null on legacy path. */
   unit_ids: string[] | null;
 }
@@ -144,6 +150,8 @@ export interface ConfirmScanParams {
   lasyncro_unit_id?: string;
   /** SF-PICK-LOCATION-TRUTH-01: every unit label scanned for unbinned stock. */
   lasyncro_unit_ids?: string[];
+  verification_method?: 'location_visual';
+  scanned_location_value?: string;
 }
 
 /** SF-PICK-LOCATION-TRUTH-01 — server-confirmed location scan. */
@@ -171,6 +179,11 @@ export interface ReportExceptionParams {
   notes?: string;
   /** SF-PICK-LOCATION-TRUTH-01: unit labels scanned for the found units (unbinned stock). */
   lasyncro_unit_ids?: string[];
+  /** The product value the operator actually scanned for this task (legacy barcode evidence). */
+  scanned_product_value?: string;
+  /** Visual Short Pick from a bin: the server-verified location scan is the evidence. */
+  verification_method?: 'location_visual';
+  scanned_location_value?: string;
 }
 
 /**
@@ -514,6 +527,8 @@ export default function PickSessionPage({
   const qtyInputRef       = useRef<HTMLInputElement>(null);
   // WEB-PICK-UNIT-01: carries LSU- unit ID from product_scan into qty_confirm path.
   const resolvedUnitIdRef = useRef<string | undefined>(pendingOperation?.body.lasyncro_unit_id);
+  /** Product value actually scanned and resolved to this task's variant; never a displayed identifier. */
+  const scannedProductValueRef = useRef<string | undefined>(undefined);
   // SF-PICK-LOCATION-TRUTH-01: unit labels scanned for the current unbinned item.
   const scannedUnitIdsRef = useRef<string[]>(restoredIds);
   const [scannedUnitCount, setScannedUnitCount] = useState(restoredIds.length);
@@ -551,6 +566,14 @@ export default function PickSessionPage({
   const [locationInput, setLocationInput] = useState('');
   // SF-PICK-LOCATION-TRUTH-01: the task key whose location the server confirmed.
   const [verifiedLocationKey, setVerifiedLocationKey] = useState<string | null>(null);
+  const [verifiedLocationScan, setVerifiedLocationScan] = useState<string | null>(null);
+  const [visualRefused, setVisualRefused] = useState(false);
+  /** SF-PICK-ADAPTIVE-001 — the optional scan accepted during visual Pick (green feedback only). */
+  const [visualVerified, setVisualVerified] = useState<string | null>(null);
+  const [visualScanInput, setVisualScanInput] = useState('');
+  /** SF-PICK-ADAPTIVE-001 — last server-confirmed pick (completes the Picked step until the next item starts). */
+  const [lastPicked, setLastPicked] = useState<string | null>(null);
+  const visualScanRef = useRef<HTMLInputElement | null>(null);
   const [locationChecking, setLocationChecking] = useState(false);
   const [productInput,  setProductInput]  = useState('');
   /** Decision 4 — multi-unit count starts at zero and is never prefilled. */
@@ -667,13 +690,15 @@ export default function PickSessionPage({
   const currentKey = currentItem ? (currentItem.reservation_allocation_id ?? currentItem.lasyncro_line_item_id) : null;
   const currentLocationBlocked = currentItem?.location_pickable === false;
   const currentUnbinned = currentItem?.location_scan_required === false && !currentLocationBlocked;
+  const locationVerified = currentKey != null && verifiedLocationKey === currentKey;
+  const visualPick = Boolean(currentItem?.visual_pick_eligible && currentItem.reservation_allocation_id &&
+    currentItem.location_scan_required && locationVerified && verifiedLocationScan && !visualRefused);
   const unitsToIdentify = currentItem && !currentLocationBlocked
-    // SF-PICK-UX-ADAPTIVE-01-QUANTITY-CUSTODY-001 — one label verifies the
-    // product/location; the rest of the quantity is counted (server-settled).
-    ? Math.min(1, Math.max(0, unitsRequiredOverride ?? currentItem.unit_scan_required ?? 0))
+    // Physically attached labels need exact scans; other quantity is counted.
+    ? visualPick ? 0
+      : Math.min(currentItem.quantity, Math.max(0, unitsRequiredOverride ?? currentItem.unit_scan_required ?? 0))
     : 0;
   const currentLocationCode = currentItem && !currentLocationBlocked && !currentUnbinned ? currentItem.location_code : null;
-  const locationVerified = currentKey != null && verifiedLocationKey === currentKey;
   const destinationHighlight = useMemo<DestinationHighlight | null>(
     () =>
       currentLocationCode
@@ -690,17 +715,20 @@ export default function PickSessionPage({
   useEffect(() => {
     if (exitOpen || exceptionDialog) return;
     if (phase === 'location_scan') setTimeout(() => locationInputRef.current?.focus(), 50);
-    if (phase === 'product_scan' && !scanProcessing) setTimeout(() => productInputRef.current?.focus(), 50);
+    if (phase === 'product_scan' && !scanProcessing) setTimeout(() => productInputRef.current?.focus({ preventScroll: true }), 50);
     // QUANTITY-UX-001 — once identity is verified the count is the active step: typed digits go to the
     // quantity field, never the scanner. Re-focus only if focus is not already in the quantity field.
-    if (phase === 'qty_confirm' && !scanProcessing) {
+    if (phase === 'qty_confirm' && !scanProcessing && visualPick) {
+      // SF-PICK-ADAPTIVE-001 — visual confirmation keeps the optional scanner active.
+      setTimeout(() => visualScanRef.current?.focus({ preventScroll: true }), 50);
+    } else if (phase === 'qty_confirm' && !scanProcessing) {
       setTimeout(() => {
         const qty = qtyInputRef.current;
         if (qty && document.activeElement !== qty) { qty.focus(); qty.select(); }
         else if (!qty) productInputRef.current?.focus();
       }, 50);
     }
-  }, [phase, currentIndex, scanError, exitOpen, exceptionDialog, scanProcessing]);
+  }, [phase, currentIndex, scanError, exitOpen, exceptionDialog, scanProcessing, visualPick]);
 
   // SF-PICK-LOCATION-TRUTH-01 — unbinned stock has no location to scan: the
   // product scan is the first step, wherever the session enters the stop.
@@ -710,6 +738,10 @@ export default function PickSessionPage({
 
   // ── Advance / finish ───────────────────────────────────────
   const advanceOrFinish = useCallback(() => {
+    setVerifiedLocationScan(null);
+    setVisualRefused(false);
+    setVisualVerified(null);
+    setVisualScanInput('');
     pendingDraftRef.current = null;
     setLocationInput('');
     setProductInput('');
@@ -718,7 +750,7 @@ export default function PickSessionPage({
     resetScanDetector();
     resetScannedUnits();
     setUnitsRequiredOverride(null);
-    resolvedUnitIdRef.current = undefined; // WEB-PICK-UNIT-01: clear between items
+    resolvedUnitIdRef.current = undefined; scannedProductValueRef.current = undefined; // WEB-PICK-UNIT-01: clear between items
     if (currentIndex >= lineItems.length - 1) {
       setPhase('finish');
     } else {
@@ -812,20 +844,26 @@ export default function PickSessionPage({
         scanned_value: value,
       });
       setVerifiedLocationKey(key);
+      setVerifiedLocationScan(value.trim());
       setLastAck(null);
-      setPhase('product_scan');
+      setLastPicked(null);
+      if (currentItem.visual_pick_eligible && currentItem.reservation_allocation_id && !visualRefused) {
+        setQtyCount(currentItem.quantity === 1 ? 1 : 0);
+        setPhase('qty_confirm');
+      } else setPhase('product_scan');
     } catch (err) {
       setScanError(errorMessage(err, `Location not confirmed. Scan ${currentItem.location_code} again.`));
     } finally {
       setLocationChecking(false);
     }
-  }, [currentItem, onVerifyLocation, locationChecking]);
+  }, [currentItem, onVerifyLocation, locationChecking, visualRefused]);
 
   const recordPicked = useCallback((item: LineItem) => {
     setPickResults(prev => [...prev, {
       lineItem: item, status: 'picked', unitsPicked: item.quantity, unitsShort: 0,
     }]);
     setLastAck(`${item.product_title} · ${units(item.quantity)} picked`);
+    setLastPicked(`${units(item.quantity)} picked`);
   }, []);
 
   // ── Product scan ───────────────────────────────────────────
@@ -835,6 +873,7 @@ export default function PickSessionPage({
     setScanProcessing(true);
     setScanError(null);
     let sent = false;
+    setLastPicked(null);
     try {
       const scannedValue = value.trim();
 
@@ -901,7 +940,14 @@ export default function PickSessionPage({
           return;
         }
         if (currentItem.quantity > 1 && result.resolution_method === 'unit_barcode') {
-          setScanError('Scan the product barcode. Unit picking requires server-confirmed label requirements.');
+          // SF-PICK-ADAPTIVE-001 — an optional LSU on mixed stock is genuine
+          // evidence: keep it and count the rest; no mode selection.
+          const unitId = result.lasyncro_unit_id!;
+          scannedUnitIdsRef.current = [unitId];
+          setScannedUnitCount(1);
+          resolvedUnitIdRef.current = undefined;
+          setQtyCount(1);
+          setPhase('qty_confirm');
           return;
         }
         const resolvedUnitId = result.resolution_method === 'unit_barcode'
@@ -909,6 +955,7 @@ export default function PickSessionPage({
           : undefined;
 
         resolvedUnitIdRef.current = resolvedUnitId;
+        scannedProductValueRef.current = result.resolution_method === 'unit_barcode' ? undefined : scannedValue;
 
         if (currentItem.quantity > 1 && phase !== 'qty_confirm') {
           setQtyCount(0);
@@ -1003,7 +1050,11 @@ export default function PickSessionPage({
       location_code:         currentItem.location_code,
       quantity_confirmed:    currentItem.quantity,
       scan_source:           detectSourceAndReset(),
-      ...(unitsToIdentify > 0
+      // SF-PICK-ADAPTIVE-001 — genuine evidence only: scanned LSUs supersede
+      // the verified-bin visual evidence; neither is ever inferred.
+      ...(visualPick && scannedUnitIdsRef.current.length === 0 ? { verification_method: 'location_visual' as const,
+        scanned_location_value: verifiedLocationScan! } : {}),
+      ...(unitsToIdentify > 0 || scannedUnitIdsRef.current.length > 0
         ? { lasyncro_unit_ids: scannedUnitIdsRef.current }
         : { lasyncro_unit_id: resolvedUnitIdRef.current }),
     };
@@ -1020,9 +1071,10 @@ export default function PickSessionPage({
         }
         pendingDraftRef.current = null;
         if (isUnitIdentityRefusal(err)) {
+          if (visualPick) setVisualRefused(true);
           resetScannedUnits();
           const n = unitsRequiredFrom(err);
-          if (n !== null) setUnitsRequiredOverride(n);
+          if (n !== null && (!visualPick || (currentItem.unit_scan_required ?? 0) > 0)) setUnitsRequiredOverride(n);
           setQtyCount(0);
           setPhase('product_scan');
         }
@@ -1033,7 +1085,49 @@ export default function PickSessionPage({
         scanInFlightRef.current = false;
         setScanProcessing(false);
       });
-  }, [currentItem, qtyCount, unitsToIdentify, onConfirmScan, detectSourceAndReset, advanceOrFinish, recordPicked, openExceptionDialog, absorbOwnershipError, pauseAfterLostConnection, resetScannedUnits]);
+  }, [currentItem, qtyCount, unitsToIdentify, visualPick, verifiedLocationScan, onConfirmScan, detectSourceAndReset, advanceOrFinish, recordPicked, openExceptionDialog, absorbOwnershipError, pauseAfterLostConnection, resetScannedUnits]);
+
+  // SF-PICK-ADAPTIVE-001 — optional scan during visual Pick. A valid product
+  // barcode, SKU, LSP or eligible LSU gives green feedback; a wrong scan never
+  // advances. LSUs are kept as genuine evidence. A single unit needs no
+  // further tap; a multi-unit count is still confirmed.
+  const handleVisualScan = useCallback(async (value: string) => {
+    if (!currentItem || !visualPick || scanInFlightRef.current || connectionLostRef.current || blockedByOtherTab()) return;
+    const scanned = value.trim();
+    setVisualScanInput('');
+    if (!scanned) return;
+    setScanError(null);
+    scanInFlightRef.current = true;
+    let result: Awaited<ReturnType<typeof onResolveBarcode>>;
+    try {
+      result = await onResolveBarcode(scanned);
+    } catch {
+      setScanError('Scan not recognised. Scan again or confirm visually.');
+      return;
+    } finally {
+      scanInFlightRef.current = false;
+    }
+    if (!result || result.lasyncro_variant_id !== currentItem.lasyncro_variant_id) {
+      setScanError('Wrong item — the scan does not match this product.');
+      return;
+    }
+    if (result.resolution_method === 'unit_barcode') {
+      const unitId = result.lasyncro_unit_id;
+      if (!unitId) { setScanError('Scan the unit label on the item.'); return; }
+      const ids = scannedUnitIdsRef.current;
+      if (ids.includes(unitId)) { setScanError('Label already scanned.'); return; }
+      if (ids.length >= currentItem.quantity) { setScanError('Every unit is already identified.'); return; }
+      const next = [...ids, unitId];
+      scannedUnitIdsRef.current = next;
+      setScannedUnitCount(next.length);
+      setQtyCount(c => Math.max(Number.isNaN(c) ? 0 : c, next.length));
+      setVisualVerified(unitId);
+    } else {
+      scannedProductValueRef.current = scanned;
+      setVisualVerified(scanned);
+    }
+    if (currentItem.quantity === 1) handleQtyConfirm();
+  }, [currentItem, visualPick, onResolveBarcode, handleQtyConfirm]);
 
   // ── C008 — automatic recovery after a lost connection ──────
   // Only a server answer ends the pause: the host re-reads ownership and the
@@ -1079,7 +1173,7 @@ export default function PickSessionPage({
       resetScanDetector();
       resetScannedUnits();
       setUnitsRequiredOverride(null);
-      resolvedUnitIdRef.current = undefined;
+      resolvedUnitIdRef.current = undefined; scannedProductValueRef.current = undefined;
       // Remaining work only from here on (same rule as a resumed session).
       setResumedSession(true);
       setCurrentIndex(0);
@@ -1155,7 +1249,7 @@ export default function PickSessionPage({
       resetScanDetector();
       resetScannedUnits();
       setUnitsRequiredOverride(null);
-      resolvedUnitIdRef.current = undefined;
+      resolvedUnitIdRef.current = undefined; scannedProductValueRef.current = undefined;
       setExceptionDialog(false);
       setCurrentIndex(0);
       setResumedSession(true);
@@ -1231,7 +1325,13 @@ export default function PickSessionPage({
       quantity_found:        qtyFound,
       device_event_id:       exceptionEventId,
       notes:                 exceptionNotes.trim() || undefined,
-      ...(foundUnitIds.length > 0 ? { lasyncro_unit_ids: foundUnitIds } : {}),
+      // Found units reuse evidence already captured for this task: exact
+      // labels, else the verified bin (visual), else the actual product scan.
+      ...(foundUnitIds.length > 0 ? { lasyncro_unit_ids: foundUnitIds }
+        : qtyFound > 0 && visualPick && verifiedLocationScan
+          ? { verification_method: 'location_visual' as const, scanned_location_value: verifiedLocationScan }
+          : qtyFound > 0 && scannedProductValueRef.current
+            ? { scanned_product_value: scannedProductValueRef.current } : {}),
     };
     pendingDraftRef.current = { kind: 'exception', body: params, item: currentItem };
     onReportException(params)
@@ -1267,7 +1367,7 @@ export default function PickSessionPage({
         exceptionInFlightRef.current = false;
         setExceptionProcessing(false);
       });
-  }, [currentItem, exceptionType, exceptionQty, exceptionNotes, exceptionEventId, onReportException, advanceOrFinish, absorbOwnershipError, pauseAfterLostConnection]);
+  }, [currentItem, exceptionType, exceptionQty, exceptionNotes, exceptionEventId, visualPick, verifiedLocationScan, onReportException, advanceOrFinish, absorbOwnershipError, pauseAfterLostConnection]);
 
   // ── Pick complete ──────────────────────────────────────────
   // SF-PICK-UX-ADAPTIVE-01-FINALIZE-001 — the existing pick-complete operation is
@@ -1323,7 +1423,7 @@ export default function PickSessionPage({
       setProductInput('');
       setQtyCount(0);
       setScanError(null);
-      resolvedUnitIdRef.current = undefined;
+      resolvedUnitIdRef.current = undefined; scannedProductValueRef.current = undefined;
       setPhase('location_scan');
     } catch (err: unknown) {
       if (!absorbOwnershipError(err)) setCustodyAckError(errorMessage(err, 'Could not confirm. Try again.'));
@@ -1627,6 +1727,8 @@ export default function PickSessionPage({
   // SF-WMS-SCAN-UX-01 — shared product information for the scan steps. Values
   // are the task's own server data and the labels actually scanned.
   const scannedIds = scannedUnitIdsRef.current.slice(0, scannedUnitCount);
+  const scanSku = currentItem?.scan_sku ?? null;
+  const visualStep = visualPick && phase === 'qty_confirm';
   const productCard = (stageLabel?: string) => currentItem ? (
     <ScanProductCard
       stage={unitsToIdentify > 0 ? 'units' : 'product'}
@@ -1635,13 +1737,19 @@ export default function PickSessionPage({
       variantTitle={currentItem.variant_title}
       imageUrl={currentItem.image_url}
       barcode={currentItem.barcode}
-      sku={pickDisplaySku(currentItem)}
+      sku={unitsToIdentify > 0 ? pickDisplaySku(currentItem) : scanSku}
+      middle={unitsToIdentify === 0 && currentItem.scan_lsp ? <Typography component="div" sx={{ fontSize: { xs: 14, md: 15 }, lineHeight: 1.45, color: 'var(--ink-2)' }}>
+        <Box component="span" sx={{ color: 'var(--ink-3)' }}>LSP: </Box>
+        <Box component="span" sx={{ fontFamily: 'var(--font-mono, ui-monospace, Menlo, monospace)', fontWeight: 600, overflowWrap: 'anywhere' }}>{currentItem.scan_lsp}</Box>
+      </Typography> : undefined}
       quantity={currentItem.quantity}
       unitsRequired={unitsToIdentify}
       scanUnitId={currentItem.scan_unit_id ?? null}
       barcodeAccepted={phase === 'qty_confirm' && unitsToIdentify === 0}
       scannedUnitIds={scannedIds}
       testId="pick-product-card"
+      layout={visualStep ? 'stacked' : 'inline'}
+      verifiedValue={visualStep ? visualVerified : null}
     />
   ) : null;
 
@@ -1680,6 +1788,39 @@ export default function PickSessionPage({
     />
   );
 
+  // SF-PICK-ADAPTIVE-001 — Stow's step indicator (shared ExecutionStageRail).
+  // Location pulses until the server confirms it, then turns green; the
+  // product step pulses next. An optional scan only annotates the product
+  // step; only a server-confirmed pick completes Picked. Unbinned stock has
+  // no location step.
+  const pickStages: ExecutionStage[] = [];
+  if (currentItem && !currentUnbinned) {
+    pickStages.push({
+      id: 'location', label: 'Location', meta: currentItem.location_code,
+      state: locationVerified ? 'complete' : phase === 'location_scan' ? 'active' : 'pending',
+    });
+  }
+  if (currentItem) {
+    const productActive = phase === 'product_scan' || phase === 'qty_confirm' ||
+      (phase === 'location_scan' && currentUnbinned);
+    const lastScannedUnit = scannedUnitIdsRef.current[scannedUnitCount - 1];
+    pickStages.push({
+      id: 'product', label: visualStep ? 'Confirm' : 'Product',
+      meta: visualVerified ? `✓ ${visualVerified}`
+        : lastScannedUnit ? `✓ ${lastScannedUnit}`
+          : visualStep ? 'Visual or scan' : unitsToIdentify > 0 ? 'Scan unit label' : productActive ? 'Scan product' : 'Waiting',
+      state: productActive ? 'active' : 'pending',
+    });
+    pickStages.push({
+      id: 'picked', label: 'Picked',
+      meta: lastPicked ?? `${units(currentItem.quantity)} to pick`,
+      state: lastPicked ? 'complete' : 'pending',
+    });
+  }
+  const pickStageRail = pickStages.length > 0 && !currentLocationBlocked ? (
+    <ExecutionStageRail ariaLabel="Pick progress" testIdPrefix="pick" monoMetaStageIds={['location']} stages={pickStages} />
+  ) : null;
+
   let column: ReactNode = null;
   // SF-PICK-LOCATION-TRUTH-01 — unbinned stock renders its product scan at once.
   const viewPhase: SessionPhase = phase === 'location_scan' && currentUnbinned ? 'product_scan' : phase;
@@ -1715,6 +1856,7 @@ export default function PickSessionPage({
       </>
     ) : (
       <>
+        {pickStageRail}
         {locationHeading}
         {productChip}
         {scanField({
@@ -1732,28 +1874,29 @@ export default function PickSessionPage({
   } else if ((viewPhase === 'product_scan' || viewPhase === 'qty_confirm') && currentItem) {
     const required = currentItem.quantity;
     const full = qtyCount === required;
-    const countVisible = phase === 'qty_confirm' && unitsToIdentify < required;
+    const countVisible = phase === 'qty_confirm' && required > 1 && unitsToIdentify < required;
     const confirmVisible = phase === 'qty_confirm' || (required > 1 && unitsToIdentify > 0);
     column = (
       <>
-        {productCard()}
+        {pickStageRail}
+        {productCard(visualStep ? 'Confirm pick' : undefined)}
         {/* SCAN-INPUT-VISIBILITY-001 — qty_confirm is reached only after a valid LSU/EAN scan
             (quantity > 1): the scanner is hidden and the count owns the step. Any refusal that
             needs a rescan returns to product_scan, which shows the scanner again. */}
         {phase !== 'qty_confirm' && scanField({
           inputRef: productInputRef,
-          placeholder: unitsToIdentify > 0 ? 'Scan unit label' : 'Scan product barcode',
+          placeholder: unitsToIdentify > 0 ? 'Scan unit label' : 'Scan product barcode, SKU or LSP',
           value: productInput,
           setValue: setProductInput,
           submit: (val) => { void handleProductScan(val); },
         })}
         {countVisible && (
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '58px minmax(0,1fr) 58px', md: '76px minmax(0,1fr) 76px' }, gap: { xs: 1, md: 1.5 }, alignItems: 'center' }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '52px minmax(0,1fr) 52px', md: '64px minmax(0,1fr) 64px' }, gap: { xs: 1, md: 1.25 }, alignItems: 'center' }}>
             <Button
               aria-label="Remove one unit"
               disabled={scanProcessing || scanBlocked || qtyCount <= scannedUnitCount}
               onClick={() => { setQtyCount(c => Math.max(scannedUnitCount, c - 1)); setScanError(null); }}
-              sx={{ minWidth: 0, height: 58, border: '1px solid var(--rule-2)', fontSize: 28 }}
+              sx={{ minWidth: 0, height: 48, border: '1px solid var(--rule-2)', fontSize: 24 }}
             >−</Button>
             {/* QUANTITY-UX-001 — no floating label (it lifted the field off the buttons' centre);
                 "out of N" is a fixed, non-editable adornment inside the field, outside its value. */}
@@ -1776,13 +1919,13 @@ export default function PickSessionPage({
                   </InputAdornment>
                 ),
               }}
-              sx={{ '& .MuiInputBase-root': { height: { xs: 58, md: 58 } }, '& input': { fontSize: 20, fontVariantNumeric: 'tabular-nums' } }}
+              sx={{ '& .MuiInputBase-root': { height: 48 }, '& input': { fontSize: 18, fontVariantNumeric: 'tabular-nums' } }}
             />
             <Button
               aria-label="Add one unit"
               disabled={scanProcessing || scanBlocked || qtyCount >= required}
               onClick={() => { setQtyCount(c => Math.min(required, c + 1)); setScanError(null); }}
-              sx={{ minWidth: 0, height: 58, border: '1px solid var(--rule-2)', fontSize: 28 }}
+              sx={{ minWidth: 0, height: 48, border: '1px solid var(--rule-2)', fontSize: 24 }}
             >+</Button>
           </Box>
         )}
@@ -1797,6 +1940,21 @@ export default function PickSessionPage({
               {scanProcessing ? 'Confirming…' : full || !countVisible ? `Confirm ${required} picked` : `Report ${Number.isNaN(qtyCount) ? 0 : qtyCount} of ${required}`}
             </ReceiveCta>
           </ReceiveActions>
+        )}
+        {/* SF-PICK-ADAPTIVE-001 — the shared Quick Scan field stays active under the CTA. */}
+        {visualStep && (
+          <ScannerField
+            inputRef={visualScanRef}
+            testId="pick-visual-scanner"
+            value={visualScanInput}
+            onChange={(v) => { setVisualScanInput(v); onInputChange(); }}
+            onSubmit={(v) => { void handleVisualScan(v); }}
+            placeholder="Optional: scan barcode, SKU, LSP or LSU"
+            ariaLabel="Optional product scan"
+            disabled={scanProcessing || scanBlocked}
+            loading={scanProcessing}
+            error={!!scanError}
+          />
         )}
       </>
     );
@@ -1879,6 +2037,9 @@ export default function PickSessionPage({
       exitDisabled={scanProcessing || completingPick || exceptionProcessing}
       map={mapRegion}
       desktopMapLayout={isDesktop && mapRegion !== null}
+      // SF-PICK-ADAPTIVE-001 — equal panels fill the viewport so the stacked
+      // image can take the remaining space (existing shell option).
+      fillViewport
       footer={
         isExecution ? (
           <ReceiveFooterButton onClick={() => openExceptionDialog()} disabled={scanProcessing || scanBlocked}>

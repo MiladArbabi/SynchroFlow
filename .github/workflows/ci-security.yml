@@ -628,6 +628,28 @@ jobs:
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
         run: npm run test:integration -- --testPathPatterns 'wms/stow-location-capacity-s1\.test\.ts$|wms/problem-bin-quarantine\.test\.ts$|wms/problem-bin-visibility-recount-b-s1\.test\.ts$|wms/problem-bin-resolution-b-s2\.test\.ts$'
 
+      # Release A: focused LSU issuance and mixed-stock custody regressions.
+      # The canonical harness owns one disposable database and cleanup.
+      - name: Run Release A LSU compatibility regressions
+        shell: *isolated-db-shell
+        timeout-minutes: 30
+        env:
+          PGUSER: sf_app
+          PGPASSWORD: sf_app_pass
+          PGMIGRATION_USER: sf_user
+          PGMIGRATION_PASSWORD: sf_pass
+          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
+        run: >-
+          npm run test:integration -- --runTestsByPath
+          tests/integration/wms/bulk-unit-label-issuance-l2.test.ts
+          tests/integration/wms/pick-location-truth-01.test.ts
+          tests/integration/wms/pick-quantity-custody-001.test.ts
+          tests/integration/wms/pick-actionable-id-001.test.ts
+          tests/integration/wms/pick-line-items-sku-001.test.ts
+          tests/integration/wms/pick-unit-lineage.test.ts
+          tests/integration/wms/pack-lsu-enforcement-01.test.ts
+          tests/integration/wms/free-stow-concurrency.rc02.test.ts
+
       # SF-SHIP-OPERATIONS-S1-001: migration 0254 round-trip (down/up, rolled
       # back). Its own disposable database: runtime S1 suites commit parcel
       # evidence and must never share a database with the round-trip.

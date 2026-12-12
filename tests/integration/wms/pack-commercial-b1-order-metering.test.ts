@@ -157,13 +157,16 @@ async function genericBatch(
     .where({ 'pra.shop_id': fx.shop.shopId, 'pra.pick_batch_id': batchId })
     .select('pra.*', 'oli.lasyncro_order_id'));
   const gen = (await claim(picker.token, batchId)).body.pick_claim_generation;
+  const barcode = await withTenant(fx.shop.shopId, (trx) => trx('variants')
+    .where({ shop_id: fx.shop.shopId, lasyncro_variant_id: v.lasyncro_variant_id }).first('barcode'));
+  expect(barcode?.barcode).toBeTruthy();
   const orders: Batch['orders'] = [];
   for (const [i, orderId] of orderIds.entries()) {
     if (orderId === cancelledOrderId) continue;
     const a = allocs.find((x: any) => x.lasyncro_order_id === orderId);
     expect(a).toBeTruthy();
     if (opts.short === i) {
-      const ex = await shortPick(picker.token, batchId, a, gen);
+      const ex = await shortPick(picker.token, batchId, a, gen, barcode.barcode);
       expect({ status: ex.status, body: ex.body }).toMatchObject({ status: 201 });
     } else {
       const pick = await request(app).post('/api/v1/wms/pick/scan').set(bearer(picker.token)).send({

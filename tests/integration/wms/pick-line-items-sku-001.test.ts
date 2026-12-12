@@ -39,6 +39,8 @@ test('LIS-01 snapshot preserved, variant SKU exposed separately (populated, null
   let rows = byAllocation(res.body);
   expect(rows[a0.allocation_id]).toMatchObject({ lasyncro_variant_id: a0.lasyncro_variant_id, sku: null, variant_sku: sku0 });
   expect(rows[a1.allocation_id]).toMatchObject({ lasyncro_variant_id: a1.lasyncro_variant_id, sku: null, variant_sku: sku1 });
+  expect(rows[a0.allocation_id].scan_sku).toBe(sku0);
+  expect(rows[a1.allocation_id].scan_sku).toBe(sku1);
 
   // 2. Snapshot populated / blank → returned verbatim; variant_sku unchanged alongside it.
   await withTenant(fx.shop.shopId, async (trx) => {
@@ -49,15 +51,19 @@ test('LIS-01 snapshot preserved, variant SKU exposed separately (populated, null
   rows = byAllocation(res.body);
   expect(rows[a0.allocation_id]).toMatchObject({ sku: 'ORDER-SNAP-1', variant_sku: sku0 });
   expect(rows[a1.allocation_id]).toMatchObject({ sku: '   ', variant_sku: sku1 });
+  expect(rows[a0.allocation_id].scan_sku).toBe(sku0); // stale order snapshot is not a scan target
 
   // 3. Variant SKU unavailable → variant_sku null; nothing manufactured.
   await withTenant(fx.shop.shopId, (trx) =>
     trx('variants').where({ shop_id: fx.shop.shopId, lasyncro_variant_id: a1.lasyncro_variant_id }).update({ sku: null }));
   await withTenant(fx.shop.shopId, (trx) =>
     trx('order_line_items').where({ lasyncro_line_item_id: a1.lasyncro_line_item_id }).update({ sku: null }));
+  const lsp = `LSP-${crypto.randomBytes(6).toString('hex')}`;
+  await withTenant(fx.shop.shopId, trx => trx('variants').where({ shop_id: fx.shop.shopId,
+    lasyncro_variant_id: a1.lasyncro_variant_id }).update({ lasyncro_barcode: lsp }));
   res = await lineItems(fx.shop.ownerToken, batchId);
   rows = byAllocation(res.body);
-  expect(rows[a1.allocation_id]).toMatchObject({ sku: null, variant_sku: null });
+  expect(rows[a1.allocation_id]).toMatchObject({ sku: null, variant_sku: null, scan_sku: null, scan_lsp: lsp });
   expect(rows[a0.allocation_id]).toMatchObject({ sku: 'ORDER-SNAP-1', variant_sku: sku0 });
 
   // 4. Another tenant: no line items (and so no SKU) for this batch.

@@ -43,9 +43,39 @@ const dispatch = (suite: string, runId = 7) => ({
   inputs: { suite, targets: 'x' },
 });
 
-// SF-SHIP-OPERATIONS-S1-001: the only authorized additions since the seal.
-// They are split off exactly (content and position); the remainder must still
-// match the cd99f555 seal unchanged, so any other drift stays RED.
+// S1 and Release A additions are split off exactly (content and position);
+// the remainder must still match the cd99f555 seal unchanged, so other drift stays RED.
+const RELEASE_A_DB_STEP = 'Run Release A LSU compatibility regressions';
+const RELEASE_A_DB_DIGEST = 'd7d79ffb8dd234b2';
+const RELEASE_A_UI_STEP = 'Run Release A LSU compatibility UI regressions';
+const RELEASE_A_UI_DIGEST = '788692df2ddfff2c';
+const RELEASE_A_DB_PATHS = [
+  'bulk-unit-label-issuance-l2.test.ts', 'pick-location-truth-01.test.ts',
+  'pick-quantity-custody-001.test.ts', 'pick-actionable-id-001.test.ts',
+  'pick-line-items-sku-001.test.ts', 'pick-unit-lineage.test.ts',
+  'pack-lsu-enforcement-01.test.ts', 'free-stow-concurrency.rc02.test.ts',
+];
+const RELEASE_A_UI_PATHS = [
+  'unit-label-entry-l2.test.tsx', 'products-catalog-variant-modal.test.tsx',
+  'PickSessionPage.adaptive-01.test.tsx', 'PickSessionPage.location-truth-01.test.tsx',
+  'PickSessionPage.p2-corrections.test.tsx', 'PickSessionPage.product-identity-001.test.tsx',
+  'PickSessionPage.scan-ux-01.test.tsx', 'ops-console-global-search.test.tsx',
+];
+function withoutReleaseA(steps: any[], name: string, seal: string, before: string, after: string) {
+  expect(steps.filter((s) => s.name === name)).toHaveLength(1);
+  const at = steps.findIndex((s) => s.name === name);
+  const step = steps[at];
+  expect(step.run).toBeTruthy();
+  expect(digest(step)).toBe(seal);
+  expect(steps[at - 1].name).toBe(before);
+  expect(steps[at + 1].name).toBe(after);
+  return [...steps.slice(0, at), ...steps.slice(at + 1)];
+}
+const withoutReleaseADb = (steps: any[]) => withoutReleaseA(steps, RELEASE_A_DB_STEP,
+  RELEASE_A_DB_DIGEST, 'Run Stow location capacity S1 and Problem Bin integration',
+  'Run Ship Operations S1 migration 0254 round-trip');
+const withoutReleaseAUi = (steps: any[]) => withoutReleaseA(steps, RELEASE_A_UI_STEP,
+  RELEASE_A_UI_DIGEST, 'Run contract tests', 'Run Floor Planning UI regressions');
 const S1_STEPS = ['Run Ship Operations S1 migration 0254 round-trip', 'Run Ship Operations S1 parcel runtime'];
 const S1_STEPS_DIGEST = '50d946c7102fa10f';
 const S1_STEPS_AFTER = 'Run Stow location capacity S1 and Problem Bin integration';
@@ -74,8 +104,9 @@ function splitS1Paths(trigger: any) {
 }
 
 describe('SEAL — mandatory certification inventory is unchanged from cd99f555', () => {
-  it('rls-security holds the 29 sealed steps plus exactly the two authorized S1 steps', () => {
-    expect(security.jobs['rls-security'].steps).toHaveLength(29 + S1_STEPS.length);
+  it('rls-security holds the 29 sealed steps plus S1 and Release A steps', () => {
+    expect(security.jobs['rls-security'].steps).toHaveLength(29 + S1_STEPS.length + 1);
+    withoutReleaseADb(security.jobs['rls-security'].steps);
   });
 
   it.each([
@@ -84,7 +115,7 @@ describe('SEAL — mandatory certification inventory is unchanged from cd99f555'
     ['cutover-scope', { steps: '9a13613e84fba01b', count: 2, services: '74234e98afe7498f', env: '74234e98afe7498f' }],
   ])('%s keeps every step, its service container and its environment', (job, seal) => {
     const j = security.jobs[job];
-    const steps = job === 'rls-security' ? splitS1Steps(j.steps) : j.steps;
+    const steps = job === 'rls-security' ? splitS1Steps(withoutReleaseADb(j.steps)) : j.steps;
     expect(steps).toHaveLength(seal.count);
     expect(digest(steps)).toBe(seal.steps);
     expect(digest(j.services)).toBe(seal.services);
@@ -109,10 +140,22 @@ describe('SEAL — mandatory certification inventory is unchanged from cd99f555'
 
   it('keeps the ci-ui-modules validation steps and pull-request trigger', () => {
     const job = ui.jobs['validate-modules'];
-    expect(job.steps).toHaveLength(8);
-    expect(digest(job.steps)).toBe('74303faa33c6062e');
+    expect(job.steps).toHaveLength(9);
+    expect(digest(withoutReleaseAUi(job.steps))).toBe('74303faa33c6062e');
     expect(digest(ui.on.pull_request)).toBe('28e3195b9e303bef');
     expect(digest(ui.on.push.paths)).toBe('11131b16cbc9571d');
+  });
+
+  it('selects only the eight Release A DB and eight UI regression files', () => {
+    const db = security.jobs['rls-security'].steps.find((s: any) => s.name === RELEASE_A_DB_STEP);
+    const uiStep = ui.jobs['validate-modules'].steps.find((s: any) => s.name === RELEASE_A_UI_STEP);
+    expect(db.shell).toBe('node scripts/ci/test-network-isolation.js shell {0}');
+    expect(db.run).toContain('npm run test:integration -- --runTestsByPath');
+    expect(db.run.split(/\s+/).filter((x: string) => x.endsWith('.test.ts'))
+      .map((x: string) => x.split('/').pop())).toEqual(RELEASE_A_DB_PATHS);
+    expect(uiStep.run).toContain('jest --selectProjects frontend');
+    expect(uiStep.run.split(/\s+/).filter((x: string) => x.endsWith('.test.tsx'))
+      .map((x: string) => x.split('/').pop())).toEqual(RELEASE_A_UI_PATHS);
   });
 
   it('never interpolates expressions into shell commands', () => {

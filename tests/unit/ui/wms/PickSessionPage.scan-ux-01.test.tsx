@@ -91,7 +91,7 @@ describe('SF-WMS-SCAN-UX-01 — product-only scan step', () => {
   });
 
   it('server reports no barcode → "Barcode: Not assigned" — never the SKU or an LSU in its place', async () => {
-    setup([rootLine({ barcode: null, unit_ids: ['LSU-STOWED01'] })]);
+    setup([rootLine({ barcode: null, scan_sku: 'SKU-R', unit_ids: ['LSU-STOWED01'] })]);
     await waitFor(() => expect(screen.getByTestId('pick-product-card')).toBeInTheDocument());
     expect(screen.getByTestId('scan-product-barcode')).toHaveTextContent(/^Barcode: Not assigned$/);
     // SF-PICK-UX-ADAPTIVE-01-PRODUCT-IDENTITY-001: the SKU is shown on its own line when
@@ -111,8 +111,8 @@ describe('SF-WMS-SCAN-UX-01 — product-only scan step', () => {
 
 describe('SF-WMS-SCAN-UX-01 — labelled units (LSU mode)', () => {
   it('shows the complete server LSU (no heading, no placeholder), one label then a counted quantity, never the payload unit_ids', async () => {
-    // A stale server count of 2 is clamped: one label verifies (QUANTITY-CUSTODY-001).
-    const props = setup([rootLine({ quantity: 2, unit_scan_required: 2, barcode: '501234567893', unit_ids: ['LSU-STOWED01', 'LSU-STOWED02'], scan_unit_id: 'LSU-6b5540e0' })]);
+    // One physically attached label needs an exact scan; the rest is counted.
+    const props = setup([rootLine({ quantity: 2, unit_scan_required: 1, barcode: '501234567893', unit_ids: ['LSU-STOWED01', 'LSU-STOWED02'], scan_unit_id: 'LSU-6b5540e0' })]);
     await waitFor(() => expect(screen.getByTestId('pick-product-card')).toHaveAttribute('data-stage', 'units'));
     // ACTIONABLE-ID-001: no "SCAN UNIT LABEL" heading; the full server-projected LSU is the instruction.
     expect(screen.queryByTestId('scan-stage-instruction')).not.toBeInTheDocument();

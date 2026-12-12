@@ -77,18 +77,30 @@ export interface ScanProductCardProps {
   /** Optional extra rows under the facts (e.g. Stow's expected labels). */
   children?: ReactNode;
   testId?: string;
+  /**
+   * SF-PICK-ADAPTIVE-001 — 'stacked' (visual Pick): a large image with
+   * preserved aspect ratio above vertically stacked facts. Default 'inline'.
+   */
+  layout?: 'inline' | 'stacked';
+  /** SF-PICK-ADAPTIVE-001 — an optional scan the caller accepted (green ✓). */
+  verifiedValue?: string | null;
 }
 
-function ProductThumb({ src }: { src: string | null | undefined }) {
+function ProductThumb({ src, large = false }: { src: string | null | undefined; large?: boolean }) {
   const [broken, setBroken] = useState(false);
   useEffect(() => setBroken(false), [src]);
   const shown = !!src && !broken;
   return (
     <Box
       data-testid="scan-product-image"
+      data-size={large ? 'large' : undefined}
       sx={{
-        width: { xs: 64, sm: 80, md: 96 },
-        height: { xs: 64, sm: 80, md: 96 },
+        ...(large
+          // SF-PICK-ADAPTIVE-001 — the image takes the panel space actually left
+          // after the rail, facts, count, CTA and scanner: a zero-basis flex item
+          // whose image is positioned inside it, so it never adds intrinsic height.
+          ? { width: '100%', flex: '1 1 0', minHeight: { xs: 88, md: 120 }, position: 'relative' }
+          : { width: { xs: 64, sm: 80, md: 96 }, height: { xs: 64, sm: 80, md: 96 } }),
         flexShrink: 0,
         display: 'grid',
         placeItems: 'center',
@@ -104,10 +116,13 @@ function ProductThumb({ src }: { src: string | null | undefined }) {
           src={src!}
           alt=""
           onError={() => setBroken(true)}
-          sx={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', display: 'block' }}
+          sx={large
+            // Entire image, never cropped or distorted.
+            ? { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', display: 'block' }
+            : { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', display: 'block' }}
         />
       ) : (
-        <Package size={22} aria-hidden="true" style={{ opacity: 0.45 }} />
+        <Package size={large ? 40 : 22} aria-hidden="true" style={{ opacity: 0.45 }} />
       )}
     </Box>
   );
@@ -167,18 +182,24 @@ export function ScanProductCard({
   fieldTestIdPrefix = 'scan-product',
   showBarcode = true,
   testId = 'scan-product-card',
+  layout = 'inline',
+  verifiedValue,
 }: ScanProductCardProps) {
+  const stacked = layout === 'stacked';
   const heading = stage === 'units' ? null : (stageLabel === null ? null : stageLabel ?? 'Scan product');
   const fid = (s: string) => `${fieldTestIdPrefix}-${s}`;
   // Shopify's single-variant placeholder is not a variant name.
   const variant = variantTitle?.trim() && variantTitle.trim() !== 'Default Title' ? variantTitle.trim() : null;
-  const name = variant ? `${productTitle} · ${variant}` : productTitle;
+  const name = variant && !stacked ? `${productTitle} · ${variant}` : productTitle;
+  const shownVerified = verifiedValue?.trim() || null;
   const shownBarcode = barcode?.trim() || null;
   const shownSku = sku?.trim() || null;
   const shownScanUnitId = scanUnitId?.trim() || null;
 
   return (
-    <Box data-testid={testId} data-stage={stage} sx={{ display: 'grid', gap: { xs: 1.25, md: 1.5 }, minWidth: 0 }}>
+    <Box data-testid={testId} data-stage={stage} data-layout={layout} sx={stacked
+      ? { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0, gap: { xs: 0.75, md: 1 }, minWidth: 0 }
+      : { display: 'grid', gap: { xs: 1.25, md: 1.5 }, minWidth: 0 }}>
       {heading !== null ? (
         <Typography
           component="h2"
@@ -188,8 +209,8 @@ export function ScanProductCard({
           {heading}
         </Typography>
       ) : null}
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 1.5, md: 2 }, minWidth: 0 }}>
-        <ProductThumb src={imageUrl} />
+      <Box sx={{ display: 'flex', flexDirection: stacked ? 'column' : 'row', alignItems: stacked ? 'stretch' : 'center', gap: stacked ? { xs: 1, md: 1.25 } : { xs: 1.5, md: 2 }, minWidth: 0, ...(stacked && { flex: '1 1 auto', minHeight: 0 }) }}>
+        <ProductThumb src={imageUrl} large={stacked} />
         <Box sx={{ minWidth: 0, display: 'grid', gap: '2px' }}>
           <Typography
             data-testid={fid('name')}
@@ -197,6 +218,11 @@ export function ScanProductCard({
           >
             {name}
           </Typography>
+          {stacked && variant ? (
+            <Typography data-testid={fid('variant')} sx={{ fontSize: { xs: 14, md: 15 }, color: 'var(--ink-2)', lineHeight: 1.35, overflowWrap: 'anywhere' }}>
+              {variant}
+            </Typography>
+          ) : null}
           {shownSku ? <Fact label="SKU" testId={fid('sku')}>{shownSku}</Fact> : null}
           {stage === 'units' ? (
             scannedUnitIds.length > 0 ? (
@@ -223,6 +249,16 @@ export function ScanProductCard({
           ) : null}
           {middle}
           <Fact label="Quantity" testId={fid('quantity')}>{quantity}</Fact>
+          {shownVerified ? (
+            <Typography
+              component="div"
+              role="status"
+              data-testid={fid('verified')}
+              sx={{ fontSize: { xs: 14, md: 15 }, lineHeight: 1.45, color: 'var(--good-ink)', fontWeight: 600, overflowWrap: 'anywhere', wordBreak: 'break-all', ...monoSx }}
+            >
+              ✓ Verified {shownVerified}
+            </Typography>
+          ) : null}
         </Box>
       </Box>
       {children}

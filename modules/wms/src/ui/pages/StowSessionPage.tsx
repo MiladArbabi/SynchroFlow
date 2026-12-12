@@ -11,6 +11,7 @@ import {
 import ProblemBinScanFlow from '../components/ProblemBinScanFlow.js';
 import { ScanProductCard } from '../components/ScanProductCard.js';
 import { ExecutionSessionShell, type ExecutionProgressTone } from '../components/ExecutionSessionShell.js';
+import { ExecutionStageRail } from '../components/ExecutionStageRail.js';
 import { IsometricCanvas } from '@lasyncro/shared/ui';
 import type { DestinationHighlight, OperationalMapState, WarehouseZone } from '@lasyncro/shared/ui';
 import {
@@ -174,18 +175,6 @@ function triggerLabel(trigger: string): string {
   if (trigger === 'receive_recovery') return 'Receive recovery';
   return trigger.replace(/_/g, ' ');
 }
-
-const visuallyHiddenSx = {
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  p: 0,
-  m: -1,
-  overflow: 'hidden',
-  clip: 'rect(0 0 0 0)',
-  whiteSpace: 'nowrap',
-  border: 0,
-} as const;
 
 /** STOW-UX-SCAN-RAIL-01 — visual shortening only; full LSU stays accessible
  * via the `title` attribute on the element rendering this string. */
@@ -1559,135 +1548,39 @@ export default function StowSessionPage({
 
   // SF-STOW-UX-REFINEMENT-01 — one connected indicator: the active step
   // pulses orange, completed steps and the connectors behind them are green.
-  const STAGE_NODE = 22;
+  // SF-PICK-ADAPTIVE-001 — the rail is the shared ExecutionStageRail (Pick reuses it).
   const stageRail = (
-    <Box
-      component="ol"
-      aria-label="Stow progress"
-      sx={{
-        listStyle: 'none',
-        m: 0,
-        p: 0,
-        display: 'grid',
-        gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-        '@keyframes stowStepPulse': {
-          '0%, 100%': { boxShadow: '0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent)' },
-          '50%': { boxShadow: '0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent)' },
-        },
-      }}
-    >
-      {stages.map((stage, index) => {
-        const isComplete = stage.state === 'complete';
-        const isActive = stage.state === 'active';
-        const tone = isComplete ? 'var(--good-ink)' : isActive ? 'var(--accent)' : 'var(--rule-2)';
-        const showSwitchHint = stage.id === 'location' && isComplete && phase === 'item_scan';
-        return (
-          <Box
-            component="li"
-            key={stage.id}
-            data-testid={`stow-stage-${stage.id}`}
-            data-state={stage.state}
-            aria-current={isActive ? 'step' : undefined}
-            sx={{
-              position: 'relative',
-              minWidth: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              textAlign: 'center',
-              px: 0.5,
-              // Connector to the next step: green once this step is done.
-              ...(index < stages.length - 1 && {
-                '&::after': {
-                  content: '""',
-                  position: 'absolute',
-                  top: STAGE_NODE / 2 - 1,
-                  left: `calc(50% + ${STAGE_NODE / 2 + 4}px)`,
-                  right: `calc(-50% + ${STAGE_NODE / 2 + 4}px)`,
-                  height: 2,
-                  borderRadius: 1,
-                  bgcolor: isComplete ? 'var(--good-ink)' : 'var(--rule)',
-                  transition: 'background-color 200ms ease',
-                },
-              }),
-            }}
-          >
-            <Box
-              aria-hidden="true"
-              data-testid={`stow-stage-${stage.id}-node`}
-              data-pulse={isActive ? 'true' : 'false'}
-              sx={{
-                width: STAGE_NODE,
-                height: STAGE_NODE,
-                borderRadius: '50%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: 12,
-                fontWeight: 700,
-                lineHeight: 1,
-                color: isComplete ? 'var(--bg)' : tone,
-                bgcolor: isComplete ? 'var(--good-ink)' : isActive ? 'var(--accent-ghost)' : 'transparent',
-                border: '2px solid',
-                borderColor: tone,
-                transition: 'background-color 200ms ease, border-color 200ms ease',
-                animation: isActive ? 'stowStepPulse 1.8s ease-in-out infinite' : 'none',
-                '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
-              }}
+    <ExecutionStageRail
+      ariaLabel="Stow progress"
+      testIdPrefix="stow"
+      monoMetaStageIds={['location']}
+      stages={stages.map((stage) => {
+        const showSwitchHint = stage.id === 'location' && stage.state === 'complete' && phase === 'item_scan';
+        return {
+          ...stage,
+          labelAccessory: showSwitchHint ? (
+            <Tooltip
+              title="To switch destination, scan another bin."
+              placement="top"
+              arrow
+              enterTouchDelay={0}
+              leaveTouchDelay={3000}
             >
-              {isComplete ? '✓' : index + 1}
-            </Box>
-            <Typography
-              variant="caption"
-              component="div"
-              sx={{
-                mt: 0.5,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 0.5,
-                fontWeight: 600,
-                color: isComplete ? 'var(--good-ink)' : isActive ? 'var(--accent-text)' : 'var(--ink-3)',
-              }}
-            >
-              {stage.label}
-              {showSwitchHint && (
-                <Tooltip
-                  title="To switch destination, scan another bin."
-                  placement="top"
-                  arrow
-                  enterTouchDelay={0}
-                  leaveTouchDelay={3000}
-                >
-                  {/* Not focusable: a hardware scan must keep landing in the scanner. */}
-                  <Box
-                    component="span"
-                    data-testid="stow-location-switch-hint"
-                    sx={{ display: 'inline-flex', color: 'var(--ink-3)', cursor: 'help' }}
-                  >
-                    <Info size={12} aria-hidden="true" />
-                  </Box>
-                </Tooltip>
-              )}
-            </Typography>
-            <Typography
-              variant="caption"
-              component="div"
-              noWrap
-              title={stage.meta}
-              sx={{ maxWidth: '100%', color: 'var(--ink-3)', fontSize: 11, ...(stage.id === 'location' && receiveMonoSx) }}
-            >
-              {stage.meta}
-            </Typography>
-            {showSwitchHint && (
-              // The same guidance for assistive tech, which cannot hover.
-              <Box component="span" sx={visuallyHiddenSx}>
-                To switch destination, scan another bin.
+              {/* Not focusable: a hardware scan must keep landing in the scanner. */}
+              <Box
+                component="span"
+                data-testid="stow-location-switch-hint"
+                sx={{ display: 'inline-flex', color: 'var(--ink-3)', cursor: 'help' }}
+              >
+                <Info size={12} aria-hidden="true" />
               </Box>
-            )}
-          </Box>
-        );
+            </Tooltip>
+          ) : undefined,
+          // The same guidance for assistive tech, which cannot hover.
+          srHint: showSwitchHint ? 'To switch destination, scan another bin.' : undefined,
+        };
       })}
-    </Box>
+    />
   );
 
   // STOW-UX-SCAN-RAIL-01 / STOW-ACTIVE-LOCATION-01 — canonical, server-committed

@@ -100,22 +100,40 @@ const confirmException = () => screen.getByText(/confirm exception/i).closest('b
 const confirmComplete = () => screen.getByText(/confirm pick complete/i).closest('button') as HTMLButtonElement;
 
 describe('G1 — multi-unit LSU evidence', () => {
-  // SF-PICK-UX-ADAPTIVE-01-QUANTITY-CUSTODY-001 — one LSU verifies; the rest is counted (server-settled).
-  it('one scanned LSU verifies the product; the counted full quantity is confirmed with exactly that LSU', async () => {
-    const tracked = { ...MULTI, unit_scan_required: 3 }; // stale per-unit count is clamped to one label
+  it.each([1, 2, 3])('requires %i mandatory LSU scans before confirming three units', async (required) => {
+    const tracked = { ...MULTI, unit_scan_required: required };
     const { props } = setup([tracked]);
+    const labels = ['LSU-cccc3333', 'LSU-dddd4444', 'LSU-eeee5555'].slice(0, required);
+
     scan(locationInput(), tracked.location_code);
-    await waitFor(() => expect(screen.getByPlaceholderText(/scan unit label/i)).toBeInTheDocument());
-    scan(screen.getByPlaceholderText(/scan unit label/i) as HTMLInputElement, 'LSU-cccc3333');
-    await waitFor(() => expect(screen.getByTestId('scan-product-scanned-lsus')).toHaveTextContent('LSU-cccc3333'));
-    expect(props.onConfirmScan).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByLabelText(/add one unit/i));
-    fireEvent.click(screen.getByLabelText(/add one unit/i));
+
+    for (const [index, label] of labels.entries()) {
+      await waitFor(() => expect(screen.getByPlaceholderText(/scan unit label/i)).toBeInTheDocument());
+      scan(screen.getByPlaceholderText(/scan unit label/i) as HTMLInputElement, label);
+      await waitFor(() => expect(screen.getByTestId('scan-product-scanned-lsus')).toHaveTextContent(label));
+      expect(props.onConfirmScan).not.toHaveBeenCalled();
+
+      if (index + 1 < required) {
+        expect(screen.queryByLabelText(/add one unit/i)).not.toBeInTheDocument();
+        expect(screen.getByText(/confirm 3 picked/i).closest('button')).toBeDisabled();
+      }
+    }
+
+    for (let i = required; i < 3; i += 1) {
+      fireEvent.click(screen.getByLabelText(/add one unit/i));
+    }
+
+    if (required === 3) {
+      expect(screen.queryByLabelText(/add one unit/i)).not.toBeInTheDocument();
+    }
+
     fireEvent.click(screen.getByText(/confirm 3 picked/i));
     await waitFor(() => expect(props.onConfirmScan).toHaveBeenCalledTimes(1));
     expect(props.onConfirmScan).toHaveBeenCalledWith(expect.objectContaining({
-      lasyncro_line_item_id: 'line-2', reservation_allocation_id: 'alloc-2', quantity_confirmed: 3,
-      lasyncro_unit_ids: ['LSU-cccc3333'],
+      lasyncro_line_item_id: 'line-2',
+      reservation_allocation_id: 'alloc-2',
+      quantity_confirmed: 3,
+      lasyncro_unit_ids: labels,
     }));
   });
 });

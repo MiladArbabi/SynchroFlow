@@ -1,4 +1,6 @@
 import { EntityDetailModal } from '@lasyncro/shared/ui';
+import { useState } from 'react';
+import UnitLabelingWorkflow from './UnitLabelingWorkflow';
 
 import { useProductsCatalog } from '../products/useProductsCatalog';
 import type { ReactNode } from 'react';
@@ -62,6 +64,7 @@ export function VariantDetailModalHost({
   variantId,
   onClose,
 }: VariantDetailModalHostProps) {
+  const [labeling, setLabeling] = useState(false);
   const catalogQuery = useProductsCatalog();
   const variant =
     variantId != null
@@ -78,17 +81,19 @@ export function VariantDetailModalHost({
         ? `${variant.product_title ?? 'Unknown product'} · ${variant.variant_title}`
         : variant.product_title ?? 'Unknown product';
 
-  return (
+  return (<>
     <EntityDetailModal
-      entityId={variant?.lasyncro_variant_id ?? null}
+      entityId={labeling ? null : variant?.lasyncro_variant_id ?? null}
       onClose={onClose}
       title={title}
       subtitle={variant?.sku ? `SKU ${variant.sku}` : 'No SKU'}
       maxWidth="xl"
     >
       {variant && (
-        <VariantDetailModalBody variant={variant} />
+        <VariantDetailModalBody variant={variant} onPrintUnitLabels={() => setLabeling(true)} />
       )}
     </EntityDetailModal>
-  );
+    {labeling && variant && <UnitLabelingWorkflow key={variant.lasyncro_variant_id} variantId={variant.lasyncro_variant_id} variantName={title}
+      onClose={() => setLabeling(false)} />}
+  </>);
 }

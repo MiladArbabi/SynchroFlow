@@ -31,6 +31,22 @@ Win the Shopify-first SMB warehouse market through exceptional ease of understan
 11. **Scanner-first interactions where operationally appropriate.** Keep scanning focused on the active operational task, with clear feedback and an accessible supported fallback.
 12. **Self-Service by Design.** Enable users to understand, complete and recover from supported workflows through intuitive UX and appropriate self-service guidance, with human support when necessary.
 
+## Applied simplicity rules — owner direction 2026-12-10
+
+- Start from the simplest merchant mental model and interaction.
+- Settle the complete essential journey before implementation: entry, primary action, meaningful status, recovery, success and closure.
+- Handle retries, idempotency, recoverable interruptions and technical identifiers internally wherever safe.
+- Expose operational uncertainty only when it requires meaningful user action.
+- Prefer automatic, contextual feedback over mandatory completion clicks or separate screens.
+- Preserve context and valid work across interruptions.
+- Capture operational traceability automatically; avoid redundant operator inputs.
+- Show factual operational data and distinguish requested, dispatched, completed and physically confirmed actions.
+- Challenge every additional interaction against the needs of Shopify-first SMB operators.
+- Keep primary screens compact and scroll-free where practical; disclose detailed history through canonical contextual modals.
+
+Apply these rules within the existing workshop and acceptance criteria. They introduce no additional process gate.
+
+
 ## Binding rule — canonical component reuse
 
 Ratified 2026-12-09 (SF-S8-FIND-REPLACEMENT-001). This is a binding rule, not
@@ -106,3 +122,16 @@ Record material findings and trade-offs in the existing workshop decision. Use t
 Simplicity MUST NEVER compromise inventory truth, authorization, security, reliability, accessibility or scalability. Preserve authoritative identity and custody, irreversible-action controls, and safe handling of uncertain outcomes when simplifying a workflow.
 
 Existing certified modules MUST NOT be automatically reopened to apply this directive. Reuse valid evidence and preserve accepted contracts. Track non-blocking UX improvements separately in GitHub within the authorized tracking scope; prioritize Shopify App Review and safe merchant functionality. A design improvement is not authority to expand the active issue, change source or initiate a new release.
+
+## Owner directive — Operational freedom
+
+Ratified: 2026-12-11.
+
+Design for actual SMB warehouse practices. Do not require merchants
+to reorganize their physical operations around technical abstractions.
+
+Mixed-variant storage is supported. Digital unit identity uncertainty
+must not automatically invalidate known variant, location and quantity.
+
+Every merchant-facing restriction requires explicit justification
+and owner approval of its operational consequences.

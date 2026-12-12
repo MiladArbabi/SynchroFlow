@@ -5,13 +5,32 @@ import { randomUUID } from 'crypto';
 import { v5 as uuidv5 } from 'uuid';
 import { lineFulfillmentRemovals } from './fulfillmentPhysicalRemoval.service.js';
 import { writeAuditLog } from '../audit/operatorAudit.service.js';
+import { lockLocationHierarchy } from '../inventory/locationHierarchy.service.js';
+import { identifyScan } from './scanIdentification.service.js';
 import { assertPickWriteOwnership, lockPickBatchRow } from './pickAssignment.service.js';
 import {
   assertPickScanDestination,
   resolvePickUnits,
   settlePickedUnits,
+  verifyPickLocationScan,
+  visualPickEligible,
+  PickUnitIdentityError,
+  requiredIdentityScans,
   type ResolvedPickUnits,
 } from './pickLocationTruth.service.js';
+
+/**
+ * SF-PICK-ADAPTIVE-001 — under the locked truth row, the quantity not backed
+ * by scanned protected LSUs must fit the safely available (unprotected) stock.
+ * Full-location settlement keeps its own rule (checked by the caller).
+ */
+function assertSafeCapacity(resolved: ResolvedPickUnits, quantity: number, onHand: number): void {
+  if (resolved.protectedSettledCount > 0 || resolved.protectedCount === 0) return;
+  if (quantity - resolved.providedProtectedCount > Math.max(0, onHand - resolved.protectedCount)) {
+    throw new PickUnitIdentityError('PICK_UNIT_IDENTITY_REQUIRED',
+      requiredIdentityScans(quantity, onHand, resolved.protectedCount));
+  }
+}
 
 /**
  * PICK SCAN SERVICE (WM-01)
@@ -63,6 +82,8 @@ export interface PickScanInput {
    * Supersedes lasyncroUnitId.
    */
   lasyncroUnitIds?: string[];
+  verificationMethod?: 'location_visual';
+  scannedLocationValue?: string;
   scanSource?: 'camera' | 'usb' | 'bt' | 'manual';
   /**
    * SF-PICK-ASSIGN-01: the ownership generation returned by claim. Required;
@@ -149,6 +170,15 @@ export async function confirmPickScan(
     scanSource = 'camera', // default: app camera picks
     lasyncroUnitId,
   } = input;
+
+  const visual = input.verificationMethod === 'location_visual';
+  if (visual) {
+    // Shared stock-entry fence, before order, batch, allocation and inventory locks.
+    await lockLocationHierarchy(trx, shopId);
+    if (input.lasyncroUnitId || input.lasyncroUnitIds?.length || !input.scannedLocationValue) {
+      throw new PickUnitIdentityError('PICK_UNIT_IDENTITY_REQUIRED', 1);
+    }
+  }
 
   // Lifecycle anchors precede membership, warehouse, allocation and truth locks.
   const discoveredLine = await trx('order_line_items')
@@ -282,6 +312,10 @@ export async function confirmPickScan(
     })
     .first('allocation_id');
 
+  if (visual && !allocationBackedLine) {
+    throw new PickUnitIdentityError('PICK_UNIT_IDENTITY_REQUIRED', 1);
+  }
+
   if (allocationBackedLine && !reservationAllocationId) {
     throw new Error(
       '[PICK_SCAN] RESERVATION_ALLOCATION_REQUIRED'
@@ -323,11 +357,29 @@ export async function confirmPickScan(
       allocationBacked: true,
     });
 
+    if (visual) {
+      await verifyPickLocationScan(trx, {
+        shopId, pickBatchId, lasyncroLineItemId, reservationAllocationId,
+        scannedValue: input.scannedLocationValue!,
+      });
+      if (!await visualPickEligible(trx, shopId, locationCode, lasyncroVariantId, quantityConfirmed)) {
+        throw new PickUnitIdentityError('PICK_UNIT_IDENTITY_REQUIRED', 1);
+      }
+    }
+
+    // A full-location Pick may quantity-settle an attached-label sibling:
+    // every physical unit of this variant leaves, and Pack still requires its
+    // exact LSU scan. The later locked truth read rechecks this observation.
+    const observedTruth = await trx('inventory_truth').where({ shop_id: shopId,
+      lasyncro_variant_id: lasyncroVariantId, location_code: locationCode })
+      .first('on_hand_quantity');
+
     // SF-PICK-LOCATION-TRUTH-01 — unit identity gate (root and bins): Stow
     // tasks, then unit rows, are locked before the inventory_truth row
     // (Stow's order). Throws before any write.
     resolvedUnits = await resolvePickUnits(trx, {
       shopId, locationCode, lasyncroVariantId, quantity: quantityConfirmed, unitIds: requestedUnitIds, operatorId: scannedBy,
+      allowFullLocationSettlement: Number(observedTruth?.on_hand_quantity) === quantityConfirmed,
     });
 
     const inventoryTruth = await trx('inventory_truth')
@@ -365,6 +417,20 @@ export async function confirmPickScan(
       throw new Error(
         '[PICK_SCAN] INSUFFICIENT_RESERVED'
       );
+    }
+    const unrepresentedQuantity = quantityConfirmed - requestedUnitIds.length - resolvedUnits.settledUnits.length;
+    if (resolvedUnits.eligibleUnitCount > Number(inventoryTruth.on_hand_quantity) ||
+        unrepresentedQuantity > Number(inventoryTruth.on_hand_quantity) - resolvedUnits.eligibleUnitCount) {
+      throw new PickUnitIdentityError('PICK_UNIT_IDENTITY_REQUIRED', 1);
+    }
+    if (resolvedUnits.protectedSettledCount > 0 &&
+        Number(inventoryTruth.on_hand_quantity) !== quantityConfirmed) {
+      throw new PickUnitIdentityError('PICK_UNIT_IDENTITY_REQUIRED', 1);
+    }
+    // SF-PICK-ADAPTIVE-001 — safe capacity rechecked under the truth lock.
+    assertSafeCapacity(resolvedUnits, quantityConfirmed, Number(inventoryTruth.on_hand_quantity));
+    if (visual && !await visualPickEligible(trx, shopId, locationCode, lasyncroVariantId, quantityConfirmed)) {
+      throw new PickUnitIdentityError('PICK_UNIT_IDENTITY_REQUIRED', 1);
     }
   }
 
@@ -440,6 +506,15 @@ export async function confirmPickScan(
    * nothing and competing scans of one unit serialize.
    */
   if (!resolvedUnits) {
+    if (visual) {
+      await verifyPickLocationScan(trx, {
+        shopId, pickBatchId, lasyncroLineItemId, reservationAllocationId,
+        expectedLocationCode: locationCode, scannedValue: input.scannedLocationValue!,
+      });
+      if (!await visualPickEligible(trx, shopId, locationCode, lasyncroVariantId, quantityConfirmed)) {
+        throw new PickUnitIdentityError('PICK_UNIT_IDENTITY_REQUIRED', 1);
+      }
+    }
     resolvedUnits = await resolvePickUnits(trx, {
       shopId, locationCode, lasyncroVariantId, quantity: quantityConfirmed, unitIds: requestedUnitIds, operatorId: scannedBy,
     });
@@ -794,6 +869,11 @@ export interface ShortPickPhysicalOutcomeInput {
   scanSource?: 'camera' | 'usb' | 'bt' | 'manual';
   /** SF-PICK-LOCATION-TRUTH-01: LSUs scanned for the found units at ROOT. */
   lasyncroUnitIds?: string[];
+  /** Actual product scan for legacy (non-LSU) found units; never a displayed identifier. */
+  scannedProductValue?: string;
+  /** Visual Short Pick from a bin: reuses the server-verified location scan. */
+  verificationMethod?: 'location_visual';
+  scannedLocationValue?: string;
 }
 
 export interface ShortPickPhysicalOutcomeResult {
@@ -843,11 +923,45 @@ export async function recordShortPickPhysicalOutcome(
   // A blocked stop can still report item_missing (no physical write).
   await assertPickScanDestination(trx, shopId, locationCode);
 
+  const providedUnitIds = input.lasyncroUnitIds ?? [];
+  const visual = input.verificationMethod === 'location_visual';
+  if (visual) {
+    // Same visual gate as a full Pick: no LSU claims, a server-verified bin
+    // scan for this exact allocation, and variant-level visual eligibility.
+    if (providedUnitIds.length || !input.scannedLocationValue) {
+      throw new PickUnitIdentityError('PICK_UNIT_IDENTITY_REQUIRED', 1);
+    }
+    await verifyPickLocationScan(trx, {
+      shopId, pickBatchId, lasyncroLineItemId, reservationAllocationId,
+      scannedValue: input.scannedLocationValue,
+    });
+    if (!await visualPickEligible(trx, shopId, locationCode, lasyncroVariantId, quantityFound)) {
+      throw new PickUnitIdentityError('PICK_UNIT_IDENTITY_REQUIRED', 1);
+    }
+  }
+
+  // Full-location settlement, as in a full Pick; rechecked under the truth lock.
+  const observedTruth = await trx('inventory_truth').where({ shop_id: shopId,
+    lasyncro_variant_id: lasyncroVariantId, location_code: locationCode })
+    .first('on_hand_quantity');
+
   // SF-PICK-LOCATION-TRUTH-01 — same identity rule as a full pick (root and
-  // bins), for the found units only; locked before inventory_truth.
+  // bins), for the found units only; locked before inventory_truth. Attached
+  // labels still need their exact scans; a shortage alone adds no scan.
   const resolvedUnits = await resolvePickUnits(trx, {
-    shopId, locationCode, lasyncroVariantId, quantity: quantityFound, unitIds: input.lasyncroUnitIds ?? [], operatorId: scannedBy,
+    shopId, locationCode, lasyncroVariantId, quantity: quantityFound, unitIds: providedUnitIds, operatorId: scannedBy,
+    allowFullLocationSettlement: Number(observedTruth?.on_hand_quantity) === quantityFound,
   });
+
+  // Without LSU or visual evidence, the found units need an actual product scan.
+  if (!providedUnitIds.length && !visual) {
+    const scan = input.scannedProductValue?.trim();
+    const identified = scan ? await identifyScan(trx, shopId, scan) : null;
+    if (!identified || identified.status !== 'found' || identified.matches.length !== 1 ||
+        identified.matches[0].kind !== 'product' || identified.matches[0].variant_id !== lasyncroVariantId) {
+      throw new Error('PICK_PRODUCT_VERIFICATION_REQUIRED');
+    }
+  }
 
   const inventoryTruth = await trx('inventory_truth')
     .where({
@@ -869,6 +983,21 @@ export async function recordShortPickPhysicalOutcome(
 
   if (Number(inventoryTruth.reserved_quantity) < quantityFound) {
     throw new Error('[PICK_SHORT] INSUFFICIENT_RESERVED');
+  }
+
+  // Same locked quantity-settlement integrity checks as a full Pick.
+  const unrepresentedQuantity = quantityFound - providedUnitIds.length - resolvedUnits.settledUnits.length;
+  if (resolvedUnits.eligibleUnitCount > Number(inventoryTruth.on_hand_quantity) ||
+      unrepresentedQuantity > Number(inventoryTruth.on_hand_quantity) - resolvedUnits.eligibleUnitCount) {
+    throw new PickUnitIdentityError('PICK_UNIT_IDENTITY_REQUIRED', 1);
+  }
+  if (resolvedUnits.protectedSettledCount > 0 &&
+      Number(inventoryTruth.on_hand_quantity) !== quantityFound) {
+    throw new PickUnitIdentityError('PICK_UNIT_IDENTITY_REQUIRED', 1);
+  }
+  assertSafeCapacity(resolvedUnits, quantityFound, Number(inventoryTruth.on_hand_quantity));
+  if (visual && !await visualPickEligible(trx, shopId, locationCode, lasyncroVariantId, quantityFound)) {
+    throw new PickUnitIdentityError('PICK_UNIT_IDENTITY_REQUIRED', 1);
   }
 
   const occurredAt = new Date();

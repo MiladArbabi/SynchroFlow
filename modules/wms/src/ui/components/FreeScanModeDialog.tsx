@@ -1,13 +1,14 @@
 import { Box, Typography } from '@mui/material';
-import { Archive, ClipboardList, Info, TriangleAlert, PackageSearch, RotateCcw } from 'lucide-react';
+import { Archive, ClipboardList, Info, TriangleAlert, PackageSearch, RotateCcw, Printer } from 'lucide-react';
 import { EntityDetailModal } from '@lasyncro/shared/ui';
 
-export type FreeScanMode = 'stow' | 'problem' | 'reconcile' | 'info' | 'replacement' | 'return';
+export type FreeScanMode = 'stow' | 'problem' | 'reconcile' | 'info' | 'replacement' | 'return' | 'unit-labels';
 interface FreeScanModeDialogProps {
   suspended?: boolean;
   extended?: boolean;
   replacementAvailable?: boolean;
   returnAvailable?: boolean;
+  labelingAvailable?: boolean;
   stowAvailable?: boolean;
   commerciallyLocked?: boolean;
   onClose: () => void;
@@ -20,7 +21,7 @@ interface FreeScanModeDialogProps {
 
 /** Discovery only. Existing child flows retain all write and access authority. */
 export default function FreeScanModeDialog({ suspended = false, onClose, onSelect, reportAvailable, recoveryState, canReconcile, recountLocked, commerciallyLocked = false, stowAvailable = false, extended = false,
-    replacementAvailable = false, returnAvailable = false }: FreeScanModeDialogProps) {
+    replacementAvailable = false, returnAvailable = false, labelingAvailable = false }: FreeScanModeDialogProps) {
   const modes = [
     { label: 'Free Stow', icon: Archive, disabled: commerciallyLocked || !stowAvailable, hint: commerciallyLocked ? 'Core required · Not available yet' : stowAvailable ? 'Move stock between locations' : 'Not available yet', mode: 'stow' },
     { label: 'Register into Problem Bin', icon: TriangleAlert, disabled: !reportAvailable && !commerciallyLocked,
@@ -28,6 +29,8 @@ export default function FreeScanModeDialog({ suspended = false, onClose, onSelec
     { label: 'Reconcile Inventory', icon: ClipboardList, disabled: !canReconcile,
       hint: !canReconcile ? (commerciallyLocked ? 'Core required · Restricted to your role' : 'Restricted to your role') : recountLocked ? 'Core required' : 'Review or start a count', mode: 'reconcile' },
     { label: 'Scan Info', icon: Info, disabled: false, hint: 'Look up a barcode', mode: 'info' },
+    ...(labelingAvailable ? [{ label: 'Print LSU Labels', icon: Printer, disabled: false,
+      hint: 'Label physically unlabeled stock', mode: 'unit-labels' as const }] : []),
     ...(extended ? [
       { label: 'Find Replacement', icon: PackageSearch, disabled: !replacementAvailable,
         hint: 'Find matching stock', mode: 'replacement' as const },

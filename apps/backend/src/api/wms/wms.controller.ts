@@ -1,4 +1,5 @@
 import { lossDecisionErrorResponse } from './lossDecisionError.js';
+import { lockLocationHierarchy } from '../../services/inventory/locationHierarchy.service.js';
 import { lockStowDestinationHierarchy as lockRecoveryHierarchy } from '../../services/wms/stowDestinationEligibility.service.js';
 import { assertScanActRecoveryRequest, recordScanActNoncommitment } from '../../services/inventory/scanActTerminalNoncommitment.service.js';
 import { anchorPackOrders, enterPackBatchPhase, isPackRetryableConflict } from '../../services/wms/packOrderAnchor.service.js';
@@ -25,6 +26,7 @@ import {
   pickDestinationProblemMessage,
   pickUnitIdentityMessage,
   verifyPickLocationScan,
+  visualPickEligible, pickIdentityRequirement,
 } from '../../services/wms/pickLocationTruth.service.js';
 
 /** SF-PICK-LOCATION-TRUTH-01 — scanned root LSU identities from a request body. */
@@ -83,6 +85,8 @@ const pickDisplayBarcodeBindings = (shopId: number) => [shopId, shopId, shopId, 
 import { currentFulfillmentSlaSql } from '../../services/orders/fulfillmentSla.service.js';
 // apps/backend/src/api/wms/wms.controller.ts
 import { Request, Response } from 'express';
+import { issueUnitLabels, readUnitLabelIssuance, listPendingUnitLabelIssuances, readUnitLabelStock, listUnitLabelHistory, renderIssuedUnitLabels, acknowledgeIssuedUnitLabel, UnitLabelIssuanceError } from '../../services/wms/bulkUnitLabelIssuance.service.js';
+import { generateUnitLabelsForUnits } from '../../services/wms/unitLabelPdf.service.js';
 import { requireProblemCenterAccess } from '../../services/permissions/problemCenterAccess.service.js';
 import db, { withTenant } from '@lasyncro/backend-core/db.js';
 import crypto from 'crypto';
@@ -565,6 +569,7 @@ export const httpGetBatchLineItems = async (req: Request, res: Response) => {
             // exposed separately; clients fall back to it only when the snapshot is blank.
             'oli.sku',
             'v.sku as variant_sku',
+            'v.lasyncro_barcode as candidate_lsp',
             trx.raw(
               `COALESCE(p.title, 'Unknown product') as product_title`
             ),
@@ -576,20 +581,18 @@ export const httpGetBatchLineItems = async (req: Request, res: Response) => {
             'pra.location_code',
             // SF-PICK-LOCATION-TRUTH-01: same rules the scan gate enforces.
             // The root is a product-scan stop (pickable, no location scan).
-            // Root and bins alike: one verifying LSU scan (0 or 1) while
-            // eligible labelled units of the variant exist at the location;
-            // further units are settled by quantity
-            // (SF-PICK-UX-ADAPTIVE-01-QUANTITY-CUSTODY-001).
+            // Only physically attached labels require exact item scans.
             trx.raw(
               `(pra.location_code = ? OR COALESCE(${PICK_DESTINATION_SQL}, false)) AS location_pickable`,
               [`WH-${shopId}-ROOT`]
             ),
             trx.raw(`(pra.location_code <> ?) AS location_scan_required`, [`WH-${shopId}-ROOT`]),
             trx.raw(
-              `LEAST(1, pra.quantity, (
+              `LEAST(pra.quantity, (
                  SELECT COUNT(*) FROM inventory_units iu
                   WHERE iu.shop_id = pra.shop_id
                     AND iu.lasyncro_variant_id = pra.lasyncro_variant_id
+                    AND iu.label_printed_at IS NOT NULL
                     AND CASE WHEN pra.location_code = ? THEN ${ROOT_ELIGIBLE_UNIT_SQL}
                              ELSE ${BIN_ELIGIBLE_UNIT_SQL} END))::int AS unit_scan_required`,
               [`WH-${shopId}-ROOT`, `WH-${shopId}-ROOT`, trx.raw('pra.location_code')]
@@ -602,6 +605,7 @@ export const httpGetBatchLineItems = async (req: Request, res: Response) => {
               `(SELECT iu.lasyncro_unit_id FROM inventory_units iu
                  WHERE iu.shop_id = pra.shop_id
                    AND iu.lasyncro_variant_id = pra.lasyncro_variant_id
+                   AND iu.label_printed_at IS NOT NULL
                    AND CASE WHEN pra.location_code = ? THEN ${ROOT_ELIGIBLE_UNIT_SQL}
                             ELSE ${BIN_ELIGIBLE_UNIT_SQL} END
                  ORDER BY iu.id LIMIT 1) AS scan_unit_id`,
@@ -678,6 +682,7 @@ export const httpGetBatchLineItems = async (req: Request, res: Response) => {
           'oli.lasyncro_order_id',
           'oli.sku',
           'v.sku as variant_sku', // SF-PICK-UX-ADAPTIVE-01-PRODUCT-IDENTITY-001 (see allocation path)
+          'v.lasyncro_barcode as candidate_lsp',
           trx.raw(`COALESCE(p.title, 'Unknown product') as product_title`),
           'v.title as variant_title',
           'oli.quantity',
@@ -705,10 +710,11 @@ export const httpGetBatchLineItems = async (req: Request, res: Response) => {
           `, [`WH-${shopId}-ROOT`, `WH-${shopId}-ROOT`]),
           // Inner alias `pu`: the outer `iu` (stowed-unit summary) supplies the location.
           trx.raw(`
-            LEAST(1, oli.quantity, (
+            LEAST(oli.quantity, (
               SELECT COUNT(*) FROM inventory_units pu
                WHERE pu.shop_id = ?
                  AND pu.lasyncro_variant_id = oli.lasyncro_variant_id
+                 AND pu.label_printed_at IS NOT NULL
                  AND CASE WHEN COALESCE(iu.unit_location_code, it.location_code, ?) = ?
                           THEN ${ROOT_ELIGIBLE_UNIT_SQL.replace(/\biu\./g, 'pu.')}
                           ELSE ${BIN_ELIGIBLE_UNIT_SQL.replace(/\biu\./g, 'pu.')} END))::int AS unit_scan_required
@@ -723,6 +729,7 @@ export const httpGetBatchLineItems = async (req: Request, res: Response) => {
             (SELECT pu.lasyncro_unit_id FROM inventory_units pu
               WHERE pu.shop_id = ?
                 AND pu.lasyncro_variant_id = oli.lasyncro_variant_id
+                AND pu.label_printed_at IS NOT NULL
                 AND CASE WHEN COALESCE(iu.unit_location_code, it.location_code, ?) = ?
                          THEN ${ROOT_ELIGIBLE_UNIT_SQL.replace(/\biu\./g, 'pu.')}
                          ELSE ${BIN_ELIGIBLE_UNIT_SQL.replace(/\biu\./g, 'pu.')} END
@@ -733,9 +740,45 @@ export const httpGetBatchLineItems = async (req: Request, res: Response) => {
           ]),
           'iu.unit_ids',
         );
-    });
+    }) as unknown as Array<Record<string, any>>;
 
-    return res.status(200).json({ line_items: lineItems });
+    // Display only identities that the canonical scanner currently resolves
+    // to this exact variant. Snapshot SKU may be stale or ambiguous.
+    const displayed = await withTenant(shopId, async trx => {
+      const verified = new Map<string, Awaited<ReturnType<typeof identifyScan>>>();
+      const candidates = new Set<string>();
+      for (const row of lineItems) {
+        for (const value of [row.barcode, row.sku, row.variant_sku, row.candidate_lsp]) {
+          if (typeof value === 'string' && value && value === value.trim()) candidates.add(value);
+        }
+      }
+      for (const code of candidates) verified.set(code, await identifyScan(trx, shopId, code));
+      const accepted = (code: unknown, variantId: string): code is string => {
+        if (typeof code !== 'string' || !code || code !== code.trim()) return false;
+        const found = verified.get(code);
+        return found?.status === 'found' && found.matches.length === 1 &&
+          found.matches[0].kind === 'product' && found.matches[0].variant_id === variantId;
+      };
+      const projected: Array<Record<string, unknown>> = [];
+      for (const row of lineItems) {
+        const { candidate_lsp, ...rest } = row;
+        const variantId = row.lasyncro_variant_id as string;
+        // SF-PICK-ADAPTIVE-001 — same safe-capacity requirement the scan gate applies.
+        const identityScans = typeof row.location_code === 'string'
+          ? await pickIdentityRequirement(trx, shopId, row.location_code, variantId, Number(row.quantity))
+          : rest.unit_scan_required;
+        projected.push({ ...rest, unit_scan_required: identityScans,
+          barcode: accepted(row.barcode, variantId) ? row.barcode : null,
+          scan_sku: accepted(row.sku, variantId) ? row.sku
+            : accepted(row.variant_sku, variantId) ? row.variant_sku : null,
+          scan_lsp: typeof candidate_lsp === 'string' && candidate_lsp.startsWith('LSP-') &&
+            accepted(candidate_lsp, variantId) ? candidate_lsp : null,
+          visual_pick_eligible: Boolean(row.reservation_allocation_id) &&
+            await visualPickEligible(trx, shopId, row.location_code, variantId, Number(row.quantity)) });
+      }
+      return projected;
+    }, { readOnly: true });
+    return res.status(200).json({ line_items: displayed });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error('[WMS_BATCH_LINE_ITEMS_FAILED]', { shopId, batchId, error: message });
@@ -4061,7 +4104,11 @@ export const httpReportPickException = async (req: Request, res: Response) => {
     device_event_id,
     notes,
     lasyncro_unit_ids,
+    scanned_product_value,
+    verification_method,
+    scanned_location_value,
   } = req.body;
+  const shortPickVisual = verification_method === 'location_visual';
 
   /**
    * GH-1049 — operator taxonomy.
@@ -4140,6 +4187,8 @@ export const httpReportPickException = async (req: Request, res: Response) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
       // short_pick writes real inventory_movements in this transaction.
       await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+      // Visual Short Pick: same stock-entry fence as visual Pick, before order locks.
+      if (shortPickVisual && exception_type === 'short_pick') await lockLocationHierarchy(trx, shopId);
 
       const discoveredLine = await trx('order_line_items')
         .where({ lasyncro_line_item_id })
@@ -4398,6 +4447,9 @@ export const httpReportPickException = async (req: Request, res: Response) => {
           quantityFound: quantity_found,
           scannedBy: userId,
           lasyncroUnitIds: parseUnitIds(lasyncro_unit_ids),
+          scannedProductValue: typeof scanned_product_value === 'string' ? scanned_product_value : undefined,
+          verificationMethod: shortPickVisual ? 'location_visual' : undefined,
+          scannedLocationValue: typeof scanned_location_value === 'string' ? scanned_location_value : undefined,
         });
       }
 
@@ -4471,6 +4523,16 @@ export const httpReportPickException = async (req: Request, res: Response) => {
     if (error instanceof PackSessionError) return respondPackSessionError(res, error);
     if (error instanceof PickOwnershipError) return respondPickOwnershipError(res, error);
     if (error instanceof PickUnitIdentityError) return respondPickUnitIdentityError(res, error);
+    if (error instanceof PickLocationMismatchError) {
+      return res.status(409).json({
+        code: error.code,
+        error: 'Incorrect location. Scan the expected bin.',
+      });
+    }
+    if (getErrorMessage(error).includes('PICK_PRODUCT_VERIFICATION_REQUIRED')) {
+      return res.status(409).json({ code: 'PICK_PRODUCT_VERIFICATION_REQUIRED',
+        error: 'Scan the product before reporting found units.' });
+    }
     // SF-PICK-LOCATION-TRUTH-01 — found units at a non-pick-bin stop; nothing was written.
     if (error instanceof PickLocationNotPickableError) {
       return res.status(409).json({
@@ -4644,6 +4706,8 @@ export const httpConfirmPickScan = async (req: Request, res: Response) => {
     lasyncro_unit_id,
     lasyncro_unit_ids,
     pick_claim_generation,
+    verification_method,
+    scanned_location_value,
   } = req.body;
 
   if (
@@ -4682,6 +4746,8 @@ export const httpConfirmPickScan = async (req: Request, res: Response) => {
         lasyncroUnitIds: parseUnitIds(lasyncro_unit_ids),
         pickClaimGeneration:
           typeof pick_claim_generation === 'string' ? pick_claim_generation : undefined,
+        verificationMethod: verification_method === 'location_visual' ? verification_method : undefined,
+        scannedLocationValue: typeof scanned_location_value === 'string' ? scanned_location_value : undefined,
       });
       await enqueueShopSnapshotJob(trx, shopId);
       return scanResult;
@@ -7660,6 +7726,115 @@ export const httpResolveShopifyWriteback = async (req: Request, res: Response) =
   } catch (err: unknown) {
     return res.status(502).json({ error: 'WRITEBACK_RESOLUTION_FAILED', message: getErrorMessage(err) });
   }
+};
+
+// Bulk LSU issuance is an exact per-unit claim, independent of Receive lines.
+const unitIssuanceFailure = (res: Response, error: unknown) => {
+  if (error instanceof UnitLabelIssuanceError) return res.status(error.status).json({ error: error.code });
+  const detail = getErrorMessage(error);
+  if (detail.includes('UNIT_LABEL_CONTEXT_MISSING') || detail.includes('UNIT_LABEL_PRODUCT_NAME_REQUIRED'))
+    return res.status(409).json({ error: 'UNIT_LABEL_CONTEXT_MISSING' });
+  if (detail.includes('UNIT_LABEL_TEXT_DOES_NOT_FIT'))
+    return res.status(409).json({ error: 'UNIT_LABEL_TEXT_DOES_NOT_FIT' });
+  console.error('[UNIT_LABEL_ISSUANCE_FAILED]', { error: detail });
+  return res.status(500).json({ error: 'UNIT_LABEL_ISSUANCE_FAILED' });
+};
+
+export const httpIssueUnitLabels = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId, operatorId = req.user?.userId;
+  if (!shopId || !operatorId) return res.status(401).json({ error: 'Unauthorized' });
+  const body = req.body ?? {};
+  if (body.context !== undefined) return res.status(400).json({ error: 'UNIT_LABEL_REQUEST_INVALID' });
+  try {
+    const rows = await withTenant(shopId, async trx => {
+      const issued = await issueUnitLabels(trx, {
+        shopId, operatorId, operationId: body.operation_id, variantId: body.variant_id,
+        scan: body.scan, locationCode: body.location_code, quantity: body.quantity,
+      });
+      // A claim is never committed for an unrenderable product label.
+      await generateUnitLabelsForUnits(trx, shopId, issued.map((r: any) => r.lasyncro_unit_id));
+      return issued;
+    });
+    return res.status(200).json({ operation_id: body.operation_id, units: rows.map((r: any) => ({
+      lasyncro_unit_id: r.lasyncro_unit_id, acknowledged: r.acknowledged_at != null,
+    })) });
+  } catch (error) { return unitIssuanceFailure(res, error); }
+};
+
+export const httpGetIssuedUnitLabels = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId, operatorId = req.user?.userId;
+  if (!shopId || !operatorId) return res.status(401).json({ error: 'Unauthorized' });
+  const operationId = String(req.params.operationId ?? '');
+  try {
+    const rows = await withTenant(shopId, trx => readUnitLabelIssuance(trx, shopId, operationId), { readOnly: true });
+    if (!rows.length) return res.status(404).json({ error: 'UNIT_LABEL_ISSUANCE_NOT_FOUND' });
+    if (rows.some((r: any) => r.operator_id !== operatorId)) return res.status(403).json({ error: 'UNIT_LABEL_ISSUANCE_FORBIDDEN' });
+    return res.json({ operation_id: operationId, variant_id: rows[0].variant_id,
+      location_code: rows[0].location_code, quantity: Number(rows[0].requested_quantity),
+      units: rows.map((r: any) => ({ lasyncro_unit_id: r.lasyncro_unit_id, acknowledged: r.acknowledged_at != null })) });
+  } catch (error) { return unitIssuanceFailure(res, error); }
+};
+
+export const httpListPendingUnitLabels = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId, operatorId = req.user?.userId;
+  if (!shopId || !operatorId) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    const operations = await withTenant(shopId, trx => listPendingUnitLabelIssuances(trx, shopId, operatorId), { readOnly: true });
+    return res.json({ operations });
+  } catch (error) { return unitIssuanceFailure(res, error); }
+};
+
+export const httpGetUnitLabelStock = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    const stock = await withTenant(shopId, trx => readUnitLabelStock(trx, shopId,
+      String(req.query.variant_id ?? ''), String(req.query.location_code ?? '')), { readOnly: true });
+    return res.json(stock);
+  } catch (error) { return unitIssuanceFailure(res, error); }
+};
+
+export const httpGetUnitLabelHistory = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
+  const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+  const query = text(req.query.q), stage = text(req.query.stage), from = text(req.query.from), to = text(req.query.to);
+  const operator = text(req.query.operator_id), page = Number(req.query.page ?? 1), variantId = text(req.query.variant_id);
+  if ((stage && !['awaiting_attachment', 'partially_attached', 'attached'].includes(stage)) ||
+      (from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) || (to && !/^\d{4}-\d{2}-\d{2}$/.test(to)) ||
+      (operator && !/^\d+$/.test(operator))) return res.status(400).json({ error: 'UNIT_LABEL_HISTORY_FILTER_INVALID' });
+  try {
+    const history = await withTenant(shopId, trx => listUnitLabelHistory(trx, shopId, {
+      query: query || undefined, stage: stage as 'awaiting_attachment' | 'partially_attached' | 'attached' || undefined,
+      from: from || undefined, to: to ? `${to}T23:59:59.999Z` : undefined,
+      operatorId: operator ? Number(operator) : undefined, page, variantId: variantId || undefined,
+    }), { readOnly: true });
+    return res.json(history);
+  } catch (error) { return unitIssuanceFailure(res, error); }
+};
+
+export const httpGetIssuedUnitLabelsPdf = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId, operatorId = req.user?.userId;
+  if (!shopId || !operatorId) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    const pdf = await withTenant(shopId, trx => renderIssuedUnitLabels(trx, shopId, operatorId,
+      String(req.params.operationId ?? '')));
+    if (!pdf) return res.status(409).json({ error: 'UNIT_LABEL_PDF_UNAVAILABLE' });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="unit-labels.pdf"');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(Buffer.from(pdf));
+  } catch (error) { return unitIssuanceFailure(res, error); }
+};
+
+export const httpAttachIssuedUnitLabel = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId, operatorId = req.user?.userId;
+  if (!shopId || !operatorId) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    const result = await withTenant(shopId, trx => acknowledgeIssuedUnitLabel(trx, shopId, operatorId,
+      String(req.params.operationId ?? ''), String(req.body?.lasyncro_unit_id ?? '')));
+    return res.json(result);
+  } catch (error) { return unitIssuanceFailure(res, error); }
 };
 
 // ─────────────────────────────────────────

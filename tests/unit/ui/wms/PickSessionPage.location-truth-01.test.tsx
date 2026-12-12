@@ -12,7 +12,7 @@
  * - Any other non-pick-bin target fails closed: no scan field, no highlight.
  */
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import PickSessionPage, {
   type LineItem,
 } from '../../../../modules/wms/src/ui/pages/PickSessionPage';
@@ -86,6 +86,171 @@ beforeEach(() => { mockCanvasProps.length = 0; });
 afterEach(() => jest.clearAllMocks());
 
 describe('SF-PICK-LOCATION-TRUTH-01 — location step UX', () => {
+  it.each([1, 2])('visually confirms %i interchangeable units from the verified bin without a product scan', async quantity => {
+    const onVerifyLocation = jest.fn().mockResolvedValue({ location_code: 'PICK-0A' });
+    const props = setup([line({ id: 'visual', quantity, unit_scan_required: 1,
+      location_scan_required: true, visual_pick_eligible: true })], { onVerifyLocation });
+    scan(locationInput(), 'PICK-0A');
+    await waitFor(() => expect(onVerifyLocation).toHaveBeenCalledTimes(1));
+    expect(await screen.findByTestId('pick-product-card')).toHaveTextContent('Product visual');
+    expect(screen.queryByPlaceholderText(/scan unit label/i)).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/scan product barcode/i)).not.toBeInTheDocument();
+    if (quantity > 1) fireEvent.change(screen.getByRole('spinbutton', { name: /quantity picked/i }), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: `Confirm ${quantity} picked` }));
+    await waitFor(() => expect(props.onConfirmScan).toHaveBeenCalledWith(expect.objectContaining({
+      verification_method: 'location_visual', scanned_location_value: 'PICK-0A', quantity_confirmed: quantity,
+    })));
+    expect(props.onResolveBarcode).not.toHaveBeenCalled();
+  });
+  it('SF-PICK-ADAPTIVE-001 — visual Short Pick carries the verified bin scan, no product scan or LSU', async () => {
+    const onVerifyLocation = jest.fn().mockResolvedValue({ location_code: 'PICK-0A' });
+    const props = setup([line({ id: 'visual-short', quantity: 2, unit_scan_required: 0,
+      location_scan_required: true, visual_pick_eligible: true })], { onVerifyLocation });
+    scan(locationInput(), 'PICK-0A');
+    await waitFor(() => expect(onVerifyLocation).toHaveBeenCalledTimes(1));
+    fireEvent.change(await screen.findByRole('spinbutton', { name: /quantity picked/i }), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: /report 1 of 2/i }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByText(/short pick/i));
+    fireEvent.click(within(dialog).getByRole('button', { name: /confirm exception/i }));
+    await waitFor(() => expect(props.onReportException).toHaveBeenCalledTimes(1));
+    const sent = props.onReportException.mock.calls[0][0];
+    expect(sent).toMatchObject({ quantity_found: 1, verification_method: 'location_visual', scanned_location_value: 'PICK-0A' });
+    expect(sent.lasyncro_unit_ids).toBeUndefined();
+    expect(sent.scanned_product_value).toBeUndefined();
+    expect(props.onResolveBarcode).not.toHaveBeenCalled();
+  });
+  describe('SF-PICK-ADAPTIVE-001 — visual card with optional scanning', () => {
+    const visualLine = (quantity: number) => line({ id: 'v', quantity, unit_scan_required: 0, location_scan_required: true,
+      visual_pick_eligible: true, image_url: 'https://img.test/p.png', variant_title: 'Red / L', scan_sku: 'SKU-v' });
+    const optionalScanner = () => screen.getByLabelText('Optional product scan') as HTMLInputElement;
+    async function verifyBin(props: { onVerifyLocation: jest.Mock }) {
+      scan(locationInput(), 'PICK-0A');
+      await waitFor(() => expect(props.onVerifyLocation).toHaveBeenCalledTimes(1));
+      await screen.findByTestId('pick-visual-scanner');
+    }
+    const withVerify = (resolve?: jest.Mock) => ({ onVerifyLocation: jest.fn().mockResolvedValue({ location_code: 'PICK-0A' }),
+      ...(resolve ? { onResolveBarcode: resolve } : {}) });
+
+    it('stacks image, facts, quantity + CONFIRM PICK CTA, then the shared scanner; no SCAN PRODUCT step', async () => {
+      const cb = withVerify();
+      setup([visualLine(2)], cb);
+      await verifyBin(cb);
+      const card = screen.getByTestId('pick-product-card');
+      expect(card).toHaveAttribute('data-layout', 'stacked');
+      expect(screen.getByTestId('scan-product-image')).toHaveAttribute('data-size', 'large');
+      expect(screen.getByTestId('scan-product-variant')).toHaveTextContent('Red / L');
+      expect(screen.getByTestId('scan-stage-instruction')).toHaveTextContent(/confirm pick/i);
+      expect(screen.queryByText(/^scan product$/i)).not.toBeInTheDocument();
+      const qty = screen.getByRole('spinbutton', { name: /quantity picked/i });
+      const cta = screen.getByRole('button', { name: /confirm 2 picked|report 0 of 2/i });
+      const scanner = screen.getByTestId('pick-visual-scanner');
+      const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(before(card, qty) && before(qty, cta) && before(cta, scanner)).toBe(true);
+      expect(screen.getByTestId('isometric-canvas-stub')).toBeInTheDocument(); // warehouse map preserved
+      await waitFor(() => expect(document.activeElement).toBe(optionalScanner())); // scanner stays active
+    });
+
+    it('optional product scan shows green verification, does not advance, and the confirm keeps visual evidence', async () => {
+      const cb = withVerify(jest.fn(async () => ({ lasyncro_variant_id: 'variant-v', resolution_method: 'sku' })));
+      const props = setup([visualLine(2)], cb);
+      await verifyBin(cb);
+      scan(optionalScanner(), 'SKU-v');
+      expect(await screen.findByTestId('scan-product-verified')).toHaveTextContent('✓ Verified SKU-v');
+      expect(props.onConfirmScan).not.toHaveBeenCalled();
+      fireEvent.change(screen.getByRole('spinbutton', { name: /quantity picked/i }), { target: { value: '2' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm 2 picked' }));
+      await waitFor(() => expect(props.onConfirmScan).toHaveBeenCalledTimes(1));
+      const sent = props.onConfirmScan.mock.calls[0][0];
+      expect(sent).toMatchObject({ verification_method: 'location_visual', scanned_location_value: 'PICK-0A', quantity_confirmed: 2 });
+      expect(sent.lasyncro_unit_ids).toBeUndefined();
+    });
+
+    it('progress rail mirrors Stow: location pulses then turns green, product pulses, optional scan never completes Picked', async () => {
+      const cb = withVerify(jest.fn(async () => ({ lasyncro_variant_id: 'variant-v', resolution_method: 'sku' })));
+      const props = setup([visualLine(2), line({ id: 'next', location_code: 'PICK-0B' })], cb);
+      const state = (id: string) => screen.getByTestId(`pick-stage-${id}`).getAttribute('data-state');
+      expect(state('location')).toBe('active');
+      expect(screen.getByTestId('pick-stage-location-node')).toHaveAttribute('data-pulse', 'true');
+      await verifyBin(cb);
+      expect(state('location')).toBe('complete');
+      expect(state('product')).toBe('active');
+      expect(screen.getByTestId('pick-stage-product-node')).toHaveAttribute('data-pulse', 'true');
+      scan(optionalScanner(), 'SKU-v');
+      await screen.findByTestId('scan-product-verified');
+      expect(screen.getByTestId('pick-stage-product')).toHaveTextContent('✓ SKU-v');
+      expect(state('picked')).toBe('pending');
+      fireEvent.change(screen.getByRole('spinbutton', { name: /quantity picked/i }), { target: { value: '2' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm 2 picked' }));
+      await waitFor(() => expect(props.onConfirmScan).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(state('picked')).toBe('complete'));
+      expect(state('location')).toBe('active'); // next item's bin
+    });
+
+    it('unbinned stock has no location step; the product step is active at once', () => {
+      setup([line({ id: 'root', location_code: 'WH-1-ROOT', location_scan_required: false })]);
+      expect(screen.queryByTestId('pick-stage-location')).not.toBeInTheDocument();
+      expect(screen.getByTestId('pick-stage-product')).toHaveAttribute('data-state', 'active');
+    });
+
+    it('an incorrect identifier is rejected and nothing advances or is sent', async () => {
+      const cb = withVerify(jest.fn(async () => ({ lasyncro_variant_id: 'other-variant' })));
+      const props = setup([visualLine(1)], cb);
+      await verifyBin(cb);
+      scan(optionalScanner(), 'WRONG');
+      expect(await screen.findByRole('alert')).toHaveTextContent(/wrong item/i);
+      expect(screen.queryByTestId('scan-product-verified')).not.toBeInTheDocument();
+      expect(props.onConfirmScan).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Confirm 1 picked' })).toBeInTheDocument();
+    });
+
+    it('single unit: an optional LSU scan confirms at once and sends the genuine LSU, not visual evidence', async () => {
+      const cb = withVerify(jest.fn(async () => ({ lasyncro_variant_id: 'variant-v', lasyncro_unit_id: 'LSU-REAL', resolution_method: 'unit_barcode' })));
+      const props = setup([visualLine(1)], cb);
+      await verifyBin(cb);
+      scan(optionalScanner(), 'LSU-REAL');
+      await waitFor(() => expect(props.onConfirmScan).toHaveBeenCalledTimes(1));
+      const sent = props.onConfirmScan.mock.calls[0][0];
+      expect(sent).toMatchObject({ lasyncro_unit_ids: ['LSU-REAL'], quantity_confirmed: 1 });
+      expect(sent.verification_method).toBeUndefined();
+    });
+
+    it('Short Pick after an optional LSU scan carries that LSU; after a product scan it keeps the verified bin', async () => {
+      for (const [resolved, expected] of [
+        [{ lasyncro_variant_id: 'variant-v', lasyncro_unit_id: 'LSU-REAL', resolution_method: 'unit_barcode' }, { lasyncro_unit_ids: ['LSU-REAL'] }],
+        [{ lasyncro_variant_id: 'variant-v', resolution_method: 'barcode' }, { verification_method: 'location_visual', scanned_location_value: 'PICK-0A' }],
+      ] as const) {
+        const cb = withVerify(jest.fn(async () => resolved));
+        const props = setup([visualLine(3)], cb);
+        await verifyBin(cb);
+        scan(optionalScanner(), 'X');
+        await screen.findByTestId('scan-product-verified');
+        fireEvent.change(screen.getByRole('spinbutton', { name: /quantity picked/i }), { target: { value: '1' } });
+        fireEvent.click(screen.getByRole('button', { name: /report 1 of 3/i }));
+        const dialog = screen.getByRole('dialog');
+        fireEvent.click(within(dialog).getByText(/short pick/i));
+        fireEvent.click(within(dialog).getByRole('button', { name: /confirm exception/i }));
+        await waitFor(() => expect(props.onReportException).toHaveBeenCalledTimes(1));
+        const sent = props.onReportException.mock.calls[0][0];
+        expect(sent).toMatchObject({ quantity_found: 1, ...expected });
+        if ('lasyncro_unit_ids' in expected) expect(sent.verification_method).toBeUndefined();
+        else expect(sent.lasyncro_unit_ids).toBeUndefined();
+        cleanup();
+      }
+    });
+  });
+
+  it('shows verified product identifiers during ordinary Pick without extra labeling actions', async () => {
+    const props = setup([line({ id: 'l3', unit_scan_required: 0, scan_sku: 'SKU-l3', scan_lsp: 'LSP-TEST', barcode: null })]);
+    scan(locationInput(), 'PICK-0A');
+    await waitFor(() => expect(productInput()).toBeInTheDocument());
+    expect(screen.getByTestId('pick-product-card')).toHaveTextContent('SKU-l3');
+    expect(screen.getByTestId('pick-product-card')).toHaveTextContent('LSP-TEST');
+    expect(screen.queryByRole('button', { name: /No LSU label|Print LSU label/i })).not.toBeInTheDocument();
+    scan(productInput() as HTMLInputElement, 'SKU-l3');
+    await waitFor(() => expect(props.onConfirmScan).toHaveBeenCalledTimes(1));
+  });
+
   it('shows the target code prominently with a "Scan location" field and no redundant hint or breadcrumb', () => {
     setup([line({ id: '1' }), line({ id: '2', location_code: 'PICK-0B' })]);
     expect(target()).toHaveTextContent(/^PICK-0A$/);

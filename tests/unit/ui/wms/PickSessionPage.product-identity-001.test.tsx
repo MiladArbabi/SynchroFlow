@@ -36,6 +36,7 @@ function line(over: Partial<LineItem> = {}): LineItem {
     reservation_allocation_id: 'alloc-cwb',
     sku: null,
     variant_sku: 'CWB-002',
+    scan_sku: 'CWB-002',
     product_title: 'Canvas Weekender Bag',
     variant_title: 'Default Title',
     quantity: 2,
@@ -207,11 +208,13 @@ describe('missing optional identifiers are never invented', () => {
   });
 
   it.each([
-    ['order snapshot populated → snapshot (variant SKU not used)', { sku: 'ORDER-SNAP-1', variant_sku: 'CWB-002' }, 'ORDER-SNAP-1'],
-    ['order snapshot null → current variant SKU', { sku: null, variant_sku: 'CWB-002' }, 'CWB-002'],
-    ['order snapshot blank → current variant SKU (trimmed)', { sku: '  ', variant_sku: ' CWB-002 ' }, 'CWB-002'],
-    ['both unavailable → no SKU line', { sku: null, variant_sku: '' }, null],
-  ] as const)('SKU precedence: %s', async (_l, over, shown) => {
+    ['validated snapshot', { sku: 'ORDER-SNAP-1', variant_sku: 'CWB-002', scan_sku: 'ORDER-SNAP-1' }, 'ORDER-SNAP-1'],
+    ['validated variant SKU', { sku: null, variant_sku: 'CWB-002', scan_sku: 'CWB-002' }, 'CWB-002'],
+    ['validated trimmed SKU', { sku: '  ', variant_sku: ' CWB-002 ', scan_sku: 'CWB-002' }, 'CWB-002'],
+    ['stale snapshot with valid alternative', { sku: 'STALE-SNAPSHOT', variant_sku: 'CWB-002', scan_sku: 'CWB-002' }, 'CWB-002'],
+    ['unverified SKU withheld', { sku: 'STALE-SNAPSHOT', variant_sku: 'CWB-002', scan_sku: null }, null],
+    ['both unavailable', { sku: null, variant_sku: '', scan_sku: null }, null],
+  ] as const)('Validated SKU projection: %s', async (_l, over, shown) => {
     setup([line({ ...over, unit_scan_required: 0 })]);
     await waitFor(() => expect(card()).toBeInTheDocument());
     if (shown) expect(screen.getByTestId('scan-product-sku')).toHaveTextContent(new RegExp(`^SKU: ${shown}$`));

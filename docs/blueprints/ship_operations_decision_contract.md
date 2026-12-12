@@ -1,6 +1,6 @@
 # SF-SHIP-OPERATIONS-001 — Parcel-aware Pack and automated shipping lifecycle
 
-- **Status:** product/design workshop closed; D01–D09 (including D03A/B/C) owner-approved and ratified on 2026-12-07. Roadmap status refreshed 2026-12-10 (SF-S8-E2E-ACCEPTANCE-001): S1–S7 owner-accepted on local verification (uncommitted, unreleased); S8 — Unified UX is in implementation with S8.1 browser acceptance partially executed and S8.2–S8.4 redesigns not started. Ratified decisions D01–D09 are unchanged by this refresh. No implementation certification, live provider acceptance, migration or release authorization is implied, and canonical-CI certification remains outstanding.
+- **Status:** product/design workshop closed; D01–D09 (including D03A/B/C) owner-approved and ratified on 2026-12-07. Roadmap status refreshed 2026-12-10 (SF-S8-E2E-ACCEPTANCE-001): S1–S7 and L1 deployed per owner release status; retain their accepted evidence and production authority record; S8 — Unified UX is in implementation with S8.1 browser acceptance partially executed and S8.2–S8.4 redesigns not started. Ratified decisions D01–D09 are unchanged by this refresh. No implementation certification, live provider acceptance, migration or release authorization is implied, and canonical-CI certification remains outstanding.
 - **Repository:** SynchroFlow (LaSyncro); workshop source baseline `a74b4d04b516d7c42dd0f521e553d86b2d4244d1`. This is source attribution, not an assertion of the current deployment configuration.
 - **Authority:** this is the forward product decision contract for parcel-aware Pack and post-Pack shipping. The [WMS E2E reference](wms_end_to_end_decision_contract.md) remains the source-backed implementation map and preserves prior certified decisions and the 2026-12-07 order-amendment boundary. The [engineering workflow](../agent_directives/engineering_workflow.md) and [product design principles](../agent_directives/product_design_principles.md) govern execution. This contract supersedes earlier proposals for a dedicated Ship workflow, order-equals-parcel assumptions, and conflicting historical design proposals only within this scope; it does not rewrite current implementation evidence or reopen certified modules.
 - **Canonical UX reference:** [owner-supplied Pack Session Proposal, C4 — Multiple products and packages](references/pack_session_proposal_c4.html#c4). Original HTML preserved as a reference, not executable production code. Only the packaging concept and agreed UX rules are ratified; other historical proposals in the HTML are not. The original export references `support.js` (not supplied), remote fonts, and contains malformed markup in C4; it is not guaranteed to render identically standalone. The operative C4 contract is restated below so it is usable without the export runtime.
@@ -91,7 +91,7 @@ Targets (not validated commercial claims): higher correctly packed parcels per o
 | S7 — Returns cascade | Parcel-linked expected returns and existing physical recovery. |
 | S8 — Unified UX | Outbound and Ops Console integration, contextual navigation and coherent existing workspaces. |
 
-S1–S7 are accepted on local verification and S8 is in progress (see Status); none is CI-certified or released. Sequence is dependency-driven; keep intermediate releases safe and compatible, and do not activate incomplete paid-purchase/dispatch paths. Confirm concrete dependencies and proportionate acceptance evidence at each milestone. No new scope, standalone transport platform, mandatory Ship session, indiscriminate provider expansion, redesign of certified modules, advanced 3D carton optimization or AI carrier optimization. Packaging recommendations may use reliable existing data; advanced optimization is excluded. No new merchant-facing scope implied by this record.
+S1–S7 and L1 are deployed per owner release status; S8 remains in progress (see Status). This status update does not certify Release A or S8. Sequence is dependency-driven; keep intermediate releases safe and compatible, and do not activate incomplete paid-purchase/dispatch paths. Confirm concrete dependencies and proportionate acceptance evidence at each milestone. No new scope, standalone transport platform, mandatory Ship session, indiscriminate provider expansion, redesign of certified modules, advanced 3D carton optimization or AI carrier optimization. Packaging recommendations may use reliable existing data; advanced optimization is excluded. No new merchant-facing scope implied by this record.
 
 ### S1 rulings — F1–F4 (owner-ratified 2026-12-07)
 
@@ -232,3 +232,12 @@ Finder is shared by every entry context.
 
 **Supersedes** the exception-first-only global Finder proposal, and the
 purpose/destination selection model of the original S8.1C text.
+
+## Release boundary and deferred S8 decisions — owner direction 2026-12-11
+
+Release A contains LSU compatibility (L2, L3 withdrawal, L4/L5); remaining
+S8.1–S8.4 work is Release B. S8.2 retains the existing Returns identity-resolution
+limitations. S8.4 uses authoritative scan values at the relevant steps, keeps
+active task views scroll-free across supported viewports, reuses canonical
+components and removes redundant presentation. These decisions do not certify
+unfinished S8 implementation.

@@ -30,6 +30,9 @@ const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 const rootOf = (fx: Fx) => `WH-${fx.shop.shopId}-ROOT`;
 const lineItems = (token: string, batchId: string) =>
   request(app).get(`/api/v1/wms/batch/${batchId}/line-items`).set(bearer(token));
+const attachLabel = (fx: Fx, id: string) => withTenant(fx.shop.shopId, trx =>
+  trx('inventory_units').where({ shop_id: fx.shop.shopId, lasyncro_unit_id: id })
+    .update({ label_printed_at: new Date() }));
 const verify = (token: string, body: Record<string, unknown>) =>
   request(app).post('/api/v1/wms/pick/location/verify').set(bearer(token)).send(body);
 const scanUnits = (token: string, batchId: string, a: any, generation: string, unitIds: string[], quantity = Number(a.quantity)) =>
@@ -45,6 +48,32 @@ const shortPickUnits = (token: string, batchId: string, a: any, generation: stri
     stage: 'pick', quantity_required: Number(a.quantity), quantity_found: found, device_event_id: eventId,
     lasyncro_unit_ids: unitIds, pick_claim_generation: generation,
   });
+
+/** Short Pick carrying non-LSU evidence (actual product scan or verified-bin visual). */
+const shortPickWith = (token: string, batchId: string, a: any, generation: string, found: number, evidence: Record<string, unknown>) =>
+  request(app).post(`/api/v1/wms/batch/${batchId}/exception`).set(bearer(token)).send({
+    lasyncro_line_item_id: a.lasyncro_line_item_id, lasyncro_variant_id: a.lasyncro_variant_id,
+    reservation_allocation_id: a.allocation_id, location_code: a.location_code, exception_type: 'short_pick',
+    stage: 'pick', quantity_required: Number(a.quantity), quantity_found: found, device_event_id: crypto.randomUUID(),
+    pick_claim_generation: generation, ...evidence,
+  });
+const skuOf = async (fx: Fx, variantId: string) => (await withTenant(fx.shop.shopId, trx =>
+  trx('variants').where({ shop_id: fx.shop.shopId, lasyncro_variant_id: variantId }).first('sku'))).sku as string;
+
+/**
+ * SF-PICK-ADAPTIVE-001 — test-only: the root holds exactly `onHand` units, so
+ * unlabelled legacy stock cannot cover the quantity and labels become necessary.
+ */
+async function limitRootStock(fx: Fx, variantId: string, onHand: number) {
+  await withTenant(fx.shop.shopId, async (trx) => {
+    const row = await trx('inventory_truth')
+      .where({ shop_id: fx.shop.shopId, lasyncro_variant_id: variantId, location_code: rootOf(fx) }).first('reserved_quantity');
+    expect(Number(row.reserved_quantity)).toBe(0);
+    await trx('inventory_truth')
+      .where({ shop_id: fx.shop.shopId, lasyncro_variant_id: variantId, location_code: rootOf(fx) })
+      .update({ on_hand_quantity: onHand, available_quantity: onHand });
+  });
+}
 
 /** Release exactly one order of `qty` units of `variant`; returns its single allocation (root unless stated). */
 async function releaseOne(fx: Fx, variant: Fx['variants'][number], qty: number, expectedLocation = rootOf(fx)) {
@@ -187,8 +216,10 @@ test('LT-03 root received LSUs: identity required, wrong labels refused with no 
   const fx = await fixture();
   const v = fx.variants[0];
   const received = await seedReceivedUnits(fx, v.lasyncro_variant_id, 2);
+  await attachLabel(fx, received.ids[0]);
   const openReceive = await seedReceivedUnits(fx, v.lasyncro_variant_id, 1, false); // not root stock
   const otherVariant = await seedReceivedUnits(fx, fx.variants[1].lasyncro_variant_id, 1);
+  await limitRootStock(fx, v.lasyncro_variant_id, 2); // 1 labelled + 1 unlabelled: quantity 2 needs the label
 
   const { batchId, alloc } = await releaseOne(fx, v, 2);
   const items = await lineItems(fx.A.token, batchId);
@@ -246,8 +277,10 @@ test('LT-03 root received LSUs: identity required, wrong labels refused with no 
   expect(stow.status).toBeGreaterThanOrEqual(400);
   expect(await evidence(fx.shop.shopId, batchId)).toEqual(beforeStow);
 
-  // A picked unit is not Pickable again; with no eligible LSU left, product-only applies.
+  // A picked unit is not Pickable again.
   expect((await complete(fx.A.token, batchId, gen)).status).toBe(200);
+  // Provide one legacy unit for the second order in this test fixture.
+  await limitRootStock(fx, v.lasyncro_variant_id, 1);
   const second = await releaseOne(fx, v, 1);
   const items2 = await lineItems(fx.B.token, second.batchId);
   expect(items2.body.line_items[0]).toMatchObject({ unit_scan_required: 0 });
@@ -264,6 +297,9 @@ test('LT-04 root Short Pick: found units need their labels; only they are remove
   const fx = await fixture();
   const v = fx.variants[0];
   const received = await seedReceivedUnits(fx, v.lasyncro_variant_id, 2);
+  // Ratified L4/L5: only physically attached labels demand exact LSU scans.
+  for (const id of received.ids) await attachLabel(fx, id);
+  await limitRootStock(fx, v.lasyncro_variant_id, 2); // no unlabelled capacity
   const { batchId, alloc } = await releaseOne(fx, v, 2);
   const claimed = await claim(fx.A.token, batchId);
   expect(claimed.status).toBe(200);
@@ -292,10 +328,44 @@ test('LT-04 root Short Pick: found units need their labels; only they are remove
   expect(tasks.map((t: any) => Number(t.quantity))).toEqual([1]);
 });
 
+test('LT-04b root legacy Short Pick: digital LSUs need no label scan; the actual product scan verifies; no or wrong scan is refused', async () => {
+  const fx = await fixture();
+  const v = fx.variants[0];
+  const received = await seedReceivedUnits(fx, v.lasyncro_variant_id, 2); // digital records, no attached label
+  const { batchId, alloc } = await releaseOne(fx, v, 2);
+  const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
+
+  const before = await evidence(fx.shop.shopId, batchId);
+  for (const evidenceBody of [{}, { scanned_product_value: await skuOf(fx, fx.variants[1].lasyncro_variant_id) },
+    { scanned_product_value: 'NOT-A-PRODUCT' }]) {
+    const refused = await shortPickWith(fx.A.token, batchId, alloc, gen, 1, evidenceBody);
+    expect({ status: refused.status, code: refused.body.code }).toEqual({ status: 409, code: 'PICK_PRODUCT_VERIFICATION_REQUIRED' });
+  }
+  // Visual is a bin-only path; unbinned stock keeps product verification.
+  const visualAtRoot = await shortPickWith(fx.A.token, batchId, alloc, gen, 1,
+    { verification_method: 'location_visual', scanned_location_value: rootOf(fx) });
+  expect(visualAtRoot.status).toBe(409);
+  expect(await evidence(fx.shop.shopId, batchId)).toEqual(before);
+
+  const truthBefore = await rootTruth(fx, v.lasyncro_variant_id);
+  const ok = await shortPickWith(fx.A.token, batchId, alloc, gen, 1, { scanned_product_value: await skuOf(fx, v.lasyncro_variant_id) });
+  expect(ok.status).toBe(201);
+  expect(await rootTruth(fx, v.lasyncro_variant_id))
+    .toEqual({ on_hand: truthBefore.on_hand - 1, reserved: truthBefore.reserved - 1 });
+  // No LSU was scanned, so no record is written as verified lineage.
+  const picked = (await units(fx, received.ids)).filter((u: any) => u.status === 'picked');
+  expect(picked.length).toBeLessThanOrEqual(1);
+  const tasks = await withTenant(fx.shop.shopId, (trx) => trx('problem_center_tasks')
+    .where({ shop_id: fx.shop.shopId, source_pick_exception_id: ok.body.pick_exception_id }).select('quantity'));
+  expect(tasks.map((t: any) => Number(t.quantity))).toEqual([1]);
+});
+
 test('LT-05 mixed root stock: labelled units identified, unlabelled remainder product-only, one removal, no replay duplicate', async () => {
   const fx = await fixture();
   const v = fx.variants[0];
   const received = await seedReceivedUnits(fx, v.lasyncro_variant_id, 1);
+  await attachLabel(fx, received.ids[0]);
+  await limitRootStock(fx, v.lasyncro_variant_id, 3); // 2 unlabelled cannot cover 3
   const { batchId, alloc } = await releaseOne(fx, v, 3);
   expect((await lineItems(fx.A.token, batchId)).body.line_items[0]).toMatchObject({ unit_scan_required: 1 });
   const claimed = await claim(fx.A.token, batchId);
@@ -396,12 +466,15 @@ test('LT-06 bin Full Pick: scanned stowed units are named; wrong, duplicate or m
   const bin = await stockBin(fx, v.lasyncro_variant_id, 3);
   const shelf = await seedReceivedUnits(fx, v.lasyncro_variant_id, 3, false);
   await placeUnits(fx, shelf.ids, bin);
+  await attachLabel(fx, shelf.ids[0]);
+  await attachLabel(fx, shelf.ids[1]);
   const elsewhereBin = await stockBin(fx, v.lasyncro_variant_id, 0); // a unit record elsewhere, no stock: allocation stays on `bin`
   const elsewhere = await seedReceivedUnits(fx, v.lasyncro_variant_id, 1, false);
   await placeUnits(fx, elsewhere.ids, elsewhereBin);
 
   const { batchId, alloc } = await releaseOne(fx, v, 2, bin);
   expect((await lineItems(fx.A.token, batchId)).body.line_items[0])
+    // SF-PICK-ADAPTIVE-001 — one unlabelled unit covers one of the two: one label is necessary.
     .toMatchObject({ location_code: bin, location_scan_required: true, unit_scan_required: 1 });
   const claimed = await claim(fx.A.token, batchId);
   expect(claimed.status).toBe(200);
@@ -455,9 +528,15 @@ test('LT-07 bin Short Pick: the found unit is named and settled; the shelf sibli
   const gen = claimed.body.pick_claim_generation;
 
   const before = await evidence(fx.shop.shopId, batchId);
-  const unlabelled = await shortPickUnits(fx.A.token, batchId, alloc, gen, 1, []);
-  expect({ status: unlabelled.status, code: unlabelled.body.code, n: unlabelled.body.units_required })
-    .toEqual({ status: 409, code: 'PICK_UNIT_IDENTITY_REQUIRED', n: 1 });
+  // Ratified L4/L5: unlabelled digital LSUs need no label scan, but some valid
+  // verification (LSU, verified bin visual, or product scan) is still required.
+  const unverified = await shortPickUnits(fx.A.token, batchId, alloc, gen, 1, []);
+  expect({ status: unverified.status, code: unverified.body.code })
+    .toEqual({ status: 409, code: 'PICK_PRODUCT_VERIFICATION_REQUIRED' });
+  const wrongBin = await shortPickWith(fx.A.token, batchId, alloc, gen, 1,
+    { verification_method: 'location_visual', scanned_location_value: 'PICK-NOT-THIS-BIN' });
+  expect(wrongBin.status).toBe(409);
+  expect(wrongBin.body.code).toBe("PICK_LOCATION_MISMATCH");
   expect(await evidence(fx.shop.shopId, batchId)).toEqual(before);
 
   const truthBefore = await binTruth(fx, v.lasyncro_variant_id, bin);
@@ -471,16 +550,50 @@ test('LT-07 bin Short Pick: the found unit is named and settled; the shelf sibli
   ]));
 });
 
+test('LT-07b bin visual Short Pick: the verified bin scan is reused; one record settles unverified; the shortfall stays reserved', async () => {
+  const fx = await fixture();
+  const v = fx.variants[0];
+  const bin = await stockBin(fx, v.lasyncro_variant_id, 2);
+  const shelf = await seedReceivedUnits(fx, v.lasyncro_variant_id, 2, false);
+  await placeUnits(fx, shelf.ids, bin);
+  const { batchId, alloc } = await releaseOne(fx, v, 2, bin);
+  expect((await lineItems(fx.A.token, batchId)).body.line_items[0]).toMatchObject({ visual_pick_eligible: true, unit_scan_required: 0 });
+  const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
+
+  // Visual evidence never accompanies claimed LSUs.
+  const before = await evidence(fx.shop.shopId, batchId);
+  const mixed = await shortPickWith(fx.A.token, batchId, alloc, gen, 1,
+    { verification_method: 'location_visual', scanned_location_value: bin, lasyncro_unit_ids: [shelf.ids[0]] });
+  expect({ status: mixed.status, code: mixed.body.code }).toEqual({ status: 409, code: 'PICK_UNIT_IDENTITY_REQUIRED' });
+  expect(await evidence(fx.shop.shopId, batchId)).toEqual(before);
+
+  const truthBefore = await binTruth(fx, v.lasyncro_variant_id, bin);
+  const ok = await shortPickWith(fx.A.token, batchId, alloc, gen, 1, { verification_method: 'location_visual', scanned_location_value: bin });
+  expect(ok.status).toBe(201);
+  expect(await binTruth(fx, v.lasyncro_variant_id, bin))
+    .toEqual({ on_hand: truthBefore!.on_hand - 1, reserved: truthBefore!.reserved - 1 });
+  const after = await units(fx, shelf.ids);
+  expect(after.filter((u: any) => u.status === 'picked')).toHaveLength(1);
+  expect(after.filter((u: any) => u.status === 'stowed' && u.current_location_code === bin)).toHaveLength(1);
+  const lineage = await withTenant(fx.shop.shopId, trx => trx('pick_scan_unit_lineage')
+    .where({ shop_id: fx.shop.shopId }).whereIn('lasyncro_unit_id', shelf.ids).select('lasyncro_unit_id'));
+  expect(lineage).toEqual([]); // nothing fabricated as verified identity
+  const tasks = await withTenant(fx.shop.shopId, (trx) => trx('problem_center_tasks')
+    .where({ shop_id: fx.shop.shopId, source_pick_exception_id: ok.body.pick_exception_id }).select('quantity'));
+  expect(tasks.map((t: any) => Number(t.quantity))).toEqual([1]);
+});
+
 test('LT-08 Stow partially reconciled: a root-picked received LSU leaves the task; the remaining units stow normally to completion', async () => {
   const fx = await fixture();
   const v = fx.variants[0];
   const bin = await stockBin(fx, v.lasyncro_variant_id, 0);
   const received = await seedReceivedUnits(fx, v.lasyncro_variant_id, 3);
+  await attachLabel(fx, received.ids[1]);
   const taskId = await inboundStowTask(fx, v.lasyncro_variant_id, received.receiveJobLineId, 3, bin);
 
   const { batchId, alloc } = await releaseOne(fx, v, 1);
-  // Three eligible root LSUs, one unit ordered: one label.
-  expect((await lineItems(fx.A.token, batchId)).body.line_items[0]).toMatchObject({ unit_scan_required: 1 });
+  // SF-PICK-ADAPTIVE-001 — root unlabelled stock covers one unit: the label scan below is optional evidence.
+  expect((await lineItems(fx.A.token, batchId)).body.line_items[0]).toMatchObject({ unit_scan_required: 0 });
   const claimed = await claim(fx.A.token, batchId);
   expect((await scanUnits(fx.A.token, batchId, alloc, claimed.body.pick_claim_generation, [received.ids[1]])).status).toBe(201);
 

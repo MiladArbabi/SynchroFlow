@@ -95,6 +95,7 @@ import { usePickBatches } from '../../pages/wms/usePickBatches';
 import { useBulkSetPriority } from '../../pages/wms/useOrderPool';
 import { useGlobalSearch, type GlobalSearchResult } from './useGlobalSearch';
 import { OpsConsoleGlyph } from './OpsConsoleGlyph';
+import GlobalFreeScanButton from './GlobalFreeScanButton';
 import { REDUCED_MOTION_QUERY, SHELL_MOTION } from '../ThemeToggle/shellMotion';
 import {
   OPS_STATUS_GLYPH,
@@ -2532,6 +2533,8 @@ export function OpsConsoleButton({
 
   return (
     <>
+      <GlobalFreeScanButton suspended={false} onActiveChange={() => undefined}
+        onBeforeOpen={() => dispatch({ type: 'SET_OPS_CONSOLE', payload: false })} />
       <Tooltip title={open ? '' : 'Ops Console'}>
         <IconButton
           size="small"
