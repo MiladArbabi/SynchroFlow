@@ -2,18 +2,17 @@
 import React, { useEffect } from 'react';
 import { Box, Typography, Button, Paper, Stack } from '@mui/material';
 import { useUiEvents } from '../analytics/useUiEvents';
-import { useEntitlements } from '../contexts/EntitlementsContext';
 
 interface PaywallSurfaceProps {
   moduleId: string;
   requiredTier?: string;
+  tier?: string;
   onUpgrade?: () => void;
 }
 
-export function PaywallSurface({ moduleId, onUpgrade, requiredTier }: PaywallSurfaceProps) {
+export function PaywallSurface({ moduleId, onUpgrade, requiredTier, tier }: PaywallSurfaceProps) {
 
   const { emit } = useUiEvents();
-  const { tier } = useEntitlements();
   useEffect(() => {
     emit('feature.paywall_hit', {
       feature: moduleId,

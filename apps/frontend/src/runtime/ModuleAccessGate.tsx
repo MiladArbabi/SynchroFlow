@@ -26,7 +26,7 @@ export function ModuleAccessGate({
   children: React.ReactNode;
 }) {
 
-  const { snapshot } = useEntitlements();
+  const { snapshot, tier } = useEntitlements();
   if (!snapshot) {
     // Entitlements unresolved — rendering is deferred to EntitlementBoundary
     return null;
@@ -35,7 +35,7 @@ export function ModuleAccessGate({
   const isEntitled = snapshot.modules.has(moduleId);
 
   if (!isEntitled) {
-    return <PaywallSurface moduleId={moduleId} />;
+    return <PaywallSurface moduleId={moduleId} tier={tier} />;
   }
 
   return (
