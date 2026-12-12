@@ -2,7 +2,8 @@
 
 import React from 'react';
 import { screen, fireEvent } from '@testing-library/react';
-import ProductsModule from '@lasyncro/products';
+// Package default export is the ModuleEntry registration; FT1 uses the named export.
+import { ProductsModule } from '@lasyncro/products';
 import type ProductsUiIntent from '@lasyncro/products';
 import { renderWithTheme } from 'test-utils';
 

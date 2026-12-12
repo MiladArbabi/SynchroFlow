@@ -59,7 +59,7 @@ jest.mock('@lasyncro/wms', () => ({
   useOfflineScanQueue: () => ({ isOnline: true, queuedCount: 0, submitScan: mockSubmitScan, rejectedScans: [], dismissRejectedScan: jest.fn() }),
   useWebPush: jest.fn(),
   WmsConnectionBadge: () => null,
-}), { virtual: true });
+}));
 
 
 const post = axiosInstance.post as jest.Mock;
@@ -538,7 +538,7 @@ test('RC1330 task refresh refuses stale account and revoked entitlement',async()
  view.unmount();
 });
 
-test('RC1330 task refresh never returns opening or malformed ownership',async()=>{
+test('RC1330 task refresh recovers opening counts but never returns malformed ownership',async()=>{
  const view=render(
   <MemoryRouter><WmsOperationsPage/></MemoryRouter>,
   {wrapper:wrapper()}
@@ -551,8 +551,13 @@ test('RC1330 task refresh never returns opening or malformed ownership',async()=
  await expect(recovery.refreshTask(recountTaskId))
   .resolves.toBeNull();
 
+ // #1341 (2026-12-04) made opening-inventory counts recoverable: a well-formed
+ // opening row refreshes like any count; malformed ownership still fails closed.
+ mockRefreshRecountTasks.mockResolvedValue([{...ordinaryTask,assigned_to:3,purpose:'opening_inventory'}]);
+ await expect(recovery.refreshTask(recountTaskId))
+  .resolves.toMatchObject({recount_task_id:recountTaskId,assigned_to:3});
+
  for(const row of [
-  {...ordinaryTask,assigned_to:3,purpose:'opening_inventory'},
   {...ordinaryTask,assigned_to:3,claim_generation:'invalid'},
   {...ordinaryTask,assigned_to:3,claimed_by:'3'}
  ]){

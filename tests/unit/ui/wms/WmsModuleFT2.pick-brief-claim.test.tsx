@@ -730,10 +730,10 @@ describe('HANDOFF-QUEUE-01 — exclusive lifecycle queues and Pick Done', () => 
     expectNoPhysicalPack(props);
   });
 
-  it('C — owned packing batch Resume packing hands off without physical Pack mutation', async () => {
+  it('C — packing batch opens order selection without physical Pack mutation', async () => {
     const props = queueProps();
     render(<WmsModuleFT2 {...props} />);
-    const action = within(card(OWN_PACK_ID)).getByRole('button', { name: /^resume packing\s*→?$/i });
+    const action = within(card(OWN_PACK_ID)).getByRole('button', { name: /^choose pack order/i });
     expect(action).toBeEnabled();
     await act(async () => { fireEvent.click(action); });
     expect(props.onPackSessionEnter).toHaveBeenCalledWith(OWN_PACK_ID);
@@ -741,13 +741,15 @@ describe('HANDOFF-QUEUE-01 — exclusive lifecycle queues and Pick Done', () => 
     expectNoPhysicalPack(props);
   });
 
-  it('C — another operator packing batch offers no executable Pack action', () => {
+  it('C — another operator may enter the batch order queue without claiming Pack', async () => {
     const props = queueProps();
     render(<WmsModuleFT2 {...props} />);
-    expect(within(card(OTHER_PACK_ID)).getByText('Packing in progress')).toBeInTheDocument();
-    expect(within(card(OTHER_PACK_ID)).getByText('Packer: Alex')).toBeInTheDocument();
-    expect(within(card(OTHER_PACK_ID)).queryAllByRole('button')).toHaveLength(0);
-    expect(props.onPackSessionEnter).not.toHaveBeenCalled();
+    const action = within(card(OTHER_PACK_ID)).getByRole('button', { name: /^choose pack order/i });
+    expect(action).toBeEnabled();
+    await act(async () => { fireEvent.click(action); });
+    expect(props.onPackSessionEnter).toHaveBeenCalledTimes(1);
+    expect(props.onPackSessionEnter).toHaveBeenCalledWith(OTHER_PACK_ID);
+    expect(props.onClaimPack).not.toHaveBeenCalled();
     expectNoPhysicalPack(props);
   });
 
@@ -794,8 +796,8 @@ describe('HANDOFF-QUEUE-01 — exclusive lifecycle queues and Pick Done', () => 
       expect(screen.queryByText(`#${order.external_order_id}`)).not.toBeInTheDocument();
     }
     expect(within(card(READY_ID)).getByText(/3 orders · 1 unit · Picked/)).toBeInTheDocument();
-    const packActions = screen.queryAllByRole('button', { name: /^(?:start|resume|continue|ready to) pack/i });
-    expect(packActions).toHaveLength(2);
+    const packActions = screen.queryAllByRole('button', { name: /^(?:start packing|choose pack order)/i });
+    expect(packActions).toHaveLength(3);
     for (const action of packActions) expect(action).toBeEnabled();
     expect(within(card(OWN_PACK_ID)).getByText('Packer: Mabu')).toBeInTheDocument();
     expect(props.onPackSessionEnter).not.toHaveBeenCalled();

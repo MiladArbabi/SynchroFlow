@@ -101,6 +101,9 @@ import SettingsModalShell from 'pages/ft2-pages/SettingsModalShell';
 import ShopSettingsPage from 'pages/ft2-pages/ShopSettingsPage';
 import { SETTINGS_TABS } from 'pages/ft2-pages/settingsTabs';
 
+// SF-CI-EFFICIENCY-002 F: shared shell-child stubs (see __fixtures__/shellStubs).
+jest.mock('components/ShopifyConnectionBadge/ShopifyConnectionBadge', () => require('../__fixtures__/shellStubs').shopifyConnectionBadge);
+
 const REPO_ROOT = path.resolve(__dirname, '../../../..');
 const FRONTEND_SRC = path.join(REPO_ROOT, 'apps/frontend/src');
 

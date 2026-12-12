@@ -547,7 +547,7 @@ describe('OrderDetailModalBody inventory treatment assist — INV-TREAT-01', () 
     fireEvent.click(cta);
 
     expect(mockNavigate).toHaveBeenCalledWith(
-      '/suppliers-portal/sourcing?variantId=variant-a&orderId=order-1'
+      '/suppliers-portal/sourcing?variantId=variant-a&orderId=order-1&treatmentKey=wait_for_inbound'
     );
     expect(mockExecute).not.toHaveBeenCalled();
   });
@@ -594,7 +594,7 @@ describe('OrderDetailModalBody inventory treatment assist — INV-TREAT-01', () 
     fireEvent.click(cta);
 
     expect(mockNavigate).toHaveBeenCalledWith(
-      '/suppliers-portal/sourcing?variantId=variant-a&orderId=order-1'
+      '/suppliers-portal/sourcing?variantId=variant-a&orderId=order-1&treatmentKey=continue_purchasing'
     );
     expect(mockExecute).not.toHaveBeenCalled();
   });
@@ -732,9 +732,9 @@ describe('OrderDetailModalBody inventory treatment assist — INV-TREAT-01', () 
 
     fireEvent.click(footerCta(/Source 4 units/i));
 
-    // Existing supported routing/query pattern, unchanged.
+    // Existing routing/query pattern plus advisory treatmentKey provenance (OUTCOME-INV-01).
     expect(mockNavigate).toHaveBeenCalledWith(
-      '/suppliers-portal/sourcing?variantId=exact-blocked-variant&orderId=order-1'
+      '/suppliers-portal/sourcing?variantId=exact-blocked-variant&orderId=order-1&treatmentKey=source_remaining'
     );
     expect(mockExecute).not.toHaveBeenCalled();
   });
@@ -804,12 +804,12 @@ describe('OrderDetailModalBody inventory treatment assist — INV-TREAT-01', () 
 
     fireEvent.click(footerCta(/Source 4 units/i));
     expect(mockNavigate).toHaveBeenLastCalledWith(
-      '/suppliers-portal/sourcing?variantId=variant-a&orderId=order-1'
+      '/suppliers-portal/sourcing?variantId=variant-a&orderId=order-1&treatmentKey=source_remaining'
     );
 
     fireEvent.click(footerCta(/Find a supplier/i));
     expect(mockNavigate).toHaveBeenLastCalledWith(
-      '/suppliers-portal/sourcing?variantId=variant-b&orderId=order-1'
+      '/suppliers-portal/sourcing?variantId=variant-b&orderId=order-1&treatmentKey=find_supplier'
     );
 
     expect(mockExecute).not.toHaveBeenCalled();

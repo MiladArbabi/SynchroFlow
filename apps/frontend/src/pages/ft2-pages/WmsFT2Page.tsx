@@ -36,10 +36,10 @@ export default function WmsFT2Page() {
   // keeps the tab bar; only the active-execution URL hides it. The actual
   // routed content below is untouched either way — this slice hides
   // navigation only, never the execution page itself.
-  const pcAccess = useProblemCenterAccess();
   const [searchParams] = useSearchParams();
   const { decide, isResolved } = useCommercialAccess();
   const operationsAllowed = isResolved && decide('warehouse.operations').allowed;
+  const pcAccess = useProblemCenterAccess(operationsAllowed);
   const location = useLocation();
   const { pathname } = location;
   const warehouseTabs = operationsAllowed

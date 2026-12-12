@@ -166,12 +166,17 @@ describe('AppLayout role shell — OPERATOR gets no topnav and no sidenav', () =
 // ---------------------------------------------------------------------------
 
 describe('AppLayout role shell — commercial chrome stays with OWNER / ADMIN', () => {
-  it.each(['owner', 'admin'] as const)('%s: trial countdown banner remains eligible during an active trial', (role) => {
+  // Since 2026-10-06 (9a615ac25) the trial/billing setup prompt is owned by
+  // the Sidenav (tests/unit/ui/layouts/SidenavContent.billing-setup-card.test.tsx);
+  // the shell keeps that commercial chrome host for OWNER / ADMIN and renders
+  // no standalone trial banner of its own.
+  it.each(['owner', 'admin'] as const)('%s: keeps the sidenav commercial chrome host during an active trial', (role) => {
     mockRole = role;
     mockEntitlements = ACTIVE_TRIAL;
     renderAt('/inventory');
 
-    expect(screen.getByTestId('trial-banner-stub')).toBeInTheDocument();
+    expect(screen.getByTestId('sidenav-stub')).toBeInTheDocument();
+    expect(screen.queryByTestId('trial-banner-stub')).toBeNull();
   });
 
   it.each(['owner', 'admin'] as const)('%s: post-trial interstitial remains eligible after a recent trial end', (role) => {
@@ -310,24 +315,13 @@ describe('GH-1222 A — OPERATOR keeps a minimal session control without app chr
     });
 
     await waitFor(() => expect(screen.getByTestId('login-page')).toBeInTheDocument());
-    expect(mockPost).toHaveBeenCalledWith('/api/v1/auth/logout');
+    // Revocation (POST /api/v1/auth/logout) is owned by AuthContext.logout():
+    // tests/unit/ui/auth/AuthContext.logout-revocation.test.tsx.
     expect(mockLogout).toHaveBeenCalledTimes(1);
   });
 
-  it('A3b EXPECTED RED: a failed logout request is non-fatal — logout() still runs and the operator lands on /login', async () => {
-    mockPost.mockRejectedValue(new Error('Network Error'));
-    renderAtWithLogin('/wms');
-
-    const control = findLogOutControl();
-    expect(control).not.toBeNull();
-    await act(async () => {
-      fireEvent.click(control as HTMLElement);
-    });
-
-    await waitFor(() => expect(screen.getByTestId('login-page')).toBeInTheDocument());
-    expect(mockPost).toHaveBeenCalledWith('/api/v1/auth/logout');
-    expect(mockLogout).toHaveBeenCalledTimes(1);
-  });
+  // A3b (failed revocation is non-fatal) is owned by AuthContext.logout() and
+  // asserted in tests/unit/ui/auth/AuthContext.logout-revocation.test.tsx.
 });
 
 describe('GH-1222 A4 — OWNER / ADMIN shell is unchanged on Warehouse routes', () => {

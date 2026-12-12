@@ -223,8 +223,9 @@ module.exports = {
         '^@lasyncro/specter$': '<rootDir>/modules/specter/src/ui/index.ts',
         '^@lasyncro/products$': '<rootDir>/modules/products/src/ui/index.ts',
         '^@lasyncro/finances$': '<rootDir>/modules/finances/src/ui',
+        '^@lasyncro/ui-ft2$': '<rootDir>/modules/ui-ft2/src/index.ts',
 
-        '^(components|contexts|layouts|pages|utils|hooks|assets|ui-component|widgets|themes)/(.*)$'
+        '^(components|contexts|layouts|pages|utils|hooks|assets|ui-component|widgets|themes|analytics)/(.*)$'
         : '<rootDir>/apps/frontend/src/$1/$2',
 
         '^config$': '<rootDir>/apps/frontend/src/config.ts',

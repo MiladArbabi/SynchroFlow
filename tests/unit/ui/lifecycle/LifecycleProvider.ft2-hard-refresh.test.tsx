@@ -1,12 +1,15 @@
 //tests/unit/ui/lifecycle/LifecycleProvider.ft2-hard-refresh.test.tsx
+//
+// Hard-refresh guarantee under backend lifecycle authority:
+// an FT2 shop restores directly to FT2_READY from /api/v1/lifecycle,
+// never from browser storage and without passing FT0 or FT1.
 
 import React from 'react';
 import { render, waitFor } from '@testing-library/react';
 
-import { LifecycleProvider } from 'ui/src/lifecycle/LifecycleProvider';
-import { ShopLifecycleContext } from 'ui/src/lifecycle/ShopLifecycleContext';
+import { LifecycleProvider } from 'lifecycle/LifecycleProvider';
+import { ShopLifecycleContext } from 'lifecycle/ShopLifecycleContext';
 
-// --- mocks ---
 jest.mock('contexts/integration', () => ({
   useIntegration: () => ({
     bootResolved: true,
@@ -18,42 +21,31 @@ jest.mock('contexts/integration', () => ({
 }));
 
 jest.mock('contexts/AuthContext', () => ({
-  useAuth: () => ({
-    user: { shop_id: 1 },
-  }),
+  useAuth: () => ({ user: { shop_id: 1 }, isLoading: false }),
 }));
 
 jest.mock('lifecycle/useOnboardingReadiness', () => ({
-  useOnboardingReadiness: () => ({
-    data: {
-      ft1: { isComplete: true },
-    },
-  }),
+  useOnboardingReadiness: () => ({ data: { ft1: { isComplete: true } } }),
 }));
 
-// 🔴 critical: backend FT2 already complete on load
-jest.mock('api/lifecycle', () => ({
-  getFt2Status: () =>
-    Promise.resolve({
-      completed: true,
+jest.mock('api/axiosConfig', () => ({
+  axiosInstance: {
+    get: jest.fn((url: string) => {
+      if (url === '/api/v1/lifecycle') return Promise.resolve({ data: { phase: 'FT2_READY' } });
+      return Promise.resolve({ data: {} });
     }),
+  },
 }));
 
 describe('LifecycleProvider — FT2 hard refresh restore', () => {
-  beforeEach(() => {
-    localStorage.setItem('shop:1:ft2-seen', 'true');
-  });
+  afterEach(() => localStorage.clear());
 
-  afterEach(() => {
-    localStorage.clear();
-  });
-
-  it('restores directly to FT2_READY on hard refresh without passing FT0 or FT1', async () => {
-    let observedPhase: string | null = null;
+  it('restores directly to FT2_READY from backend lifecycle without passing FT0 or FT1', async () => {
+    const observed: string[] = [];
 
     function Probe() {
       const ctx = React.useContext(ShopLifecycleContext);
-      observedPhase = ctx.phase;
+      if (observed[observed.length - 1] !== ctx.phase) observed.push(ctx.phase);
       return null;
     }
 
@@ -63,8 +55,8 @@ describe('LifecycleProvider — FT2 hard refresh restore', () => {
       </LifecycleProvider>
     );
 
-    await waitFor(() => {
-      expect(observedPhase).toBe('FT2_READY');
-    });
+    await waitFor(() => expect(observed[observed.length - 1]).toBe('FT2_READY'));
+    expect(observed).not.toContain('FT0_PREPARING');
+    expect(observed).not.toContain('FT1_READY');
   });
 });

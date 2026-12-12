@@ -17,6 +17,12 @@ import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import WmsFT2Page from '../../../../apps/frontend/src/pages/ft2-pages/WmsFT2Page';
 
+// SF-CI-EFFICIENCY-002 F: full-shape entitlements (useCommercialAccess reads snapshot/hasResolved).
+jest.mock('contexts/EntitlementsContext', () => ({ useEntitlements: () => require('../__fixtures__/shellStubs').entitlements({ tier: 'growth' }) }));
+
+// SF-CI-EFFICIENCY-002 F: shared shell-child stubs (see __fixtures__/shellStubs).
+jest.mock('pages/problem-center/useProblemCenterAccess', () => require('../__fixtures__/shellStubs').problemCenterAccess);
+
 jest.mock('../../../../apps/frontend/src/components/CommercialGate', () => ({
   CommercialGate: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));

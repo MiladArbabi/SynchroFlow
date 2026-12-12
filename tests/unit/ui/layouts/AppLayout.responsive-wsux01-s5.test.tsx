@@ -30,7 +30,7 @@ jest.mock('api/axiosConfig', () => ({
   axiosInstance: { get: jest.fn().mockResolvedValue({ data: {} }), post: jest.fn().mockResolvedValue({ data: {} }) },
 }));
 jest.mock('lifecycle/ShopLifecycleContext', () => ({ useShopLifecycle: () => ({ phase: mockPhase }) }));
-jest.mock('contexts/EntitlementsContext', () => ({ useEntitlements: () => ({ trialEndsAt: null, tier: 'growth' }) }));
+jest.mock('contexts/EntitlementsContext', () => ({ useEntitlements: () => require('../__fixtures__/shellStubs').entitlements({ trialEndsAt: null, tier: 'growth' }) }));
 jest.mock('hooks/useSystemHealth', () => ({ useSystemHealth: () => ({ data: null }) }));
 jest.mock('contexts/AuthContext', () => ({
   useAuth: () => ({ logout: jest.fn(), user: { id: 1, shop_id: 1, role: mockRole, first_name: 'Olive', email: 'o@example.test' } }),

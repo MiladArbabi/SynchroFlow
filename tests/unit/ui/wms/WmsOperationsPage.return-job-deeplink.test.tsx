@@ -104,6 +104,11 @@ jest.mock('@lasyncro/wms', () => {
   }
 
   return {
+    // Pick / problem-bin pending recovery are real page dependencies of
+    // WmsOperationsPage (shop/user-scoped stores); keep them actual.
+    ...jest.requireActual('../../../../modules/wms/src/ui/pickPendingRecovery'),
+    ...jest.requireActual('../../../../modules/wms/src/ui/problemBinPendingRecovery'),
+    isUncertainPickOutcome: jest.requireActual('../../../../modules/wms/src/ui/pages/PickSessionPage').isUncertainPickOutcome,
     WmsModuleFT2: WmsModuleFT2Stub,
     useOfflineScanQueue: () => ({ isOnline: true, queuedCount: 0, submitScan: jest.fn() }),
     useWebPush: jest.fn(),
@@ -128,7 +133,9 @@ describe('WmsOperationsPage receive-job deep link', () => {
   it('maps canonical receive completion evidence into the pending session seam', async () => {
     const getMock = axiosInstance.get as jest.Mock;
 
-    getMock.mockResolvedValueOnce({
+    // Route by URL: the page issues other mount-time reads, so a positional
+    // mockResolvedValueOnce would hand this evidence to the wrong request.
+    const evidence = {
       data: {
         job: {
           po_id: 'po-close-evidence',
@@ -138,7 +145,12 @@ describe('WmsOperationsPage receive-job deep link', () => {
         },
         lines: [],
       },
-    });
+    };
+    const fallback = getMock.getMockImplementation();
+    getMock.mockImplementation((url: string, ...rest: unknown[]) =>
+      url === '/api/v1/suppliers/receive-jobs/receive-job-close-evidence'
+        ? Promise.resolve(evidence)
+        : fallback ? fallback(url, ...rest) : Promise.resolve({ data: {} }));
 
     render(
       <MemoryRouter initialEntries={['/wms?receiveJobId=receive-job-close-evidence']}>

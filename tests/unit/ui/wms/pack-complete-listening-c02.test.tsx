@@ -89,7 +89,8 @@ it('completion returns to a scanner-ready listening state; reprint stays; invali
   await scanEntry('LSU-8002');
   await waitFor(() => expect(screen.getByTestId('pack-session-shell')).toBeInTheDocument());
   expect(p.onPackFreeScan).toHaveBeenCalledTimes(3);
-  expect(p.onPackFreeScan).toHaveBeenLastCalledWith('LSU-8002');
+  // Next LSU opens unbound: no stale expected order or return job carried over.
+  expect(p.onPackFreeScan).toHaveBeenLastCalledWith('LSU-8002', undefined, undefined);
   expect(within(screen.getByTestId('pack-session-shell')).getByText('#8002')).toBeInTheDocument();
   expect(screen.queryByTestId('pack-completed-notice')).toBeNull();
   expect(p.onPrintLabel).not.toHaveBeenCalled();

@@ -194,6 +194,9 @@ jest.mock('pages/orders/useAddressResolutionOrders', () => ({
 
 import OverviewPageFT2 from 'pages/ft2-pages/OverviewFT2Page';
 
+// SF-CI-EFFICIENCY-002 F: shared shell-child stubs (see __fixtures__/shellStubs).
+jest.mock('hooks/useActivationChecklist', () => require('../__fixtures__/shellStubs').activationChecklist);
+
 const ALLOW = { allowed: true, reason: 'ALLOWED' as const };
 const DENY_TIER_TOO_LOW = (requiredTier: string) => ({
   allowed: false, reason: 'TIER_TOO_LOW' as const, requiredTier,

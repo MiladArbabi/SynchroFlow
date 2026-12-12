@@ -55,7 +55,12 @@ RUN SKIP_DEPS=1 npm --workspace ./apps/backend run build
 FROM base AS runtime
 ENV NODE_ENV=production
 
+# Operational release attestation. The value comes from the exact checked-out
+# commit in fly-deploy.yml and does not change application behaviour.
+ARG SOURCE_SHA=unknown
+
 COPY --from=build /app /app
+RUN printf '%s\n' "$SOURCE_SHA" > /app/REVISION
 
 EXPOSE 8080
 CMD ["node", "apps/backend/dist/server.js"]

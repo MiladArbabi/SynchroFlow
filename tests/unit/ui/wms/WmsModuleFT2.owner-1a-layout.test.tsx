@@ -26,6 +26,11 @@ jest.mock('pages/wms/useReadyToPack', () => ({ useReadyToPack: () => mockReadyTo
 jest.mock('pages/floor-planning/useWarehouseGrid', () => ({ useWarehouseGrid: () => ({ data: { locations: [] } }) }));
 jest.mock('hooks/useSpotlight', () => ({ useSpotlight: () => ({ isDismissed: true, dismiss: jest.fn() }) }));
 jest.mock('@lasyncro/wms', () => ({
+  // Pick / problem-bin pending recovery are real page dependencies of
+  // WmsOperationsPage (shop/user-scoped stores); keep them actual.
+  ...jest.requireActual('../../../../modules/wms/src/ui/pickPendingRecovery'),
+  ...jest.requireActual('../../../../modules/wms/src/ui/problemBinPendingRecovery'),
+  isUncertainPickOutcome: jest.requireActual('../../../../modules/wms/src/ui/pages/PickSessionPage').isUncertainPickOutcome,
   WmsModuleFT2: jest.requireActual('../../../../modules/wms/src/ui/pages/WmsModuleFT2').default,
   useOfflineScanQueue: () => ({ isOnline: true, queuedCount: 0, submitScan: jest.fn() }),
   useWebPush: jest.fn(), WmsConnectionBadge: () => null,
@@ -321,12 +326,12 @@ describe('E — current-user active work emphasis (canonical custody predicates 
   const batchArticle = (stage: string, prefix: string) =>
     within(stageRegion(stage)).getByRole('article', { name: `Batch ${id(prefix).slice(0, 8).toUpperCase()}` });
 
-  it('own started Receive, own claimed Stow, own picking and own packing work are "current"', () => {
+  it('own started Receive, own claimed Stow and own picking work are current; Pack ownership is order-scoped', () => {
     renderAs('owner', emphasisWms());
     expect(card('Receive', 'Supplier em-rcv-started')).not.toBeNull();
     expect(card('Put away', 'Claimed stow widget')).not.toBeNull();
     expect(batchArticle('Pick', 'mypick')).toHaveAttribute('data-emphasis', 'current');
-    expect(batchArticle('Pack', 'mypack')).toHaveAttribute('data-emphasis', 'current');
+    expect(batchArticle('Pack', 'mypack')).not.toHaveAttribute('data-emphasis', 'current');
   });
 
   it('assigned-but-not-started, pending, ready and another user\'s active work are never "current"', () => {
@@ -512,10 +517,9 @@ describe('L — active progress vs fresh work', () => {
     expect(card.querySelector('[data-progress]')).toBeNull();
   }
 
-  it('ongoing Pick, Pack and Put away expose persisted completion as one active progress anatomy', () => {
+  it('ongoing Pick and Put away expose persisted completion as one active progress anatomy', () => {
     renderAs('owner', progressWms());
     expectActive(article('Pick', 'acpick'), 2, 5, 'picked');
-    expectActive(article('Pack', 'acpack'), 1, 5, 'packed');
     expectActive(cardOf('Put away', 'Active stow widget'), 1, 4, 'put away');
   });
 
@@ -689,7 +693,7 @@ describe('O — overview task CTA parity', () => {
     const freshPick = within(stageRegion('Pick')).getByRole('button', { name: 'Start picking →' });
     const ongoingPick = within(stageRegion('Pick')).getByRole('button', { name: 'Continue picking →' });
     const freshPack = within(stageRegion('Pack')).getByRole('button', { name: 'Start packing →' });
-    const ongoingPack = within(stageRegion('Pack')).getByRole('button', { name: 'Resume packing →' });
+    const ongoingPack = within(stageRegion('Pack')).getByRole('button', { name: 'Choose Pack order →' });
     const taskCtas = [receiveCta, freshStow, ongoingStow, freshPick, ongoingPick, freshPack, ongoingPack];
 
     function dimensions(cta: HTMLElement) {
@@ -761,9 +765,14 @@ describe('P — task CTA hierarchy by lifecycle state', () => {
     const cta = (stage: string, name: string) => within(stageRegion(stage)).getByRole('button', { name });
     const ongoing = [
       cta('Receive', 'Resume receive →'), cta('Pick', 'Continue picking →'),
-      cta('Pack', 'Resume packing →'), cta('Put away', 'Resume stow →'),
+      cta('Put away', 'Resume stow →'),
     ];
-    const fresh = [cta('Pick', 'Start picking →'), cta('Pack', 'Start packing →'), cta('Put away', 'Start stow →')];
+    const fresh = [
+      cta('Pick', 'Start picking →'),
+      cta('Pack', 'Start packing →'),
+      cta('Pack', 'Choose Pack order →'),
+      cta('Put away', 'Start stow →'),
+    ];
     for (const button of ongoing) {
       expect(button).toHaveAttribute('data-size', 'overview-work-action');
       expect(button).toHaveAttribute('data-emphasis', 'primary');

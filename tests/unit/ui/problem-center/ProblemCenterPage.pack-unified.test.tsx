@@ -126,9 +126,12 @@ it('one unified queue: no Pack banner, one entry per cycle, the claimed task fol
 it('Pack attribution: the stage filter Pack shows the cycle; Pick shows only the true Pick task', async () => {
   renderPage();
   await waitFor(() => expect(rows()).toHaveLength(2));
-  fireEvent.change(screen.getByLabelText(/stage/i), { target: { value: 'pack' } });
+  // Stage is the shared FilterChipGroup (role="group", aria-pressed chips).
+  const stage = (name: RegExp) =>
+    fireEvent.click(within(screen.getByRole('group', { name: 'Stage' })).getByRole('button', { name }));
+  stage(/^pack$/i);
   expect(rows().map((r) => r.textContent)).toEqual([expect.stringContaining('SF-PICK-ASSIGN-01 line')]);
-  fireEvent.change(screen.getByLabelText(/stage/i), { target: { value: 'pick' } });
+  stage(/^pick$/i);
   expect(rows().map((r) => r.textContent)).toEqual([expect.stringContaining('Blue Kettle')]);
 });
 

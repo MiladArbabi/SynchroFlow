@@ -103,7 +103,13 @@ describe('1-2: badge dimensions scale with label length, off one shared rule', (
     );
     const badge = findBadgeGroup(container, '3 ready at A-1-B-1')!;
     const rect = badge.querySelector('rect')!;
-    expect(Number(rect.getAttribute('width'))).toBeLessThan(40);
+    // Since FP-SPATIAL-S5 every location badge carries a non-colour state
+    // symbol ('↻' for active) inside the pill. Compact = exactly the shared
+    // label-driven rule (max(20, chars·(7·0.6+0.5) + 2·5)) at the default
+    // 0.9 zoom — no extra padding or per-station widening.
+    const visible = '↻ 3 ready';
+    const expected = Math.max(20, visible.length * (7 * 0.6 + 0.5) + 2 * 5) * 0.9;
+    expect(Number(rect.getAttribute('width'))).toBeCloseTo(expected, 5);
   });
 
   it('a longer label always produces a strictly wider pill than a shorter one, at the same zoom', () => {
@@ -204,8 +210,11 @@ describe('4: text still renders on one line', () => {
       />
     );
     const badge = findBadgeGroup(container, '8 blocked orders at A-1-B-1')!;
-    const textEls = badge.querySelectorAll('text');
+    // The state symbol is a separate aria-hidden decorative <text>; exactly one
+    // accessible <text> carries the full label on one line.
+    const textEls = badge.querySelectorAll('text:not([aria-hidden="true"])');
     expect(textEls.length).toBe(1);
+    expect(badge.querySelectorAll('text[aria-hidden="true"]').length).toBe(1);
     expect(textEls[0].querySelectorAll('tspan').length).toBe(0);
     expect(textEls[0].textContent).toBe('8 blocked orders');
   });

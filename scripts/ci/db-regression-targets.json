@@ -1,5 +1,116 @@
 {
-  "_comment": "GH-1347 targeted PostgreSQL regression allowlist. Each command is the exact argv of the named certification step (sealed by tests/contract/ci-efficiency-1347.contract.test.ts). OAuth and live RLS are intentionally excluded.",
+  "_comment": "Canonical CI regression inventory. targets are safe development allowlist commands and source-backed dependency metadata; certificationInventory preserves every full-security Jest group. OAuth and live RLS require their dedicated full-certification steps.",
+  "frontendGroups": [
+    "activation",
+    "alerts",
+    "api",
+    "auth",
+    "billing",
+    "commercial-access",
+    "components",
+    "contexts",
+    "floor-planning",
+    "ft1",
+    "ft2",
+    "hooks",
+    "layouts",
+    "lifecycle",
+    "navigation",
+    "operational-episode",
+    "ops-console",
+    "order-nexus",
+    "orders",
+    "overview",
+    "pages",
+    "problem-center",
+    "products",
+    "returns",
+    "routes",
+    "routing",
+    "settings",
+    "shared",
+    "suppliers-portal",
+    "utils",
+    "wiring",
+    "wms"
+  ],
+  "frontendRetirements": {
+    "_comment": "Ratified SF-CI-EFFICIENCY-002 D1-D3 retirements. Listed files must not return to the inventory without a new disposition; replacements name the retained guarantee.",
+    "finances-ft2-deprecated": {
+      "decision": "D1",
+      "replacement": null,
+      "files": [
+        "tests/unit/ui/finances/FinancesModuleFT2.test.tsx",
+        "tests/unit/ui/ft2/FinancesFT2Page.dateRange.wiring.test.tsx",
+        "tests/unit/ui/ft2/FinancesFT2Page.dateRange.presetAuthority.test.tsx",
+        "tests/unit/ui/pages/finances/useFinancesFt2Adapter.test.ts"
+      ]
+    },
+    "customers-ft2-deprecated": {
+      "decision": "D2",
+      "replacement": null,
+      "files": [
+        "tests/unit/ui/customers/CustomersModuleFT2.test.tsx",
+        "tests/unit/ui/ft2/CustomersFT2Page.dateRange.wiring.test.tsx",
+        "tests/unit/ui/ft2/CustomersFT2Page.dateRange.presetAuthority.test.tsx",
+        "tests/unit/ui/pages/customers/useCustomersFt2Adapter.test.ts"
+      ]
+    },
+    "frontend-lifecycle-promotion-superseded": {
+      "decision": "D3",
+      "replacement": [
+        "tests/unit/ui/lifecycle/reducer/lifecycleReducer.backend-authority.test.ts",
+        "tests/unit/ui/lifecycle/reducer/lifecycleReducer.authority.test.ts",
+        "tests/unit/ui/lifecycle/LifecycleProvider.ft2-hard-refresh.test.tsx",
+        "tests/unit/ui/lifecycle/LifecycleProvider.ft2-restore.test.tsx"
+      ],
+      "files": [
+        "tests/unit/ui/lifecycle/lifecycleReducer.ft1-promotion.test.ts",
+        "tests/unit/ui/lifecycle/lifecycleReducer.ft2-restore.test.ts",
+        "tests/unit/ui/lifecycle/lifecycleReducer.ft2-seal.test.ts",
+        "tests/unit/ui/lifecycle/lifecycleReducer.invariants.test.ts",
+        "tests/unit/ui/lifecycle/lifecycleReducer.reset-semantics.test.ts",
+        "tests/unit/ui/lifecycle/lifecycleReducer.test.ts",
+        "tests/unit/ui/lifecycle/reducer/lifecycleReducer.ft0.test.ts",
+        "tests/unit/ui/lifecycle/reducer/lifecycleReducer.ft1.test.ts",
+        "tests/unit/ui/lifecycle/reducer/lifecycleReducer.ft2.test.ts",
+        "tests/unit/ui/lifecycle/lifecycleEffects.ft1-skip-dwell.test.ts",
+        "tests/unit/ui/lifecycle/deriveInitialLifecycleState.hydration.test.ts",
+        "tests/unit/ui/lifecycle/deriveInitialLifecycleState.test.ts"
+      ]
+    },
+    "page-level-ft2-switching-superseded": {
+      "decision": "D3",
+      "replacement": [
+        "tests/unit/ui/lifecycle/LifecycleRouteHost.phase-route-authority.test.tsx"
+      ],
+      "files": [
+        "tests/unit/ui/lifecycle/OrdersPage.ft2-data-does-not-upgrade.test.tsx",
+        "tests/unit/ui/lifecycle/OrdersPage.ft2-route-authority.test.tsx",
+        "tests/unit/ui/lifecycle/ShopLifecycleGate.ft2-routing.test.tsx"
+      ]
+    },
+    "deleted-orders-timeseries-adapter": {
+      "decision": "authorized",
+      "replacement": [
+        "tests/unit/ui/pages/orders/useOrdersFt2Adapter.test.ts"
+      ],
+      "files": [
+        "tests/unit/ui/orders/useOrdersFt2FactsAdapter.test.ts"
+      ]
+    },
+    "obsolete-date-range-ui": {
+      "decision": "D8",
+      "replacement": [
+        "tests/unit/ui/ft2/ProductsFT2Page.dateRange.presetAuthority.test.tsx"
+      ],
+      "files": [
+        "tests/unit/ui/ft2/OrdersFT2Page.dateRange.wiring.test.tsx",
+        "tests/unit/ui/ft2/OrdersFT2Page.dateRange.presetAuthority.test.tsx",
+        "tests/unit/ui/ft2/ProductsFT2Page.dateRange.wiring.test.tsx"
+      ]
+    }
+  },
   "targets": {
     "fresh-install": {
       "job": "rls-security",
@@ -13,7 +124,18 @@
           "--testPathPatterns",
           "fresh-install-release-path"
         ]
-      ]
+      ],
+      "domain": "release",
+      "layer": "L5",
+      "sources": [
+        "tests/integration/fresh-install-release-path.test.ts"
+      ],
+      "consumers": [],
+      "consumerEvidence": {},
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": []
     },
     "stock-supply-01": {
       "job": "rls-security",
@@ -29,7 +151,20 @@
           "--testNamePattern",
           "STOCK-SUPPLY-01"
         ]
-      ]
+      ],
+      "domain": "suppliers",
+      "layer": "L3",
+      "sources": [
+        "tests/integration/orders/inventory-treatment-assist-contract.test.ts",
+        "tests/integration/suppliers/sourcing-targeted-contract.test.ts",
+        "tests/integration/suppliers/sourcing-worklist-contract.test.ts"
+      ],
+      "consumers": [],
+      "consumerEvidence": {},
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": []
     },
     "gh1242-locked-action": {
       "job": "rls-security",
@@ -43,7 +178,18 @@
           "--testPathPatterns",
           "locked-action-runtime-gh1242.test.ts"
         ]
-      ]
+      ],
+      "domain": "security",
+      "layer": "L3",
+      "sources": [
+        "tests/integration/settings/locked-action-runtime-gh1242.test.ts"
+      ],
+      "consumers": [],
+      "consumerEvidence": {},
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": []
     },
     "gh1046-credential-lifecycle": {
       "job": "rls-security",
@@ -57,7 +203,24 @@
           "--testPathPatterns",
           "shopify-admin-credential-(lifecycle-state-red3|resolution-red3b|final-architecture)"
         ]
-      ]
+      ],
+      "domain": "shopify-connection",
+      "layer": "L3",
+      "sources": [
+        "tests/integration/shopify-admin-credential-final-architecture.test.ts",
+        "tests/integration/shopify-admin-credential-lifecycle-state-red3.test.ts",
+        "tests/integration/shopify-admin-credential-resolution-red3b.test.ts"
+      ],
+      "consumers": [
+        "gh1068-reconnect-executor"
+      ],
+      "consumerEvidence": {
+        "gh1068-reconnect-executor": "apps/backend/src/services/shopify/shopifyAdminCredentialLifecycle.service.ts"
+      },
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": []
     },
     "gh1068-reconnect-executor": {
       "job": "rls-security",
@@ -71,6 +234,25 @@
           "--testPathPatterns",
           "gh1068-t3-reconnect-executor|gh1068-t3-reconnect-fresh-sync|gh1068-t3-reconnect-reset-auth-boundary|gh1068-t3b-durable-sync-dispatch|gh1068-t2-sync-status-races|gh979-shopify-disconnect|auth-tenant-01\\.db"
         ]
+      ],
+      "domain": "shopify-connection",
+      "layer": "L4",
+      "sources": [
+        "tests/integration/auth/auth-tenant-01.db.test.ts",
+        "tests/integration/lifecycle/gh1068-t2-sync-status-races.test.ts",
+        "tests/integration/lifecycle/gh1068-t3-reconnect-executor.test.ts",
+        "tests/integration/lifecycle/gh1068-t3-reconnect-fresh-sync.test.ts",
+        "tests/integration/lifecycle/gh1068-t3-reconnect-reset-auth-boundary.test.ts",
+        "tests/integration/lifecycle/gh1068-t3b-durable-sync-dispatch.test.ts",
+        "tests/integration/shopify/gh979-shopify-disconnect.test.ts"
+      ],
+      "consumers": [],
+      "consumerEvidence": {},
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": [
+        "./shopify-sync-authority.fixture"
       ]
     },
     "gh1101-purchasing-migrations": {
@@ -85,7 +267,41 @@
           "--testPathPatterns",
           "gh1101-connection-state|gh1101-manual-recovery|auth-admission-01\\.db|suppliers/po-create-gh1262-s1|suppliers/purchase-order-display-number-1109|wms/receive-outstanding-gh1245|wms/receive-line-recount-s8c5|wms/receive-recoverable-foundation-0224-migration-safety|wms/receive-delivery-accounting-0208-migration-safety|wms/receive-barcode-readiness-1085|wms/stow-receive-lineage-contract|wms/receive-finalization-held-0225-migration-safety|wms/receive-grouped-reconciliation-gh1241-s3b|wms/receive-held-custody-0226-migration-safety|wms/receive-held-recovery-0227-migration-safety|wms/shopify-recovery-inventory-sync-0228-migration-safety|inventory/opening-inventory-cutover-persistence\\.migration|inventory/opening-inventory-cutover-generation-persistence\\.migration|inventory/opening-inventory-cutover-shop-gid-migration-safety|inventory/opening-inventory-cutover-execution-persistence\\.migration"
         ]
-      ]
+      ],
+      "domain": "receive",
+      "layer": "L4",
+      "sources": [
+        "tests/integration/auth/auth-admission-01.db.test.ts",
+        "tests/integration/inventory/opening-inventory-cutover-execution-persistence.migration.test.ts",
+        "tests/integration/inventory/opening-inventory-cutover-generation-persistence.migration.test.ts",
+        "tests/integration/inventory/opening-inventory-cutover-persistence.migration.test.ts",
+        "tests/integration/inventory/opening-inventory-cutover-shop-gid-migration-safety.test.ts",
+        "tests/integration/lifecycle/gh1101-manual-recovery.test.ts",
+        "tests/integration/shopify/gh1101-connection-state.test.ts",
+        "tests/integration/suppliers/po-create-gh1262-s1.test.ts",
+        "tests/integration/suppliers/purchase-order-display-number-1109.test.ts",
+        "tests/integration/wms/receive-barcode-readiness-1085.test.ts",
+        "tests/integration/wms/receive-delivery-accounting-0208-migration-safety.test.ts",
+        "tests/integration/wms/receive-finalization-held-0225-migration-safety.test.ts",
+        "tests/integration/wms/receive-grouped-reconciliation-gh1241-s3b.test.ts",
+        "tests/integration/wms/receive-held-custody-0226-migration-safety.test.ts",
+        "tests/integration/wms/receive-held-recovery-0227-migration-safety.test.ts",
+        "tests/integration/wms/receive-line-recount-s8c5.test.ts",
+        "tests/integration/wms/receive-outstanding-gh1245.test.ts",
+        "tests/integration/wms/receive-recoverable-foundation-0224-migration-safety.test.ts",
+        "tests/integration/wms/shopify-recovery-inventory-sync-0228-migration-safety.test.ts",
+        "tests/integration/wms/stow-receive-lineage-contract.test.ts"
+      ],
+      "consumers": [
+        "s4-2-held-unit"
+      ],
+      "consumerEvidence": {
+        "s4-2-held-unit": "apps/backend/src/services/wms/receiveHeldCustody.service.ts"
+      },
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": []
     },
     "s4-2-held-unit": {
       "job": "rls-security",
@@ -99,6 +315,28 @@
           "--testPathPatterns",
           "wms/receive-held-safety-s4-2|wms/receive-held-capture-s4-3|wms/receive-held-custody-close-s4-4b|wms/receive-held-grouped-custody-s4-4c|wms/receive-held-resolution-s4-5-i2|wms/receive-held-recovery-stow-s4-5-i3|wms/stow-placements-read-contract|wms/stow-assignment-claim-contract|wms/problem-center-v2-projection-s4-5-i5|wms/shopify-recovery-inventory-sync-i4\\.discovery"
         ]
+      ],
+      "domain": "wms-custody",
+      "layer": "L4",
+      "sources": [
+        "tests/integration/wms/problem-center-v2-projection-s4-5-i5.test.ts",
+        "tests/integration/wms/receive-held-capture-s4-3.test.ts",
+        "tests/integration/wms/receive-held-custody-close-s4-4b.test.ts",
+        "tests/integration/wms/receive-held-grouped-custody-s4-4c.test.ts",
+        "tests/integration/wms/receive-held-recovery-stow-s4-5-i3.test.ts",
+        "tests/integration/wms/receive-held-resolution-s4-5-i2.test.ts",
+        "tests/integration/wms/receive-held-safety-s4-2.test.ts",
+        "tests/integration/wms/shopify-recovery-inventory-sync-i4.discovery.test.ts",
+        "tests/integration/wms/stow-assignment-claim-contract.test.ts",
+        "tests/integration/wms/stow-placements-read-contract.test.ts"
+      ],
+      "consumers": [],
+      "consumerEvidence": {},
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": [
+        "./receive-recovery-sync-eligibility.fixture"
       ]
     },
     "gh1305-hierarchy": {
@@ -113,7 +351,27 @@
           "--testPathPatterns",
           "(floor-planning/(location-hierarchy(-migration)?-1305|barcode-print)|wms/location-identity-1305)\\.test\\.ts$"
         ]
-      ]
+      ],
+      "domain": "floor-planning",
+      "layer": "L3",
+      "sources": [
+        "tests/integration/floor-planning/barcode-print.test.ts",
+        "tests/integration/floor-planning/location-hierarchy-1305.test.ts",
+        "tests/integration/floor-planning/location-hierarchy-migration-1305.test.ts",
+        "tests/integration/wms/location-identity-1305.test.ts"
+      ],
+      "consumers": [
+        "floor-planning-s2a",
+        "stow-barcode-projection"
+      ],
+      "consumerEvidence": {
+        "floor-planning-s2a": "apps/backend/src/services/inventory/locationHierarchy.service.ts",
+        "stow-barcode-projection": "apps/backend/src/services/inventory/locationHierarchy.service.ts"
+      },
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": []
     },
     "floor-planning-s2a": {
       "job": "rls-security",
@@ -127,7 +385,20 @@
           "--testPathPatterns",
           "floor-planning/(bulk-zone-actions|bulk-position-update|root-dimension-containment)\\.test\\.ts$"
         ]
-      ]
+      ],
+      "domain": "floor-planning",
+      "layer": "L3",
+      "sources": [
+        "tests/integration/floor-planning/bulk-position-update.test.ts",
+        "tests/integration/floor-planning/bulk-zone-actions.test.ts",
+        "tests/integration/floor-planning/root-dimension-containment.test.ts"
+      ],
+      "consumers": [],
+      "consumerEvidence": {},
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": []
     },
     "stow-barcode-projection": {
       "job": "rls-security",
@@ -141,7 +412,18 @@
           "--testPathPatterns",
           "wms/stow-task-barcode-projection\\.test\\.ts$"
         ]
-      ]
+      ],
+      "domain": "wms-custody",
+      "layer": "L3",
+      "sources": [
+        "tests/integration/wms/stow-task-barcode-projection.test.ts"
+      ],
+      "consumers": [],
+      "consumerEvidence": {},
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": []
     },
     "stow-capacity-problem-bin": {
       "job": "rls-security",
@@ -155,7 +437,25 @@
           "--testPathPatterns",
           "wms/stow-location-capacity-s1\\.test\\.ts$|wms/problem-bin-quarantine\\.test\\.ts$|wms/problem-bin-visibility-recount-b-s1\\.test\\.ts$|wms/problem-bin-resolution-b-s2\\.test\\.ts$"
         ]
-      ]
+      ],
+      "domain": "wms-custody",
+      "layer": "L3",
+      "sources": [
+        "tests/integration/wms/problem-bin-quarantine.test.ts",
+        "tests/integration/wms/problem-bin-resolution-b-s2.test.ts",
+        "tests/integration/wms/problem-bin-visibility-recount-b-s1.test.ts",
+        "tests/integration/wms/stow-location-capacity-s1.test.ts"
+      ],
+      "consumers": [
+        "s4-2-held-unit"
+      ],
+      "consumerEvidence": {
+        "s4-2-held-unit": "apps/backend/src/services/wms/stowLocationCapacity.service.ts"
+      },
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": []
     },
     "smb-merchant-stress": {
       "job": "rls-security",
@@ -179,6 +479,30 @@
           "--testPathPatterns",
           "(wms/(pack-commercial-b1-order-metering|pack-recovery-certification|problem-bin-registration)|orders/inventory-outcome-attribution|overview/business-pulse-revenue-semantics|webhooks/webhook-redelivery-gh1224|shopify/order-update-receipt-recovery|shopify/order-updated-webhook-activation)\\.test\\.ts$"
         ]
+      ],
+      "domain": "cross-domain",
+      "layer": "L4",
+      "sources": [
+        "tests/integration/orders/inventory-outcome-attribution.test.ts",
+        "tests/integration/overview/business-pulse-revenue-semantics.test.ts",
+        "tests/integration/shopify/order-update-receipt-recovery.test.ts",
+        "tests/integration/shopify/order-updated-webhook-activation.test.ts",
+        "tests/integration/webhooks/webhook-redelivery-gh1224.test.ts",
+        "tests/integration/wms/pack-commercial-b1-order-metering.test.ts",
+        "tests/integration/wms/pack-recovery-certification.test.ts",
+        "tests/integration/wms/problem-bin-registration.test.ts",
+        "tests/unit/services/shopify/shopifyOrderAgreements.test.ts",
+        "tests/unit/services/shopify/shopifyOrderAmendmentPlan.test.ts",
+        "tests/unit/services/shopify/shopifyOrderSnapshot.test.ts"
+      ],
+      "consumers": [],
+      "consumerEvidence": {},
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": [
+        "../wms/pick-assign-sf-01.fixture",
+        "./pick-assign-sf-01.fixture"
       ]
     },
     "opening-inventory-cutover": {
@@ -193,7 +517,518 @@
           "--testPathPatterns",
           "inventory/opening-inventory-cutover\\.service|inventory/opening-inventory-cutover-(ambiguity-recovery|continuation|execution|final-convergence|generation|modern-route|orchestration|regeneration)\\.service|inventory/shopify-opening-inventory-cutover\\.executor|inventory/shopify-recovery-inventory-sync-i4\\.cutover|wms/stow-shopify-push-trigger-contract|wms/stow-inventory-credit-enqueue\\.contract"
         ]
-      ]
+      ],
+      "domain": "inventory-cutover",
+      "layer": "L4",
+      "sources": [
+        "tests/integration/inventory/opening-inventory-cutover-ambiguity-recovery.service.test.ts",
+        "tests/integration/inventory/opening-inventory-cutover-continuation.service.test.ts",
+        "tests/integration/inventory/opening-inventory-cutover-execution.service.test.ts",
+        "tests/integration/inventory/opening-inventory-cutover-final-convergence.service.test.ts",
+        "tests/integration/inventory/opening-inventory-cutover-generation.service.test.ts",
+        "tests/integration/inventory/opening-inventory-cutover-modern-route.service.test.ts",
+        "tests/integration/inventory/opening-inventory-cutover-orchestration.service.test.ts",
+        "tests/integration/inventory/opening-inventory-cutover-regeneration.service.test.ts",
+        "tests/integration/inventory/opening-inventory-cutover.service.test.ts",
+        "tests/integration/inventory/shopify-opening-inventory-cutover.executor.test.ts",
+        "tests/integration/inventory/shopify-recovery-inventory-sync-i4.cutover.test.ts",
+        "tests/integration/wms/stow-inventory-credit-enqueue.contract.test.ts",
+        "tests/integration/wms/stow-shopify-push-trigger-contract.test.ts"
+      ],
+      "consumers": [],
+      "consumerEvidence": {},
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": []
+    }
+  },
+  "certificationInventory": {
+    "Run static RLS gates": [
+      {
+        "command": "npm run check:rls -w apps/backend"
+      }
+    ],
+    "Run reconnect provisioning contracts": [
+      {
+        "projects": [
+          "contract"
+        ],
+        "tests": [
+          "tests/contract/shopify-reconnect-provisioning.contract.test.ts",
+          "tests/contract/test-db-safety.contract.test.ts",
+          "tests/contract/test-network-isolation.contract.test.ts"
+        ]
+      }
+    ],
+    "Run S4-5 I4 recovery sync contracts and worker activation": [
+      {
+        "projects": [
+          "contract",
+          "backend-legacy"
+        ],
+        "tests": [
+          "tests/contract/shopify-recovery-inventory-sync-i4.contract.test.ts",
+          "tests/unit/workers/shopify-recovery-inventory-sync.activation.test.ts"
+        ]
+      }
+    ],
+    "Run GH-1046 credential contracts and refresh-provider regressions": [
+      {
+        "projects": [
+          "contract",
+          "backend-legacy"
+        ],
+        "tests": [
+          "tests/contract/shopify-admin-credential-architecture.contract.test.ts",
+          "tests/unit/services/shopify/shopifyAdminCredentialRefreshProvider.red3b.test.ts"
+        ]
+      }
+    ],
+    "Run GH-1068 sync worker and dispatch unit regressions": [
+      {
+        "projects": [
+          "backend-legacy"
+        ],
+        "tests": [
+          "tests/unit/backend/shopify/gh1068-t2-sync-worker-fence.test.ts",
+          "tests/unit/backend/shopify/gh1068-t3b-sync-worker-dispatch.test.ts",
+          "tests/unit/backend/workers/b4-s1-sync-consumer-shutdown.test.ts"
+        ]
+      }
+    ],
+    "Run live RLS and endpoint regressions": [
+      {
+        "command": "npm run test:rls-live -w apps/backend"
+      }
+    ],
+    "Run fresh-install release path": [
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/fresh-install-release-path.test.ts"
+        ]
+      }
+    ],
+    "Run STOCK-SUPPLY-01 targeted purchasing regressions": [
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/orders/inventory-treatment-assist-contract.test.ts",
+          "tests/integration/suppliers/sourcing-targeted-contract.test.ts",
+          "tests/integration/suppliers/sourcing-worklist-contract.test.ts"
+        ]
+      }
+    ],
+    "Run GH-1242 locked-action runtime regression": [
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/settings/locked-action-runtime-gh1242.test.ts"
+        ]
+      }
+    ],
+    "Run OAuth callback regression with external egress blocked": [
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/oauth-callback-provider-mocked.test.ts"
+        ]
+      }
+    ],
+    "Run GH-1046 credential lifecycle regressions": [
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/shopify-admin-credential-final-architecture.test.ts",
+          "tests/integration/shopify-admin-credential-lifecycle-state-red3.test.ts",
+          "tests/integration/shopify-admin-credential-resolution-red3b.test.ts"
+        ]
+      }
+    ],
+    "Run GH-1068 reconnect executor regressions with real principals": [
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/auth/auth-tenant-01.db.test.ts",
+          "tests/integration/lifecycle/gh1068-t2-sync-status-races.test.ts",
+          "tests/integration/lifecycle/gh1068-t3-reconnect-executor.test.ts",
+          "tests/integration/lifecycle/gh1068-t3-reconnect-fresh-sync.test.ts",
+          "tests/integration/lifecycle/gh1068-t3-reconnect-reset-auth-boundary.test.ts",
+          "tests/integration/lifecycle/gh1068-t3b-durable-sync-dispatch.test.ts",
+          "tests/integration/shopify/gh979-shopify-disconnect.test.ts"
+        ]
+      }
+    ],
+    "Run GH-1101 connection truth, manual recovery and GH-1262 S1 purchasing regressions": [
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/auth/auth-admission-01.db.test.ts",
+          "tests/integration/inventory/opening-inventory-cutover-execution-persistence.migration.test.ts",
+          "tests/integration/inventory/opening-inventory-cutover-generation-persistence.migration.test.ts",
+          "tests/integration/inventory/opening-inventory-cutover-persistence.migration.test.ts",
+          "tests/integration/inventory/opening-inventory-cutover-shop-gid-migration-safety.test.ts",
+          "tests/integration/lifecycle/gh1101-manual-recovery.test.ts",
+          "tests/integration/shopify/gh1101-connection-state.test.ts",
+          "tests/integration/suppliers/po-create-gh1262-s1.test.ts",
+          "tests/integration/suppliers/purchase-order-display-number-1109.test.ts",
+          "tests/integration/wms/receive-barcode-readiness-1085.test.ts",
+          "tests/integration/wms/receive-delivery-accounting-0208-migration-safety.test.ts",
+          "tests/integration/wms/receive-finalization-held-0225-migration-safety.test.ts",
+          "tests/integration/wms/receive-grouped-reconciliation-gh1241-s3b.test.ts",
+          "tests/integration/wms/receive-held-custody-0226-migration-safety.test.ts",
+          "tests/integration/wms/receive-held-recovery-0227-migration-safety.test.ts",
+          "tests/integration/wms/receive-line-recount-s8c5.test.ts",
+          "tests/integration/wms/receive-outstanding-gh1245.test.ts",
+          "tests/integration/wms/receive-recoverable-foundation-0224-migration-safety.test.ts",
+          "tests/integration/wms/shopify-recovery-inventory-sync-0228-migration-safety.test.ts",
+          "tests/integration/wms/stow-receive-lineage-contract.test.ts"
+        ]
+      }
+    ],
+    "Run S4-2 held-unit safety regressions": [
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/wms/problem-center-v2-projection-s4-5-i5.test.ts",
+          "tests/integration/wms/receive-held-capture-s4-3.test.ts",
+          "tests/integration/wms/receive-held-custody-close-s4-4b.test.ts",
+          "tests/integration/wms/receive-held-grouped-custody-s4-4c.test.ts",
+          "tests/integration/wms/receive-held-recovery-stow-s4-5-i3.test.ts",
+          "tests/integration/wms/receive-held-resolution-s4-5-i2.test.ts",
+          "tests/integration/wms/receive-held-safety-s4-2.test.ts",
+          "tests/integration/wms/shopify-recovery-inventory-sync-i4.discovery.test.ts",
+          "tests/integration/wms/stow-assignment-claim-contract.test.ts",
+          "tests/integration/wms/stow-placements-read-contract.test.ts"
+        ]
+      }
+    ],
+    "Run GH-1305 hierarchy and identity integration": [
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/floor-planning/barcode-print.test.ts",
+          "tests/integration/floor-planning/location-hierarchy-1305.test.ts",
+          "tests/integration/floor-planning/location-hierarchy-migration-1305.test.ts",
+          "tests/integration/wms/location-identity-1305.test.ts"
+        ]
+      }
+    ],
+    "Run Floor Planning S2A geometry integration": [
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/floor-planning/bulk-position-update.test.ts",
+          "tests/integration/floor-planning/bulk-zone-actions.test.ts",
+          "tests/integration/floor-planning/root-dimension-containment.test.ts"
+        ]
+      }
+    ],
+    "Run Stow barcode projection contract": [
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/wms/stow-task-barcode-projection.test.ts"
+        ]
+      }
+    ],
+    "Run Stow location capacity S1 and Problem Bin integration": [
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/wms/problem-bin-quarantine.test.ts",
+          "tests/integration/wms/problem-bin-resolution-b-s2.test.ts",
+          "tests/integration/wms/problem-bin-visibility-recount-b-s1.test.ts",
+          "tests/integration/wms/stow-location-capacity-s1.test.ts"
+        ]
+      }
+    ],
+    "Run Release A LSU compatibility regressions": [
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/wms/bulk-unit-label-issuance-l2.test.ts",
+          "tests/integration/wms/free-stow-concurrency.rc02.test.ts",
+          "tests/integration/wms/pack-lsu-enforcement-01.test.ts",
+          "tests/integration/wms/pick-actionable-id-001.test.ts",
+          "tests/integration/wms/pick-line-items-sku-001.test.ts",
+          "tests/integration/wms/pick-location-truth-01.test.ts",
+          "tests/integration/wms/pick-quantity-custody-001.test.ts",
+          "tests/integration/wms/pick-unit-lineage.test.ts"
+        ]
+      }
+    ],
+    "Run Ship Operations S1 migration 0254 round-trip": [
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/migrations/pack-parcels-0254.migration.test.ts"
+        ]
+      }
+    ],
+    "Run Ship Operations S1 parcel runtime": [
+      {
+        "projects": [
+          "backend-legacy"
+        ],
+        "tests": [
+          "tests/unit/backend/wms/pack-parcel-generic-reverification-s1.test.ts"
+        ]
+      },
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/wms/pack-lock-order-p1-dl.test.ts",
+          "tests/integration/wms/pack-parcel-s1.test.ts"
+        ]
+      }
+    ],
+    "Run SMB merchant stress regressions": [
+      {
+        "projects": [
+          "backend-legacy"
+        ],
+        "tests": [
+          "tests/unit/services/shopify/shopifyOrderAgreements.test.ts",
+          "tests/unit/services/shopify/shopifyOrderAmendmentPlan.test.ts",
+          "tests/unit/services/shopify/shopifyOrderSnapshot.test.ts"
+        ]
+      },
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/orders/inventory-outcome-attribution.test.ts",
+          "tests/integration/overview/business-pulse-revenue-semantics.test.ts",
+          "tests/integration/shopify/order-update-receipt-recovery.test.ts",
+          "tests/integration/shopify/order-updated-webhook-activation.test.ts",
+          "tests/integration/webhooks/webhook-redelivery-gh1224.test.ts",
+          "tests/integration/wms/pack-commercial-b1-order-metering.test.ts",
+          "tests/integration/wms/pack-recovery-certification.test.ts",
+          "tests/integration/wms/problem-bin-registration.test.ts"
+        ]
+      }
+    ]
+  },
+  "certificationMetadata": {
+    "Run static RLS gates": {
+      "domain": "security",
+      "layer": "L1",
+      "protectedContract": "tenant isolation",
+      "requiredEnvironment": "node",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run reconnect provisioning contracts": {
+      "domain": "shopify-connection",
+      "layer": "L1",
+      "protectedContract": "restricted reconnect principals",
+      "requiredEnvironment": "node",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run S4-5 I4 recovery sync contracts and worker activation": {
+      "domain": "inventory-sync",
+      "layer": "L2",
+      "protectedContract": "idempotent recovery synchronization",
+      "requiredEnvironment": "node",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run GH-1046 credential contracts and refresh-provider regressions": {
+      "domain": "shopify-connection",
+      "layer": "L2",
+      "protectedContract": "credential lifecycle",
+      "requiredEnvironment": "node",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run GH-1068 sync worker and dispatch unit regressions": {
+      "domain": "shopify-connection",
+      "layer": "L2",
+      "protectedContract": "durable synchronization dispatch",
+      "requiredEnvironment": "node",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run live RLS and endpoint regressions": {
+      "domain": "security",
+      "layer": "L3",
+      "protectedContract": "tenant isolation and runtime roles",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run fresh-install release path": {
+      "domain": "release",
+      "layer": "L5",
+      "protectedContract": "fresh installation",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run STOCK-SUPPLY-01 targeted purchasing regressions": {
+      "domain": "suppliers",
+      "layer": "L3",
+      "protectedContract": "purchasing inventory decisions",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run GH-1242 locked-action runtime regression": {
+      "domain": "security",
+      "layer": "L3",
+      "protectedContract": "locked action authorization",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run OAuth callback regression with external egress blocked": {
+      "domain": "shopify-connection",
+      "layer": "L3",
+      "protectedContract": "OAuth callback and network isolation",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run GH-1046 credential lifecycle regressions": {
+      "domain": "shopify-connection",
+      "layer": "L3",
+      "protectedContract": "credential lifecycle",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run GH-1068 reconnect executor regressions with real principals": {
+      "domain": "shopify-connection",
+      "layer": "L4",
+      "protectedContract": "reconnect principal boundary",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [
+        "./shopify-sync-authority.fixture"
+      ],
+      "releaseApplicable": true
+    },
+    "Run GH-1101 connection truth, manual recovery and GH-1262 S1 purchasing regressions": {
+      "domain": "receive",
+      "layer": "L4",
+      "protectedContract": "connection and receive recovery",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run S4-2 held-unit safety regressions": {
+      "domain": "wms-custody",
+      "layer": "L4",
+      "protectedContract": "held-unit physical custody",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [
+        "./receive-recovery-sync-eligibility.fixture"
+      ],
+      "releaseApplicable": true
+    },
+    "Run GH-1305 hierarchy and identity integration": {
+      "domain": "floor-planning",
+      "layer": "L3",
+      "protectedContract": "location identity and hierarchy",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run Floor Planning S2A geometry integration": {
+      "domain": "floor-planning",
+      "layer": "L3",
+      "protectedContract": "spatial geometry",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run Stow barcode projection contract": {
+      "domain": "wms-custody",
+      "layer": "L3",
+      "protectedContract": "stow identity projection",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run Stow location capacity S1 and Problem Bin integration": {
+      "domain": "wms-custody",
+      "layer": "L3",
+      "protectedContract": "location capacity and quarantine",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run Release A LSU compatibility regressions": {
+      "domain": "pick-pack",
+      "layer": "L4",
+      "protectedContract": "unit identity, custody and concurrency",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [
+        "./pick-assign-sf-01.fixture"
+      ],
+      "releaseApplicable": true
+    },
+    "Run Ship Operations S1 migration 0254 round-trip": {
+      "domain": "ship",
+      "layer": "L3",
+      "protectedContract": "migration rollback safety",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run Ship Operations S1 parcel runtime": {
+      "domain": "ship",
+      "layer": "L4",
+      "protectedContract": "parcel custody and pack lock order",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [
+        "./pick-assign-sf-01.fixture"
+      ],
+      "releaseApplicable": true
+    },
+    "Run SMB merchant stress regressions": {
+      "domain": "cross-domain",
+      "layer": "L4",
+      "protectedContract": "financial and inventory reconciliation",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [
+        "../wms/pick-assign-sf-01.fixture",
+        "./pick-assign-sf-01.fixture"
+      ],
+      "releaseApplicable": true
     }
   }
 }

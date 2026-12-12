@@ -151,6 +151,14 @@ function transport(config: any): Reply | Promise<Reply> {
   if (url === '/api/v1/system/health') return [200, { status: 'healthy', shop,
     timestamp: '2026-10-15T00:00:00Z', projection: [],
     snapshot: { last_snapshot_at: null, lag_seconds: null, status: 'unknown' } }];
+  if (url === '/api/v1/wms/problem-center/access') {
+    return [200, {
+      enabled: true,
+      can_access: false,
+      can_resolve: false,
+      can_manage_access: false,
+    }];
+  }
   if (url === '/api/v1/wms/batches') return [200, { batches: [] }];
   if (url === '/api/v1/wms/stow-tasks') return [200, { stow_tasks: [] }];
   if (url === CHECK) return [200, { settings: { shop } }];
@@ -181,6 +189,10 @@ async function mountA() {
   });
   expect(unmatched).toEqual([]);
   expect(shellErrors).toEqual([]);
+  await waitFor(() => expect(dispatches.some(call =>
+    call.url === '/api/v1/wms/problem-center/access' &&
+    call.headerShop === 11
+  )).toBe(true));
   console.log('SHELL_STARTUP_VALID', JSON.stringify({ shop: 11, client: id(controls!.client) }));
   return controls!;
 }
@@ -277,6 +289,10 @@ describe('App authenticated shop isolation — GH-1247 / GH-1246', () => {
     entPlans.set(B, deferred());
     await login(B);
     await tick(10_000);
+    expect(dispatches.filter(call =>
+      call.url === '/api/v1/wms/problem-center/access' &&
+      call.headerShop === 22
+    )).toEqual([]);
     const underB = frames.filter(frame => frame.tokenShop === 22);
     expect({ crossShopExposure: leaks(), unauthorizedReceiveReads: unauthorizedReads() })
       .toEqual({ crossShopExposure: [], unauthorizedReceiveReads: [] });
@@ -290,6 +306,10 @@ describe('App authenticated shop isolation — GH-1247 / GH-1246', () => {
     await login(B);
     await tick(10_000);
     expect(dispatches.some(call => call.url === ENT && call.headerShop === 22)).toBe(true);
+    expect(dispatches.filter(call =>
+      call.url === '/api/v1/wms/problem-center/access' &&
+      call.headerShop === 22
+    )).toEqual([]);
     expect(unauthorizedReads()).toEqual([]);
     expect(leaks()).toEqual([]);
     expectNoTransportLeak();

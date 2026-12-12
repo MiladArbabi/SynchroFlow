@@ -122,6 +122,9 @@ import { axiosInstance } from 'api/axiosConfig';
 import { ConfigProvider } from 'contexts/ConfigContext';
 import useConfig from 'hooks/useConfig';
 
+// SF-CI-EFFICIENCY-002 F: shared shell-child stubs (see __fixtures__/shellStubs).
+jest.mock('components/OpsConsole/GlobalFreeScanButton', () => require('../__fixtures__/shellStubs').globalFreeScanButton);
+
 const REPO_ROOT = path.resolve(__dirname, '../../../..');
 
 /**
