@@ -15,7 +15,7 @@
 // - Payload parsing
 //
 import type { Knex } from 'knex';
-import db, { systemQuery } from '@lasyncro/backend-core/db.js';
+import db, { systemQuery, withTenant } from '@lasyncro/backend-core/db.js';
 import { WebhookEnvelope } from './types.js';
 import { WebhookLedgerService } from '@lasyncro/backend-core/services/webhook-ledger.service.js';
 import { getWebhookDispatchMode } from './dispatchMode.js';
@@ -169,6 +169,16 @@ export class WebhookRouter {
       // SET LOCAL/ledger calls within this function; this line just
       // propagates it forward for handlers dispatched below.
       envelope.shopId = resolvedShopId;
+
+      // GH-1076 M3: an erased shop period accepts no new merchant data. Acknowledge and
+      // drop (no ledger row, no dispatch) so a Shopify replay cannot recreate it; the
+      // database write fences reject any write regardless of this check.
+      const erased = await withTenant(resolvedShopId, trx =>
+        trx.raw('SELECT public.privacy_shop_erased(?) AS erased', [resolvedShopId]));
+      if (erased.rows?.[0]?.erased === true) {
+        console.warn('[WEBHOOK_SHOP_ERASED_DROPPED]', { shopId: resolvedShopId, eventType: normalizedEventType });
+        return;
+      }
 
       // GH-979 C / D1: route-scoped attribution, outside the ledger transaction.
       const attributedRoute = WebhookRouter.routes.get(

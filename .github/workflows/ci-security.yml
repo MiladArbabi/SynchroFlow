@@ -571,6 +571,27 @@ jobs:
           npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns 'tests/unit/services/shopify/shopifyOrder(Agreements|AmendmentPlan|Snapshot)\.test\.ts$'
           npm run test:integration -- --testPathPatterns '(wms/(pack-commercial-b1-order-metering|pack-recovery-certification|problem-bin-registration)|orders/inventory-outcome-attribution|overview/business-pulse-revenue-semantics|webhooks/webhook-redelivery-gh1224|shopify/order-update-receipt-recovery|shopify/order-updated-webhook-activation)\.test\.ts$'
 
+      - name: Run Shopify privacy security contracts
+        if: steps.live-rls.outcome == 'success' && !cancelled()
+        shell: *isolated-db-shell
+        run: npx --no-install jest --selectProjects contract --runInBand --watchman=false --testPathPatterns 'tests/contract/(shopify-privacy-(ingress-1076|completion-command)|gh979-0220-security-evolution|shopify-reconnect-provisioning)\.contract\.test\.ts$'
+
+      - name: Run Shopify privacy erased-worker regression
+        if: steps.live-rls.outcome == 'success' && !cancelled()
+        shell: *isolated-db-shell
+        run: npx --no-install jest --selectProjects backend-legacy --runInBand --watchman=false --testPathPatterns 'tests/unit/backend/workers/execution-privacy-erased-1076\.test\.ts$'
+
+      - name: Run Shopify privacy lifecycle and erasure integration
+        if: steps.live-rls.outcome == 'success' && !cancelled()
+        shell: *isolated-db-shell
+        env:
+          PGUSER: sf_app
+          PGPASSWORD: sf_app_pass
+          PGMIGRATION_USER: sf_user
+          PGMIGRATION_PASSWORD: sf_pass
+          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-privacy-executor-0123456789abcdef
+        run: npm run test:integration -- --testPathPatterns 'tests/integration/shopify/shopify-privacy-(m1|d03|m3|lifecycle|notification|completion)-1076\.test\.ts$'
+
       - &restore-network
         name: Restore runner network
         if: always()

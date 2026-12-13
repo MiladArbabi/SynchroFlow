@@ -67,9 +67,10 @@ import { handleIntegrationSyncRequested } from
   'api-src/projection/handlers/integration.sync_requested';
 import { projectionRegistry } from 'api-src/projection/projection.registry';
 import { SHOPIFY_REQUIRED_SCOPE_STRING } from 'api-src/services/shopify/shopifyScopes';
-// GH-979 Section C: the latest evolution (0220) carries every prior invariant plus its evolved claims.
+// GH-979 Section C / GH-1076 PRIVACY-FENCE-01: the latest evolution (0266) runs every prior
+// invariant plus its evolved claims, admitting only the pinned domain_events privacy trigger.
 import { assertSecurityPostconditions } from
-  '../../../apps/backend/migrations/20261021130000_0220_add_state_bound_shopify_reconnect_proof';
+  '../../../apps/backend/migrations/20261222120000_0266_shopify_customer_redaction';
 
 const SYNC_EVENT = 'integration/sync_dispatch_requested';
 const E = 'sf_shopify_reconnect_executor';

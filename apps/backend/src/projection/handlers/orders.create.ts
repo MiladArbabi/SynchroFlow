@@ -159,7 +159,7 @@ export async function handleOrdersCreate({
     console.error('[ORDER_ID_RESOLUTION_FAILED]', {
       eventId: domain_event_id,
       eventType: domainEvent.event_type,
-      payload: domainEvent.event_payload,
+      shopId: domainEvent.shop_id,
     });
     throw new Error('[ORDER_ID_MISSING]');
   }

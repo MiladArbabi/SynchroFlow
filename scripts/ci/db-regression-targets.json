@@ -881,6 +881,44 @@
           "tests/integration/wms/problem-bin-registration.test.ts"
         ]
       }
+    ],
+    "Run Shopify privacy security contracts": [
+      {
+        "projects": [
+          "contract"
+        ],
+        "tests": [
+          "tests/contract/shopify-privacy-ingress-1076.contract.test.ts",
+          "tests/contract/shopify-privacy-completion-command.contract.test.ts",
+          "tests/contract/gh979-0220-security-evolution.contract.test.ts",
+          "tests/contract/shopify-reconnect-provisioning.contract.test.ts"
+        ]
+      }
+    ],
+    "Run Shopify privacy erased-worker regression": [
+      {
+        "projects": [
+          "backend-legacy"
+        ],
+        "tests": [
+          "tests/unit/backend/workers/execution-privacy-erased-1076.test.ts"
+        ]
+      }
+    ],
+    "Run Shopify privacy lifecycle and erasure integration": [
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/shopify/shopify-privacy-m1-1076.test.ts",
+          "tests/integration/shopify/shopify-privacy-d03-1076.test.ts",
+          "tests/integration/shopify/shopify-privacy-m3-1076.test.ts",
+          "tests/integration/shopify/shopify-privacy-lifecycle-1076.test.ts",
+          "tests/integration/shopify/shopify-privacy-notification-1076.test.ts",
+          "tests/integration/shopify/shopify-privacy-completion-1076.test.ts"
+        ]
+      }
     ]
   },
   "certificationMetadata": {
@@ -1069,6 +1107,30 @@
         "../wms/pick-assign-sf-01.fixture",
         "./pick-assign-sf-01.fixture"
       ],
+      "releaseApplicable": true
+    },
+    "Run Shopify privacy security contracts": {
+      "domain": "shopify-privacy",
+      "layer": "L1",
+      "protectedContract": "privacy ingress and restricted executor authority",
+      "requiredEnvironment": "node",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run Shopify privacy erased-worker regression": {
+      "domain": "shopify-privacy",
+      "layer": "L1",
+      "protectedContract": "erased-shop execution ACK without retry",
+      "requiredEnvironment": "node",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run Shopify privacy lifecycle and erasure integration": {
+      "domain": "shopify-privacy",
+      "layer": "L2",
+      "protectedContract": "tenant-bound receipts, redaction, erasure and epoch fences",
+      "requiredEnvironment": "postgres",
+      "fixtureDependencies": [],
       "releaseApplicable": true
     }
   }

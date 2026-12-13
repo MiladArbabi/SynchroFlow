@@ -1,0 +1,334 @@
+# Shopify privacy decision contract — #1076
+
+Status: owner-ratified D01–D07; regression contract at RED. Baseline: `6ac2a63b7`. Risk: HIGH. Review route: `SAME_SESSION_VERIFY`.
+
+## Source baseline
+
+The app declares all three compliance topics on `/api/v1/shopify/webhooks` (`shopify.app.toml:8-13`). The route verifies the raw-body HMAC before its topic router (`apps/backend/src/api/shopify/shopify.routes.ts:23-37`; `shopify.verify.middleware.ts:19-52`). The topic router currently returns `200 received` for all three without dispatch (`shopify.webhook.router.ts:65-69`). This is the confirmed processing defect. The normal transport has a tenant-bound receipt, unique event keys and failure retry semantics (`webhookRouter.ts:118-171,247-283`; `integration_webhook_events` migration 0016:21-93). Its general ledger stores full payload JSON, so privacy handlers must avoid retaining unnecessary personal data there.
+
+Known data surfaces include customer identity (`customers` migration 0017:4-30), order recipient address and phone (`0001_sovereign_baseline.ts:217-237`), deterministic customer hash (`shopify-to-canonical-order.ts:275-293`), domain event JSON (`domain_events` migration 0018:18-37), installation identity and credentials (`shopify_app_installations` migration 0014:4-28), and webhook JSON (`integration_webhook_events` migration 0016:21-46). This is a targeted source inventory, not proof of every table, log, artifact, job or backup.
+
+Uninstall already provides a durable receipt and verification intent (`shopifyUninstallIngress.ts:15-55`; `appUninstalled.handler.ts:17-33`) and a credential authority fence (`shopify-app.service.ts:47-82`). It does not erase shop data. Customer, order and ledger tables have shop foreign keys and RLS (migrations 0017, 0001, 0016); whole-shop cascade safety is unproven.
+
+## Ratified outcome and acceptance contract
+
+- **D01 — Ingress.** Each authenticated privacy delivery enters durable, tenant-bound processing before success acknowledgement. Duplicate event IDs have one effective outcome. A failed durable write or processing handoff gets a retryable response. Invalid HMAC gets no receipt or mutation. Unknown shops and malformed identities fail closed without cross-tenant access.
+- **D02 — Data request.** Resolve the Shopify customer only within the authenticated shop. Export all in-scope retained customer data, including linked order and payload copies once inventoried. Deliver through an authorized, secure channel; temporary artifacts expire and access is auditable. Never expose the export to another tenant or an unauthenticated requester. Historical application logs and externally hosted label files remain specific certification dependencies; review exports report `complete: false` until they are resolved.
+- **D03 — Customer redact.** Irreversibly remove or anonymize in-scope customer identity and identifying fields, including duplicate JSON and job copies. Preserve legitimate non-identifying business truth where policy permits. Repeated delivery remains safe; partial failures retry without restoring identity.
+- **PRIVACY-EXECUTOR-01 (owner-ratified, 2026-12-12).** D03/D05 may use a NOLOGIN, NOSUPERUSER, NOBYPASSRLS `sf_privacy_executor` role with explicit table and column grants. Its fixed-search-path function must derive tenant, customer and installation scope from a verified durable privacy request, reject unauthorized calls, and preserve tenant RLS. Only that bounded function may sanitize otherwise immutable event payloads under SAFE-02-PRIVACY-1076. `sf_app` receives no unrestricted table updates or arbitrary SQL authority. Tombstones fence replay and synchronization. This authorization covers disposable PostgreSQL verification, not production migration or deployment.
+- **PRIVACY-FENCE-01 (owner-ratified, 2026-12-12).** The protected reconnect assertion may admit exactly one additional `domain_events` trigger: `privacy_domain_event_fence` → `public.privacy_event_write_fence()`, BEFORE INSERT OR UPDATE, row-level, enabled, no WHEN clause or arguments, SECURITY INVOKER, fixed search path, body pinned byte-for-byte. Implemented as protected-runner security evolution 0266 (`20261222120000_0266_shopify_customer_redaction`), which runs the unchanged 0220 contract with only that trigger-list literal extended, then pins the fence, executor role attributes, the executor column-grant allowlist and executor-function ACL. The 0266 epoch is also registered in `scripts/shopify-reconnect-prerequisites.js`. Every other unexpected or altered trigger remains rejected; normal immutable-event protections are unchanged.
+- **D04 — Shop redact.** Remove shop-owned personal data and credentials in dependency-safe order, with shared user accounts protected. Do not equate uninstall with erasure. Shop identity and current installation authority must be checked before destructive work.
+- **D05 — Reinstallation.** Fence stale workers and requests by installation epoch; an older redact cannot erase a new installation, and stale sync/replay cannot recreate erased data. Reinstall behavior is explicit and tested.
+- **D06 — Retention.** Each lawful exception identifies data class, basis, owner and expiry rule; retain only minimal nonpersonal audit evidence. Backup expiry and restore procedures must prevent erased-data resurrection. No legal period is inferred from code.
+- **D07 — Product boundary.** Backend-first automation. Reuse Settings, notifications and authenticated delivery mechanisms when they satisfy D02. No dedicated privacy workspace or new frontend components without demonstrated need.
+
+## Minimal regression contract
+
+1. DB-free HTTP/router RED test: all three configured privacy topics must reach a processing entrypoint instead of returning an unconditional success. Existing HMAC tests and subscription contract remain neighbors.
+2. Disposable database tests under restricted `sf_app` role: receipt/duplicate/retry behavior, shop isolation and malformed identity; complete customer export; customer anonymization across relational and JSON surfaces; shop erasure ordering and shared-account survival; worker/reinstall race fences. Assert post-state, not only handler calls.
+3. Delivery and retention tests: authorization, artifact expiry, no secret or PII leakage in audit/log records, approved exceptions, and erasure-safe restoration procedure. Where a backup system cannot be exercised locally, require attributable operational evidence rather than claiming automated proof.
+
+## Implementation boundary and dependencies
+
+Implement the three topic routes, a minimal durable request state and worker path if existing receipts cannot safely represent privacy tasks, scoped data traversal, authorized export delivery, anonymization/erasure and fencing. Reuse existing tenant transactions, receipt uniqueness and uninstall credential fence. Do not broaden general offboarding.
+
+Before implementation, identify every in-scope PII-bearing table/JSON/job/log/artifact and deletion FK; define the export recipient and authorization proof, delivery channel and expiry; ratify lawful retention exceptions and backup/restore expiry; define deletion authority for shared accounts and old versus new installations. These are unresolved dependencies. No legal retention period, complete inventory or whole-shop cascade guarantee is asserted here.
+
+## Attempt 3 owner clarification and open safety conflict
+
+Owner clarification: D02 delivery is to an authenticated merchant owner in Settings through a secure expiring download. For customer redaction, customer personal data is erased or irreversibly anonymized; non-identifying historical orders and inventory/LSU custody records remain for commercial and operational integrity. For shop redaction, business and operational data is deleted; unrelated shop memberships of shared users survive. Privacy audit evidence is minimal and non-identifying. No statutory financial retention exception or period is approved. Backup expiry must be established from actual infrastructure; access to backups containing erased data is restricted, and outstanding erasure obligations must be reapplied before restored data becomes available. A pending shop/redact applies only to its earlier installation epoch.
+
+The existing `/api/v1/exports` CSV routes require authentication, an `exports.core` capability and `exports:read` action (`apps/backend/src/api/exports/exports.routes.ts:32-57`). They do not establish the owner-only privacy delivery or expiring artifact mechanism. Existing user rows have a `shop_id` FK with `ON DELETE CASCADE` (`0010_users_core.ts:20-47`), while `shop_memberships` links users to shops (`0013_shop_memberships.ts:5-20`); deletion must preserve users with unrelated memberships. The migration set contains append-only and DELETE-restricted operational ledgers, including `inventory_movements` (`0037_create_inventory_ledger_and_projection.ts:289-298`) and `shopify_admin_credentials` (`0204_create_shopify_admin_credentials.ts:62`). Whole-shop cascade is not a valid erasure proof.
+
+**Current implementation instruction (Attempt 5):** Owner has explicitly ratified `SAFE-02-PRIVACY-1076` for verified customer immutable event-payload sanitization and scoped shop ledger deletion. The exception is recorded in engineering workflow v5.2. Do not grant unrestricted DELETE, bypass RLS or run erasure with migration credentials. The backup expiry and restoration control are not evidenced in local repository configuration and remain a D06 certification dependency. `domain_events` has full JSON event payloads and no-update/no-delete triggers (`0018_domain_events.ts:18-37,177-183`); customer redaction needs a narrowly authorized way to remove identifying payload content and prevent replay resurrection.
+
+## Attempt 5 epoch disposition
+
+The owner selected **hold for manual resolution** when a pending `shop/redact` refers to an earlier installation epoch but the same Shopify domain has since been reinstalled. Current OAuth reinstall reuses the existing shop and installation identities (`integration.controller.ts:617-638,1034-1067`), while historical orders and events are keyed by shop ID, without an epoch key. The privacy processor must therefore fence the old request and never delete current-epoch records based only on shop ID. This is an explicit incomplete outcome requiring manual resolution, not a successful erasure acknowledgement.
+
+## Attempt 15–16 implemented rules (migration 0266)
+
+### D05 installation epoch rule
+- `credential_generation` is **not** an installation epoch. It increments on token rotation, re-authorization, reconnect and uninstall, so it cannot be used to tell installations apart or to determine historical ownership.
+- **Epoch source.** The epoch comes from durable uninstall markers (`shopify_privacy_installation_markers`).
+  - A marker is written only when `handleAppUninstalled` moves an installation from active to uninstalled. Existing uninstalls are backfilled.
+  - Epoch = number of markers, minus one while the installation is currently uninstalled.
+  - The start of a later epoch is the first reconnect `integration/sync_dispatch_requested` event after the prior marker.
+- **Captured at ingress.** Each request stores `installation_epoch` and `shopify_triggered_at` (from X-Shopify-Triggered-At) when it arrives.
+- **Fail-closed.** A request is escalated as `PRIVACY_INSTALLATION_EPOCH_AMBIGUOUS` and erases nothing if any of these holds:
+  - either value is missing;
+  - the stored epoch differs from the current epoch;
+  - the trigger time is not after the start of the current epoch;
+  - the start of the epoch is unknown.
+- Redaction tombstones are keyed by epoch. A token rotation keeps their protection; a verified reinstall admits new data.
+
+### M3 shop/redact erasure rules
+- **Who runs it.** The only path is `execute_shopify_shop_redaction(uuid)`, a SECURITY DEFINER function owned by NOLOGIN `sf_privacy_executor`. Only `sf_app` may EXECUTE it.
+- **Request checks.** It verifies the tenant, the `shop/redact` topic and the epoch gate.
+- **Authority must be fenced first.** If any installation is still active or any token remains, it escalates as `SHOP_AUTHORITY_NOT_FENCED` and erases nothing.
+- **Locking and guard exceptions.** It takes the exclusive per-shop advisory lock; background fences take the shared lock. Guard exceptions apply only while a session row exists for the current transaction, so a forged GUC grants nothing.
+- **Executor privileges.**
+  - DELETE only on in-scope `shop_id` tables and on `users`.
+  - SELECT limited to `shop_id` on those tables.
+  - Executor-only, tenant-bound RLS policies.
+  - No RLS bypass, no migration credentials at runtime, and no global trigger disabling.
+- **Deletion.**
+  - Tables are deleted in dependency order, retried until no further progress.
+  - Accounts that belong only to this shop are deleted; accounts shared with another shop are kept.
+  - Rows are recounted afterwards. Anything remaining escalates as `SHOP_ERASURE_RESIDUAL`, reported by table name and count only.
+- **Kept, not erased** (each listed as an outstanding obligation):
+  - `shops`, installations, credentials, integrations and the reconnect proof/authorization/disconnect records;
+  - privacy requests, markers and evidence;
+  - the 0237 label-safety quarantine `carrier_label_legacy_orders`.
+- **After erasure.** Customer and order writes for the erased epoch are rejected with `PRIVACY_SHOP_ERASED`. Running the executor again is idempotent.
+
+### EXTERNAL_ERASURE_OUTSTANDING outcome
+- A successful database erasure, customer or shop, records `db_redacted_at` and ends as **ESCALATED / EXTERNAL_ERASURE_OUTSTANDING**. It never ends as COMPLETED while obligations remain.
+- Shop evidence is a single non-identifying row in `shopify_privacy_shop_erasures`:
+  - deleted-row counts per table;
+  - exclusive accounts deleted and shared accounts kept;
+  - kept tables;
+  - outstanding obligations: historical application logs, external label files, backups, reconnect-protected records, label-safety quarantine.
+
+### Verified (Attempts 15–16, disposable Linux PostgreSQL 16 harness)
+- **Integration (Attempt 15): 81 of 82 passed** across D03, M1, gh1068-t3 and gh1068-t3b. The single failure was in M3, a test-side bigint type assertion.
+- **M3 + D03 rerun (Attempt 16): 34 of 34 passed.** Covered:
+  - actual post-state checked as superuser;
+  - other tenants, shared accounts, shops and installations preserved;
+  - evidence contains no PII;
+  - writes rejected after erasure, and repeat runs are idempotent;
+  - interruption rolls back completely, then the recovery sweep completes;
+  - reinstall safety;
+  - deletion authority and cross-tenant rejection;
+  - token rotation and delayed-request epoch cases;
+  - postcondition probes;
+  - 0266 up→down→up, including removal of the erasure guard blocks and policies.
+- **Security contracts: 51 of 51 passed** (reconnect provisioning, 0220 security evolution, privacy ingress).
+
+### Outstanding limitations (not certified)
+- Free-text sanitization is residual: e-mail-pattern and identity-digest scrubbing only.
+- Not covered: historical application logs, external label files, backup restoration.
+- Kept reconnect-protected and label-safety records need contract review.
+- Uninstalls that bypass `handleAppUninstalled` write no marker.
+- The legacy reinstall path emits no reconnect intent, so its requests fail closed.
+- Erasure runs in a single transaction, which may not scale to large tenants.
+- Writes to tables other than customers and orders are not fenced after erasure.
+- X-Shopify-Triggered-At is not covered by the HMAC signature.
+- Owners are not notified on escalation.
+- The definer helper exceptions (`privacy_installation_epoch`, `privacy_shop_credentials_fenced`, `privacy_user_has_other_authority`, `privacy_erasure_active`) need owner ratification.
+
+## PRIVACY-HELPERS-01 (owner-ratified, Attempt 18)
+Only four SECURITY DEFINER helpers are authorized for privacy work. Each one is read-only, written in SQL and STABLE, with search_path `pg_catalog, public`. Each returns a scalar: an integer epoch or a boolean, never an identifier or a token.
+
+| Helper | EXECUTE | Binding |
+|---|---|---|
+| `privacy_installation_epoch(integer,integer)` → bigint | sf_app, sf_privacy_executor | Returns a value only when `app.current_tenant` is explicitly set and equals `shop`. A missing, empty or mismatched tenant returns NULL. |
+| `privacy_shop_credentials_fenced(integer)` → boolean | sf_privacy_executor | Returns false unless the tenant matches. Reports only whether tokens are null, never their values. |
+| `privacy_user_has_other_authority(integer)` → boolean | sf_privacy_executor | Returns NULL for a user not linked to the current tenant. Never returns another shop's id. |
+| `privacy_erasure_active(text)` → boolean | PUBLIC (the only grant) | True only for a session row bound to the caller's own `txid_current()`. Only the executor can create session rows, and only after its checks pass. |
+
+- **Pinned by the protected 0266 assertion** (`PRIVACY_DEFINER_HELPER_INVALID`). Any drift fails migration and every later security evolution. The pin covers:
+  - exact body;
+  - language, volatility, strictness and return type;
+  - SECURITY DEFINER status and search path;
+  - owner: must be the migration owner of `shopify_privacy_requests`, never an app, executor or reconnect role;
+  - an exact EXECUTE-only ACL, without grant option.
+- **No-tenant contexts fail closed.** When the epoch is unknown because the writer runs with no tenant (owner or system paths), fence triggers and `privacy_shop_erased` match tombstones and erasures from **any** epoch.
+- **Ingress keeps working.** It already snapshots the epoch inside `withTenant(shopId)`.
+- **Verified (Attempt 18).**
+  - Integration: 95 of 95 passed across D03, M3, M1, gh1068-t3 and gh1068-t3b.
+  - Security contracts: 51 of 51 passed.
+  - New cases:
+    - epoch helper with missing, empty and mismatched tenant;
+    - ACL widening of the credential-fencing helper to sf_app or PUBLIC, or with grant option;
+    - explicit ACL changes to the erasure-session helper (sf_app grant, PUBLIC revoke, reconnect executor grant) and body drift;
+    - search-path, owner and SECURITY INVOKER drift;
+    - shared-account helper called for a user outside the tenant;
+    - no-tenant fence fail-closed.
+- **Limitation.** A system-context write for a newer installation of a shop that has an older tombstone or erasure is scrubbed or rejected. This is fail-closed by design.
+
+## Attempt 19 lifecycle and erasure-safety boundaries (migration 0266)
+
+### Installation identity
+- **Uninstall.** Every supported uninstall path records a durable marker. `markAppUninstalled` has no callers; all uninstalls go through `handleAppUninstalled`, which records only active→uninstalled transitions.
+- **Reinstall.** Both supported reinstall paths commit an `integration/sync_dispatch_requested` intent as the period boundary: the reconnect finalizer (`reconnect`) and OAuth install/bootstrap (`install`). Before clearing `uninstalled_at`, the OAuth path records any uninstall transition that is still missing a marker (period-aware and idempotent).
+- **Epoch rule.**
+  - Installed: epoch = number of markers.
+  - Uninstalled: epoch = number of markers − 1, valid only when a marker is newer than the last reinstall boundary.
+  - Otherwise identity is unresolvable and the epoch is NULL. Requests are durably escalated (`PRIVACY_INSTALLATION_EPOCH_AMBIGUOUS`) and fences fail closed.
+  - Duplicate `app/uninstalled` deliveries and credential rotation never change the epoch.
+- **Ratified-helper change.** `privacy_installation_epoch` now also reads `domain_events` (the reinstall-intent boundary timestamp, aggregate only). This extends the PRIVACY-HELPERS-01 read set and **needs owner acknowledgement**. Body, owner, ACL and search path remain pinned.
+
+### Authorization never rests on X-Shopify-Triggered-At alone
+- Ingress stores `payload_sha256`, the SHA-256 of the HMAC-verified raw body.
+- Destructive work additionally requires all of:
+  - the server-observed receipt time inside the current period;
+  - a header time inside the period and no more than 5 minutes after receipt;
+  - no request with the same signed body received in an earlier period.
+- If any check fails, the request is escalated and nothing is erased.
+
+### An erased period cannot be recreated
+- **Generic insert fence.** `privacy_erased_shop_write_fence`, a pinned invoker function, is attached BEFORE INSERT to every erasable `shop_id` table.
+  - The protected assertion (`PRIVACY_ERASED_WRITE_FENCE_INVALID`) requires the fence on every such table, including tables added by later migrations.
+  - It is checked enabled, with an exact body and trigger type.
+- **Events.** The event fence now refuses every event of an erased period, not only order and customer events.
+- **Webhooks, queue and replay.** `WebhookRouter.dispatch`, the single entry point for live webhooks, the queue worker and replay, acknowledges and drops webhooks for an erased period before the ledger and before enqueueing.
+- **Reconnect roles.** Writers without EXECUTE on `privacy_shop_erased` are not evaluated. That is only the protected reconnect roles, whose finalizer itself starts the newer period.
+- **Newer installations.** A reinstalled installation writes normally under its tenant context.
+
+### Verified (Attempt 19, disposable Linux harness)
+- **Integration: 150 of 150 passed** across:
+  - the new lifecycle suite (11 tests);
+  - D03, M3, M1;
+  - gh1068-t3 and gh1068-t3b;
+  - the OAuth callback provider-mocked suite.
+- **Security contracts: 51 of 51 passed.**
+- **Defect found and fixed.** The earlier formula counted a duplicate uninstall as a new period.
+
+### Remaining limitations
+- Background workers attempting erased-period writes fail with `PRIVACY_SHOP_ERASED` and retry; they are not suppressed.
+- Merchant-side re-onboarding of an erased tenant requires a reinstall before any tenant write.
+- Any future uninstall path that bypasses `handleAppUninstalled` produces unresolvable identity. This fails closed but escalates.
+- Still unaddressed: external labels, historical logs, backups, notifications, scalability, free-text residue, and review of the retained protected records.
+
+## Owner ratifications (Attempt 20)
+- **PRIVACY-HELPERS-01 amendment (ratified).**
+  - `privacy_installation_epoch` may additionally read `domain_events`, narrowly: only the latest timestamp of `integration/sync_dispatch_requested` intents with source `reconnect` or `install` for the given shop and installation.
+  - It returns an integer epoch or NULL; no event content is returned.
+  - Body, owner, ACL and search path remain pinned by the protected assertion.
+- **Privacy closure strategy (ratified).**
+  - Close the remaining personal-data coverage gaps with the simplest effective implementation, using existing mechanisms.
+  - No invented retention exceptions, provider capabilities or completion evidence.
+  - Where an external dependency prevents completion, name the exact dependency and the required action.
+
+## Attempt 20 coverage results
+
+**Implemented**
+- **Free text in retained payloads.**
+  - Customer redaction now also digests every word (3+ characters) and the digits of phone-like values from the redacted customer's identity values. Digests are transaction-local and never plaintext.
+  - `privacy_scrub_jsonb` replaces matching words and phone runs inside strings with `[redacted]`, after the e-mail pattern pass.
+  - Unrelated text and other customers' data are unchanged.
+- **Retained reconnect and label-safety records.**
+  - Tables: `shopify_reconnect_recovery_proofs`, `shopify_uninstall_recovery_authorizations`, `shopify_app_disconnect_attempts`, `carrier_label_legacy_orders`.
+  - Schema-verified to hold no customer personal data: merchant/installation/order identifiers, SHA-256 hashes, statuses and timestamps; no JSON or binary columns.
+  - A regression pins this against the existing PII-key classifier.
+  - They remain protected unchanged (the 0220 reconnect contract and the 0237 immutability). The evidence lists them as `retained_non_personal_tables`, not as outstanding personal-data obligations.
+- **External shipping labels.**
+  - Label PDFs and label URLs stored in the database were already erased or scrubbed.
+  - Shop erasure now captures the opaque carrier references (`provider_api`, `provider_object_id`) into the completion evidence before the rows are deleted, so a carrier erasure request remains possible.
+- **Erasure evidence.** `outstanding` now lists `historical_application_logs`, `external_label_files` and `backups`.
+
+**Verified (disposable Linux harness)**
+- Lifecycle suite: 15 of 15 passed, including 3 new Attempt 20 cases.
+- D03 and M3: passed (62 tests in the combined run).
+- Security contracts: 51 of 51 passed.
+- Unaffected Attempt 19 evidence reused: M1, gh1068-t3, gh1068-t3b, OAuth callback.
+
+**External dependencies that prevent completion**
+1. **Historical application logs.** The application writes only to stdout on Fly.io; there is no log drain or sink in the repository or fly.toml. Required action:
+   - the owner confirms in the Fly.io organization whether any log drain or shipper exists and what the platform's log retention is;
+   - any configured sink must be purged, or its retention shown to expire within the obligation window.
+2. **Carrier-held label files (Shippo, Sendcloud, Shipmondo).** No provider deletion API is implemented or assumed. Required action:
+   - confirm each provider's label and personal-data erasure mechanism (API or DPA request);
+   - submit erasure for the references recorded in `external_label_references`. For customer redaction, the references remain on the retained `carrier_label_purchase_attempts` rows.
+3. **Backups.** Required action: confirm the database provider's backup retention, and that restores re-apply erasure, before declaring completion.
+
+Requests remain `ESCALATED / EXTERNAL_ERASURE_OUTSTANDING` until these are evidenced.
+
+## Attempt 21 operational facts and manual obligations (owner-confirmed 2026-12-13)
+
+LaSyncro has not launched. There are zero active merchants and no actual merchant or customer data. No real carrier transactions or customer data have been sent to shipping providers. The app writes to Fly.io stdout; there are no external logging services or exported production logs. The database is self-managed PostgreSQL 17.2 in `synchroflow-db`, with encrypted Fly volume `vol_45lz9z7008pqmo1r`. Scheduled snapshots and five-day retention were verified directly with Fly CLI by the owner. These facts are the pre-launch baseline, not a future merchant-data exemption.
+
+### Manual provider-assisted export and erasure
+
+For each request, the privacy operator records the request ID, tenant, topic, receipt time, 48-hour request deadline, installation period, and a case ID in an access-restricted case file outside the production database. The case file contains no customer payload. It records the operator, UTC timestamps, provider ticket IDs, requested scope, provider response and closure evidence. Access is limited to the privacy operator and owner. Preserve this file independently of database snapshots.
+
+1. **Carrier files.** Determine whether the request concerns a customer or whole shop. Use the tenant-scoped `external_label_references` in shop erasure evidence or retained `carrier_label_purchase_attempts` for a customer request. Identify Shippo, Sendcloud or Shipmondo by `provider_api`; transmit only the minimum carrier identifiers and subject data through the provider's authenticated support or DPA channel. Ask for a secure export for `customers/data_request`, or deletion of hosted label PDFs and associated customer data for redaction. Submit within 24 hours of receipt; demand written confirmation or an attributable retention/expiry statement before the 48-hour internal deadline. Capture ticket ID, provider response, object scope and timestamp. If no provider-held object exists, record the query and its zero-result evidence. A carrier acknowledgement alone is not deletion evidence.
+2. **Fly.io logs.** Search the `synchroflow` app's available logs for the scoped merchant/customer identifiers using authorized Fly access; do not copy raw lines into the case file. Record query, time range, result count and Fly account/operator. If records with personal data are found, request Fly support-assisted deletion or an attributable expiry statement. Confirm that no drain or external sink exists at the time of the request. Submit within 24 hours and require written deletion or expiry confirmation by the 48-hour internal deadline. Platform behavior or retention is not inferred from `fly.toml`.
+3. **Deadlines and escalation.** The 48-hour timer in `shopify_privacy_requests` is the internal fulfillment deadline. If provider confirmation has not arrived, keep `ESCALATED / EXTERNAL_ERASURE_OUTSTANDING`, record the dependency and next follow-up time in the case file, and alert the privacy operator. Never mark complete from a ticket submission, the pre-launch facts, or a snapshot expiry estimate.
+
+### Founder-controlled restoration release gate (M4, Attempt 23)
+
+Fly snapshots remain encrypted with the owner-verified five-day retention. A restored database is **quarantined**: no app, worker, webhook, queue consumer, merchant session or public endpoint may connect until the founder signs the release record below. A snapshot is a copy of earlier state; its privacy requests, tombstones and shop-erasure evidence cannot prove which erasures occurred after it was taken. The external case file described above is a proposed manual record, not an already established independent authority. No automatic replay or safe release is claimed from it.
+
+**Execute for every restore, before connecting the app:**
+
+1. Record the snapshot ID and time, restored database identity, operator, reason and isolation method in a founder-controlled release record outside the restored database. Verify isolation by attempting the app/worker connection from the intended runtime and observing rejection. Keep the original application stopped or pointed away from the restored database. Do not expose a Fly-restored volume in the serving app during this review; if Fly cannot provide an isolated restore path, stop.
+2. Classify the snapshot period. For the current pre-launch baseline, the founder may attest in the release record that LaSyncro has never held real merchant/customer data and has made no real carrier transactions through the snapshot and release times. This is a one-time factual route, valid only while those facts remain true. If any real data has ever been held, use the post-launch route below.
+3. **Post-launch route:** compare the snapshot time against an independently held, founder-controlled erasure register and its case evidence, covering every customer/shop erasure through release time. The register must exist outside every database and Fly snapshot being restored. For each later erasure, prove the restored database has the corresponding redaction and write fences, or reapply the bounded executor in quarantine from a valid durable request. An older snapshot may lack that request; do not fabricate one or use unrestricted SQL. Verify tenant-scoped customer/shop postconditions, installation epoch, surviving newer-installation data, and no pending worker/replay path that can recreate erased data. Record the request IDs, evidence locations and checks performed without customer plaintext.
+4. If the register or any case evidence is missing, unavailable, inconsistent or cannot establish complete coverage since the snapshot, **deny release**. If an erasure cannot be reapplied through the authorized executor, **deny release**. If isolation, postconditions, epoch identity, newer-installation preservation or worker/replay fencing cannot be proved, **deny release**. Preserve the quarantined copy only as restricted recovery material, or discard it under the applicable backup retention; never connect it to active service. The five-day expiry is not a substitute for this gate.
+5. Only after all applicable checks pass may the founder sign a release record with snapshot ID/time, evidence inventory, postcondition results, decision time and operator identity. Then point the serving app at the reviewed database and resume workers/ingress. Recheck that the serving database is the reviewed identity. Keep the release record outside Fly PostgreSQL snapshots.
+
+**Current executable decision:** because no independent erasure register has been established, every restore after real merchant/customer data exists is denied active-service release. For the owner-confirmed zero-data pre-launch state, the founder may use step 2 after an isolated restore and written attestation. This sacrifices recovery from an affected backup rather than risk resurrecting erased data. A backup can still be retained for five days as restricted recovery material. This gate does not certify Fly's isolated-restore controls; those must be demonstrated before any real restore.
+
+**Isolated verification (Attempt 23, 2026-12-13).** In a local PostgreSQL 17 container with no network and tmpfs storage, a representative customer row was dumped before erasure. The row count was zero after erasure and one in the quarantined restored database. Missing, unavailable and invalid external evidence each led to the documented `DENY_ACTIVE_RELEASE` decision; no serving app was connected. The disposable container was removed and a subsequent container listing found no drill container. This proves the resurrection risk and the conservative manual decision for absent evidence. It does not prove a valid-evidence replay, Fly's isolation controls, or preservation of newer-installation data after a real restore; those remain prerequisites for any post-launch restoration into service.
+
+### Closure rule
+
+Completion requires proof of database postconditions, carrier export/deletion or verified absence, Fly log deletion/expiry or verified absence, applicable backup obligations, and review of retained merchant/order identifiers for shop erasure. Each proof must be attributable and archived outside the restorable database before a restricted operator records closure. The later Attempt 25 founder command and Attempt 28 data-request evidence gate implement the restricted recording path; neither substitutes for genuine underlying proof.
+
+## Attempt 24 operator escalation notifications
+
+Privacy escalations use the existing Resend email delivery transport with a configured `PRIVACY_ESCALATION_EMAIL` founder/operator inbox. The recovery worker discovers escalated privacy receipts independently of merchant memberships and sends a notice containing only the request UUID, topic and allowlisted status code. It never includes shop domain, customer identity or erased payload. The receipt stores attempt count, lease, retry time, accepted time and a non-identifying failure code; the worker logs failures with request ID and code. Resend's idempotency key is the stable request UUID. An accepted provider response means submission to the configured inbox, not proof the founder read it. The founder must configure and monitor that inbox before enabling privacy processing. Missing/invalid recipient or provider failure leaves the receipt escalated and retries with backoff; neither is treated as compliance completion.
+
+Focused disposable PostgreSQL verification: an escalated shop request remained discoverable and its mocked operator delivery succeeded after all merchant memberships were absent; duplicate delivery was suppressed. A missing recipient and mocked provider failure were persisted as retryable visibility while the privacy request remained `ESCALATED`. No real email was sent. The disposable database and containers were removed. The test is registered in the CI privacy certification inventory.
+
+## Attempt 25 restricted founder completion
+
+The only completion path is the operational `scripts/privacy/complete-shopify-privacy.cjs` command, run by a founder with migration-role database credentials. It requires an exact request-ID confirmation, an operator ID listed in `PRIVACY_COMPLETION_FOUNDERS`, and a private (mode 0600) JSON evidence file. There is no runtime or merchant route. `sf_app` and `sf_privacy_executor` have no EXECUTE privilege on `complete_shopify_privacy_request`; the command uses the migration role and a parameterized call. This is an operational founder boundary, not a new database login or service. Migration credentials remain powerful and must stay founder restricted.
+
+The evidence file has exactly one object per applicable obligation. Each object contains only `result` (`fulfilled`, `verified_absent`, or `expired`), a nonpersonal `evidence_ref` to the founder-controlled case record, and `verified_at` in UTC. Shop redaction requires `historical_application_logs`, `external_label_files`, `backups`, and `retained_identifiers`. Customer redaction requires the first three. A data request requires `historical_application_logs`, `external_label_files`, and `full_data_export`. A case reference must point to attributable provider/Fly/backup or export confirmation; merely filling the JSON does not make an obligation genuinely fulfilled. The founder reviews those source records before running the command. Do not put customer names, email, phone, carrier object IDs, or label URLs in the evidence file.
+
+The database function locks the tenant-bound receipt, requires `ESCALATED / EXTERNAL_ERASURE_OUTSTANDING`, checks the database redaction and installation-specific shop evidence or customer tombstone (and export download for data requests), validates the exact evidence shape, then atomically writes a single completion audit row and sets `COMPLETED`. The audit stores operator ID, evidence references, results and time; an update/delete trigger and rollback guard protect completed audit rows. A repeat call returns `ALREADY_COMPLETED` without changing the audit. On shop completion it removes `external_label_references` from the retained shop-erasure evidence and clears its `outstanding` list. Attempt 29 adds the bounded customer carrier-reference removal described below.
+
+Example invocation (illustrative only; no production completion was performed):
+
+```sh
+PRIVACY_COMPLETION_FOUNDERS=founder-id PGMIGRATION_USER=... PGMIGRATION_PASSWORD=... \
+  PGHOST=... PGPORT=5432 PGDATABASE=... \
+  node scripts/privacy/complete-shopify-privacy.cjs \
+    --shop-id 123 --request-id UUID --confirm-request-id UUID \
+    --operator founder-id --evidence-file /restricted/case-evidence.json
+```
+
+The current data-request review export explicitly reports `complete: false`; a founder must obtain and verify a genuinely complete export before supplying `full_data_export` evidence. The function can prove recorded evidence and database preconditions, not the truth of an external provider statement or Fly snapshot expiry. Those remain founder verification duties.
+
+## D09 customer export scope (owner-ratified, Attempt 27)
+
+Include applicable customer personal data whether customer-facing or internal. Select relevant fields explicitly from confirmed customer-linked sources. Exclude unrelated operational and commercial data, secrets, and unrelated third-party personal information. Database export coverage is assessed separately from historical application logs and provider-hosted label files, which retain the manual procedures above. A review export must continue to report incomplete coverage while either database scope or external obligations remain unverified.
+
+Attempt 27 verified two database omissions: purchased line-item details linked through a tenant-owned order, and Shopify webhook payloads carrying a top-level `customer_id` without a nested `customer.id`. Both now enter the owner-only review export. The queries select explicit customer/order fields and the JSON projection discards unlisted keys, including internal cost and credential fields. The targeted disposable M1 suite passed 9/9 with another customer and another tenant present; the disposable database was dropped.
+
+This is **not database-complete certification**. Other order-linked free-text and JSON stores can contain customer personal data but lack a proven field-level subject attribution and third-party filtering rule. The response exposes `databaseComplete: false`, `externalComplete: false`, `complete: false`, and names that database review separately from historical application logs and provider-hosted labels. No `full_data_export` closure evidence may be asserted from this review response alone.
+
+## Attempt 28 D09 founder-assisted database export review
+
+The owner-only review download is the automated baseline. Its explicit fields cover `customers`, `orders`, `order_line_items`, `external_order_identity_map`, webhook and domain events, shipment/tracking, carrier purchase attempts, delivery commitments, reconciliation intents, fulfillment writebacks and pack resolution events. The tenant-owned order set comes from `orders.customer_hashed_id`; matching webhook/domain events also accept direct Shopify customer IDs. The download strips unlisted JSON keys and provider access URLs. It intentionally excludes cost/margin, credentials and unrelated operators' personal information. It **always** reports `databaseComplete: false`, `externalComplete: false`, `complete: false`.
+
+The remaining review candidates include `customer_blocking_events.reason`, `operational_blocking_events.reason`, `pack_decision_requests.note`, `order_intake_exceptions.detail`, and other order-linked text/JSON introduced by later schema changes. The first two are tied through `orders`; the latter two carry order and shop IDs. `order_projection_audit_log` and `order_constraint_events` contain operational metadata, not a confirmed personal field. Arbitrary event/operational JSON can still hide customer data under an unlisted key; automated key projection is therefore not a completeness assertion. Provider-hosted labels and Fly logs are separate manual obligations.
+
+**Execute per customer request, before recording `database_review` evidence:**
+
+1. The founder opens a restricted case record outside the restorable database, noting request UUID, tenant ID, installation epoch, operator, review time and artifact location without customer plaintext. Download the owner-only review export within its expiry, verify its request/tenant identity, and keep it in restricted storage. If expired, regenerate through the existing owner retry flow. Never send this review artifact as a complete response by itself.
+2. With the existing tenant runtime role, start `BEGIN TRANSACTION READ ONLY; SET LOCAL app.current_tenant = '<verified shop ID>';` and end with `ROLLBACK`. Resolve the subject hash as SHA-256 of `shopId:customerNumericId` (the same rule as the download), then query `SELECT lasyncro_order_id FROM orders WHERE shop_id = <shop ID> AND customer_hashed_id = '<subject hash>';`. Record the resulting order-ID set in the restricted case file. An empty set still requires a customer-identity and direct-ID event check. Refuse review if the request, installation or subject identity cannot be verified.
+3. Inventory the *current* schema, including any migrations since this checklist. This PostgreSQL query lists candidate text/JSON columns on order-linked relations; inspect the result and the source writers for direct customer-ID relations that lack an order link. Do not treat the list as an automatic PII classifier:
+
+   ```sql
+   SELECT c.table_name, c.column_name, c.data_type
+   FROM information_schema.columns c
+   WHERE c.table_schema = 'public'
+     AND c.data_type IN ('text','character varying','json','jsonb')
+     AND EXISTS (SELECT 1 FROM information_schema.columns link
+       WHERE link.table_schema = c.table_schema AND link.table_name = c.table_name
+         AND link.column_name IN ('lasyncro_order_id','customer_id','customer_numeric_id'))
+   ORDER BY c.table_name, c.ordinal_position;
+   ```
+
+4. For each candidate relation, query only rows belonging to the selected tenant and subject orders, using its `shop_id` plus `lasyncro_order_id` where present, or a join to the tenant-scoped `orders` for tables without `shop_id`. For example, `SELECT b.lasyncro_order_id,b.reason FROM customer_blocking_events b JOIN orders o USING (lasyncro_order_id) WHERE o.shop_id = <shop ID> AND o.customer_hashed_id = '<subject hash>';`; repeat for `operational_blocking_events`, and use the same order join for `pack_decision_requests.note` and `order_intake_exceptions.detail`. For direct customer-ID events, apply the same bound ID predicates used by the download. Review every free-text/JSON value for the subject's personal data, including unlisted keys. Add only attributable subject data missing from the automated download to the restricted export artifact; remove provider secrets, unrelated people and nonpersonal commercial/operational content. Record table/field, row count, inclusion or exclusion reason, and reviewer identity in the case file, without copying payload into the audit reference. If a column's subject attribution cannot be established, keep the request escalated and obtain a scoped source review before completion. Check that the other-customer and other-tenant control rows are absent from the final artifact.
+5. Reconcile the reviewed database artifact with Fly log and provider-hosted label results under their separate procedures. Deliver the combined applicable export through the authorized secure owner channel, record the delivery and recipient evidence, and securely remove temporary working copies under the case retention procedure. `database_review` evidence references the signed field/row review; `historical_application_logs` and `external_label_files` reference their own confirmations; `full_data_export` references verified delivery of the reconciled result. Only the restricted founder completion command may then close the receipt. The database function requires all four exact evidence objects and an owner download timestamp. An evidence JSON object is an accountability record, not proof that the founder actually performed the review.
+
+This procedure requires a trained founder with restricted read access and case storage before the first real merchant request. It has not been exercised on real data; ambiguous content still needs human judgment. If the founder cannot establish complete source coverage, subject attribution, protection of third parties, or secure delivery within the deadline, leave the receipt escalated and resolve that concrete case before claiming fulfillment.
+
+## Attempt 29 customer carrier-reference closure
+
+For `customers/redact`, `carrier_label_purchase_attempts.provider_object_id` is retained after database redaction solely to identify provider-held data for the manual carrier erasure procedure. The founder must verify the carrier response or verified absence, historical logs and applicable backup evidence in the external case file before submitting the exact evidence objects to the restricted completion command. A provider ticket submission alone is insufficient. The command records the audit evidence first, then clears only provider object IDs on redacted order links matching the request's shop, customer hash, installation ID and epoch in the same transaction. The carrier attempt row and nonpersonal commercial state remain. The purchase-attempt immutability guard allows this one-column change only for the function owner, during that request's audited escalated transaction; runtime and privacy-executor roles cannot call completion. Any failure rolls back the audit, reference removal and status change together. Repeated completion is a no-op. Unrelated customers, shops and newer-installation links are outside the update scope.

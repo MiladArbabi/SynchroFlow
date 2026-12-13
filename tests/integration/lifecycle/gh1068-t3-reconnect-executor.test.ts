@@ -31,9 +31,12 @@ import {
 } from 'api-src/services/shopify/shopifyAdminCredentialLifecycle.service';
 import { updateIntegrationStatus } from 'api-src/services/shopify/shopifyIntegrationStatus.service';
 import { SHOPIFY_REQUIRED_SCOPE_STRING } from 'api-src/services/shopify/shopifyScopes';
-// GH-979 Section C: the latest evolution (0220) carries every prior reconnect-security invariant.
-import { assertSecurityPostconditions, LEGACY_FINALIZER_SIGNATURE as FINALIZER_SIGNATURE } from
+// GH-979 Section C / GH-1076 PRIVACY-FENCE-01: the latest evolution (0266) runs the complete
+// 0220 reconnect-security contract, admitting only the pinned domain_events privacy trigger.
+import { LEGACY_FINALIZER_SIGNATURE as FINALIZER_SIGNATURE } from
   '../../../apps/backend/migrations/20261021130000_0220_add_state_bound_shopify_reconnect_proof';
+import { assertSecurityPostconditions } from
+  '../../../apps/backend/migrations/20261222120000_0266_shopify_customer_redaction';
 
 const E = 'sf_shopify_reconnect_executor';
 const O = 'sf_shopify_reconnect_owner';

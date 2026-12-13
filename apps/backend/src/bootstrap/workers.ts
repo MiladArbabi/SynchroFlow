@@ -497,6 +497,16 @@ async function startWorkersInternal(): Promise<void> {
   }
   // start Shopify uninstall grace-period worker (SHB-08)
   try {
+    const privacy = await import('../workers/shopifyPrivacyRecovery.worker.js');
+    if (stopRequested) return;
+    superviseWorker('shopify-privacy-recovery', () => privacy.startShopifyPrivacyRecoveryWorker());
+    workerStopFns.push(() => privacy.stopShopifyPrivacyRecoveryWorker());
+  } catch (err) {
+    console.warn('[bootstrap/workers] Shopify privacy recovery worker not available:',
+      err && (err as Error).message ? (err as Error).message : err);
+  }
+
+  try {
     const uninstallVerification = await import('../workers/shopifyUninstallVerification.worker.js');
     if (stopRequested) return;
     if (typeof uninstallVerification.startShopifyUninstallVerificationWorker === 'function') {
