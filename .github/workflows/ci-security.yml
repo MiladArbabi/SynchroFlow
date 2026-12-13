@@ -589,7 +589,7 @@ jobs:
           PGPASSWORD: sf_app_pass
           PGMIGRATION_USER: sf_user
           PGMIGRATION_PASSWORD: sf_pass
-          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-privacy-executor-0123456789abcdef
+          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
         run: npm run test:integration -- --testPathPatterns 'tests/integration/shopify/shopify-privacy-(m1|d03|m3|lifecycle|notification|completion)-1076\.test\.ts$'
 
       - &restore-network

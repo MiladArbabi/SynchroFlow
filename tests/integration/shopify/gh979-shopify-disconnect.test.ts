@@ -67,8 +67,8 @@ import {
   settleShopifyUninstallRecovery,
   settleShopifyUninstallVerification,
 } from 'api-src/services/shopify/shopifyUninstallVerification.repository';
-import { assertSecurityPostconditions as assert0220SecurityPostconditions }
-  from '../../../apps/backend/migrations/20261021130000_0220_add_state_bound_shopify_reconnect_proof';
+import { assertSecurityPostconditions as assert0266SecurityPostconditions }
+  from '../../../apps/backend/migrations/20261222120000_0266_shopify_customer_redaction';
 // Production GH-1068 registrations (app/uninstalled → onShopifyAppUninstalled).
 import 'api-src/api/shopify/shopify.webhook';
 import { issueTestToken } from '../../unit/helpers/auth';
@@ -1679,7 +1679,7 @@ describe('GH-979 C — state-bound OAuth recovery of ORDER_UNPROVEN receipts (02
     expect(await latestVerification(f)).toMatchObject({ status: 'SUPERSEDED', outcome_code: 'LATER_RECONNECT_VERIFIED' });
   });
 
-  it('the applied 0220 security postconditions hold on this database', async () => {
+  it('the applied 0220 and 0266 security postconditions hold on this database', async () => {
     if (
       process.env.NODE_ENV !== 'test' ||
       process.env.SYNCHROFLOW_DISPOSABLE_TEST_DB !== '1' ||
@@ -1702,7 +1702,7 @@ describe('GH-979 C — state-bound OAuth recovery of ORDER_UNPROVEN receipts (02
 
     try {
       await admin.connect();
-      await assert0220SecurityPostconditions({
+      await assert0266SecurityPostconditions({
         raw: (sql: string) => admin.query(sql),
       } as any);
     } finally {

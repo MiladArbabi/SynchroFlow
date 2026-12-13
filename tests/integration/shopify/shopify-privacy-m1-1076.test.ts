@@ -338,7 +338,7 @@ describe('Shopify privacy M1 receipt', () => {
     expect(exported.databaseComplete).toBe(false);
     expect(exported.externalComplete).toBe(false);
     expect(exported.coverageGaps).toContain(
-      'other order-linked free text and JSON stores require field-level review before database coverage can be certified');
+      'founder-assisted review of remaining customer/order-linked free text and JSON is required before database coverage can be certified');
     expect(exported.coverageGaps).toContain(
       'application logs from malformed order ingestion are not available through tenant-scoped storage');
   });

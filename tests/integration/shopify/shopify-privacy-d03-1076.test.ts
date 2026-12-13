@@ -470,14 +470,35 @@ it('migration 0266 runs up -> down -> up, restoring the exact 0220 contract in b
     const restored = await trx.raw(`SELECT
       to_regclass('public.shopify_redacted_customers') IS NULL AS tables_gone,
       to_regprocedure('public.execute_shopify_customer_redaction(uuid)') IS NULL AS executor_gone,
-      (SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'privacy_%')::int AS fences,
+      COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+          'schema', n.nspname,
+          'table', c.relname,
+          'name', t.tgname,
+          'enabled', t.tgenabled::text,
+          'correct_function', t.tgfoid =
+            'public.privacy_completion_audit_immutable()'::regprocedure
+        ) ORDER BY n.nspname, c.relname, t.tgname)
+        FROM pg_trigger t
+        JOIN pg_class c ON c.oid = t.tgrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE t.tgname LIKE 'privacy_%'
+      ), '[]'::jsonb) AS fences,
       (SELECT prosrc FROM pg_proc WHERE oid = 'public.list_due_shopify_privacy_tenants()'::regprocedure) NOT LIKE '%customers/redact%' AS due_restored,
       NOT EXISTS (SELECT 1 FROM information_schema.column_privileges WHERE grantee = 'sf_privacy_executor') AS grants_gone,
       NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'shopify_privacy_requests' AND column_name = 'db_redacted_at') AS column_gone,
       position('PRIVACY_EXECUTOR_01' in pg_get_functiondef('public.prevent_domain_event_mutation()'::regprocedure)) = 0
         AND NOT EXISTS (SELECT 1 FROM pg_proc WHERE position('PRIVACY_SHOP_ERASURE_BEGIN' in prosrc) > 0)
         AND NOT EXISTS (SELECT 1 FROM pg_policy WHERE polname LIKE 'privacy_erasure_%') AS guard_restored`);
-    expect(restored.rows[0]).toEqual({ tables_gone: true, executor_gone: true, fences: 0, due_restored: true,
+    expect(restored.rows[0]).toEqual({ tables_gone: true, executor_gone: true,
+      // Migration 0267 remains applied during the 0266 round-trip.
+      fences: [{
+        schema: 'public',
+        table: 'shopify_privacy_completion_audit',
+        name: 'privacy_completion_audit_immutable',
+        enabled: 'O',
+        correct_function: true,
+      }], due_restored: true,
       grants_gone: true, column_gone: true, guard_restored: true });
     await up0266(trx);
     await assertSecurityPostconditions(trx);

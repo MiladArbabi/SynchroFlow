@@ -1415,10 +1415,14 @@ describe('GH-1241 S3-B — migration 0210 is tenant-isolated, append-only and ne
 
   const HEAD = {
     tables: TABLES_0210.map((name) => ({
-      name, rls: true, forced: true, policies: 1, triggers: 2,
+      name, rls: true, forced: true, policies: 3, triggers: 3,
       grants: { select: true, insert: true, update: false, delete: false, truncate: false },
     })),
     constraints: ['receive_exceptions_shop_exception_unique', 'receive_job_lines_shop_job_line_unique', 'receive_jobs_shop_job_unique'],
+  };
+  const RECONSTRUCTED_0210 = {
+    ...HEAD,
+    tables: HEAD.tables.map((table) => ({ ...table, policies: 1, triggers: 2 })),
   };
   const PRE_0210 = { tables: [], constraints: [] };
 
@@ -1479,7 +1483,7 @@ describe('GH-1241 S3-B — migration 0210 is tenant-isolated, append-only and ne
         expect({ [dependent.name]: await inSavepoint(trx, (sp) => dependent.migration.up(sp)) })
           .toEqual({ [dependent.name]: { ok: true } });
       }
-      expect(await schema0210(trx)).toEqual(HEAD);
+      expect(await schema0210(trx)).toEqual(RECONSTRUCTED_0210);
     });
     await inRolledBackTransaction(async (trx) => {
       expect(await schema0210(trx)).toEqual(HEAD);
@@ -1556,8 +1560,8 @@ describe('GH-1241 S3-B — migration 0210 is tenant-isolated, append-only and ne
 
     await inRolledBackTransaction(async (trx) => {
       expect(await eventPrivileges(trx)).toEqual(LEAST);
-      const guards = await eventTableGuards(trx);
-      expect(guards).toEqual({ rls: true, forced: true, policies: 1, triggers: 2 });
+      expect(await eventTableGuards(trx)).toEqual({ rls: true, forced: true, policies: 3, triggers: 3 });
+      const historicalGuards = { rls: true, forced: true, policies: 1, triggers: 2 };
 
       // Reconstruct the genuine pre-0211 state: 0209 recreated under the migration role's default ACL.
       await trx.raw(`SET LOCAL row_security = off`);
@@ -1573,15 +1577,16 @@ describe('GH-1241 S3-B — migration 0210 is tenant-isolated, append-only and ne
       expect(await inSavepoint(trx, (sp) => migration0209.down(sp))).toEqual({ ok: true });
       expect(await inSavepoint(trx, (sp) => migration0209.up(sp))).toEqual({ ok: true });
       expect(await eventPrivileges(trx)).toEqual({ ...LEAST, update: true, delete: true });
+      expect(await eventTableGuards(trx)).toEqual(historicalGuards);
 
       expect(await inSavepoint(trx, (sp) => migration0211.up(sp))).toEqual({ ok: true });
       expect(await eventPrivileges(trx)).toEqual(LEAST);
-      expect(await eventTableGuards(trx)).toEqual(guards);
+      expect(await eventTableGuards(trx)).toEqual(historicalGuards);
 
       // Security is monotonic: rolling 0211 back keeps least privilege.
       expect(await inSavepoint(trx, (sp) => migration0211.down(sp))).toEqual({ ok: true });
       expect(await eventPrivileges(trx)).toEqual(LEAST);
-      expect(await eventTableGuards(trx)).toEqual(guards);
+      expect(await eventTableGuards(trx)).toEqual(historicalGuards);
     });
     await inRolledBackTransaction(async (trx) => {
       expect(await eventPrivileges(trx)).toEqual(LEAST);
