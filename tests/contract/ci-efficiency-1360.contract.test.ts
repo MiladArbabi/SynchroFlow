@@ -14,7 +14,7 @@ describe('CI efficiency v2 safety contract', () => {
   jest.setTimeout(30000);
   it('registers every frontend suite and selects domain consumers without defaulting to full', () => {
     const inventory = frontendInventory();
-    expect(inventory.files).toHaveLength(436);
+    expect(inventory.files).toHaveLength(438);
     expect(Object.keys(inventory.groups).sort()).toEqual(['core', ...registry.frontendGroups].sort());
     const selected = selectFrontendTests(['modules/wms/src/ui/pages/WmsModuleFT2.tsx']);
     expect(selected.mode).toBe('targeted');
