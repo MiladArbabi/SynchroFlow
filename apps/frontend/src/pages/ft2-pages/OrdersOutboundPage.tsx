@@ -14,7 +14,7 @@
 // and no handoff / label execution surfaces.
 //
 // RULES: No alpha(). No useTheme(). No fontFamily overrides. 1px borders. 12px inner cards, 14px table.
-import { useMemo, useState, useCallback, ReactNode, ChangeEvent } from 'react';
+import { useMemo, useState, useCallback, useRef, useLayoutEffect, ReactNode, ChangeEvent } from 'react';
 import { EntityDetailModal, FilterChipGroup, OperationalContextShell } from '@lasyncro/shared/ui';
 import { OrderDetailModalBody } from 'pages/orders/OrderDetailModalBody';
 import { useBulkSetPriority } from '../wms/useOrderPool';
@@ -326,14 +326,21 @@ export default function OrdersOutboundPage() {
     enabled: !!activeOrderId,
     refetchInterval: activeOrderId ? 30_000 : false,
   });
+  // Keep the shared modal callback stable while using the latest route context.
+  const closeRouteRef = useRef({ requestedOrderId, setRouteParams });
+  useLayoutEffect(() => {
+    closeRouteRef.current = { requestedOrderId, setRouteParams };
+  }, [requestedOrderId, setRouteParams]);
+
   const handleCloseOrderDetail = useCallback(() => {
     setSelectedOrderId(null);
-    if (requestedOrderId) setRouteParams(previous => {
+    const route = closeRouteRef.current;
+    if (route.requestedOrderId) route.setRouteParams(previous => {
       const next = new URLSearchParams(previous);
       next.delete('orderId'); next.delete('parcelId'); next.delete('exceptionKey');
       return next;
     }, { replace: true });
-  }, [requestedOrderId, setRouteParams]);
+  }, []);
   const [modalTitle, setModalTitle] = useState('');
   const [modalSubtitle, setModalSubtitle] = useState<string | undefined>(undefined);
   const [modalFooter, setModalFooter] = useState<ReactNode>(null);

@@ -19,6 +19,7 @@
 // Mocks mirror OrdersOutboundPage.filter-model.test.tsx (Slice C).
 
 import React from 'react';
+import { useLocation } from 'react-router-dom';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -42,7 +43,13 @@ jest.mock('@lasyncro/shared/ui', () => {
     __esModule: true,
     OperationalContextShell,
     FilterChipGroup,
-    EntityDetailModal: ({ children }: any) => React.createElement(React.Fragment, {}, children),
+    EntityDetailModal: ({ children, entityId, onClose }: any) =>
+      React.createElement(React.Fragment, {},
+        entityId ? React.createElement('button', {
+          onClick: onClose,
+        }, 'Close order detail') : null,
+        children
+      ),
     PulseCard: ({ title }: any) => React.createElement('section', {}, React.createElement('h2', {}, title)),
   };
 });
@@ -210,12 +217,18 @@ beforeEach(() => {
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
 
+function RouteProbe() {
+  const location = useLocation();
+  return <output data-testid="outbound-route">{location.search}</output>;
+}
+
 function renderPage(path = '/orders/outbound') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   renderWithProviders(
     <QueryClientProvider client={queryClient}>
       <ConfigProvider>
         <OrdersOutboundPage />
+        <RouteProbe />
       </ConfigProvider>
     </QueryClientProvider>,
     { routerProps: { initialEntries: [path] } },
@@ -240,13 +253,19 @@ test('contextual Outbound link opens the exact order and parcel with truthful mo
           departure_source: null, tracking_number: null, carrier: null,
           latest_status: null, latest_event_at: null, monitoring: 'unavailable' }] } };
   };
-  renderPage(`/orders/outbound?orderId=${orderId}&parcelId=${parcelId}&exceptionKey=${encodeURIComponent(exceptionKey)}`);
+  const user = renderPage(`/orders/outbound?orderId=${orderId}&parcelId=${parcelId}&exceptionKey=${encodeURIComponent(exceptionKey)}&keep=1`);
   const detail = await screen.findByRole('region', { name: 'Outbound parcels' });
   expect(await within(detail).findByText('Partially dispatched · 1/2 parcels departed')).toBeInTheDocument();
   expect(within(detail).getByText('Closed packages await physical handover confirmation.')).toBeInTheDocument();
   expect(detail.querySelector(`[data-parcel-id="${parcelId}"]`)).toHaveTextContent('Tracking TRK-1');
   expect(within(detail).getByRole('button', { name: /Resolve carrier stalled in Problem Center/ })).toHaveAttribute('aria-current', 'true');
   expect(within(detail).getByText(/No live tracking/)).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Close order detail' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('region', { name: 'Outbound parcels' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('outbound-route')).toHaveTextContent('?keep=1');
+  });
 });
 
 const requestedPaths = () => mockGet.mock.calls.map(([url]) => pathOf(url));
