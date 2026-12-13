@@ -24,10 +24,29 @@ function selectRunningAppMachines(payload) {
   return [...ids].sort();
 }
 
-async function main() {
+// GH-1076: stopped Machines cannot be inspected over SSH, but they restart on
+// their configured image. Every non-destroyed Machine must share exactly one
+// image so the revision proven on the running ones covers all of them.
+function uniformImage(payload) {
+  const machines = Array.isArray(payload) ? payload : payload?.machines;
+  if (!Array.isArray(machines) || machines.length === 0) throw new Error('Fly machine inventory is empty or malformed');
+  const images = new Set();
+  for (const machine of machines) {
+    const state = String(machine?.state ?? machine?.State ?? '').toLowerCase();
+    if (['destroyed', 'destroying'].includes(state)) continue;
+    const image = machine?.config?.image;
+    if (typeof image !== 'string' || !image) throw new Error(`Machine ${machine?.id ?? '?'} has no configured image`);
+    images.add(image);
+  }
+  if (images.size !== 1) throw new Error(`Machines do not share one image: ${[...images].sort().join(', ') || 'none'}`);
+  return [...images][0];
+}
+
+async function main(argv = process.argv.slice(2)) {
   try {
     let input = '';
     for await (const chunk of process.stdin) input += chunk;
+    if (argv.includes('--uniform-image')) { console.log(uniformImage(JSON.parse(input))); return; }
     for (const id of selectRunningAppMachines(JSON.parse(input))) console.log(id);
   } catch (error) {
     console.error(`FLY_MACHINE_SELECTION=REFUSED reason=${error.message}`);
@@ -36,4 +55,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = { selectRunningAppMachines, main };
+module.exports = { selectRunningAppMachines, uniformImage, main };

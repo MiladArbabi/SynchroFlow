@@ -35,7 +35,7 @@ jobs:
           fi
           echo "DIAGNOSTIC_SHA=$GITHUB_SHA"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 20.20.0
 
@@ -47,7 +47,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/migration-principal-client" \
             --ignore-scripts --no-audit --no-fund --package-lock=false pg@8.22.0
 
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be # 1.5
 
       - name: Inspect fixed catalog facts through the approved PostgreSQL proxy
         shell: bash

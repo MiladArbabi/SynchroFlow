@@ -226,6 +226,56 @@ async function lastSuccessfulCheckSha(repository, token, head, currentRunId, wor
 const lastSuccessfulDevelopmentSha = (repository, token, head, runId) =>
   lastSuccessfulCheckSha(repository, token, head, runId, 'ci-security.yml', 'Development verification gate');
 
+// RC3 (D05): a main push whose tree is identical to the merge commit a pull
+// request run fully verified reuses that development evidence instead of
+// repeating it. Attribution is the tested merge SHA printed by that run's own
+// classification job; anything missing, partial, forked or different refuses.
+const PR_SCAN_LIMIT = 30;
+const PR_EVIDENCE_JOBS = { classify: 'Classify development impact', gate: 'Development verification gate' };
+const allStepsSucceeded = (job) => job?.conclusion === 'success' && job.steps?.length > 0
+  && job.steps.every((step) => step.conclusion === 'success');
+
+async function reusablePullRequestEvidence({ api, repository, tree, verifiedBase }) {
+  if (!SHA.test(tree || '') || !SHA.test(verifiedBase || '')) return null;
+  const runs = (await api.workflowRuns('ci-security.yml', { event: 'pull_request', status: 'completed' }))
+    .sort((a, b) => Number(b.id) - Number(a.id)).slice(0, PR_SCAN_LIMIT);
+  for (const run of runs) {
+    if (run.event !== 'pull_request' || run.status !== 'completed' || run.head_repository?.full_name !== repository) continue;
+    const jobs = await api.runJobs(run.id);
+    if (jobs.some((job) => !['success', 'skipped'].includes(job.conclusion))) continue;
+    const classify = jobs.find((job) => job.name === PR_EVIDENCE_JOBS.classify);
+    const gate = jobs.find((job) => job.name === PR_EVIDENCE_JOBS.gate);
+    if (!allStepsSucceeded(classify) || !allStepsSucceeded(gate)) continue;
+    const match = String(await api.jobLog(classify.id))
+      .match(/IMPACT_MODE=(full|targeted|none) .*BASE=([0-9a-f]{40}) HEAD=([0-9a-f]{40})/);
+    if (!match) continue;
+    // The PR verified only its diff from BASE: main's last verified SHA must be
+    // exactly that base, or an unverified main commit would be skipped.
+    if (match[2] !== verifiedBase) continue;
+    if (await api.commitTree(match[3]) !== tree) continue;
+    return { runId: run.id, testedSha: match[3], mode: match[1], base: match[2] };
+  }
+  return null;
+}
+
+function githubEvidenceApi(repository, token) {
+  if (!repository || !token) throw new Error('GitHub API credentials unavailable');
+  const request = async (endpoint, json = true) => {
+    const response = await fetch(`https://api.github.com/repos/${repository}/${endpoint}`,
+      { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' } });
+    if (!response.ok) throw new Error(`GitHub API ${response.status}`);
+    return json ? response.json() : response.text();
+  };
+  return {
+    async workflowRuns(workflow, filters) {
+      return (await request(`actions/workflows/${workflow}/runs?${new URLSearchParams({ ...filters, per_page: '100' })}`)).workflow_runs;
+    },
+    async runJobs(id) { return (await request(`actions/runs/${id}/jobs?filter=latest&per_page=100`)).jobs; },
+    async jobLog(id) { return request(`actions/jobs/${id}/logs`, false); },
+    async commitTree(sha) { return (await request(`git/commits/${sha}`)).tree.sha; },
+  };
+}
+
 async function main(env = process.env) {
   let result;
   try {
@@ -233,6 +283,21 @@ async function main(env = process.env) {
     if (event === 'workflow_dispatch' || event === 'schedule') {
       result = { mode: 'full', selected: [], omitted: [], full: [`${event}: comprehensive sweep or manual run`] };
     } else {
+      const head = env.GITHUB_SHA;
+      if (event === 'push') {
+        try {
+          const verifiedBase = await lastSuccessfulDevelopmentSha(env.GITHUB_REPOSITORY, env.GH_TOKEN, head, env.GITHUB_RUN_ID);
+          const evidence = await reusablePullRequestEvidence({ api: githubEvidenceApi(env.GITHUB_REPOSITORY, env.GH_TOKEN),
+            repository: env.GITHUB_REPOSITORY, tree: git('rev-parse', `${head}^{tree}`), verifiedBase });
+          if (evidence) {
+            result = { mode: 'reused', selected: [], omitted: [], full: [], base: head, head, reuse: evidence };
+          }
+        } catch (error) {
+          console.log(`REUSE unavailable: ${String(error.message).split('\n')[0]}; classifying the integration delta`);
+        }
+      }
+    }
+    if (!result) {
       const head = env.GITHUB_SHA;
       const base = event === 'pull_request' ? env.PR_BASE_SHA
         : event === 'push' ? await lastSuccessfulDevelopmentSha(env.GITHUB_REPOSITORY, env.GH_TOKEN, head, env.GITHUB_RUN_ID)
@@ -244,13 +309,14 @@ async function main(env = process.env) {
   }
   const targets = result.selected.map(([id]) => id).join(',');
   console.log(`IMPACT_MODE=${result.mode} IMPACT_TARGETS=${targets || '-'} BASE=${result.base || '-'} HEAD=${result.head || '-'}`);
+  if (result.reuse) console.log(`REUSE pull_request run=${result.reuse.runId} tested=${result.reuse.testedSha} mode=${result.reuse.mode}: identical tree already verified`);
   if (result.mode === 'full') console.log('SELECT comprehensive security inventory: conservative fallback');
   for (const [id, reason] of result.selected) console.log(`SELECT ${id}: ${reason}`);
   for (const reason of result.omitted) console.log(`OMIT ${reason}`);
   for (const reason of result.full) console.log(`FULL ${reason}`);
-  if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `mode=${result.mode}\ntargets=${targets}\nbase=${result.base || ''}\n`);
+  if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `mode=${result.mode}\ntargets=${targets}\nbase=${result.base || ''}\nreuse_run=${result.reuse?.runId || ''}\n`);
   return result;
 }
 
 if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1; });
-module.exports = { fullModeSuites, dependencyMap, reachedSuites, classifyFiles, classifyRange, globMatch, lastSuccessfulCheckSha, lastSuccessfulDevelopmentSha, main };
+module.exports = { reusablePullRequestEvidence, githubEvidenceApi, fullModeSuites, dependencyMap, reachedSuites, classifyFiles, classifyRange, globMatch, lastSuccessfulCheckSha, lastSuccessfulDevelopmentSha, main };

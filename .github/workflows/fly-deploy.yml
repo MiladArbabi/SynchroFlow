@@ -18,6 +18,11 @@ on:
         description: Full 40-character SHA of the certified main commit to deploy
         required: true
         type: string
+      recovery_verify_only:
+        description: 'Authorized recovery: re-run the gate, migrations (idempotent for this SHA) and evidence verification without redeploying, e.g. when the runtime deployed but verification failed (GH-1076)'
+        required: false
+        type: boolean
+        default: false
 
 # Serialize the evidence gate together with migrations and deployment. A queued
 # run must re-evaluate the undeployed range after the prior deploy finishes.
@@ -54,12 +59,12 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.expected_sha }}
           fetch-depth: 0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 20.20.0
 
@@ -77,7 +82,7 @@ jobs:
     steps:
       - *refuse-unless-main
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Verify checked-out commit is the expected SHA
         env:
@@ -90,7 +95,7 @@ jobs:
           fi
           echo "Deploying $CHECKED_OUT_SHA from main."
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 20.20.0
           cache: npm
@@ -108,7 +113,7 @@ jobs:
           npm run build -w packages/backend-core
           SKIP_DEPS=1 npm run build -w apps/backend
 
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be # 1.5
 
       - name: Run privileged migrations outside the runtime app
         env:
@@ -141,6 +146,7 @@ jobs:
           LOCAL_MIGRATION_DATABASE_URL=$(node -e "const u=new URL(process.env.PRIVILEGED_DATABASE_URL);u.hostname='127.0.0.1';u.port='15432';console.log(u.toString())")
           NODE_ENV=production DATABASE_URL="$LOCAL_MIGRATION_DATABASE_URL" \
             node apps/backend/dist/src/scripts/runMigrationsWithChecksum.js
+          echo "MIGRATIONS=PASS sha=$GITHUB_SHA checksum ledger and RLS boundary verified" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Reject privileged credentials on the runtime app
         env:
@@ -152,6 +158,7 @@ jobs:
           fi
 
       - name: Deploy runtime
+        if: ${{ !inputs.recovery_verify_only }}
         run: flyctl deploy --remote-only --build-arg SOURCE_SHA="$EXPECTED_SHA"
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
@@ -161,14 +168,29 @@ jobs:
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
+          RECOVERY_VERIFY_ONLY: ${{ inputs.recovery_verify_only }}
         run: |
           set -euo pipefail
+          evidence() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          evidence "DEPLOY_EVIDENCE sha=$EXPECTED_SHA verify_only=$RECOVERY_VERIFY_ONLY run=$GITHUB_RUN_ID"
           flyctl status -a synchroflow
-          flyctl machine list --json -a synchroflow |
-            node scripts/ci/select-fly-machines.js |
-            while IFS= read -r machine_id; do
-              echo "VERIFY_MACHINE=$machine_id"
-              flyctl ssh console -q -a synchroflow --machine "$machine_id" -C 'cat /app/REVISION' |
-                tr -d '\r' | grep -Fx "$EXPECTED_SHA"
-            done
+          # GH-1076: Machines may be stopped when verification starts. A health
+          # request wakes auto-start Machines; selection is retried before refusing.
+          machines=$(mktemp); running=$(mktemp)
+          for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            curl --silent --output /dev/null --max-time 10 https://synchroflow.fly.dev/health || true
+            flyctl machine list --json -a synchroflow > "$machines"
+            if node scripts/ci/select-fly-machines.js < "$machines" > "$running"; then break; fi
+            if [ "$attempt" = 12 ]; then echo 'No running application Machine after wake attempts; refusing.' >&2; exit 1; fi
+            sleep 10
+          done
+          image=$(node scripts/ci/select-fly-machines.js --uniform-image < "$machines")
+          # ssh reads stdin: detach it so it cannot consume the remaining Machine IDs.
+          while IFS= read -r machine_id; do
+            flyctl ssh console -q -a synchroflow --machine "$machine_id" -C 'cat /app/REVISION' < /dev/null |
+              tr -d '\r' | grep -Fx "$EXPECTED_SHA"
+            evidence "VERIFIED_MACHINE=$machine_id revision=$EXPECTED_SHA"
+          done < "$running"
+          evidence "VERIFIED_IMAGE=$image shared by every non-destroyed Machine"
           curl --fail --silent --show-error --retry 5 --retry-delay 3 https://synchroflow.fly.dev/health
+          evidence "HEALTH=PASS"
