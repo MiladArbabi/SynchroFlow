@@ -132,7 +132,7 @@ import { readPackCycleProjection } from '../../services/wms/packCycleProjection.
 import { createRecountTask } from '../../services/wms/inventoryRecount.service.js';
 import { appendPackExceptionSource } from '../../services/wms/packExceptionCycle.service.js';
 import { recoverCancelledPackOutbound } from '../../services/wms/packOutboundDisposition.service.js';
-import { executePackResolveCommand, executePackReplacementDiscovery, executePackReplacementAcquisition } from '../../services/wms/packOrderResolutionCommand.service.js';
+import { executePackResolveCommand, executePackReplacementDiscovery, executePackReplacementAcquisition, executeReplacementContextDiscovery } from '../../services/wms/packOrderResolutionCommand.service.js';
 import {
   evaluateProblemResolutionEligibility,
   findCancelledShortageRecountTarget,
@@ -5160,6 +5160,27 @@ export const httpDiscoverPackReplacement = async (req: Request, res: Response) =
     return res.status(200).json(await executePackReplacementDiscovery(db, { shopId, actorId: userId, batchId, orderId, lineId }));
   } catch (err) {
     return packRecoveryError(res, err, 'PACK_REPLACEMENT_DISCOVERY');
+  }
+};
+
+/**
+ * SF-S8-FIND-REPLACEMENT-001 — global Free Scan entry for the canonical
+ * Replacement Finder. Read-only: a scan resolves to the open Pick/Pack
+ * exception contexts for that exact variant. Establishes context only;
+ * every write still goes through the acquisition endpoint below.
+ */
+export const httpDiscoverReplacementContexts = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const scan = typeof req.query.scan === 'string' ? req.query.scan.trim() : '';
+  if (!scan || scan.length > 256) {
+    return res.status(400).json({ error: 'scan is required and must be at most 256 characters' });
+  }
+  try {
+    return res.status(200).json(await executeReplacementContextDiscovery(db, { shopId, actorId: userId, scan }));
+  } catch (err) {
+    return packRecoveryError(res, err, 'PACK_REPLACEMENT_CONTEXT_DISCOVERY');
   }
 };
 

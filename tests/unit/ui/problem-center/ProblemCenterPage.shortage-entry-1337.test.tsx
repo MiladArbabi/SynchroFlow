@@ -114,10 +114,15 @@ const startOk: Handler = async (url) => {
 async function startRecovery() {
   await waitFor(() => expect(rows()).toHaveLength(1));
   fireEvent.click(within(detail()).getByRole('button', { name: 'Find replacement' }));
-  return screen.findByTestId('replacement-finder-dialog');
+  // S8 ATTEMPT 5: the Finder renders in the canonical EntityDetailModal, whose
+  // footer CTAs sit outside the body. Scope to the dialog so body AND footer
+  // are in range, and still assert the dialog IS the Replacement Finder.
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByTestId('replacement-finder-dialog')).toBeInTheDocument();
+  return dialog;
 }
 async function pickUpBoth(dialog: HTMLElement) {
-  fireEvent.click(await within(dialog).findByRole('button', { name: 'Use' }));
+  fireEvent.click(await within(dialog).findByRole('button', { name: 'Take item' }));
   const loc = within(dialog).getByLabelText('Scan location CERT-4187bf');
   fireEvent.change(loc, { target: { value: 'CERT-4187bf' } });
   const item = within(dialog).getByLabelText('Scan each item label');
@@ -205,7 +210,9 @@ it('a pending pickup draft is restored in the modal: only "Confirm pickup again"
   sessionStorage.setItem(`lasyncro:pack-acquire:v2:1:7:${CYCLE}:${LINE}`, JSON.stringify(draft));
   renderPage();
   await waitFor(() => expect(rows()).toHaveLength(1));
-  const dialog = await screen.findByTestId('replacement-finder-dialog');
+  await screen.findByTestId('replacement-finder-dialog');
+  // Scope to the dialog: the canonical modal's footer CTAs sit outside the body.
+  const dialog = screen.getByRole('dialog');
   expect(within(dialog).queryByRole('button', { name: 'Cancel' })).toBeNull();
   fireEvent.keyDown(dialog, { key: 'Escape' });
   expect(screen.getByTestId('replacement-finder-dialog')).toBeInTheDocument(); // cannot be dismissed

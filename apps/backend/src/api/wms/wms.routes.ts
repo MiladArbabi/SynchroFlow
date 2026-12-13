@@ -75,6 +75,7 @@ import {
   httpResolveProblemTask,
   httpResolvePackExceptionCycle,
   httpDiscoverPackReplacement,
+  httpDiscoverReplacementContexts,
   httpAcquirePackReplacement,
   httpRecoverCancelledPackOutbound,
   httpRegisterPackOutboundProblemBin,
@@ -516,6 +517,18 @@ router.post(
   requireCapability('warehouse.operations'),
   requireAction('wms:exception:report'),
   httpResolvePackExceptionCycle
+);
+
+// SF-S8-FIND-REPLACEMENT-001 — global Free Scan entry: resolve a scan to the
+// operator's open Pick/Pack exception contexts. Read-only and Core+
+// (warehouse.operations); the service re-checks Problem Center authority.
+router.get(
+  '/problem-center/replacement-contexts',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.operations'),
+  requireAction('wms:exception:report'),
+  httpDiscoverReplacementContexts
 );
 
 // SF-PACK-REPLACEMENT-RECOVERY-001 — replacement discovery (read-only) and

@@ -12,11 +12,11 @@ import { EntityDetailModal } from '@lasyncro/shared/ui';
 // apps/frontend/src/pages/ft2-pages/ProblemCenterPage.tsx
 import { useCallback, useMemo } from 'react';
 import { Box } from '@mui/material';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ProblemCenterModuleFT2, type PackCycle, type PackDecisionCopy, type PackDecisionItem } from '@lasyncro/problem-center';
 import { useProblemCenter } from '../problem-center/useProblemCenter';
 import { usePackDecisions, useResolvePackDecision } from '../problem-center/usePackDecisions';
-import { packCycleDetailParts, type PackCycleContext } from '../problem-center/PackCycleDetail';
+import { packCycleDetailParts, openReplacementFinder, type PackCycleContext } from '../problem-center/PackCycleDetail';
 import { PackCycleStore, useStoreVersion } from '../problem-center/usePackCycleWorkspace';
 import { axiosInstance } from 'api/axiosConfig';
 import { ModuleTabBar } from '../../components/ModuleTabBar';
@@ -267,6 +267,29 @@ export default function ProblemCenterPage() {
     () => ({ store, canManage, onChanged: () => void handleRefresh(), onReturnToPack: returnToPack }),
     [store, canManage, handleRefresh, returnToPack],
   );
+  // SF-S8-FIND-REPLACEMENT-001 — the global Free Scan entry deep-links here
+  // with the exception cycle it resolved the scan to. We select that queue
+  // entry and open the SAME canonical Finder, then drop the parameter so a
+  // reload or a Back never re-opens it.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedCycleId = searchParams.get('findReplacement');
+  const requestedKey = requestedCycleId ? `pack-cycle:${requestedCycleId}` : null;
+  const openedFinderFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!requestedCycleId || openedFinderFor.current === requestedCycleId) return;
+    const cycle = packCycles.find((c) => c.exception_cycle_id === requestedCycleId);
+    if (!cycle) return;
+    openedFinderFor.current = requestedCycleId;
+    openReplacementFinder(store, cycle);
+  }, [requestedCycleId, packCycles, store]);
+  const clearRequestedKey = useCallback(() => {
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.delete('findReplacement');
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
+
   const shortageEvents = useMemo(() => new Map<string, string>(), [store]);
 
   const startShortageRecovery = useCallback(async (taskId: string) => {
@@ -382,6 +405,8 @@ export default function ProblemCenterPage() {
             packCycles={packCycles}
             renderPackCycleDetail={renderPackCycleDetail}
             selectionLocked={store.busy()}
+            requestedKey={requestedKey}
+            onRequestedKeyConsumed={clearRequestedKey}
             // SF-PACK-UX-1337 (C): optional shortcut only — after Confirm the module selects the next exception.
             onReturnToPack={returnToPack}
           />

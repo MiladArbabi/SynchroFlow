@@ -1744,6 +1744,7 @@ export default function WmsOperationsPage() {
       isLoading={isLoading}
       isError={isError}
       isOpsConsoleOpen={isOpsConsoleOpen}
+      hideLocalFreeScan={userRole === 'owner' || userRole === 'admin'}
       requestedFreeScanMode={searchParams.get('freeScanMode')}
       freeStowRecoveryReady={freeStowReadiness?.key === freeStowReadyKey}
       onScannerBusyChange={setWarehouseScannerBusy}

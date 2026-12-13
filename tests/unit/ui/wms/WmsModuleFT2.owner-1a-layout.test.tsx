@@ -116,6 +116,9 @@ const scanner = () => screen.getByPlaceholderText(/scan an item or invoice barco
 // Free Scan (its launcher holds Reconcile Inventory); due Count work is the
 // separate "Count tasks (N)" control. Both live in the Warehouse header.
 const freeScan = () => screen.getByRole('button', { name: /^free scan$/i });
+// S8.1: owners/admins use the canonical global (topnav) Free Scan entry; the
+// Warehouse header renders no second, local trigger for them.
+const localFreeScans = () => screen.queryAllByRole('button', { name: /^free scan$/i });
 const countTasksControl = () => screen.queryByRole('button', { name: /^count tasks \(\d+\)$/i });
 const header = () => screen.getByRole('region', { name: /^warehouse$/i });
 const board = () => screen.getByRole('region', { name: /^(warehouse )?pipeline$/i });
@@ -145,17 +148,15 @@ describe('fixture sanity — existing canonical stage grain (owned by lifecycle-
 });
 
 describe('A — compact Owner header composition', () => {
-  it.each(['owner', 'admin'] as const)('%s: one Warehouse header holds the heading, Quick Scan, Listening state, Free Scan and Count tasks', (role) => {
+  it.each(['owner', 'admin'] as const)('%s: one Warehouse header holds the heading, Quick Scan, Listening state and Count tasks; Free Scan is the global entry', (role) => {
     renderAs(role);
     const composition = header();
     expect(within(composition).getByRole('heading', { name: /^warehouse$/i })).toBeInTheDocument();
     expect(composition).toContainElement(scanner());
     expect(within(composition).getByText(/^listening$/i)).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /^free scan$/i })).toHaveLength(1);
-    expect(composition).toContainElement(freeScan());
+    expect(localFreeScans()).toHaveLength(0);
     expect(composition).toContainElement(countTasksControl());
     for (const name of STAGES) {
-      expect(stageRegion(name).contains(freeScan())).toBe(false);
       expect(stageRegion(name).contains(countTasksControl())).toBe(false);
     }
   });
@@ -179,10 +180,10 @@ describe('B — operational summary', () => {
 });
 
 describe('C — inventory maintenance stays outside the lifecycle and is due-aware', () => {
-  it('0 due: no Count tasks control, Free Scan stays available, and render creates no count task', () => {
+  it('0 due: no Count tasks control, no local Free Scan (global entry), and render creates no count task', () => {
     renderAs('owner', ownerWms({ recountTasks: [] }));
     expect(countTasksControl()).not.toBeInTheDocument();
-    expect(freeScan()).toBeEnabled();
+    expect(localFreeScans()).toHaveLength(0);
     expect(axiosInstance.post).not.toHaveBeenCalled();
     expect(axiosInstance.patch).not.toHaveBeenCalled();
   });
@@ -222,6 +223,9 @@ describe('F — operator non-regression control', () => {
     expect(screen.queryByRole('region', { name: /^warehouse$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^reconcile inventory$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^inventory checks\b/i })).not.toBeInTheDocument();
+    // S8.1: operators keep their local Free Scan entry, at the 44px control height.
+    expect(localFreeScans()).toHaveLength(1);
+    expect(getComputedStyle(freeScan()).minHeight).toBe('44px');
   });
 });
 
@@ -247,7 +251,7 @@ describe('B — management Quick Scan is one compact 44px control', () => {
     for (const label of within(composition).queryAllByText(/^quick scan$/i)) expect(isVisuallyHidden(label)).toBe(true);
     expect(within(composition).queryByText(/look up anything in the warehouse/i)).not.toBeInTheDocument();
     expect(getComputedStyle(group).height).toBe('44px');
-    expect(getComputedStyle(freeScan()).minHeight).toBe('44px');
+    expect(localFreeScans()).toHaveLength(0);
   });
 
   it('operator control: existing operator scanner presentation is unchanged', () => {
@@ -418,7 +422,7 @@ describe('H — scan balance', () => {
     const pill = within(group).getByText(/^listening$/i).parentElement as HTMLElement;
     expect(['', '0']).toContain(getComputedStyle(pill).flexGrow);
     expect(getComputedStyle(pill).flexShrink).toBe('0');
-    expect(getComputedStyle(freeScan()).minHeight).toBe('44px');
+    expect(localFreeScans()).toHaveLength(0);
     expect(getComputedStyle(countTasksControl() as HTMLElement).minHeight).toBe('44px');
   });
 });

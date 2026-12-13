@@ -242,13 +242,18 @@ describe('Replacement Finder — one Confirm pickup, no Verify', () => {
   async function pickAtA() {
     fireEvent.click(primary()); // Find the item → opens the Replacement Finder modal
     const dialog = await screen.findByRole('dialog');
-    expect(dialog.closest('[data-testid="replacement-finder-dialog"]')).not.toBeNull();
+    // S8 ATTEMPT 5: the Finder now renders in the canonical EntityDetailModal,
+    // so its marker is inside the dialog rather than on the dialog root. Same
+    // assertion — the dialog that opened IS the Replacement Finder.
+    expect(within(dialog).queryByTestId('replacement-finder-dialog')).not.toBeNull();
     const list = await within(dialog).findByRole('list', { name: 'Where to find it' });
     const rows = within(list).getAllByRole('listitem');
-    expect(within(rows[0]).getByRole('button', { name: 'Use' })).toBeInTheDocument();
-    expect(within(rows[1]).queryByRole('button')).toBeNull(); // ineligible stock: no pickup action
+    expect(within(rows[0]).getByRole('button', { name: 'Take item' })).toBeInTheDocument();
+    // Ineligible stock offers no pickup action. (S8 adds a non-consequential
+    // "Show on the map" affordance to every row, so assert on the action itself.)
+    expect(within(rows[1]).queryByRole('button', { name: 'Take item' })).toBeNull();
     expect(rows[1]).toHaveTextContent('can’t use (reserved elsewhere)');
-    fireEvent.click(within(rows[0]).getByRole('button', { name: 'Use' }));
+    fireEvent.click(within(rows[0]).getByRole('button', { name: 'Take item' }));
   }
   it('location scan then item scan, then exactly one confirmed request', async () => {
     http.post.mockResolvedValue({ data: { replayed: false } });

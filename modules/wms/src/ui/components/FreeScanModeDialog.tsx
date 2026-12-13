@@ -1,13 +1,12 @@
 import { Box, Typography } from '@mui/material';
-import { Archive, ClipboardList, Info, TriangleAlert, PackageSearch, RotateCcw, Printer } from 'lucide-react';
+import { Archive, ClipboardList, Info, TriangleAlert, PackageSearch, Printer } from 'lucide-react';
 import { EntityDetailModal } from '@lasyncro/shared/ui';
 
-export type FreeScanMode = 'stow' | 'problem' | 'reconcile' | 'info' | 'replacement' | 'return' | 'unit-labels';
+export type FreeScanMode = 'stow' | 'problem' | 'reconcile' | 'info' | 'replacement' | 'unit-labels';
 interface FreeScanModeDialogProps {
   suspended?: boolean;
   extended?: boolean;
   replacementAvailable?: boolean;
-  returnAvailable?: boolean;
   labelingAvailable?: boolean;
   stowAvailable?: boolean;
   commerciallyLocked?: boolean;
@@ -21,7 +20,7 @@ interface FreeScanModeDialogProps {
 
 /** Discovery only. Existing child flows retain all write and access authority. */
 export default function FreeScanModeDialog({ suspended = false, onClose, onSelect, reportAvailable, recoveryState, canReconcile, recountLocked, commerciallyLocked = false, stowAvailable = false, extended = false,
-    replacementAvailable = false, returnAvailable = false, labelingAvailable = false }: FreeScanModeDialogProps) {
+    replacementAvailable = false, labelingAvailable = false }: FreeScanModeDialogProps) {
   const modes = [
     { label: 'Free Stow', icon: Archive, disabled: commerciallyLocked || !stowAvailable, hint: commerciallyLocked ? 'Core required · Not available yet' : stowAvailable ? 'Move stock between locations' : 'Not available yet', mode: 'stow' },
     { label: 'Register into Problem Bin', icon: TriangleAlert, disabled: !reportAvailable && !commerciallyLocked,
@@ -34,8 +33,6 @@ export default function FreeScanModeDialog({ suspended = false, onClose, onSelec
     ...(extended ? [
       { label: 'Find Replacement', icon: PackageSearch, disabled: !replacementAvailable,
         hint: 'Find matching stock', mode: 'replacement' as const },
-      { label: 'Scan a Return', icon: RotateCcw, disabled: !returnAvailable,
-        hint: 'Receive a returned package', mode: 'return' as const },
     ] : []),
   ] as const;
   return <EntityDetailModal entityId={suspended ? null : "free-scan"} title="Free Scan" subtitle="Choose what you want to do" onClose={onClose} maxWidth="md">

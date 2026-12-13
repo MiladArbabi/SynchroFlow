@@ -5,6 +5,8 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useCommercialAccess } from '../../runtime/commercialContext';
 import UnitLabelingWorkflow from '../../pages/ft2-pages/UnitLabelingWorkflow';
+import { useProblemCenterAccess } from '../../pages/problem-center/useProblemCenterAccess';
+import GlobalReplacementFinderDialog from '../../pages/problem-center/GlobalReplacementFinderDialog';
 import FreeScanModeDialog, { type FreeScanMode } from '../../../../../modules/wms/src/ui/components/FreeScanModeDialog';
 
 export default function GlobalFreeScanButton({
@@ -17,9 +19,10 @@ export default function GlobalFreeScanButton({
   const navigate = useNavigate();
   const { user } = useAuth();
   const { decide, isResolved } = useCommercialAccess();
-  const [surface, setSurface] = useState<'launcher' | 'unit-labels' | null>(null);
+  const [surface, setSurface] = useState<'launcher' | 'replacement' | 'unit-labels' | null>(null);
   const management = user?.role === 'owner' || user?.role === 'admin';
   const operations = isResolved && decide('warehouse.operations').allowed;
+  const pc = useProblemCenterAccess(surface === 'launcher' && operations);
 
   useEffect(() => {
     onActiveChange(surface !== null);
@@ -31,6 +34,12 @@ export default function GlobalFreeScanButton({
 
   const select = (mode: FreeScanMode) => {
     if (mode === 'unit-labels') { setSurface('unit-labels'); return; }
+    if (mode === 'replacement') {
+      // SF-S8-FIND-REPLACEMENT-001 — the canonical Finder needs a real
+      // exception context; resolve the scan to one before going anywhere.
+      setSurface('replacement');
+      return;
+    }
     setSurface(null);
     navigate(`${operations ? '/wms' : '/wms/free-scan'}?freeScanMode=${mode}`);
   };
@@ -66,10 +75,18 @@ export default function GlobalFreeScanButton({
     </Button>
     </Tooltip>
     {surface === 'launcher' && <FreeScanModeDialog
-      labelingAvailable={operations} onClose={() => setSurface(null)} onSelect={select}
+      extended labelingAvailable={operations} onClose={() => setSurface(null)} onSelect={select}
       commerciallyLocked={!operations} stowAvailable={operations}
       reportAvailable={operations} recoveryState="none"
       canReconcile={management} recountLocked={!operations}
+      replacementAvailable={operations && pc.canAccess && pc.canResolve}
+    />}
+    {surface === 'replacement' && <GlobalReplacementFinderDialog
+      onClose={() => setSurface(null)}
+      onEnterContext={context => {
+        setSurface(null);
+        navigate(`/problem-center?findReplacement=${encodeURIComponent(context.cycle_id)}`);
+      }}
     />}
     {surface === 'unit-labels' && <UnitLabelingWorkflow onClose={() => setSurface(null)} />}
   </>;

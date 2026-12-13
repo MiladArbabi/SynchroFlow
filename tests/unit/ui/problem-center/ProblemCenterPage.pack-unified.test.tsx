@@ -225,7 +225,7 @@ it('polling does not reset scanner input or focus', async () => {
   fireEvent.click(rows().find((r) => r.textContent?.includes('SF-PICK-ASSIGN-01 line'))!);
   fireEvent.click(within(within(detail()).getByTestId('pack-primary')).getByRole('button'));
   const dialog = await screen.findByTestId('replacement-finder-dialog'); // 1337: Replacement Finder is a modal
-  fireEvent.click(await within(dialog).findByRole('button', { name: 'Use' }));
+  fireEvent.click(await within(dialog).findByRole('button', { name: 'Take item' }));
   const input = within(screen.getByTestId('replacement-finder-dialog')).getByLabelText('Scan location PICK-A');
   fireEvent.change(input, { target: { value: 'PICK' } });
   expect(input).toHaveFocus();

@@ -141,6 +141,14 @@ async function renderReconcileLauncher(role: Role) {
   expect(await screen.findByRole('dialog', { name: 'Free Scan' })).toBeInTheDocument();
 }
 
+// S8.1: owners/admins have no local Free Scan trigger; the canonical global
+// (topnav) entry hands Reconcile Inventory off as ?freeScanMode=reconcile, and
+// the page re-applies its own role authority before opening it.
+async function renderGlobalReconcileHandoff(role: Role) {
+  await renderOperations(role, '/wms?freeScanMode=reconcile');
+  expect(screen.queryByRole('button', { name: /^Free Scan$/i })).toBeNull();
+}
+
 const reconcileButton = () => within(
   screen.getByRole('dialog', { name: 'Free Scan' })
 ).getByRole('button', { name: /^Reconcile Inventory$/i });
@@ -185,20 +193,17 @@ describe('GH-1222 G — OWNER / ADMIN retain management CTAs', () => {
   it.each(['owner', 'admin'] as const)(
     'G4 GREEN CONTROL: %s has a usable "Reconcile inventory" CTA that reaches "Set up bins"',
     async (role) => {
-      await renderReconcileLauncher(role);
-      expect(isUsable(reconcileButton())).toBe(true);
-
-      await openReconcileIfUsable();
+      await renderGlobalReconcileHandoff(role);
+      // Usable: the handoff opened Reconcile itself, not the fallback launcher.
+      expect(screen.queryByRole('dialog', { name: 'Free Scan' })).toBeNull();
       expect(await screen.findByRole('button', { name: 'Set up bins' })).toBeInTheDocument();
     },
   );
 
   it('G5 GREEN CONTROL: owner on a recount-locked plan still gets the existing Core upsell', async () => {
     mockRecountLocked = true;
-    await renderReconcileLauncher('owner');
-
-    fireEvent.click(reconcileButton() as HTMLElement);
-    await settle();
+    await renderGlobalReconcileHandoff('owner');
+    expect(screen.queryByRole('dialog', { name: 'Free Scan' })).toBeNull();
     expect(screen.getByTestId('upgrade-prompt')).toHaveAttribute('data-feature', 'Reconcile inventory');
   });
 });
