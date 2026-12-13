@@ -9,10 +9,10 @@
 // a second copy is how the export and the screen drift apart.
 //
 // MEMBERSHIP
-// - order_warehouse_status.status = 'shipped' AND shipped_at IS NOT NULL
-//   (physical shipment truth, written only by confirmShipment). Never
-//   order_fulfillment_status, which a Shopify-only fulfillment satisfies.
-// - partially_shipped and shipped -> cancelled history remain out of scope.
+// - The interactive Outbound ledger includes packed, partially_shipped and
+//   shipped warehouse states. Its shipped-only export retains the old population
+//   through includePreparation=false. Never use Shopify fulfillment as dispatch.
+// - shipped -> cancelled history remains out of scope.
 //
 // TRACKING COMPLETENESS
 // - Test labels and voided-label tracking rows are excluded, so a voided or
@@ -27,7 +27,7 @@
 //   mixed > delivered > in_transit > announced), and tracked/delivered counts
 //   say how complete the set is.
 
-export const STATES = ['all', 'needs_action', 'missing_tracking', 'in_transit', 'delivered'] as const;
+export const STATES = ['all', 'ready_to_dispatch', 'partially_dispatched', 'needs_action', 'missing_tracking', 'in_transit', 'delivered'] as const;
 export const PERIODS = ['week', 'month', 'all'] as const;
 
 export type OutboundState = (typeof STATES)[number];
@@ -35,6 +35,8 @@ export type OutboundPeriod = (typeof PERIODS)[number];
 
 export const STATE_PREDICATES: Record<OutboundState, string | null> = {
   all: null,
+  ready_to_dispatch: "m.dispatch_status = 'packed'",
+  partially_dispatched: "m.dispatch_status = 'partially_shipped'",
   missing_tracking: 'm.missing_tracking',
   in_transit: 'm.has_transit',
   delivered: `m.latest_status = 'delivered'`,
@@ -65,7 +67,7 @@ export function likeContains(term: string): string {
  * The canonical Outbound population as SQL, ready to use as a CTE body.
  * Bindings: :shopId. `period` bounds shipped_at in the SHOP calendar.
  */
-export function outboundMembersSql(period: OutboundPeriod): string {
+export function outboundMembersSql(period: OutboundPeriod, includePreparation = false): string {
   const periodBound = PERIOD_LOWER_BOUND[period];
   return `
       SELECT
@@ -74,7 +76,18 @@ export function outboundMembersSql(period: OutboundPeriod): string {
         o.currency,
         o.order_created_at,
         o.shipping_name,
-        ows.shipped_at,
+        COALESCE(ows.shipped_at, ows.packed_at) AS shipped_at,
+        ows.status AS dispatch_status,
+        ps.departed_count,
+        ps.parcels,
+        CASE
+          WHEN ows.status = 'shipped' THEN 'dispatched'
+          WHEN ps.parcel_count = 0 THEN 'no_closed_parcels'
+          WHEN EXISTS (SELECT 1 FROM order_shipment_tracking test
+            WHERE test.shop_id = o.shop_id AND test.lasyncro_order_id = o.lasyncro_order_id
+              AND test.test_label IS TRUE) THEN 'test_label_blocked'
+          ELSE 'handover_available'
+        END AS dispatch_readiness,
         (
           SELECT eim.external_order_id
           FROM external_order_identity_map AS eim
@@ -100,8 +113,10 @@ export function outboundMembersSql(period: OutboundPeriod): string {
         ps.parcel_count,
         ps.tracked_count,
         ps.delivered_count,
-        CASE WHEN ps.parcel_count > 0
-          THEN ps.tracked_count < ps.parcel_count
+        CASE WHEN ows.status = 'packed' THEN false
+          WHEN ows.status = 'partially_shipped' AND ps.parcel_count > 0
+            THEN ps.departed_missing_tracking_count > 0
+          WHEN ps.parcel_count > 0 THEN ps.tracked_count < ps.parcel_count
           ELSE ost.tracking_number IS NULL END AS missing_tracking,
         CASE WHEN ps.parcel_count > 0
           THEN ps.has_transit
@@ -120,6 +135,16 @@ export function outboundMembersSql(period: OutboundPeriod): string {
             OR ost.latest_status = 'unknown' THEN 'unknown'
           ELSE 'monitored'
         END AS tracking_monitoring,
+        (SELECT COALESCE(jsonb_agg(jsonb_build_object('alert_type', a.alert_type,
+          'alert_key', a.alert_key) ORDER BY a.created_at), '[]'::jsonb)
+          FROM alerts a WHERE a.shop_id = o.shop_id
+            AND a.entity_type = 'order' AND a.entity_id = o.lasyncro_order_id::text
+            AND a.is_active = true AND a.alert_type IN (
+              'overdue_collection', 'label_without_movement', 'delivery_commitment_missed',
+              'carrier_stalled', 'carrier_unknown_status', 'carrier_return',
+              'carrier_handoff_ambiguous', 'physical_shipment_commercial_mismatch',
+              'shopify_writeback_uncertain',
+              'shopify_writeback_skipped', 'shopify_writeback_skipped_incomplete')) AS shipping_alerts,
         EXISTS (
           SELECT 1 FROM alerts a
           WHERE a.shop_id = o.shop_id
@@ -131,7 +156,9 @@ export function outboundMembersSql(period: OutboundPeriod): string {
               'delivery_commitment_missed', 'carrier_stalled',
               'carrier_unknown_status', 'carrier_return',
               'physical_shipment_commercial_mismatch',
-              'shopify_writeback_uncertain'
+              'shopify_writeback_uncertain',
+              'shopify_writeback_skipped', 'shopify_writeback_skipped_incomplete',
+              'carrier_handoff_ambiguous'
             )
         ) AS has_shipping_alert
       FROM orders AS o
@@ -167,6 +194,16 @@ export function outboundMembersSql(period: OutboundPeriod): string {
       LEFT JOIN LATERAL (
         SELECT
           count(*)::int AS parcel_count,
+          count(*) FILTER (WHERE x.departed_at IS NOT NULL)::int AS departed_count,
+          count(*) FILTER (WHERE x.departed_at IS NOT NULL AND x.tracking_number IS NULL)::int
+            AS departed_missing_tracking_count,
+          COALESCE(jsonb_agg(jsonb_build_object(
+            'parcel_id', x.parcel_id, 'sequence', x.sequence,
+            'departed_at', x.departed_at, 'departure_source', x.departure_source,
+            'tracking_number', x.tracking_number, 'carrier', x.carrier,
+            'latest_status', x.latest_status, 'latest_event_at', x.latest_event_at,
+            'monitoring', x.monitoring
+          ) ORDER BY x.sequence), '[]'::jsonb) AS parcels,
           count(*) FILTER (WHERE x.tracking_number IS NOT NULL)::int AS tracked_count,
           count(*) FILTER (WHERE x.latest_status = 'delivered')::int AS delivered_count,
           CASE WHEN count(*) = 1 THEN min(x.tracking_number) END AS tracking_number,
@@ -204,6 +241,10 @@ export function outboundMembersSql(period: OutboundPeriod): string {
           END AS monitoring
         FROM (
           SELECT
+            p.id AS parcel_id,
+            p.sequence,
+            d.departed_at,
+            d.source AS departure_source,
             NULLIF(btrim(t.tracking_number), '') AS tracking_number,
             t.provider_carrier_code AS carrier,
             t.carrier_code AS carrier_provider,
@@ -226,6 +267,8 @@ export function outboundMembersSql(period: OutboundPeriod): string {
               ELSE 'monitored'
             END AS monitoring
           FROM pack_parcels p
+          LEFT JOIN pack_parcel_departures d
+            ON d.shop_id = p.shop_id AND d.parcel_id = p.id
           LEFT JOIN carrier_label_attempt_parcels ap
             ON ap.shop_id = p.shop_id
             AND ap.parcel_id = p.id
@@ -247,9 +290,9 @@ export function outboundMembersSql(period: OutboundPeriod): string {
       ) ps ON true
 
       WHERE o.shop_id = :shopId
-        AND ows.status = 'shipped'
-        AND ows.shipped_at IS NOT NULL
-        ${periodBound ? `AND ows.shipped_at >= ${periodBound}` : ''}
+        AND ${includePreparation ? "ows.status IN ('packed', 'partially_shipped', 'shipped')" : "ows.status = 'shipped'"}
+        AND ${includePreparation ? 'COALESCE(ows.shipped_at, ows.packed_at)' : 'ows.shipped_at'} IS NOT NULL
+        ${periodBound ? `AND ${includePreparation ? 'COALESCE(ows.shipped_at, ows.packed_at)' : 'ows.shipped_at'} >= ${periodBound}` : ''}
     `;
 }
 

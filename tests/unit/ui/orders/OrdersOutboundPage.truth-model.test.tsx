@@ -160,6 +160,7 @@ const httpError = (status: number) =>
 type Scenario = {
   outbound: (params: URLSearchParams) => Promise<unknown>;
   carriers: () => Promise<unknown>;
+  detail?: (orderId: string) => Promise<unknown>;
 };
 
 const DEFAULT_ROWS = [row('DEFAULTA'), row('DEFAULTB', { tracking_number: null, latest_status: null, is_stalled: null })];
@@ -188,6 +189,8 @@ const LEGACY_FULFILLED = { orders: [], total: 999, page: 1, limit: 100 };
 const mockGet = jest.fn((url: string, config?: { params?: Record<string, unknown> }) => {
   const path = pathOf(url);
   if (path === OUTBOUND) return scenario.outbound(toParams(url, config)).then((data) => ({ data }));
+  if (path.startsWith(`${OUTBOUND}/`) && scenario.detail)
+    return scenario.detail(decodeURIComponent(path.slice(OUTBOUND.length + 1))).then(data => ({ data }));
   if (path === CARRIERS) return scenario.carriers().then((data) => ({ data }));
   if (path === FULFILLED) return Promise.resolve({ data: LEGACY_FULFILLED });
   return Promise.reject(new Error(`unexpected GET ${url}`));
@@ -207,7 +210,7 @@ beforeEach(() => {
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
 
-function renderPage() {
+function renderPage(path = '/orders/outbound') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   renderWithProviders(
     <QueryClientProvider client={queryClient}>
@@ -215,15 +218,42 @@ function renderPage() {
         <OrdersOutboundPage />
       </ConfigProvider>
     </QueryClientProvider>,
+    { routerProps: { initialEntries: [path] } },
   );
   return userEvent.setup();
 }
+
+test('contextual Outbound link opens the exact order and parcel with truthful monitoring coverage', async () => {
+  const orderId = '11111111-1111-4111-8111-111111111111';
+  const parcelId = '22222222-2222-4222-8222-222222222222';
+  const exceptionKey = `shipment_monitoring:${parcelId}:carrier_stalled`;
+  scenario.detail = async id => {
+    expect(id).toBe(orderId);
+    return { order: { ...row('DETAIL', { lasyncro_order_id: orderId }),
+      dispatch_status: 'partially_shipped', parcel_count: 2, departed_count: 1,
+      dispatch_readiness: 'handover_available',
+      shipping_alerts: [{ alert_type: 'carrier_stalled', alert_key: exceptionKey }],
+      parcels: [{ parcel_id: parcelId, sequence: 1, departed_at: '2026-10-01T10:00:00Z',
+        departure_source: 'carrier', tracking_number: 'TRK-1', carrier: 'DHL',
+        latest_status: 'in_transit', latest_event_at: '2026-10-01T11:00:00Z', monitoring: 'monitored' },
+        { parcel_id: '33333333-3333-4333-8333-333333333333', sequence: 2, departed_at: null,
+          departure_source: null, tracking_number: null, carrier: null,
+          latest_status: null, latest_event_at: null, monitoring: 'unavailable' }] } };
+  };
+  renderPage(`/orders/outbound?orderId=${orderId}&parcelId=${parcelId}&exceptionKey=${encodeURIComponent(exceptionKey)}`);
+  const detail = await screen.findByRole('region', { name: 'Outbound parcels' });
+  expect(await within(detail).findByText('Partially dispatched · 1/2 parcels departed')).toBeInTheDocument();
+  expect(within(detail).getByText('Closed packages await physical handover confirmation.')).toBeInTheDocument();
+  expect(detail.querySelector(`[data-parcel-id="${parcelId}"]`)).toHaveTextContent('Tracking TRK-1');
+  expect(within(detail).getByRole('button', { name: /Resolve carrier stalled in Problem Center/ })).toHaveAttribute('aria-current', 'true');
+  expect(within(detail).getByText(/No live tracking/)).toBeInTheDocument();
+});
 
 const requestedPaths = () => mockGet.mock.calls.map(([url]) => pathOf(url));
 const outboundRequests = () =>
   mockGet.mock.calls.filter(([url]) => pathOf(url) === OUTBOUND).map(([url, config]) => toParams(url, config));
 
-const findPrimary = () => screen.findByRole('region', { name: /shipped orders/i });
+const findPrimary = () => screen.findByRole('region', { name: /outbound orders/i });
 const findRail = () => screen.findByRole('region', { name: /shipping state/i });
 
 /** Unavailable / unknown marker family — anything but a fabricated number. */
@@ -587,7 +617,7 @@ describe('OUTBOUND SLICE D — currency', () => {
 // ─── 9. ERROR / EMPTY ────────────────────────────────────────────────────────
 
 describe('OUTBOUND SLICE D — error vs empty', () => {
-  const NEVER_SHIPPED = /no shipped orders/i;
+  const NEVER_SHIPPED = /no outbound orders/i;
   const FILTERED_EMPTY = /no (shipped )?orders match|match(es)? (the |your |current )*filters|no matching/i;
   const LOAD_FAILURE = /fail|couldn.t load|could not load|unable to load|error/i;
 

@@ -22,6 +22,16 @@ const openList = async () => {
 };
 
 describe('Packed Orders handover (SF-SHIP-S5)', () => {
+  it('contextual order handoff opens the existing list on that order without dispatching', async () => {
+    const onFetchPackedOrders = jest.fn().mockResolvedValue([A, B]);
+    const onConfirmHandover = jest.fn();
+    render(<PackedOrdersAccess requestedOrderId="order-b" onFetchPackedOrders={onFetchPackedOrders}
+      onReprintInvoice={jest.fn()} onConfirmHandover={onConfirmHandover} />);
+    expect(await screen.findByText('Order 2002')).toBeInTheDocument();
+    expect(screen.queryByText('Order 2001')).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Search order number' })).toHaveValue('order-b');
+    expect(onConfirmHandover).not.toHaveBeenCalled();
+  });
   it('H1 shows each package of a multi-package order with its departure; departed packages have no action', async () => {
     setup();
     await openList();

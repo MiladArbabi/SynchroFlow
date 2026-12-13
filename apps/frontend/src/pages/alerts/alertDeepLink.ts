@@ -96,11 +96,34 @@ export const ALERT_ROUTE_MAP: Record<string, { route: string; label: string }> =
  * treatment) falls through to `ALERT_ROUTE_MAP[alert.alert_type]`, finds
  * nothing, and correctly returns null. Do not add one.
  */
+export function shippingProblemKind(alertType: string): string | null {
+  return alertType === 'carrier_handoff_ambiguous' ? 'handover_ambiguous'
+    : ['overdue_collection', 'label_without_movement', 'delivery_commitment_missed',
+      'carrier_stalled', 'carrier_unknown_status', 'carrier_return'].includes(alertType)
+      ? 'carrier_attention'
+      : alertType === 'shopify_writeback_uncertain' ? 'writeback_uncertain'
+      : ['shopify_writeback_skipped',
+        'shopify_writeback_skipped_incomplete',
+        'physical_shipment_commercial_mismatch'].includes(alertType)
+        ? 'shopify_not_fulfilled' : null;
+}
+
 export function alertDeepLink(alert: Alert): { route: string; label: string } | null {
-  if (alert.action) {
+  const shippingKind = shippingProblemKind(alert.alert_type);
+  if (alert.action && (!shippingKind || !alert.action.route.startsWith('/problem-center'))) {
     return { route: alert.action.route, label: alert.action.label };
   }
-
+  if (shippingKind && alert.entity_type === 'order' && alert.entity_id) {
+    const destination = new URL(alert.action?.route ?? '/problem-center', 'https://local.test');
+    const params = destination.searchParams;
+    params.set('shippingKind', shippingKind);
+    params.set('orderId', alert.entity_id);
+    params.set('exceptionKey', alert.alert_key);
+    const parcelId = /^shipment_monitoring:([0-9a-f-]{36}):/.exec(alert.alert_key)?.[1];
+    if (parcelId) params.set('parcelId', parcelId);
+    return { route: `${destination.pathname}?${params}`, label: alert.action?.label ?? 'Problem Center' };
+  }
+  if (alert.action) return { route: alert.action.route, label: alert.action.label };
   const base = ALERT_ROUTE_MAP[alert.alert_type];
   if (!base) return null;
   if (alert.entity_id && alert.entity_type === 'variant' &&

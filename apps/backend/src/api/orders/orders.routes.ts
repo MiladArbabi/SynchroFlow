@@ -16,7 +16,7 @@ import { httpGetAddressResolutionOrders }
   from './orders.address-resolution.controller.js';
 import { httpGetFulfilledOrders }
   from './orders.fulfilled.controller.js';
-import { httpGetOutboundOrders }
+import { httpGetOutboundOrders, httpGetOutboundOrder }
   from './orders.outbound.controller.js';
 import { httpGetOrderDecision }
   from './orders.decision-by-order.controller.js';
@@ -130,7 +130,7 @@ router.get(
 
 /**
  * @route   GET /api/v1/orders/outbound
- * @desc    Canonical Outbound read model: physically shipped orders
+ * @desc    Canonical Outbound read model: packed, partially dispatched and dispatched orders
  *          (order_warehouse_status), period-scoped summary, server-owned
  *          state/search filtering, sorting and pagination.
  * @access  Private
@@ -144,6 +144,7 @@ router.get(
   authenticateToken,
   httpGetOutboundOrders
 );
+router.get('/outbound/:orderId', authenticateToken, httpGetOutboundOrder);
 
 /**
  * @route   POST /api/v1/orders/:orderId/execute

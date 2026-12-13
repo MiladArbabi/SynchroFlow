@@ -163,6 +163,8 @@ export type ShippingProblem = {
   lasyncro_order_id: string;
   external_order_id: string | null;
   attempt_id?: string;
+  exception_keys?: string[];
+  parcel_ids?: string[];
   since: string;
   title: string;
   message: string;

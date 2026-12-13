@@ -211,6 +211,17 @@ describe('NOW eligibility policy — NOW V1 ratified allowlist', () => {
     'wms_pack_exception',
     'wms_stow_exception',
     'wms_receive_exception',
+    'shopify_writeback_uncertain',
+    'shopify_writeback_skipped',
+    'shopify_writeback_skipped_incomplete',
+    'physical_shipment_commercial_mismatch',
+    'carrier_handoff_ambiguous',
+    'overdue_collection',
+    'label_without_movement',
+    'delivery_commitment_missed',
+    'carrier_stalled',
+    'carrier_unknown_status',
+    'carrier_return',
   ];
 
   // Ratified as explicitly NOT NOW-actionable, even though each currently
@@ -227,9 +238,9 @@ describe('NOW eligibility policy — NOW V1 ratified allowlist', () => {
     'wms_batch_ready_to_ship',
   ];
 
-  it('A: classifies exactly the ratified 10-item actionable set', () => {
+  it('A: classifies the ratified NOW and S8.3 shipping actionable set', () => {
     expect([...NOW_ACTIONABLE_ALERT_TYPES].sort()).toEqual([...ACTIONABLE].sort());
-    expect(NOW_ACTIONABLE_ALERT_TYPES.size).toBe(10);
+    expect(NOW_ACTIONABLE_ALERT_TYPES.size).toBe(21);
     for (const alert_type of ACTIONABLE) {
       expect(isNowActionable(alert({ alert_type }))).toBe(true);
     }

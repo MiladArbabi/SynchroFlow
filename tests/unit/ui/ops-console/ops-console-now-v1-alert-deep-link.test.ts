@@ -65,4 +65,18 @@ describe('NOW V1 routing contract — alertDeepLink()', () => {
       label: 'Fix addresses',
     });
   });
+
+  it('shipping alert opens its canonical Problem Center exception with order and parcel identity', () => {
+    const orderId = '11111111-1111-4111-8111-111111111111';
+    const parcelId = '22222222-2222-4222-8222-222222222222';
+    const key = `shipment_monitoring:${parcelId}:overdue_collection`;
+    const link = alertDeepLink(alert({ alert_type: 'overdue_collection', alert_key: key,
+      entity_type: 'order', entity_id: orderId }));
+    expect(link?.label).toBe('Problem Center');
+    const url = new URL(link!.route, 'https://local.test');
+    expect(url.pathname).toBe('/problem-center');
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      orderId, parcelId, exceptionKey: key, shippingKind: 'carrier_attention',
+    });
+  });
 });

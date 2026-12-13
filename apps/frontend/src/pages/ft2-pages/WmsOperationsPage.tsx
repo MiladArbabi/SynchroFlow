@@ -1939,6 +1939,8 @@ export default function WmsOperationsPage() {
       pendingStowTaskId={searchParams.get('stowTaskId')}
       pendingStowStep={searchParams.get('stowStep') === 'location' ? 'location' : null}
       pendingReturnJobId={searchParams.get('returnJobId')}
+      pendingHandoverOrderId={searchParams.get('handoverOrderId')}
+      pendingHandoverParcelId={searchParams.get('handoverParcelId')}
       // WAREHOUSE-FOCUS-SHELL-01A — opening a task writes stowTaskId ONLY.
       // No warehouseFocus here: the Brief is pre-execution and keeps the
       // normal application shell.

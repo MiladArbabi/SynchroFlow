@@ -6,6 +6,8 @@ import { readSettlement, submitSettlement, recoverSettlement,
  type SettlementRecovery, type SettlementRequest, type ExpectedBalance } from '../../../../../modules/problem-center/src/ui/problemBinResolutionRecovery';
 import { getSessionGeneration } from '../../utils/authStore';
 import { useProblemCenterAccess, setProblemCenterAccess } from '../problem-center/useProblemCenterAccess';
+import { useShippingProblems, useResolveShippingProblem } from '../problem-center/useShippingProblems';
+import type { ShippingProblem } from '@lasyncro/problem-center';
 import { useEffect, useState } from 'react';
 import { Button, Alert, Checkbox, FormControlLabel, Typography } from '@mui/material';
 import { EntityDetailModal } from '@lasyncro/shared/ui';
@@ -174,6 +176,8 @@ export default function ProblemCenterPage() {
     }
   };
   const problems = useProblemCenter(pcAccess.canAccess, PROBLEM_CENTER_POLL_MS, { includeRecentResolved: true });
+  const shipping = useShippingProblems(pcAccess.canAccess);
+  const resolveShippingProblem = useResolveShippingProblem();
   const packDecisions = usePackDecisions('pending', canManage);
   const { mutateAsync: resolvePackDecision } = useResolvePackDecision();
 
@@ -200,6 +204,27 @@ export default function ProblemCenterPage() {
     });
     return data;
   }, []);
+  const handleResolveShipping = useCallback(
+    (problem: ShippingProblem, action: 'reconcile' | 'acknowledge', note: string) =>
+      resolveShippingProblem(problem, action, note),
+    [resolveShippingProblem],
+  );
+  const handleOpenShipping = useCallback(
+    (target: 'handover' | 'outbound', problem: ShippingProblem) => {
+      if (target === 'handover') {
+        const params = new URLSearchParams({ handoverOrderId: problem.lasyncro_order_id });
+        if (problem.parcel_ids?.length === 1) params.set('handoverParcelId', problem.parcel_ids[0]);
+        if (problem.exception_keys?.length === 1) params.set('exceptionKey', problem.exception_keys[0]);
+        navigate(`/wms?${params}`);
+        return;
+      }
+      const params = new URLSearchParams({ orderId: problem.lasyncro_order_id, shippingKind: problem.kind });
+      if (problem.parcel_ids?.length === 1) params.set('parcelId', problem.parcel_ids[0]);
+      if (problem.exception_keys?.length === 1) params.set('exceptionKey', problem.exception_keys[0]);
+      navigate(`/orders/outbound?${params}`);
+    },
+    [navigate],
+  );
 
   const handlePackDecision = useCallback(
     (requestId: string, status: 'approved' | 'rejected', note: string) =>
@@ -273,7 +298,11 @@ export default function ProblemCenterPage() {
   // reload or a Back never re-opens it.
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedCycleId = searchParams.get('findReplacement');
-  const requestedKey = requestedCycleId ? `pack-cycle:${requestedCycleId}` : null;
+  const requestedShippingOrder = searchParams.get('orderId');
+  const requestedShippingKind = searchParams.get('shippingKind');
+  const requestedKey = requestedCycleId ? `pack-cycle:${requestedCycleId}`
+    : requestedShippingOrder && requestedShippingKind
+      ? `shipping:${requestedShippingKind}:${requestedShippingOrder}` : null;
   const openedFinderFor = useRef<string | null>(null);
   useEffect(() => {
     if (!requestedCycleId || openedFinderFor.current === requestedCycleId) return;
@@ -283,12 +312,13 @@ export default function ProblemCenterPage() {
     openReplacementFinder(store, cycle);
   }, [requestedCycleId, packCycles, store]);
   const clearRequestedKey = useCallback(() => {
+    if (!requestedCycleId) return;
     setSearchParams((previous) => {
       const next = new URLSearchParams(previous);
       next.delete('findReplacement');
       return next;
     }, { replace: true });
-  }, [setSearchParams]);
+  }, [requestedCycleId, setSearchParams]);
 
   const shortageEvents = useMemo(() => new Map<string, string>(), [store]);
 
@@ -409,6 +439,13 @@ export default function ProblemCenterPage() {
             onRequestedKeyConsumed={clearRequestedKey}
             // SF-PACK-UX-1337 (C): optional shortcut only — after Confirm the module selects the next exception.
             onReturnToPack={returnToPack}
+            shippingProblems={shipping.problems}
+            canResolveShipping={shipping.canResolve}
+            shippingIsError={shipping.isError}
+            shippingIsFetching={shipping.isFetching}
+            onRetryShipping={() => void shipping.refetch()}
+            onResolveShipping={handleResolveShipping}
+            onOpenShipping={handleOpenShipping}
           />
         </Box>
       </Box>
