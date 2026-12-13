@@ -110,6 +110,9 @@ describe('both CI jobs retain isolated database coverage', () => {
     'Run Ship Operations S1 migration 0254 round-trip',
     'Run Ship Operations S1 parcel runtime',
     'Run SMB merchant stress regressions',
+    'Run Shopify privacy security contracts',
+    'Run Shopify privacy erased-worker regression',
+    'Run Shopify privacy lifecycle and erasure integration',
   ];
   it.each([
     ['rls-security', expectedGeneral],

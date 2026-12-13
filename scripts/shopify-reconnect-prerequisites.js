@@ -30,6 +30,11 @@ const EPOCHS = Object.freeze({
     security: '0215_VALIDATED', ownedFunctions: Object.freeze([LEGACY_FINALIZER]) }),
   '0220': Object.freeze({ migration: '20261021130000_0220_add_state_bound_shopify_reconnect_proof',
     security: '0220_VALIDATED', ownedFunctions: Object.freeze([LEGACY_FINALIZER, STATE_BOUND_FINALIZER]) }),
+  // GH-1076 PRIVACY-FENCE-01: 0220's contract plus exactly one pinned
+  // domain_events privacy trigger. Its assertion imports only 0220's.
+  '0266': Object.freeze({ migration: '20261222120000_0266_shopify_customer_redaction',
+    security: '0266_PRIVACY_FENCE_VALIDATED', predecessor: '0220',
+    ownedFunctions: Object.freeze([LEGACY_FINALIZER, STATE_BOUND_FINALIZER]) }),
 });
 const reject = () => new Error('SHOPIFY_RECONNECT_PREREQUISITES_REJECTED');
 
@@ -102,7 +107,8 @@ async function securityEpoch(client) {
   const has = epoch => applied.some(name => name.startsWith(`${EPOCHS[epoch].migration}.`));
   // An evolution is never valid without its predecessor.
   if (has('0220') && !has('0217')) throw reject();
-  return has('0220') ? '0220' : '0217';
+  if (has('0266') && !has('0220')) throw reject();
+  return has('0266') ? '0266' : has('0220') ? '0220' : '0217';
 }
 
 function configuration(input) {
@@ -178,15 +184,27 @@ async function authoritativePostcheck(client, epoch) {
   // are type only; evaluating definitions does not run UP/DOWN or load
   // application code. No stale dist fallback and no generated file. TypeScript
   // is an explicit operator-tool dependency, already installed by npm ci.
+  const exported = epochModule(epoch);
+  if (typeof exported.assertSecurityPostconditions !== 'function') throw reject();
+  await exported.assertSecurityPostconditions({ raw: sql => client.query(sql) });
+}
+
+// The only resolvable import is the epoch's declared predecessor migration,
+// compiled the same way; any other require() is refused.
+function epochModule(epoch) {
   const migration = path.join(MIGRATIONS_DIR, `${EPOCHS[epoch].migration}.ts`);
   const ts = require('typescript');
   const output = ts.transpileModule(fs.readFileSync(migration, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const sandbox = { exports: /** @type {Record<string, Function>} */ ({}) };
+  const predecessor = EPOCHS[epoch].predecessor;
+  const sandbox = { exports: /** @type {Record<string, Function>} */ ({}),
+    require: specifier => {
+      if (!predecessor || specifier !== `./${EPOCHS[predecessor].migration}.js`) throw reject();
+      return epochModule(predecessor);
+    } };
   vm.runInNewContext(output, sandbox, { filename: migration, timeout: 1000 });
-  if (typeof sandbox.exports.assertSecurityPostconditions !== 'function') throw reject();
-  await sandbox.exports.assertSecurityPostconditions({ raw: sql => client.query(sql) });
+  return sandbox.exports;
 }
 
 // PostgreSQL DDL cannot bind a PASSWORD parameter. Send a SCRAM verifier rather

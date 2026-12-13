@@ -66,7 +66,7 @@ router.post('/', async (req: Request, res: Response) => {
     case 'customers/data_request':
     case 'customers/redact':
     case 'shop/redact':
-      return res.status(200).json({ status: 'received' });
+      return shopifyWebhookHandler(req, res);
 
     default:
       return res.status(200).json({ status: 'ignored' });

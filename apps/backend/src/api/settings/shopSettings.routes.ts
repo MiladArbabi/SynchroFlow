@@ -13,7 +13,12 @@ import {
   httpPatchPickRecoveryThreshold,
 } from './shopSettings.controller.js';
 
+import { listPrivacyRequests, downloadPrivacyReviewExport, retryPrivacyRequest } from '../shopify/shopifyPrivacy.service.js';
+
 const router = Router();
+router.get('/privacy-requests', authenticateToken, listPrivacyRequests);
+router.get('/privacy-requests/:id/review-export', authenticateToken, downloadPrivacyReviewExport);
+router.post('/privacy-requests/:id/retry', authenticateToken, retryPrivacyRequest);
 
 /**
  * SF-PICK-ASSIGN-01 — per-warehouse Pick recovery threshold (owner/admin,

@@ -614,6 +614,27 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
           })
           .returning('*');
 
+        // GH-1076 D05: before a reinstall clears uninstalled_at, make the ending
+        // installation period durable (idempotent; normally written by app/uninstalled).
+        const ending = await trx('shopify_app_installations')
+          .where({ shop_id: shopId, shop_domain: oauthContext.shopDomain })
+          .whereNotNull('uninstalled_at')
+          .first('id', 'uninstalled_at');
+        if (ending) {
+          // Only when this uninstalled period has no marker yet (a duplicate app/uninstalled
+          // re-stamps uninstalled_at but is not a new period).
+          await trx.raw(`INSERT INTO shopify_privacy_installation_markers (shop_id, installation_id, uninstalled_at)
+            SELECT :shopId, :installationId, :uninstalledAt
+            WHERE NOT EXISTS (SELECT 1 FROM shopify_privacy_installation_markers m
+              WHERE m.installation_id = :installationId AND m.uninstalled_at > COALESCE(
+                (SELECT max(e.event_time) FROM domain_events e
+                  WHERE e.shop_id = :shopId AND e.event_type = 'integration/sync_dispatch_requested'
+                    AND e.event_payload->>'installation_id' = CAST(:installationId AS text)
+                    AND e.event_payload->>'source' IN ('reconnect', 'install')), CAST('-infinity' AS timestamptz)))
+            ON CONFLICT (installation_id, uninstalled_at) DO NOTHING`,
+          { shopId, installationId: ending.id, uninstalledAt: ending.uninstalled_at });
+        }
+
         // Stable installation identity and lifecycle metadata; credentials persist separately.
         const [installation] = await trx('shopify_app_installations')
           .insert({

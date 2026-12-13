@@ -111,6 +111,9 @@ const HEAD = {
     'opening_inventory_recovery_capture_headers_no_delete',
     'opening_inventory_recovery_capture_headers_no_update',
     'opening_inventory_recovery_capture_headers_validate',
+    'privacy_erased_shop_write_fence',
+    'privacy_erased_shop_write_fence',
+    'privacy_erased_shop_write_fence',
     'shopify_recovery_inventory_syncs_enforce',
     'shopify_recovery_inventory_syncs_no_delete',
   ],
@@ -120,6 +123,11 @@ const HEAD = {
     `${HEADERS}:INSERT`, `${HEADERS}:SELECT`,
     `${SYNCS}:INSERT`, `${SYNCS}:SELECT`, `${SYNCS}:UPDATE`,
   ],
+};
+
+const RECONSTRUCTED_0228 = {
+  ...HEAD,
+  triggers: HEAD.triggers.filter((name) => name !== 'privacy_erased_shop_write_fence'),
 };
 
 const ABSENT = {
@@ -300,7 +308,7 @@ describe('S4-5 I4 — migration 0228 Shopify recovery inventory sync', () => {
         expect(await inSavepoint(trx, (sp) => migration0228.down(sp))).toEqual({ ok: true });
         expect(await schema0228(trx)).toEqual(ABSENT);
         expect(await inSavepoint(trx, (sp) => migration0228.up(sp))).toEqual({ ok: true });
-        expect(await schema0228(trx)).toEqual(HEAD);
+        expect(await schema0228(trx)).toEqual(RECONSTRUCTED_0228);
       });
     } finally {
       await expectHeadRestored();

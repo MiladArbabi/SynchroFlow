@@ -46,10 +46,13 @@ const RECONNECT_CORRECTION = '20261016150000_0215_harden_reconnect_and_priority_
 // independently defined postconditions replace its predecessor's:
 // GH-1068 T3-B (0216) evolves the finalizer; GH-1101 (0217) the dispatch claim;
 // GH-979 C (0220) adds the state-bound finalizer overload and recovery proof.
+// GH-1076 PRIVACY-FENCE-01 (0266) admits exactly one pinned domain_events
+// privacy trigger; every other 0220 reconnect check is unchanged.
 const SECURITY_EVOLUTIONS = [
   '20261018120000_0216_durable_shopify_sync_dispatch.js',
   '20261019120000_0217_shopify_manual_recovery.js',
   '20261021130000_0220_add_state_bound_shopify_reconnect_proof.js',
+  '20261222120000_0266_shopify_customer_redaction.js',
 ] as const;
 
 type SecurityAssertion = (connection: Knex) => Promise<void>;

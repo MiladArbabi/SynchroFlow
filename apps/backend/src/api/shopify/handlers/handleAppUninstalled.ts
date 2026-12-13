@@ -48,6 +48,13 @@ export async function handleAppUninstalled(
 ): Promise<boolean> {
   const now = new Date();
 
+  // GH-1076 D05: installations transitioning active -> uninstalled in this fence. Only real
+  // transitions are recorded, so a duplicate webhook never inflates the installation epoch.
+  const transitioning = (await trx('shopify_app_installations')
+    .where({ shop_id: shopId }).whereNull('uninstalled_at')
+    .modify(q => { if (pin) q.where({ id: pin.installationId, shop_domain: pin.shopDomain }); })
+    .select('id')).map(row => Number(row.id));
+
   // 1. Join the webhook transaction/savepoint; do not open an independent transaction.
   if (pin) {
     // Same T2 authority lock as the canonical fence (re-entrant), held through it.
@@ -70,6 +77,17 @@ export async function handleAppUninstalled(
     await ShopifyAppService.hardFenceAppUninstalled(shopId, trx, now, pin.shopDomain);
   } else {
     await ShopifyAppService.hardFenceAppUninstalled(shopId, trx, now);
+  }
+
+  if (transitioning.length > 0) {
+    const fenced = await trx('shopify_app_installations')
+      .where({ shop_id: shopId }).whereIn('id', transitioning).whereNotNull('uninstalled_at')
+      .select('id', 'uninstalled_at');
+    if (fenced.length > 0) {
+      await trx('shopify_privacy_installation_markers').insert(fenced.map(row => ({
+        shop_id: shopId, installation_id: row.id, uninstalled_at: row.uninstalled_at,
+      }))).onConflict(['installation_id', 'uninstalled_at']).ignore();
+    }
   }
 
   // 2. DB-only safety-net downgrade check

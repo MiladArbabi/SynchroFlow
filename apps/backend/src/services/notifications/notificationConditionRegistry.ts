@@ -1,6 +1,7 @@
 export type NotificationConditionKey =
   | 'orders_cannot_be_fulfilled'
-  | 'not_enough_stock_to_fulfill_orders';
+  | 'not_enough_stock_to_fulfill_orders'
+  | 'privacy_review_required';
 
 export type NotificationConditionUrgency =
   | 'critical'
@@ -9,7 +10,7 @@ export type NotificationConditionUrgency =
 
 export type NotificationConditionDefinition = Readonly<{
   key: NotificationConditionKey;
-  area: 'fulfillment' | 'inventory';
+  area: 'fulfillment' | 'inventory' | 'settings';
   merchantLabel: string;
   urgency: NotificationConditionUrgency;
   defaultEnabled: boolean;
@@ -32,6 +33,15 @@ const DEFINITIONS = Object.freeze({
       route: '/orders',
       label: 'Review orders',
     }),
+  } satisfies NotificationConditionDefinition),
+  privacy_review_required: Object.freeze({
+    key: 'privacy_review_required',
+    area: 'settings',
+    merchantLabel: 'Privacy request needs review',
+    urgency: 'critical',
+    defaultEnabled: true,
+    criticalInAppProtection: true,
+    action: Object.freeze({ route: '/account/settings', label: 'Review privacy request' }),
   } satisfies NotificationConditionDefinition),
   not_enough_stock_to_fulfill_orders: Object.freeze({
     key: 'not_enough_stock_to_fulfill_orders',

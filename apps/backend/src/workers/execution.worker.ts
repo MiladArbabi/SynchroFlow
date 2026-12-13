@@ -401,6 +401,7 @@ async function processExecutionMessage(
       'SHOPIFY_ALREADY_FULFILLED',
       'EXTERNAL_ORDER_ID_NOT_FOUND',
       'PROCEED_FULFILLMENT_RETIRED',
+      'PRIVACY_SHOP_ERASED',
     ]);
 
     if (SOFT_BLOCK_ERRORS.has((err as Error).message)) {

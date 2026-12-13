@@ -279,12 +279,13 @@ it('the state-bound wrapper validates roles and hash, delegates, then binds the 
   expect(wrapper).not.toMatch(/INSERT INTO public\.shopify_reconnect_recovery_proofs[^;]*token/);
 });
 
-it('the protected runner versions 0220 after 0217 without other changes to the evolution list', () => {
+it('the protected runner versions 0220 after 0217, then only the PRIVACY-FENCE-01 0266 evolution', () => {
   const list = block(read(RUNNER), 'const SECURITY_EVOLUTIONS = [', '] as const;');
   expect(list.match(/'[^']+\.js'/g)).toEqual([
     "'20261018120000_0216_durable_shopify_sync_dispatch.js'",
     "'20261019120000_0217_shopify_manual_recovery.js'",
     "'20261021130000_0220_add_state_bound_shopify_reconnect_proof.js'",
+    "'20261222120000_0266_shopify_customer_redaction.js'",
   ]);
 });
 

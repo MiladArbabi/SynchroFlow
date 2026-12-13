@@ -29,6 +29,7 @@ import { handleProductUpdated } from './handlers/handleProductUpdated.js';
 import { handleProductDeleted } from './handlers/handleProductDeleted.js';
 import { handleAppSubscriptionUpdate } from './handlers/handleAppSubscriptionUpdate.js';
 import { dispatchShopifyUninstallIngress } from './shopifyUninstallIngress.js';
+import { shopifyPrivacyWebhookHandler } from './shopifyPrivacy.service.js';
 
 /**
  * Shopify Webhook Route Registration
@@ -201,6 +202,10 @@ export async function shopifyWebhookHandler(
   req: Request,
   res: Response
 ) {
+  const topic = req.headers['x-shopify-topic'];
+  if (typeof topic === 'string' && ['customers/data_request', 'customers/redact', 'shop/redact'].includes(topic)) {
+    return shopifyPrivacyWebhookHandler(req, res);
+  }
   const envelope = ShopifyWebhookAdapter.toEnvelope(req);
   try {
     if (envelope.eventType === 'app/uninstalled') {

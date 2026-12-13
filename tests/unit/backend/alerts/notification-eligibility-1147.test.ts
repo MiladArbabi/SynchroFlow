@@ -8,12 +8,13 @@ import {
 } from 'api-src/services/notifications/notificationEligibility.service';
 
 describe('GH-1147 notification condition registry and eligibility', () => {
-  it('registers only the two approved condition definitions', () => {
+  it('registers the approved alert and privacy condition definitions', () => {
     const conditions = listNotificationConditions();
 
     expect(conditions.map((condition) => condition.key).sort()).toEqual([
       'not_enough_stock_to_fulfill_orders',
       'orders_cannot_be_fulfilled',
+      'privacy_review_required',
     ]);
 
     expect(getNotificationCondition('orders_cannot_be_fulfilled')).toEqual({
@@ -27,6 +28,16 @@ describe('GH-1147 notification condition registry and eligibility', () => {
         route: '/orders',
         label: 'Review orders',
       },
+    });
+
+    expect(getNotificationCondition('privacy_review_required')).toEqual({
+      key: 'privacy_review_required',
+      area: 'settings',
+      merchantLabel: 'Privacy request needs review',
+      urgency: 'critical',
+      defaultEnabled: true,
+      criticalInAppProtection: true,
+      action: { route: '/account/settings', label: 'Review privacy request' },
     });
 
     expect(getNotificationCondition('not_enough_stock_to_fulfill_orders')).toEqual({

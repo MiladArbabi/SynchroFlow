@@ -359,3 +359,34 @@ it('the 0220 epoch still refuses extra ownership, memberships and postcondition 
   await refused({ ...config(), phase: 'POST' }, h);
   expect(writes(h)).toEqual([]);
 });
+
+// GH-1076 PRIVACY-FENCE-01 — 0266 extends 0220 by exactly one pinned privacy trigger.
+const M0266 = '20261222120000_0266_shopify_customer_redaction.js';
+
+it('after 0266 is applied, the 0220 contract runs with only the privacy trigger admitted', async () => {
+  const h = harness(); h.state.ledger = [M0217, M0220, M0266];
+  expect((await run({ ...config(), phase: 'POST' }, h)).security).toBe('0266_PRIVACY_FENCE_VALIDATED');
+  expect(ownedAllowlist(h)).toEqual([[expect.stringContaining('text,text,text,text)'), OVERLOAD]]);
+  const all = h.calls.map(c => c.sql).join('\n');
+  for (const guard of ['RECONNECT_ROLE_OWNERSHIP_OR_MEMBERSHIP_INVALID', 'RECONNECT_INTENT_AUTHORITY_INVALID',
+    'RECONNECT_INTENT_TRIGGER_INVALID', 'STATE_BOUND_FINALIZER_AUTHORITY_INVALID',
+    'RECONNECT_RECOVERY_PROOF_AUTHORITY_INVALID', 'PRIVACY_FENCE_TRIGGER_INVALID',
+    'PRIVACY_EXECUTOR_GRANTS_INVALID', 'PRIVACY_EXECUTOR_FUNCTION_INVALID']) {
+    expect(all).toContain(guard);
+  }
+  expect(all).toContain("'privacy_domain_event_fence:public.privacy_event_write_fence:23:O']");
+  expect(all.match(/privacy_domain_event_fence:/g)).toHaveLength(1);
+  expect(writes(h)).toEqual([]);
+});
+
+it('an applied 0266 without its 0220 predecessor is refused', async () => {
+  const h = harness(); h.state.ledger = [M0217, M0266];
+  await refused({ ...config(), phase: 'POST' }, h);
+  expect(h.state.postchecks).toBe(0);
+});
+
+it('the 0266 epoch refuses postcondition drift', async () => {
+  const h = harness(); h.state.ledger = [M0217, M0220, M0266]; h.state.failPostcheck = true;
+  await refused({ ...config(), phase: 'POST' }, h);
+  expect(writes(h)).toEqual([]);
+});
