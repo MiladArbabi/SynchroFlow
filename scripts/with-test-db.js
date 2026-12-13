@@ -214,6 +214,8 @@ async function runLifecycle({ env = process.env, argv = process.argv.slice(2), d
     log = console.log,
     error = console.error,
   } = deps;
+  // Opt-in timing evidence (RC1 local runner only); default output stays exactly as contracted.
+  const timing = message => { if (env.SYNCHROFLOW_TEST_TIMING === "1") log(message); };
   const testDatabase = generateName();
 
   // Gate BEFORE any DB connection capable of destructive administration.
@@ -283,6 +285,7 @@ async function runLifecycle({ env = process.env, argv = process.argv.slice(2), d
     if (argv.includes('--provision-only')) return 0;
 
     log(`TEST_DB_MIGRATING=${testDatabase}`);
+    const migrationStarted = Date.now();
     const migrateEnv = buildChildEnv(testDatabase, env);
     const migrateResult = spawn(
       'npm',
@@ -295,6 +298,7 @@ async function runLifecycle({ env = process.env, argv = process.argv.slice(2), d
       throw new Error(`MIGRATION_FAILED: npm run migrate exited ${migrationExitCode}`);
     }
     log(`TEST_DB_MIGRATED=${testDatabase}`);
+    timing(`TEST_DB_TIMING migration_ms=${Date.now() - migrationStarted}`);
     await provision({ target, administrator: { user: env.PGMIGRATION_USER,
       password: env.PGMIGRATION_PASSWORD }, phase: 'POST' });
     const executor = new PgClient({ host: env.PGHOST, port: Number(env.PGPORT),
@@ -378,6 +382,7 @@ async function runLifecycle({ env = process.env, argv = process.argv.slice(2), d
     if (childCommand.length > 0) {
       const [cmd, ...args] = childCommand;
       const childEnv = buildChildEnv(testDatabase, env);
+      const childStarted = Date.now();
       const childResult = spawn(cmd, args, {
         cwd: REPO_ROOT,
         env: childEnv,
@@ -386,11 +391,13 @@ async function runLifecycle({ env = process.env, argv = process.argv.slice(2), d
       });
       if (childResult.error) throw childResult.error;
       childExitCode = childResult.status === null ? 1 : childResult.status;
+      timing(`TEST_DB_TIMING tests_ms=${Date.now() - childStarted}`);
     }
   } catch (err) {
     lifecycleError = err;
   } finally {
     let cleanupError = null;
+    const cleanupStarted = Date.now();
 
     try {
       if (created) {
@@ -431,6 +438,7 @@ async function runLifecycle({ env = process.env, argv = process.argv.slice(2), d
       cleanupError = err;
     } finally {
       await maintenance.end();
+      timing(`TEST_DB_TIMING cleanup_ms=${Date.now() - cleanupStarted}`);
     }
 
     if (lifecycleError) {
