@@ -193,6 +193,57 @@ Owner-ratified: 2026-12-11.
 Implementation deferred to S8.4.
 Do not interrupt current L4/L5 functional verification.
 
+### S8.4 decisions D01–D03 (owner-ratified 2026-12-13)
+
+Supersedes the single-column Pack presentation shipped in S2; restores the C4 two-panel desktop intent
+(`ship_operations_decision_contract.md` C4).
+
+- **D01 — Responsive Pack workspace.** Desktop: balanced equal-weight two panels, consistent with Stow and Pick.
+  Left: persistent contents ledger, quantity progress, parcel allocations and compact package cards. Right: active
+  product, actionable identifiers, progress, scanner and contextual controls. Mobile/tablet: existing responsive
+  execution patterns, contextual drawers and progressive disclosure. Reuse ExecutionSessionShell, ScannerField,
+  PackParcelLedger, ExecutionStageRail and existing Stow/Pick components and tokens; no parallel framework.
+- **D02 — Active product presentation.** One large image for the next suggested active product; brief green
+  confirmation of the last verified scan; unrestricted scan order and authoritative server verification preserved;
+  one compact thumbnail per non-active product variant (completed green, pending neutral); no duplicate active
+  thumbnail; no strip for single-product orders; repeated units as quantity progress; actionable identifiers
+  (barcode, SKU, verified LSU where applicable).
+- **D03 — Contextual entry and layout acceptance.** Single-order batches open Pack directly through the existing
+  guarded open(); multi-order batches open a scan-ready workspace; custody, recovery, takeover, entitlement and
+  order-identification safeguards preserved. Outbound, Problem Center and Ops Console change only where browser
+  measurement demonstrates noncompliance.
+- Binding: responsive, scroll-free normal execution without horizontal overflow; no clipping, distortion, reduced
+  text or undersized targets to force fit; scanner and essential controls always visible; bounded internal scrolling
+  allowed only for exceptionally large contents while the workspace stays stationary. Frontend only.
+- **D04 — Adaptive short-height layouts (owner-ratified 2026-12-13).** On short viewports (≤680px high) Pack gives
+  priority to scanner, product identity, quantity progress and essential controls over decorative imagery: the hero
+  image yields, thumbnails compact, and the redundant "Scan next" and "To verify" lines yield (the scanner prompt
+  carries the method). Phone landscape (≤520px high, ≥640px wide, below md) reuses the two-panel workspace with
+  the persistent ledger, which replaces the thumbnails and active-package line. The quantity/unreadable-barcode row
+  moves into the footer. Nothing is clipped to force fit.
+- **D05 — Authoritative variant barcode in Pack reads (owner-ratified 2026-12-13).** The Pack order-open and LSU
+  free-scan line reads expose `barcode` through the existing vetted display rule (`PICK_DISPLAY_BARCODE_SQL`:
+  tenant-bound, null when absent, internal-prefixed, a location code or ambiguous). Display only; it is never
+  verification evidence. Pack still resolves the scanned value server-side (UQ-07). No migration, identity logic or
+  mutation.
+
+#### S8.4 acceptance record (local, 2026-12-13)
+- Unit: `pack-ux-alignment-s84` (new, 14) plus updated Pack suites. The 69-suite / 568-test Pack/WMS UI regression
+  passed before D04/D05. After D04/D05, the changed-component suites pass 70/70 and WMS module `tsc` exits 0.
+- Browser (real Vite build and auth against local synchroflow_s8_qa; Pack endpoints answered by contract fixtures,
+  because the QA database has no pick batches; Pack writes intercepted, 0 database writes). Evidence under
+  ~/Codes/s8-acceptance-evidence/SF-S8.4-LAYOUT-ACCEPTANCE-R{1..7}. Normal Pack execution has no vertical or
+  horizontal workspace overflow, with scanner, identity, quantity and controls visible, at 1920×1080, 1440×900,
+  1280×720, 768×1024, 1024×768 and 390×844 (R3), and at 360×640, 844×390 and 1440×900 (R7) across the
+  single-product, multi-product, multi-parcel-resumed and 14-line scenarios. D03 single-order direct open and the
+  multi-order scan-ready entry pass at 1440×900 and 390×844.
+- G8: Outbound, Problem Center and Ops Console have 0px page-level overflow at all 8 viewports; no defect, no change.
+- D05 read contract: `pack-line-identity-f10` integration was extended (real barcode, null, and a suppressed
+  LSU-prefixed value). Not executed locally: the disposable-PostgreSQL harness requires the isolated runner
+  (#1360 scope). A read-only execution of the controller SQL against synchroflow_s8_qa as `sf_app` under RLS
+  confirmed tenant isolation and nullability; the QA lines carry no barcodes, so no positive case was observed.
+  The f10 suite must run in Release B certification.
+
 ## Correction — Same-variant mixed LSU/legacy stock (SF-PICK-ADAPTIVE-001)
 
 Owner-ratified: 2026-12-11.

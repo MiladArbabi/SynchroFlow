@@ -1,6 +1,7 @@
 /**
  * SF-PACK-UX-1337 (B) — visual scan progression.
- * - The latest server-verified unit is the hero (green border); all others are thumbnails.
+ * - S8.4 D02: the next suggested product is the hero (with quantity progress); each other product is one thumbnail;
+ *   the latest server-verified scan is confirmed in green.
  * - Verified thumbnails keep a check; unverified ones are visually distinct.
  * - Identity is the order line the verified unit counted toward — correct even when two lines share a SKU.
  * - Only authoritative results move progress (a refused scan changes nothing).
@@ -53,40 +54,39 @@ describe('model', () => {
 });
 
 describe('PackSessionPage gallery', () => {
-  // SF-SHIP-S2 single flow: before any verification the hero is the next unit to scan (unverified, grey border).
-  it('before any verification: every unit is an unverified thumbnail; the hero is the next unit to scan', () => {
+  // S8.4 D02: the hero is the next suggested product with quantity progress; other products are one thumbnail each.
+  it('before any verification: the hero is the next product; every other product is one unverified thumbnail', () => {
     setup(jest.fn());
     expect(screen.getByTestId('pack-unit-hero')).toHaveAttribute('data-verified', 'false');
     expect(screen.getByTestId('pack-unit-hero')).toHaveTextContent(/scan next/i);
-    expect(thumbs().map((t) => t.getAttribute('data-verified'))).toEqual(['false', 'false', 'false']);
+    expect(screen.getByTestId('pack-unit-hero-qty')).toHaveTextContent('0 of 2');
+    expect(thumbs().map((t) => [t.getAttribute('data-line-id'), t.getAttribute('data-verified')])).toEqual([['line-blue', 'false']]);
     expect(screen.getByTestId('pack-unit-progress')).toHaveAttribute('aria-label', '0 of 3 units verified');
   });
 
-  it('latest verified unit becomes the hero; earlier verified units keep green + check; identity by line, not SKU', async () => {
+  it('each verification is confirmed in green by its own line (not SKU); completed products turn green', async () => {
     const onPackFreeScan = jest.fn()
       .mockResolvedValueOnce(after(0, 1, 'LSU-blue0001', 'Blue'))
       .mockResolvedValueOnce(after(1, 1, 'LSU-red00001', 'Red'));
     setup(onPackFreeScan);
 
     await scan('LSU-blue0001');
-    let hero = screen.getByTestId('pack-unit-hero');
-    expect(hero).toHaveAttribute('data-line-id', 'line-blue');
-    expect(within(hero).getByTestId('pack-unit-hero-title')).toHaveTextContent('Blue Mug'); // shared SKU, still correct
-    expect(hero).toHaveTextContent('LSU-blue0001');
-    expect(hero.querySelector('img')).toBeNull(); // image fallback (icon)
-    // SF-SHIP-S2: thumbnails show EVERY unit (the hero's own slot is marked active).
-    expect(thumbs().filter((t) => t.getAttribute('data-verified') === 'true')).toHaveLength(1);
-    expect(thumbs().filter((t) => t.getAttribute('data-active') === 'true')).toHaveLength(1);
+    expect(screen.getByTestId('pack-unit-confirmation')).toHaveTextContent('Blue Mug'); // shared SKU, still correct
+    expect(screen.getByTestId('pack-unit-confirmation')).toHaveTextContent('LSU-blue0001');
+    expect(screen.getByTestId('pack-unit-hero')).toHaveAttribute('data-line-id', 'line-red');
+    const blueThumb = thumbs()[0];
+    expect(blueThumb).toHaveAttribute('data-line-id', 'line-blue');
+    expect(blueThumb).toHaveAttribute('data-verified', 'true');
+    expect(within(blueThumb).getByLabelText('verified')).toBeInTheDocument();
+    expect(blueThumb.querySelector('img')).toBeNull(); // image fallback (icon)
 
     await scan('LSU-red00001');
-    hero = screen.getByTestId('pack-unit-hero');
-    expect(hero).toHaveAttribute('data-line-id', 'line-red');
-    expect(within(hero).getByTestId('pack-unit-hero-title')).toHaveTextContent('Red Mug');
+    expect(screen.getByTestId('pack-unit-confirmation')).toHaveTextContent('Red Mug');
+    const hero = screen.getByTestId('pack-unit-hero');
+    expect(hero).toHaveAttribute('data-line-id', 'line-red'); // 1 of 2: still the next suggestion
+    expect(within(hero).getByTestId('pack-unit-hero-qty')).toHaveTextContent('1 of 2');
     expect(hero.querySelector('img')).toHaveAttribute('src', 'https://img.test/red.png');
-    const verified = thumbs().filter((t) => t.getAttribute('data-verified') === 'true');
-    expect(verified).toHaveLength(2); // the earlier Blue unit + the hero's Red unit
-    verified.forEach((t) => expect(within(t).getByLabelText('verified')).toBeInTheDocument());
-    expect(thumbs().filter((t) => t.getAttribute('data-verified') === 'false')).toHaveLength(1);
+    expect(screen.getByTestId('pack-unit-progress')).toHaveAttribute('aria-label', '2 of 3 units verified');
   });
 
   it('a refused scan never moves progress (authoritative only)', async () => {

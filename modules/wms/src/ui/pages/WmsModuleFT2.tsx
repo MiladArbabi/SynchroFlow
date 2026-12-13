@@ -1641,6 +1641,8 @@ export interface PackFreeScanResult {
     quantity: number;
     image_url: string | null;
     sku: string | null;
+    /** S8.4 D05: display-only vetted product barcode; null when absent or ambiguous. Never sent as evidence. */
+    barcode?: string | null;
     packed_quantity: number;
     packable_quantity: number;
     pack_scanned: boolean;

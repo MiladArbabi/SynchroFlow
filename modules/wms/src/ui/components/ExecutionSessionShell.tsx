@@ -225,7 +225,8 @@ export function ExecutionSessionShell({
               gap: { xs: 1.5, md: 2 },
               minWidth: 0,
               ...(hasDesktopMapColumn && {
-                p: { md: 2, lg: 3 },
+                // xs/sm padding only matters to callers that opt into two panels below md (Pack short landscape).
+                p: { xs: 1.5, md: 2, lg: 3 },
                 justifyContent: fill ? 'flex-start' : 'space-between',
                 border: '1px solid var(--rule)',
                 borderRadius: '12px',

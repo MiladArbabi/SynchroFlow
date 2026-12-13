@@ -67,6 +67,7 @@ export default function PackOrderPicker({ batchId, onFetchOrders, onOpenOrder, r
   const [openError, setOpenError] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const resumedRef = useRef(false);
+  const autoOpenedRef = useRef(false);
   const actionBusyRef = useRef(false);
   const [authorizing, setAuthorizing] = useState<PackQueueOrder | null>(null);
   const [assignees, setAssignees] = useState<Array<{ user_id: number; first_name: string | null; last_name: string | null }>>([]);
@@ -133,6 +134,27 @@ export default function PackOrderPicker({ batchId, onFetchOrders, onOpenOrder, r
     }
   };
 
+  // One derivation of a row's availability, shared by the list and single-order entry.
+  const availability = (order: PackOrder) => {
+    const row = queue?.find((q) => q.lasyncro_order_id === order.lasyncro_order_id);
+    const peer = row?.session_state === 'held_by_other' || row?.session_state === 'takeover_eligible';
+    const state = row ? (row.packable && row.pack_state === 'ready' ? 'selectable' : 'held') : orderState(order);
+    const decisionOnly = state === 'held' && !!row;
+    return { row, peer, state, decisionOnly, canOpen: !peer && (state === 'selectable' || decisionOnly) };
+  };
+
+  // S8.4 D03: a single-order batch opens Pack directly — once, through the same guarded open(). Held, packed,
+  // decision-only and peer-held orders stay explicit; a resume target wins; a refusal stays here with its reason.
+  useEffect(() => {
+    if (autoOpenedRef.current || resumeOrderId || disabled || !readsReady || !orders || orders.length !== 1) return;
+    const only = orders[0];
+    const a = availability(only);
+    if (onFetchQueue && !a.row) return;
+    if (a.peer || a.state !== 'selectable') return;
+    autoOpenedRef.current = true;
+    void open(only.lasyncro_order_id);
+  }, [readsReady, orders, queue, resumeOrderId, disabled]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Refresh recovery: re-open the persisted order exactly once.
   useEffect(() => {
     if (!resumeOrderId || resumedRef.current || !readsReady) return;
@@ -168,11 +190,7 @@ export default function PackOrderPicker({ batchId, onFetchOrders, onOpenOrder, r
       {orders && (
         <Box component="ul" aria-label="Orders in this batch" sx={{ listStyle: 'none', p: 0, m: 0, mt: 1 }}>
           {orders.filter((o) => !onFetchQueue || queue?.some((q) => q.lasyncro_order_id === o.lasyncro_order_id)).map((order) => {
-            const row = queue?.find((q) => q.lasyncro_order_id === order.lasyncro_order_id);
-            const peer = row?.session_state === 'held_by_other' || row?.session_state === 'takeover_eligible';
-            const state = row ? (row.packable && row.pack_state === 'ready' ? 'selectable' : 'held') : orderState(order);
-            const decisionOnly = state === 'held' && !!row;
-            const canOpen = !peer && (state === 'selectable' || decisionOnly);
+            const { row, peer, state, decisionOnly, canOpen } = availability(order);
             const units = order.line_items.reduce((n, li) => n + li.quantity, 0);
             const needsLsu = order.line_items.some((li) => (li.lsu_outstanding_quantity ?? (li.has_tracked_unit ? 1 : 0)) > 0);
             const label = `Order ${order.external_order_id}`;

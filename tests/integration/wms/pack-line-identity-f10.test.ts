@@ -93,6 +93,10 @@ async function fixture() {
       ...template, lasyncro_variant_id: largeId, sku: null, title: 'Large', barcode: null, lasyncro_barcode: null,
       created_at: new Date(), updated_at: new Date(),
     });
+    // S8.4 D05: explicit display barcodes — a real product barcode, a nullable one (Large above) and an
+    // LSU-shaped value that the vetted display rule must suppress.
+    await trx('variants').where({ shop_id: A.shopId, lasyncro_variant_id: mcs.lasyncro_variant_id }).update({ barcode: '4006381333931' });
+    await trx('variants').where({ shop_id: A.shopId, lasyncro_variant_id: wbe.lasyncro_variant_id }).update({ barcode: 'LSU-NOTAPRODUCT' });
   });
 
   const lines: LineSpec[] = [
@@ -194,14 +198,14 @@ async function fixture() {
 const identity = (items: any[]) => [...items]
   .sort((x, y) => String(x.lasyncro_line_item_id).localeCompare(String(y.lasyncro_line_item_id)))
   .map((l) => ({ id: l.lasyncro_line_item_id, variant: l.lasyncro_variant_id, quantity: Number(l.quantity),
-    product_title: l.product_title, variant_title: l.variant_title, sku: l.sku }));
+    product_title: l.product_title, variant_title: l.variant_title, sku: l.sku, barcode: l.barcode }));
 
 function expected(f: Awaited<ReturnType<typeof fixture>>) {
-  const byKey: Record<string, { product_title: string; variant_title: string | null; sku: string | null }> = {
-    mcs_default: { product_title: 'Merino Crew Sweater', variant_title: 'Default Title', sku: 'MCS-001' },
-    mcs_large: { product_title: 'Merino Crew Sweater', variant_title: 'Large', sku: null },
-    mcs_shared: { product_title: 'Merino Crew Sweater', variant_title: 'Default Title', sku: 'MCS-001' },
-    foreign_catalog: { product_title: 'Fallback line title', variant_title: 'Default Title', sku: 'WBE-003' },
+  const byKey: Record<string, { product_title: string; variant_title: string | null; sku: string | null; barcode: string | null }> = {
+    mcs_default: { product_title: 'Merino Crew Sweater', variant_title: 'Default Title', sku: 'MCS-001', barcode: '4006381333931' },
+    mcs_large: { product_title: 'Merino Crew Sweater', variant_title: 'Large', sku: null, barcode: null },
+    mcs_shared: { product_title: 'Merino Crew Sweater', variant_title: 'Default Title', sku: 'MCS-001', barcode: '4006381333931' },
+    foreign_catalog: { product_title: 'Fallback line title', variant_title: 'Default Title', sku: 'WBE-003', barcode: null },
   };
   return identity(f.lines.map((l) => ({ lasyncro_line_item_id: f.lineIds[l.key], lasyncro_variant_id: l.variantId,
     quantity: l.quantity, ...byKey[l.key] })));

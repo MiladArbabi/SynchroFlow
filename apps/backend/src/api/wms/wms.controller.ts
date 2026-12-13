@@ -1566,7 +1566,10 @@ async function buildPackOrderContext(
       .where({ 'oli.lasyncro_order_id': orderId })
       .select('oli.lasyncro_line_item_id', 'oli.lasyncro_variant_id',
         trx.raw('COALESCE(p.title, oli.title) as product_title'), 'v.title as variant_title',
-        'oli.quantity', 'v.image_url', 'v.sku'),
+        'oli.quantity', 'v.image_url', 'v.sku',
+        // S8.4 D05: display-only vetted product barcode (same rules as Pick; null when ambiguous or absent).
+        // Never verification evidence — Pack still resolves the scanned value server-side (UQ-07).
+        trx.raw(PICK_DISPLAY_BARCODE_SQL, pickDisplayBarcodeBindings(shopId))),
     trx('order_shipment_tracking').where({ lasyncro_order_id: orderId, shop_id: shopId }).first('id'),
     trx('barcode_print_jobs')
       .where({ shop_id: shopId, lasyncro_order_id: orderId, label_type: 'invoice' })
@@ -2893,6 +2896,8 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
               'oli.quantity',
               'v.image_url',
               'v.sku',
+              // S8.4 D05: display-only vetted product barcode (see the order-open read).
+              trx.raw(PICK_DISPLAY_BARCODE_SQL, pickDisplayBarcodeBindings(shopId)),
             ),
 
           trx('order_shipment_tracking')
