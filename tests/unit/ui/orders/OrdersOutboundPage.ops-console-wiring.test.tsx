@@ -124,7 +124,7 @@ function renderInShell() {
   );
 }
 
-const findPrimary = () => screen.findByRole('region', { name: /shipped orders/i });
+const findPrimary = () => screen.findByRole('region', { name: /outbound orders/i });
 const queryRail = () => screen.queryByRole('region', { name: /shipping state/i });
 
 describe('OUTBOUND SLICE A: Ops Console closed', () => {

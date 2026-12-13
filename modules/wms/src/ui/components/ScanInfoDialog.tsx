@@ -169,6 +169,10 @@ function ScanInfoSession({ lookup, onClose, suspended = false, isContextCurrent,
     } else if (!busy && !waiting) restoreFocus();
   }, [suspended, busy, waiting]);
   const close = () => { epoch.current++; pending.current = false; alive.current = false; onClose(); };
+  // S8.1 B3 — an active scanner surface is not dismissed by a stray pointer
+  // press outside it (e.g. on the topnav Free Scan trigger behind the
+  // backdrop). Close and Escape still close it.
+  const closeUnlessBackdrop = (_event?: unknown, reason?: string) => { if (reason !== 'backdropClick') close(); };
   const pauseLookup = () => {
     epoch.current++;
     pending.current = false;
@@ -290,7 +294,7 @@ function ScanInfoSession({ lookup, onClose, suspended = false, isContextCurrent,
     else if (target.closest('button[aria-label="Close"]')) focusOwner.current = 'close';
     else if (target.getAttribute('role') === 'dialog') restoreFocus();
   }}>
-    <EntityDetailModal entityId={suspended ? null : 'scan-info'} title="Scan Info" onClose={close} maxWidth="md">
+    <EntityDetailModal entityId={suspended ? null : 'scan-info'} title="Scan Info" onClose={closeUnlessBackdrop} maxWidth="md">
       <TextField inputRef={input} autoFocus={!suspended && focusOwner.current === 'scanner'} fullWidth label="Scan Info barcode" placeholder="Scan a barcode, SKU, LSU or location"
         value={value} onChange={event => setValue(event.target.value)} disabled={busy || suspended || waiting} autoComplete="off"
         helperText={waiting ? 'Waiting for connection. Scan preserved.' : busy ? 'Looking up identifier…' : 'Scanner ready · scan or enter an identifier and press Enter'}

@@ -229,7 +229,7 @@ async function expectLedgerRequest(expected: Expected) {
 const SEARCH_LABEL = /search by order number, sku,? (or|and) customer/i;
 const CONTROL_ROLES = ['button', 'radio', 'tab', 'option', 'checkbox', 'menuitemradio'] as const;
 
-const findPrimary = () => screen.findByRole('region', { name: /shipped orders/i });
+const findPrimary = () => screen.findByRole('region', { name: /outbound orders/i });
 
 /** Clicks the single filter / pagination control with this exact visible name,
  *  scoped to the Shipped Orders primary (the rail also says "Missing tracking"). */

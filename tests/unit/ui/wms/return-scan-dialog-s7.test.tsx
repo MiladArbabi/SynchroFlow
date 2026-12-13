@@ -25,3 +25,19 @@ test('explicit return intake selects a package before opening inspection', async
   await waitFor(() => expect(opened).toHaveBeenCalledWith(expect.objectContaining({ returnJobId: 'two' })));
   expect(mockScan).toHaveBeenLastCalledWith({ scannedValue: 'LSO-RETURN', returnJobId: 'two' });
 });
+
+test('shipped unit scan preserves the resolved job and refuses another operator claim', async () => {
+  const opened = jest.fn();
+  mockScan.mockReset();
+  mockScan.mockResolvedValueOnce({ returnJobId: 'claimed-job', status: 'in_progress', claimedByOther: true });
+  mockScan.mockResolvedValueOnce({ returnJobId: 'own-job', status: 'in_progress', claimedByOther: false });
+  render(<ReturnScanDialog onClose={jest.fn()} onResolved={opened} />);
+  const input = screen.getByLabelText('Invoice or unit barcode');
+  fireEvent.change(input, { target: { value: 'LSU-SHIPPED' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Scan' }));
+  expect(await screen.findByText('This return is already claimed by another operator.')).toBeInTheDocument();
+  expect(opened).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Scan' }));
+  await waitFor(() => expect(opened).toHaveBeenCalledWith(expect.objectContaining({ returnJobId: 'own-job' })));
+  expect(mockScan).toHaveBeenCalledWith({ scannedValue: 'LSU-SHIPPED', returnJobId: undefined });
+});

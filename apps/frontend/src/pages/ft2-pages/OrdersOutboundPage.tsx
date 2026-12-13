@@ -14,7 +14,7 @@
 // and no handoff / label execution surfaces.
 //
 // RULES: No alpha(). No useTheme(). No fontFamily overrides. 1px borders. 12px inner cards, 14px table.
-import { useMemo, useState, useCallback, ReactNode, ChangeEvent } from 'react';
+import { useMemo, useState, useCallback, useRef, useLayoutEffect, ReactNode, ChangeEvent } from 'react';
 import { EntityDetailModal, FilterChipGroup, OperationalContextShell } from '@lasyncro/shared/ui';
 import { OrderDetailModalBody } from 'pages/orders/OrderDetailModalBody';
 import { useBulkSetPriority } from '../wms/useOrderPool';
@@ -31,7 +31,9 @@ import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { ModuleTabBar } from '../../components/ModuleTabBar';
 import { ORDERS_MODULE_TABS } from './ordersModuleTabs';
 import { axiosInstance } from 'api/axiosConfig';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { shippingProblemKind } from '../alerts/alertDeepLink';
+import { getSessionGeneration } from '../../utils/authStore';
 
 // ─── TYPES ────────────────────────────────────────────
 /** Row of GET /api/v1/orders/outbound — physically shipped orders. */
@@ -39,6 +41,12 @@ interface OutboundOrder {
   lasyncro_order_id: string;
   external_order_id: string | null;
   shipped_at: string;
+  dispatch_status?: 'packed' | 'partially_shipped' | 'shipped';
+  dispatch_readiness?: 'dispatched' | 'no_closed_parcels' | 'test_label_blocked' | 'handover_available';
+  departed_count?: number;
+  parcels?: Array<{ parcel_id: string; sequence: number; departed_at: string | null; departure_source: string | null;
+    tracking_number: string | null; carrier: string | null; latest_status: string | null;
+    latest_event_at: string | null; monitoring: 'monitored' | 'unknown' | 'unavailable' }>;
   total_price: string;
   currency: string;
   tracking_number: string | null;
@@ -52,6 +60,7 @@ interface OutboundOrder {
   delivered_count?: number;
   tracking_monitoring?: 'monitored' | 'partial' | 'unknown' | 'unavailable';
   has_shipping_alert?: boolean;
+  shipping_alerts?: Array<{ alert_type: string; alert_key: string }>;
 }
 
 /** Period-scoped Shipping State summary. Never narrowed by state, q or page. */
@@ -84,11 +93,13 @@ interface CarrierSettingsResponse {
 // ─── HOOK ─────────────────────────────────────────────
 type SortField = 'shipped_at';
 type SortDir   = 'asc' | 'desc';
-type OutboundState = 'all' | 'needs_action' | 'missing_tracking' | 'in_transit' | 'delivered';
+type OutboundState = 'all' | 'ready_to_dispatch' | 'partially_dispatched' | 'needs_action' | 'missing_tracking' | 'in_transit' | 'delivered';
 type OutboundPeriod = 'week' | 'month' | 'all';
 
 const STATE_OPTIONS: { key: OutboundState; label: string }[] = [
   { key: 'all', label: 'All' },
+  { key: 'ready_to_dispatch', label: 'Awaiting handover' },
+  { key: 'partially_dispatched', label: 'Partially dispatched' },
   { key: 'needs_action', label: 'Needs action' },
   { key: 'missing_tracking', label: 'Missing tracking' },
   { key: 'in_transit', label: 'In transit' },
@@ -289,6 +300,7 @@ function StateMetric({ label, value, tone = 'neutral' }: { label: string; value:
 // ─── MAIN ─────────────────────────────────────────────
 export default function OrdersOutboundPage() {
   const navigate = useNavigate();
+  const [routeParams, setRouteParams] = useSearchParams();
   const { state: { isOpsConsoleOpen } } = useConfig();
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10);
@@ -304,8 +316,30 @@ export default function OrdersOutboundPage() {
   // (entity-detail-modal-playbook.md §2). OrderDetailPage.tsx removed 2026-07-11
   // (ISS-OD-01) — modal is now the single order detail surface.
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const requestedOrderId = routeParams.get('orderId');
+  const requestedParcelId = routeParams.get('parcelId');
+  const requestedExceptionKey = routeParams.get('exceptionKey');
+  const activeOrderId = selectedOrderId ?? requestedOrderId;
+  const detail = useQuery<{ order: OutboundOrder }>({
+    queryKey: ['orders', 'outbound', 'detail', getSessionGeneration(), activeOrderId],
+    queryFn: async () => (await axiosInstance.get(`/api/v1/orders/outbound/${encodeURIComponent(activeOrderId!)}`)).data,
+    enabled: !!activeOrderId,
+    refetchInterval: activeOrderId ? 30_000 : false,
+  });
+  // Keep the shared modal callback stable while using the latest route context.
+  const closeRouteRef = useRef({ requestedOrderId, setRouteParams });
+  useLayoutEffect(() => {
+    closeRouteRef.current = { requestedOrderId, setRouteParams };
+  }, [requestedOrderId, setRouteParams]);
+
   const handleCloseOrderDetail = useCallback(() => {
     setSelectedOrderId(null);
+    const route = closeRouteRef.current;
+    if (route.requestedOrderId) route.setRouteParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete('orderId'); next.delete('parcelId'); next.delete('exceptionKey');
+      return next;
+    }, { replace: true });
   }, []);
   const [modalTitle, setModalTitle] = useState('');
   const [modalSubtitle, setModalSubtitle] = useState<string | undefined>(undefined);
@@ -418,7 +452,7 @@ export default function OrdersOutboundPage() {
               Outbound
             </Typography>
             <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>
-              Shipped orders, tracking and carrier state after fulfillment
+              Dispatch readiness, parcels, tracking and carrier state
             </Typography>
           </Box>
 
@@ -457,7 +491,7 @@ export default function OrdersOutboundPage() {
             <Box
               component="section"
               role="region"
-              aria-label="Shipped orders"
+              aria-label="Outbound orders"
               sx={{ minWidth: 0, height: { lg: '100%' }, display: 'flex', flexDirection: 'column' }}
             >
 
@@ -471,7 +505,7 @@ export default function OrdersOutboundPage() {
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, mb: 2, flexShrink: 0 }}>
           <Box>
             <Typography sx={{ fontSize: 13, fontWeight: 500, color: 'var(--ink)', mb: 0.25 }}>
-              Shipped orders
+              Outbound orders
             </Typography>
 
           <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 1 }}>
@@ -517,7 +551,7 @@ export default function OrdersOutboundPage() {
             >
               {([
                 { label: 'Order',    field: null },
-                { label: 'Shipped',  field: 'shipped_at' },
+                { label: 'Entered Outbound',  field: 'shipped_at' },
                 { label: 'Tracking', field: null },
                 { label: 'Carrier',  field: null },
                 { label: 'Live status', field: null },
@@ -553,7 +587,7 @@ export default function OrdersOutboundPage() {
             <Box sx={{ px: 3, py: 6, textAlign: 'center' }}>
               <Package size={32} style={{ opacity: 0.2, marginBottom: 8 }} />
               <Typography sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-4)' }}>
-                {isUnfiltered ? 'No shipped orders yet.' : 'No orders match these filters.'}
+                {isUnfiltered ? 'No outbound orders yet.' : 'No orders match these filters.'}
               </Typography>
             </Box>
           )}
@@ -584,6 +618,12 @@ export default function OrdersOutboundPage() {
                   </Typography>
                   <Typography sx={{ fontSize: 11, fontWeight: 300, color: 'var(--ink-4)', mt: 0.25 }}>
                     {fmtMoney(order.total_price, order.currency, locale)}
+                  </Typography>
+                  <Typography sx={{ fontSize: 11, color: 'var(--ink-3)' }}>
+                    {order.dispatch_status === 'packed' ? 'Awaiting handover'
+                      : order.dispatch_status === 'partially_shipped' ? 'Partially dispatched'
+                      : 'Dispatched'}
+                    {order.parcel_count ? ` · ${order.departed_count ?? 0}/${order.parcel_count} parcels departed` : ''}
                   </Typography>
                 </Box>
 
@@ -817,16 +857,55 @@ export default function OrdersOutboundPage() {
         reportIds={['orders-outbound']}
       />
       <EntityDetailModal
-        entityId={selectedOrderId}
+        entityId={activeOrderId}
         onClose={handleCloseOrderDetail}
         title={modalTitle}
         subtitle={modalSubtitle}
         maxWidth="md"
         footerActions={modalFooter}
       >
-        {selectedOrderId && (
+        {activeOrderId && (<>
+          <Box component="section" aria-label="Outbound parcels" sx={{ p: 2, borderBottom: '1px solid var(--rule)' }}>
+            <Typography sx={{ fontWeight: 600, mb: 1 }}>Parcel status</Typography>
+            {detail.isLoading && <Typography role="status">Checking parcel status…</Typography>}
+            {detail.isError && <Typography role="alert">Parcel status unavailable.</Typography>}
+            {detail.data?.order && <Typography sx={{ mb: 1 }}>
+              {detail.data.order.dispatch_status === 'packed' ? 'Awaiting handover' :
+                detail.data.order.dispatch_status === 'partially_shipped' ? 'Partially dispatched' : 'Dispatched'}
+              {' · '}{(detail.data.order.parcel_count ?? 0) > 0
+                ? `${detail.data.order.departed_count ?? 0}/${detail.data.order.parcel_count} parcels departed`
+                : 'Parcel history unavailable'}
+            </Typography>}
+            {detail.data?.order && detail.data.order.dispatch_status !== 'shipped' && <Typography sx={{ mb: 1 }}>
+              {detail.data.order.dispatch_readiness === 'handover_available' ? 'Closed packages await physical handover confirmation.'
+                : detail.data.order.dispatch_readiness === 'test_label_blocked' ? 'Test label blocks dispatch.'
+                : 'No closed packages available for handover.'}
+            </Typography>}
+            {detail.data?.order.parcels?.map(parcel => <Box key={parcel.parcel_id}
+              data-parcel-id={parcel.parcel_id}
+              sx={{ p: 1, mb: 0.75, border: '1px solid', borderColor: requestedParcelId === parcel.parcel_id ? 'var(--accent)' : 'var(--rule)', borderRadius: '8px' }}>
+              <Typography sx={{ fontWeight: 500 }}>Package {parcel.sequence}</Typography>
+              <Typography>{parcel.departed_at ? `Departed · ${parcel.departure_source ?? 'verified evidence'}` : 'Awaiting handover'}</Typography>
+              <Typography>{parcel.tracking_number ? `Tracking ${parcel.tracking_number}` : 'Tracking not recorded'}</Typography>
+              <Typography>{parcel.latest_status ?? 'Carrier status unknown'} · {parcel.monitoring === 'monitored' ? 'Monitored' : parcel.monitoring === 'unknown' ? 'Awaiting tracking updates' : 'No live tracking'}</Typography>
+            </Box>)}
+            {detail.data?.order.shipping_alerts?.map(alert => {
+              const kind = shippingProblemKind(alert.alert_type);
+              if (!kind) return null;
+              const params = new URLSearchParams({ orderId: activeOrderId, shippingKind: kind,
+                exceptionKey: alert.alert_key });
+              const parcelId = /^shipment_monitoring:([0-9a-f-]{36}):/.exec(alert.alert_key)?.[1];
+              if (parcelId) params.set('parcelId', parcelId);
+              return <Box component="button" type="button" key={alert.alert_key}
+                onClick={() => navigate(`/problem-center?${params}`)}
+                aria-current={requestedExceptionKey === alert.alert_key ? 'true' : undefined}
+                sx={{ display: 'block', mt: 1, p: 0, border: 0, bgcolor: 'transparent', color: 'var(--accent-text)', cursor: 'pointer', fontWeight: requestedExceptionKey === alert.alert_key ? 700 : 400 }}>
+                Resolve {alert.alert_type.replace(/_/g, ' ')} in Problem Center →
+              </Box>;
+            })}
+          </Box>
           <OrderDetailModalBody
-              orderId={selectedOrderId}
+              orderId={activeOrderId}
               onTitleReady={setModalTitle}
               onSubtitleReady={setModalSubtitle}
               onNavigateToOrder={setSelectedOrderId}
@@ -834,7 +913,7 @@ export default function OrdersOutboundPage() {
               onPriorityFlag={onPriorityFlag}
               onClose={handleCloseOrderDetail}
             />
-        )}
+        </>)}
       </EntityDetailModal>
     </Box>
   );

@@ -111,6 +111,73 @@
       ]
     }
   },
+  "impactPolicy": {
+    "_comment": "RC2 (#1360) development selection policy. A changed file matching alwaysFull selects the comprehensive security inventory: these inputs feed the command-only gates (static/live RLS), schema, request/auth boundary, shared packages or the verification machinery itself, which no targeted command proves. Other source, fixture and helper files are selected from the live static import closure of every full-mode suite (targets plus certificationInventory). The change stays targeted only when every reached suite belongs to a registered target; reaching a suite owned by a step without a target (security, credential, privacy, OAuth) or no suite at all selects full. uiOwned files that no backend suite imports are left to the UI workflow.",
+    "alwaysFull": [
+      "^apps/backend/migrations/",
+      "^apps/backend/src/(api|routes|middleware|bootstrap|security|config|db|scripts|cli)/",
+      "^apps/backend/src/[^/]+$",
+      "^apps/backend/[^/]+$",
+      "^packages/",
+      "^modules/shared/",
+      "^modules/[^/]+/[^/]+$",
+      "^tests/(setup|__mocks__)/",
+      "^scripts/",
+      "^\\.github/"
+    ],
+    "closureEligible": [
+      "^apps/backend/src/",
+      "^modules/[^/]+/src/",
+      "^tests/integration/.*\\.(ts|js)$"
+    ],
+    "uiOwned": [
+      "^modules/[^/]+/src/ui/"
+    ],
+    "commandGateEntries": {
+      "Run static RLS gates": [
+        "apps/backend/scripts/check_rls.sh"
+      ],
+      "Run live RLS and endpoint regressions": [
+        "apps/backend/scripts/rls-live-regression.test.mjs",
+        "apps/backend/src/bootstrap/express.ts"
+      ]
+    },
+    "dynamicLoads": {
+      "_comment": "Every non-literal module load inside a full-mode suite closure must be declared here with what it can load (files are expanded by import closure; entries ending in / are directory prefixes). An undeclared site makes every closure-based selection ambiguous and selects full.",
+      "scripts/ci/test-network-isolation.js": {
+        "loads": [],
+        "reason": "require.resolve('pg'): external package only"
+      },
+      "tests/integration/inventory/opening-inventory-cutover-execution-persistence.migration.test.ts": {
+        "loads": [
+          "apps/backend/migrations/"
+        ],
+        "reason": "MIGRATIONS_DIR migration modules"
+      },
+      "tests/integration/inventory/opening-inventory-cutover-execution.service.test.ts": {
+        "loads": [
+          "apps/backend/src/services/wms/openingInventoryCutoverExecution.service.ts"
+        ],
+        "reason": "EXECUTOR_SOURCE"
+      },
+      "tests/integration/shopify-admin-credential-resolution-red3b.test.ts": {
+        "loads": [
+          "apps/backend/src/services/shopify/shopifyAdminCredentialLifecycle.service.ts"
+        ],
+        "reason": "missing-export tolerant require"
+      },
+      "tests/unit/services/shopify/shopifyAdminCredentialRefreshProvider.red3b.test.ts": {
+        "loads": [
+          "apps/backend/src/services/shopify/shopifyAdminCredentialRefreshProvider.service.ts"
+        ],
+        "reason": "missing-export tolerant require"
+      }
+    },
+    "limitations": [
+      "Backend service changes select the full inventory: createApp() reaches every service, so they reach the live RLS endpoint gate (service-database step, excluded from the targeted allowlist by select-db-targets-1347) and the OAuth and Shopify privacy suites, none of which may run in the targeted job. Narrowing requires route-level impact analysis; owner acceptance recorded for RC2.",
+      "Static analysis sees module loads only. Source read as data (fs.readFileSync of a source path) is not a module dependency and is not tracked."
+    ]
+  },
   "targets": {
     "fresh-install": {
       "job": "rls-security",
@@ -573,6 +640,51 @@
         "tests/integration/wms/pick-location-truth-01.test.ts",
         "tests/integration/wms/pick-quantity-custody-001.test.ts",
         "tests/integration/wms/pick-unit-lineage.test.ts"
+      ],
+      "consumers": [
+        "ship-ops-s1-parcel",
+        "smb-merchant-stress"
+      ],
+      "consumerEvidence": {
+        "ship-ops-s1-parcel": "tests/integration/wms/pick-assign-sf-01.fixture.ts",
+        "smb-merchant-stress": "tests/integration/wms/pick-assign-sf-01.fixture.ts"
+      },
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": [
+        "./pick-assign-sf-01.fixture"
+      ]
+    },
+    "ship-ops-s1-parcel": {
+      "job": "rls-security",
+      "step": "Run Ship Operations S1 parcel runtime",
+      "commands": [
+        [
+          "npx",
+          "--no-install",
+          "jest",
+          "--selectProjects",
+          "backend-legacy",
+          "--runInBand",
+          "--testPathPatterns",
+          "tests/unit/backend/wms/pack-parcel-generic-reverification-s1\\.test\\.ts$"
+        ],
+        [
+          "npm",
+          "run",
+          "test:integration",
+          "--",
+          "--testPathPatterns",
+          "wms/(pack-parcel-s1|pack-lock-order-p1-dl)\\.test\\.ts$"
+        ]
+      ],
+      "domain": "ship",
+      "layer": "L4",
+      "sources": [
+        "tests/integration/wms/pack-lock-order-p1-dl.test.ts",
+        "tests/integration/wms/pack-parcel-s1.test.ts",
+        "tests/unit/backend/wms/pack-parcel-generic-reverification-s1.test.ts"
       ],
       "consumers": [],
       "consumerEvidence": {},

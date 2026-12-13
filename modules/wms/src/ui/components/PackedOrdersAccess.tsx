@@ -56,6 +56,8 @@ export interface PackedLabelStatus {
 }
 
 export interface PackedOrdersAccessProps {
+  requestedOrderId?: string | null;
+  requestedParcelId?: string | null;
   onFetchPackedOrders: () => Promise<PackedOrderSummary[]>;
   /** Must be an explicit operator reprint of the existing invoice job. */
   onReprintInvoice: (orderId: string) => Promise<PackInvoicePrintOutcome | void>;
@@ -127,6 +129,8 @@ const errorText = (err: unknown) => {
 };
 
 export default function PackedOrdersAccess({
+  requestedOrderId,
+  requestedParcelId,
   onFetchPackedOrders, onReprintInvoice, onFetchLabelStatus, onGenerateLabel, onReconcileLabel, onOpenCarrierSettings, onRecordParcelMeasurement,
   onOpenLabel,
   onAttachExternalLabel,
@@ -138,6 +142,7 @@ export default function PackedOrdersAccess({
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [query, setQuery] = useState('');
   const requestRef = useRef(0);
+  const requestedRef = useRef<string | null>(null);
   const inFlight = useRef(new Set<string>());
 
   const load = useCallback(async () => {
@@ -154,6 +159,13 @@ export default function PackedOrdersAccess({
       setRead({ data: null, loading: false, error: errorText(err) });
     }
   }, [onFetchPackedOrders]);
+  useEffect(() => {
+    if (!requestedOrderId || requestedRef.current === requestedOrderId) return;
+    requestedRef.current = requestedOrderId;
+    setOpen(true);
+    setQuery(requestedOrderId);
+    void load();
+  }, [requestedOrderId, load]);
 
   const reprint = async (orderId: string) => {
     if (inFlight.current.has(orderId)) return; // double-click guard
@@ -450,7 +462,7 @@ export default function PackedOrdersAccess({
     return (
       <Box data-testid="packed-handover" sx={{ display: 'grid', gap: 0.5 }}>
         {parcels.length > 1 && parcels.map((p) => (
-          <Box key={p.parcel_id} data-testid="packed-parcel-departure" sx={{ display: 'flex', alignItems: 'center', gap: 1, pl: 1 }}>
+          <Box key={p.parcel_id} data-testid="packed-parcel-departure" sx={{ display: 'flex', alignItems: 'center', gap: 1, pl: 1, ...(requestedParcelId === p.parcel_id ? { borderLeft: '3px solid var(--primary)' } : {}) }}>
             <Typography sx={{ fontSize: 12, flex: 1 }}>
               {`Package ${p.sequence} · ${p.departed_at ? `left ${new Date(p.departed_at).toLocaleString()}${p.departure_source === 'carrier' ? ' (carrier scan)' : ''}` : 'waiting for the carrier'}`}
             </Typography>

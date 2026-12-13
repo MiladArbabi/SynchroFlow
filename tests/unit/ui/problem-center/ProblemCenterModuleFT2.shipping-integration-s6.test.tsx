@@ -143,12 +143,30 @@ test('selecting a shipping exception shows its detail in the canonical right-han
   expect(d.textContent).not.toContain('Assigned to you');
 });
 
+test('contextual shipping key selects the existing exception detail', async () => {
+  const consumed = jest.fn();
+  show({ requestedKey: `shipping:carrier_attention:${CARRIER.lasyncro_order_id}`,
+    onRequestedKeyConsumed: consumed });
+  expect(await within(detail()).findByRole('heading', { name: 'Order 800001' })).toBeInTheDocument();
+  expect(consumed).toHaveBeenCalledTimes(1);
+});
+
+test('shipping deep link waits for its own queue read before selecting', async () => {
+  const consumed = jest.fn();
+  const requestedKey = `shipping:carrier_attention:${CARRIER.lasyncro_order_id}`;
+  const view = show({ requestedKey, shippingProblems: undefined, onRequestedKeyConsumed: consumed });
+  expect(consumed).not.toHaveBeenCalled();
+  view.rerender(<ProblemCenterModuleFT2 {...view.props} shippingProblems={[CARRIER, UNCERTAIN]} />);
+  expect(await within(detail()).findByRole('heading', { name: 'Order 800001' })).toBeInTheDocument();
+  expect(consumed).toHaveBeenCalledTimes(1);
+});
+
 // ── Resolution actions (existing contracts only) ───────────────────────────
 test('handover navigates to the existing surface and submits nothing', () => {
   const { props } = show();
   selectRow('Order 800001');
   fireEvent.click(within(detail()).getByRole('button', { name: /Open Packed orders/ }));
-  expect(props.onOpenShipping).toHaveBeenCalledWith('handover');
+  expect(props.onOpenShipping).toHaveBeenCalledWith('handover', CARRIER);
   expect(props.onResolveShipping).not.toHaveBeenCalled();
 });
 

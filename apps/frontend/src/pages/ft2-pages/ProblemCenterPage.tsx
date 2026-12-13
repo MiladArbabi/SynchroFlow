@@ -6,17 +6,19 @@ import { readSettlement, submitSettlement, recoverSettlement,
  type SettlementRecovery, type SettlementRequest, type ExpectedBalance } from '../../../../../modules/problem-center/src/ui/problemBinResolutionRecovery';
 import { getSessionGeneration } from '../../utils/authStore';
 import { useProblemCenterAccess, setProblemCenterAccess } from '../problem-center/useProblemCenterAccess';
+import { useShippingProblems, useResolveShippingProblem } from '../problem-center/useShippingProblems';
+import type { ShippingProblem } from '@lasyncro/problem-center';
 import { useEffect, useState } from 'react';
 import { Button, Alert, Checkbox, FormControlLabel, Typography } from '@mui/material';
 import { EntityDetailModal } from '@lasyncro/shared/ui';
 // apps/frontend/src/pages/ft2-pages/ProblemCenterPage.tsx
 import { useCallback, useMemo } from 'react';
 import { Box } from '@mui/material';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ProblemCenterModuleFT2, type PackCycle, type PackDecisionCopy, type PackDecisionItem } from '@lasyncro/problem-center';
 import { useProblemCenter } from '../problem-center/useProblemCenter';
 import { usePackDecisions, useResolvePackDecision } from '../problem-center/usePackDecisions';
-import { packCycleDetailParts, type PackCycleContext } from '../problem-center/PackCycleDetail';
+import { packCycleDetailParts, openReplacementFinder, type PackCycleContext } from '../problem-center/PackCycleDetail';
 import { PackCycleStore, useStoreVersion } from '../problem-center/usePackCycleWorkspace';
 import { axiosInstance } from 'api/axiosConfig';
 import { ModuleTabBar } from '../../components/ModuleTabBar';
@@ -174,6 +176,8 @@ export default function ProblemCenterPage() {
     }
   };
   const problems = useProblemCenter(pcAccess.canAccess, PROBLEM_CENTER_POLL_MS, { includeRecentResolved: true });
+  const shipping = useShippingProblems(pcAccess.canAccess);
+  const resolveShippingProblem = useResolveShippingProblem();
   const packDecisions = usePackDecisions('pending', canManage);
   const { mutateAsync: resolvePackDecision } = useResolvePackDecision();
 
@@ -200,6 +204,27 @@ export default function ProblemCenterPage() {
     });
     return data;
   }, []);
+  const handleResolveShipping = useCallback(
+    (problem: ShippingProblem, action: 'reconcile' | 'acknowledge', note: string) =>
+      resolveShippingProblem(problem, action, note),
+    [resolveShippingProblem],
+  );
+  const handleOpenShipping = useCallback(
+    (target: 'handover' | 'outbound', problem: ShippingProblem) => {
+      if (target === 'handover') {
+        const params = new URLSearchParams({ handoverOrderId: problem.lasyncro_order_id });
+        if (problem.parcel_ids?.length === 1) params.set('handoverParcelId', problem.parcel_ids[0]);
+        if (problem.exception_keys?.length === 1) params.set('exceptionKey', problem.exception_keys[0]);
+        navigate(`/wms?${params}`);
+        return;
+      }
+      const params = new URLSearchParams({ orderId: problem.lasyncro_order_id, shippingKind: problem.kind });
+      if (problem.parcel_ids?.length === 1) params.set('parcelId', problem.parcel_ids[0]);
+      if (problem.exception_keys?.length === 1) params.set('exceptionKey', problem.exception_keys[0]);
+      navigate(`/orders/outbound?${params}`);
+    },
+    [navigate],
+  );
 
   const handlePackDecision = useCallback(
     (requestId: string, status: 'approved' | 'rejected', note: string) =>
@@ -267,6 +292,34 @@ export default function ProblemCenterPage() {
     () => ({ store, canManage, onChanged: () => void handleRefresh(), onReturnToPack: returnToPack }),
     [store, canManage, handleRefresh, returnToPack],
   );
+  // SF-S8-FIND-REPLACEMENT-001 — the global Free Scan entry deep-links here
+  // with the exception cycle it resolved the scan to. We select that queue
+  // entry and open the SAME canonical Finder, then drop the parameter so a
+  // reload or a Back never re-opens it.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedCycleId = searchParams.get('findReplacement');
+  const requestedShippingOrder = searchParams.get('orderId');
+  const requestedShippingKind = searchParams.get('shippingKind');
+  const requestedKey = requestedCycleId ? `pack-cycle:${requestedCycleId}`
+    : requestedShippingOrder && requestedShippingKind
+      ? `shipping:${requestedShippingKind}:${requestedShippingOrder}` : null;
+  const openedFinderFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!requestedCycleId || openedFinderFor.current === requestedCycleId) return;
+    const cycle = packCycles.find((c) => c.exception_cycle_id === requestedCycleId);
+    if (!cycle) return;
+    openedFinderFor.current = requestedCycleId;
+    openReplacementFinder(store, cycle);
+  }, [requestedCycleId, packCycles, store]);
+  const clearRequestedKey = useCallback(() => {
+    if (!requestedCycleId) return;
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.delete('findReplacement');
+      return next;
+    }, { replace: true });
+  }, [requestedCycleId, setSearchParams]);
+
   const shortageEvents = useMemo(() => new Map<string, string>(), [store]);
 
   const startShortageRecovery = useCallback(async (taskId: string) => {
@@ -382,8 +435,17 @@ export default function ProblemCenterPage() {
             packCycles={packCycles}
             renderPackCycleDetail={renderPackCycleDetail}
             selectionLocked={store.busy()}
+            requestedKey={requestedKey}
+            onRequestedKeyConsumed={clearRequestedKey}
             // SF-PACK-UX-1337 (C): optional shortcut only — after Confirm the module selects the next exception.
             onReturnToPack={returnToPack}
+            shippingProblems={shipping.problems}
+            canResolveShipping={shipping.canResolve}
+            shippingIsError={shipping.isError}
+            shippingIsFetching={shipping.isFetching}
+            onRetryShipping={() => void shipping.refetch()}
+            onResolveShipping={handleResolveShipping}
+            onOpenShipping={handleOpenShipping}
           />
         </Box>
       </Box>

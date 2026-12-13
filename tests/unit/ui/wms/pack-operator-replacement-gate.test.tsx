@@ -71,7 +71,7 @@ it.each([false, true])('separates replacement pickup from write-off confirmation
   expect(find).toBeEnabled();
   fireEvent.click(find);
   const dialog = screen.getByRole('dialog');
-  const useStock = await within(dialog).findByRole('button', { name: 'Use' });
+  const useStock = await within(dialog).findByRole('button', { name: 'Take item' });
   expect(http.get).toHaveBeenCalledTimes(1);
   expect(http.get.mock.calls[0][0]).toBe(
     `/api/v1/wms/problem-center/pack-orders/${DEFECT.lasyncro_order_id}/lines/line-s3/replacement`,

@@ -7,8 +7,8 @@
 // is deliberately not exercised here.
 //
 // Truth sources established during the read-only preflight:
-//   - Membership = canonical LaSyncro PHYSICAL shipment truth:
-//     order_warehouse_status.status = 'shipped' with shipped_at. shipped_at is
+//   - Membership = canonical LaSyncro warehouse dispatch truth:
+//     packed, partially_shipped or shipped. shipped_at is
 //     written only by confirmShipment (shipConfirmation.service.ts:66-73),
 //     reached from the manual ship route (wms.controller.ts:2295) and the
 //     carrier-handoff path (confirmShipmentFromCarrierHandoff :200-201).
@@ -16,7 +16,7 @@
 //     line-level status only (orders.fulfilled.ts:315,
 //     fulfillmentPhysicalRemoval.service.ts:markLineShipped) — never
 //     order_warehouse_status — so it must not admit an order.
-//     partially_shipped is out of this contract (not fixtured).
+//     S8.3 extends this endpoint to predeparture and partial dispatch states.
 //   - Tracking / carrier status = order_shipment_tracking
 //     (carrierLabel.service.ts:145-161, ingestCarrierTrackingObservation.ts:
 //     134-142). latest_status vocabulary: announced, in_transit,
@@ -103,7 +103,7 @@ type OrderFixture = {
   shopId: number;
   /** 'shipped' = canonical physical shipment; 'packed' = not yet shipped;
    *  'none' = no warehouse row (e.g. fulfilled only in Shopify). */
-  warehouse: 'shipped' | 'packed' | 'none';
+  warehouse: 'shipped' | 'partially_shipped' | 'packed' | 'none';
   shippedAt?: Date;
   orderCreatedAt?: Date;
   fulfilled?: boolean;
@@ -239,24 +239,38 @@ const sorted = (...values: string[]): string[] => [...values].sort();
 // ─── R1 — MEMBERSHIP + TENANT ISOLATION ──────────────────────────────────────
 
 describe('R1 — outbound membership is physical shipment truth', () => {
-  it('admits physically shipped orders, excludes Shopify-fulfilled-only and packed orders, and never leaks another tenant', async () => {
+  it('admits packed, partially dispatched and shipped orders without Shopify-only or cross-tenant rows', async () => {
     const shopA = await createShop();
     const shopB = await createShop();
 
     const shipped = await seedOrder({ shopId: shopA.shopId, warehouse: 'shipped', tracking: tracked('in_transit') });
     const shopifyOnly = await seedOrder({ shopId: shopA.shopId, warehouse: 'none', fulfilled: true });
     const packedOnly = await seedOrder({ shopId: shopA.shopId, warehouse: 'packed', fulfilled: false });
+    const partial = await seedOrder({ shopId: shopA.shopId, warehouse: 'partially_shipped', fulfilled: false });
     const otherTenant = await seedOrder({ shopId: shopB.shopId, warehouse: 'shipped', tracking: tracked('delivered') });
 
     const res = await getOutbound(shopA, { state: 'all', period: 'all', limit: 100 });
 
     expect(res.status).toBe(200);
-    expect(idSet(res)).toEqual([shipped.orderId]);
+    expect(idSet(res)).toEqual(sorted(shipped.orderId, packedOnly.orderId, partial.orderId));
     expect(ids(res)).not.toContain(shopifyOnly.orderId);
-    expect(ids(res)).not.toContain(packedOnly.orderId);
     expect(ids(res)).not.toContain(otherTenant.orderId);
-    expect(res.body.total).toBe(1);
+    expect(res.body.total).toBe(3);
     expect(res.body.summary.shipped_count).toBe(1);
+    expect(res.body.summary.outbound_count).toBe(3);
+    const rows = new Map(res.body.orders.map((o: any) => [o.lasyncro_order_id, o]));
+    expect(rows.get(packedOnly.orderId)).toMatchObject({ dispatch_status: 'packed', missing_tracking: false });
+    expect(rows.get(partial.orderId)).toMatchObject({ dispatch_status: 'partially_shipped' });
+    expect((await getOutbound(shopA, { state: 'ready_to_dispatch', period: 'all' })).body.orders.map((o: any) => o.lasyncro_order_id)).toEqual([packedOnly.orderId]);
+    expect((await getOutbound(shopA, { state: 'partially_dispatched', period: 'all' })).body.orders.map((o: any) => o.lasyncro_order_id)).toEqual([partial.orderId]);
+    const token = issueTestToken({ userId: shopA.userId, shopId: shopA.shopId, tier: 'growth' });
+    const detail = await request(app).get(`/api/v1/orders/outbound/${packedOnly.orderId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.order).toMatchObject({ lasyncro_order_id: packedOnly.orderId, dispatch_status: 'packed', parcels: [] });
+    const isolated = await request(app).get(`/api/v1/orders/outbound/${otherTenant.orderId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(isolated.status).toBe(404);
   });
 });
 

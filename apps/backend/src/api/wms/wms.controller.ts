@@ -132,7 +132,7 @@ import { readPackCycleProjection } from '../../services/wms/packCycleProjection.
 import { createRecountTask } from '../../services/wms/inventoryRecount.service.js';
 import { appendPackExceptionSource } from '../../services/wms/packExceptionCycle.service.js';
 import { recoverCancelledPackOutbound } from '../../services/wms/packOutboundDisposition.service.js';
-import { executePackResolveCommand, executePackReplacementDiscovery, executePackReplacementAcquisition } from '../../services/wms/packOrderResolutionCommand.service.js';
+import { executePackResolveCommand, executePackReplacementDiscovery, executePackReplacementAcquisition, executeReplacementContextDiscovery } from '../../services/wms/packOrderResolutionCommand.service.js';
 import {
   evaluateProblemResolutionEligibility,
   findCancelledShortageRecountTarget,
@@ -1566,7 +1566,10 @@ async function buildPackOrderContext(
       .where({ 'oli.lasyncro_order_id': orderId })
       .select('oli.lasyncro_line_item_id', 'oli.lasyncro_variant_id',
         trx.raw('COALESCE(p.title, oli.title) as product_title'), 'v.title as variant_title',
-        'oli.quantity', 'v.image_url', 'v.sku'),
+        'oli.quantity', 'v.image_url', 'v.sku',
+        // S8.4 D05: display-only vetted product barcode (same rules as Pick; null when ambiguous or absent).
+        // Never verification evidence — Pack still resolves the scanned value server-side (UQ-07).
+        trx.raw(PICK_DISPLAY_BARCODE_SQL, pickDisplayBarcodeBindings(shopId))),
     trx('order_shipment_tracking').where({ lasyncro_order_id: orderId, shop_id: shopId }).first('id'),
     trx('barcode_print_jobs')
       .where({ shop_id: shopId, lasyncro_order_id: orderId, label_type: 'invoice' })
@@ -2893,6 +2896,8 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
               'oli.quantity',
               'v.image_url',
               'v.sku',
+              // S8.4 D05: display-only vetted product barcode (see the order-open read).
+              trx.raw(PICK_DISPLAY_BARCODE_SQL, pickDisplayBarcodeBindings(shopId)),
             ),
 
           trx('order_shipment_tracking')
@@ -5160,6 +5165,27 @@ export const httpDiscoverPackReplacement = async (req: Request, res: Response) =
     return res.status(200).json(await executePackReplacementDiscovery(db, { shopId, actorId: userId, batchId, orderId, lineId }));
   } catch (err) {
     return packRecoveryError(res, err, 'PACK_REPLACEMENT_DISCOVERY');
+  }
+};
+
+/**
+ * SF-S8-FIND-REPLACEMENT-001 — global Free Scan entry for the canonical
+ * Replacement Finder. Read-only: a scan resolves to the open Pick/Pack
+ * exception contexts for that exact variant. Establishes context only;
+ * every write still goes through the acquisition endpoint below.
+ */
+export const httpDiscoverReplacementContexts = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const scan = typeof req.query.scan === 'string' ? req.query.scan.trim() : '';
+  if (!scan || scan.length > 256) {
+    return res.status(400).json({ error: 'scan is required and must be at most 256 characters' });
+  }
+  try {
+    return res.status(200).json(await executeReplacementContextDiscovery(db, { shopId, actorId: userId, scan }));
+  } catch (err) {
+    return packRecoveryError(res, err, 'PACK_REPLACEMENT_CONTEXT_DISCOVERY');
   }
 };
 

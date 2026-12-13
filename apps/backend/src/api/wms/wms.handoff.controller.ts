@@ -244,11 +244,13 @@ export async function httpGetShippingProblems(req: Request, res: Response) {
           orderNo('o.lasyncro_order_id'),
           trx.raw('min(a.created_at) AS since'),
           trx.raw('array_agg(DISTINCT a.alert_type) AS alert_types'),
+          trx.raw('array_agg(DISTINCT a.alert_key) AS alert_keys'),
           trx.raw("bool_or(a.severity = 'critical') AS critical")
         );
 
       for (const problem of shipmentProblems) {
         const types: string[] = problem.alert_types;
+        const alertKeys: string[] = problem.alert_keys;
         const actions: string[] = [];
 
         if (types.includes('overdue_collection')) {
@@ -266,6 +268,8 @@ export async function httpGetShippingProblems(req: Request, res: Response) {
           since: problem.since,
           title: 'Shipment needs attention',
           message: types.map(type => shipmentMessages[type]).join(' '),
+          exception_keys: alertKeys,
+          parcel_ids: [...new Set(alertKeys.map(key => /^shipment_monitoring:([0-9a-f-]{36}):/.exec(key)?.[1]).filter(Boolean))],
           severity: problem.critical ? 'error' : 'warning',
           actions,
         });

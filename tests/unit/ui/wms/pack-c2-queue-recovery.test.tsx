@@ -2,9 +2,14 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import PackOrderPicker from '../../../../modules/wms/src/ui/components/PackOrderPicker';
 
+// Two orders: these read-recovery invariants must hold without the S8.4 D03 single-order direct entry
+// (which deliberately opens a lone order and is covered by pack-ux-alignment-s84).
 const orders = [{ lasyncro_order_id: 'order', external_order_id: '1001', warehouse_status: 'picked',
+  packable: true, line_items: [] }, { lasyncro_order_id: 'order-2', external_order_id: '1002', warehouse_status: 'picked',
   packable: true, line_items: [] }];
 const queue = [{ pick_batch_id: 'batch', lasyncro_order_id: 'order', external_order_id: '1001',
+  warehouse_status: 'picked', pack_state: 'ready', packable: true, session_state: 'available', session: null },
+  { pick_batch_id: 'batch', lasyncro_order_id: 'order-2', external_order_id: '1002',
   warehouse_status: 'picked', pack_state: 'ready', packable: true, session_state: 'available', session: null }];
 const failure = (message: string) => ({ response: { status: 503, data: { message } } });
 function deferred<T>() {

@@ -132,7 +132,7 @@ export type ProblemCenterModuleFT2Props = {
    */
   onResolveShipping?: (problem: ShippingProblem, action: 'reconcile' | 'acknowledge', note: string) => Promise<string | void>;
   /** Open the existing surface that resolves the condition. */
-  onOpenShipping?: (target: 'handover' | 'outbound') => void;
+  onOpenShipping?: (target: 'handover' | 'outbound', problem: ShippingProblem) => void;
 };
 
 const TONE: Record<Bucket, { bg: string; fg: string; border: string }> = {
@@ -579,15 +579,19 @@ function ProblemCenterModuleFT2Inner({
   useEffect(() => {
     if (!requestedKey || requestedRef.current === requestedKey) return;
     const target = visible.find((i) => i.key === requestedKey && selectable(i));
-    if (!target && !hasData) return; // data not in yet — try again on the next pass
+    if (!target && (!hasData || (requestedKey.startsWith('shipping:') && shippingProblems === undefined)))
+      return; // the targeted source has not loaded yet
     requestedRef.current = requestedKey;
     if (target) setSelectedKey(target.key);
     onRequestedKeyConsumed?.();
-  }, [requestedKey, visible, selectable, hasData, onRequestedKeyConsumed]);
+  }, [requestedKey, visible, selectable, hasData, shippingProblems, onRequestedKeyConsumed]);
 
   useEffect(() => {
     if (selectedKey !== null) return;
-    if (requestedKey && requestedRef.current !== requestedKey) return;
+    if (requestedKey) {
+      if (requestedRef.current !== requestedKey) return;
+      if (visible.some((i) => i.key === requestedKey && selectable(i))) return;
+    }
     const first = visible.find(selectable);
     if (first) setSelectedKey(first.key);
   }, [selectedKey, visible, selectable, requestedKey]);
@@ -631,7 +635,7 @@ function ProblemCenterModuleFT2Inner({
     const live = visibleRef.current.find((i) => i.key === item.key);
     if (!live || !live.actions.some((a) => sameAction(a, action))) return;
     if (action.kind === 'open_stow') { onOpenStowTask?.(action.stowTaskId); return; }
-    if (action.kind === 'shipping_open') { onOpenShipping?.(action.target); return; }
+    if (action.kind === 'shipping_open') { onOpenShipping?.(action.target, item.shipping!); return; }
     if (action.kind === 'resolve' && action.unavailable) return;
     if (action.kind === 'shipping_resolve') {
       // The existing writeback resolve endpoint, through the host. Acknowledge

@@ -4,7 +4,7 @@ import { ExecutionSessionShell } from '../components/ExecutionSessionShell.js';
 import { ScannerField } from '../components/ScannerField.js';
 import { ReceiveCta, ReceiveExitSheet } from '../components/receive/ReceiveSessionShell';
 import { WmsConnectionBadge } from '../components/WmsConnectionBadge.js';
-import PackUnitProgress, { lineProductTitle, lineVariantLabel, progressedLine, type PackLatestUnit } from '../components/PackUnitProgress.js';
+import PackUnitProgress, { SHORT_HEIGHT, lineProductTitle, lineVariantLabel, progressedLine, suggestedLine, type PackLatestUnit } from '../components/PackUnitProgress.js';
 import type { CreateProblemTaskParams } from './PickSessionPage.js';
 import type { PackFreeScanResult, PackFreeScanApiResponse, PackParcelView, PackPackagingProfile } from './WmsModuleFT2.js';
 import { PackContentsLedger, PackPackages, activePackageNumber } from '../components/PackParcelLedger.js';
@@ -86,6 +86,9 @@ export interface PackOrder {
   pack_eligibility_status?: string | null;
   pack_evidence_complete?: boolean;
 }
+
+const VISUALLY_HIDDEN = { position: 'absolute', width: 1, height: 1, p: 0, m: '-1px', overflow: 'hidden',
+  clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 } as const;
 
 // ── ScanInput — same pattern as StowSessionPage ───────────────────────────────
 function ScanInput({
@@ -650,18 +653,20 @@ export default function PackSessionPage({
     const p = lines.find((l) => l.lasyncro_line_item_id === li.lasyncro_line_item_id);
     return p ? { ...li, ...p } : li;
   });
-  const applyServerProgress = (lines: PackLineProgressUpdate[] | undefined) => {
+  const applyServerProgress = (lines: PackLineProgressUpdate[] | undefined, scannedValue?: string) => {
     if (!lines || lines.length === 0) return;
     // 1337 (B): the generic-verified unit belongs to the line whose server-confirmed quantity increased.
     const lineId = progressedLine(lineItemsRef.current, mergeProgress(lineItemsRef.current, lines));
-    if (lineId) setLatestUnit({ lineId, unitId: null, variantTitle: null });
+    // S8.4: a product-barcode verification is confirmed with the value the server resolved and accepted.
+    if (lineId) setLatestUnit({ lineId, unitId: null, variantTitle: null, scannedValue: scannedValue ?? null });
     setCurrentResult((prev) => ({ ...prev, line_items: mergeProgress(prev.line_items, lines) }));
   };
 
   /** UQ-07 generic verification: product barcode (default) or manual fallback. */
   const confirmGeneric = useCallback(async (params: PackGenericConfirmParams) => {
     const res = await onPackCountConfirm({ client_event_id: newClientEventId(), ...params });
-    if (res && 'lines' in res) applyServerProgress(res.lines);
+    if (res && 'lines' in res) applyServerProgress(res.lines,
+      params.verification_method === 'manual_fallback' ? undefined : params.scanned_value);
     if (res && res.parcels) { const parcels = res.parcels; setCurrentResult((prev) => ({ ...prev, parcels })); }
     if (res) void ensureInvoice();
     setCountQty(1);
@@ -859,7 +864,10 @@ export default function PackSessionPage({
     if (binRegistered) { setProblemNotes(''); setProblemLineId(''); setProblemUnitId(''); resetProblemDraft(); }
   };
 
-  const desktop = useMediaQuery(theme.breakpoints.up('md'));
+  // S8.4 D04: phone landscape (short and wide) reuses the two-panel workspace instead of stacking everything.
+  const mdUp = useMediaQuery(theme.breakpoints.up('md'));
+  const shortLandscape = !mdUp && useMediaQuery('(orientation: landscape) and (max-height: 520px) and (min-width: 640px)');
+  const desktop = mdUp || shortLandscape;
   const [contentsOpen, setContentsOpen] = useState(false);
 
   // ── SF-SHIP-S2 — packages (D03A). Server parcel view only; nothing optimistic. ──────────────────────────
@@ -916,23 +924,65 @@ export default function PackSessionPage({
         ? `Scan product barcode · ${scannedCount} of ${totalCount} confirmed`
         : `Scan item label · ${scannedCount} of ${totalCount} confirmed`;
 
-  // 1337 (B): identity is the order line the latest verified unit counted toward — never a SKU match.
-  const active = latestUnit ? currentResult.line_items.find(line => line.lasyncro_line_item_id === latestUnit.lineId) : undefined;
-  // Desktop: packages sit under the ledger (C4 left panel). Mobile: the ledger is a sheet, so the packages and
-  // "New package" stay in the main column within thumb reach.
+  // S8.4 D02: the ledger highlights the same next suggested product the stage shows.
+  const active = suggestedLine(currentResult.line_items) ?? undefined;
+  // S8.4 D01 — desktop: equal panels (Stow/Pick shell proportions). Left: persistent contents ledger + package
+  // cards; right: active execution. Mobile/tablet portrait: one column, packages stay within thumb reach and
+  // the ledger is one tap away in a sheet.
   const packages = (
     <PackPackages lines={currentResult.line_items} parcels={currentResult.parcels} profiles={profiles}
       complete={packComplete} busy={sessionBusy || scanLoading || contentsBlocked}
       onNewPackage={onNextParcel ? () => void handleNewPackage() : undefined}
       onSetPackaging={onSetParcelPackaging ? (id, profile) => void handleSetPackaging(id, profile) : undefined}
-      firstPackagingId={firstPackagingId} compact />
+      firstPackagingId={firstPackagingId} compact={!desktop} />
   );
+  const ledger = <PackContentsLedger lines={currentResult.line_items} parcels={currentResult.parcels} activeLineId={active?.lasyncro_line_item_id ?? null} />;
   const contents = (
-    // Single flow: the full ledger (per-line counts and P1/P2 allocation) is one tap away in a sheet.
     <Box data-testid="pack-contents-sheet" sx={{ p: { xs: 2, md: 3 }, width: '100%', maxWidth: 720, mx: 'auto', boxSizing: 'border-box' }}>
-      <PackContentsLedger lines={currentResult.line_items} parcels={currentResult.parcels} activeLineId={active?.lasyncro_line_item_id ?? null} />
+      {ledger}
     </Box>
   );
+  // Bounded internal scrolling only for exceptionally long contents; the workspace itself stays stationary.
+  // The panel is anchored to its cell (absolute inset) so a long order never grows the row — the execution panel
+  // sets the height and the ledger scrolls inside its own frame.
+  const ledgerPanel = desktop ? (
+    <Box sx={{ flex: '1 1 auto', minHeight: 0, position: 'relative' }}>
+      <Box data-testid="pack-workspace-ledger" sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', gap: 2,
+        p: { xs: 1.5, md: 2, lg: 3 }, border: '1px solid var(--rule)', borderRadius: '12px', bgcolor: 'var(--surface)', overflowY: 'auto' }}>
+        {ledger}
+        {packages}
+      </Box>
+    </Box>
+  ) : null;
+  // S8.4: secondary scan controls share one row (quantity per scan · unreadable-barcode fallback). In phone
+  // landscape (D04) the same row moves into the footer beside Report a problem so the task panel stays scroll-free.
+  const scanControls = !packComplete && (genericOutstanding > 1 || manualLine) ? (
+
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: 2, rowGap: 0.5, mt: 0.75 }}>
+            {genericOutstanding > 1 && (
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Typography variant="caption" color="text.secondary">Quantity per scan</Typography>
+                <Button size="small" variant="outlined" aria-label="Decrease quantity per scan"
+                  onClick={() => setCountQty((q) => Math.max(1, q - 1))}
+                  sx={{ minWidth: 44, minHeight: 44, px: 0.5 }}>−</Button>
+                <Typography variant="body2" fontWeight={600} sx={{ minWidth: 24, textAlign: 'center' }}
+                  data-testid="pack-count-qty">
+                  {countQty}
+                </Typography>
+                <Button size="small" variant="outlined" aria-label="Increase quantity per scan"
+                  onClick={() => setCountQty((q) => Math.min(genericOutstanding, q + 1))}
+                  sx={{ minWidth: 44, minHeight: 44, px: 0.5 }}>+</Button>
+              </Box>
+            )}
+            {manualLine && (
+              <Button size="small" onClick={() => { setManualQty(1); setManualOpen(true); }}
+                sx={{ minHeight: 44, px: 0, ml: 'auto', fontSize: 13, color: 'text.secondary', textTransform: 'none' }}>
+                Product barcode unreadable?
+              </Button>
+            )}
+          </Box>
+
+  ) : null;
   // PRINT STATUS — invoice and shipping label reported separately
   const printStatus = (() => {
         const failed = invoiceNeedsAttention(invoiceState) || labelState === 'failed' || labelState === 'reconcile' || labelState === 'blocked';
@@ -951,7 +1001,7 @@ export default function PackSessionPage({
         return (
           <Box data-testid="pack-status-banner" data-tone={failed ? 'attention' : 'ok'} sx={{
             display: 'flex', flex: '0 0 auto', alignItems: 'center', gap: 1,
-            px: 1.5, py: 1, borderRadius: 1.5, flexWrap: 'wrap',
+            px: 1.5, py: 1, [SHORT_HEIGHT]: { py: 0.5 }, borderRadius: 1.5, flexWrap: 'wrap',
             bgcolor: failed ? 'var(--accent-ghost)' : 'var(--confirm-ghost)',
             border: '1px solid',
             borderColor: failed ? 'var(--accent-border)' : 'var(--confirm-border)',
@@ -961,7 +1011,11 @@ export default function PackSessionPage({
               : failed
                 ? <PrinterCheck size={14} color="var(--accent-text)" />
                 : <Printer size={14} color="var(--confirm-ink)" />}
-            <Typography variant="caption" fontWeight={500} sx={{ flex: 1, minWidth: 0, color: 'var(--ink)' }}>
+            {/* S8.4: on phones a healthy status stays one line (full text on hover/long-press); attention states stay full. */}
+            <Typography variant="caption" fontWeight={500} title={failed ? undefined : 'Invoice and shipping label status'}
+              sx={{ flex: 1, minWidth: 0, color: 'var(--ink)',
+                ...(!failed && !busy && { whiteSpace: { xs: 'nowrap', sm: 'normal' }, overflow: { xs: 'hidden', sm: 'visible' }, textOverflow: { xs: 'ellipsis', sm: 'clip' },
+                  [SHORT_HEIGHT]: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }) }}>
               {INVOICE_TEXT[invoiceState]}
               {!packedOnServer && ' · '}
               {labelState === 'pending' && !packedOnServer &&
@@ -1040,14 +1094,16 @@ export default function PackSessionPage({
       progressLabel={scannedCount + ' of ' + totalCount + ' packed'}
       bars={currentResult.line_items.map(line => line.pack_scanned ? 'done' : packedUnits(line) ? 'current' : 'idle')}
       headerAccessory={<WmsConnectionBadge isOnline={online} queuedCount={0} />}
-      map={null} desktopMapLayout={false} contentMaxWidth={760}
-      footer={<Box sx={{ width: '100%', maxWidth: 712, mx: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-        {/* Secondary actions, both quiet and always in reach: the order's contents and the exception path. */}
-        <Button aria-label="Order contents" variant="outlined" onClick={() => setContentsOpen(true)}
+      map={ledgerPanel} desktopMapLayout={desktop} fillViewport contentMaxWidth={760}
+      footer={<Box sx={{ width: '100%', maxWidth: desktop ? 1240 : 712, mx: 'auto', display: 'flex', alignItems: 'center',
+        justifyContent: desktop && !shortLandscape ? 'flex-end' : 'space-between', gap: 1 }}>
+        {shortLandscape && scanControls}
+        {/* Secondary actions, quiet and always in reach. Desktop shows the ledger permanently, so no Contents button. */}
+        {!desktop && <Button aria-label="Order contents" variant="outlined" onClick={() => setContentsOpen(true)}
           sx={{ flex: { xs: 1, sm: '0 0 auto' }, minHeight: 44, px: 2, whiteSpace: 'nowrap', borderRadius: '12px', borderColor: 'var(--rule-2)',
             color: 'var(--ink)', textTransform: 'none', fontWeight: 600 }}>
           Contents{activePackage ? ` · Package ${activePackage}` : ''}
-        </Button>
+        </Button>}
         <Button data-testid="pack-report-problem" variant="outlined" startIcon={<AlertTriangle size={16} />}
           disabled={packComplete || scanLoading || problemLoading}
           onClick={() => setProblemDialogOpen(true)}
@@ -1218,7 +1274,10 @@ export default function PackSessionPage({
       </>}>
       {/* C02: invoice / shipping-label status sits at the top of the task panel, with its reprint action. */}
       {printStatus}
-      <Typography variant="h4" component="h1" sx={{ fontSize: { xs: 18, md: 20 }, fontWeight: 600, textAlign: 'center', color: 'var(--ink-2)' }}>
+      {/* S8.4: the normal "scan" prompt is already carried by the hero ("Scan next") and the scanner, so the heading is
+          shown only for states that change what the operator can do; it stays in the accessibility tree otherwise. */}
+      <Typography variant="h4" component="h1" sx={{ fontSize: { xs: 18, md: 20 }, fontWeight: 600, textAlign: 'center', color: 'var(--ink-2)', flex: 'none',
+        ...(checkState === 'ready' && !packComplete && !contentsBlocked && online && VISUALLY_HIDDEN) }}>
         {checkState === 'checking' ? 'Checking registration' : checkState === 'failed' ? 'Registration could not be verified' : packComplete ? 'Packing complete' : contentsBlocked ? 'Packing paused' : !online ? 'Reconnect to scan' : 'Scan item label'}
       </Typography>
       {/* 1337 (A): unresolved document/label warnings of earlier orders stay visible until dismissed. */}
@@ -1229,7 +1288,7 @@ export default function PackSessionPage({
         </Alert>
       ))}
       {/* 1337 (B): per-unit progression in the main column — visible at every breakpoint, no drawer needed. */}
-      {checkState === 'ready' && <PackUnitProgress lines={currentResult.line_items} latest={latestUnit} flow />}
+      {checkState === 'ready' && <PackUnitProgress lines={currentResult.line_items} latest={latestUnit} hideThumbnails={shortLandscape} />}
       {custodyRequired && <Alert severity="warning" sx={{ mb: 2 }}>
         Confirm that you physically have this order's items before continuing.
         <Button disabled={sessionBusy || !onAcknowledgeCustody} onClick={async () => {
@@ -1264,8 +1323,8 @@ export default function PackSessionPage({
 
       {/* SCAN INPUT — one scanner: LSU- (exact) or product barcode (generic) */}
       {/* One surface per panel: the scanner sits directly on the task panel (no nested bordered box). */}
-      <Box data-testid="pack-scan-zone" sx={{ '& > .MuiTypography-caption, & > .MuiTypography-overline': { textAlign: 'center' } }}>
-        {!packComplete && activePackage !== null && (
+      <Box data-testid="pack-scan-zone" sx={{ flex: 'none', '& > .MuiTypography-caption, & > .MuiTypography-overline': { textAlign: 'center' } }}>
+        {!packComplete && activePackage !== null && !shortLandscape && (
           <Typography variant="overline" data-testid="pack-active-package"
             sx={{ display: 'block', color: 'var(--accent-text)', lineHeight: 1.4, mb: 0.75 }}>
             Scanning into Package {activePackage}
@@ -1275,7 +1334,7 @@ export default function PackSessionPage({
           disabled={!online || contentsOpen || problemDialogOpen || manualOpen || backNavDialogOpen || (packComplete ? !nextScanReady : contentsBlocked) || sessionBusy || scanLoading || labelState === 'requesting'} />
         {!packComplete && !contentsBlocked && (lsuOutstanding > 0 || genericOutstanding > 0) && (
           <Typography variant="caption" color="text.secondary" data-testid="pack-requirement"
-            sx={{ display: 'block', mt: 1 }}>
+            sx={{ display: 'block', mt: 1, [SHORT_HEIGHT]: { display: 'none' } }}>
             To verify:
             {lsuOutstanding > 0 && ` ${lsuOutstanding} unit ${lsuOutstanding === 1 ? 'label' : 'labels'} (LSU)`}
             {lsuOutstanding > 0 && genericOutstanding > 0 && ' ·'}
@@ -1287,31 +1346,9 @@ export default function PackSessionPage({
             {scanNotice}
           </Typography>
         )}
-        {!packComplete && genericOutstanding > 1 && (
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1 }}>
-            <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
-              Quantity per product scan
-            </Typography>
-            <Button size="small" variant="outlined" aria-label="Decrease quantity per scan"
-              onClick={() => setCountQty((q) => Math.max(1, q - 1))}
-              sx={{ minWidth: 32, px: 0.5 }}>−</Button>
-            <Typography variant="body2" fontWeight={600} sx={{ minWidth: 24, textAlign: 'center' }}
-              data-testid="pack-count-qty">
-              {countQty}
-            </Typography>
-            <Button size="small" variant="outlined" aria-label="Increase quantity per scan"
-              onClick={() => setCountQty((q) => Math.min(genericOutstanding, q + 1))}
-              sx={{ minWidth: 32, px: 0.5 }}>+</Button>
-          </Box>
-        )}
-        {!packComplete && manualLine && (
-          <Button size="small" onClick={() => { setManualQty(1); setManualOpen(true); }}
-            sx={{ mt: 1, px: 0, fontSize: 12, color: 'text.secondary' }}>
-            Product barcode unreadable?
-          </Button>
-        )}
+        {!shortLandscape && scanControls}
       </Box>
-      {packages}
+      {!desktop && packages}
       {/* Refresh / Release are recovery tools, not part of the normal scan flow: shown only while Pack is blocked
           (lost response, custody, decision, problem cycle, registration check). Handlers and endpoints unchanged. */}
       {contentsBlocked && (

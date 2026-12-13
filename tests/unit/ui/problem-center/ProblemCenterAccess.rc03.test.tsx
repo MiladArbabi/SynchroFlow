@@ -15,6 +15,20 @@ jest.mock('api/axiosConfig',()=>({axiosInstance:{
 jest.mock('../../../../apps/frontend/src/pages/problem-center/useProblemCenterAccess',()=>({useProblemCenterAccess:()=>({resolved:true,canAccess:true,canResolve:mockCanResolve,canManageAccess:true,enabled:true}),setProblemCenterAccess:(...a:any[])=>mockSet(...a)}));
 jest.mock('../../../../apps/frontend/src/pages/problem-center/useProblemCenter',()=>({useProblemCenter:()=>({refetch:mockRefetch})}));
 jest.mock('../../../../apps/frontend/src/pages/problem-center/usePackDecisions',()=>({usePackDecisions:()=>({refetch:jest.fn()}),useResolvePackDecision:()=>({mutateAsync:jest.fn()})}));
+jest.mock('../../../../apps/frontend/src/pages/problem-center/useShippingProblems', () => {
+  const refetch = jest.fn();
+  const resolve = jest.fn();
+  return {
+    useShippingProblems: () => ({
+      problems: [],
+      canResolve: false,
+      isError: false,
+      isFetching: false,
+      refetch,
+    }),
+    useResolveShippingProblem: () => resolve,
+  };
+});
 jest.mock('@lasyncro/problem-center',()=>({ProblemCenterModuleFT2:(p:any)=>{mockModuleProps=p;return <div>Queue</div>;}}));
 jest.mock('../../../../apps/frontend/src/components/CommercialGate',()=>({CommercialGate:({children}:any)=><>{children}</>}));
 jest.mock('../../../../apps/frontend/src/components/ModuleTabBar',()=>({ModuleTabBar:()=>null}));

@@ -7,6 +7,7 @@ import {
 } from './packOrderResolutionFacts.service.js';
 import { beginPackReadOnlyValidation } from './packResolutionReadMode.service.js';
 import { requireProblemCenterAccess } from '../permissions/problemCenterAccess.service.js';
+import { discoverReplacementContexts, eligibleHighlight, readTaskFloor } from './packReplacementFinder.service.js';
 import {
   acquirePackReplacement,
   discoverPackReplacementCandidates,
@@ -210,7 +211,31 @@ export async function executePackReplacementDiscovery(
     await beginPackReadOnlyValidation(trx);
     await trx.raw('SELECT set_config(?, ?, true)', ['app.current_tenant', String(scope.shopId)]);
     await requireProblemCenterAccess(trx, scope.shopId, scope.actorId, false, false);
-    return discoverPackReplacementCandidates(trx, scope);
+    const discovery = await discoverPackReplacementCandidates(trx, scope);
+    // SF-S8-FIND-REPLACEMENT-001 — additive, read-only Finder presentation.
+    // `floor` is TASK-SCOPED geometry (B3): no stock, no occupancy, so it does
+    // not stand in for the Growth+ Inventory Live Map. `eligible` is the one
+    // set the map highlight and the availability list both render (RC03).
+    const floor = await readTaskFloor(trx, scope.shopId);
+    const eligible = eligibleHighlight(discovery.candidates, discovery.located_original);
+    return { ...discovery, floor, eligible };
+  });
+}
+
+/**
+ * SF-S8-FIND-REPLACEMENT-001 — global Free Scan entry. Read-only: resolves a
+ * scan to the operator's open Pick/Pack exception contexts for that exact
+ * variant, so the canonical Finder is always entered WITH a valid context
+ * (B2). Authorizes nothing; acquisition remains acquirePackReplacement's.
+ */
+export async function executeReplacementContextDiscovery(
+  db: Knex, input: { shopId: number; actorId: number; scan: string }
+) {
+  return db.transaction(async trx => {
+    await beginPackReadOnlyValidation(trx);
+    await trx.raw('SELECT set_config(?, ?, true)', ['app.current_tenant', String(input.shopId)]);
+    await requireProblemCenterAccess(trx, input.shopId, input.actorId, false, false);
+    return discoverReplacementContexts(trx, input.shopId, input.scan);
   });
 }
 

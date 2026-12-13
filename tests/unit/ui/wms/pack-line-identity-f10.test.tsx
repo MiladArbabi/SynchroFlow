@@ -80,7 +80,7 @@ describe('Order contents identity', () => {
 });
 
 describe('Hero and thumbnails identity', () => {
-  it('hero shows the progressed line variant (not the scan variant of another line); thumbnails carry variant in title', async () => {
+  it('the verified scan is confirmed with its own line variant (not another line\'s); thumbnails carry variant in title', async () => {
     const onPackFreeScan = jest.fn().mockResolvedValue({
       ...base, type: 'unit_resolved', lasyncro_unit_id: 'LSU-L',
       variant: { variant_title: 'Large', sku: 'MCS', image_url: null },
@@ -88,14 +88,16 @@ describe('Hero and thumbnails identity', () => {
     });
     setup(base, onPackFreeScan);
     await scan('LSU-L');
+    // S8.4 D02: the green confirmation names the progressed line (Large, shared SKU); the hero is the next suggestion.
+    expect(screen.getByTestId('pack-unit-confirmation')).toHaveTextContent('Verified · Merino Crew Sweater · Large · LSU-L');
     const hero = screen.getByTestId('pack-unit-hero');
-    expect(hero).toHaveAttribute('data-line-id', 'line-l');
+    expect(hero).toHaveAttribute('data-line-id', 'line-s');
     expect(within(hero).getByTestId('pack-unit-hero-title')).toHaveTextContent('Merino Crew Sweater');
-    expect(hero).toHaveTextContent('Large · MCS · LSU-L');
-    expect(hero.querySelector('img')).toBeNull(); // missing image fallback
+    expect(hero).toHaveTextContent('Small · MCS');
+    // One thumbnail per non-active line; missing image falls back to an icon.
     const titles = screen.getAllByTestId('pack-unit-thumb').map((t) => t.getAttribute('title'));
-    // SF-SHIP-S2 single flow: thumbnails cover every unit, including the hero's own (verified) slot.
-    expect(titles).toEqual(['Merino Crew Sweater · Small · not verified yet', 'Merino Crew Sweater · Large · verified', 'Wool Beanie · not verified yet']);
+    expect(titles).toEqual(['Merino Crew Sweater · Large · 1 of 1', 'Wool Beanie · 0 of 1']);
+    expect(screen.getAllByTestId('pack-unit-thumb')[0].querySelector('img')).toBeNull();
     expect(screen.getByTestId('pack-unit-progress')).toHaveAttribute('aria-label', '1 of 3 units verified');
   });
 
@@ -103,12 +105,13 @@ describe('Hero and thumbnails identity', () => {
     setup(base, jest.fn().mockRejectedValue(new Error('pack_context_mismatch')));
     await scan('LSU-X');
     expect(screen.getByTestId('pack-unit-hero')).toHaveAttribute('data-verified', 'false'); // still the next unit to scan
+    expect(screen.queryByTestId('pack-unit-confirmation')).toBeNull();
     expect(screen.getByTestId('pack-unit-progress')).toHaveAttribute('aria-label', '0 of 3 units verified');
   });
 
   it('component: Default Title hero shows SKU fallback only', () => {
     render(<PackUnitProgress lines={[{ ...beanie, sku: 'WBE', packed_quantity: 1 }]} latest={{ lineId: 'line-b', variantTitle: 'Default Title' }} />);
-    expect(screen.getByTestId('pack-unit-hero')).toHaveTextContent(/Wool Beanie.*WBE$/);
+    expect(screen.getByTestId('pack-unit-hero')).toHaveTextContent(/Wool Beanie.*WBE/);
     expect(screen.getByTestId('pack-unit-hero')).not.toHaveTextContent(/default title/i);
   });
 });

@@ -518,6 +518,8 @@ export type WmsModuleFT2Props = {
   pendingStowStep?: 'location' | null;
   /** Return job ID from URL param — auto-enters the existing return session on mount. */
   pendingReturnJobId?: string | null;
+  pendingHandoverOrderId?: string | null;
+  pendingHandoverParcelId?: string | null;
   /** Called when operator claims a stow task — parent sets URL param for refresh recovery. */
   onStowSessionEnter?: (taskId: string) => void;
   onStowSessionStepChange?: (taskId: string, step: 'location' | null) => void;
@@ -1639,6 +1641,8 @@ export interface PackFreeScanResult {
     quantity: number;
     image_url: string | null;
     sku: string | null;
+    /** S8.4 D05: display-only vetted product barcode; null when absent or ambiguous. Never sent as evidence. */
+    barcode?: string | null;
     packed_quantity: number;
     packable_quantity: number;
     pack_scanned: boolean;
@@ -2535,6 +2539,8 @@ function WmsModuleFT2Inner({
   pendingStowTaskId,
   pendingStowStep,
   pendingReturnJobId,
+  pendingHandoverOrderId,
+  pendingHandoverParcelId,
   onStowSessionEnter,
   onStowSessionStepChange,
   pendingPickBatchId,
@@ -4422,6 +4428,8 @@ function WmsModuleFT2Inner({
   // C2-005 — explicit reprint only; never opens Pack or prints on browse.
   const packedOrdersEntry = onFetchPackedOrders ? (
     <PackedOrdersAccess
+      requestedOrderId={pendingHandoverOrderId}
+      requestedParcelId={pendingHandoverParcelId}
       onFetchPackedOrders={onFetchPackedOrders}
       onReprintInvoice={(orderId) => onPrintInvoice(orderId, { explicit: true })}
       onFetchLabelStatus={onFetchLabelStatus}

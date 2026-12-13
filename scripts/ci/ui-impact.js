@@ -44,7 +44,20 @@ function frontendInventory() {
   return { files, groups };
 }
 
+// A frontend suite deleted in the evaluated range must carry a ratified
+// retirement disposition; coverage never disappears silently.
+function assertNoSilentRemoval(changedFiles) {
+  const removed = [...new Set(changedFiles)].filter((file) => /^tests\/unit\/(ui|frontend)\/.*\.test\.tsx?$/.test(file)
+    && !fs.existsSync(path.join(ROOT, file)) && !RETIRED.includes(file)).sort();
+  if (removed.length) {
+    const error = new Error(`FRONTEND_COVERAGE_REMOVED without retirement disposition: ${removed.join(',')}`);
+    error.code = 'FRONTEND_COVERAGE_REMOVED';
+    throw error;
+  }
+}
+
 function selectFrontendTests(changedFiles) {
+  assertNoSilentRemoval(changedFiles);
   const { files, groups } = frontendInventory();
   const selected = new Set();
   const reasons = [];
@@ -121,6 +134,10 @@ async function main(env = process.env) {
     result = classify(files);
     if (result.frontend) result.selection = selectFrontendTests(files);
   } catch (error) {
+    if (error.code === 'FRONTEND_COVERAGE_REMOVED') {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
     result = { contract: true, frontend: true,
       selection: { mode: 'full', files: frontendInventory().files },
       reasons: [`SELECT contract,frontend: fail closed (${String(error.message).split('\n')[0]})`] };
@@ -138,4 +155,4 @@ async function main(env = process.env) {
 }
 
 if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1; });
-module.exports = { MANDATORY, RETIRED, classify, changed, frontendInventory, selectFrontendTests, main };
+module.exports = { MANDATORY, RETIRED, assertNoSilentRemoval, classify, changed, frontendInventory, selectFrontendTests, main };

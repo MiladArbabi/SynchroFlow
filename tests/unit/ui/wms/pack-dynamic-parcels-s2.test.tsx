@@ -79,7 +79,8 @@ describe('S2 Dynamic Pack — packages', () => {
       [{ ...beanie, packed_quantity: 2, pack_scanned: false }, { ...scarf, packed_quantity: 1, pack_scanned: true }]));
     expect(screen.getByTestId('pack-active-package')).toHaveTextContent('Scanning into Package 2');
     expect(cards().map((c) => [c.getAttribute('data-sequence'), c.getAttribute('data-state')])).toEqual([['1', 'closed'], ['2', 'open']]);
-    fireEvent.click(screen.getByRole('button', { name: 'Order contents' })); // single flow: the ledger is a sheet
+    // S8.4 D01: on desktop the ledger is persistent in the left panel (no Contents sheet).
+    expect(within(screen.getByTestId('pack-workspace-ledger')).getByTestId('pack-contents-ledger')).toBeInTheDocument();
     const row = screen.getAllByTestId('pack-ledger-row').find((r) => r.getAttribute('data-line-id') === 'line-beanie')!;
     expect(within(row).getAllByTestId('pack-ledger-allocation').map((t) => t.textContent)).toEqual(['P1 ×1', 'P2 ×1']);
     const scarfRow = screen.getAllByTestId('pack-ledger-row').find((r) => r.getAttribute('data-line-id') === 'line-scarf')!;
@@ -117,8 +118,9 @@ describe('S2 Dynamic Pack — packages', () => {
     expect(cards().map((c) => c.getAttribute('data-state'))).toEqual(['closed', 'open']);
     expect(screen.getByTestId('pack-active-package')).toHaveTextContent('Scanning into Package 2');
     expect(screen.getByTestId('pack-new-package')).toBeDisabled(); // Package 2 is empty: no empty parcel can be created
-    expect(cards()[0]).toHaveAttribute('aria-expanded', 'false'); // single flow: the closed chip is the toggle
-    fireEvent.click(cards()[0]);
+    const toggle = within(cards()[0]).getByRole('button'); // desktop package card: the closed header is the toggle
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
     expect(screen.getByTestId('pack-package-contents')).toHaveTextContent('Linen Scarf × 1');
   });
 
@@ -146,7 +148,6 @@ describe('S2 Dynamic Pack — packages', () => {
       [beanie, { ...scarf, packed_quantity: 1, pack_scanned: true }]), { onPackCountConfirm, onNextParcel: jest.fn() });
     await scan('501234567893');
     expect(cards()[1]).toHaveTextContent('1 unit');
-    fireEvent.click(screen.getByRole('button', { name: 'Order contents' }));
     const row = screen.getAllByTestId('pack-ledger-row').find((r) => r.getAttribute('data-line-id') === 'line-beanie')!;
     expect(within(row).getAllByTestId('pack-ledger-allocation').map((t) => t.textContent)).toEqual(['P2']);
   });

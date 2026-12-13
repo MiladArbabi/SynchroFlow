@@ -14,7 +14,9 @@ describe('CI efficiency v2 safety contract', () => {
   jest.setTimeout(30000);
   it('registers every frontend suite and selects domain consumers without defaulting to full', () => {
     const inventory = frontendInventory();
-    expect(inventory.files).toHaveLength(436);
+    // Completeness is enforced against the frontend Jest project itself
+    // (ci-impact-selection-rc2.contract), not a hand-maintained count.
+    expect(Object.values<string[]>(inventory.groups).flat().sort()).toEqual(inventory.files);
     expect(Object.keys(inventory.groups).sort()).toEqual(['core', ...registry.frontendGroups].sort());
     const selected = selectFrontendTests(['modules/wms/src/ui/pages/WmsModuleFT2.tsx']);
     expect(selected.mode).toBe('targeted');
@@ -126,7 +128,8 @@ describe('CI efficiency v2 safety contract', () => {
     ['apps/backend/migrations/20261129120000_0239_fulfillment_increment_and_authorized_regression.ts', 'full'],
     ['apps/backend/src/services/wms/pick.service.ts', 'full'],
     ['tests/integration/lifecycle/unknown.test.ts', 'full'],
-    ['tests/integration/lifecycle/shopify-sync-authority.fixture.ts', 'full'],
+    // RC2: a fixture whose every full-mode importer is registered selects those targets.
+    ['tests/integration/lifecycle/shopify-sync-authority.fixture.ts', 'targeted'],
     ['scripts/ci/impact-selection.js', 'full'],
     ['docs/blueprints/ci_cd_decision_contract.md', 'full'],
     ['docs/help.md', 'none'],
@@ -135,8 +138,9 @@ describe('CI efficiency v2 safety contract', () => {
     expect(classifyFiles([file]).mode).toBe(mode);
   });
 
+  // The Short Pick fixture's targeted Pick → Pack selection is proven in
+  // ci-impact-selection-rc2.contract; source reaching security-only suites stays full.
   it.each([
-    'tests/integration/wms/pick-assign-sf-01.fixture.ts',
     'apps/backend/src/services/wms/pickRecovery.service.ts',
     'apps/backend/src/services/inventory/locationHierarchy.service.ts',
     'apps/backend/src/services/shopify/shopifyOAuthAcquisition.service.ts',
@@ -156,8 +160,9 @@ describe('CI efficiency v2 safety contract', () => {
     for (const file of files) {
       const result = classifyFiles([file]);
       expect(result.mode).toBe('targeted');
+      // Release A Pick coverage carries its source-backed Pack consumers (RC2).
       expect(result.selected.map(([id]: any) => id))
-        .toEqual(['release-a-lsu']);
+        .toEqual(['release-a-lsu', 'ship-ops-s1-parcel', 'smb-merchant-stress']);
       expect(result.full).toEqual([]);
     }
   });
@@ -261,16 +266,21 @@ describe('CI efficiency v2 safety contract', () => {
     const script = workflow.jobs['migrate-and-deploy'].steps.find((s: any) =>
       s.name === 'Verify deployed revision and runtime health').run;
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fly-revision-contract-'));
-    const machines = [
-      { id: 'a'.repeat(16), state: 'started', config: { metadata: { fly_process_group: 'app' } } },
-      { id: 'b'.repeat(16), state: 'started', config: { metadata: { fly_process_group: 'app' } } },
-    ];
+    const IMAGE = 'registry.fly.io/synchroflow:deployment-1';
+    const machine = (id: string, state: string, image = IMAGE) =>
+      ({ id, state, config: { image, metadata: { fly_process_group: 'app' } } });
+    const machines = [machine('a'.repeat(16), 'started'), machine('b'.repeat(16), 'started')];
     try {
       fs.writeFileSync(path.join(directory, 'machines.json'), JSON.stringify(machines));
       fs.writeFileSync(path.join(directory, 'flyctl'), `#!/bin/sh
 if [ "$1" = status ]; then exit 0; fi
-if [ "$1" = machine ] && [ "$2" = list ]; then cat "$MACHINES_JSON"; exit 0; fi
+if [ "$1" = machine ] && [ "$2" = list ]; then
+  n=$(cat "$COUNTER" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$COUNTER"
+  if [ -n "$STOPPED_JSON" ] && [ "$n" -le "\${STOPPED_LISTS:-0}" ]; then cat "$STOPPED_JSON"; else cat "$MACHINES_JSON"; fi
+  exit 0
+fi
 if [ "$1" = ssh ] && [ "$2" = console ]; then
+  cat > /dev/null  # like the real client, consume stdin
   while [ "$#" -gt 0 ]; do
     if [ "$1" = --machine ]; then shift; id="$1"; break; fi
     shift
@@ -281,13 +291,24 @@ fi
 exit 2
 `);
       fs.writeFileSync(path.join(directory, 'curl'), '#!/bin/sh\nexit 0\n');
-      fs.chmodSync(path.join(directory, 'flyctl'), 0o755);
-      fs.chmodSync(path.join(directory, 'curl'), 0o755);
-      const baseEnv = { ...process.env, PATH: `${directory}:${process.env.PATH}`,
-        MACHINES_JSON: path.join(directory, 'machines.json'), EXPECTED_SHA: 'c'.repeat(40) };
-      expect(spawnSync('bash', ['-c', script], { cwd: root, env: { ...baseEnv, BAD_MACHINE: '' } }).status).toBe(0);
-      expect(spawnSync('bash', ['-c', script], { cwd: root,
-        env: { ...baseEnv, BAD_MACHINE: 'b'.repeat(16) } }).status).not.toBe(0);
+      fs.writeFileSync(path.join(directory, 'sleep'), '#!/bin/sh\nexit 0\n');
+      for (const tool of ['flyctl', 'curl', 'sleep']) fs.chmodSync(path.join(directory, tool), 0o755);
+      fs.writeFileSync(path.join(directory, 'stopped.json'), JSON.stringify(machines.map((m) => ({ ...m, state: 'stopped' }))));
+      fs.writeFileSync(path.join(directory, 'mixed.json'), JSON.stringify([machines[0], machine('b'.repeat(16), 'stopped', 'old-image')]));
+      const summary = path.join(directory, 'summary.md');
+      const run = (env: Record<string, string>) => {
+        fs.rmSync(path.join(directory, 'counter'), { force: true });
+        return spawnSync('bash', ['-c', script], { cwd: root, env: { ...process.env, PATH: `${directory}:${process.env.PATH}`,
+          MACHINES_JSON: path.join(directory, 'machines.json'), COUNTER: path.join(directory, 'counter'),
+          GITHUB_STEP_SUMMARY: summary, GITHUB_RUN_ID: '1', EXPECTED_SHA: 'c'.repeat(40), RECOVERY_VERIFY_ONLY: 'false', BAD_MACHINE: '', ...env } }).status;
+      };
+      expect(run({})).toBe(0);
+      expect(fs.readFileSync(summary, 'utf8')).toMatch(/VERIFIED_MACHINE=a{16}[\s\S]*VERIFIED_IMAGE=registry[\s\S]*HEALTH=PASS/);
+      expect(run({ BAD_MACHINE: 'b'.repeat(16) })).not.toBe(0);
+      // GH-1076: Machines stopped when verification starts are woken and then verified.
+      expect(run({ STOPPED_JSON: path.join(directory, 'stopped.json'), STOPPED_LISTS: '3' })).toBe(0);
+      expect(run({ STOPPED_JSON: path.join(directory, 'stopped.json'), STOPPED_LISTS: '99' })).not.toBe(0);
+      expect(run({ MACHINES_JSON: path.join(directory, 'mixed.json') })).not.toBe(0);
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   });
 

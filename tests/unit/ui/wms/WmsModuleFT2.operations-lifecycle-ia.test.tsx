@@ -667,7 +667,10 @@ describe('G — canonical Ops Console state preserves the real Quick Scan', () =
   // WMS-OPS-OWNER-1A-VISUAL-PARITY-02 — superseded "suppresses visibility":
   // Operations stays visibly present underneath the Console overlay (same
   // nodes, same geometry); only interaction is withdrawn via a shared inert root.
+  // S8.1: the local Free Scan trigger is the operator shell's entry (owners
+  // and admins use the global topnav entry), so this runs as an operator.
   it('open Console keeps Quick Scan and Free Scan mounted and visible underneath, under one inert Operations ancestor', () => {
+    mockRole = 'operator';
     renderOperations();
     const input = scanner();
     const reconcile = screen.getByRole('button', { name: /^free scan$/i });
@@ -721,6 +724,7 @@ describe('G — canonical Ops Console state preserves the real Quick Scan', () =
   // Scan launcher the user opened before the timer fired.
   it('pending scanner autofocus never steals focus from an open Free Scan launcher', () => {
     jest.useFakeTimers();
+    mockRole = 'operator'; // S8.1: local launcher is the operator shell's entry.
     renderOperations();
     const input = scanner();
     fireEvent.click(screen.getByRole('button', { name: /^free scan$/i }));
@@ -994,12 +998,25 @@ describe('H — inventory maintenance preserves Count and reconciliation authori
     renderOperationsAs('owner', lifecycleWms({ recountTasks: countTasks() }), readyOrders);
     expect(screen.queryByRole('button', { name: /^inventory checks\b/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^reconcile inventory$/i })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /^free scan$/i })).toHaveLength(1);
-    const freeScan = screen.getByRole('button', { name: /^free scan$/i });
+    // S8.1: the single management Free Scan entry is the canonical global
+    // (topnav) one — Operations renders no second, local trigger for owners.
+    expect(screen.queryAllByRole('button', { name: /^free scan$/i })).toHaveLength(0);
     const count = screen.getByRole('button', { name: /^count tasks \(6\)$/i });
     for (const name of STAGES) {
-      expect(stageRegion(name).contains(freeScan)).toBe(false);
       expect(stageRegion(name).contains(count)).toBe(false);
+    }
+  });
+
+  it('S8.1 entry ownership: admins have no local Free Scan; operators keep exactly one, outside every lifecycle stage', () => {
+    const adminView = renderOperationsAs('admin', lifecycleWms(), readyOrders);
+    expect(screen.queryAllByRole('button', { name: /^free scan$/i })).toHaveLength(0);
+    adminView.unmount();
+    renderOperationsAs('operator', lifecycleWms(), readyOrders);
+    expect(screen.getAllByRole('button', { name: /^free scan$/i })).toHaveLength(1);
+    const freeScan = screen.getByRole('button', { name: /^free scan$/i });
+    for (const name of STAGES) {
+      const region = queryStageRegion(name);
+      if (region) expect(region.contains(freeScan)).toBe(false);
     }
   });
 

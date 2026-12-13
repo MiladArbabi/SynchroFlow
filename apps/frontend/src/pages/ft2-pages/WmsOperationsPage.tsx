@@ -1744,6 +1744,7 @@ export default function WmsOperationsPage() {
       isLoading={isLoading}
       isError={isError}
       isOpsConsoleOpen={isOpsConsoleOpen}
+      hideLocalFreeScan={userRole === 'owner' || userRole === 'admin'}
       requestedFreeScanMode={searchParams.get('freeScanMode')}
       freeStowRecoveryReady={freeStowReadiness?.key === freeStowReadyKey}
       onScannerBusyChange={setWarehouseScannerBusy}
@@ -1938,6 +1939,8 @@ export default function WmsOperationsPage() {
       pendingStowTaskId={searchParams.get('stowTaskId')}
       pendingStowStep={searchParams.get('stowStep') === 'location' ? 'location' : null}
       pendingReturnJobId={searchParams.get('returnJobId')}
+      pendingHandoverOrderId={searchParams.get('handoverOrderId')}
+      pendingHandoverParcelId={searchParams.get('handoverParcelId')}
       // WAREHOUSE-FOCUS-SHELL-01A — opening a task writes stowTaskId ONLY.
       // No warehouseFocus here: the Brief is pre-execution and keeps the
       // normal application shell.

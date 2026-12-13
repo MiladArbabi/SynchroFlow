@@ -24,7 +24,7 @@
 // deterministically.
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import WmsOperationsPage from 'pages/ft2-pages/WmsOperationsPage';
 import WmsModuleFT2 from '../../../../modules/wms/src/ui/pages/WmsModuleFT2';
 import { axiosInstance } from 'api/axiosConfig';
@@ -32,10 +32,20 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 
 // The ordinary-body Reconcile entry is Free Scan → Reconcile Inventory (96fca5f21).
+// S8.1: for owners/admins that entry is the canonical global (topnav) Free
+// Scan, which hands off as /wms?freeScanMode=reconcile. This harness performs
+// exactly that navigation inside the same router (the page has no local trigger).
+function GlobalReconcileEntry() {
+  const navigate = useNavigate();
+  return <button type="button" onClick={() => navigate('/wms?freeScanMode=reconcile')}>Global Free Scan: Reconcile Inventory</button>;
+}
 const openReconcileEntry = async () => {
-  fireEvent.click(screen.getByRole('button', { name: 'Free Scan' }));
-  const freeScan = await screen.findByRole('dialog', { name: 'Free Scan' });
-  return within(freeScan).getByRole('button', { name: 'Reconcile Inventory' });
+  expect(screen.queryByRole('button', { name: 'Free Scan' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Global Free Scan: Reconcile Inventory' }));
+  const dialog = await screen.findByRole('dialog');
+  // Usable: the page opened Reconcile itself, not the fallback launcher.
+  expect(screen.queryByRole('dialog', { name: 'Free Scan' })).toBeNull();
+  return dialog;
 };
 
 
@@ -182,6 +192,7 @@ describe('GH-1191 — completed Opening Inventory bin exits to the ordinary WMS 
       <MemoryRouter initialEntries={[`/wms?countTaskId=${TASK_ID}&warehouseFocus=count`]}>
         <WmsOperationsPage />
         <LocationProbe />
+        <GlobalReconcileEntry />
       </MemoryRouter>, { wrapper: alertsQueryWrapper() });
 
     // A. Valid active Opening Inventory count restored from the focused URL.
@@ -226,8 +237,10 @@ describe('GH-1191 — completed Opening Inventory bin exits to the ordinary WMS 
     });
     await settle();
     expect(countSessionVisible()).toBe(false);
-    expect(await openReconcileEntry()).toBeEnabled();
-    expect(search).toBe('');
+    expect(await openReconcileEntry()).toBeInTheDocument();
+    // The handoff is consumed and the completed count session is not re-established.
+    await waitFor(() => expect(search).toBe(''));
+    expect(countSessionVisible()).toBe(false);
   });
 });
 

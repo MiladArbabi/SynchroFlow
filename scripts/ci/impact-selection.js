@@ -8,7 +8,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '../..');
-const registry = require('./db-regression-targets.json').targets;
+const canonical = require('./db-regression-targets.json');
+const registry = canonical.targets;
+const policy = canonical.impactPolicy;
 const { importClosure } = require('./cutover-impact.js');
 const SHA = /^[0-9a-f]{40}$/;
 
@@ -22,17 +24,72 @@ function globMatch(pattern, file) {
   return new RegExp(`^${escaped}$`).test(file);
 }
 
-function classifyFiles(files) {
+const matchesAny = (patterns, file) => patterns.some((pattern) => new RegExp(pattern).test(file));
+
+// Every suite the comprehensive (full) development inventory executes.
+function fullModeSuites() {
+  const suites = new Set(Object.values(registry).flatMap((target) => target.sources));
+  for (const steps of Object.values(canonical.certificationInventory)) {
+    for (const step of steps) for (const test of step.tests || []) suites.add(test);
+  }
+  const missing = [...suites].filter((suite) => !fs.existsSync(path.join(ROOT, suite)));
+  if (missing.length) throw new Error(`full-mode suite missing: ${missing[0]}`);
+  return [...suites].sort();
+}
+
+// One entry per full-mode suite or command-only gate:
+// { suite, files, prefixes, unresolved: [dynamic sites without a declaration] }.
+function closureEntry(suite, entries) {
+  const declared = policy.dynamicLoads || {};
+  const closure = importClosure(entries, new Set());
+  const files = new Set(closure.files);
+  const prefixes = new Set(closure.prefixes);
+  const unresolved = [];
+  const seen = new Set();
+  const pending = [...closure.dynamic];
+  while (pending.length) {
+    const site = pending.pop();
+    if (seen.has(site)) continue;
+    seen.add(site);
+    const declaration = declared[site];
+    if (!declaration || !Array.isArray(declaration.loads)) { unresolved.push(site); continue; }
+    for (const load of declaration.loads) {
+      if (load.endsWith('/')) { prefixes.add(load); continue; }
+      if (!fs.existsSync(path.join(ROOT, load))) { unresolved.push(`${site} -> missing ${load}`); continue; }
+      const loaded = importClosure([load], new Set());
+      for (const file of loaded.files) files.add(file);
+      for (const prefix of loaded.prefixes) prefixes.add(prefix);
+      pending.push(...loaded.dynamic);
+    }
+  }
+  return { suite, files, prefixes, unresolved: unresolved.sort() };
+}
+
+let dependencyCache;
+function dependencyMap() {
+  // Command-only certification gates (no Jest inventory) are represented by
+  // their entry points; reaching one is never targeted-coverable.
+  dependencyCache ||= [...fullModeSuites().map((suite) => closureEntry(suite, [suite])),
+    ...Object.entries(policy.commandGateEntries).map(([step, entries]) => {
+      if (!canonical.certificationInventory[step] || !entries.every((e) => fs.existsSync(path.join(ROOT, e)))) {
+        throw new Error(`command gate entry invalid: ${step}`);
+      }
+      return closureEntry(`gate:${step}`, entries);
+    })];
+  return dependencyCache;
+}
+
+function reachedSuites(file, map = dependencyMap()) {
+  return map.filter(({ files, prefixes }) => files.has(file)
+    || [...prefixes].some((prefix) => file.startsWith(prefix))).map(({ suite }) => suite);
+}
+
+function classifyFiles(files, { dependencies } = {}) {
+  if (!policy || !Array.isArray(policy.alwaysFull) || !Array.isArray(policy.closureEligible)
+    || !Array.isArray(policy.uiOwned) || typeof policy.commandGateEntries !== 'object') throw new Error('impactPolicy missing from canonical registry');
   const selected = new Map();
   const omitted = [];
   const full = [];
-  let closures;
-  const sourceMatches = (file) => {
-    if (!closures) closures = Object.entries(registry).map(([id, target]) =>
-      [id, importClosure(target.sources, new Set())]);
-    return closures.filter(([, closure]) => closure.files.has(file)
-      || [...closure.prefixes].some((prefix) => file.startsWith(prefix))).map(([id]) => id);
-  };
   for (const file of [...new Set(files)].sort()) {
     if (file === 'docs/blueprints/ci_cd_decision_contract.md' || file === 'docs/agent_directives/engineering_workflow.md') {
       full.push(`${file}: CI authority changed`);
@@ -46,7 +103,7 @@ function classifyFiles(files) {
       omitted.push(`${file}: UI or marketing workflow owns verification`);
       continue;
     }
-    if (file.startsWith('tests/integration/') || file.startsWith('tests/unit/')) {
+    if (/^tests\/(integration|unit)\/.*\.test\.[cm]?[jt]sx?$/.test(file)) {
       const matches = Object.entries(registry).filter(([, target]) => target.sources.some((source) => globMatch(source, file)));
       if (matches.length && matches.every(([, target]) => target.sources.includes(file)
         && target.commands.every((argv) => !argv.includes('--testNamePattern')))) {
@@ -58,13 +115,51 @@ function classifyFiles(files) {
       } else full.push(`${file}: test has no complete exact command mapping`);
       continue;
     }
-    // Code, migration, fixture, security, CI and unknown files all take the
-    // broad route until source-backed consumer coverage is complete.
-    let matches = [];
-    if (/^(apps\/backend\/|packages\/|modules\/|tests\/)/.test(file)) {
-      try { matches = sourceMatches(file); } catch { /* full fallback remains mandatory */ }
+    // Shared, security-boundary and verification inputs (registry impactPolicy)
+    // feed gates no targeted command proves: always comprehensive.
+    if (matchesAny(policy.alwaysFull, file)) {
+      full.push(`${file}: shared, security-boundary or verification input`);
+      continue;
     }
-    full.push(`${file}: source, fixture, infrastructure or unknown impact${matches.length ? `; import-closure groups=${matches.join(',')}` : ''}`);
+    if (!matchesAny(policy.closureEligible, file)) {
+      full.push(`${file}: unknown impact`);
+      continue;
+    }
+    // Source, fixture and helper files: source-backed consumers from the live
+    // import closure of every full-mode suite. Any doubt selects full.
+    let reached;
+    let ambiguous;
+    try {
+      const map = dependencies || dependencyMap();
+      ambiguous = map.filter(({ unresolved }) => unresolved.length);
+      reached = reachedSuites(file, map);
+    } catch (error) {
+      full.push(`${file}: import closure unavailable (${String(error.message).split('\n')[0]})`);
+      continue;
+    }
+    // An unresolved dynamic load could reach this file from any suite, so
+    // statically found consumers are never sufficient on their own.
+    if (ambiguous.length) {
+      full.push(`${file}: unresolved dynamic dependency in ${ambiguous[0].suite} (${ambiguous[0].unresolved[0]})${ambiguous.length > 1 ? ` (+${ambiguous.length - 1})` : ''}`);
+      continue;
+    }
+    if (!reached.length) {
+      if (matchesAny(policy.uiOwned, file)) omitted.push(`${file}: no backend suite imports it; UI workflow owns verification`);
+      else full.push(`${file}: no proven consumer suite`);
+      continue;
+    }
+    const unmapped = reached.filter((suite) => !Object.values(registry).some((target) => target.sources.includes(suite)));
+    if (unmapped.length) {
+      full.push(`${file}: reaches unmapped/security-only suites ${unmapped.slice(0, 3).join(',')}${unmapped.length > 3 ? ` (+${unmapped.length - 3})` : ''}`);
+      continue;
+    }
+    for (const suite of reached) {
+      for (const [id, target] of Object.entries(registry)) {
+        if (!target.sources.includes(suite)) continue;
+        if (id === 'opening-inventory-cutover') omitted.push(`${file}: independent cutover job owns ${suite}`);
+        else if (!selected.has(id)) selected.set(id, `${file}: import closure of ${suite}`);
+      }
+    }
   }
   const queue = [...selected.keys()];
   while (queue.length) {
@@ -131,6 +226,56 @@ async function lastSuccessfulCheckSha(repository, token, head, currentRunId, wor
 const lastSuccessfulDevelopmentSha = (repository, token, head, runId) =>
   lastSuccessfulCheckSha(repository, token, head, runId, 'ci-security.yml', 'Development verification gate');
 
+// RC3 (D05): a main push whose tree is identical to the merge commit a pull
+// request run fully verified reuses that development evidence instead of
+// repeating it. Attribution is the tested merge SHA printed by that run's own
+// classification job; anything missing, partial, forked or different refuses.
+const PR_SCAN_LIMIT = 30;
+const PR_EVIDENCE_JOBS = { classify: 'Classify development impact', gate: 'Development verification gate' };
+const allStepsSucceeded = (job) => job?.conclusion === 'success' && job.steps?.length > 0
+  && job.steps.every((step) => step.conclusion === 'success');
+
+async function reusablePullRequestEvidence({ api, repository, tree, verifiedBase }) {
+  if (!SHA.test(tree || '') || !SHA.test(verifiedBase || '')) return null;
+  const runs = (await api.workflowRuns('ci-security.yml', { event: 'pull_request', status: 'completed' }))
+    .sort((a, b) => Number(b.id) - Number(a.id)).slice(0, PR_SCAN_LIMIT);
+  for (const run of runs) {
+    if (run.event !== 'pull_request' || run.status !== 'completed' || run.head_repository?.full_name !== repository) continue;
+    const jobs = await api.runJobs(run.id);
+    if (jobs.some((job) => !['success', 'skipped'].includes(job.conclusion))) continue;
+    const classify = jobs.find((job) => job.name === PR_EVIDENCE_JOBS.classify);
+    const gate = jobs.find((job) => job.name === PR_EVIDENCE_JOBS.gate);
+    if (!allStepsSucceeded(classify) || !allStepsSucceeded(gate)) continue;
+    const match = String(await api.jobLog(classify.id))
+      .match(/IMPACT_MODE=(full|targeted|none) .*BASE=([0-9a-f]{40}) HEAD=([0-9a-f]{40})/);
+    if (!match) continue;
+    // The PR verified only its diff from BASE: main's last verified SHA must be
+    // exactly that base, or an unverified main commit would be skipped.
+    if (match[2] !== verifiedBase) continue;
+    if (await api.commitTree(match[3]) !== tree) continue;
+    return { runId: run.id, testedSha: match[3], mode: match[1], base: match[2] };
+  }
+  return null;
+}
+
+function githubEvidenceApi(repository, token) {
+  if (!repository || !token) throw new Error('GitHub API credentials unavailable');
+  const request = async (endpoint, json = true) => {
+    const response = await fetch(`https://api.github.com/repos/${repository}/${endpoint}`,
+      { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' } });
+    if (!response.ok) throw new Error(`GitHub API ${response.status}`);
+    return json ? response.json() : response.text();
+  };
+  return {
+    async workflowRuns(workflow, filters) {
+      return (await request(`actions/workflows/${workflow}/runs?${new URLSearchParams({ ...filters, per_page: '100' })}`)).workflow_runs;
+    },
+    async runJobs(id) { return (await request(`actions/runs/${id}/jobs?filter=latest&per_page=100`)).jobs; },
+    async jobLog(id) { return request(`actions/jobs/${id}/logs`, false); },
+    async commitTree(sha) { return (await request(`git/commits/${sha}`)).tree.sha; },
+  };
+}
+
 async function main(env = process.env) {
   let result;
   try {
@@ -138,6 +283,21 @@ async function main(env = process.env) {
     if (event === 'workflow_dispatch' || event === 'schedule') {
       result = { mode: 'full', selected: [], omitted: [], full: [`${event}: comprehensive sweep or manual run`] };
     } else {
+      const head = env.GITHUB_SHA;
+      if (event === 'push') {
+        try {
+          const verifiedBase = await lastSuccessfulDevelopmentSha(env.GITHUB_REPOSITORY, env.GH_TOKEN, head, env.GITHUB_RUN_ID);
+          const evidence = await reusablePullRequestEvidence({ api: githubEvidenceApi(env.GITHUB_REPOSITORY, env.GH_TOKEN),
+            repository: env.GITHUB_REPOSITORY, tree: git('rev-parse', `${head}^{tree}`), verifiedBase });
+          if (evidence) {
+            result = { mode: 'reused', selected: [], omitted: [], full: [], base: head, head, reuse: evidence };
+          }
+        } catch (error) {
+          console.log(`REUSE unavailable: ${String(error.message).split('\n')[0]}; classifying the integration delta`);
+        }
+      }
+    }
+    if (!result) {
       const head = env.GITHUB_SHA;
       const base = event === 'pull_request' ? env.PR_BASE_SHA
         : event === 'push' ? await lastSuccessfulDevelopmentSha(env.GITHUB_REPOSITORY, env.GH_TOKEN, head, env.GITHUB_RUN_ID)
@@ -149,13 +309,14 @@ async function main(env = process.env) {
   }
   const targets = result.selected.map(([id]) => id).join(',');
   console.log(`IMPACT_MODE=${result.mode} IMPACT_TARGETS=${targets || '-'} BASE=${result.base || '-'} HEAD=${result.head || '-'}`);
+  if (result.reuse) console.log(`REUSE pull_request run=${result.reuse.runId} tested=${result.reuse.testedSha} mode=${result.reuse.mode}: identical tree already verified`);
   if (result.mode === 'full') console.log('SELECT comprehensive security inventory: conservative fallback');
   for (const [id, reason] of result.selected) console.log(`SELECT ${id}: ${reason}`);
   for (const reason of result.omitted) console.log(`OMIT ${reason}`);
   for (const reason of result.full) console.log(`FULL ${reason}`);
-  if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `mode=${result.mode}\ntargets=${targets}\nbase=${result.base || ''}\n`);
+  if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `mode=${result.mode}\ntargets=${targets}\nbase=${result.base || ''}\nreuse_run=${result.reuse?.runId || ''}\n`);
   return result;
 }
 
 if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1; });
-module.exports = { classifyFiles, classifyRange, globMatch, lastSuccessfulCheckSha, lastSuccessfulDevelopmentSha, main };
+module.exports = { reusablePullRequestEvidence, githubEvidenceApi, fullModeSuites, dependencyMap, reachedSuites, classifyFiles, classifyRange, globMatch, lastSuccessfulCheckSha, lastSuccessfulDevelopmentSha, main };

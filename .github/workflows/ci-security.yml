@@ -52,8 +52,9 @@ jobs:
       mode: ${{ steps.select.outputs.mode }}
       targets: ${{ steps.select.outputs.targets }}
       base: ${{ steps.select.outputs.base }}
+      reuse_run: ${{ steps.select.outputs.reuse_run }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Select affected verification
@@ -117,11 +118,11 @@ jobs:
     steps:
       - &checkout
         name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - &setup-node
         name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 20.20.0
           cache: npm
@@ -612,7 +613,7 @@ jobs:
       required: ${{ steps.classify.outputs.required }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -625,8 +626,17 @@ jobs:
           PR_HEAD_SHA: ${{ github.sha }}
           PUSH_BEFORE_SHA: ${{ needs.impact-scope.outputs.base }}
           SUITE: ${{ inputs.suite }}
+          IMPACT_MODE: ${{ needs.impact-scope.outputs.mode }}
         run: |
           set -euo pipefail
+          # RC3: a reused main push carries the cutover result of the identical
+          # verified PR tree; release cutover evidence comes from certification.
+          case "$IMPACT_MODE" in
+            reused) required=false
+                    echo "CUTOVER_REQUIRED=false (identical tree verified by reused pull request evidence)"
+                    echo "required=$required" >> "$GITHUB_OUTPUT"
+                    exit 0 ;;
+          esac
           case "$EVENT_NAME" in
             workflow_dispatch)
               if [ "$SUITE" = general ]; then required=false; else required=true; fi
@@ -734,7 +744,7 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Require every selected result
         env:
           MODE: ${{ needs.impact-scope.outputs.mode }}
@@ -744,6 +754,7 @@ jobs:
           CUTOVER_SCOPE_RESULT: ${{ needs.cutover-scope.result }}
           CUTOVER_REQUIRED: ${{ needs.cutover-scope.outputs.required }}
           CUTOVER_RESULT: ${{ needs.opening-inventory-cutover.result }}
+          REUSE_RUN: ${{ needs.impact-scope.outputs.reuse_run }}
         run: |
           set -euo pipefail
           echo "RESULTS mode=$MODE classify=$CLASSIFY_RESULT full=$FULL_RESULT targeted=$TARGETED_RESULT cutover_scope=$CUTOVER_SCOPE_RESULT cutover_required=$CUTOVER_REQUIRED cutover=$CUTOVER_RESULT"
@@ -760,6 +771,10 @@ jobs:
                         echo 'Targeted regression failed; use TARGETED_REPRODUCE from its log.' >&2; exit 1
                       fi ;;
             none) : ;;
+            reused) if [ "$GITHUB_EVENT_NAME" != push ] || [[ ! "$REUSE_RUN" =~ ^[0-9]+$ ]]; then
+                      echo 'Reused evidence is valid only for a main push with an attributable pull request run.' >&2; exit 1
+                    fi
+                    echo "REUSED_EVIDENCE=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$REUSE_RUN" ;;
             *) echo "Unknown impact mode: $MODE" >&2; exit 1 ;;
           esac
           if [ "$CUTOVER_REQUIRED" = true ]; then
@@ -781,8 +796,8 @@ jobs:
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.suite == 'certify')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 20.20.0
           cache: npm
@@ -802,7 +817,7 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Require complete exact-run verification
         env:
           CLASSIFY_RESULT: ${{ needs.impact-scope.result }}
@@ -835,7 +850,7 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Measure CI execution
         env:
           GH_TOKEN: ${{ github.token }}

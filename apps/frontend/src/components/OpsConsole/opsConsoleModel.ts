@@ -213,6 +213,19 @@ export const NOW_ACTIONABLE_ALERT_TYPES: ReadonlySet<string> = new Set([
   'wms_pack_exception',
   'wms_stow_exception',
   'wms_receive_exception',
+  // S8.3: live shipping exceptions require a merchant investigation or a
+  // canonical Problem Center decision. Normal shipment progress is excluded.
+  'shopify_writeback_uncertain',
+  'shopify_writeback_skipped',
+  'shopify_writeback_skipped_incomplete',
+  'physical_shipment_commercial_mismatch',
+  'carrier_handoff_ambiguous',
+  'overdue_collection',
+  'label_without_movement',
+  'delivery_commitment_missed',
+  'carrier_stalled',
+  'carrier_unknown_status',
+  'carrier_return',
   // DELIBERATELY ABSENT (NOW V1): 'operational', 'revenue_at_risk',
   // 'missing_cogs', 'reorder_warning' — duplicate/summary signals, not a new
   // decision. 'wms_stow_pending', 'wms_receive_arrived',

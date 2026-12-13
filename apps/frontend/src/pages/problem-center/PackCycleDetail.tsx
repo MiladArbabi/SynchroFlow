@@ -18,11 +18,16 @@
 //   - After Confirm the module moves on to the next exception; Pack is optional.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type * as React from 'react';
-import { Box, Dialog, DialogActions, DialogContent, DialogTitle, useMediaQuery, useTheme } from '@mui/material';
+import { Box } from '@mui/material';
 import { ArrowRight, Check } from 'lucide-react';
 import { ActionButton, lineName, PACK_PROBLEM_LABEL, packOrderRef, type PackCycle, type PackCycleDetailParts } from '@lasyncro/problem-center';
 import { axiosInstance } from 'api/axiosConfig';
 import { packErrorCode } from '../../../../../modules/wms/src/ui/packSession';
+import ReplacementFinderPanels, {
+  type FinderCandidate, type FinderEligible, type FinderLocatedOriginal,
+} from './ReplacementFinderPanels';
+import { EntityDetailModal, type WarehouseZone } from '@lasyncro/shared/ui';
+import { ScannerField } from '../../../../../modules/wms/src/ui/components/ScannerField';
 import {
   acquireDraftKey, lineNeeds, packStage, resolveDraftKey, storage, useCycleWork, uuid,
   type CycleWork, type Disposition, type PackCycleStore, type ResolveBody,
@@ -208,13 +213,32 @@ async function confirmPickup(ctx: PackCycleContext, cycle: PackCycle) {
   }
 }
 
+/**
+ * SF-S8-FIND-REPLACEMENT-001 — open the canonical Replacement Finder for a
+ * cycle. Shared by the in-detail primary action and by the global Free Scan
+ * entry's deep link, so both reach the SAME Finder with the same state. Opens
+ * nothing when the cycle has no outstanding line (a stale link is inert).
+ */
+export function openReplacementFinder(store: PackCycleStore, cycle: PackCycle): boolean {
+  const firstShort = lineNeeds(cycle, store.get(cycle)).find((n) => n.missing > 0);
+  if (!firstShort) return false;
+  store.update(cycle, {
+    acquireError: null, acquireNotice: null,
+    finder: { lineId: firstShort.lineId, choice: null, operationId: uuid(), locationScan: '', scanValue: '', scans: [], quantity: 1, pending: null },
+  });
+  return true;
+}
+
 // ── body ──────────────────────────────────────────────────────────────────────
 type Discovery = {
   outstanding_quantity: number;
   product: { title: string | null; sku: string | null; barcode: string | null };
   open_sources: { source_exception_id: string; exception_type: string; deficit: number; acquired: number; allowed_kinds: string[] }[];
-  located_original: { source_exception_id: string; location_code: string | null; reserved_for_this_order: number; acquirable: boolean; identity: { verification: string } | null }[];
-  candidates: { location_code: string; available_quantity: number; acquirable: boolean; ineligible_reason: string | null; identity: { verification: string; exact_lsu_required: boolean } }[];
+  located_original: FinderLocatedOriginal[];
+  candidates: FinderCandidate[];
+  /** SF-S8-FIND-REPLACEMENT-001 — task-scoped geometry and the one eligible set. */
+  floor?: WarehouseZone[];
+  eligible?: FinderEligible;
 };
 
 function Finder({ ctx, cycle, w }: { ctx: PackCycleContext; cycle: PackCycle; w: CycleWork }) {
@@ -222,6 +246,8 @@ function Finder({ ctx, cycle, w }: { ctx: PackCycleContext; cycle: PackCycle; w:
   const { store } = ctx;
   const [data, setData] = useState<Discovery | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Panel-owned spatial selection; the map and the list both read it (RC03).
+  const [mapSelection, setMapSelection] = useState<string | null>(null);
   const locationRef = useRef<HTMLInputElement>(null);
   const itemRef = useRef<HTMLInputElement>(null);
   const frozen = !!f.pending || w.acquiring;
@@ -256,45 +282,53 @@ function Finder({ ctx, cycle, w }: { ctx: PackCycleContext; cycle: PackCycle; w:
       {!data && !loadError && <Box sx={{ fontSize: 13, color: 'var(--ink-3)' }}>Looking for stock…</Box>}
       {loadError && <Note tone="error">{loadError}</Note>}
       {data && !f.choice && (
-        <Box component="ul" aria-label="Where to find it" sx={{ m: 0, p: 0, listStyle: 'none', border: '1px solid var(--rule)', borderRadius: '8px', overflow: 'hidden' }}>
-          {data.located_original.filter((o) => o.location_code).map((o) => (
-            <Box component="li" key={`o-${o.source_exception_id}`} sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 1, borderBottom: '1px solid var(--rule)' }}>
-              <Box sx={{ flex: 1, fontSize: 13 }}><b>{o.location_code}</b> · original spot · {o.reserved_for_this_order} reserved for this order</Box>
-              {o.acquirable && <ActionButton tone="secondary" onClick={() => choose(o.source_exception_id, 'located_original', o.location_code!, o.identity?.verification === 'scan_each_lsu')}>Use</ActionButton>}
-            </Box>
-          ))}
-          {data.candidates.map((c) => (
-            <Box component="li" key={c.location_code} sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 1, borderBottom: '1px solid var(--rule)' }}>
-              <Box sx={{ flex: 1, fontSize: 13, color: c.acquirable ? 'var(--ink)' : 'var(--ink-3)' }}>
-                <b>{c.location_code}</b> · {c.available_quantity} available
-                {!c.acquirable && c.ineligible_reason ? ` · can’t use (${c.ineligible_reason.replace(/_/g, ' ')})` : ''}
-              </Box>
-              {c.acquirable && replacementSource && replacementKind && (
-                <ActionButton tone="secondary" onClick={() => choose(replacementSource.source_exception_id, replacementKind, c.location_code, c.identity.exact_lsu_required)}>Use</ActionButton>
-              )}
-            </Box>
-          ))}
-          {data.candidates.length === 0 && data.located_original.every((o) => !o.location_code) && (
-            <Box component="li" sx={{ px: 1.5, py: 1, fontSize: 13, color: 'var(--ink-3)' }}>No usable stock found for this product.</Box>
-          )}
-        </Box>
+        <ReplacementFinderPanels
+          floor={data.floor ?? []}
+          eligible={data.eligible}
+          candidates={data.candidates}
+          located={data.located_original}
+          selectedLocation={mapSelection}
+          onSelectLocation={setMapSelection}
+          disabled={frozen}
+          renderAction={(row) => {
+            if (row.kind === 'located_original') {
+              return <ActionButton tone="secondary"
+                onClick={() => choose(row.sourceExceptionId!, 'located_original', row.location_code, row.exact)}>Take item</ActionButton>;
+            }
+            if (!replacementSource || !replacementKind) return null;
+            return <ActionButton tone="secondary"
+              onClick={() => choose(replacementSource.source_exception_id, replacementKind, row.location_code, row.exact)}>Take item</ActionButton>;
+          }}
+        />
       )}
       {f.choice && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-          <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, fontSize: 12, color: 'var(--ink-3)' }}>
-            1. Scan location {f.choice.location}
-            <Box component="input" ref={locationRef} aria-label={`Scan location ${f.choice.location}`} value={f.locationScan} disabled={frozen}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setF({ locationScan: e.target.value })}
-              onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') { e.preventDefault(); itemRef.current?.focus(); } }}
-              sx={{ ...INPUT, borderColor: locationOk ? 'var(--confirm-border)' : 'var(--rule-2)' }} />
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+            <Box component="span" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>1. Scan location {f.choice.location}</Box>
+            <ScannerField
+              value={f.locationScan}
+              onChange={(v) => setF({ locationScan: v })}
+              onSubmit={() => itemRef.current?.focus()}
+              placeholder={f.choice.location}
+              ariaLabel={`Scan location ${f.choice.location}`}
+              disabled={frozen}
+              statusLabel={locationOk ? 'Matched' : undefined}
+              inputRef={locationRef}
+            />
           </Box>
-          <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, fontSize: 12, color: 'var(--ink-3)' }}>
-            2. {f.choice.exact ? 'Scan each item label' : 'Scan the product barcode'}
-            <Box component="input" ref={itemRef} aria-label={f.choice.exact ? 'Scan each item label' : 'Scan the product barcode'} value={f.scanValue}
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+            <Box component="span" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
+              2. {f.choice.exact ? 'Scan each item label' : 'Scan the product barcode'}
+            </Box>
+            <ScannerField
+              value={f.scanValue}
+              onChange={(v) => setF({ scanValue: v })}
+              onSubmit={() => addScan()}
+              placeholder={f.choice.exact ? 'Item label…' : 'Product barcode…'}
+              ariaLabel={f.choice.exact ? 'Scan each item label' : 'Scan the product barcode'}
               disabled={frozen || !locationOk}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setF({ scanValue: e.target.value })}
-              onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') { e.preventDefault(); addScan(); } }}
-              sx={INPUT} />
+              inputRef={itemRef}
+            />
             <Box component="span" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
               {f.scans.length > 0 ? (f.choice.exact ? `${f.scans.length} scanned: ${f.scans.join(', ')}` : `Scanned ${f.scans[0]}`) : 'Press Enter after each scan'}
             </Box>
@@ -313,29 +347,35 @@ function Finder({ ctx, cycle, w }: { ctx: PackCycleContext; cycle: PackCycle; w:
 }
 
 function FinderDialog({ ctx, cycle, w }: { ctx: PackCycleContext; cycle: PackCycle; w: CycleWork }) {
-  const theme = useTheme();
-  const phone = useMediaQuery(theme.breakpoints.down('sm'));
   const f = w.finder!;
   const { store } = ctx;
   const ready = !!f.pending || (!!f.choice && f.locationScan.trim() === f.choice.location && f.scans.length > 0);
-  // A pickup whose outcome is unknown (or in flight) cannot be dismissed — only resent identically.
+  // A pickup whose outcome is unknown (or in flight) cannot be dismissed — only
+  // resent identically. `entityId: null` suspends the canonical modal the same
+  // way the old Dialog withheld onClose, so the guard is unchanged.
   const closable = !f.pending && !w.acquiring;
   const close = () => { if (closable) store.update(cycle, { finder: null, acquireError: null }); };
   return (
-    <Dialog open onClose={close} fullScreen={phone} fullWidth maxWidth="sm" aria-labelledby={`finder-${cycle.exception_cycle_id}`}
-      data-testid="replacement-finder-dialog">
-      <DialogTitle id={`finder-${cycle.exception_cycle_id}`}>{f.choice ? `Pick up from ${f.choice.location}` : 'Find the item'}</DialogTitle>
-      <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+    <EntityDetailModal
+      entityId={`finder-${cycle.exception_cycle_id}`}
+      onClose={close}
+      title={f.choice ? `Pick up from ${f.choice.location}` : 'Find the item'}
+      subtitle={f.choice ? 'Verify the location and the item, then confirm.' : 'Scan a product barcode to locate matching stock.'}
+      maxWidth={f.choice ? 'md' : 'xl'}
+      footerActions={
+        <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap' }}>
+          {closable && <TextLink onClick={close}>Cancel</TextLink>}
+          <ActionButton tone="primary" size="lg" disabled={w.acquiring || !ready} onClick={() => void confirmPickup(ctx, cycle)}>
+            {w.acquiring ? 'Confirming…' : f.pending ? 'Confirm pickup again' : 'Confirm pickup'}
+          </ActionButton>
+        </Box>
+      }
+    >
+      <Box data-testid="replacement-finder-dialog" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         <Finder ctx={ctx} cycle={cycle} w={w} />
         {w.acquireError && <Note tone="error">{w.acquireError}</Note>}
-      </DialogContent>
-      <DialogActions sx={{ gap: 1, px: 2, py: 1.5, flexWrap: 'wrap' }}>
-        {closable && <TextLink onClick={close}>Cancel</TextLink>}
-        <ActionButton tone="primary" size="lg" disabled={w.acquiring || !ready} onClick={() => void confirmPickup(ctx, cycle)}>
-          {w.acquiring ? 'Confirming…' : f.pending ? 'Confirm pickup again' : 'Confirm pickup'}
-        </ActionButton>
-      </DialogActions>
-    </Dialog>
+      </Box>
+    </EntityDetailModal>
   );
 }
 
@@ -511,7 +551,7 @@ function Footer({ ctx, cycle }: { ctx: PackCycleContext; cycle: PackCycle }) {
       break;
     case 'replace':
       primary = <ActionButton tone="primary" size="lg" disabled={w.busy}
-        onClick={() => store.update(cycle, { acquireError: null, acquireNotice: null, finder: { lineId: firstShort!.lineId, choice: null, operationId: uuid(), locationScan: '', scanValue: '', scans: [], quantity: 1, pending: null } })}>
+        onClick={() => openReplacementFinder(store, cycle)}>
         {isMissingLine(firstShort!.lineId) ? 'Find the item' : 'Find replacement'}<ArrowRight size={14} aria-hidden />
       </ActionButton>;
       if (isMissingLine(firstShort!.lineId)) {
