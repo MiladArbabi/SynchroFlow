@@ -7,6 +7,7 @@ import { useCommercialAccess } from '../../runtime/commercialContext';
 import UnitLabelingWorkflow from '../../pages/ft2-pages/UnitLabelingWorkflow';
 import { useProblemCenterAccess } from '../../pages/problem-center/useProblemCenterAccess';
 import GlobalReplacementFinderDialog from '../../pages/problem-center/GlobalReplacementFinderDialog';
+import ReturnScanDialog from '../../pages/returns/ReturnScanDialog';
 import FreeScanModeDialog, { type FreeScanMode } from '../../../../../modules/wms/src/ui/components/FreeScanModeDialog';
 
 export default function GlobalFreeScanButton({
@@ -19,7 +20,7 @@ export default function GlobalFreeScanButton({
   const navigate = useNavigate();
   const { user } = useAuth();
   const { decide, isResolved } = useCommercialAccess();
-  const [surface, setSurface] = useState<'launcher' | 'replacement' | 'unit-labels' | null>(null);
+  const [surface, setSurface] = useState<'launcher' | 'replacement' | 'return' | 'unit-labels' | null>(null);
   const management = user?.role === 'owner' || user?.role === 'admin';
   const operations = isResolved && decide('warehouse.operations').allowed;
   const pc = useProblemCenterAccess(surface === 'launcher' && operations);
@@ -34,6 +35,7 @@ export default function GlobalFreeScanButton({
 
   const select = (mode: FreeScanMode) => {
     if (mode === 'unit-labels') { setSurface('unit-labels'); return; }
+    if (mode === 'return') { setSurface('return'); return; }
     if (mode === 'replacement') {
       // SF-S8-FIND-REPLACEMENT-001 — the canonical Finder needs a real
       // exception context; resolve the scan to one before going anywhere.
@@ -80,6 +82,7 @@ export default function GlobalFreeScanButton({
       reportAvailable={operations} recoveryState="none"
       canReconcile={management} recountLocked={!operations}
       replacementAvailable={operations && pc.canAccess && pc.canResolve}
+      returnAvailable={operations && management && decide('returns.intake').allowed}
     />}
     {surface === 'replacement' && <GlobalReplacementFinderDialog
       onClose={() => setSurface(null)}
@@ -89,5 +92,14 @@ export default function GlobalFreeScanButton({
       }}
     />}
     {surface === 'unit-labels' && <UnitLabelingWorkflow onClose={() => setSurface(null)} />}
+    {surface === 'return' && <ReturnScanDialog
+      onClose={() => setSurface(null)}
+      onResolved={result => {
+        if (!result.returnJobId) return;
+        setSurface(null);
+        const id = encodeURIComponent(result.returnJobId);
+        navigate(result.status === 'awaiting_decision'
+          ? `/returns/items?returnJobId=${id}` : `/wms?returnJobId=${id}`);
+      }} />}
   </>;
 }
