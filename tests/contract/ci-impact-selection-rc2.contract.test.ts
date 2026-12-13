@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process';
 // #1360 RC2 — conservative automatic change-impact selection (D02, D03, D04, D10).
 const root = path.resolve(__dirname, '../..');
 const registry = JSON.parse(fs.readFileSync(path.join(root, 'scripts/ci/db-regression-targets.json'), 'utf8'));
-const { classifyFiles, reachedSuites } = require('../../scripts/ci/impact-selection.js');
+const { classifyFiles, reachedSuites, dependencyMap } = require('../../scripts/ci/impact-selection.js');
+const { importClosure } = require('../../scripts/ci/cutover-impact.js');
 const { frontendInventory, selectFrontendTests, RETIRED } = require('../../scripts/ci/ui-impact.js');
 const { parseTargets, loadAllowlist } = require('../../scripts/ci/select-db-targets.js');
 
@@ -167,5 +168,50 @@ describe('RC2 frontend coverage enforcement', () => {
   it('a ratified retirement is accepted', () => {
     expect(RETIRED.length).toBeGreaterThan(0);
     expect(() => selectFrontendTests([RETIRED[0]])).not.toThrow();
+  });
+});
+
+describe('RC2 acceptance — live RLS retention and dynamic dependencies', () => {
+  jest.setTimeout(120000);
+  const LIFECYCLE = 'apps/backend/src/services/shopify/shopifyAdminCredentialLifecycle.service.ts';
+
+  it('live RLS cannot run in the targeted job, so service changes that reach it keep the full inventory (documented limitation)', () => {
+    expect(Object.values<any>(registry.targets).map((t) => t.step)).not.toContain('Run live RLS and endpoint regressions');
+    const result = classifyFiles(['apps/backend/src/services/wms/packRegistrationRecovery.service.ts']);
+    expect(result.mode).toBe('full');
+    expect(ids(result)).toEqual(allTargetIds());
+    expect(registry.impactPolicy.limitations.join(' ')).toMatch(/live RLS.*owner acceptance/s);
+  });
+
+  it('the scanner reports non-literal module loads instead of guessing', () => {
+    const closure = importClosure(['tests/integration/shopify-admin-credential-resolution-red3b.test.ts'], new Set());
+    expect([...closure.dynamic]).toContain('tests/integration/shopify-admin-credential-resolution-red3b.test.ts');
+    expect(closure.files.has(LIFECYCLE)).toBe(false);
+  });
+
+  it('every dynamic load in the full-mode inventory is declared, and declarations become dependency edges', () => {
+    expect(dependencyMap().filter((entry: any) => entry.unresolved.length)).toEqual([]);
+    expect(reachedSuites(LIFECYCLE)).toContain('tests/integration/shopify-admin-credential-resolution-red3b.test.ts');
+  });
+
+  it('an unresolved dynamic dependency forces full even when static consumers were already identified', () => {
+    const map = dependencyMap();
+    const consumer = 'tests/integration/wms/pack-recovery-certification.test.ts';
+    expect(reachedSuites(SHORT_PICK_FIXTURE, map)).toContain(consumer);
+    expect(classifyFiles([SHORT_PICK_FIXTURE], { dependencies: map }).mode).toBe('targeted');
+    const ambiguous = map.map((entry: any) => entry.suite === consumer
+      ? { ...entry, unresolved: [consumer] } : entry);
+    const result = classifyFiles([SHORT_PICK_FIXTURE], { dependencies: ambiguous });
+    expect(result.mode).toBe('full');
+    expect(ids(result)).toEqual(allTargetIds());
+    expect(result.full.join('\n')).toContain('unresolved dynamic dependency');
+  });
+
+  it('an unresolved site in an unrelated suite also forces full (it could load anything)', () => {
+    const map = dependencyMap();
+    const other = 'tests/integration/fresh-install-release-path.test.ts';
+    expect(reachedSuites(SHORT_PICK_FIXTURE, map)).not.toContain(other);
+    const ambiguous = map.map((entry: any) => entry.suite === other ? { ...entry, unresolved: [other] } : entry);
+    expect(classifyFiles([SHORT_PICK_FIXTURE], { dependencies: ambiguous }).mode).toBe('full');
   });
 });

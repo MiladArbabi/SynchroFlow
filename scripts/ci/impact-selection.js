@@ -37,22 +37,54 @@ function fullModeSuites() {
   return [...suites].sort();
 }
 
-let suiteClosures;
-function reachedSuites(file) {
+// One entry per full-mode suite or command-only gate:
+// { suite, files, prefixes, unresolved: [dynamic sites without a declaration] }.
+function closureEntry(suite, entries) {
+  const declared = policy.dynamicLoads || {};
+  const closure = importClosure(entries, new Set());
+  const files = new Set(closure.files);
+  const prefixes = new Set(closure.prefixes);
+  const unresolved = [];
+  const seen = new Set();
+  const pending = [...closure.dynamic];
+  while (pending.length) {
+    const site = pending.pop();
+    if (seen.has(site)) continue;
+    seen.add(site);
+    const declaration = declared[site];
+    if (!declaration || !Array.isArray(declaration.loads)) { unresolved.push(site); continue; }
+    for (const load of declaration.loads) {
+      if (load.endsWith('/')) { prefixes.add(load); continue; }
+      if (!fs.existsSync(path.join(ROOT, load))) { unresolved.push(`${site} -> missing ${load}`); continue; }
+      const loaded = importClosure([load], new Set());
+      for (const file of loaded.files) files.add(file);
+      for (const prefix of loaded.prefixes) prefixes.add(prefix);
+      pending.push(...loaded.dynamic);
+    }
+  }
+  return { suite, files, prefixes, unresolved: unresolved.sort() };
+}
+
+let dependencyCache;
+function dependencyMap() {
   // Command-only certification gates (no Jest inventory) are represented by
   // their entry points; reaching one is never targeted-coverable.
-  suiteClosures ||= [...fullModeSuites().map((suite) => [suite, importClosure([suite], new Set())]),
+  dependencyCache ||= [...fullModeSuites().map((suite) => closureEntry(suite, [suite])),
     ...Object.entries(policy.commandGateEntries).map(([step, entries]) => {
       if (!canonical.certificationInventory[step] || !entries.every((e) => fs.existsSync(path.join(ROOT, e)))) {
         throw new Error(`command gate entry invalid: ${step}`);
       }
-      return [`gate:${step}`, importClosure(entries, new Set())];
+      return closureEntry(`gate:${step}`, entries);
     })];
-  return suiteClosures.filter(([, closure]) => closure.files.has(file)
-    || [...closure.prefixes].some((prefix) => file.startsWith(prefix))).map(([suite]) => suite);
+  return dependencyCache;
 }
 
-function classifyFiles(files) {
+function reachedSuites(file, map = dependencyMap()) {
+  return map.filter(({ files, prefixes }) => files.has(file)
+    || [...prefixes].some((prefix) => file.startsWith(prefix))).map(({ suite }) => suite);
+}
+
+function classifyFiles(files, { dependencies } = {}) {
   if (!policy || !Array.isArray(policy.alwaysFull) || !Array.isArray(policy.closureEligible)
     || !Array.isArray(policy.uiOwned) || typeof policy.commandGateEntries !== 'object') throw new Error('impactPolicy missing from canonical registry');
   const selected = new Map();
@@ -96,8 +128,19 @@ function classifyFiles(files) {
     // Source, fixture and helper files: source-backed consumers from the live
     // import closure of every full-mode suite. Any doubt selects full.
     let reached;
-    try { reached = reachedSuites(file); } catch (error) {
+    let ambiguous;
+    try {
+      const map = dependencies || dependencyMap();
+      ambiguous = map.filter(({ unresolved }) => unresolved.length);
+      reached = reachedSuites(file, map);
+    } catch (error) {
       full.push(`${file}: import closure unavailable (${String(error.message).split('\n')[0]})`);
+      continue;
+    }
+    // An unresolved dynamic load could reach this file from any suite, so
+    // statically found consumers are never sufficient on their own.
+    if (ambiguous.length) {
+      full.push(`${file}: unresolved dynamic dependency in ${ambiguous[0].suite} (${ambiguous[0].unresolved[0]})${ambiguous.length > 1 ? ` (+${ambiguous.length - 1})` : ''}`);
       continue;
     }
     if (!reached.length) {
@@ -210,4 +253,4 @@ async function main(env = process.env) {
 }
 
 if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1; });
-module.exports = { fullModeSuites, reachedSuites, classifyFiles, classifyRange, globMatch, lastSuccessfulCheckSha, lastSuccessfulDevelopmentSha, main };
+module.exports = { fullModeSuites, dependencyMap, reachedSuites, classifyFiles, classifyRange, globMatch, lastSuccessfulCheckSha, lastSuccessfulDevelopmentSha, main };

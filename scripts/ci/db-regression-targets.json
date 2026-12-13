@@ -141,7 +141,42 @@
         "apps/backend/scripts/rls-live-regression.test.mjs",
         "apps/backend/src/bootstrap/express.ts"
       ]
-    }
+    },
+    "dynamicLoads": {
+      "_comment": "Every non-literal module load inside a full-mode suite closure must be declared here with what it can load (files are expanded by import closure; entries ending in / are directory prefixes). An undeclared site makes every closure-based selection ambiguous and selects full.",
+      "scripts/ci/test-network-isolation.js": {
+        "loads": [],
+        "reason": "require.resolve('pg'): external package only"
+      },
+      "tests/integration/inventory/opening-inventory-cutover-execution-persistence.migration.test.ts": {
+        "loads": [
+          "apps/backend/migrations/"
+        ],
+        "reason": "MIGRATIONS_DIR migration modules"
+      },
+      "tests/integration/inventory/opening-inventory-cutover-execution.service.test.ts": {
+        "loads": [
+          "apps/backend/src/services/wms/openingInventoryCutoverExecution.service.ts"
+        ],
+        "reason": "EXECUTOR_SOURCE"
+      },
+      "tests/integration/shopify-admin-credential-resolution-red3b.test.ts": {
+        "loads": [
+          "apps/backend/src/services/shopify/shopifyAdminCredentialLifecycle.service.ts"
+        ],
+        "reason": "missing-export tolerant require"
+      },
+      "tests/unit/services/shopify/shopifyAdminCredentialRefreshProvider.red3b.test.ts": {
+        "loads": [
+          "apps/backend/src/services/shopify/shopifyAdminCredentialRefreshProvider.service.ts"
+        ],
+        "reason": "missing-export tolerant require"
+      }
+    },
+    "limitations": [
+      "Backend service changes select the full inventory: createApp() reaches every service, so they reach the live RLS endpoint gate (service-database step, excluded from the targeted allowlist by select-db-targets-1347) and the OAuth and Shopify privacy suites, none of which may run in the targeted job. Narrowing requires route-level impact analysis; owner acceptance recorded for RC2.",
+      "Static analysis sees module loads only. Source read as data (fs.readFileSync of a source path) is not a module dependency and is not tracked."
+    ]
   },
   "targets": {
     "fresh-install": {

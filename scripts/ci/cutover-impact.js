@@ -79,6 +79,9 @@ const ALIASES = [
 ];
 const EXTENSIONS = ['', '.ts', '.tsx', '.js', '.jsx', '.json', '/index.ts', '/index.tsx', '/index.js'];
 // Comment-insensitive on purpose: a commented-out import over-selects, never under-selects.
+// Non-literal module loads (require(x), import(`${x}`), jest.mock(x)) that the
+// static scan cannot resolve. Reported, never guessed: callers decide how to fail closed.
+const DYNAMIC = /(?:\brequire|\bimport|\bjest\.(?:mock|doMock|requireActual))\s*\(\s*(?!['"]|`[^`$]*`)[^)\s]/;
 const SPECIFIER = /(?:\bfrom|\bimport|\brequire|\bjest\.(?:mock|doMock|requireActual))\s*\(?\s*['"]([^'"]+)['"]/g;
 
 function git(...args) {
@@ -102,11 +105,13 @@ function existingFile(relative) {
   return candidates.find((c) => fs.existsSync(path.join(ROOT, c)) && fs.statSync(path.join(ROOT, c)).isFile());
 }
 
-// Returns { files: Set<repo-relative file>, prefixes: Set<repo-relative dir> }.
+// Returns { files: Set<repo-relative file>, prefixes: Set<repo-relative dir>,
+//   dynamic: Set<file containing an unresolvable dynamic load> }.
 function importClosure(entries, leaves) {
   const packages = workspacePackages();
   const files = new Set();
   const prefixes = new Set();
+  const dynamic = new Set();
   const stack = [...entries];
   while (stack.length) {
     const file = stack.pop();
@@ -114,6 +119,7 @@ function importClosure(entries, leaves) {
     files.add(file);
     if (!/\.(ts|tsx|js|jsx)$/.test(file) || leaves.has(file)) continue;
     const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    if (source.split('\n').some((line) => DYNAMIC.test(line) && !/^\s*(\/\/|\*)/.test(line))) dynamic.add(file);
     for (const [, spec] of source.matchAll(SPECIFIER)) {
       let target;
       if (spec.startsWith('.')) {
@@ -132,7 +138,7 @@ function importClosure(entries, leaves) {
       if (target) stack.push(target);
     }
   }
-  return { files, prefixes };
+  return { files, prefixes, dynamic };
 }
 
 function suiteFiles() {
