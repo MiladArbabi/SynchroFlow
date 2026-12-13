@@ -8,7 +8,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '../..');
-const registry = require('./db-regression-targets.json').targets;
+const canonical = require('./db-regression-targets.json');
+const registry = canonical.targets;
+const policy = canonical.impactPolicy;
 const { importClosure } = require('./cutover-impact.js');
 const SHA = /^[0-9a-f]{40}$/;
 
@@ -22,17 +24,40 @@ function globMatch(pattern, file) {
   return new RegExp(`^${escaped}$`).test(file);
 }
 
+const matchesAny = (patterns, file) => patterns.some((pattern) => new RegExp(pattern).test(file));
+
+// Every suite the comprehensive (full) development inventory executes.
+function fullModeSuites() {
+  const suites = new Set(Object.values(registry).flatMap((target) => target.sources));
+  for (const steps of Object.values(canonical.certificationInventory)) {
+    for (const step of steps) for (const test of step.tests || []) suites.add(test);
+  }
+  const missing = [...suites].filter((suite) => !fs.existsSync(path.join(ROOT, suite)));
+  if (missing.length) throw new Error(`full-mode suite missing: ${missing[0]}`);
+  return [...suites].sort();
+}
+
+let suiteClosures;
+function reachedSuites(file) {
+  // Command-only certification gates (no Jest inventory) are represented by
+  // their entry points; reaching one is never targeted-coverable.
+  suiteClosures ||= [...fullModeSuites().map((suite) => [suite, importClosure([suite], new Set())]),
+    ...Object.entries(policy.commandGateEntries).map(([step, entries]) => {
+      if (!canonical.certificationInventory[step] || !entries.every((e) => fs.existsSync(path.join(ROOT, e)))) {
+        throw new Error(`command gate entry invalid: ${step}`);
+      }
+      return [`gate:${step}`, importClosure(entries, new Set())];
+    })];
+  return suiteClosures.filter(([, closure]) => closure.files.has(file)
+    || [...closure.prefixes].some((prefix) => file.startsWith(prefix))).map(([suite]) => suite);
+}
+
 function classifyFiles(files) {
+  if (!policy || !Array.isArray(policy.alwaysFull) || !Array.isArray(policy.closureEligible)
+    || !Array.isArray(policy.uiOwned) || typeof policy.commandGateEntries !== 'object') throw new Error('impactPolicy missing from canonical registry');
   const selected = new Map();
   const omitted = [];
   const full = [];
-  let closures;
-  const sourceMatches = (file) => {
-    if (!closures) closures = Object.entries(registry).map(([id, target]) =>
-      [id, importClosure(target.sources, new Set())]);
-    return closures.filter(([, closure]) => closure.files.has(file)
-      || [...closure.prefixes].some((prefix) => file.startsWith(prefix))).map(([id]) => id);
-  };
   for (const file of [...new Set(files)].sort()) {
     if (file === 'docs/blueprints/ci_cd_decision_contract.md' || file === 'docs/agent_directives/engineering_workflow.md') {
       full.push(`${file}: CI authority changed`);
@@ -46,7 +71,7 @@ function classifyFiles(files) {
       omitted.push(`${file}: UI or marketing workflow owns verification`);
       continue;
     }
-    if (file.startsWith('tests/integration/') || file.startsWith('tests/unit/')) {
+    if (/^tests\/(integration|unit)\/.*\.test\.[cm]?[jt]sx?$/.test(file)) {
       const matches = Object.entries(registry).filter(([, target]) => target.sources.some((source) => globMatch(source, file)));
       if (matches.length && matches.every(([, target]) => target.sources.includes(file)
         && target.commands.every((argv) => !argv.includes('--testNamePattern')))) {
@@ -58,13 +83,40 @@ function classifyFiles(files) {
       } else full.push(`${file}: test has no complete exact command mapping`);
       continue;
     }
-    // Code, migration, fixture, security, CI and unknown files all take the
-    // broad route until source-backed consumer coverage is complete.
-    let matches = [];
-    if (/^(apps\/backend\/|packages\/|modules\/|tests\/)/.test(file)) {
-      try { matches = sourceMatches(file); } catch { /* full fallback remains mandatory */ }
+    // Shared, security-boundary and verification inputs (registry impactPolicy)
+    // feed gates no targeted command proves: always comprehensive.
+    if (matchesAny(policy.alwaysFull, file)) {
+      full.push(`${file}: shared, security-boundary or verification input`);
+      continue;
     }
-    full.push(`${file}: source, fixture, infrastructure or unknown impact${matches.length ? `; import-closure groups=${matches.join(',')}` : ''}`);
+    if (!matchesAny(policy.closureEligible, file)) {
+      full.push(`${file}: unknown impact`);
+      continue;
+    }
+    // Source, fixture and helper files: source-backed consumers from the live
+    // import closure of every full-mode suite. Any doubt selects full.
+    let reached;
+    try { reached = reachedSuites(file); } catch (error) {
+      full.push(`${file}: import closure unavailable (${String(error.message).split('\n')[0]})`);
+      continue;
+    }
+    if (!reached.length) {
+      if (matchesAny(policy.uiOwned, file)) omitted.push(`${file}: no backend suite imports it; UI workflow owns verification`);
+      else full.push(`${file}: no proven consumer suite`);
+      continue;
+    }
+    const unmapped = reached.filter((suite) => !Object.values(registry).some((target) => target.sources.includes(suite)));
+    if (unmapped.length) {
+      full.push(`${file}: reaches unmapped/security-only suites ${unmapped.slice(0, 3).join(',')}${unmapped.length > 3 ? ` (+${unmapped.length - 3})` : ''}`);
+      continue;
+    }
+    for (const suite of reached) {
+      for (const [id, target] of Object.entries(registry)) {
+        if (!target.sources.includes(suite)) continue;
+        if (id === 'opening-inventory-cutover') omitted.push(`${file}: independent cutover job owns ${suite}`);
+        else if (!selected.has(id)) selected.set(id, `${file}: import closure of ${suite}`);
+      }
+    }
   }
   const queue = [...selected.keys()];
   while (queue.length) {
@@ -158,4 +210,4 @@ async function main(env = process.env) {
 }
 
 if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1; });
-module.exports = { classifyFiles, classifyRange, globMatch, lastSuccessfulCheckSha, lastSuccessfulDevelopmentSha, main };
+module.exports = { fullModeSuites, reachedSuites, classifyFiles, classifyRange, globMatch, lastSuccessfulCheckSha, lastSuccessfulDevelopmentSha, main };

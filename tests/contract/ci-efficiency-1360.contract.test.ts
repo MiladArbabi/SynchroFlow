@@ -14,7 +14,9 @@ describe('CI efficiency v2 safety contract', () => {
   jest.setTimeout(30000);
   it('registers every frontend suite and selects domain consumers without defaulting to full', () => {
     const inventory = frontendInventory();
-    expect(inventory.files).toHaveLength(438);
+    // Completeness is enforced against the frontend Jest project itself
+    // (ci-impact-selection-rc2.contract), not a hand-maintained count.
+    expect(Object.values<string[]>(inventory.groups).flat().sort()).toEqual(inventory.files);
     expect(Object.keys(inventory.groups).sort()).toEqual(['core', ...registry.frontendGroups].sort());
     const selected = selectFrontendTests(['modules/wms/src/ui/pages/WmsModuleFT2.tsx']);
     expect(selected.mode).toBe('targeted');
@@ -126,7 +128,8 @@ describe('CI efficiency v2 safety contract', () => {
     ['apps/backend/migrations/20261129120000_0239_fulfillment_increment_and_authorized_regression.ts', 'full'],
     ['apps/backend/src/services/wms/pick.service.ts', 'full'],
     ['tests/integration/lifecycle/unknown.test.ts', 'full'],
-    ['tests/integration/lifecycle/shopify-sync-authority.fixture.ts', 'full'],
+    // RC2: a fixture whose every full-mode importer is registered selects those targets.
+    ['tests/integration/lifecycle/shopify-sync-authority.fixture.ts', 'targeted'],
     ['scripts/ci/impact-selection.js', 'full'],
     ['docs/blueprints/ci_cd_decision_contract.md', 'full'],
     ['docs/help.md', 'none'],
@@ -135,8 +138,9 @@ describe('CI efficiency v2 safety contract', () => {
     expect(classifyFiles([file]).mode).toBe(mode);
   });
 
+  // The Short Pick fixture's targeted Pick → Pack selection is proven in
+  // ci-impact-selection-rc2.contract; source reaching security-only suites stays full.
   it.each([
-    'tests/integration/wms/pick-assign-sf-01.fixture.ts',
     'apps/backend/src/services/wms/pickRecovery.service.ts',
     'apps/backend/src/services/inventory/locationHierarchy.service.ts',
     'apps/backend/src/services/shopify/shopifyOAuthAcquisition.service.ts',
@@ -156,8 +160,9 @@ describe('CI efficiency v2 safety contract', () => {
     for (const file of files) {
       const result = classifyFiles([file]);
       expect(result.mode).toBe('targeted');
+      // Release A Pick coverage carries its source-backed Pack consumers (RC2).
       expect(result.selected.map(([id]: any) => id))
-        .toEqual(['release-a-lsu']);
+        .toEqual(['release-a-lsu', 'ship-ops-s1-parcel', 'smb-merchant-stress']);
       expect(result.full).toEqual([]);
     }
   });
