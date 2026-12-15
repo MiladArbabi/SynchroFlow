@@ -244,16 +244,33 @@ describe('MI-D24 final closure — explicit label-format compatibility', () => {
   it('rejects an incompatible batch (mixed selection included) with no PDF and names compatible formats', async () => {
     const { shopId, token } = await fixture();
     await addLocations(shopId, MID_CHAIN);
-    const png = jest.spyOn(barcodeGenerator, 'generateCode128Png');
-    try {
-      const res = await post(token, '/zones/print-batch', { locationCodes: ['FLAT-1', 'BIN-0001-EXTRA-SEG'], formatId: 'avery-5160' });
-      expect(res.status).toBe(422);
-      expect(res.body).toEqual(expect.objectContaining({ code: 'LABEL_FORMAT_INCOMPATIBLE', formatId: 'avery-5160',
-        incompatible: ['BIN-0001-EXTRA-SEG'] }));
-      expect(res.body.compatibleFormats).toEqual(expect.arrayContaining(['avery-5163', 'zebra-4x6']));
-      expect(res.body.compatibleFormats).not.toContain('avery-5160');
-      expect(png).not.toHaveBeenCalled();
-    } finally { png.mockRestore(); }
+    const codes = ['FLAT-1', 'BIN-0001-EXTRA-SEG'];
+    const printState = () => withTenant(shopId, (trx) =>
+      trx('warehouse_locations')
+        .where({ shop_id: shopId })
+        .whereIn('location_code', codes)
+        .select('location_code', 'last_printed_at')
+        .orderBy('location_code'));
+
+    const before = await printState();
+    expect(before).toHaveLength(2);
+
+    const res = await post(token, '/zones/print-batch', {
+      locationCodes: codes, formatId: 'avery-5160'
+    });
+
+    expect(res.status).toBe(422);
+    expect(res.headers['content-type']).toContain('application/json');
+    expect(res.body).toEqual(expect.objectContaining({
+      code: 'LABEL_FORMAT_INCOMPATIBLE',
+      formatId: 'avery-5160',
+      incompatible: ['BIN-0001-EXTRA-SEG']
+    }));
+    expect(res.body.compatibleFormats).toEqual(
+      expect.arrayContaining(['avery-5163', 'zebra-4x6'])
+    );
+    expect(res.body.compatibleFormats).not.toContain('avery-5160');
+    expect(await printState()).toEqual(before);
   });
 
   it('a compatible alternative prints the full address and encodes the unchanged identity', async () => {

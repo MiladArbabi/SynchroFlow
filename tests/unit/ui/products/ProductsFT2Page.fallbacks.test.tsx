@@ -37,8 +37,9 @@ jest.mock('react-router-dom', () => ({
   Navigate: () => null,
 }));
 
-jest.mock('@lasyncro/products', () => ({
-  ProductsModuleFT2: (props: Record<string, unknown>) => {
+jest.mock('../../../../modules/products/src/ui/pages/ProductsModuleFT2', () => ({
+  __esModule: true,
+  default: (props: Record<string, unknown>) => {
     mockModule(props);
     return <div data-testid="products-module-ft2">{props.mapContent as React.ReactNode}</div>;
   },
