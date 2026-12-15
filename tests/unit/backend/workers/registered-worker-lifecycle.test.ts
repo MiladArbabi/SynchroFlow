@@ -45,6 +45,19 @@ describe('registered worker lifecycle', () => {
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
     for (const module of inactive) jest.doMock(`api-src/${module}`, () => ({}));
+    // Bootstrap ownership tests must not start real recovery loops or DB pools.
+    jest.doMock('api-src/workers/shopifyPrivacyRecovery.worker', () => ({
+      startShopifyPrivacyRecoveryWorker: jest.fn(),
+      stopShopifyPrivacyRecoveryWorker: jest.fn(),
+    }));
+    jest.doMock('api-src/workers/shopifyOrderUpdateRecovery.worker', () => ({
+      startShopifyOrderUpdateRecoveryWorker: jest.fn(),
+      stopShopifyOrderUpdateRecoveryWorker: jest.fn(),
+    }));
+    jest.doMock('api-src/workers/shopify-writeback-recovery.worker', () => ({
+      startShopifyWritebackRecoveryWorker: jest.fn(),
+      stopShopifyWritebackRecoveryWorker: jest.fn(),
+    }));
     jest.doMock('api-src/workers/shopifyRecountCorrectionSync.worker', () => ({}));
     jest.doMock('api-src/worker', () => ({ startWorker: startA, stopWorker: stopA }));
     jest.doMock('api-src/sync.worker', () => ({ startSyncWorker: startB, stopSyncWorker: stopB }));
@@ -371,6 +384,19 @@ describe('GH-1262 D1 — real Shopify loop during deferred bootstrap', () => {
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
     for (const module of inactive) jest.doMock(`api-src/${module}`, () => ({}));
+    // Bootstrap ownership tests must not start real recovery loops or DB pools.
+    jest.doMock('api-src/workers/shopifyPrivacyRecovery.worker', () => ({
+      startShopifyPrivacyRecoveryWorker: jest.fn(),
+      stopShopifyPrivacyRecoveryWorker: jest.fn(),
+    }));
+    jest.doMock('api-src/workers/shopifyOrderUpdateRecovery.worker', () => ({
+      startShopifyOrderUpdateRecoveryWorker: jest.fn(),
+      stopShopifyOrderUpdateRecoveryWorker: jest.fn(),
+    }));
+    jest.doMock('api-src/workers/shopify-writeback-recovery.worker', () => ({
+      startShopifyWritebackRecoveryWorker: jest.fn(),
+      stopShopifyWritebackRecoveryWorker: jest.fn(),
+    }));
     jest.doMock('api-src/worker', () => ({}));
     jest.doMock('api-src/sync.worker', () => ({}));
     jest.doMock('api-src/workers/domain-event-outbox.dispatcher', () =>
@@ -760,4 +786,78 @@ describe('RC04-B actual worker activation with mocked discovery and per-shop wor
     expect(run).toHaveBeenCalledTimes(1); expect(stopped).toBe(true);
     await jest.advanceTimersByTimeAsync(60000); expect(discovery).toHaveBeenCalledTimes(1);
   });
+});
+
+
+describe('recovery startup cancellation', () => {
+  it.each([
+    [
+      'Order Update',
+      'api-src/workers/shopifyOrderUpdateRecovery.worker',
+      'api-src/services/shopify/orderUpdateReceipt.service',
+      'runShopifyOrderUpdateRecoveryCycle',
+      'startShopifyOrderUpdateRecoveryWorker',
+      'stopShopifyOrderUpdateRecoveryWorker',
+      300000,
+    ],
+    [
+      'Writeback',
+      'api-src/workers/shopify-writeback-recovery.worker',
+      'api-src/services/wms/shopifyFulfillmentWriteback.service',
+      'runShopifyWritebackRecoveryCycle',
+      'startShopifyWritebackRecoveryWorker',
+      'stopShopifyWritebackRecoveryWorker',
+      120000,
+    ],
+  ] as const)(
+    '%s cannot install a polling interval after shutdown',
+    async (_, workerPath, servicePath, cycleName, startName, stopName, interval) => {
+      jest.resetModules();
+
+      const gate = deferred();
+      const runCycle = jest.fn(async () => {
+        await gate.promise;
+        return {};
+      });
+
+      jest.doMock(servicePath, () => ({
+        [cycleName]: runCycle,
+      }));
+
+      const worker = jest.requireActual(workerPath);
+      const timerSpy = jest.spyOn(global, 'setInterval');
+
+      try {
+        const starting = worker[startName]();
+
+        expect(runCycle).toHaveBeenCalledTimes(1);
+
+        const stopping = worker[stopName]();
+
+        gate.resolve();
+
+        await Promise.all([starting, stopping]);
+
+        expect(timerSpy).not.toHaveBeenCalledWith(
+          expect.any(Function), interval
+        );
+
+        // A subsequent legitimate start must still install its polling loop.
+        await worker[startName]();
+        expect(timerSpy).toHaveBeenCalledWith(
+          expect.any(Function), interval
+        );
+        await worker[stopName]();
+      } finally {
+        gate.resolve();
+        try {
+          await worker[stopName]();
+        } finally {
+          timerSpy.mockRestore();
+          jest.dontMock(servicePath);
+          jest.resetModules();
+        }
+      }
+    }
+  );
 });

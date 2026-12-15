@@ -12,6 +12,7 @@ const POLL_INTERVAL_MS = 5 * 60_000;
 
 let intervalHandle: NodeJS.Timeout | null = null;
 let running = false;
+let startupGeneration = 0;
 let stopRequested = false;
 
 async function cycle(): Promise<void> {
@@ -30,13 +31,18 @@ async function cycle(): Promise<void> {
 }
 
 export async function startShopifyOrderUpdateRecoveryWorker(): Promise<void> {
+  if (intervalHandle) return;
+  const generation = startupGeneration;
   stopRequested = false;
   console.info('[SHOPIFY_ORDER_UPDATE_RECOVERY_WORKER_STARTED]', { poll_interval_ms: POLL_INTERVAL_MS });
   await cycle();
+  // Shutdown invalidates any startup still awaiting its initial cycle.
+  if (generation !== startupGeneration || intervalHandle) return;
   intervalHandle = setInterval(() => { void cycle(); }, POLL_INTERVAL_MS);
 }
 
 export async function stopShopifyOrderUpdateRecoveryWorker(): Promise<void> {
+  startupGeneration += 1;
   stopRequested = true;
   if (intervalHandle) {
     clearInterval(intervalHandle);
