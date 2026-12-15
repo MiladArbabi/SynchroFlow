@@ -30,7 +30,10 @@ test('Starter discovers all modes, scans only narrow endpoint and cannot initiat
  fireEvent.click(screen.getByRole('button',{name:'Free Scan'}));
  expect(screen.getAllByRole('listitem')).toHaveLength(4);
  expect(screen.getByRole('button',{name:'Free Stow'})).toBeDisabled();
- expect(screen.getByText(/Not available yet/)).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'Free Stow'}));
+ expect(mockOperations).not.toHaveBeenCalled();
+ expect(axiosInstance.get).not.toHaveBeenCalled();
+ expect(axiosInstance.post).not.toHaveBeenCalled();
  fireEvent.click(screen.getByRole('button',{name:'Reconcile Inventory'}));
  expect(screen.queryByRole('button',{name:/Upgrade to/})).not.toBeInTheDocument();
  expect(axiosInstance.get).not.toHaveBeenCalled();
@@ -53,7 +56,7 @@ test('Starter discovers all modes, scans only narrow endpoint and cannot initiat
 
 test('direct Starter warehouse route never mounts paid Operations',async()=>{
  mockOperations.mockClear();
- render(<MemoryRouter initialEntries={['/wms']}><Routes><Route path="/wms/*" element={<WmsFT2Page/>}/></Routes></MemoryRouter>);
+ render(<MemoryRouter initialEntries={['/warehouse']}><Routes><Route path="/warehouse/*" element={<WmsFT2Page/>}/></Routes></MemoryRouter>); // canonical mount (2M.6)
  expect(await screen.findByRole('button',{name:'Free Scan'})).toBeInTheDocument();
  expect(mockOperations).not.toHaveBeenCalled();
  expect(screen.queryByText('Paid Operations mounted')).not.toBeInTheDocument();

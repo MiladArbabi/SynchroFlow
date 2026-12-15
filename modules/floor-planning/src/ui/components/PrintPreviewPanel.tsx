@@ -65,6 +65,8 @@ export interface PrintableLabel {
   id: string;
   code: string;
   caption: string;
+  /** MI-D25 — printed under the caption when the caption is not itself the scan identity. */
+  scanLine?: string | null;
 }
 
 /**
@@ -112,9 +114,10 @@ function BarcodeSVG({ value, widthMm, heightMm }: BarcodeSVGProps) {
         format:      'CODE128',
         width:       1.2,
         height:      Math.max(20, heightMm * MM_TO_PX * 0.45),
-        displayValue: true,
-        fontSize:    8,
-        margin:      2,
+        // UX-C04: the address is printed beneath the barcode, left-aligned with
+        // the first bar — no embedded human-readable text, no preview margin.
+        displayValue: false,
+        margin:      0,
         background:  'transparent',
       });
     } catch (e) {
@@ -140,6 +143,13 @@ interface PrintPreviewPanelProps {
   // this panel can render a truthful, durable outcome. The caller performs the
   // HTTP call + optional QZ dispatch and never opens a browser tab itself.
   onBatchPrint?: (ids: string[], formatId: string) => Promise<PrintSubmitResult>;
+  /**
+   * MI-D24 — per-format compatibility of EVERY selected label (not just the
+   * previewed sheet), decided by the server label authority:
+   * `{ [formatId]: ids that cannot print with their full address }`.
+   * Absent for product labels: no guard.
+   */
+  onCheckFormats?: (ids: string[]) => Promise<Record<string, string[]>>;
 }
 
 const REASON_HINT: Record<PrintFallbackReason, string> = {
@@ -148,7 +158,7 @@ const REASON_HINT: Record<PrintFallbackReason, string> = {
   qz_failed: 'The printer did not accept the job, so the labels are ready to print in your browser.',
 };
 
-export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessage, onBatchPrint }: PrintPreviewPanelProps) {
+export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessage, onBatchPrint, onCheckFormats }: PrintPreviewPanelProps) {
   const [formatId, setFormatId] = useState<string>(defaultFormatId);
   const format = formats.find((f) => f.id === formatId) ?? formats[0];
 
@@ -189,6 +199,30 @@ export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessag
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectionKey]);
 
+  // MI-D24 — one server decision per selection; switching format is instant.
+  const [compat, setCompat] = useState<{ key: string; formats: Record<string, string[]> | null } | null>(null);
+  const checkRef = useRef(onCheckFormats);
+  checkRef.current = onCheckFormats;
+  const guarded = Boolean(onCheckFormats);
+  useEffect(() => {
+    const check = checkRef.current;
+    if (!check || items.length === 0) { setCompat(null); return; }
+    let live = true;
+    setCompat(null);
+    check(items.map((i) => i.id))
+      .then((result) => { if (live) setCompat({ key: selectionKey, formats: result }); })
+      // A failed check does not block: the server still rejects incompatible prints.
+      .catch(() => { if (live) setCompat({ key: selectionKey, formats: null }); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectionKey, guarded]);
+  const checking = Boolean(onCheckFormats) && items.length > 0 && compat?.key !== selectionKey;
+  const compatFormats = compat?.key === selectionKey ? compat.formats : null;
+  const incompatibleHere = compatFormats?.[format.id] ?? [];
+  const compatibleAlternatives = compatFormats
+    ? formats.filter((f) => f.id !== format.id && (compatFormats[f.id] ?? null)?.length === 0)
+    : [];
+
   const sheetCount = Math.max(1, Math.ceil(items.length / format.labelsPerSheet));
   const previewSheet = items.slice(0, format.labelsPerSheet);
   const labelPxW = format.labelWidthMm  * MM_TO_PX * 0.6; // 0.6 = preview scale
@@ -196,7 +230,7 @@ export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessag
 
   async function handlePrint() {
     // Defense-in-depth guard — the button is also disabled when empty.
-    if (items.length === 0 || !onBatchPrint || status === 'preparing') return;
+    if (items.length === 0 || !onBatchPrint || status === 'preparing' || checking || incompatibleHere.length > 0) return;
     setStatus('preparing');
     setMessage('');
     setPdf(null);
@@ -275,6 +309,7 @@ export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessag
           previewSheet.map((item) => (
             <Box
               key={item.id}
+              data-testid={`print-label-${item.id}`}
               className="lsy-label"
               sx={{
                 width: labelPxW,
@@ -284,7 +319,7 @@ export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessag
                 p: 0.5,
                 display: 'flex',
                 flexDirection: 'column',
-                alignItems: 'center',
+                alignItems: 'stretch',
                 justifyContent: 'center',
                 overflow: 'hidden',
                 bgcolor: '#fff',
@@ -295,9 +330,14 @@ export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessag
                 widthMm={format.labelWidthMm}
                 heightMm={format.labelHeightMm}
               />
-              <Typography sx={{ fontSize: 7, fontFamily: 'monospace', color: '#000', mt: 0.25, textAlign: 'center', lineHeight: 1.2 }}>
+              <Typography data-label-line="address" sx={{ fontSize: 7, fontFamily: 'monospace', color: '#000', mt: 0.25, textAlign: 'left', lineHeight: 1.2, overflowWrap: 'anywhere' }}>
                 {item.caption}
               </Typography>
+              {item.scanLine && (
+                <Typography data-label-line="scan" sx={{ fontSize: 6, fontFamily: 'monospace', color: '#000', textAlign: 'left', lineHeight: 1.1, overflowWrap: 'anywhere' }}>
+                  {item.scanLine}
+                </Typography>
+              )}
             </Box>
           ))
         )}
@@ -321,7 +361,7 @@ export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessag
               key={f.id}
               value={f.id}
               control={<Radio size="small" sx={{ color: 'var(--ink-4)', '&.Mui-checked': { color: 'var(--accent)' }, py: 0.25 }} />}
-              label={<Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>{f.label}</Typography>}
+              label={<Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>{f.label}{compatFormats?.[f.id]?.length ? ' · doesn’t fit' : ''}</Typography>}
             />
           ))}
         </RadioGroup>
@@ -333,7 +373,7 @@ export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessag
       <Button
         fullWidth
         onClick={handlePrint}
-        disabled={emptySelection || status === 'preparing'}
+        disabled={emptySelection || status === 'preparing' || checking || incompatibleHere.length > 0}
         startIcon={<Printer size={15} />}
         sx={{
           bgcolor: 'var(--accent)',
@@ -347,8 +387,35 @@ export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessag
           '&.Mui-disabled': { bgcolor: 'var(--rule)', color: 'var(--ink-4)' },
         }}
       >
-        {status === 'preparing' ? 'Preparing…' : 'Print sheet'}
+        {status === 'preparing' ? 'Preparing…' : checking ? 'Checking labels…' : 'Print sheet'}
       </Button>
+
+      {incompatibleHere.length > 0 && (
+        <Box data-testid="label-format-incompatible" role="alert" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+          <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'flex-start' }}>
+            <AlertTriangle size={14} color="var(--critical-ink)" style={{ marginTop: 2, flexShrink: 0 }} />
+            <Typography sx={{ fontSize: 12, color: 'var(--critical-ink)' }}>
+              {`${incompatibleHere.length} label${incompatibleHere.length === 1 ? '' : 's'} can’t show the full address on ${format.label}: `}
+              {incompatibleHere.slice(0, 5).join(', ')}
+              {incompatibleHere.length > 5 ? ` and ${incompatibleHere.length - 5} more` : ''}.
+            </Typography>
+          </Box>
+          {compatibleAlternatives.length > 0 ? (
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+              {compatibleAlternatives.map((f) => (
+                <Button key={f.id} size="small" variant="outlined" onClick={() => setFormatId(f.id)}
+                  aria-label={`Use ${f.label}`} sx={{ textTransform: 'none', fontSize: 12 }}>
+                  {`Use ${f.label}`}
+                </Button>
+              ))}
+            </Box>
+          ) : (
+            <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
+              No available format fits these addresses. Remove the listed locations from this print to continue.
+            </Typography>
+          )}
+        </Box>
+      )}
 
       {/* Reviewer-visible outcome (SHOP-REVIEW-BARCODE-PRINT-05 §7) */}
       {status === 'qz_dispatched' && (

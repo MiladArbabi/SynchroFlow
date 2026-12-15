@@ -14,6 +14,8 @@ import { EntityDetailModal } from '@lasyncro/shared/ui';
 // apps/frontend/src/pages/ft2-pages/ProblemCenterPage.tsx
 import { useCallback, useMemo } from 'react';
 import { Box } from '@mui/material';
+import { useFreeScanOriginReturn } from '../../runtime/freeScan/useFreeScanOriginReturn';
+import { useFreeScanViewState } from '../../runtime/freeScan/useFreeScanViewState';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ProblemCenterModuleFT2, type PackCycle, type PackDecisionCopy, type PackDecisionItem } from '@lasyncro/problem-center';
 import { useProblemCenter } from '../problem-center/useProblemCenter';
@@ -21,9 +23,7 @@ import { usePackDecisions, useResolvePackDecision } from '../problem-center/useP
 import { packCycleDetailParts, openReplacementFinder, type PackCycleContext } from '../problem-center/PackCycleDetail';
 import { PackCycleStore, useStoreVersion } from '../problem-center/usePackCycleWorkspace';
 import { axiosInstance } from 'api/axiosConfig';
-import { ModuleTabBar } from '../../components/ModuleTabBar';
 import { CommercialGate } from '../../components/CommercialGate';
-import { WAREHOUSE_MODULE_TABS } from './warehouseModuleTabs';
 import { useAuth } from 'contexts/AuthContext';
 
 /** Problem Center polls so floor progress (e.g. a confirmed recovery Stow) appears without reload. */
@@ -40,6 +40,10 @@ const PACK_DECISION_COPY: PackDecisionCopy = {
 };
 
 export default function ProblemCenterPage() {
+  type ProblemView = NonNullable<Parameters<typeof ProblemCenterModuleFT2>[0]['viewState']>;
+  const [problemViewState, setProblemViewState] = useState<ProblemView | null>(null);
+  const [restoredProblemView, setRestoredProblemView] = useState<ProblemView | null>(null);
+  useFreeScanViewState('problem-center-view', problemViewState, value => { if (value) setRestoredProblemView(value); });
   const navigate = useNavigate();
   const {state:{isOpsConsoleOpen}}=useConfig();
   // GH-1222: pack approve/hold decisions (wms:batch:release) and problem
@@ -215,7 +219,7 @@ export default function ProblemCenterPage() {
         const params = new URLSearchParams({ handoverOrderId: problem.lasyncro_order_id });
         if (problem.parcel_ids?.length === 1) params.set('handoverParcelId', problem.parcel_ids[0]);
         if (problem.exception_keys?.length === 1) params.set('exceptionKey', problem.exception_keys[0]);
-        navigate(`/wms?${params}`);
+        navigate(`/warehouse/operations?${params}`);
         return;
       }
       const params = new URLSearchParams({ orderId: problem.lasyncro_order_id, shippingKind: problem.kind });
@@ -264,7 +268,7 @@ export default function ProblemCenterPage() {
 
   // S4-5 I5: the recovery is completed only by the actual Stow task — open it.
   const openStowTask = useCallback(
-    (stowTaskId: string) => navigate(`/wms?stowTaskId=${encodeURIComponent(stowTaskId)}`),
+    (stowTaskId: string) => navigate(`/warehouse/operations?stowTaskId=${encodeURIComponent(stowTaskId)}`),
     [navigate],
   );
 
@@ -285,7 +289,7 @@ export default function ProblemCenterPage() {
   // Return to Pack: the existing batch-level entry (GETs only). Never packOrderId,
   // which would open (claim) a Pack session on arrival.
   const returnToPack = useCallback(
-    (batchId: string) => navigate(`/wms?packBatchId=${encodeURIComponent(batchId)}`),
+    (batchId: string) => navigate(`/warehouse/operations?packBatchId=${encodeURIComponent(batchId)}`),
     [navigate],
   );
   const packCtx = useMemo<PackCycleContext>(
@@ -304,6 +308,11 @@ export default function ProblemCenterPage() {
     : requestedShippingOrder && requestedShippingKind
       ? `shipping:${requestedShippingKind}:${requestedShippingOrder}` : null;
   const openedFinderFor = useRef<string | null>(null);
+  // L1.3 FS-D48: remember the Free Scan handoff target after the parameter
+  // is consumed, so the explicit Back can restore the originating screen.
+  const [handoffCycleId, setHandoffCycleId] = useState<string | null>(requestedCycleId);
+  useEffect(() => { if (requestedCycleId) setHandoffCycleId(requestedCycleId); }, [requestedCycleId]);
+  const originReturn = useFreeScanOriginReturn(handoffCycleId ? `replacement:${handoffCycleId}` : null);
   useEffect(() => {
     if (!requestedCycleId || openedFinderFor.current === requestedCycleId) return;
     const cycle = packCycles.find((c) => c.exception_cycle_id === requestedCycleId);
@@ -394,7 +403,11 @@ export default function ProblemCenterPage() {
       <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100%', '@media (min-width:900px)': { height: '100%' } }}>
         {/* Warehouse-level tab bar — shared definition, see warehouseModuleTabs.ts. */}
         <Box sx={{ flex: 'none' }}>
-          <ModuleTabBar tabs={WAREHOUSE_MODULE_TABS.filter(tab=>tab.id!=='product-issues'||pcAccess.canAccess)} />
+          {originReturn.available && <Box sx={{ display: 'flex', px: 2, pt: 1 }}>
+            <Button onClick={() => { originReturn.back(); }} sx={{ minHeight: 44, color: 'var(--accent-text)' }}>
+              ← Back to where you were
+            </Button>
+          </Box>}
           {pcAccess.canManageAccess && <Box sx={{display:'flex',justifyContent:'flex-end',px:2,py:1}}>
             <Button variant="outlined" sx={{minHeight:44,borderRadius:'6px',color:'var(--accent-text)',borderColor:'var(--accent)'}} onClick={()=>{setAccessOpen(true);setAccessSuccess('');void refreshMembers();}}>Manage Access</Button>
             <EntityDetailModal entityId={accessOpen&&!isOpsConsoleOpen?'problem-center-access':null} title="Manage Problem Center Access" subtitle="Allow or remove access for each operator" maxWidth="md" onClose={()=>setAccessOpen(false)}
@@ -412,6 +425,8 @@ export default function ProblemCenterPage() {
         </Box>
         <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
           <ProblemCenterModuleFT2
+            viewState={restoredProblemView ?? undefined}
+            onViewStateChange={setProblemViewState}
             key={`${user?.shop_id}:${user?.id}`}
             onStartShortageRecovery={startShortageRecovery}
             settlementRecovery={settlementCustodyRecovery}

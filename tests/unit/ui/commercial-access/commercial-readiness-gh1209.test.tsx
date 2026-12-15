@@ -109,7 +109,7 @@ function LocationProbe() {
   return <div data-testid="location">{useLocation().pathname}</div>;
 }
 
-async function renderSurface(fetch: EntitlementsFetch, surface: React.ReactNode, route = '/wms') {
+async function renderSurface(fetch: EntitlementsFetch, surface: React.ReactNode, route = '/warehouse/operations') { // 2M.10: canonical Warehouse route (2M.6 contract)
   arrangeEntitlements(fetch);
   render(
     <MemoryRouter initialEntries={[route]}>
@@ -213,12 +213,12 @@ describe('GH-1209 B — Sidenav RESOLVED DENY control', () => {
 
     fireEvent.click(row);
     expect(screen.getByTestId('upgrade-prompt')).toHaveAttribute('data-required-tier', requiredTier);
-    expect(screen.getByTestId('location')).toHaveTextContent('/wms');
+    expect(screen.getByTestId('location').textContent).toBe('/warehouse/operations');
   });
 });
 
 describe('GH-1222 — Problem Center base navigation is operational (supersedes the GH-1209 B Growth lock)', () => {
-  it('EXPECTED RED: resolved Core shows Problem Center without a Growth paygate and navigates to /problem-center', async () => {
+  it('EXPECTED RED: resolved Core shows Problem Center without a Growth paygate and navigates to /warehouse/problem-center', async () => {
     await renderSidenav({ tier: 'core' });
     const row = navRow('Problem Center');
     expect(tierBadge(row)).toBeNull();
@@ -226,7 +226,7 @@ describe('GH-1222 — Problem Center base navigation is operational (supersedes 
 
     fireEvent.click(row);
     expect(screen.queryByTestId('upgrade-prompt')).toBeNull();
-    expect(screen.getByTestId('location')).toHaveTextContent('/problem-center');
+    expect(screen.getByTestId('location').textContent).toBe('/warehouse/problem-center');
   });
 });
 
@@ -240,7 +240,7 @@ describe('GH-1209 C — Sidenav RESOLVED ALLOW control', () => {
 
     fireEvent.click(navRow('Floor Planning'));
     expect(screen.queryByTestId('upgrade-prompt')).toBeNull();
-    expect(screen.getByTestId('location')).toHaveTextContent('/floor-planning');
+    expect(screen.getByTestId('location').textContent).toBe('/warehouse/floor-planning');
   });
 });
 
@@ -270,7 +270,7 @@ describe('GH-1209 E — ModuleTabBar RESOLVED controls', () => {
 
     fireEvent.click(tab('Floor Planning'));
     expect(screen.getByTestId('upgrade-prompt')).toHaveAttribute('data-required-tier', 'growth');
-    expect(screen.getByTestId('location')).toHaveTextContent('/wms');
+    expect(screen.getByTestId('location').textContent).toBe('/warehouse/operations');
   });
 
   it('GREEN CONTROL: resolved Growth navigates from the Floor Planning tab without a prompt', async () => {
@@ -279,7 +279,7 @@ describe('GH-1209 E — ModuleTabBar RESOLVED controls', () => {
 
     fireEvent.click(tab('Floor Planning'));
     expect(screen.queryByTestId('upgrade-prompt')).toBeNull();
-    expect(screen.getByTestId('location')).toHaveTextContent('/floor-planning');
+    expect(screen.getByTestId('location').textContent).toBe('/warehouse/floor-planning');
   });
 });
 

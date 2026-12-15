@@ -75,6 +75,8 @@ function selectFrontendTests(changedFiles) {
       file.match(/^modules\/([^/]+)\//)?.[1] ||
       file.match(/^apps\/frontend\/src\/pages\/([^/]+)\//)?.[1];
     if (direct && groups[direct] && !matched.includes(direct)) matched.push(direct);
+    if (file.startsWith('apps/frontend/src/runtime/freeScan/') &&
+        !matched.includes('free-scan')) matched.push('free-scan');
     if (!matched.length && /^(apps\/frontend\/|modules\/|packages\/|tests\/unit\/)/.test(file)) {
       reasons.push(`FULL ${file}: no proven consumer boundary`);
       return { mode: 'full', files, reasons };

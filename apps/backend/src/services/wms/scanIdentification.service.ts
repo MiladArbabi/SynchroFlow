@@ -199,15 +199,13 @@ export async function describeUnit(
     const [exact, settled, replacements] = await Promise.all([
       pickCustody('pick_scan_unit_lineage'),
       pickCustody('pick_scan_unit_settlement').whereNull('u.released_at'),
-      process.env.PACK_EXCEPTION_CYCLES_ENABLED === 'true'
-        ? trx('pack_replacement_acquisition_units as au')
+      trx('pack_replacement_acquisition_units as au')
           .join('pack_replacement_acquisitions as a', function () {
             this.on('a.shop_id', '=', 'au.shop_id').andOn('a.operation_id', '=', 'au.operation_id');
           })
           .where({ 'au.shop_id': shopId, 'au.lasyncro_unit_id': unit.lasyncro_unit_id,
             'a.lasyncro_variant_id': unit.lasyncro_variant_id })
-          .distinct('a.lasyncro_line_item_id', 'a.pick_batch_id').limit(2)
-        : [],
+          .distinct('a.lasyncro_line_item_id', 'a.pick_batch_id').limit(2),
     ]);
     const custody = new Map([...exact, ...settled, ...replacements].map((row) =>
       [JSON.stringify([row.pick_batch_id, row.lasyncro_line_item_id]), row]));

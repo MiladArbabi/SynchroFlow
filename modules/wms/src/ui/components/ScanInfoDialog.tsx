@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Alert, Box, Button, CircularProgress, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, CircularProgress, Typography } from '@mui/material';
 import { Package } from 'lucide-react';
 import { EntityDetailModal } from '@lasyncro/shared/ui';
+import { ScannerField } from './ScannerField.js';
 
 export interface ScanInfoStock {
   state: 'positive' | 'confirmed_zero' | 'unknown' | 'inconsistent';
@@ -37,6 +38,8 @@ export interface ScanInfoDialogProps {
   contextKey: string; isContextCurrent: () => boolean;
   lookup: (scan: string) => Promise<ScanInfoResponse>;
   renderEntity?: ScanEntityRenderer;
+  /** L1.3 FS-D13: Back returns to the Free Scan launcher (global entry only). */
+  onBack?: () => void;
 }
 
 function ProductImage({ src, name }: { src: string | null; name: string }) {
@@ -137,7 +140,7 @@ export default function ScanInfoDialog(props: ScanInfoDialogProps) {
   // Each entry/context owns a separate request lifetime; suspension preserves it.
   return props.open ? <ScanInfoSession key={props.contextKey} {...props} /> : null;
 }
-function ScanInfoSession({ lookup, onClose, suspended = false, isContextCurrent, renderEntity }: ScanInfoDialogProps) {
+function ScanInfoSession({ lookup, onClose, suspended = false, isContextCurrent, renderEntity, onBack }: ScanInfoDialogProps) {
   const [value, setValue] = useState('');
   const [selected, setSelected] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -294,11 +297,12 @@ function ScanInfoSession({ lookup, onClose, suspended = false, isContextCurrent,
     else if (target.closest('button[aria-label="Close"]')) focusOwner.current = 'close';
     else if (target.getAttribute('role') === 'dialog') restoreFocus();
   }}>
-    <EntityDetailModal entityId={suspended ? null : 'scan-info'} title="Scan Info" onClose={closeUnlessBackdrop} maxWidth="md">
-      <TextField inputRef={input} autoFocus={!suspended && focusOwner.current === 'scanner'} fullWidth label="Scan Info barcode" placeholder="Scan a barcode, SKU, LSU or location"
-        value={value} onChange={event => setValue(event.target.value)} disabled={busy || suspended || waiting} autoComplete="off"
-        helperText={waiting ? 'Waiting for connection. Scan preserved.' : busy ? 'Looking up identifier…' : 'Scanner ready · scan or enter an identifier and press Enter'}
-        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void submit(); } }} />
+    <EntityDetailModal entityId={suspended ? null : 'scan-info'} title="Scan Info" onClose={closeUnlessBackdrop} maxWidth="md"
+      parentNavigation={onBack ? { label: 'Free Scan', onNavigate: () => { epoch.current++; pending.current = false; alive.current = false; onBack(); } } : undefined}>
+      <ScannerField inputRef={input} allowEmptySubmit ariaLabel="Scan Info barcode" placeholder="Scan item or location"
+        value={value} onChange={setValue} onSubmit={() => { void submit(); }} disabled={busy || suspended || waiting}
+        loading={busy} error={Boolean(error)} statusLabel={waiting ? 'Waiting for connection' : undefined} />
+      {waiting && <Typography role="status" sx={{ mt: 1, fontSize: 12, color: 'var(--ink-3)' }}>Waiting for connection. Scan preserved.</Typography>}
       {busy && <CircularProgress aria-label="Looking up identifier" size={20} sx={{ mt: 2 }} />}
       {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
       {result && <Box sx={{ mt: 2 }}>

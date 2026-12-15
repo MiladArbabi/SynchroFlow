@@ -255,11 +255,18 @@ describe('GH-1208 canonical Item detail contract', () => {
       .toEqual([]);
   });
 
-  it('leaves the isometric warehouse map to Intelligence even when spatial access is allowed', () => {
-    renderVariantBody();
+  // UX-C16 (ratified; was "leaves the map to Intelligence"): Placement shows the
+  // shared map when a stocked location is on the floor map, and only then.
+  it('shows the Placement map only when a stocked location is on the floor map', () => {
+    const first = renderVariantBody();
+    expect([...(mockIsometricCanvas.mock.calls.at(-1)![0] as any).searchMatchCodes]).toEqual(['A-1']);
+    first.unmount();
 
+    jest.clearAllMocks();
+    mockUseVariantWarehouseBins.mockReturnValue({ data: { variant_id: 'variant-1', bins: [{ location_code: 'OFF-MAP', available_quantity: 1 }] }, isLoading: false, isError: false });
+    renderVariantBody();
     expect(mockIsometricCanvas).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('isometric-canvas')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Placement map' })).not.toBeInTheDocument();
   });
 
   it('does not present absent inventory records as numeric zero, while confirmed zero remains visible', () => {
@@ -302,7 +309,8 @@ describe('VariantDetailModalBody compact placement', () => {
 
     renderVariantBody();
 
-    expect(mockUseFloorPlanning).not.toHaveBeenCalled();
+    // UX-C16: floor geometry follows warehouse.floor_planning, not inventory.live_map.
+    expect(mockUseFloorPlanning).toHaveBeenCalledWith(true);
     expect(mockUseVariantWarehouseBins).toHaveBeenCalledWith('variant-1', true);
     expect(screen.getByText('2 available')).toBeInTheDocument();
     expect(screen.getByText('MC-CHAR-M')).toBeInTheDocument();
@@ -319,7 +327,9 @@ describe('VariantDetailModalBody compact placement', () => {
 
     renderVariantBody();
 
-    expect(mockUseFloorPlanning).not.toHaveBeenCalled();
+    // UX-C16: the geometry query exists but stays disabled when denied.
+    expect(mockUseFloorPlanning).not.toHaveBeenCalledWith(true);
+    expect(mockIsometricCanvas).not.toHaveBeenCalled();
     expect(mockUseVariantWarehouseBins).toHaveBeenCalledWith('variant-1', false);
 
     jest.clearAllMocks();
@@ -330,7 +340,7 @@ describe('VariantDetailModalBody compact placement', () => {
 
     renderVariantBody();
 
-    expect(mockUseFloorPlanning).not.toHaveBeenCalled();
+    expect(mockUseFloorPlanning).not.toHaveBeenCalledWith(true);
     expect(mockUseVariantWarehouseBins).toHaveBeenCalledWith('variant-1', false);
     expect(screen.getByText('Placement availability is still resolving.')).toBeInTheDocument();
   });
@@ -352,9 +362,12 @@ describe('VariantDetailModalBody compact placement', () => {
 
     renderVariantBody();
 
-    expect(mockUseFloorPlanning).not.toHaveBeenCalled();
     expect(mockUseVariantWarehouseBins).toHaveBeenCalledWith('variant-1', true);
-    expect(mockIsometricCanvas).not.toHaveBeenCalled();
+    // UX-C16: the shared isometric map highlights exactly the stocked locations.
+    const mapProps = mockIsometricCanvas.mock.calls.at(-1)![0] as any;
+    expect([...mapProps.searchMatchCodes].sort()).toEqual(['A-1', 'B-2']);
+    expect(mapProps.zones.map((z: any) => z.location_code)).toEqual(['A-1', 'B-2']);
+    expect(screen.getByRole('region', { name: 'Placement map' })).toBeInTheDocument();
     expect(screen.getByText('A-1')).toBeInTheDocument();
     expect(screen.getByText('B-2')).toBeInTheDocument();
     expect(screen.getByText('5 available')).toBeInTheDocument();
@@ -392,7 +405,8 @@ describe('VariantDetailModalBody compact placement', () => {
       isError: false,
     });
     rerender(<VariantDetailModalBody variant={variant} />);
-    expect(mockIsometricCanvas).not.toHaveBeenCalled();
+    // UX-C16: mixed placement — the map highlights the placed A-1; ROOT is listed, not mapped.
+    expect([...(mockIsometricCanvas.mock.calls.at(-1)![0] as any).searchMatchCodes]).toContain('A-1');
     expect(screen.getByText('A-1')).toBeInTheDocument();
     expect(screen.getByText('ROOT')).toBeInTheDocument();
     expect(screen.getByText('4 available')).toBeInTheDocument();

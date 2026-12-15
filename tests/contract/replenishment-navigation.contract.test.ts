@@ -1,9 +1,14 @@
+/** @jest-environment jsdom */
 // GH-1208 — ratified Inventory destinations and caller architecture.
 import fs from 'fs';
 import path from 'path';
 import ts from 'typescript';
 import { INVENTORY_MODULE_TABS } from '../../apps/frontend/src/pages/ft2-pages/inventoryModuleTabs';
 import { ALERT_ROUTE_MAP } from '../../apps/frontend/src/pages/alerts/alertDeepLink';
+import { bootstrapNavGroups } from '../../apps/frontend/src/runtime/navBootstrap';
+import { _resetNav } from '../../apps/frontend/src/runtime/registerNav';
+import { resolveNavigation } from '../../apps/frontend/src/runtime/resolveNavigation';
+import { modulesForTier, flagsForTier } from '@lasyncro/commercial-policy';
 
 function source(relative: string) {
   const file = path.resolve(__dirname, '../..', relative);
@@ -65,11 +70,17 @@ describe('GH-1208 Replenishment navigation', () => {
     expect(INVENTORY_MODULE_TABS.filter(tab => tab.capabilityId === 'demand.forecasting')).toHaveLength(1);
   });
 
-  it('Inventory planning callers use the canonical route with no legacy Demand destination', () => {
-    const destinations = planningDestinations('modules/products/src/ui/pages/ProductsModuleFT2.tsx');
-    expect(destinations.length).toBeGreaterThan(0);
-    expect(destinations.filter(value => /^\/demand(?:[/?#]|$)/.test(value))).toEqual([]);
-    expect(destinations.every(value => value.startsWith('/inventory/replenishment'))).toBe(true);
+  it('Inventory planning remains reachable through the canonical SideNav child at Growth', () => {
+    _resetNav(); bootstrapNavGroups();
+    const navigation = resolveNavigation({
+      entitlements: {modules: new Set(modulesForTier('growth')), flags: new Set(flagsForTier('growth'))},
+      lifecyclePhase: 'FT2_READY', currentTier: 'growth', userRole: 'owner',
+    });
+    const inventory = navigation.groups.flatMap(group => group.items).find(item => item.id === 'inventory');
+    expect(inventory?.children).toContainEqual(expect.objectContaining({
+      title: 'Replenishment', path: '/inventory/replenishment', capabilityId: 'demand.forecasting', disabled: false,
+    }));
+    expect(planningDestinations('modules/products/src/ui/pages/ProductsModuleFT2.tsx')).toEqual([]);
   });
 
   it('low-stock alerts retain critical intent at the canonical planning route', () => {

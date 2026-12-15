@@ -207,20 +207,19 @@ afterAll(async () => {
 beforeEach(() => { process.env[FLAG] = 'true'; process.env[REGISTRATION_FLAG] = 'false'; });
 
 describe('Problem Bin gate and authentication', () => {
-  it('rejects service, Free Scan, Stow and resolve APIs when OFF, without mutation', async () => {
+  it('keeps retired quarantine routes closed while current registration resolution remains available', async () => {
     const f = await setupStowed(); const before = await state(f.shopId); delete process.env[FLAG];
     expect(isProblemBinQuarantineEnabled()).toBe(false);
-    await expect(quarantineFree(freeInput(f))).rejects.toMatchObject({ errorCode: 'PROBLEM_BIN_QUARANTINE_DISABLED' });
     const token = await tokenFor(f); const app = createApp();
     const body = { lasyncro_unit_id: f.lasyncroUnitIds[0], problem_bin_location: PROBLEM, quarantine_reason: 'routine', device_event_id: crypto.randomUUID() };
     const retired = await request(app).post('/api/v1/wms/problem-bin/quarantine').set('Authorization', `Bearer ${token}`).send(body);
     expect(retired.status).toBe(404);
-    for (const res of [
-      await request(app).post(`/api/v1/wms/stow-tasks/${f.taskId}/quarantine`).set('Authorization', `Bearer ${token}`).send(body),
-      await request(app).get('/api/v1/wms/problem-bin/resolve').query({ scan: PROBLEM }).set('Authorization', `Bearer ${token}`),
-    ]) { expect(res.status).toBe(409); expect(res.body.code).toBe('PROBLEM_BIN_QUARANTINE_DISABLED'); }
+    const retiredStow=await request(app).post(`/api/v1/wms/stow-tasks/${f.taskId}/quarantine`).set('Authorization', `Bearer ${token}`).send(body);
+    expect(retiredStow.status).toBe(409);expect(retiredStow.body.code).toBe('PROBLEM_BIN_QUARANTINE_DISABLED');
+    const resolved=await request(app).get('/api/v1/wms/problem-bin/resolve').query({ scan: PROBLEM }).set('Authorization', `Bearer ${token}`);
+    expect(resolved.status).toBe(200);
     const status = await request(app).get('/api/v1/wms/problem-bin/status').set('Authorization', `Bearer ${token}`);
-    expect(status.status).toBe(200); expect(status.body).toEqual({ enabled: false, registration_enabled: false, registration_modes: [] });
+    expect(status.status).toBe(200); expect(status.body).toEqual({ enabled: false, registration_enabled: true, registration_modes: ['exact','quantity'] });
     expect(await state(f.shopId)).toEqual(before);
   });
   it('rejects anonymous calls', async () => {
@@ -362,7 +361,7 @@ describe('Free Scan — task-independent quarantine', () => {
   it('legacy API resolves the bin and the historical service preserves the incident on replay', async () => {
     const f = await setupStowed(); const token = await tokenFor(f); const app = createApp();
     const status = await request(app).get('/api/v1/wms/problem-bin/status').set('Authorization', `Bearer ${token}`);
-    expect(status.body).toEqual({ enabled: true, registration_enabled: false, registration_modes: [] });
+    expect(status.body).toEqual({ enabled: false, registration_enabled: true, registration_modes: ['exact','quantity'] });
     const bin = await request(app).get('/api/v1/wms/problem-bin/resolve').query({ scan: PROBLEM }).set('Authorization', `Bearer ${token}`);
     expect(bin.status).toBe(200); expect(bin.body).toMatchObject({ location_code: PROBLEM });
     const notProblem = await request(app).get('/api/v1/wms/problem-bin/resolve').query({ scan: BIN }).set('Authorization', `Bearer ${token}`);
@@ -425,11 +424,11 @@ describe('Stow adapter — task accounting over the shared core', () => {
     const held = await state(f.shopId); await expect(quarantineStow(stowInput(f))).rejects.toThrow(); expect(await state(f.shopId)).toEqual(held);
   });
 
-  it('API: the owning operator succeeds; another tenant is refused without writes', async () => {
+  it('retired Stow API stays closed for the owning operator and another tenant', async () => {
     const f = await setup(); const i = stowInput(f); const token = await tokenFor(f);
     const res = await request(createApp()).post(`/api/v1/wms/stow-tasks/${f.taskId}/quarantine`).set('Authorization', `Bearer ${token}`)
       .send({ lasyncro_unit_id: i.lasyncroUnitId, problem_bin_location: PROBLEM, quarantine_reason: 'routine', device_event_id: i.deviceEventId });
-    expect(res.status).toBe(200); expect(res.body).toMatchObject({ quantity_excepted: 1, quantity_remaining: 1 });
+    expect(res.status).toBe(409); expect(res.body.code).toBe('PROBLEM_BIN_QUARANTINE_DISABLED');
     const other = await createShopWithUser('problem-bin-foreign'); const otherToken = await tokenFor(other);
     const before = await state(f.shopId);
     const foreign = await request(createApp()).post(`/api/v1/wms/stow-tasks/${f.taskId}/quarantine`).set('Authorization', `Bearer ${otherToken}`)

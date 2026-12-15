@@ -18,7 +18,7 @@ jest.mock('api/axiosConfig', () => ({
 
 const mockedGet = axiosInstance.get as jest.Mock;
 
-const GH1176_MAP_ZONES_ROUTE = '/floor-planning?tab=setup&view=canvas';
+const GH1176_MAP_ZONES_ROUTE = '/warehouse/floor-planning?tab=setup&view=canvas';
 
 function makeWrapper() {
   const client = new QueryClient({

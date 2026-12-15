@@ -16,15 +16,10 @@ const ALL_ROLES = ['owner', 'admin', 'operator'] as const;
 const MANAGEMENT_ROLES = ['owner', 'admin'] as const;
 
 export const WAREHOUSE_MODULE_TABS: ModuleTab[] = [
-  { id: 'wms-operations',  label: 'Operations',     path: '/wms',             capabilityId: 'warehouse.operations',     allowedRoles: ALL_ROLES },
-  { id: 'floor-planning',  label: 'Floor Planning', path: '/floor-planning',  capabilityId: 'warehouse.floor_planning', allowedRoles: MANAGEMENT_ROLES },
-  { id: 'wms-analytics',   label: 'Analytics',      path: '/wms/analytics',   capabilityId: 'warehouse.analytics',      allowedRoles: MANAGEMENT_ROLES },
-  { id: 'product-issues',  label: 'Problem Center', path: '/problem-center',  capabilityId: 'warehouse.operations',     allowedRoles: ALL_ROLES },
+  { id: 'wms-operations',  label: 'Operations',     path: '/warehouse/operations', capabilityId: 'warehouse.operations', allowedRoles: ALL_ROLES },
+  { id: 'floor-planning',  label: 'Floor Planning', path: '/warehouse/floor-planning', capabilityId: 'warehouse.floor_planning', allowedRoles: MANAGEMENT_ROLES },
+  { id: 'wms-analytics',   label: 'Analytics',      path: '/warehouse/analytics', capabilityId: 'warehouse.analytics', allowedRoles: MANAGEMENT_ROLES },
+  { id: 'product-issues',  label: 'Problem Center', path: '/warehouse/problem-center', capabilityId: 'warehouse.operations', allowedRoles: ALL_ROLES },
 ];
 
-/** Presentation aliases only; route and capability authority stay with their owners. */
-export function warehouseNavigationPath(pathname: string, operationsAllowed: boolean): string {
-  if (operationsAllowed && pathname === '/wms/free-scan') return '/wms';
-  if (!operationsAllowed && pathname === '/wms') return '/wms/free-scan';
-  return pathname;
-}
+export { warehouseNavigationPath } from '../../runtime/warehouseBrowserRoutes';

@@ -7,9 +7,12 @@
 // WmsPage.tsx and threaded down as props, matching PackSessionPage/
 // StowSessionPage. No hooks, no axios, per the module/app boundary
 // (modules/wms's tsconfig rootDir excludes apps/frontend entirely).
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { Box, Typography, CircularProgress, Alert, Button, TextField, Paper } from '@mui/material';
 import { CheckCircle } from 'lucide-react';
+import { ExecutionSessionShell } from '../components/ExecutionSessionShell.js';
+import { ReceiveCta, ReceiveExitSheet } from '../components/receive/ReceiveSessionShell.js';
+import { ScannerField } from '../components/ScannerField.js';
 
 export type ReturnItemCondition = 'resellable' | 'repackable' | 'damaged' | 'unsellable';
 
@@ -59,6 +62,7 @@ export interface ReturnSessionPageProps {
   onProcessReturnLine: (returnJobId: string, input: UpdateReturnLineInput) => Promise<void>;
   onCompleteReturnJob: (returnJobId: string, input: CompleteReturnJobInput) => Promise<void>;
   onComplete: () => void;
+  onExit?: () => void;
 }
 
 const CONDITIONS: { value: ReturnItemCondition; label: string }[] = [
@@ -142,7 +146,7 @@ function LineRow({
 }
 
 export default function ReturnSessionPage({
-  returnJobId, onFetchReturnJob, onAddReturnLine, onProcessReturnLine, onCompleteReturnJob, onComplete,
+  returnJobId, onFetchReturnJob, onAddReturnLine, onProcessReturnLine, onCompleteReturnJob, onComplete, onExit,
 }: ReturnSessionPageProps) {
   const [job, setJob] = useState<ReturnJobDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -153,6 +157,24 @@ export default function ReturnSessionPage({
   const [reasonNotes, setReasonNotes] = useState('');
   const [completeError, setCompleteError] = useState<string | null>(null);
   const [completing, setCompleting] = useState(false);
+  const [lineWrites, setLineWrites] = useState(0);
+  const [exitOpen, setExitOpen] = useState(false);
+  const writing = completing || lineWrites > 0;
+  // A5: Exit presents the canonical task-based Stow exit sheet. Leaving never
+  // completes or cancels the return job; saved lines stay on it.
+  const frame = (body: ReactNode, label = 'Return intake') => onExit
+    ? <ExecutionSessionShell workflowLabel="RETURN INTAKE" workflowAsHeading testId="return-intake-session"
+        backAriaLabel="Exit return intake" sourceLabel={label} positionLabel="" progressLabel="Assess and receive"
+        bars={[]} onExit={() => { if (!writing) setExitOpen(true); }} exitDisabled={writing} map={null} desktopMapLayout={false}
+        overlay={<ReceiveExitSheet open={exitOpen} eyebrow="Leave return intake" title="Progress is" accent="saved."
+          body="Lines already added and assessed stay saved on this return. The return is not completed or cancelled: scan it again to finish intake."
+          onDismiss={() => setExitOpen(false)}>
+          <ReceiveCta onClick={() => setExitOpen(false)}>Keep receiving</ReceiveCta>
+          <ReceiveCta tier="secondary" disabled={writing} onClick={() => { setExitOpen(false); onExit(); }}>Leave return intake</ReceiveCta>
+        </ReceiveExitSheet>}>
+        {body}
+      </ExecutionSessionShell>
+    : body;
 
   const refetch = () => {
     setLoading(true);
@@ -165,10 +187,10 @@ export default function ReturnSessionPage({
   useEffect(() => { refetch(); }, [returnJobId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (loading) {
-    return <Box sx={{ display: 'flex', justifyContent: 'center', pt: 6 }}><CircularProgress size={24} /></Box>;
+    return frame(<Box sx={{ display: 'flex', justifyContent: 'center', pt: 6 }}><CircularProgress size={24} /></Box>);
   }
   if (loadError || !job) {
-    return <Box sx={{ p: 3 }}><Alert severity="error">{loadError ?? 'Return job not found.'}</Alert></Box>;
+    return frame(<Box sx={{ p: 3 }}><Alert severity="error">{loadError ?? 'Return job not found.'}</Alert></Box>);
   }
 
   const lines = job.lines;
@@ -181,14 +203,18 @@ export default function ReturnSessionPage({
     const val = scanValue.trim();
     if (!val) return;
     setScanError(null);
+    setLineWrites(count => count + 1);
     onAddReturnLine(returnJobId, { scannedValue: val, quantityReceived: 1, itemCondition: 'resellable' })
       .then(refetch)
-      .catch((err: any) => setScanError(err?.message ?? 'Failed to add line'));
+      .catch((err: any) => setScanError(err?.message ?? 'Failed to add line'))
+      .finally(() => setLineWrites(count => count - 1));
     setScanValue('');
   };
 
   const handleSaveLine = (input: UpdateReturnLineInput) => {
-    onProcessReturnLine(returnJobId, input).then(refetch).catch(() => {});
+    setLineWrites(count => count + 1);
+    onProcessReturnLine(returnJobId, input).then(refetch).catch(() => {})
+      .finally(() => setLineWrites(count => count - 1));
   };
 
   const handleComplete = () => {
@@ -200,8 +226,8 @@ export default function ReturnSessionPage({
       .finally(() => setCompleting(false));
   };
 
-  return (
-    <Box sx={{ p: '30px 24px', maxWidth: 640, mx: 'auto' }}>
+  return frame(
+    <Box sx={{ py: 1, width: '100%', maxWidth: 600, mx: 'auto' }}>
       <Typography sx={{ fontSize: 22, fontWeight: 500, color: 'var(--ink)', mb: 0.5 }}>
         Return job {job.external_order_id ? `— Order #${job.external_order_id}` : ''}
       </Typography>
@@ -236,9 +262,8 @@ export default function ReturnSessionPage({
         <Typography sx={{ fontSize: 12, fontWeight: 500, color: 'var(--ink)', mb: 1 }}>Scan an item to add a line</Typography>
         {scanError && <Alert severity="error" sx={{ mb: 1, py: 0.5, fontSize: 12 }}>{scanError}</Alert>}
         <Box sx={{ display: 'flex', gap: 1 }}>
-          <TextField size="small" fullWidth autoComplete="off" placeholder="Scan product barcode…"
-            value={scanValue} onChange={(e) => setScanValue(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') handleAddLine(); }} />
+          <ScannerField ariaLabel="Scan product barcode" placeholder="Scan product barcode" value={scanValue}
+            onChange={setScanValue} onSubmit={handleAddLine} error={Boolean(scanError)} />
           <Button variant="outlined" onClick={handleAddLine} disabled={!scanValue.trim()}
             sx={{ color: 'var(--accent-text)', border: '0.5px solid var(--accent)', borderRadius: '6px', fontWeight: 500, whiteSpace: 'nowrap' }}>
             Add line
@@ -281,6 +306,6 @@ export default function ReturnSessionPage({
           Assess every line before completing.
         </Typography>
       )}
-    </Box>
+    </Box>, job.external_order_id ? `Order #${job.external_order_id}` : 'Return intake'
   );
 }

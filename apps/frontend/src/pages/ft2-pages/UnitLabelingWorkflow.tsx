@@ -33,8 +33,10 @@ const message = (error: unknown) => {
 };
 
 /** One authority for Global Free Scan and Inventory Items. */
-export default function UnitLabelingWorkflow({ variantId, variantName, onClose }: {
-  variantId?: string; variantName?: string; onClose: () => void }) {
+export default function UnitLabelingWorkflow({ variantId, variantName, onClose, onBack }: {
+  variantId?: string; variantName?: string; onClose: () => void;
+  /** L1.3 FS-D13: Back returns to the Free Scan launcher (global entry only). */
+  onBack?: () => void }) {
   const { user } = useAuth();
   const key = `unit-label-draft:${user?.shop_id}:${user?.id}`;
   const [scan, setScan] = useState('');
@@ -231,6 +233,7 @@ export default function UnitLabelingWorkflow({ variantId, variantName, onClose }
     <EntityDetailModal
       entityId={historyOpen ? null : 'unit-labeling'}
       onClose={close}
+      parentNavigation={onBack ? { label: 'Free Scan', onNavigate: () => { if (!busy) onBack(); } } : undefined}
       title="Print LSU Labels"
       maxWidth="md">
       <Box sx={{ display: 'grid', gap: 2 }}>

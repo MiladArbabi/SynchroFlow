@@ -569,7 +569,7 @@ describe('GH-1231 V1 — drilldowns go only to real routes', () => {
   it('"Open Problem Center" → /problem-center and "Open Order Flow" → /orders/flow; no /wms/problem-center', async () => {
     renderPage();
     await ready();
-    expect(within(region('problems')).getByRole('link', { name: /open problem center/i })).toHaveAttribute('href', '/problem-center');
+    expect(within(region('problems')).getByRole('link', { name: /open problem center/i })).toHaveAttribute('href', '/warehouse/problem-center');
     expect(within(region('flow')).getByRole('link', { name: /open order flow/i })).toHaveAttribute('href', '/orders/flow');
     for (const link of screen.queryAllByRole('link')) expect(link.getAttribute('href') ?? '').not.toMatch(/\/wms\/problem-center/);
   });
@@ -926,7 +926,7 @@ describe('GH-1231 cleanup — ghost actions keep their real destinations', () =>
     const { user } = renderPage();
     await ready();
     expect(within(region('flow')).getByRole('link', { name: 'Open Order Flow →' })).toHaveAttribute('href', '/orders/flow');
-    expect(within(region('problems')).getByRole('link', { name: 'Open Problem Center →' })).toHaveAttribute('href', '/problem-center');
+    expect(within(region('problems')).getByRole('link', { name: 'Open Problem Center →' })).toHaveAttribute('href', '/warehouse/problem-center');
     expect(within(region('costs')).getByRole('link', { name: 'Open Team →' })).toHaveAttribute('href', '/team');
 
     await user.click(within(region('flow')).getByRole('button', { name: /being picked/i }));
@@ -934,7 +934,7 @@ describe('GH-1231 cleanup — ghost actions keep their real destinations', () =>
     expect(within(panel).getByRole('link', { name: 'Open Order Flow →' })).toHaveAttribute('href', '/orders/flow');
     await user.click(within(region('problems')).getByRole('button', { name: /mug - blue/i }));
     panel = await screen.findByRole('dialog', { name: /details/i });
-    await waitFor(() => expect(within(panel).getByRole('link', { name: 'Open Problem Center →' })).toHaveAttribute('href', '/problem-center'));
+    await waitFor(() => expect(within(panel).getByRole('link', { name: 'Open Problem Center →' })).toHaveAttribute('href', '/warehouse/problem-center'));
     await user.click(within(panel).getByRole('button', { name: /close details/i }));
 
     await user.click(screen.getByRole('button', { name: 'Cast to display' }));

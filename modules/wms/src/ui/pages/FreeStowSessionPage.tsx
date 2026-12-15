@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Box, Button, TextField, Typography } from '@mui/material';
-import { IsometricCanvas, type WarehouseZone } from '@lasyncro/shared/ui';
+import { formatLocationAddress, isLocationOnMap } from '@lasyncro/shared';
+import { Alert, Box, Button, TextField, Typography, useMediaQuery, useTheme } from '@mui/material';
+import type { WarehouseZone } from '@lasyncro/shared/ui';
 import { ExecutionSessionShell } from '../components/ExecutionSessionShell.js';
+import { ReceiveCta, ReceiveExitSheet, ReceiveFooterButton } from '../components/receive/ReceiveSessionShell.js';
+import { StowFloorMap, hasPlacedFloor } from './StowSessionPage.js';
 import { ScanProductCard } from '../components/ScanProductCard.js';
+import { ScannerField } from '../components/ScannerField.js';
 import type { FreeStowRecovery, FreeStowPreview, FreeStowIntent, PendingFreeStow } from '../freeStowPendingRecovery.js';
 const unitLabelErrors = new Set(['FREE_STOW_COHORT_LABEL_OR_CUSTODY_REQUIRED', 'FREE_STOW_COHORT_INDIVIDUAL_SCAN_REQUIRED', 'FREE_STOW_COHORT_CARDINALITY_OR_LABEL_REQUIRED']);
 const responseCode = (error: unknown) => (error as { response?: { data?: { error?: string } } })?.response?.data?.error;
@@ -37,7 +41,12 @@ function scanError(error: unknown, locationStage: boolean) {
 }
 interface Props { recovery: FreeStowRecovery; onExit: () => void; suspended?: boolean; floorZones?: WarehouseZone[] }
 export default function FreeStowSessionPage(props: Props) { return <Session key={props.recovery.scopeKey} {...props} />; }
-function Session({ recovery, onExit, suspended = false, floorZones = [] }: Props) {
+function Session({ recovery, onExit, suspended = false, floorZones }: Props) {
+  // L1.3 FS-D15/D19/D24: canonical shell map region and exit sheet.
+  const theme = useTheme();
+  const isDesktop = useMediaQuery(theme.breakpoints.up('md'));
+  const [mobileMapOpen, setMobileMapOpen] = useState(false);
+  const [exitOpen, setExitOpen] = useState(false);
   const [source, setSource] = useState(''), [destination, setDestination] = useState('');
   const [scan, setScan] = useState(''), [busy, setBusy] = useState(false), [pending, setPending] = useState(false);
   const [error, setError] = useState(''), [confirmed, setConfirmed] = useState(0);
@@ -106,7 +115,7 @@ function Session({ recovery, onExit, suspended = false, floorZones = [] }: Props
     window.addEventListener('focus', refresh); window.addEventListener('storage', refresh);
     return () => { mounted.current = false; window.removeEventListener('focus', refresh); window.removeEventListener('storage', refresh); };
   }, [recovery]);
-  useEffect(() => { if (!busy && !pending && !connectionPaused && !suspended && recovery.writesEnabled) input.current?.focus(); }, [busy, pending, connectionPaused, suspended, source, destination, productScan, quantityConfirmed, product, success, recovery.writesEnabled]);
+  useEffect(() => { if (!exitOpen && !busy && !pending && !connectionPaused && !suspended && recovery.writesEnabled) input.current?.focus(); }, [exitOpen, mobileMapOpen, busy, pending, connectionPaused, suspended, source, destination, productScan, quantityConfirmed, product, success, recovery.writesEnabled]);
   const fail = (e: unknown, attempted = false) => {
     if (!mounted.current) return;
     let unresolved = false;
@@ -158,7 +167,7 @@ function Session({ recovery, onExit, suspended = false, floorZones = [] }: Props
         requireConnection();
         if (mounted.current) { setSource(r.source_location); setLocationScans([value, r.source_location]); }
       } else if (!product) {
-        if (locationScans.includes(value) || floorZones.some(zone => zone.active && (zone.location_code === value || zone.barcode === value))) throw new Error('Location already selected. Scan a product.');
+        if (locationScans.includes(value) || (floorZones ?? []).some(zone => zone.active && (zone.location_code === value || zone.barcode === value))) throw new Error('Location already selected. Scan a product.');
         if (value.startsWith('LSU-')) {
           if (!/^LSU-[A-Za-z0-9-]{1,16}$/.test(value)) throw new Error('Scan the individual unit label.');
           const r = await recovery.preview({ source_scan: source, lasyncro_unit_id: value });
@@ -456,36 +465,50 @@ function Session({ recovery, onExit, suspended = false, floorZones = [] }: Props
   };
   if (suspended) return null;
   const stage = success ? 3 : !source ? 0 : !product || (productScan && !quantityConfirmed) ? 1 : 2;
-  // Widen only this session's shell content; assigned Stow and Pick keep
-  // their shared shell's existing layout and behaviour.
-  return <Box sx={{ '& [data-testid="free-stow-session"] > main > div': { maxWidth: 1480, m: '0 auto', flex: '1 0 auto' } }}>
-    <ExecutionSessionShell workflowLabel="FREE STOW" workflowAsHeading testId="free-stow-session" backAriaLabel="Return to Operations"
+  // FS-D09: only a placed floor (never the bootstrapped root, unplaced bins
+  // or unresolved geometry) earns a map — same rule as task-based Stow.
+  const showMap = hasPlacedFloor(floorZones);
+  const desktopMapLayout = showMap && isDesktop;
+  const address = (code: string) => (floorZones ? formatLocationAddress(code, floorZones) : code);
+  const mapCode = destination || source || null;
+  const mapCodeOnMap = isLocationOnMap(mapCode, floorZones ?? []);
+  const mapRegion = showMap && (isDesktop || mobileMapOpen) ? <StowFloorMap zones={floorZones ?? []} regionId="free-stow-warehouse-map"
+    destinationCode={mapCode} destinationConfirmed={Boolean(destination && success)} destinationOnMap={mapCodeOnMap} placements={[]}
+    status={!mapCode ? undefined : mapCodeOnMap
+      ? `${destination ? 'New location' : 'Current location'} ${address(mapCode)} is highlighted on the map.`
+      : `${mapCode} is not placed on this map. Follow its location label.`} /> : null;
+  // A5: Exit always presents the canonical task-based Stow exit sheet; copy states the consequence.
+  const inProgress = pending || (Boolean(source) && !success);
+  const leave = () => { setExitOpen(false); onExit(); };
+  return <ExecutionSessionShell workflowLabel="FREE STOW" workflowAsHeading testId="free-stow-session" backAriaLabel="Exit Free Stow"
       sourceLabel="Move stock between locations" positionLabel=""
       progressLabel={`Movements: ${confirmed}`} bars={Array.from({ length: Math.min(confirmed, 12) }, () => 'done' as const)}
-      onBack={onExit} onExit={onExit} exitDisabled={false} desktopMapLayout={false} map={null} overlay={null}>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: floorZones.length ? 'minmax(0, 1.2fr) minmax(320px, 1fr)' : 'minmax(0, 1fr)' }, gap: { xs: 2, md: 3 }, alignItems: 'start', width: '100%' }}>
-        {floorZones.length > 0 && <Box component="section" aria-label="Warehouse map" onPointerDown={e => e.preventDefault()}
-          sx={{ minWidth: 0, order: { xs: 2, md: 0 }, border: '1px solid var(--rule)', borderRadius: 3, overflow: 'hidden' }}>
-          <Box sx={{ px: 2, py: 1.5, bgcolor: 'var(--surface)', borderBottom: '1px solid var(--rule)' }}>
-            <Typography sx={{ fontWeight: 500 }}>Locations</Typography>
-            <Typography sx={{ color: 'var(--ink-3)', fontSize: 12 }}>{destination ? `New location: ${destination}` : source ? `Current location: ${source}` : 'Scan a location to find it on the map.'}</Typography>
-          </Box>
-          <Box sx={{ height: { xs: 220, sm: 320, md: 'clamp(360px, 58vh, 680px)' }, width: '100%' }}>
-            <IsometricCanvas zones={floorZones} selectedLocationCode={destination || source || null}
-              destinationHighlight={destination && success ? { locationCode: destination, tone: 'confirmed' } : null}
-              showLegend={false} showControls={false} disablePan autoFit />
-          </Box>
-        </Box>}
-        <Box sx={{ display: 'grid', gap: { xs: 2, sm: 3 }, p: { xs: 2, sm: 3 }, minWidth: 0, width: '100%', maxWidth: floorZones.length ? undefined : 760, mx: 'auto', boxSizing: 'border-box', bgcolor: 'var(--surface)', border: '1px solid var(--rule)', borderRadius: 3 }}>
+      onExit={() => { if (busy) return; setExitOpen(true); }} exitDisabled={busy}
+      map={mapRegion} desktopMapLayout={desktopMapLayout}
+      footer={showMap && !isDesktop ? <ReceiveFooterButton onClick={() => setMobileMapOpen(o => !o)}
+        aria-expanded={mobileMapOpen} aria-controls="free-stow-warehouse-map">{mobileMapOpen ? 'Hide map' : 'Show map'}</ReceiveFooterButton> : undefined}
+      overlay={<ReceiveExitSheet open={exitOpen} eyebrow="Leave Free Stow"
+        title={pending ? 'Confirmation is' : inProgress ? 'This movement is' : 'No movement is'}
+        accent={pending ? 'pending.' : inProgress ? 'not finished.' : 'in progress.'}
+        body={pending
+          ? 'This movement is still being confirmed. Its record stays on this device: reopen Free Stow to check the outcome before moving this stock again.'
+          : inProgress
+            ? 'Movements already confirmed stay recorded. The movement you started is not saved and will be discarded.'
+            : 'Movements already confirmed stay recorded. Nothing else changes when you leave.'}
+        onDismiss={() => setExitOpen(false)}>
+        <ReceiveCta onClick={() => setExitOpen(false)}>Keep moving</ReceiveCta>
+        <ReceiveCta tier="secondary" onClick={leave}>Leave Free Stow</ReceiveCta>
+      </ReceiveExitSheet>}>
+        <Box sx={{ display: 'grid', gap: { xs: 2, sm: 3 }, minWidth: 0, width: '100%' }}>
           <Box component="ol" aria-label="Movement steps" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 1 }}>
             {['Current location', 'Product', 'New location'].map((name, index) => <Box component="li" key={name} aria-current={!pending && !connectionPaused && index === stage ? 'step' : undefined}
               sx={{ borderTop: '3px solid', borderColor: index < stage ? 'var(--good-ink)' : index === stage ? 'var(--accent)' : 'var(--rule)', pt: 1, fontSize: { xs: 11, sm: 13 }, fontWeight: index === stage ? 600 : 400, color: index < stage ? 'var(--good-ink)' : index === stage ? 'var(--accent-text)' : 'var(--ink-3)' }}>{name}</Box>)}
           </Box>
           {(source || destination) && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1 }}>
-            {source && <Typography sx={{ p: 1.5, borderRadius: 2, bgcolor: 'var(--bg-2)', borderLeft: '3px solid var(--good-ink)', overflowWrap: 'anywhere' }}>Current location: {source}</Typography>}
-            {destination && <Typography sx={{ p: 1.5, borderRadius: 2, bgcolor: success ? 'var(--good-bg, var(--bg-2))' : 'var(--bg-2)', borderLeft: success ? '3px solid var(--good-ink)' : '3px solid var(--accent)', overflowWrap: 'anywhere' }}>New location: {destination}</Typography>}
+            {source && <Typography sx={{ p: 1.5, borderRadius: 2, bgcolor: 'var(--bg-2)', borderLeft: '3px solid var(--good-ink)', overflowWrap: 'anywhere' }}>Current location: {address(source)}</Typography>}
+            {destination && <Typography sx={{ p: 1.5, borderRadius: 2, bgcolor: success ? 'var(--good-bg, var(--bg-2))' : 'var(--bg-2)', borderLeft: success ? '3px solid var(--good-ink)' : '3px solid var(--accent)', overflowWrap: 'anywhere' }}>New location: {address(destination)}</Typography>}
           </Box>}
-          {source && destination && <Typography aria-label="Movement direction" sx={{ fontWeight: 600 }}>{source} → {destination}</Typography>}
+          {source && destination && <Typography aria-label="Movement direction" sx={{ fontWeight: 600 }}>{address(source)} → {address(destination)}</Typography>}
           <Typography component="h1" sx={{ fontSize: { xs: 23, sm: 28 }, fontWeight: 500, lineHeight: 1.2 }}>{connectionPaused ? (navigator.onLine ? 'Verifying connection' : 'Waiting for connection') : pending ? automatic ? 'Verifying movement' : 'Movement confirmation pending' : success ? 'Stock moved' : question}</Typography>
           {error && !connectionPaused && <Alert severity="warning" role="alert">{error}</Alert>}
           {success && !connectionPaused && <Alert severity="success" role="status">Movement confirmed</Alert>}
@@ -501,10 +524,13 @@ function Session({ recovery, onExit, suspended = false, floorZones = [] }: Props
                 <Button variant="contained" disabled={busy || !quantityValid || !recovery.writesEnabled} onClick={() => void confirmQuantity()}
                   sx={{ bgcolor: 'var(--accent)', color: 'var(--accent-ink)', minHeight: 48, '&:hover': { bgcolor: 'var(--accent-text)' } }}>Confirm quantity</Button>
               </Box>
-            : recovery.writesEnabled ? <TextField inputRef={input} label={label} value={scan} disabled={busy} fullWidth
-                sx={{ '& .MuiOutlinedInput-root': { minHeight: 60, bgcolor: 'var(--accent-ghost)', '&.Mui-focused fieldset': { borderColor: 'var(--accent)', borderWidth: 2 } } }}
-                onChange={e => setScan(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void submit(); } }} autoComplete="off"
-                helperText={source && !product ? unitLabelRequired ? 'Use the label on the individual unit.' : 'Product barcode, SKU, LSP or unit label.' : undefined} />
+            : recovery.writesEnabled ? <Box sx={{ display: 'grid', gap: 1 }}>
+                <ScannerField inputRef={input} ariaLabel={label} placeholder={label} value={scan} disabled={busy}
+                  loading={busy} error={Boolean(error)} onChange={setScan} onSubmit={() => { void submit(); }} />
+                {source && !product && <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
+                  {unitLabelRequired ? 'Use the label on the individual unit.' : 'Product barcode, SKU, LSP or unit label.'}
+                </Typography>}
+              </Box>
               : <Alert severity="info">New movements are unavailable.</Alert>}
           {product && <ScanProductCard stage="units" productTitle={product.product_title || 'Product'} imageUrl={product.image_url}
             variantTitle={product.variant_title} sku={product.sku} scanUnitId={product.lasyncro_unit_id} quantity={productScan ? quantity : 1} />}
@@ -513,7 +539,5 @@ function Session({ recovery, onExit, suspended = false, floorZones = [] }: Props
             {!pending && !success && !connectionPaused && <Button disabled={busy} onClick={resetLocations} sx={{ color: 'var(--ink-3)', minHeight: 44 }}>Change locations</Button>}
           </Box>
         </Box>
-      </Box>
-    </ExecutionSessionShell>
-  </Box>;
+    </ExecutionSessionShell>;
 }

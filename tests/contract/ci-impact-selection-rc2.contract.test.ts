@@ -67,7 +67,7 @@ describe('RC2 impact selection — fixtures, consumers and fallback', () => {
   it('selects fixture consumers from the live import closure', () => {
     const result = classifyFiles(['tests/integration/wms/receive-recovery-sync-eligibility.fixture.ts']);
     expect(result.mode).toBe('targeted');
-    expect(ids(result)).toEqual(['s4-2-held-unit']);
+    expect(ids(result)).toEqual(['s4-2-held-unit', 'warehouse-execution-integrity']);
   });
 
   it('a fixture with no registered full-mode consumer falls back to full', () => {

@@ -18,6 +18,7 @@ import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { Box, Typography, Divider, Chip, IconButton, Paper, TextField, InputAdornment, Dialog, DialogTitle, DialogActions, Button, Popper, ToggleButton, ToggleButtonGroup } from '@mui/material';
 import { X, RotateCw, Copy, Trash2, Tag, Settings2, MousePointer2, BoxSelect, Hand } from 'lucide-react';
 import type { WarehouseZone } from '../pages/FloorPlanningModuleFT2.js';
+import { rackLevelAssignmentOffered, rackLevelErrorMessage, rackLevelIndex, suggestChildPositionCode } from '@lasyncro/shared';
 import {
   DecisionConfirmationModal,
   floorObjects,
@@ -195,6 +196,8 @@ interface ResizeState {
 interface CanvasEditorProps {
   /** Remains off until structural-parent Stow protection is certified. */
   allowChildPositionConfiguration?: boolean;
+  /** Package 4 — optional addressable rack-level assignment. */
+  allowRackLevelAssignment?: boolean;
   minimumMappingReady?: boolean | null;
   zones: WarehouseZone[];
   onEditingBlockedChange?: (blocked: boolean) => void;
@@ -246,6 +249,7 @@ interface CanvasEditorProps {
     rack_levels?: number;
     parent_location_code?: string;
     barcode?: string;
+    rack_level?: number;
   }) => Promise<void>;
   // FP-04: Canvas no longer embeds its own 3D preview — IsometricCanvas
   // already renders full-featured (with occupancy/stock-out overlays) on
@@ -702,6 +706,89 @@ function BulkSelectionPanel({
   );
 }
 
+// ── RackLevelPositions ───────────────────────────────────────────────────────
+/** SF-UX-ISOMETRIC-MAP-INTEGRITY-001 Package 4 — optional addressable levels.
+ * A level is a storage position only when a location claims it (rack_level).
+ * Assignment reuses location creation, the shared code suggestion and labels;
+ * the persisted layout is authoritative (no optimistic rows). */
+function RackLevelPositions({ rack, allZones, enabled, onCreateZone, onPrintBarcode }: {
+  rack: WarehouseZone;
+  allZones: WarehouseZone[];
+  enabled: boolean;
+  onCreateZone?: CanvasEditorProps['onCreateZone'];
+  onPrintBarcode?: CanvasEditorProps['onPrintBarcode'];
+}) {
+  const total = Number(rack.rack_levels ?? 0);
+  const byLevel = new Map((rackLevelIndex(allZones).get(rack.location_code) ?? []).map(l => [l.level, l.code]));
+  const [assigning, setAssigning] = useState<number | null>(null);
+  const [code, setCode] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const levels = Array.from({ length: total }, (_, i) => total - i);
+
+  async function create() {
+    if (assigning == null || !onCreateZone || !code.trim() || pending) return;
+    setPending(true); setError(null);
+    try {
+      await onCreateZone({ location_code: code.trim().toUpperCase(), type: 'bin',
+        zone_type: rack.zone_type ?? 'storage', parent_location_code: rack.location_code, rack_level: assigning });
+      setAssigning(null); setCode('');
+    } catch (failure: unknown) {
+      const serverError = (failure as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
+      setError(rackLevelErrorMessage(failure)
+        ?? (typeof serverError === 'string' ? serverError : 'Could not create the level position. Try again.'));
+    } finally { setPending(false); }
+  }
+
+  return (
+    <Box component="section" aria-label="Rack levels" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 600 }}>Rack levels</Typography>
+      <Typography sx={{ fontSize: 10, color: 'var(--ink-3)' }}>
+        {byLevel.size === 0
+          ? `Decorative · ${total} levels, none tracked individually. Stock stays at ${rack.location_code}.`
+          : `${byLevel.size} of ${total} levels addressable · unassigned levels stay decorative`}
+      </Typography>
+      {levels.map(level => {
+        const levelCode = byLevel.get(level);
+        return (
+          <Box key={level} data-rack-level-row={level} data-state={levelCode ? 'addressable' : 'unassigned'}
+            sx={{ display: 'grid', gridTemplateColumns: '28px 1fr auto', alignItems: 'center', gap: 0.75,
+              minHeight: 28, px: 0.75, border: '1px solid var(--rule)', borderStyle: levelCode ? 'solid' : 'dashed' }}>
+            <Typography sx={{ fontSize: 10, fontFamily: 'monospace', color: 'var(--ink-3)' }}>L{level}</Typography>
+            {levelCode
+              ? <Typography sx={{ fontSize: 11, fontFamily: 'monospace' }}>{levelCode}</Typography>
+              : <Typography sx={{ fontSize: 10, color: 'var(--ink-3)' }}>Unassigned</Typography>}
+            {levelCode ? (
+              <Button size="small" disabled={!onPrintBarcode || pending} aria-label={`Print label for ${levelCode}`}
+                onClick={async () => {
+                  setPending(true); setError(null);
+                  try { await onPrintBarcode?.(levelCode); }
+                  catch { setError('Could not print the level label. Try again.'); }
+                  finally { setPending(false); }
+                }}>Print label</Button>
+            ) : enabled && onCreateZone && assigning == null ? (
+              <Button size="small" aria-label={`Assign level ${level}`}
+                onClick={() => { setError(null); setCode(suggestChildPositionCode(rack.location_code, allZones)); setAssigning(level); }}>Assign</Button>
+            ) : <span />}
+          </Box>
+        );
+      })}
+      {assigning != null && (
+        <Box component="form" onSubmit={event => { event.preventDefault(); void create(); }} sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+          <TextField label={`Level ${assigning} location code`} value={code} onChange={event => setCode(event.target.value)}
+            disabled={pending} required size="small" helperText="Suggested code — edit or enter your own." />
+          <Typography sx={{ fontSize: 10 }}>Creates one location for level {assigning} of {rack.location_code}. Existing rack stock stays at the rack.</Typography>
+          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 0.75 }}>
+            <Button disabled={pending} onClick={() => { setAssigning(null); setCode(''); setError(null); }}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={pending || !code.trim()}>Create level position</Button>
+          </Box>
+        </Box>
+      )}
+      {error && <Typography role="alert" sx={{ fontSize: 11, color: 'error.main' }}>{error}</Typography>}
+    </Box>
+  );
+}
+
 // ── RackInspector ─────────────────────────────────────────────────────────────
 /** Configuration only: no lifecycle, transfer, reparent or geometry actions. */
 function ChildPositions({ parent, children, allZones, enabled, onCreateZone, onPrintBarcode }: {
@@ -718,29 +805,10 @@ function ChildPositions({ parent, children, allZones, enabled, onCreateZone, onP
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // MI-D22 — the shared canonical formatter (aisle-shelf-B-NN): explicit
+  // parent links only, no repeated prefixes, collisions skipped. Editable.
   function suggestPositionCode() {
-    const byCode = new Map(allZones.map(zone => [zone.location_code, zone]));
-    const ancestors: WarehouseZone[] = [];
-    const visited = new Set<string>();
-    let current: WarehouseZone | undefined = parent;
-    while (current && current.type !== 'warehouse' && !visited.has(current.location_code)) {
-      visited.add(current.location_code);
-      ancestors.unshift(current);
-      current = current.parent_location_code ? byCode.get(current.parent_location_code) : undefined;
-    }
-    // Only authoritative parent links contribute segments; never infer an aisle
-    // from geometry or split a merchant's existing hyphenated code.
-    const prefix = ancestors.reduce((address, zone) => {
-      const segment = zone.location_code.trim().toUpperCase();
-      return !address || segment === address || segment.startsWith(`${address}-`)
-        ? segment : `${address}-${segment}`;
-    }, '');
-    const usedIdentities = new Set(allZones.flatMap(zone =>
-      [zone.location_code, zone.barcode ?? ''].map(identity => identity.trim().toUpperCase()),
-    ));
-    let sequence = 1;
-    while (usedIdentities.has(`${prefix}-${String(sequence).padStart(2, '0')}`)) sequence += 1;
-    return `${prefix}-${String(sequence).padStart(2, '0')}`;
+    return suggestChildPositionCode(parent.location_code, allZones);
   }
 
   async function createPosition() {
@@ -798,10 +866,11 @@ function ChildPositions({ parent, children, allZones, enabled, onCreateZone, onP
   );
 }
 
-function RackInspector({ zone, childPositions, allZones, allowChildPositionConfiguration, onClose, onUpdateZone, onDeleteZone, onPrintBarcode, onCreateZone }: {
+function RackInspector({ zone, childPositions, allZones, allowChildPositionConfiguration, allowRackLevelAssignment = false, onClose, onUpdateZone, onDeleteZone, onPrintBarcode, onCreateZone }: {
   childPositions: WarehouseZone[];
   allZones: WarehouseZone[];
   allowChildPositionConfiguration: boolean;
+  allowRackLevelAssignment?: boolean;
   zone: WarehouseZone;
   onClose: () => void;
   onUpdateZone?: CanvasEditorProps['onUpdateZone'];
@@ -816,6 +885,9 @@ function RackInspector({ zone, childPositions, allZones, allowChildPositionConfi
   )?.label ?? zone.zone_type ?? zone.type;
   const [saving, setSaving]           = useState(false);
   const [deleteOpen, setDeleteOpen]   = useState(false);
+  // Package 4: levels are listed under Rack levels, not again as generic positions.
+  const levelCodes = new Set((rackLevelIndex(allZones).get(zone.location_code) ?? []).map(l => l.code));
+  const unlevelledChildren = childPositions.filter(child => !levelCodes.has(child.location_code));
   const [drafts, setDrafts] = useState<Record<GeometryInputField, string>>(() => ({
     width: String(zone.width ?? ''), depth: String(zone.depth ?? ''),
     position_x: String(zone.position_x ?? ''), position_y: String(zone.position_y ?? ''), rack_levels: String(zone.rack_levels ?? ''),
@@ -906,7 +978,7 @@ function RackInspector({ zone, childPositions, allZones, allowChildPositionConfi
           accepted.current[field] = before[field] === '' ? null : Number(before[field]);
         });
         setDrafts(current => ({ ...current, ...restored }));
-        if (currentFields.length) setSaveError(`${geometryErrorMessage(failure)} Previous values restored. Adjust and try again.`);
+        if (currentFields.length) setSaveError(`${rackLevelErrorMessage(failure) ?? geometryErrorMessage(failure)} Previous values restored. Adjust and try again.`);
       }
     } finally { inFlight.current = null; busy.current = false; setSaving(false); }
   }
@@ -1131,8 +1203,16 @@ function RackInspector({ zone, childPositions, allZones, allowChildPositionConfi
             </TextField>
           </Box>
         )}
-        {(zone.type === 'shelf' || (zone.type === 'bin' && zone.zone_type === 'pick')) && (childPositions.length > 0 || allowChildPositionConfiguration) && (
-          <ChildPositions key={zone.location_code} parent={zone} children={childPositions} allZones={allZones}
+        {/* Final acceptance B: offered for storage only; existing levels on a
+            station stay visible (preserved), without new assignment. */}
+        {(zone.type === 'shelf' || zone.type === 'bin') && zone.rack_levels != null
+          && (rackLevelAssignmentOffered(zone) || (rackLevelIndex(allZones).get(zone.location_code)?.length ?? 0) > 0) && (
+          <RackLevelPositions key={`levels-${zone.location_code}`} rack={zone} allZones={allZones}
+            enabled={allowRackLevelAssignment && rackLevelAssignmentOffered(zone) && zone.active && !saving}
+            onCreateZone={onCreateZone} onPrintBarcode={saving ? undefined : onPrintBarcode} />
+        )}
+        {(zone.type === 'shelf' || (zone.type === 'bin' && zone.zone_type === 'pick')) && (unlevelledChildren.length > 0 || allowChildPositionConfiguration) && (
+          <ChildPositions key={zone.location_code} parent={zone} children={unlevelledChildren} allZones={allZones}
             enabled={allowChildPositionConfiguration && zone.active && !saving}
             onCreateZone={onCreateZone} onPrintBarcode={saving ? undefined : onPrintBarcode} />
         )}
@@ -1291,6 +1371,7 @@ function Ruler({ length, horizontal, scale, offset: off, zoom }: {
 export function CanvasEditor({ 
   zones: allZones,
   allowChildPositionConfiguration = false,
+  allowRackLevelAssignment = false,
   minimumMappingReady,
   onUpdateZone: persistZone,
   onEditingBlockedChange,
@@ -2887,6 +2968,7 @@ export function CanvasEditor({
             <RackInspector key={selectedZone.location_code} zone={selectedZone} allZones={allZones}
               childPositions={allZones.filter(zone => zone.parent_location_code === selectedZone.location_code)}
               allowChildPositionConfiguration={allowChildPositionConfiguration}
+              allowRackLevelAssignment={allowRackLevelAssignment}
               onClose={() => setSelected(new Set())}
               onUpdateZone={onUpdateZone}
               onDeleteZone={onDeleteZone}

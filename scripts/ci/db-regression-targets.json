@@ -10,6 +10,7 @@
     "components",
     "contexts",
     "floor-planning",
+    "free-scan",
     "ft1",
     "ft2",
     "hooks",
@@ -109,6 +110,31 @@
         "tests/unit/ui/ft2/OrdersFT2Page.dateRange.presetAuthority.test.tsx",
         "tests/unit/ui/ft2/ProductsFT2Page.dateRange.wiring.test.tsx"
       ]
+    },
+    "l11-retired-orders-map": {
+      "decision": "L1.1 W1-W6 / CERT-01",
+      "replacement": [
+        "tests/unit/ui/commercial-access/overview-live-map-commercial-access.test.tsx",
+        "tests/unit/ui/overview/OverviewFT2Page.mapInspection.test.tsx"
+      ],
+      "files": [
+        "tests/unit/ui/commercial-access/orders-live-map-commercial-access.test.tsx",
+        "tests/unit/ui/orders/OrdersFT2Page.map-inspection-wiring.test.tsx"
+      ]
+    },
+    "l11-retired-orders-overview-host": {
+      "decision": "L1.1 W1-W6 / CERT-01",
+      "replacement": [
+        "tests/unit/ui/orders/OrderDetailModalBody.returned-undelivered.test.tsx",
+        "tests/unit/ui/orders/OrdersOutboundPage.ops-console-wiring.test.tsx",
+        "tests/unit/ui/overview/OverviewFT2Page.operationalPresentation-wiring.test.tsx",
+        "tests/contract/orders-navigation-2k.contract.test.ts"
+      ],
+      "files": [
+        "tests/unit/ui/ft2/OrdersFT2Page.returnedPackage.wiring.test.tsx",
+        "tests/unit/ui/orders/OrdersFT2Page.operational-episodes-wiring.test.tsx",
+        "tests/unit/ui/orders/OrdersFT2Page.ops-console-wiring.test.tsx"
+      ]
     }
   },
   "impactPolicy": {
@@ -123,7 +149,8 @@
       "^modules/[^/]+/[^/]+$",
       "^tests/(setup|__mocks__)/",
       "^scripts/",
-      "^\\.github/"
+      "^\\.github/",
+      "^apps/backend/src/services/wms/pickRecovery\\.service\\.ts$"
     ],
     "closureEligible": [
       "^apps/backend/src/",
@@ -171,6 +198,40 @@
           "apps/backend/src/services/shopify/shopifyAdminCredentialRefreshProvider.service.ts"
         ],
         "reason": "missing-export tolerant require"
+      },
+      "tests/unit/backend/workers/registered-worker-lifecycle.test.ts": {
+        "loads": [
+          "apps/backend/src/execution/execution.registry.ts",
+          "apps/backend/src/execution/handlers/proceed_fulfillment.handler.ts",
+          "apps/backend/src/execution/handlers/resolve_customer_block.handler.ts",
+          "apps/backend/src/execution/handlers/resolve_inventory_block.handler.ts",
+          "apps/backend/src/execution/handlers/resolve_operational_block.handler.ts",
+          "apps/backend/src/services/notifications/notificationDeliveryTransport.service.ts",
+          "apps/backend/src/workers/carrier-stall-detection.worker.ts",
+          "apps/backend/src/workers/carrier-tracking-reconciliation.worker.ts",
+          "apps/backend/src/workers/commands.consumer.ts",
+          "apps/backend/src/workers/exchange-rate.worker.ts",
+          "apps/backend/src/workers/execution.dispatcher.worker.ts",
+          "apps/backend/src/workers/execution.worker.ts",
+          "apps/backend/src/workers/margin-snapshot-integrity.worker.ts",
+          "apps/backend/src/workers/morning-brief.worker.ts",
+          "apps/backend/src/workers/notification-delivery.worker.ts",
+          "apps/backend/src/workers/product-ingestion.worker.ts",
+          "apps/backend/src/workers/projections/shopSnapshotJob.dispatcher.ts",
+          "apps/backend/src/workers/reconciliation/reconciliation.consumer.ts",
+          "apps/backend/src/workers/reviewer-activity-refresh.worker.ts",
+          "apps/backend/src/workers/shopifyBillingReconciliation.worker.ts",
+          "apps/backend/src/workers/shopifyProductReconciliation.worker.ts",
+          "apps/backend/src/workers/shopifyRecoveryInventorySync.worker.ts",
+          "apps/backend/src/workers/shopifyUninstallGrace.worker.ts",
+          "apps/backend/src/workers/shopifyUninstallVerification.worker.ts",
+          "apps/backend/src/workers/stockProtectionReconciliation.worker.ts",
+          "apps/backend/src/workers/trial-expiry.worker.ts",
+          "apps/backend/src/workers/wms.batch.auto-release.worker.ts",
+          "apps/backend/src/workers/wms.idle.alert.worker.ts",
+          "apps/backend/src/workers/wms.pick-recovery.worker.ts"
+        ],
+        "reason": "jest.doMock(`api-src/${module}`): finite inactive module lists"
       }
     },
     "limitations": [
@@ -694,6 +755,132 @@
       "fixtureDependencies": [
         "./pick-assign-sf-01.fixture"
       ]
+    },
+    "location-spatial-integrity": {
+      "job": "rls-security",
+      "step": "Run location and spatial integrity regressions",
+      "commands": [
+        [
+          "npx",
+          "--no-install",
+          "jest",
+          "--selectProjects",
+          "backend-legacy",
+          "--runInBand",
+          "--testPathPatterns",
+          "(tests/unit/services/data-refresh-notice-c09\\.test\\.ts|tests/unit/services/location-address\\.mi-d22\\.test\\.ts|tests/unit/services/location-product-suggestions-c12\\.test\\.ts|tests/unit/services/location-product\\.mi-d08\\.test\\.ts|tests/unit/services/rack-levels\\.mi-d13\\.test\\.ts|tests/unit/services/warehouse-label-layout-c04\\.test\\.ts|tests/unit/services/warehouse-label-long-address\\.mi-d24-closure\\.test\\.ts)$"
+        ],
+        [
+          "npm",
+          "run",
+          "test:integration",
+          "--",
+          "--testPathPatterns",
+          "(tests/integration/floor-planning/bin-occupancy-inventory-inspection\\.test\\.ts|tests/integration/floor-planning/location-address-labels-mi-d24\\.test\\.ts|tests/integration/floor-planning/rack-level-positions-mi-d13\\.test\\.ts)$"
+        ]
+      ],
+      "domain": "floor-planning",
+      "layer": "L3",
+      "sources": [
+        "tests/integration/floor-planning/bin-occupancy-inventory-inspection.test.ts",
+        "tests/integration/floor-planning/location-address-labels-mi-d24.test.ts",
+        "tests/integration/floor-planning/rack-level-positions-mi-d13.test.ts",
+        "tests/unit/services/data-refresh-notice-c09.test.ts",
+        "tests/unit/services/location-address.mi-d22.test.ts",
+        "tests/unit/services/location-product-suggestions-c12.test.ts",
+        "tests/unit/services/location-product.mi-d08.test.ts",
+        "tests/unit/services/rack-levels.mi-d13.test.ts",
+        "tests/unit/services/warehouse-label-layout-c04.test.ts",
+        "tests/unit/services/warehouse-label-long-address.mi-d24-closure.test.ts"
+      ],
+      "consumers": [],
+      "consumerEvidence": {},
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": []
+    },
+    "global-search-integrity": {
+      "job": "rls-security",
+      "step": "Run Global Search integrity regressions",
+      "commands": [
+        [
+          "npx",
+          "--no-install",
+          "jest",
+          "--selectProjects",
+          "backend-legacy",
+          "--runInBand",
+          "--testPathPatterns",
+          "(tests/unit/search/global-search-ranking\\.test\\.ts)$"
+        ],
+        [
+          "npm",
+          "run",
+          "test:integration",
+          "--",
+          "--testPathPatterns",
+          "(tests/integration/search/global-search-categories-mi-d27\\.test\\.ts)$"
+        ]
+      ],
+      "domain": "global-search",
+      "layer": "L3",
+      "sources": [
+        "tests/integration/search/global-search-categories-mi-d27.test.ts",
+        "tests/unit/search/global-search-ranking.test.ts"
+      ],
+      "consumers": [],
+      "consumerEvidence": {},
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": []
+    },
+    "warehouse-execution-integrity": {
+      "job": "rls-security",
+      "step": "Run warehouse execution integrity regressions",
+      "commands": [
+        [
+          "npx",
+          "--no-install",
+          "jest",
+          "--selectProjects",
+          "backend-legacy",
+          "--runInBand",
+          "--testPathPatterns",
+          "(tests/unit/backend/wms/pack-exception-cycle-foundation\\.test\\.ts|tests/unit/backend/wms/problem-bin-quarantine-gate\\.test\\.ts|tests/unit/backend/wms/problem-bin-registration-boundaries\\.test\\.ts|tests/unit/backend/workers/registered-worker-lifecycle\\.test\\.ts)$"
+        ],
+        [
+          "npm",
+          "run",
+          "test:integration",
+          "--",
+          "--testPathPatterns",
+          "(tests/integration/wms/free-stow\\.rc02\\.test\\.ts|tests/integration/wms/pack-ui-integration-001\\.test\\.ts|tests/integration/wms/recount-multi-location\\.test\\.ts|tests/integration/wms/shopify-recount-correction-dispatch-rc04\\.test\\.ts|tests/integration/wms/warehouse-role-boundaries-gh1222\\.test\\.ts)$"
+        ]
+      ],
+      "domain": "wms-custody",
+      "layer": "L4",
+      "sources": [
+        "tests/integration/wms/free-stow.rc02.test.ts",
+        "tests/integration/wms/pack-ui-integration-001.test.ts",
+        "tests/integration/wms/recount-multi-location.test.ts",
+        "tests/integration/wms/shopify-recount-correction-dispatch-rc04.test.ts",
+        "tests/integration/wms/warehouse-role-boundaries-gh1222.test.ts",
+        "tests/unit/backend/wms/pack-exception-cycle-foundation.test.ts",
+        "tests/unit/backend/wms/problem-bin-quarantine-gate.test.ts",
+        "tests/unit/backend/wms/problem-bin-registration-boundaries.test.ts",
+        "tests/unit/backend/workers/registered-worker-lifecycle.test.ts"
+      ],
+      "consumers": [],
+      "consumerEvidence": {},
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "releaseApplicability": "full-certification-and-development",
+      "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
+      "fixtureDependencies": [
+        "./pick-assign-sf-01.fixture",
+        "./receive-recovery-sync-eligibility.fixture"
+      ]
     }
   },
   "certificationInventory": {
@@ -1031,6 +1218,75 @@
           "tests/integration/shopify/shopify-privacy-completion-1076.test.ts"
         ]
       }
+    ],
+    "Run location and spatial integrity regressions": [
+      {
+        "projects": [
+          "backend-legacy"
+        ],
+        "tests": [
+          "tests/unit/services/data-refresh-notice-c09.test.ts",
+          "tests/unit/services/location-address.mi-d22.test.ts",
+          "tests/unit/services/location-product-suggestions-c12.test.ts",
+          "tests/unit/services/location-product.mi-d08.test.ts",
+          "tests/unit/services/rack-levels.mi-d13.test.ts",
+          "tests/unit/services/warehouse-label-layout-c04.test.ts",
+          "tests/unit/services/warehouse-label-long-address.mi-d24-closure.test.ts"
+        ]
+      },
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/floor-planning/bin-occupancy-inventory-inspection.test.ts",
+          "tests/integration/floor-planning/location-address-labels-mi-d24.test.ts",
+          "tests/integration/floor-planning/rack-level-positions-mi-d13.test.ts"
+        ]
+      }
+    ],
+    "Run Global Search integrity regressions": [
+      {
+        "projects": [
+          "backend-legacy"
+        ],
+        "tests": [
+          "tests/unit/search/global-search-ranking.test.ts"
+        ]
+      },
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/search/global-search-categories-mi-d27.test.ts"
+        ]
+      }
+    ],
+    "Run warehouse execution integrity regressions": [
+      {
+        "projects": [
+          "backend-legacy"
+        ],
+        "tests": [
+          "tests/unit/backend/wms/pack-exception-cycle-foundation.test.ts",
+          "tests/unit/backend/wms/problem-bin-quarantine-gate.test.ts",
+          "tests/unit/backend/wms/problem-bin-registration-boundaries.test.ts",
+          "tests/unit/backend/workers/registered-worker-lifecycle.test.ts"
+        ]
+      },
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/wms/free-stow.rc02.test.ts",
+          "tests/integration/wms/pack-ui-integration-001.test.ts",
+          "tests/integration/wms/recount-multi-location.test.ts",
+          "tests/integration/wms/shopify-recount-correction-dispatch-rc04.test.ts",
+          "tests/integration/wms/warehouse-role-boundaries-gh1222.test.ts"
+        ]
+      }
     ]
   },
   "certificationMetadata": {
@@ -1243,6 +1499,33 @@
       "protectedContract": "tenant-bound receipts, redaction, erasure and epoch fences",
       "requiredEnvironment": "postgres",
       "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run location and spatial integrity regressions": {
+      "domain": "floor-planning",
+      "layer": "L3",
+      "protectedContract": "Location identity, labels, stock truth and rack geometry",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run Global Search integrity regressions": {
+      "domain": "global-search",
+      "layer": "L3",
+      "protectedContract": "Tenant-scoped search, categories and ranking",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [],
+      "releaseApplicable": true
+    },
+    "Run warehouse execution integrity regressions": {
+      "domain": "wms-custody",
+      "layer": "L4",
+      "protectedContract": "Custody, recount, role boundaries and correction dispatch",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [
+        "./pick-assign-sf-01.fixture",
+        "./receive-recovery-sync-eligibility.fixture"
+      ],
       "releaseApplicable": true
     }
   }

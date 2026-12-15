@@ -62,7 +62,10 @@ jest.mock('pages/wms/useReadyToPack', () => ({
 }));
 // One warehouse root, zero bin locations → classifyRecountBinAvailability()
 // resolves 'no_bins_configured', the state that surfaces "Set up bins".
+// MI-D04: Count setup reads readiness; these suites are not first entry.
+jest.mock('hooks/useActivationChecklist', () => ({ FIRST_ENTRY_COUNT_KEY: 'first-entry-count', useActivationChecklist: () => ({ firstEntry: false, firstEntryItems: [] }) }));
 jest.mock('pages/floor-planning/useWarehouseGrid', () => ({
+  useWarehouseGridOccupancy: () => ({ data: undefined }),
   useWarehouseGrid: () => ({
     data: {
       locations: [

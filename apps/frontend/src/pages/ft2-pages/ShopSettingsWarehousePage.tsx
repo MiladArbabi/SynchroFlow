@@ -116,7 +116,7 @@ function FloorDisplaySection() {
     navigator.clipboard.writeText(text).then(() => show('Copied to clipboard', 'success'));
 
   const buildDisplayUrl = (raw: string) =>
-    `${window.location.origin}/wms/analytics/display?token=${encodeURIComponent(raw)}`;
+    `${window.location.origin}/warehouse/analytics/display?token=${encodeURIComponent(raw)}`;
 
   const handleCreate = () => {
     createToken({ label: newLabel || 'Display TV' }, {

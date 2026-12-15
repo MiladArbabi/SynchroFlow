@@ -154,7 +154,7 @@ describe('GH-1109 — Suppliers Portal Receive dispatch UX', () => {
         assigned_operator_id: 8,
       });
     });
-    expect(mockNavigate).not.toHaveBeenCalledWith('/wms?receiveJobId=receive-other');
+    expect(mockNavigate).not.toHaveBeenCalledWith('/warehouse/operations?receiveJobId=receive-other');
   });
 
   it('shows PO reference and durable Receive assignment on the collapsed PO row', () => {

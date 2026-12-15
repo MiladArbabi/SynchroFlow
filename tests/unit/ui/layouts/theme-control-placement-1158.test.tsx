@@ -18,6 +18,9 @@ let mockMode: 'light' | 'dark' | 'system' = 'light';
 let mockSystemMode: 'light' | 'dark' | undefined;
 const mockSetMode = jest.fn();
 
+// L1.2: TopNav now mounts the shared ExportDrawer (Reports launcher); this suite
+// covers theme-control placement only, so the drawer is stubbed like OpsConsole.
+jest.mock('components/ExportDrawer', () => ({ ExportDrawer: () => null }));
 jest.mock('@mui/material/styles', () => ({
   ...jest.requireActual('@mui/material/styles'),
   useColorScheme: () => ({ mode: mockMode, systemMode: mockSystemMode, setMode: mockSetMode }),

@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Alert, Box, Button, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Stack, Typography } from '@mui/material';
+import { ExecutionSessionShell } from './ExecutionSessionShell.js';
+import { ReceiveCta, ReceiveExitSheet } from './receive/ReceiveSessionShell.js';
+import { ScannerField } from './ScannerField.js';
 
 import {
   physicalPresenceStorageKey, readPendingPhysicalPresence, type PhysicalPresenceOperation,
@@ -38,6 +41,7 @@ export default function ProblemBinPresenceFlow({ adapter, onExit, disabled }: {
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const submitting = useRef(false);
+  const [exitOpen, setExitOpen] = useState(false);
 
   useEffect(() => {
     if (!disabled && !busy && !pending) input.current?.focus();
@@ -118,9 +122,23 @@ export default function ProblemBinPresenceFlow({ adapter, onExit, disabled }: {
 
   const label = mode === 'register' && !bin ? 'Scan Problem Bin' : 'Scan item LSU';
   return (
-    <Box component="form" onSubmit={run} sx={{ maxWidth: 480, mx: 'auto', p: 3 }}>
+    <ExecutionSessionShell workflowLabel="PROBLEM BIN" workflowAsHeading testId="problem-bin-presence-session"
+      backAriaLabel="Exit Problem Bin" sourceLabel={mode === 'register' ? 'Register items' : 'Collect items'}
+      positionLabel={bin ? `Problem Bin ${bin.code}` : 'Scan a Problem Bin label'}
+      progressLabel={pending ? 'Confirmation pending' : bin ? 'Bin confirmed' : 'Ready to scan'}
+      bars={bin ? ['done', 'current'] : ['current', 'idle']} onExit={() => { if (!busy) setExitOpen(true); }} exitDisabled={busy}
+      map={null} desktopMapLayout={false}
+      overlay={<ReceiveExitSheet open={exitOpen} eyebrow="Leave Problem Bin"
+        title={pending ? 'Confirmation is' : 'Progress is'} accent={pending ? 'pending.' : 'saved.'}
+        body={pending
+          ? 'This scan is still being confirmed. Its record stays on this device: reopen Problem Bin to retry it before scanning this item again.'
+          : 'Items already registered or collected stay recorded. Nothing else changes when you leave.'}
+        onDismiss={() => setExitOpen(false)}>
+        <ReceiveCta onClick={() => setExitOpen(false)}>Keep scanning</ReceiveCta>
+        <ReceiveCta tier="secondary" disabled={busy} onClick={() => { setExitOpen(false); onExit(); }}>Leave Problem Bin</ReceiveCta>
+      </ReceiveExitSheet>}>
+    <Box component="form" onSubmit={run} sx={{ width: '100%', maxWidth: 600, mx: 'auto' }}>
       <Stack spacing={2}>
-        <Typography component="h1" variant="h5">Problem Bin</Typography>
         <Stack direction="row" spacing={1}>
           <Button type="button" disabled={disabled || busy || !!pending} onClick={() => { setMode('register'); setBin(null); setValue(''); setMessage(null); }}>Register items</Button>
           <Button type="button" disabled={disabled || busy || !!pending} onClick={() => { setMode('collect'); setBin(null); setValue(''); setMessage(null); }}>Collect items</Button>
@@ -130,13 +148,14 @@ export default function ProblemBinPresenceFlow({ adapter, onExit, disabled }: {
         {storageUnavailable && <Alert severity="error">Scan recovery storage is unavailable. Reopen Problem Bin to try again.</Alert>}
         {message && <Alert severity={message.error ? 'error' : 'success'}>{message.text}</Alert>}
         {pending ? <Alert severity="warning">Pending {pending.action === 'register' ? 'registration' : 'collection'} for {pending.unit}.</Alert> :
-          <TextField inputRef={input} label={label} autoComplete="off" disabled={disabled || busy || storageUnavailable} value={value}
-            onChange={event => setValue(event.target.value)} />}
+          <ScannerField inputRef={input} ariaLabel={label} placeholder={label} disabled={disabled || busy || storageUnavailable}
+            loading={busy} error={Boolean(message?.error)} value={value} onChange={setValue}
+            onSubmit={() => input.current?.form?.requestSubmit()} />}
         <Button type="submit" variant="contained" disabled={disabled || busy || storageUnavailable || (!pending && !value.trim())}>
           {pending ? 'Retry pending scan' : 'Continue'}
         </Button>
-        <Button type="button" onClick={onExit} disabled={busy}>Return to Operations</Button>
       </Stack>
     </Box>
+    </ExecutionSessionShell>
   );
 }

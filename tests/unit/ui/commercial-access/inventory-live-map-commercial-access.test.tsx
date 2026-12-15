@@ -48,7 +48,7 @@ jest.mock('react-router-dom', () => ({
 
 jest.mock('@lasyncro/products', () => ({
   ProductsModuleFT2: (props: Record<string, unknown>) => mockProductsModuleFT2(props),
-}), { virtual: true });
+}));
 
 jest.mock('@lasyncro/shared/ui', () => ({
   IsometricCanvas: () => <div data-testid="live-map" />,
@@ -181,147 +181,27 @@ beforeEach(() => {
 // ===========================================================================
 // INVLM-A — canonical DENY (the Core shape): teaser wins, no map acquisition
 // ===========================================================================
-describe('INVLM-A — canonical inventory.live_map DENY wins over a permissive legacy tier', () => {
-  it('legacy tier growth, canonical DENY — real map absent, teaser present, floor + occupancy acquisition disabled', () => {
-    mockTier = 'growth';
-    mockDecide = () => DENY_TIER_TOO_LOW('growth');
-    render(<ProductsFT2Page />);
 
-    const slot = screen.getByTestId('map-content');
+describe('Inventory — consolidated dashboard map ownership', () => {
+  it.each(['starter', 'core', 'growth', 'scale'] as const)(
+    'preserves inventory intelligence without map acquisition at %s',
+    (tier) => {
+      mockTier = tier;
 
-    // The teaser draws its own synthetic preview through the same mocked
-    // IsometricCanvas, so "no real map" is proven by the absence of real
-    // geometry acquisition below, plus the teaser's presence here.
-    expect(slot).not.toBeEmptyDOMElement();
-    expect(screen.getByText('Inventory live map')).toBeInTheDocument();
-    expect(screen.getByText('Available on Growth')).toBeInTheDocument();
+      for (const decision of [ALLOW, DENY_TIER_TOO_LOW('growth')]) {
+        mockDecide = () => decision;
+        const { unmount } = render(<ProductsFT2Page />);
 
-    // A denial must stop ACQUIRING floor geometry and occupancy, not merely
-    // stop rendering them.
-    expect(mockUseFloorPlanning).toHaveBeenLastCalledWith(false);
-    expect(mockUseWarehouseGridOccupancy).toHaveBeenLastCalledWith(false);
-  });
+        expect(screen.getByTestId('map-content')).toBeEmptyDOMElement();
+        expect(screen.getByTestId('operator-summary-prop')).toHaveTextContent('present');
+        expect(screen.getByTestId('inventory-state-suppressed-prop')).toHaveTextContent('false');
+        expect(screen.queryByTestId('live-map')).not.toBeInTheDocument();
 
-  it('legacy tier scale, canonical DENY — same authority requirement', () => {
-    mockTier = 'scale';
-    mockDecide = () => DENY_TIER_TOO_LOW('growth');
-    render(<ProductsFT2Page />);
+        expect(mockUseFloorPlanning).not.toHaveBeenCalled();
+        expect(mockUseWarehouseGridOccupancy).not.toHaveBeenCalled();
 
-    expect(screen.getByText('Inventory live map')).toBeInTheDocument();
-    expect(mockUseFloorPlanning).toHaveBeenLastCalledWith(false);
-    expect(mockUseWarehouseGridOccupancy).toHaveBeenLastCalledWith(false);
-  });
-
-  it('the right rail keeps real inventory facts while the map is teased', () => {
-    mockTier = 'core';
-    mockDecide = () => DENY_TIER_TOO_LOW('growth');
-    render(<ProductsFT2Page />);
-
-    // Target rail is Inventory state (not Inventory Pulse / decisions): the
-    // authoritative facts still reach the module, and a commercial denial of
-    // the map does not withdraw the Inventory state rail — only the shared
-    // Ops Console does (default shared state here is closed).
-    expect(screen.getByTestId('operator-summary-prop')).toHaveTextContent('present');
-    expect(screen.getByTestId('inventory-state-suppressed-prop')).toHaveTextContent('false');
-  });
-});
-
-// ===========================================================================
-// INVLM-B — canonical ALLOW + positioned floor: real map, acquisition enabled
-// ===========================================================================
-describe('INVLM-B — canonical inventory.live_map ALLOW wins over a restrictive legacy tier', () => {
-  it('legacy tier starter, canonical ALLOW — real IsometricCanvas renders, floor + occupancy acquisition enabled', () => {
-    mockTier = 'starter';
-    mockDecide = () => ALLOW;
-    render(<ProductsFT2Page />);
-
-    expect(
-      screen.getByTestId('map-content').querySelector('[data-testid="live-map"]')
-    ).not.toBeNull();
-    expect(screen.queryByText('Inventory live map')).toBeNull();
-
-    expect(mockUseFloorPlanning).toHaveBeenLastCalledWith(true);
-    expect(mockUseWarehouseGridOccupancy).toHaveBeenLastCalledWith(true);
-  });
-
-  it('legacy tier core, canonical ALLOW — same authority requirement', () => {
-    mockTier = 'core';
-    mockDecide = () => ALLOW;
-    render(<ProductsFT2Page />);
-
-    expect(
-      screen.getByTestId('map-content').querySelector('[data-testid="live-map"]')
-    ).not.toBeNull();
-    expect(mockUseFloorPlanning).toHaveBeenLastCalledWith(true);
-    expect(mockUseWarehouseGridOccupancy).toHaveBeenLastCalledWith(true);
-  });
-
-  it('allowed but no floor mapped — setup state, never the old dashboard; occupancy stays unacquired', () => {
-    mockTier = 'growth';
-    mockDecide = () => ALLOW;
-    mockUseFloorPlanning.mockReturnValue({
-      // Bootstrapped root row with no geometry — rows exist, floor does not.
-      data: { zones: [{ location_code: 'WH-1-ROOT', type: 'warehouse', active: true, position_x: null, position_y: null }] },
-      isLoading: false,
-      isError: false,
-      refetch: jest.fn(),
-    });
-    render(<ProductsFT2Page />);
-
-    expect(screen.getByText('Map your warehouse floor first')).toBeInTheDocument();
-    expect(
-      screen.getByTestId('map-content').querySelector('[data-testid="live-map"]')
-    ).toBeNull();
-
-    // Geometry is still acquired (that is how we know there is no floor), but
-    // occupancy for a floor that does not exist must not be fetched.
-    expect(mockUseFloorPlanning).toHaveBeenLastCalledWith(true);
-    expect(mockUseWarehouseGridOccupancy).toHaveBeenLastCalledWith(false);
-  });
-});
-
-// ===========================================================================
-// GH1176 — a positioned warehouse root alone is not an operational floor
-// ===========================================================================
-describe('GH1176 — warehouse root at (0,0) with no positioned operational location', () => {
-  it('GH1176: stays in the no-floor setup state and does not acquire occupancy', () => {
-    mockTier = 'growth';
-    mockDecide = () => ALLOW;
-    mockUseFloorPlanning.mockReturnValue({
-      // Root boundary persisted at the origin; no non-root location is placed.
-      data: {
-        zones: [
-          { location_code: 'WH-1-ROOT', type: 'warehouse', active: true, position_x: 0, position_y: 0, width: 20, depth: 15 },
-          { location_code: 'A-1', type: 'bin', active: true, position_x: null, position_y: null, zone_type: 'pick' },
-        ],
-      },
-      isLoading: false,
-      isError: false,
-      refetch: jest.fn(),
-    });
-    render(<ProductsFT2Page />);
-
-    expect(screen.getByText('Map your warehouse floor first')).toBeInTheDocument();
-    expect(
-      screen.getByTestId('map-content').querySelector('[data-testid="live-map"]')
-    ).toBeNull();
-    expect(mockUseFloorPlanning).toHaveBeenLastCalledWith(true);
-    expect(mockUseWarehouseGridOccupancy).toHaveBeenLastCalledWith(false);
-  });
-});
-
-// ===========================================================================
-// INVLM-C — denial metadata comes from the AccessDecision, never hardcoded
-// ===========================================================================
-describe('INVLM-C — teaser required-tier text derives from AccessDecision', () => {
-  it('a deliberate non-growth requiredTier reaches the teaser copy', () => {
-    mockTier = 'starter';
-    // Deliberately NOT 'growth' — proves the teaser reads this from the
-    // decision rather than assuming the current policy's Growth step.
-    mockDecide = () => DENY_TIER_TOO_LOW('scale');
-    render(<ProductsFT2Page />);
-
-    expect(screen.getByText('Available on Scale')).toBeInTheDocument();
-    expect(screen.queryByText('Available on Growth')).toBeNull();
-  });
+        unmount();
+      }
+    }
+  );
 });

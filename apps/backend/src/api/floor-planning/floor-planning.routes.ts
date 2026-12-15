@@ -20,6 +20,7 @@ import {
   httpUpdateZonePositions,
   httpPrintBarcode,
   httpBatchPrintBarcodes,
+  httpLabelFormatCompatibility,
   httpPrintProductBarcode,
   httpBatchPrintProductBarcodes
 } from './floor-planning.controller.js';
@@ -182,6 +183,16 @@ router.post(
   requireCapability('warehouse.floor_planning'),
   requireAction('floor-planning:write'),
   httpPrintBarcode
+);
+
+// MI-D24 — label-format compatibility for the print preview guard.
+router.post(
+  '/zones/print-compatibility',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.floor_planning'),
+  requireAction('floor-planning:write'),
+  httpLabelFormatCompatibility
 );
 
 router.post(

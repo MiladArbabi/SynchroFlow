@@ -139,12 +139,19 @@ it('real HTTP preview is mutation-free; scope/session/custody refusals and actor
   const replay = await request(app).post(route).set(bearer(l.fx.A.token)).send(payload);
   expect(replay.status).toBe(200); expect(replay.body).toEqual(confirmed.body);
   expect(await snapshot(l.shopId)).toEqual(after);
-  process.env.PROBLEM_BIN_REGISTRATION_ENABLED = 'false';
-  expect((await request(app).post(route).set(bearer(l.fx.A.token)).send(payload)).body.error).toBe('PROBLEM_BIN_REGISTRATION_DISABLED');
-  process.env.PROBLEM_BIN_REGISTRATION_ENABLED = 'true';
-  process.env.PACK_EXCEPTION_CYCLES_ENABLED = 'false';
-  expect((await request(app).post(route).set(bearer(l.fx.A.token)).send(payload)).body.error).toBe('PACK_EXCEPTION_DEPENDENCIES_REQUIRED');
-  process.env.PACK_EXCEPTION_CYCLES_ENABLED = 'true';
+  const registrationFlag=process.env.PROBLEM_BIN_REGISTRATION_ENABLED;
+  const cycleFlag=process.env.PACK_EXCEPTION_CYCLES_ENABLED;
+  try {
+    process.env.PROBLEM_BIN_REGISTRATION_ENABLED = 'false';
+    process.env.PACK_EXCEPTION_CYCLES_ENABLED = 'false';
+    const ungatedReplay=await request(app).post(route).set(bearer(l.fx.A.token)).send(payload);
+    expect(ungatedReplay.status).toBe(200);
+    expect(ungatedReplay.body).toEqual(confirmed.body);
+    expect(await snapshot(l.shopId)).toEqual(after);
+  } finally {
+    if(registrationFlag===undefined)delete process.env.PROBLEM_BIN_REGISTRATION_ENABLED;else process.env.PROBLEM_BIN_REGISTRATION_ENABLED=registrationFlag;
+    if(cycleFlag===undefined)delete process.env.PACK_EXCEPTION_CYCLES_ENABLED;else process.env.PACK_EXCEPTION_CYCLES_ENABLED=cycleFlag;
+  }
   const released = await request(app).post(`/api/v1/wms/batch/${l.batchId}/pack/orders/${l.orderId}/release`)
     .set(bearer(l.fx.A.token)).send({ pack_session_id: l.sessionId });
   expect(released.status).toBe(200);
@@ -185,7 +192,9 @@ it('additive order and Problem Center fields are tenant scoped and require canon
   expect(warehouseStock.status).toBe(409);
   expect(await snapshot(l.shopId)).toEqual(stockBefore);
   const list = (token: string) => request(app).get('/api/v1/wms/problem-center').set(bearer(token));
-  expect((await list(l.fx.A.token)).body.pack_cycles).toEqual([]);
+  const beforeGrant=await list(l.fx.A.token);
+  expect(beforeGrant.status).toBe(403);
+  expect(beforeGrant.body.pack_cycles).toBeUndefined();
   await withTenant(l.shopId, trx => changeProblemCenterAccess(trx, l.shopId, l.fx.shop.ownerId, l.fx.A.userId, true));
   const visible = await list(l.fx.A.token);
   expect(visible.status).toBe(200);

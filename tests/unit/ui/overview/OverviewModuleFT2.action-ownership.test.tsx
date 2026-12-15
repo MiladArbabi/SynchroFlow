@@ -34,7 +34,7 @@ const FORBIDDEN_ROUTES = [
   '/inventory/replenishment?filter=critical',
 ];
 
-const APPROVED_CONTEXT_ROUTES = ['/orders/flow', '/wms', '/orders/flow?constraint=inventory'];
+const APPROVED_CONTEXT_ROUTES = ['/orders/flow', '/warehouse/operations', '/orders/flow?constraint=inventory']; // canonical Warehouse (L1.1 2M.6)
 
 function baseProps(): OverviewModuleFT2Props {
   return {

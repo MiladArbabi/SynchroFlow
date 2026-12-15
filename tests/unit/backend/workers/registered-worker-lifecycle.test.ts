@@ -84,20 +84,19 @@ describe('registered worker lifecycle', () => {
     }
   });
 
-  it.each([undefined, 'false', 'TRUE', 'true'])('recount dispatch registration is default OFF (%s) and owned when enabled', async (value) => {
+  it.each([undefined, 'false', 'TRUE', 'true'])('recount dispatch registration is owned regardless of retired flag (%s)', async (value) => {
     const saved = process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED;
     const start = jest.fn(); const stop = jest.fn();
     try {
       if (value === undefined) delete process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED;
       else process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED = value;
       jest.doMock('api-src/workers/shopifyRecountCorrectionSync.worker', () => ({
-        isShopifyRecountCorrectionSyncEnabled: () => process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED === 'true',
         startShopifyRecountCorrectionSyncWorker: start, stopShopifyRecountCorrectionSyncWorker: stop,
       }));
       const workers = await import('api-src/bootstrap/workers');
       await workers.startWorkers(); await workers.stopWorkers();
-      expect(start).toHaveBeenCalledTimes(value === 'true' ? 1 : 0);
-      expect(stop).toHaveBeenCalledTimes(value === 'true' ? 1 : 0);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(stop).toHaveBeenCalledTimes(1);
     } finally {
       if (saved === undefined) delete process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED;
       else process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED = saved;
@@ -740,22 +739,19 @@ describe('RC04-B actual worker activation with mocked discovery and per-shop wor
     if (worker) await worker.stopShopifyRecountCorrectionSyncWorker(); jest.useRealTimers();
     if (saved === undefined) delete process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED; else process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED = saved;
   });
-  it.each([undefined, '', 'false', 'TRUE', '1'])('disabled %s performs zero DB/provider work', async value => {
-    if (value === undefined) delete process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED; else process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED = value;
-    await worker.startShopifyRecountCorrectionSyncWorker(); await worker.runShopifyRecountCorrectionSyncCycle();
-    expect(raw).not.toHaveBeenCalled(); expect(discovery).not.toHaveBeenCalled(); expect(run).not.toHaveBeenCalled();
+  it('discovers durable correction intents without a rollout flag', async () => {
+    delete process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED;
+    await worker.runShopifyRecountCorrectionSyncCycle();
+    expect(raw).toHaveBeenCalledWith('SELECT shop_id FROM public.list_shopify_recount_correction_sync_tenants()');
+    expect(run.mock.calls.map(c => c[0])).toEqual([41, 42]);
   });
-  it('only the exact true string enables; the recovery flag is irrelevant', () => {
-    expect(worker.isShopifyRecountCorrectionSyncEnabled({ SHOPIFY_RECOVERY_INVENTORY_SYNC_ENABLED: 'true' })).toBe(false);
-    expect(worker.isShopifyRecountCorrectionSyncEnabled({ SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED: 'true' })).toBe(true);
-  });
-  it('enabled cycle uses only 0239 discovery and per-tenant dispatch', async () => {
-    process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED = 'true'; await worker.runShopifyRecountCorrectionSyncCycle();
+  it('cycle uses only 0239 discovery and per-tenant dispatch', async () => {
+    await worker.runShopifyRecountCorrectionSyncCycle();
     expect(raw).toHaveBeenCalledWith('SELECT shop_id FROM public.list_shopify_recount_correction_sync_tenants()');
     expect(run.mock.calls.map(c => c[0])).toEqual([41, 42]);
   });
   it('stop waits for in-flight work; overlapping cycles do not duplicate it', async () => {
-    process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED = 'true'; const gate = deferred(); run.mockReturnValueOnce(gate.promise);
+    const gate = deferred(); run.mockReturnValueOnce(gate.promise);
     await worker.startShopifyRecountCorrectionSyncWorker();
     for (let i = 0; i < 8; i++) await Promise.resolve();
     await worker.runShopifyRecountCorrectionSyncCycle(); expect(discovery).toHaveBeenCalledTimes(1);

@@ -14,6 +14,7 @@
 // Nothing consequential is sent on mount; request counts below remain exact.
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 
 jest.mock('api/axiosConfig', () => ({ axiosInstance: { get: jest.fn(), post: jest.fn() } }));
 jest.mock('@lasyncro/problem-center', () => {
@@ -69,11 +70,14 @@ function Harness({ cycle, store, canManage, onChanged, onReturn }: {
   const parts = packCycleDetailParts({ store, canManage, onChanged, onReturnToPack: onReturn }, cycle);
   return <div><div data-testid="body">{parts.body}</div><div data-testid="footer">{parts.footer}</div></div>;
 }
+function RouterLocation() { const l = useLocation(); return <output data-testid="router-location">{l.pathname + l.search}</output>; }
 function setup(cycle: PackCycle, { canManage = true, scope = SCOPE, store = new PackCycleStore(scope) } = {}) {
   const onChanged = jest.fn();
   const onReturn = jest.fn();
-  const view = render(<Harness cycle={cycle} store={store} canManage={canManage} onChanged={onChanged} onReturn={onReturn} />);
-  const rerender = (c: PackCycle) => view.rerender(<Harness cycle={c} store={store} canManage={canManage} onChanged={onChanged} onReturn={onReturn} />);
+  // 2M.10: PackCycleDetail renders inside the authenticated router in the app; mirror that here.
+  const routed = (c: PackCycle) => <MemoryRouter initialEntries={['/warehouse/problem-center']}><Harness cycle={c} store={store} canManage={canManage} onChanged={onChanged} onReturn={onReturn} /><RouterLocation /></MemoryRouter>;
+  const view = render(routed(cycle));
+  const rerender = (c: PackCycle) => view.rerender(routed(c));
   return { ...view, store, onChanged, onReturn, rerender };
 }
 const footer = () => screen.getByTestId('pack-cycle-footer');
@@ -187,7 +191,13 @@ describe('Resolve → Confirm (server contract unchanged)', () => {
     expect(primaries()).toHaveLength(0);
     expect(screen.getByText('Approval required. An owner or admin must confirm this resolution.')).toBeInTheDocument();
     expect(screen.getByLabelText('Reviewed missing-stock recount')).toBeDisabled();
-    expect(screen.getByRole('link', { name: 'Open warehouse recount' })).toHaveAttribute('href', '/wms?warehouseFocus=count');
+    const recount = screen.getByRole('link', { name: 'Open warehouse recount' });
+    // Canonical Warehouse Operations destination (2M.6 routing contract).
+    expect(recount).toHaveAttribute('href', '/warehouse/operations?warehouseFocus=count');
+    // 2M.10: in-app navigation, not a full document load — the router cancels the
+    // browser default and moves the in-app location while the shell stays mounted.
+    expect(fireEvent.click(recount)).toBe(false);
+    expect(screen.getByTestId('router-location')).toHaveTextContent('/warehouse/operations?warehouseFocus=count');
   });
   it('an operator can check a damaged item but needs management to confirm the write-off', async () => {
     http.post.mockResolvedValue({ data: { ...preview, managementRequired: true } });

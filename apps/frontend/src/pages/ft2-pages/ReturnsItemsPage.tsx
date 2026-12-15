@@ -18,6 +18,7 @@
 // - No inline style={} — MUI sx only
 
 import { useEffect, useState } from 'react';
+import { useFreeScanOriginReturn } from '../../runtime/freeScan/useFreeScanOriginReturn';
 import {
   Box, Typography, CircularProgress, Alert, useTheme,
 } from '@mui/material';
@@ -323,6 +324,8 @@ export default function ReturnsItemsPage() {
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const selectedGroup = groups.find(g => g.return_job_id === selectedJobId) ?? null;
   const requestedReturnJobId = searchParams.get('returnJobId');
+  // L1.3 FS-D48: a decision opened from Free Scan returns to its origin on close.
+  const originReturn = useFreeScanOriginReturn(requestedReturnJobId ? `return-decision:${requestedReturnJobId}` : null);
 
   useEffect(() => {
     if (!requestedReturnJobId || isLoading) return;
@@ -391,6 +394,7 @@ export default function ReturnsItemsPage() {
         entityId={selectedJobId}
         onClose={() => {
           setSelectedJobId(null);
+          if (originReturn.back()) return;
           if (requestedReturnJobId) {
             setSearchParams({}, { replace: true });
           }

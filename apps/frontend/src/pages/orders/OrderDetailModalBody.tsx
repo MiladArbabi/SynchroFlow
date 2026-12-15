@@ -757,7 +757,7 @@ export function OrderDetailModalBody({
         navigate(`/returns/items?returnJobId=${encodeURIComponent(returnJobId)}`);
         return;
       }
-      navigate(`/wms?returnJobId=${encodeURIComponent(returnJobId)}`);
+      navigate(`/warehouse/operations?returnJobId=${encodeURIComponent(returnJobId)}`);
     };
 
     const primaryButtonSx = {
@@ -1413,7 +1413,7 @@ export function OrderDetailModalBody({
                     // lives in Problem Center — a truthful handoff, not a
                     // direct close of the exception from here.
                     <Button size="small" variant="outlined"
-                      onClick={() => { onClose?.(); navigate('/problem-center'); }}
+                      onClick={() => { onClose?.(); navigate('/warehouse/problem-center'); }}
                       sx={{ fontSize: 11, color: 'var(--accent-text)', borderColor: 'var(--accent)' }}>
                       Open Problem Center
                     </Button>

@@ -36,6 +36,11 @@ const wmsModuleSrc = fs.readFileSync(
   path.resolve(__dirname, '../../../../modules/wms/src/ui/pages/WmsModuleFT2.tsx'),
   'utf8'
 );
+// L1.3 OD-1: the Reconcile (Count) setup moved verbatim into a shared component.
+const countSetupSrc = fs.readFileSync(
+  path.resolve(__dirname, '../../../../modules/wms/src/ui/components/CountSetupDialog.tsx'),
+  'utf8'
+);
 
 /**
  * Returns the source slice from `label`'s own JSX open tag back to the
@@ -133,8 +138,8 @@ describe('CONTRACT-WMS-CTA-03 — secondary controls stay non-Tier-1', () => {
     expect(block).not.toMatch(/wmsTier2SelectionSx/);
   });
 
-  it('"Select all suggested bins" (WmsModuleFT2) keeps its existing ghost treatment', () => {
-    const block = ctaBlock(wmsModuleSrc, 'Select all suggested bins');
+  it('"Select all suggested bins" (CountSetupDialog) keeps its existing ghost treatment', () => {
+    const block = ctaBlock(countSetupSrc, 'Select all suggested bins');
     expect(block).toMatch(/var\(--rule\)/);
     expect(block).toMatch(/var\(--ink\)/);
     expect(block).not.toMatch(/var\(--accent\)/);

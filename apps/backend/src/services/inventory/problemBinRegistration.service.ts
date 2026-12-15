@@ -8,7 +8,6 @@ import { resolveLocationIdentity } from '../wms/locationIdentity.service.js';
 import { problemBinError } from './problemBinQuarantine.service.js';
 import { assertScanActOperationOpen } from './scanActTerminalNoncommitment.service.js';
 import { writeAuditLog } from '../audit/operatorAudit.service.js';
-export const registrationEnabled = () => process.env.PROBLEM_BIN_REGISTRATION_ENABLED === 'true';
 const NS = '27bf2eb0-6084-45e4-8fab-383cc6ed92cb';
 export interface ExactRegistrationBody { operation_id: string; mode: 'exact'; lasyncro_unit_id: string; problem_bin_location: string; custody_version: string }
 export function parseExactRegistration(body: unknown): ExactRegistrationBody | null {
@@ -206,7 +205,6 @@ export async function inspectRegistration(trx: Knex.Transaction, shopId: number,
   return { ...proof, problem_bin_location: bin.location_code as string, source_status: unit.status as string };
 }
 export async function registerExactUnit(trx: Knex.Transaction, shopId: number, actorId: number, body: ExactRegistrationBody) {
-  if (!registrationEnabled()) throw problemBinError('PROBLEM_BIN_REGISTRATION_DISABLED');
   await lockStowDestinationHierarchy(trx,shopId);
   const membership = await trx('shop_memberships').where({ shop_id: shopId, user_id: actorId }).whereNull('revoked_at').forShare().first('role');
   if (!membership || !['owner','admin','operator'].includes(membership.role)) throw problemBinError('PROBLEM_BIN_REGISTRATION_FORBIDDEN',403);
@@ -348,7 +346,6 @@ export async function inspectAggregateRegistration(trx:Knex.Transaction,shopId:n
   product_title:proof.product_title,variant_title:proof.variant_title,image_url:proof.image_url,sku:proof.sku};
 }
 export async function registerAggregateStock(trx:Knex.Transaction,shopId:number,actorId:number,body:AggregateRegistrationBody) {
- if(!registrationEnabled())throw problemBinError('PROBLEM_BIN_REGISTRATION_DISABLED');
  if(!parseRegistrationBody(body))throw problemBinError('INVALID_AGGREGATE_REGISTRATION',400);
  await lockStowDestinationHierarchy(trx,shopId);
  const member=await trx('shop_memberships').where({shop_id:shopId,user_id:actorId}).whereNull('revoked_at').forShare().first('role');
@@ -430,7 +427,6 @@ export async function inspectCohortRegistration(trx:Knex.Transaction,shopId:numb
  return result;
 }
 export async function registerCohortStock(trx:Knex.Transaction,shopId:number,actorId:number,body:CohortRegistrationBody) {
- if(!registrationEnabled())throw problemBinError('PROBLEM_BIN_REGISTRATION_DISABLED');
  if(!parseCohortRegistration(body))throw problemBinError('INVALID_COHORT_REGISTRATION',400);
  await lockStowDestinationHierarchy(trx,shopId);
  const member=await trx('shop_memberships').where({shop_id:shopId,user_id:actorId}).whereNull('revoked_at').forShare().first('role');

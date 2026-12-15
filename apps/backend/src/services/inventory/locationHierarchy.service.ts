@@ -20,6 +20,7 @@ export async function validateLocationHierarchy(
 }
 
 export function locationIntegrityError(error: unknown): string | null {
+  if ((error as { constraint?: string } | null)?.constraint === 'warehouse_locations_rack_level_unique_0268') return 'LOCATION_RACK_LEVEL_CONFLICT';
   const message = error instanceof Error ? error.message : '';
-  return message.match(/LOCATION_(?:HIERARCHY_CYCLE|PARENT_INVALID|WAREHOUSE_INVALID|IDENTITY_COLLISION|ISOLATION_UNSUPPORTED|IDENTITY_IMMUTABLE|ROOT_INVALID|ROOT_REQUIRED|ROOT_IMMUTABLE|PARENT_IN_USE|TENANT_CONTEXT_INVALID)/)?.[0] ?? null;
+  return message.match(/LOCATION_(?:HIERARCHY_CYCLE|PARENT_INVALID|WAREHOUSE_INVALID|IDENTITY_COLLISION|ISOLATION_UNSUPPORTED|IDENTITY_IMMUTABLE|ROOT_INVALID|ROOT_REQUIRED|ROOT_IMMUTABLE|PARENT_IN_USE|TENANT_CONTEXT_INVALID|RACK_LEVEL_INVALID|RACK_LEVEL_IN_USE|RACK_LEVEL_STOCKED)/)?.[0] ?? null;
 }

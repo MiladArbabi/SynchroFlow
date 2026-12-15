@@ -65,6 +65,8 @@ export type ProblemCenterData = {
 } | null;
 
 export type ProblemCenterModuleFT2Props = {
+  viewState?: { filters: Filters; selectedKey: string | null };
+  onViewStateChange?: (state: { filters: Filters; selectedKey: string | null }) => void;
   data: ProblemCenterData;
   settlementRecovery?: SettlementRecovery;
   settlementSuspended?: boolean;
@@ -351,6 +353,7 @@ function ProblemCenterModuleFT2Inner({
   currentUserId = null, packDecisions, onPackDecision, packDecisionCopy, onOpenStowTask,
   packCycles, renderPackCycleDetail, selectionLocked = false, onStartShortageRecovery, onReturnToPack,
   requestedKey = null, onRequestedKeyConsumed,
+  viewState, onViewStateChange,
   shippingProblems, canResolveShipping = false, shippingIsError = false, shippingIsFetching = false,
   onRetryShipping, onResolveShipping, onOpenShipping,
 }: ProblemCenterModuleFT2Props) {
@@ -359,6 +362,14 @@ function ProblemCenterModuleFT2Inner({
   const split = useMediaQuery('(min-width:900px)', { noSsr: true });
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const restoredView = useRef<typeof viewState>(undefined);
+  useEffect(() => {
+    if (!viewState || restoredView.current === viewState) return;
+    restoredView.current = viewState;
+    setFilters(viewState.filters);
+    setSelectedKey(viewState.selectedKey);
+  }, [viewState]);
+  useEffect(() => { onViewStateChange?.({ filters, selectedKey }); }, [filters, selectedKey, onViewStateChange]);
   const [confirm, setConfirm] = useState<{ key: string; action: ItemAction } | null>(null);
   const [note, setNote] = useState('');
   const [pending, setPending] = useState<string | null>(null);

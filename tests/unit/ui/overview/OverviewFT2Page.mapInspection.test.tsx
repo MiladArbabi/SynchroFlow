@@ -35,6 +35,10 @@ let mockLiveActivityData: unknown = {
 };
 
 // GH-1179: preserve this operational page fixture's mature onboarding state.
+// UX-C15 harness: the map product-inspection seam is inert here.
+jest.mock('components/OpsConsole/useMapProductInspection', () => ({
+  useMapProductInspection: () => ({ inspectVariant: jest.fn(), thumbnails: {}, modal: null }),
+}));
 jest.mock('hooks/useActivationChecklist', () => ({
   useActivationChecklist: () => ({ firstEntry: false, externalLocationMapped: true }),
 }));
@@ -49,6 +53,8 @@ jest.mock('@lasyncro/overview', () => ({
 }), { virtual: true });
 
 jest.mock('@lasyncro/shared/ui', () => ({
+  ProductSearchField: require('../../../../modules/shared/src/ui/ProductSearchField').ProductSearchField,
+  FilterChipGroup: require('../../../../modules/shared/src/ui/FilterChipGroup').FilterChipGroup,
   IsometricCanvas: (props: Record<string, unknown>) => {
     const stub = mockIsometricCanvas(props);
     return mockRealCanvas ? require('react').createElement(require('../../../../modules/shared/src/ui/IsometricCanvas').IsometricCanvas, props) : stub;
@@ -283,7 +289,7 @@ describe('Overview map inspection', () => {
 
     expect(mockNavigate).not.toHaveBeenCalled();
     (latestCanvasProps().pinnedAction as { onClick: () => void }).onClick();
-    expect(mockNavigate).toHaveBeenCalledWith('/problem-center');
+    expect(mockNavigate).toHaveBeenCalledWith('/warehouse/problem-center');
   });
 
   it('physical location without problems has no fabricated workflow CTA', () => {
@@ -300,6 +306,9 @@ describe('Overview map inspection', () => {
 
   it.each(['blocked', 'pool'])('%s station click opens inspection and order-flow CTA without immediate navigation', (stationId) => {
     renderMapContent();
+    if (stationId === 'pool') {
+      act(() => { screen.getByRole('button', { name: 'Operations' }).click(); });
+    }
     const props = latestCanvasProps();
     act(() => {
       (props.onStationSelect as (stationId: string | null) => void)(stationId);
@@ -325,22 +334,8 @@ describe('Overview map inspection', () => {
 });
 
 describe('CROSS-SCREEN-UX-01: Overview live state', () => {
-  it('header Export opens the canonical ExportDrawer with the full report set instead of navigating', () => {
-    renderMapContent();
-    const lastDrawerProps = () => mockExportDrawer.mock.calls[mockExportDrawer.mock.calls.length - 1][0];
-    expect(lastDrawerProps().open).toBe(false);
-
-    const moduleProps = mockOverviewModuleFT2.mock.calls[mockOverviewModuleFT2.mock.calls.length - 1][0];
-    act(() => { (moduleProps.onExport as () => void)(); });
-
-    expect(lastDrawerProps().open).toBe(true);
-    // No reportIds: Overview owns no scope, so the drawer shows every report.
-    expect(lastDrawerProps()).not.toHaveProperty('reportIds');
-    expect(mockNavigate).not.toHaveBeenCalled();
-
-    act(() => { (lastDrawerProps().onClose as () => void)(); });
-    expect(lastDrawerProps().open).toBe(false);
-  });
+  // RETIRED (L1.2 RP-D07/OD-3): "header Export opens the canonical ExportDrawer".
+  // Superseded by the L1.2 RP-D07 case below and TopnavbarContent.global-reports-l12.
 
   it('the live map exposes exactly one Edit floor map → shortcut to the floor setup canvas', () => {
     renderMapContent();
@@ -348,7 +343,7 @@ describe('CROSS-SCREEN-UX-01: Overview live state', () => {
     const shortcuts = screen.getAllByRole('button', { name: 'Edit floor map →' });
     expect(shortcuts).toHaveLength(1);
     fireEvent.click(shortcuts[0]);
-    expect(mockNavigate).toHaveBeenCalledWith('/floor-planning?tab=setup&view=canvas');
+    expect(mockNavigate).toHaveBeenCalledWith('/warehouse/floor-planning?tab=setup&view=canvas');
     expect(screen.queryByText('Open floor →')).toBeNull();
   });
 });
@@ -372,7 +367,7 @@ it('S1 renders nested positions through the actual Overview page while preservin
   fireEvent.keyDown(screen.getByRole('button', { name: 'Inspect location A-1' }), { key: 'Enter' });
   expect(latestCanvasProps().selectedLocationCode).toBe('A-1');
   fireEvent.click(screen.getByRole('button', { name: 'Open Problem Center →' }));
-  expect(mockNavigate).toHaveBeenCalledWith('/problem-center');
+  expect(mockNavigate).toHaveBeenCalledWith('/warehouse/problem-center');
 });
 
 
@@ -413,4 +408,16 @@ it('S5 correction: shelf-contained problem locations are elsewhere, not on map o
   expect(props.problemTaskTotal).toBe(3);
   expect(props.unlocatedProblemTaskTotal).toBe(1);
   expect(screen.getByText('3 open problems · 1 on map · 1 elsewhere · 1 location unknown')).toBeVisible();
+});
+
+// SF-UX-GLOBAL-REPORTS-001 (L1.2) RP-D07 — RED. The global TopNav Reports
+// launcher supersedes Overview's redundant header Export. Overview supplies no
+// onExport and mounts no page-owned ExportDrawer.
+describe('L1.2 RP-D07: Overview has no redundant global Export entry point', () => {
+  it('passes no onExport to the module and mounts no page-owned ExportDrawer', () => {
+    renderMapContent();
+    const moduleProps = mockOverviewModuleFT2.mock.calls[mockOverviewModuleFT2.mock.calls.length - 1][0];
+    expect(moduleProps.onExport).toBeUndefined();
+    expect(mockExportDrawer).not.toHaveBeenCalled();
+  });
 });

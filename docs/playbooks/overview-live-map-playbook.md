@@ -1,3 +1,5 @@
+> **Dashboard-map supersession (2026-12-14):** [Overview Isometric Map governing decision contract](../blueprints/overview-isometric-map-decision-contract.md), W1–W6, supersedes earlier instructions for separate Orders/Inventory dashboard maps, Overview picker-position/idle highlighting, positive-only occupancy presentation, and overlapping Overview-specific visual grammar. Historical certification and unrelated Floor Planning, WMS and operational-map contracts remain historical or independently applicable; this link does not claim implementation or recertification.
+
 # LaSyncro — Overview Live Map Playbook
 
 > **Scope:** The live-map redesign of the Overview module — concept, architecture, phasing, and every implementation decision locked in the July 2026 workshop.
@@ -100,7 +102,8 @@ Resolved at `OverviewFT2Page` level. The page owns subscription and data-state r
 | **Live map** | tier is `growth` or `scale`, layout request succeeds, and `hasPlacedFloor` | Full `IsometricCanvas` with occupancy, apron stations, and live picker activity |
 | **Teaching empty** | tier is `growth` or `scale`, layout request succeeds, and `!hasPlacedFloor` | “Build your floor” teaching state with CTA to `/floor-planning` |
 
-> **OV-34 (Aug 2026):** the gate predicate is `hasPlacedFloor` — `zones.some(z => z.position_x != null && z.position_y != null)` — not `zones.length`. Every shop is bootstrapped with `WH-{shopId}-ROOT` (null geometry) at creation, so row count is never 0 and the teaching state was unreachable. The predicate mirrors `IsometricCanvas.tsx:508` (`positionedZones`) so the gate and the canvas cannot disagree about whether a floor exists. Any future change to one must change the other.
+> **OV-34 (Aug 2026):** the gate predicate is `hasPlacedFloor` — `zones.some(z => z.position_x != null && z.position_y != null)` — not `zones.length`. Every shop is bootstrapped with `WH-{shopId}-ROOT` (null geometry) at creation, so row count is never 0 and the teaching state was unreachable. The predicate mirrors `IsometricCanvas` `positionedZones` (`IsometricCanvas.tsx:1059` on 2026-12-15) so the gate and the canvas cannot disagree about whether a floor exists. Any future change to one must change the other.
+> **MI-D01/MI-D02 (2026-12-15, SF-UX-ISOMETRIC-MAP-INTEGRITY-001):** first-entry onboarding (Shopify location → map → opening count) never replaces a placed floor. With `hasPlacedFloor` the live map renders and the canonical next step (`useActivationChecklist().firstEntryItems`) accompanies it as a `Warehouse setup next step` section above the perspective picker. The full-slot onboarding card remains only for `!hasPlacedFloor`. The location prerequisite still locks the opening-count Start action; it does not hide geometry.
 | **Upgrade teaser** | owner/admin tier is below `growth` | Core triage layout remains fully available, followed by a compact, dismissible live-map teaser with CTA to `/settings/billing` |
 
 ### 3.1 Core upgrade bridge
@@ -877,3 +880,19 @@ layout.
 
 Not runtime-verified — proving it requires a reseed, which destroys the dev
 database. Verify on the next natural reseed.
+
+### SF-UX-ISOMETRIC-MAP-INTEGRITY-001 final closure — map toolbar, pulse, refresh (2026-12-15)
+
+- **Toolbar (UX-C05–C06):** perspective chips and product search share one 44 px "Map tools" toolbar in every perspective. Needs attention is the default. A query of 2+ characters switches to Stock; clearing stays in Stock; choosing a perspective manually clears the search.
+- **Operations panel (UX-C07–C08):** equal height with the map; groups in order Needs action → Fulfillment → Inbound → Inventory integrity. Overlapping order categories (blocked, past SLA) are separate rows with their own values and are never summed. No new metrics.
+- **Refresh notice (UX-C09):** one plain-language line plus one Refresh, built by `describeDataRefresh`. Out of date, couldn't load and updating stay distinct; healthy shows nothing. Refresh retries only the failed data.
+- **Copy (UX-C10):** perspective notes use merchant language. Do not reintroduce "signed discrepancy", "phantom", "sources" or "evidence".
+
+## Product discovery — final interaction contract (2026-12-15)
+
+Product search stays accessible across all Overview perspectives.
+Meaningful queries activate Stock; manual perspective changes clear the query.
+Use shared variant suggestions, amber spatial emphasis and one anchored matching-product list.
+Preserve critical status, exact level identity and reduced-motion accessibility.
+Selecting a product opens the canonical inspection modal.
+Keep explanatory copy minimal and inventory semantics truthful.

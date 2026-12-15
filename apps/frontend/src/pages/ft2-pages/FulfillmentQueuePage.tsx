@@ -8,8 +8,6 @@ import { useState } from 'react';
 import { Box, Typography, CircularProgress } from '@mui/material';
 import { PlanGate } from '../../components/PlanGate';
 import { ChevronRight, ChevronDown, Package } from 'lucide-react';
-import { ModuleTabBar } from '../../components/ModuleTabBar';
-import { ORDERS_MODULE_TABS } from './ordersModuleTabs';
 import { usePickBatches, usePickBatchLineItems } from '../wms/usePickBatches';
 import type { PickBatch, PickBatchLineItem } from '../wms/usePickBatches';
 
@@ -219,7 +217,7 @@ function BatchCard({ batch }: { batch: PickBatch }) {
           </Typography>
           <Box
             component="a"
-            href={`/wms/batch/${batch.pick_batch_id}`}
+            href={`/warehouse/operations?batchId=${encodeURIComponent(batch.pick_batch_id)}`}
             sx={{ fontSize: 12.5, fontWeight: 600, color: 'var(--accent-ink)', bgcolor: 'var(--accent)', borderRadius: '6px', px: 2.5, py: 1.125, cursor: 'pointer', textDecoration: 'none', flexShrink: 0, '&:hover': { opacity: 0.88 } }}
           >
             Continue →
@@ -245,7 +243,6 @@ export default function FulfillmentQueuePage() {
 
   return (
     <Box sx={{ bgcolor: 'var(--bg)', minHeight: '100%' }}>
-      <ModuleTabBar tabs={ORDERS_MODULE_TABS} />
 
       <Box sx={{ p: '32px 40px' }}>
 

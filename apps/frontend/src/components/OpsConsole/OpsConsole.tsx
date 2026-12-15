@@ -50,7 +50,7 @@
 // All colour comes from useAppTheme() CSS-variable tokens, so light and dark
 // both resolve from the theme rather than baked-in surface hexes.
 
-import { type CSSProperties, type ReactNode, type Ref, forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type Ref, forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert as MuiAlert,
   Badge,
@@ -88,12 +88,8 @@ import { type Alert } from '../../pages/alerts/useAlerts';
 import { alertDeepLink } from '../../pages/alerts/alertDeepLink';
 import { useWaiting, type WaitingItem } from '../../pages/operations/useWaiting';
 import { useHistory, type HistoryItem } from '../../pages/operations/useHistory';
-import { OrderDetailModalBody } from '../../pages/orders/OrderDetailModalBody';
-import { BatchDetailModalBody } from '../../pages/ft2-pages/BatchDetailModalBody';
-import { VariantDetailModalHost } from '../../pages/ft2-pages/VariantDetailModalHost';
-import { usePickBatches } from '../../pages/wms/usePickBatches';
-import { useBulkSetPriority } from '../../pages/wms/useOrderPool';
-import { useGlobalSearch, type GlobalSearchResult } from './useGlobalSearch';
+import { useEntityInspection } from './useEntityInspection';
+import { GlobalSearch, useGlobalSearchSuspended } from './GlobalSearch';
 import { OpsConsoleGlyph } from './OpsConsoleGlyph';
 import GlobalFreeScanButton from './GlobalFreeScanButton';
 import { REDUCED_MOTION_QUERY, SHELL_MOTION } from '../ThemeToggle/shellMotion';
@@ -110,7 +106,6 @@ import {
 } from './opsConsoleModel';
 
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-const OPS_SEARCH_HINT = 'FIND ORDER, SKU, BARCODE OR BATCH';
 
 const ONBOARDING_FLAGS_QUERY_KEY = ['user-state', 'onboarding-flags'] as const;
 
@@ -541,230 +536,6 @@ function StateLine({ children }: { children: React.ReactNode }) {
   );
 }
 
-function SearchResultTypeLabel({ type }: { type: GlobalSearchResult['type'] }) {
-  return (
-    <Typography
-      sx={{
-        fontFamily: MONO,
-        fontSize: 9,
-        lineHeight: 1,
-        letterSpacing: '0.12em',
-        color: 'var(--accent-text)',
-        minWidth: 46,
-      }}
-    >
-      {type === 'variant' ? 'PRODUCT' : type.toUpperCase()}
-    </Typography>
-  );
-}
-
-function OpsGlobalSearch({
-  open,
-  query,
-  onQueryChange,
-  activeIndex,
-  onActiveIndexChange,
-  onActivate,
-  inputRef,
-  onIntentChange,
-}: {
-  open: boolean;
-  query: string;
-  onQueryChange: (query: string) => void;
-  activeIndex: number;
-  onActiveIndexChange: (index: number) => void;
-  onActivate: (result: GlobalSearchResult) => void;
-  inputRef?: React.Ref<HTMLInputElement>;
-  onIntentChange?: (active: boolean) => void;
-}) {
-  const pal = useAppTheme();
-  const search = useGlobalSearch(query, open);
-  const trimmed = query.trim();
-  const results = search.data?.results ?? [];
-  const showResults = trimmed.length >= 2;
-  const [searchFocused, setSearchFocused] = useState(false);
-
-  useEffect(() => {
-    onActiveIndexChange(results.length > 0 ? 0 : -1);
-  }, [onActiveIndexChange, query, results.length]);
-
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      // GH-1165 — a query/results Escape clears and stays in search; an empty
-      // focused Escape leaves search. Neither navigates nor closes the rail.
-      if (query.length > 0) {
-        onQueryChange('');
-        onActiveIndexChange(-1);
-      } else {
-        event.currentTarget.blur();
-      }
-      return;
-    }
-
-    if (!showResults || results.length === 0) return;
-
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      onActiveIndexChange(activeIndex < 0 ? 0 : Math.min(activeIndex + 1, results.length - 1));
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      onActiveIndexChange(activeIndex <= 0 ? 0 : activeIndex - 1);
-    } else if (event.key === 'Enter') {
-      event.preventDefault();
-      const selected = results[activeIndex >= 0 ? activeIndex : 0];
-      if (selected) onActivate(selected);
-    }
-  };
-
-  return (
-    <Box
-      sx={{
-        flexShrink: 0,
-        borderBottom: `0.5px solid ${pal.rule}`,
-        bgcolor: 'transparent',
-      }}
-    >
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 0.75,
-          px: 1.5,
-          py: 0.75,
-        }}
-      >
-        <Typography aria-hidden sx={{ fontFamily: MONO, fontSize: 12, color: pal.ink3 }}>
-          &gt;
-        </Typography>
-        <Box sx={{ position: 'relative', flex: 1, minWidth: 0 }}>
-          {!searchFocused && query.length === 0 && (
-            <Box
-              aria-hidden
-              sx={{
-                position: 'absolute',
-                inset: 0,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-                pointerEvents: 'none',
-              }}
-            >
-              <Typography
-                data-testid="ops-search-idle-hint"
-                sx={{
-                  fontFamily: MONO,
-                  fontSize: 12,
-                  lineHeight: 1.4,
-                  color: pal.ink4,
-                }}
-              >
-                {OPS_SEARCH_HINT}
-              </Typography>
-              <Typography
-                data-testid="ops-search-idle-caret"
-                sx={{
-                  fontFamily: MONO,
-                  fontSize: 12,
-                  lineHeight: 1.4,
-                  color: pal.ink4,
-                  animation: 'opsCaretBlink 1.1s steps(1) infinite',
-                  '@keyframes opsCaretBlink': {
-                    '0%, 48%': { opacity: 1 },
-                    '49%, 100%': { opacity: 0 },
-                  },
-                }}
-              >
-                _
-              </Typography>
-            </Box>
-          )}
-          <Box
-            component="input"
-            ref={inputRef}
-            value={query}
-            onChange={(event) => { onQueryChange(event.currentTarget.value); onIntentChange?.(true); }}
-            onFocus={() => { setSearchFocused(true); onIntentChange?.(true); }}
-            onBlur={() => { setSearchFocused(false); onIntentChange?.(query.length > 0); }}
-            onKeyDown={handleKeyDown}
-            aria-label="Search orders, products, SKUs, barcodes, or batches"
-            placeholder={OPS_SEARCH_HINT}
-            data-testid="ops-global-search-input"
-            sx={{
-              width: '100%',
-              boxSizing: 'border-box',
-              p: 0,
-              border: 'none',
-              outline: 'none',
-              bgcolor: 'transparent',
-              color: pal.ink,
-              fontFamily: MONO,
-              fontSize: 12,
-              lineHeight: 1.4,
-              caretColor: pal.accent,
-              '&::placeholder': {
-                color: searchFocused ? pal.ink4 : 'transparent',
-                opacity: 1,
-              },
-              '&:focus': { outline: 'none' },
-            }}
-          />
-        </Box>
-      </Box>
-
-      {trimmed.length === 1 && <StateLine>Keep typing…</StateLine>}
-      {showResults && search.isLoading && <StateLine>Searching…</StateLine>}
-      {showResults && search.isError && <StateLine>Search unavailable.</StateLine>}
-      {showResults && !search.isLoading && !search.isError && results.length === 0 && (
-        <StateLine>No results.</StateLine>
-      )}
-      {showResults && results.length > 0 && (
-        <Box role="listbox" aria-label="Search results" sx={{ pb: 0.5 }}>
-          {results.slice(0, 6).map((result, index) => (
-            <Box
-              key={`${result.type}:${result.id}`}
-              component="button"
-              type="button"
-              role="option"
-              aria-selected={index === activeIndex}
-              data-testid={`ops-search-result-${result.type}-${result.id}`}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => onActivate(result)}
-              sx={{
-                display: 'grid',
-                gridTemplateColumns: 'auto minmax(0, 1fr)',
-                columnGap: 0.75,
-                rowGap: 0.25,
-                width: '100%',
-                px: 1.5,
-                py: 0.625,
-                textAlign: 'left',
-                border: 'none',
-                borderTop: `0.5px solid ${pal.rule}`,
-                bgcolor: index === activeIndex ? pal.accentGhost : 'transparent',
-                color: pal.ink,
-                cursor: 'pointer',
-                '&:hover': { bgcolor: pal.rowHover },
-              }}
-            >
-              <SearchResultTypeLabel type={result.type} />
-              <Typography sx={{ fontFamily: MONO, fontSize: 11.5, color: pal.ink, minWidth: 0 }}>
-                {result.label}
-              </Typography>
-              <Box />
-              {(result.secondary || result.meta) && (
-                <Typography sx={{ fontFamily: MONO, fontSize: 10, color: pal.ink4, minWidth: 0 }}>
-                  {[result.secondary, result.meta].filter(Boolean).join(' · ')}
-                </Typography>
-              )}
-            </Box>
-          ))}
-        </Box>
-      )}
-    </Box>
-  );
-}
-
 // ─── PANEL ────────────────────────────────────────────────────────────────────
 
 export interface OpsConsoleProps {
@@ -791,11 +562,6 @@ export interface OpsConsoleProps {
    */
   historyItems?: HistoryItem[];
   /**
-   * GH-1165 — explicit Global Search intent (Cmd/Ctrl+K). Each increment above
-   * zero focuses the search input; zero (manual open, auto-open) never does.
-   */
-  searchFocusRequest?: number;
-  /**
    * GH-1165 — receives the first-entry SETUP block, the element the
    * first-contact Spotlight points at. Presentation only.
    */
@@ -815,7 +581,6 @@ export interface OpsConsoleProps {
   onDismissMapCountSpotlight?: () => void;
   countAnchorRef?: Ref<HTMLDivElement>;
   mapCountRequest?: number;
-  onSearchIntentChange?: (active: boolean) => void;
 }
 
 /**
@@ -851,7 +616,6 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
   onClose,
   waitingItems,
   historyItems,
-  searchFocusRequest = 0,
   firstEntrySetupRef,
   firstContactSpotlight = false,
   onDismissFirstContactSpotlight,
@@ -863,7 +627,6 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
   onDismissMapCountSpotlight,
   countAnchorRef,
   mapCountRequest = 0,
-  onSearchIntentChange,
   style,
 }, ref) {
   const pal = useAppTheme();
@@ -880,19 +643,9 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
     setTab('OPEN');
     setFirstEntrySetupExpanded(true);
   }, [mapContinuationRequest, mapCountRequest]);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (searchFocusRequest > 0) searchInputRef.current?.focus({ preventScroll: true });
-  }, [searchFocusRequest]);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [activeSearchIndex, setActiveSearchIndex] = useState(-1);
-  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
-  const [selectedBatchId, setSelectedBatchId] = useState<string | null>(null);
-  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
-  const [modalTitle, setModalTitle] = useState('');
-  const [modalSubtitle, setModalSubtitle] = useState<string | undefined>();
-  const [modalFooter, setModalFooter] = useState<ReactNode>(null);
+  // MI-D20 — Global Search moved to the persistent TopNav. The console keeps
+  // only the canonical in-place inspection its HISTORY order action opens.
+  const inspection = useEntityInspection();
 
   const {
     items, isLoading: setupLoading, isError: setupError, refreshOpeningInventory,
@@ -900,81 +653,15 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
   } = useActivationChecklist();
   const { data: flags } = useChecklistDismissed();
   const setupDismissed = flags?.['checklist:completed'] === true;
-  const pickBatchesQuery = usePickBatches({ enabled: open });
-  const selectedBatch = useMemo(
-    () => pickBatchesQuery.data?.batches.find((batch) => batch.pick_batch_id === selectedBatchId) ?? null,
-    [pickBatchesQuery.data?.batches, selectedBatchId]
-  );
-  const bulkSetPriority = useBulkSetPriority();
-  const onPriorityFlag = useCallback(
-    async (orderIds: string[], _flagged: boolean) => {
-      await bulkSetPriority.mutateAsync(orderIds);
-    },
-    [bulkSetPriority]
-  );
-  const clearSearch = useCallback(() => {
-    setSearchQuery('');
-    setActiveSearchIndex(-1);
-  }, []);
-  // BATCH-DETAIL-HANDOFF-01: same entity-inspection grammar as Order Flow.
-  // Order Detail opened from Batch Detail keeps the batch as its parent; X
-  // ends the whole flow (no-op batch clear for ordinary Order Detail), Back
-  // clears only the order.
-  const handleCloseOrderDetail = useCallback(() => {
-    setSelectedOrderId(null);
-    setSelectedBatchId(null);
-    setModalTitle('');
-    setModalSubtitle(undefined);
-    setModalFooter(null);
-  }, []);
-  const handleBackToBatch = useCallback(() => {
-    setSelectedOrderId(null);
-    setModalTitle('');
-    setModalSubtitle(undefined);
-    setModalFooter(null);
-  }, []);
-  const orderParentNavigation = useMemo(
-    () =>
-      selectedBatchId
-        ? {
-            label: `Batch ${selectedBatchId.slice(0, 8).toUpperCase()}`,
-            onNavigate: handleBackToBatch,
-          }
-        : undefined,
-    [selectedBatchId, handleBackToBatch],
-  );
-  const activateSearchResult = useCallback((result: GlobalSearchResult) => {
-    clearSearch();
-    if (result.type === 'order') {
-      setSelectedBatchId(null);
-      setSelectedVariantId(null);
-      setSelectedOrderId(result.id);
-      return;
-    }
-    if (result.type === 'batch') {
-      setSelectedOrderId(null);
-      setSelectedVariantId(null);
-      setSelectedBatchId(result.id);
-      return;
-    }
-
-    setSelectedOrderId(null);
-    setSelectedBatchId(null);
-    setSelectedVariantId(result.id);
-  }, [clearSearch]);
-
   /**
-   * HISTORY-ORDER-ENTITY-01 — opens the SAME canonical Order Entity Modal
-   * (EntityDetailModal + OrderDetailModalBody, wired below) a HISTORY row's
-   * `kind: 'order_entity'` action targets. Mirrors activateSearchResult's
-   * own order branch: clear any other open entity selection first so only
-   * one modal is ever driven at a time.
+   * HISTORY-ORDER-ENTITY-01 — opens the SAME canonical Order Entity Modal a
+   * HISTORY row's `kind: 'order_entity'` action targets; only one entity
+   * surface is ever driven at a time.
    */
-  const openOrderEntity = useCallback((lasyncroOrderId: string) => {
-    setSelectedBatchId(null);
-    setSelectedVariantId(null);
-    setSelectedOrderId(lasyncroOrderId);
-  }, []);
+  const openOrderEntity = useCallback(
+    (lasyncroOrderId: string) => inspection.inspect({ type: 'order', id: lasyncroOrderId }),
+    [inspection.inspect],
+  );
 
   // OPS-CONSOLE-HISTORY-01 — canonical shop-wide HISTORY V1 feed. Never
   // polls (useHistory forces refetchInterval off); gated on `open` so a
@@ -1349,17 +1036,6 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
         ))}
       </Box>
 
-      <OpsGlobalSearch
-        open={open}
-        query={searchQuery}
-        onQueryChange={setSearchQuery}
-        activeIndex={activeSearchIndex}
-        onActiveIndexChange={setActiveSearchIndex}
-        onActivate={activateSearchResult}
-        inputRef={searchInputRef}
-        onIntentChange={onSearchIntentChange}
-      />
-
       {/* BODY */}
       {/* The single scroll container. minHeight:0 lets it actually shrink
           inside the flex column instead of pushing the footer out of view. */}
@@ -1596,52 +1272,7 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
         Alert settings →
       </Box>
 
-      {/* Batch Detail is suppressed (not stacked) while its member Order
-          Detail is showing; selectedBatchId is retained for Back. */}
-      <EntityDetailModal
-        entityId={selectedOrderId ? null : selectedBatchId}
-        onClose={() => setSelectedBatchId(null)}
-        title={`Batch ${selectedBatchId?.slice(0, 8).toUpperCase() ?? ''}`}
-        subtitle={
-          selectedBatch
-            ? `${selectedBatch.status.replace(/_/g, ' ')} · ${selectedBatch.release_trigger ?? 'standard'} release`
-            : undefined
-        }
-      >
-        {selectedBatch && (
-          <BatchDetailModalBody
-            batch={selectedBatch}
-            onNavigateToOrder={setSelectedOrderId}
-          />
-        )}
-      </EntityDetailModal>
-
-      <EntityDetailModal
-        entityId={selectedOrderId}
-        onClose={handleCloseOrderDetail}
-        title={modalTitle}
-        subtitle={modalSubtitle}
-        maxWidth="md"
-        footerActions={modalFooter}
-        parentNavigation={orderParentNavigation}
-      >
-        {selectedOrderId && (
-          <OrderDetailModalBody
-            orderId={selectedOrderId}
-            onTitleReady={setModalTitle}
-            onSubtitleReady={setModalSubtitle}
-            onNavigateToOrder={setSelectedOrderId}
-            onFooterReady={setModalFooter}
-            onPriorityFlag={onPriorityFlag}
-            onClose={handleCloseOrderDetail}
-          />
-        )}
-      </EntityDetailModal>
-
-      <VariantDetailModalHost
-        variantId={selectedVariantId}
-        onClose={() => setSelectedVariantId(null)}
-      />
+      {inspection.modal}
 
       {/* GH-1164 — one setup surface: explain + choose ownership, then dispatch. */}
       <EntityDetailModal
@@ -2199,7 +1830,11 @@ function OpsFirstContactSpotlight({
 export function OpsConsoleButton({
   alerts,
   deepLink = alertDeepLink,
-}: Pick<OpsConsoleProps, 'alerts' | 'deepLink'>) {
+  searchLocationsAllowed = false,
+}: Pick<OpsConsoleProps, 'alerts' | 'deepLink'> & {
+  /** MI-D27 — caller-resolved Floor Planning inspection access (TopNav). */
+  searchLocationsAllowed?: boolean;
+}) {
   const pal = useAppTheme();
   const navigate = useNavigate();
   const location = useLocation();
@@ -2242,6 +1877,10 @@ export function OpsConsoleButton({
   const [mapCountRequest, setMapCountRequest] = useState(0);
 
   const [searchIntent, setSearchIntent] = useState(false);
+  // C03 — Cmd/Ctrl+K toggles: a press while search is engaged closes it.
+  const searchIntentRef = useRef(false);
+  searchIntentRef.current = searchIntent;
+  const [searchCloseRequest, setSearchCloseRequest] = useState(0);
 
   const continuationConsumed = useRef<string | null>(null);
   useEffect(() => {
@@ -2469,8 +2108,14 @@ export function OpsConsoleButton({
     }
   }, [open]);
 
-  // GH-1165 — Cmd+K (macOS) / Ctrl+K (elsewhere): open if closed, then focus
-  // Global Search. The browser's own binding is suppressed.
+  // GH-1165 / MI-D20 — Cmd+K (macOS) / Ctrl+K (elsewhere) focuses the
+  // persistent TopNav Global Search; it no longer opens Ops Console. The
+  // browser's own binding is suppressed. MI-D21 — the shortcut stands down
+  // while a scanner owner (Free Scan, Warehouse execution) or a conflicting
+  // modal interaction is active.
+  const searchSuspended = useGlobalSearchSuspended();
+  const searchSuspendedRef = useRef(searchSuspended);
+  searchSuspendedRef.current = searchSuspended;
   useEffect(() => {
     const mac = isMacPlatform();
     const onKeyDown = (event: KeyboardEvent) => {
@@ -2479,7 +2124,13 @@ export function OpsConsoleButton({
         ? event.metaKey && !event.ctrlKey
         : event.ctrlKey && !event.metaKey;
       if (!modifier) return;
+      if (searchSuspendedRef.current || document.querySelector('[aria-modal="true"]')) return;
       event.preventDefault();
+      if (searchIntentRef.current) {
+        setSearchIntent(false);
+        setSearchCloseRequest((n) => n + 1);
+        return;
+      }
       if (autoOpenEligibleRef.current) claimIntro();
       // Search intent wins: no coaching layer in front of Global Search.
       setSpotlightActive(false);
@@ -2487,12 +2138,11 @@ export function OpsConsoleButton({
       setMapContinuationActive(false);
       setMapCountActive(false);
       setSearchIntent(true);
-      dispatch({ type: 'SET_OPS_CONSOLE', payload: true });
       setSearchFocusRequest((n) => n + 1);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [claimIntro, dispatch]);
+  }, [claimIntro]);
   // Open attention is still computed from exactly one authority (isOpenRow over
   // NOW + SETUP), but the trigger no longer PRINTS it: the alerts bell already
   // shows a number for largely the same inbox, and two adjacent counters read as
@@ -2500,7 +2150,7 @@ export function OpsConsoleButton({
   // remain the visible, authoritative counts.
   // GH-1165: in first-entry mode SETUP is the first-entry projection the rail
   // actually presents.
-  const handleSearchIntentChange = (active: boolean) => {
+  const handleSearchIntentChange = useCallback((active: boolean) => {
     setSearchIntent(active);
     if (!active) return;
 
@@ -2509,7 +2159,7 @@ export function OpsConsoleButton({
     setMapContinuationPending(false);
     setMapContinuationActive(false);
     setMapCountActive(false);
-  };
+  }, []);
 
   const badge = openAttentionCount([
     ...buildNowRows(alerts, deepLink),
@@ -2533,8 +2183,14 @@ export function OpsConsoleButton({
 
   return (
     <>
-      <GlobalFreeScanButton suspended={false} onActiveChange={() => undefined}
-        onBeforeOpen={() => dispatch({ type: 'SET_OPS_CONSOLE', payload: false })} />
+      {/* MI-D20 — the single Global Search instance, persistent in TopNav. */}
+      <GlobalSearch
+        focusRequest={searchFocusRequest}
+        closeRequest={searchCloseRequest}
+        locationsAllowed={searchLocationsAllowed}
+        onIntentChange={handleSearchIntentChange}
+      />
+      <GlobalFreeScanButton />
       <Tooltip title={open ? '' : 'Ops Console'}>
         <IconButton
           size="small"
@@ -2614,13 +2270,11 @@ export function OpsConsoleButton({
         deepLink={deepLink}
         open={open}
         onClose={() => {
-          setSearchFocusRequest(0);
           setSpotlightActive(false);
           setMapContinuationPending(false);
           setMapContinuationActive(false);
           dispatch({ type: 'SET_OPS_CONSOLE', payload: false });
         }}
-        searchFocusRequest={searchFocusRequest}
         mapContinuationSpotlight={showMapContinuationSpotlight}
         onDismissMapContinuationSpotlight={() => setMapContinuationActive(false)}
         mapAnchorRef={setMapAnchor}
@@ -2629,7 +2283,6 @@ export function OpsConsoleButton({
         onDismissMapCountSpotlight={() => setMapCountActive(false)}
         countAnchorRef={setCountAnchor}
         mapCountRequest={mapCountRequest}
-        onSearchIntentChange={handleSearchIntentChange}
         firstEntrySetupRef={setSetupAnchor}
         firstContactSpotlight={showSpotlight}
         onDismissFirstContactSpotlight={() => setSpotlightActive(false)}

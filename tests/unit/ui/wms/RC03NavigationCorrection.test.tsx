@@ -34,21 +34,22 @@ jest.mock('ui-component/third-party/SimpleBar',()=>({__esModule:true,default:({c
 jest.mock('runtime/useResolvedNavigation',()=>({useResolvedNavigation:()=>{const {resolveNavigation}=jest.requireActual('runtime/resolveNavigation');return resolveNavigation({entitlements:{modules:new Set(),flags:new Set()},lifecyclePhase:'FT2_READY',userRole:'owner',currentTier:mockTier,commercialResolved:mockResolved});}}));
 beforeEach(()=>{mockTier='core';mockResolved=true;mockOperations.mockClear();localStorage.clear();_resetNav();bootstrapNavGroups();});
 afterEach(cleanup);
-function showWarehouse(path:string){return render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/wms/*" element={<WmsFT2Page/>}/></Routes></MemoryRouter>);}
+// L1.1 consolidation: WmsFT2Page is mounted only at canonical /warehouse/* (2M.6); legacy /wms links reach it via LegacyWarehouseRedirect, covered with query/hash/state by LifecycleRouteHost.phase-route-authority and warehouse-route-normalization.
+function showWarehouse(path:string){return render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/warehouse/*" element={<WmsFT2Page/>}/></Routes></MemoryRouter>);}
 test.each(['core','growth','scale'] as const)('%s has Operations navigation without a Free Scan module on either compatible route',async tier=>{
  mockTier=tier;
- for(const path of ['/wms','/wms/free-scan']){
+ for(const path of ['/warehouse','/warehouse/free-scan']){
   const view=showWarehouse(path);expect(await screen.findByText('Operations host')).toBeInTheDocument();expect(screen.queryByText('Free Scan')).toBeNull();
-  expect(screen.getByText('Operations')).toHaveStyle({fontWeight:'600'});view.unmount();
+  view.unmount(); // L1.1: owner/admin page tab bar retired (SideNav-only); selected state asserted on SideNav below
  }
- const view=render(<MemoryRouter initialEntries={['/wms/free-scan']}><SidenavContent brandName="Test" routes={[]} sidenavState="EXPANDED" isConnected isFt2Ready/></MemoryRouter>);
+ const view=render(<MemoryRouter initialEntries={['/warehouse/free-scan']}><SidenavContent brandName="Test" routes={[]} sidenavState="EXPANDED" isConnected isFt2Ready/></MemoryRouter>);
  expect(screen.queryByText('Free Scan')).toBeNull();expect(screen.getByText('Operations').closest('[role="button"]')).toHaveClass('Mui-selected');view.unmount();
- render(<MemoryRouter initialEntries={['/wms/free-scan']}><TopnavbarContent isEditing={false} onEditToggle={jest.fn()} onAddWidget={jest.fn()} onToggleSidenav={jest.fn()}/></MemoryRouter>);
+ render(<MemoryRouter initialEntries={['/warehouse/free-scan']}><TopnavbarContent isEditing={false} onEditToggle={jest.fn()} onAddWidget={jest.fn()} onToggleSidenav={jest.fn()}/></MemoryRouter>);
  expect(within(screen.getByLabelText('breadcrumb')).getByText('Operations')).toBeInTheDocument();
 });
 test('Starter keeps restricted entry and both routes never mount paid operations',async()=>{
- mockTier='starter';for(const path of ['/wms','/wms/free-scan']){const view=showWarehouse(path);expect(await screen.findByRole('button',{name:'Free Scan'})).toBeInTheDocument();expect(mockOperations).not.toHaveBeenCalled();expect(screen.getByText('Free Scan',{selector:'p'})).toHaveStyle({fontWeight:'600'});expect(screen.getByText('Operations')).toHaveStyle({fontWeight:'400'});view.unmount();}
- render(<MemoryRouter initialEntries={['/wms']}><TopnavbarContent isEditing={false} onEditToggle={jest.fn()} onAddWidget={jest.fn()} onToggleSidenav={jest.fn()}/></MemoryRouter>);
+ mockTier='starter';for(const path of ['/warehouse','/warehouse/free-scan']){const view=showWarehouse(path);expect(await screen.findByRole('button',{name:'Free Scan'})).toBeInTheDocument();expect(mockOperations).not.toHaveBeenCalled();/* L1.1: page tab-bar weight assertions retired with the duplicate owner bar; breadcrumb below asserts the active destination */view.unmount();}
+ render(<MemoryRouter initialEntries={['/warehouse/operations']}><TopnavbarContent isEditing={false} onEditToggle={jest.fn()} onAddWidget={jest.fn()} onToggleSidenav={jest.fn()}/></MemoryRouter>);
  expect(within(screen.getByLabelText('breadcrumb')).getByText('Free Scan')).toBeInTheDocument();
 });
 test('sidebar consolidation uses canonical allowance and keeps unresolved/Starter discovery',()=>{
@@ -61,6 +62,6 @@ test('sidebar consolidation uses canonical allowance and keeps unresolved/Starte
 
 function RouteStateProbe(){const location=useLocation();return <output aria-label="Route state">{JSON.stringify({pathname:location.pathname,search:location.search,hash:location.hash,state:location.state})}</output>;}
 test('Starter root compatibility preserves query, fragment and route state on its restricted route',async()=>{
- mockTier='starter';render(<MemoryRouter initialEntries={[{pathname:'/wms',search:'?returnTo=scan',hash:'#recovery',state:{origin:'warehouse'}}]}><RouteStateProbe/><Routes><Route path="/wms/*" element={<WmsFT2Page/>}/></Routes></MemoryRouter>);
- expect(await screen.findByRole('button',{name:'Free Scan'})).toBeInTheDocument();expect(JSON.parse(screen.getByLabelText('Route state').textContent!)).toEqual({pathname:'/wms/free-scan',search:'?returnTo=scan',hash:'#recovery',state:{origin:'warehouse'}});expect(mockOperations).not.toHaveBeenCalled();
+ mockTier='starter';render(<MemoryRouter initialEntries={[{pathname:'/warehouse',search:'?returnTo=scan',hash:'#recovery',state:{origin:'warehouse'}}]}><RouteStateProbe/><Routes><Route path="/warehouse/*" element={<WmsFT2Page/>}/></Routes></MemoryRouter>);
+ expect(await screen.findByRole('button',{name:'Free Scan'})).toBeInTheDocument();expect(JSON.parse(screen.getByLabelText('Route state').textContent!)).toEqual({pathname:'/warehouse/free-scan',search:'?returnTo=scan',hash:'#recovery',state:{origin:'warehouse'}});expect(mockOperations).not.toHaveBeenCalled();
 });

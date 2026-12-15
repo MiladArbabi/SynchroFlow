@@ -1,10 +1,7 @@
 import { Routes, Route } from 'react-router-dom';
-import { ModuleTabBar } from '../../components/ModuleTabBar';
-import { RETURNS_SUB_TABS } from './returnsSubTabs';
 import ReturnsOverviewPage from './ReturnsOverviewPage';
 import ReturnsItemsPage from './ReturnsItemsPage';
 import ReturnsSuppliersPage from './ReturnsSuppliersPage';
-import { Box } from '@mui/material';
 import { CommercialGate } from '../../components/CommercialGate';
 
 
@@ -20,12 +17,6 @@ export default function ReturnsFT2Page() {
   // receiving is warehouse execution and stays reachable through the WMS flow.
   return (
     <CommercialGate capabilityId="returns.core" featureName="Returns">
-      <Box sx={{
-        bgcolor: 'var(--bg)',
-        borderBottom: '1px solid var(--rule)',
-      }}>
-        <ModuleTabBar tabs={RETURNS_SUB_TABS} />
-      </Box>
       <Routes>
         <Route path="/"          element={<ReturnsOverviewPage />} />
         <Route path="/items"     element={<ReturnsItemsPage />} />

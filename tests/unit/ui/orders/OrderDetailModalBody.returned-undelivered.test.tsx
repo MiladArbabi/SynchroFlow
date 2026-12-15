@@ -189,7 +189,7 @@ describe('OrderDetailModalBody returned-undelivered routing', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Process return' }));
 
       expect(mockExecute).not.toHaveBeenCalled();
-      expect(mockNavigate).toHaveBeenCalledWith('/wms?returnJobId=return-job-1');
+      expect(mockNavigate).toHaveBeenCalledWith('/warehouse/operations?returnJobId=return-job-1');
     }
   );
 
@@ -244,7 +244,7 @@ describe('OrderDetailModalBody returned-undelivered routing', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Process return' }));
 
     expect(mockExecute).not.toHaveBeenCalled();
-    expect(mockNavigate).toHaveBeenCalledWith('/wms?returnJobId=return-job-1');
+    expect(mockNavigate).toHaveBeenCalledWith('/warehouse/operations?returnJobId=return-job-1');
   });
 
   it('B — shows Review return + routes to Returns items when the elected decision is not open_return_job', () => {

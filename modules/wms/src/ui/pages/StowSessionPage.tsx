@@ -13,6 +13,7 @@ import { ScanProductCard } from '../components/ScanProductCard.js';
 import { ExecutionSessionShell, type ExecutionProgressTone } from '../components/ExecutionSessionShell.js';
 import { ExecutionStageRail } from '../components/ExecutionStageRail.js';
 import { IsometricCanvas } from '@lasyncro/shared/ui';
+import { formatLocationAddress, isLocationOnMap } from '@lasyncro/shared';
 import type { DestinationHighlight, OperationalMapState, WarehouseZone } from '@lasyncro/shared/ui';
 import {
   ReceiveActions,
@@ -429,7 +430,7 @@ function ScanInput({ hint, onSubmit, error, disabled = false, focusRequest = 0 }
  * bootstrapped warehouse root never counts. undefined (grid unresolved or
  * denied) and an unplaced floor both fall back to text-only directions.
  */
-function hasPlacedFloor(zones: WarehouseZone[] | undefined): boolean {
+export function hasPlacedFloor(zones: WarehouseZone[] | undefined): boolean {
   return Boolean(
     zones?.some(
       (zone) =>
@@ -441,47 +442,30 @@ function hasPlacedFloor(zones: WarehouseZone[] | undefined): boolean {
 }
 
 /**
- * Ancestors of a location, outermost first, read from the shop's own geometry.
- * Codes are never parsed: their format belongs to the merchant. The warehouse
- * root adds no direction and is left out. Empty when geometry is unavailable.
- */
-function describeLocationPath(
-  locationCode: string,
-  zones: WarehouseZone[] | undefined,
-): string[] {
-  if (!zones) return [];
-  const byCode = new Map(zones.map((zone) => [zone.location_code, zone]));
-  const path: string[] = [];
-  const seen = new Set<string>([locationCode]);
-  let parentCode = byCode.get(locationCode)?.parent_location_code ?? null;
-  while (parentCode && !seen.has(parentCode)) {
-    seen.add(parentCode);
-    const parent = byCode.get(parentCode);
-    if (!parent || parent.type === 'warehouse') break;
-    path.unshift(parentCode);
-    parentCode = parent.parent_location_code;
-  }
-  return path;
-}
-
-/**
  * Orientation only: the destination is lit, nothing here can change session state.
  * SF-STOW-UX-REFINEMENT-01 — a scanned destination lights its whole geometry
  * green as an open bin; an unscanned suggestion gets a restrained orange. The
  * whole rack is lit because levels are geometry, not addresses.
  */
-function StowFloorMap({
+/** Canonical execution floor map (also reused by Free Stow, L1.3 FS-D24/D34). */
+export function StowFloorMap({
   zones,
   destinationCode,
   destinationConfirmed,
   destinationOnMap,
   placements,
+  regionId = 'stow-warehouse-map',
+  status,
 }: {
   zones: WarehouseZone[];
   destinationCode: string | null;
   destinationConfirmed: boolean;
   destinationOnMap: boolean;
   placements: StowPlacement[];
+  /** DOM id for the mobile map toggle's aria-controls. */
+  regionId?: string;
+  /** Workflow-specific status line; defaults to task Stow's destination wording. */
+  status?: string;
 }) {
   const stateByLocation = useMemo(() => {
     const states: Record<string, OperationalMapState> = {};
@@ -504,7 +488,7 @@ function StowFloorMap({
   return (
     <Box
       component="section"
-      id="stow-warehouse-map"
+      id={regionId}
       aria-label="Warehouse map"
       sx={{
         flex: 1,
@@ -538,9 +522,9 @@ function StowFloorMap({
       </Box>
       {destinationCode && (
         <Typography role="status" sx={{ fontSize: 12, color: 'var(--ink-3)', textAlign: 'center', px: 1.5, py: 1, borderTop: '1px solid var(--rule)' }}>
-          {destinationOnMap
+          {status ?? (destinationOnMap
             ? `${destinationConfirmed ? 'Destination' : 'Suggested bin'} ${destinationCode} is highlighted on the map.`
-            : `Destination ${destinationCode} is not placed on this map. Follow its bin label.`}
+            : `Destination ${destinationCode} is not placed on this map. Follow its bin label.`)}
         </Typography>
       )}
     </Box>
@@ -1223,18 +1207,16 @@ export default function StowSessionPage({
     : '';
   // Most-recently-activated bin, else the task's suggested bin (guidance only).
   const destinationCode = confirmedLocation ?? currentTask?.location_code ?? null;
-  const destinationPath = destinationCode ? describeLocationPath(destinationCode, floorZones) : [];
+  // MI-D22/D23 — the full address comes from the shared formatter, read from
+  // the shop's own geometry (explicit parent links; the root is left out).
+  // Shown only when it adds hierarchy beyond the scannable code itself.
+  const destinationAddress = destinationCode && floorZones
+    ? formatLocationAddress(destinationCode, floorZones)
+    : null;
   // Orientation serves a live task: never on loading, empty or finished screens.
   const showMap = hasPlacedFloor(floorZones) && Boolean(currentTask) && phase !== 'complete';
-  const destinationOnMap = Boolean(
-    destinationCode &&
-    floorZones?.some(
-      (zone) =>
-        zone.location_code === destinationCode &&
-        zone.position_x != null &&
-        zone.position_y != null,
-    ),
-  );
+  // Package 4: an addressable rack level is drawn as a slice of its placed rack.
+  const destinationOnMap = isLocationOnMap(destinationCode, floorZones ?? []);
   const bars: ExecutionProgressTone[] = tasks.map((_, index) =>
     phase === 'complete' || index < currentIndex
       ? 'done'
@@ -1422,9 +1404,9 @@ export default function StowSessionPage({
     </Box>
   ) : null;
 
-  const pathLine = destinationPath.length > 0 ? (
+  const pathLine = destinationAddress && destinationAddress !== destinationCode ? (
     <Box component="span" sx={{ display: 'block', ...receiveMonoSx, fontSize: 12, color: 'var(--ink-3)' }}>
-      Found in {destinationPath.join(' › ')}
+      Address {destinationAddress}
     </Box>
   ) : null;
 

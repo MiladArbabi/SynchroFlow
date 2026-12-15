@@ -9,7 +9,7 @@
 //
 // Extracted from WmsModuleFT2 so its contract can be proven with a direct
 // render (same precedent as RecountEmptyState).
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Typography } from '@mui/material';
 import { WMS_TIER1_ACTION_SX } from '../pages/CountingSessionPage';
 
@@ -93,6 +93,11 @@ export interface OpeningInventoryCutoverCardProps {
   /** Last POST error message from the page, if any. */
   error: string | null;
   onRefresh?: () => void;
+  /**
+   * Tenant scope for the UX-D03 success acknowledgement. Without it the
+   * acknowledgement is in-memory only (never written unscoped).
+   */
+  shopId?: number;
   onApprove: (acceptPhysicalTruth: boolean, comparisonToken?: string) => void | Promise<void>;
 }
 
@@ -115,6 +120,27 @@ export function comparisonUnavailableMessage(reason?: string): string {
   }
 }
 
+// UX-D01..D05 — the successful-sync confirmation is temporary. It retires on
+// explicit acknowledgement or 24h after the AUTHORITATIVE completion timestamp
+// (shopify_synced_at, else cutover.completed_at), whichever comes first.
+// Presentation only: nothing is sent to the backend and no state is mutated.
+export const OPENING_INVENTORY_SUCCESS_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Shop-scoped localStorage key (same `shop:<id>:` convention as LifecycleProvider). */
+export function openingInventorySyncAckKey(shopId: number): string {
+  return `shop:${shopId}:opening-inventory-sync-ack`;
+}
+
+function readAck(shopId: number | undefined): string | null {
+  if (shopId == null || !Number.isFinite(shopId)) return null;
+  try { return window.localStorage.getItem(openingInventorySyncAckKey(shopId)); } catch { return null; }
+}
+
+function writeAck(shopId: number | undefined, milestone: string): void {
+  if (shopId == null || !Number.isFinite(shopId)) return;
+  try { window.localStorage.setItem(openingInventorySyncAckKey(shopId), milestone); } catch { /* storage unavailable: in-memory only */ }
+}
+
 const CARD_SX = {
   bgcolor: 'var(--surface)',
   border: '1px solid var(--rule)',
@@ -130,8 +156,22 @@ export function OpeningInventoryCutoverCard({
   error,
   onApprove,
   onRefresh,
+  shopId,
 }: OpeningInventoryCutoverCardProps) {
   const [acceptedToken, setAcceptedToken] = useState<string | null>(null);
+  // Milestone acknowledged in this mount (covers storage-unavailable scope).
+  const [localAck, setLocalAck] = useState<string | null>(null);
+  const [, setExpiryTick] = useState(0);
+  const isCompleteForTimer = view != null && (view.cutover?.status === 'complete' || Boolean(view.shopify_synced_at));
+  const completedAtIso = isCompleteForTimer ? (view?.shopify_synced_at ?? view?.cutover?.completed_at ?? null) : null;
+  const completedAtMs = completedAtIso ? Date.parse(completedAtIso) : NaN;
+  useEffect(() => {
+    if (!Number.isFinite(completedAtMs)) return undefined;
+    const remaining = completedAtMs + OPENING_INVENTORY_SUCCESS_TTL_MS - Date.now();
+    if (remaining <= 0) return undefined;
+    const id = setTimeout(() => setExpiryTick((n) => n + 1), remaining);
+    return () => clearTimeout(id);
+  }, [completedAtMs]);
   // GH-1341 UX-17: the comparison and consent live in a focused review dialog.
   // Opening or closing it never publishes; closing withdraws consent.
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -160,10 +200,22 @@ export function OpeningInventoryCutoverCard({
   );
 
   if (isComplete) {
+    // Milestone identity: the authoritative timestamp, or the completed status
+    // itself when the server supplied none (no timestamp is ever invented).
+    const milestone = completedAtIso ?? 'complete';
+    const expired = Number.isFinite(completedAtMs) && Date.now() >= completedAtMs + OPENING_INVENTORY_SUCCESS_TTL_MS;
+    const acknowledged = localAck === milestone || readAck(shopId) === milestone;
+    if (expired || acknowledged) return null;
     return (
       <Box sx={CARD_SX}>
         {title}
-        <Alert severity="success">Opening inventory synced to Shopify.</Alert>
+        <Alert
+          severity="success"
+          slotProps={{ closeButton: { 'aria-label': 'Dismiss opening inventory confirmation' } }}
+          onClose={() => { writeAck(shopId, milestone); setLocalAck(milestone); }}
+        >
+          Opening inventory synced to Shopify.
+        </Alert>
       </Box>
     );
   }

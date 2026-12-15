@@ -17,6 +17,7 @@
 // acquirePackReplacement() unchanged.
 import { useMemo } from 'react';
 import { Box, Typography } from '@mui/material';
+import { formatLocationAddress } from '@lasyncro/shared';
 import { IsometricCanvas, type LocationPulse, type WarehouseZone } from '@lasyncro/shared/ui';
 
 export interface FinderCandidate {
@@ -254,7 +255,7 @@ export default function ReplacementFinderPanels({
                     component="button"
                     type="button"
                     disabled={disabled}
-                    aria-label={`Show ${r.location_code} on the map`}
+                    aria-label={`Show ${formatLocationAddress(r.location_code, floor)} on the map`}
                     onClick={() => onSelectLocation(selected ? null : r.location_code)}
                     sx={{
                       flex: 1, minWidth: 0, textAlign: 'left', background: 'none', border: 'none', p: 0,
@@ -263,7 +264,7 @@ export default function ReplacementFinderPanels({
                       '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: 2 },
                     }}
                   >
-                    <b>{r.location_code}</b>{' · '}{r.label}{' · '}{r.quantity} {r.quantityLabel}
+                    <b>{formatLocationAddress(r.location_code, floor)}</b>{' · '}{r.label}{' · '}{r.quantity} {r.quantityLabel}
                     {r.unavailable > 0 ? ` · ${r.unavailable} unavailable` : ''}
                     {r.blocked ? ` · can’t use (${r.blocked.replace(/_/g, ' ')})` : ''}
                   </Box>

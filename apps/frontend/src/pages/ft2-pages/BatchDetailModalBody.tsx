@@ -64,7 +64,7 @@ const executionTarget = (
   batch: PickBatch,
 ): { label: string; to: string } | null => {
   const pickTarget =
-    `/wms?batchId=${encodeURIComponent(batch.pick_batch_id)}&warehouseFocus=pick`;
+    `/warehouse/operations?batchId=${encodeURIComponent(batch.pick_batch_id)}&warehouseFocus=pick`;
 
   switch (batch.status) {
     case 'pending':
@@ -72,9 +72,9 @@ const executionTarget = (
     case 'picking':
       return { label: 'Resume Picking →', to: pickTarget };
     case 'pick_complete':
-      return { label: 'Go to Packing →', to: '/wms' };
+      return { label: 'Go to Packing →', to: '/warehouse/operations' };
     case 'packing':
-      return { label: 'Resume Packing →', to: '/wms' };
+      return { label: 'Resume Packing →', to: '/warehouse/operations' };
     default:
       return null;
   }

@@ -76,7 +76,10 @@ jest.mock('components/UpgradePrompt', () => ({ UpgradePrompt: () => null }));
 jest.mock('pages/wms/useReadyToPack', () => ({
   useReadyToPack: () => ({ data: { orders: [], orderCount: 0 } }),
 }));
+// MI-D04: Count setup reads readiness and stock; this suite is not first entry.
+jest.mock('hooks/useActivationChecklist', () => ({ FIRST_ENTRY_COUNT_KEY: 'first-entry-count', useActivationChecklist: () => ({ firstEntry: false, firstEntryItems: [] }) }));
 jest.mock('pages/floor-planning/useWarehouseGrid', () => ({
+  useWarehouseGridOccupancy: () => ({ data: undefined }),
   useWarehouseGrid: () => ({ data: { locations: [] } }),
 }));
 jest.mock('hooks/useSpotlight', () => ({

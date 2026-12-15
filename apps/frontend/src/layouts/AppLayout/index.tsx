@@ -9,6 +9,8 @@ import routes from "routes";
 import { useShopLifecycle } from "lifecycle/ShopLifecycleContext";
 
 import { ToastProvider } from "contexts/ToastContext";
+import { FreeScanExecutionProvider } from "runtime/freeScan/FreeScanExecutionProvider";
+import { APP_SCROLL_ROOT_ATTR } from "runtime/freeScan/freeScanOrigin";
 import { ToastContainer } from "components/ToastContainer";
 import { useEntitlements } from 'contexts/EntitlementsContext';
 import { useSystemHealth } from 'hooks/useSystemHealth';
@@ -45,7 +47,7 @@ const AppLayout = (props: AppLayoutProps) => {
    * location's search params, so a hard refresh reconstructs the same
    * shell state the URL already encodes, with nothing else to rehydrate.
    *
-   * Valid only on /wms routes, and only when warehouseFocus names the
+   * Valid only on canonical Warehouse execution routes, and only when warehouseFocus names the
    * matching session identity — a bare warehouseFocus param with no
    * matching task/job id (e.g. a stale/edited URL) must not hide chrome
    * for a session that isn't actually there. The rule itself is the
@@ -53,7 +55,7 @@ const AppLayout = (props: AppLayoutProps) => {
    */
   const location = useLocation();
   const focusedSession = React.useMemo(() => {
-    if (!location.pathname.startsWith('/wms')) return null;
+    if (location.pathname !== '/warehouse/operations' && location.pathname !== '/warehouse/free-scan') return null;
     return getWarehouseFocusSession(new URLSearchParams(location.search));
   }, [location.pathname, location.search]);
   const isExecutionFocused = focusedSession !== null;
@@ -199,6 +201,9 @@ const AppLayout = (props: AppLayoutProps) => {
 
   return (
     <ToastProvider>
+      {/* L1.3 FS-D28: persistent Free Scan owner — outside the TopNav
+          visibility conditional, inside the per-shop query boundary. */}
+      <FreeScanExecutionProvider>
       <Box sx={{ width: "100vw", height: "100vh", display: "flex", flexDirection: "column", bgcolor: "var(--bg)" }}>
 
         {/* TOP NAVBAR — full width, always on top. Hidden while an
@@ -384,6 +389,7 @@ const AppLayout = (props: AppLayoutProps) => {
 
             {/* PAGE CONTENT */}
             <Box
+              {...{ [APP_SCROLL_ROOT_ATTR]: '' }}
               sx={{
                 flexGrow: 1,
                 minWidth: 0,
@@ -400,6 +406,7 @@ const AppLayout = (props: AppLayoutProps) => {
         </Box>
       </Box>
       {/* GH-1341 UX-09: render context toasts (e.g. "Location saved"). */}
+      </FreeScanExecutionProvider>
       <ToastContainer />
     </ToastProvider>
   );

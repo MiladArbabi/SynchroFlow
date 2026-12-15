@@ -40,7 +40,7 @@ import { enqueueShopSnapshotJob } from '../shop-snapshot/enqueueShopSnapshotJob.
  * Lock order (matches quarantine / confirmStow): shop hierarchy advisory lock →
  * replay lookup → unit FOR UPDATE → incident FOR UPDATE → membership/designation
  * FOR SHARE → inventory_truth rows (sorted). Caller owns the transaction, tenant
- * GUC and projection GUC. Not gated by PROBLEM_BIN_QUARANTINE_ENABLED: units
+ * GUC and projection GUC. Legacy units
  * already in custody must stay resolvable even if quarantine is switched off.
  */
 

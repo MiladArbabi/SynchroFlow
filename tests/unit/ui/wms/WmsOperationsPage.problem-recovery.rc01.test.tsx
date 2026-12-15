@@ -11,6 +11,15 @@ import { render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import WmsOperationsPage from 'pages/ft2-pages/WmsOperationsPage';
+import { FreeScanExecutionProvider } from 'runtime/freeScan/FreeScanExecutionProvider';
+
+// L1.3 FS-D35/D36 — the Free Stow, Problem Bin and physical-presence
+// authorities moved from the page to the persistent shell owner. The page
+// still hands the SAME shared instances to WmsModuleFT2, so every guarantee
+// below is asserted through the real page under the real owner.
+function ShellHostedOperationsPage() {
+  return <FreeScanExecutionProvider><WmsOperationsPage/></FreeScanExecutionProvider>;
+}
 import { readPendingProblemBin, savePendingProblemBin } from '../../../../modules/wms/src/ui/problemBinPendingRecovery';
 import { axiosInstance } from 'api/axiosConfig';
 
@@ -28,6 +37,8 @@ jest.mock('api/axiosConfig', () => ({
 let mockUser = { id: 3, shop_id: 1, role: 'operator' };
 jest.mock('contexts/AuthContext', () => ({ useAuth: () => ({ user: mockUser }) }));
 jest.mock('components/UpgradePrompt', () => ({ UpgradePrompt: () => null }));
+jest.mock('runtime/commercialContext', () => ({ useCommercialAccess: () => ({ isResolved: true, decide: () => ({ allowed: true }) }) }));
+jest.mock('hooks/usePlanEntitlement', () => ({ usePlanEntitlement: () => ({ can: () => true, hasResolved: true }) }));
 jest.mock('pages/wms/useWms', () => ({
   useWms: () => ({
     data: { batches: [] }, isLoading: false, isError: false, refetch: jest.fn(), stowTasks: [], settings: null,
@@ -63,7 +74,7 @@ beforeEach(() => {
   get.mockResolvedValue({ data: {} }); post.mockResolvedValue({ data: {} });
   Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: async (_key: string, _opts: any, run: any) => run({}) } });
 });
-function mount() { return render(<MemoryRouter><WmsOperationsPage /></MemoryRouter>, { wrapper: wrapper() }); }
+function mount() { return render(<MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>, { wrapper: wrapper() }); }
 const historicalBody = { device_event_id: '12345678-1234-4234-8234-123456789abc',
   lasyncro_unit_id: 'LSU-a', problem_bin_location: 'PROBLEM', quarantine_reason: 'routine' as const };
 const historical = { ...scope, version: 1 as const, context: 'free_scan' as const, body: historicalBody };
@@ -95,11 +106,11 @@ test('account switch during historical outcome read fences stale results includi
   const first = oldRecovery.check();
   await waitFor(() => expect(release).toBeDefined());
   mockUser = { id: 4, shop_id: 2, role: 'operator' };
-  view.rerender(<MemoryRouter><WmsOperationsPage /></MemoryRouter>);
+  view.rerender(<MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>);
   expect(mockProps.current.problemBinRecovery.read()).toBeNull();
   expect(() => oldRecovery.read()).toThrow();
   mockUser = { id: 3, shop_id: 1, role: 'operator' };
-  view.rerender(<MemoryRouter><WmsOperationsPage /></MemoryRouter>);
+  view.rerender(<MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>);
   release({ data: receipt(historicalBody) });
   await expect(first).rejects.toThrow();
   expect(readPendingProblemBin(scope)).toEqual(historical);
@@ -119,7 +130,7 @@ test('the host sends register and collect to the physical presence endpoint with
     ['/api/v1/wms/problem-bin/physical-presence', collect],
   ]);
   mockUser = { id: 4, shop_id: 2, role: 'operator' };
-  view.rerender(<MemoryRouter><WmsOperationsPage /></MemoryRouter>);
+  view.rerender(<MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>);
   await expect(adapter.submit(register)).rejects.toThrow('Account changed');
   expect(post).toHaveBeenCalledTimes(2);
 });

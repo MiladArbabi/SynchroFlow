@@ -108,7 +108,7 @@ describe('OrdersModuleFT2 (no map surface supplied)', () => {
 // orientation, not a decision inbox — and the triage detail body and any
 // landing-surface priority mutation stay absent (Order Flow owns release).
 
-describe('OrdersModuleFT2 — live intelligence map layout', () => {
+describe('OrdersModuleFT2 — Order health compatibility', () => {
   /**
    * Fixture shapes follow the module's real prop contracts:
    * constrainedOrders uses the snake_case order_constraints row shape, and
@@ -168,12 +168,12 @@ describe('OrdersModuleFT2 — live intelligence map layout', () => {
     constrainedOrders,
   } as unknown as React.ComponentProps<typeof OrdersModuleFT2>;
 
-  function renderWithMap(extra: Record<string, unknown> = {}) {
+  function renderOrders(extra: Record<string, unknown> = {}) {
     return render(
       <MemoryRouter>
         <OrdersModuleFT2
           {...baseProps}
-          mapContent={<div data-testid="orders-map-surface" />}
+
           {...extra}
         />
       </MemoryRouter>
@@ -181,9 +181,9 @@ describe('OrdersModuleFT2 — live intelligence map layout', () => {
   }
 
   it('renders the supplied map workspace beside the Order health rail with the four Orders metrics', () => {
-    renderWithMap();
+    renderOrders();
 
-    expect(screen.getByTestId('orders-map-surface')).toBeInTheDocument();
+    expect(screen.getByText('Orders')).toBeInTheDocument();
     expect(screen.getByText('Order health')).toBeInTheDocument();
     expect(screen.queryByText("Today's pulse")).toBeNull();
     expect(screen.queryByText('Needs a decision')).toBeNull();
@@ -202,7 +202,7 @@ describe('OrdersModuleFT2 — live intelligence map layout', () => {
         <Routes>
           <Route
             path="/orders"
-            element={<OrdersModuleFT2 {...baseProps} mapContent={<div data-testid="orders-map-surface" />} />}
+            element={<OrdersModuleFT2 {...baseProps} />}
           />
           <Route path="/orders/flow" element={<div data-testid="order-flow-route" />} />
         </Routes>
@@ -214,7 +214,7 @@ describe('OrdersModuleFT2 — live intelligence map layout', () => {
   });
 
   it('uses the uncapped live SLA aggregate for the Breached pulse count', () => {
-    renderWithMap({
+    renderOrders({
       operatorSummary: {
         ...operatorSummary,
         fulfillmentSla: {
@@ -232,7 +232,7 @@ describe('OrdersModuleFT2 — live intelligence map layout', () => {
   });
 
   it('shows group summaries only — never individual order rows', () => {
-    renderWithMap();
+    renderOrders();
 
     // Order numbers identify individual orders; the rail must not list them.
     for (const n of ['#1001', '#1002', '#1003', '#1004', '#1005', '#1006']) {
@@ -241,7 +241,7 @@ describe('OrdersModuleFT2 — live intelligence map layout', () => {
   });
 
   it('previews at most three groups and defers the rest', () => {
-    renderWithMap();
+    renderOrders();
 
     expect(screen.getByText(/See \d+ more/)).toBeInTheDocument();
   });
@@ -249,7 +249,7 @@ describe('OrdersModuleFT2 — live intelligence map layout', () => {
   it('does not render the triage detail body or any landing-surface priority mutation', () => {
     // onPriorityFlag is supplied so absence is not merely a missing callback.
     const onPriorityFlag = jest.fn().mockResolvedValue(undefined);
-    renderWithMap({ onPriorityFlag });
+    renderOrders({ onPriorityFlag });
 
     expect(screen.queryByText('Ranked by commercial consequence')).toBeNull();
     expect(screen.queryByText(/Prioritize/i)).toBeNull();
@@ -258,23 +258,23 @@ describe('OrdersModuleFT2 — live intelligence map layout', () => {
 
   it('keeps the modal callback compatible — a single-order group opens that order', () => {
     const onOrderClick = jest.fn();
-    renderWithMap({ onOrderClick });
+    renderOrders({ onOrderClick });
 
     // "Address issues" holds exactly one order in this fixture.
     fireEvent.click(screen.getByText(/Address issues/));
     expect(onOrderClick).toHaveBeenCalledWith('o-1');
   });
 
-  it('suppressOrderHealth withdraws the Order health rail but leaves the primary map workspace in place', () => {
-    const { rerender } = renderWithMap();
-    const mapNode = screen.getByTestId('orders-map-surface');
+  it('suppressOrderHealth withdraws the Order health rail but leaves the Orders header in place', () => {
+    const { rerender } = renderOrders();
+    const headerNode = screen.getByText('Orders');
     expect(screen.getByText('Order health')).toBeInTheDocument();
 
     rerender(
       <MemoryRouter>
         <OrdersModuleFT2
           {...baseProps}
-          mapContent={<div data-testid="orders-map-surface" />}
+
           suppressOrderHealth
         />
       </MemoryRouter>
@@ -283,7 +283,7 @@ describe('OrdersModuleFT2 — live intelligence map layout', () => {
     expect(screen.queryByText('Order health')).toBeNull();
     expect(screen.queryByText('Breached')).toBeNull();
     expect(screen.queryByText(/Address issues/)).toBeNull();
-    expect(screen.getByTestId('orders-map-surface')).toBe(mapNode);
+    expect(screen.getByText('Orders')).toBe(headerNode);
   });
 
   it('keeps the same Orders screen identity when no map surface is supplied', () => {

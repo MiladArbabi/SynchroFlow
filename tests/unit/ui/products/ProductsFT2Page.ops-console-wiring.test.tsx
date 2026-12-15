@@ -35,7 +35,7 @@ jest.mock('react-router-dom', () => ({
 
 jest.mock('@lasyncro/products', () => ({
   ProductsModuleFT2: (props: Record<string, unknown>) => mockProductsModuleFT2(props),
-}), { virtual: true });
+}));
 
 jest.mock('@lasyncro/shared/ui', () => ({
   IsometricCanvas: () => <div data-testid="live-map" />,

@@ -37,6 +37,9 @@ const mandatory = [
   'Run Ship Operations S1 migration 0254 round-trip',
   'Run Ship Operations S1 parcel runtime',
   'Run SMB merchant stress regressions',
+  'Run location and spatial integrity regressions',
+  'Run Global Search integrity regressions',
+  'Run warehouse execution integrity regressions',
   'Run Shopify privacy security contracts',
   'Run Shopify privacy erased-worker regression',
   'Run Shopify privacy lifecycle and erasure integration',
@@ -144,4 +147,44 @@ describe('full regression inventory and isolation', () => {
       expect(w.concurrency['cancel-in-progress']).toContain("github.event_name == 'pull_request'");
     }
   });
+});
+
+test('retains all 21 required L1 release regressions', () => {
+  const required = [
+  "tests/integration/floor-planning/bin-occupancy-inventory-inspection.test.ts",
+  "tests/integration/floor-planning/location-address-labels-mi-d24.test.ts",
+  "tests/integration/floor-planning/rack-level-positions-mi-d13.test.ts",
+  "tests/integration/search/global-search-categories-mi-d27.test.ts",
+  "tests/integration/wms/free-stow.rc02.test.ts",
+  "tests/integration/wms/pack-ui-integration-001.test.ts",
+  "tests/integration/wms/recount-multi-location.test.ts",
+  "tests/integration/wms/shopify-recount-correction-dispatch-rc04.test.ts",
+  "tests/integration/wms/warehouse-role-boundaries-gh1222.test.ts",
+  "tests/unit/backend/wms/pack-exception-cycle-foundation.test.ts",
+  "tests/unit/backend/wms/problem-bin-quarantine-gate.test.ts",
+  "tests/unit/backend/wms/problem-bin-registration-boundaries.test.ts",
+  "tests/unit/backend/workers/registered-worker-lifecycle.test.ts",
+  "tests/unit/search/global-search-ranking.test.ts",
+  "tests/unit/services/data-refresh-notice-c09.test.ts",
+  "tests/unit/services/location-address.mi-d22.test.ts",
+  "tests/unit/services/location-product-suggestions-c12.test.ts",
+  "tests/unit/services/location-product.mi-d08.test.ts",
+  "tests/unit/services/rack-levels.mi-d13.test.ts",
+  "tests/unit/services/warehouse-label-layout-c04.test.ts",
+  "tests/unit/services/warehouse-label-long-address.mi-d24-closure.test.ts"
+];
+  const registered = JSON.parse(fs.readFileSync(
+    path.join(root, 'scripts/ci/db-regression-targets.json'), 'utf8'
+  ));
+  const targets = new Set(
+    Object.values<any>(registered.targets)
+      .flatMap(target => target.sources)
+  );
+  const certification = new Set(
+    Object.values<any>(registered.certificationInventory)
+      .flatMap(steps => steps.flatMap((step: any) => step.tests || []))
+  );
+  expect(required.filter(file =>
+    !targets.has(file) || !certification.has(file)
+  )).toEqual([]);
 });

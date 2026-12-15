@@ -77,6 +77,8 @@ export type WarehouseZone = {
   depth: number | null;
   orientation: number;
   rack_levels: number | null;
+  /** Package 4: addressable level of the parent rack (0268); null = not a level. */
+  rack_level?: number | null;
   zone_type: string | null;
   /** NULL/undefined = Auto; `none` deliberately suppresses the opening. */
   dock_face?: DockFace | null;
@@ -181,9 +183,29 @@ export interface LocationPulse {
   /** Bounded hover preview; pinned rows retain the full signed breakdown. */
   preview?: { label: string; value: string; tone?: 'critical' | 'muted' }[];
   previewRemainder?: number;
+  /** Optional caller-supplied detail table shown only in pinned inspection. */
+  table?: {
+    columns: readonly [string, string, string, string];
+    rows: readonly {
+      label: string;
+      values: readonly [number | null, number | null, number | null];
+      tone?: 'critical' | 'muted';
+    }[];
+  };
   rows: {
     label: string;
     value: string;
     tone?: 'default' | 'muted' | 'warning' | 'critical';
+  }[];
+  /**
+   * UX-C14 — product search matches recorded at THIS location (local
+   * quantities). Rendered once, stacked, on the pinned card only.
+   */
+  matches?: {
+    variantId: string;
+    title: string;
+    detail: string | null;
+    quantity: string;
+    critical: boolean;
   }[];
 }

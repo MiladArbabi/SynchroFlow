@@ -57,3 +57,27 @@ describe('global search ranking', () => {
     expect(second).toEqual(first);
   });
 });
+
+// MI-D26 final closure — an exact DISPLAYED address is an exact discovery
+// match, ranked above partial matches, but never a scan identifier: an exact
+// identifier (location_code / barcode) still ranks first.
+describe('MI-D26 — exact displayed-address ranking', () => {
+  const ADDRESS = 'A-01-PICK-02-B-02';
+  const loc = (id: string, address: string) => candidate({ type: 'location', id, label: address,
+    identifiers: [id], text: [address], addresses: [address] } as Partial<SearchCandidate> & Pick<SearchCandidate, 'type' | 'id' | 'label'>);
+
+  it('ranks the exact address first among many partial address matches, as an exact match', () => {
+    const partials = Array.from({ length: 8 }, (_, i) => loc(`C-${i}`, `${ADDRESS}-C-${i}`));
+    const results = rankSearchResults(ADDRESS, [...partials, loc('B-02', ADDRESS)]);
+    expect(results[0]).toMatchObject({ id: 'B-02', match: 'exact' });
+  });
+
+  it('is case-insensitive for discovery', () => {
+    expect(rankSearchResults(ADDRESS.toLowerCase(), [loc('B-02', ADDRESS)])[0]).toMatchObject({ id: 'B-02', match: 'exact' });
+  });
+
+  it('an exact scan identifier still outranks an exact displayed address', () => {
+    const results = rankSearchResults('X-1', [loc('OTHER', 'X-1'), loc('X-1', 'LANE-X-1')]);
+    expect(results.map((r) => r.id)).toEqual(['X-1', 'OTHER']);
+  });
+});

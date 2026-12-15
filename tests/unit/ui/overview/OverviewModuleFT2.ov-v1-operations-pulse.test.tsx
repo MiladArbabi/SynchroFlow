@@ -202,7 +202,9 @@ function domainGroup(name: RegExp) {
   return within(operationsPulse()).getByRole('group', { name });
 }
 
-const ORDERS = /^orders\b/i;
+// UX-C07 (ratified): the order-exception group is titled "Needs action";
+// ready-to-release moved to Fulfillment; Inventory is "Inventory integrity".
+const ORDERS = /^needs action\b/i;
 const FULFILLMENT = /^fulfil{1,2}ment\b/i;
 const INVENTORY = /^inventory\b/i;
 const INBOUND = /^inbound\b/i;
@@ -312,7 +314,7 @@ describe('OV-V1-0 (B): Ready uses ready_for_release_count, never eligible_order_
   it.each(LAYOUTS)('%s: Orders shows 8 ready (not the 99-order eligible pool)', (_label, map) => {
     renderOverview({ map });
 
-    const orders = domainGroup(ORDERS);
+    const orders = domainGroup(FULFILLMENT);
     expect(orders.textContent).toMatch(/ready/i);
     expect(containsNumber(orders, 8)).toBe(true);
     expect(containsNumber(orders, 99)).toBe(false);
@@ -427,10 +429,10 @@ describe('OV-V1-0 (F): Inbound uses structured receive-at-dock and awaiting-stow
 // not remediation. Interaction granularity is the whole domain group.
 
 const CONTEXT_CONTROLS = [
-  ['Open Orders operational context', '/orders/flow'],
-  ['Open Fulfillment operational context', '/wms'],
-  ['Open Inventory operational context', '/orders/flow?constraint=inventory'],
-  ['Open Inbound operational context', '/wms'],
+  ['Open Needs action operational context', '/orders/flow'],
+  ['Open Fulfillment operational context', '/warehouse/operations'],
+  ['Open Inbound operational context', '/warehouse/operations'],
+  ['Open Inventory integrity operational context', '/orders/flow?constraint=inventory'],
 ] as const;
 
 describe('OVERVIEW-SCREEN-OPT-01: Operations Pulse domain groups navigate to their operational context', () => {
@@ -500,5 +502,35 @@ describe('OV-V1-0 (H): Operations pulse controls never loose-end to a generic ro
       expect(destination).not.toBe('');
       expect(destination).not.toMatch(GENERIC_SELF_ROUTE);
     }
+  });
+});
+
+// ─── SF-UX-ISOMETRIC-MAP-INTEGRITY-001 UX-C07–C08 — operational pulse panel ──
+describe('UX-C07–C08: symmetrical operational pulse', () => {
+  it('orders the groups Needs action, Fulfillment, Inbound, Inventory integrity', () => {
+    renderOverview();
+    const names = within(operationsPulse()).getAllByRole('group').map((g) => g.getAttribute('aria-label'));
+    expect(names).toEqual(['Needs action', 'Fulfillment', 'Inbound', 'Inventory integrity']);
+  });
+
+  it('fills the map row height with equal-height groups', () => {
+    renderOverview({ map: true });
+    const region = operationsPulse();
+    expect(region).toHaveAttribute('data-pulse-layout', 'equal-height');
+    expect(getComputedStyle(region).alignSelf).toBe('stretch');
+  });
+
+  it('shows overlapping order categories separately, never as a summed total', () => {
+    renderOverview();
+    const needs = domainGroup(ORDERS);
+    expect(needs.textContent).toMatch(/9 blocked/);
+    expect(needs.textContent).toMatch(/27 past SLA/);
+    expect(containsNumber(needs, 36)).toBe(false);
+  });
+
+  it('Needs action reads Clear when nothing is blocked or late', () => {
+    const p = pulseFixture();
+    renderOverview({ pulse: { ...p, orders: { ...p.orders, blockedCount: 0, pastSlaCount: 0 } } });
+    expect(domainGroup(ORDERS).textContent).toMatch(/clear/i);
   });
 });

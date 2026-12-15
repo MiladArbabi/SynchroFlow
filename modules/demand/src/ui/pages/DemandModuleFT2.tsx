@@ -1,6 +1,7 @@
 // Existing Demand computation remains the authority for Replenishment planning.
 import { useEffect, useState } from 'react';
 import { Box, Typography } from '@mui/material';
+import { Link as RouterLink } from 'react-router-dom';
 import { OperationalContextShell, ModuleLoadingSkeleton, ModuleErrorBoundary } from '@lasyncro/shared/ui';
 import type { CurrencyContext } from '@lasyncro/shared/ui-contracts';
 
@@ -116,7 +117,7 @@ function VariantRow({ variant }: { variant: DemandVelocity }) {
         </Typography>
       </td>
       <td>{risk && (
-        <Box component="a" href={`/suppliers-portal/sourcing?${params.toString()}`} sx={{
+        <Box component={RouterLink} to={`/suppliers-portal/sourcing?${params.toString()}`} sx={{
           display: 'inline-flex', alignItems: 'center', gap: 0.5, fontSize: 11, fontWeight: 500,
           color: 'var(--accent-text)', textDecoration: 'none', border: '0.5px solid var(--accent-border)',
           borderRadius: '6px', px: 1, py: 0.5, '&:hover': { opacity: 0.75 }, ...focus,

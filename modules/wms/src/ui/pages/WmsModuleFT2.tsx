@@ -1,5 +1,4 @@
 import type { RecountRecovery } from '../recountPendingRecovery.js';
-import FreeStowSessionPage from './FreeStowSessionPage.js';
 import type { FreeStowRecovery } from '../freeStowPendingRecovery.js';
 import type { ProblemBinRecovery, ProblemBinReason } from '../problemBinPendingRecovery.js';
 import type { PendingPickOperation, PickReceipt } from '../pickPendingRecovery.js';
@@ -65,20 +64,15 @@ import CountingSessionPage, {
   WMS_TIER1_ACTION_SX,
 } from './CountingSessionPage.js';
 import { RECEIVE_JOB_OPEN_STATUSES } from '@lasyncro/shared';
-import { EntityDetailModal, IsometricCanvas, ModuleErrorBoundary, SpotlightCoachMark } from '@lasyncro/shared/ui';
+import { EntityDetailModal, ModuleErrorBoundary, SpotlightCoachMark } from '@lasyncro/shared/ui';
 import {
-  classifyRecountBinAvailability,
-  mapRecountPreviewBinsToCanvas,
-  selectAllRecountBins,
-  toggleRecountBinSelection,
   warehouseLocationToZone,
   type RecountPreviewBin,
 } from './recountSelection.js';
-import ProblemBinPresenceFlow, { type PhysicalPresenceAdapter } from '../components/ProblemBinPresenceFlow.js';
-import ProblemBinScanFlow from '../components/ProblemBinScanFlow.js';
+import type { PhysicalPresenceAdapter } from '../components/ProblemBinPresenceFlow.js';
 import FreeScanModeDialog, { type FreeScanMode } from '../components/FreeScanModeDialog.js';
 import ScanInfoDialog, { ScanEntityPresentation, scanMatchKindLabel, scanMatchName, type ScanEntityRenderer, type ScanInfoResponse } from '../components/ScanInfoDialog.js';
-import { RecountEmptyState } from '../components/RecountEmptyState.js';
+import CountSetupDialog, { type CountSetupDialogProps } from '../components/CountSetupDialog.js';
 import RecountReviewPanel, { type RecountReviewPanelProps } from '../components/RecountReviewPanel.js';
 
 export {
@@ -475,6 +469,13 @@ export type WmsModuleFT2Props = {
   requestedFreeScanMode?: string | null;
   freeStowRecoveryReady?: boolean;
   onScannerBusyChange?: (busy: boolean) => void;
+  /**
+   * L1.3 FS-D36/D41 — Free Stow and Problem Bin execute in the persistent
+   * shell host shared with global Free Scan. This module only requests it.
+   */
+  onStartFreeScanExecution?: (kind: 'free_stow' | 'problem_bin') => void;
+  /** L1.3 FS-D47 — the shell host currently owns the scanner. */
+  externalExecutionActive?: boolean;
   onFreeScanRequestHandled?: () => void;
   /**
    * WMS-OPS-NEEDS-ATTENTION-01 — app-derived, read-only projection of canonical
@@ -752,6 +753,8 @@ export type WmsModuleFT2Props = {
   canApproveOpeningInventoryCutover?: boolean;
   openingInventoryCutoverSubmitting?: boolean;
   openingInventoryCutoverError?: string | null;
+  /** MI-D03/MI-D04: host-supplied Reconcile setup (stock truth, opening guidance). */
+  renderCountSetup?: (props: CountSetupDialogProps) => ReactNode;
   onRefreshOpeningInventory?: () => void;
   onApproveOpeningInventoryCutover?: (acceptPhysicalTruth: boolean, comparisonToken?: string) => Promise<void>;
 };
@@ -2415,7 +2418,6 @@ function findUsableCountTask(
 }
 
 type ActiveSession =
-  | { type: 'free_stow' }
   | { type: 'pick'; batchId: string; lineItems: LineItem[] }
   | { type: 'pack'; freeScanResult: PackFreeScanResult }
   | {
@@ -2432,7 +2434,6 @@ type ActiveSession =
       lines: ReceiveJobLine[];
     }
   | { type: 'stow'; taskId: string }
-  | { type: 'problem_bin' }
   | { type: 'count'; task: CountingTask }
   | { type: 'return'; returnJobId: string }
   | null;
@@ -2446,6 +2447,8 @@ function WmsModuleFT2Inner({
   requestedFreeScanMode,
   freeStowRecoveryReady = true,
   onScannerBusyChange,
+  onStartFreeScanExecution,
+  externalExecutionActive = false,
   onFreeScanRequestHandled,
   needsAttention = null,
   onNeedsAttentionAction,
@@ -2604,23 +2607,11 @@ function WmsModuleFT2Inner({
   canApproveOpeningInventoryCutover,
   openingInventoryCutoverSubmitting,
   openingInventoryCutoverError,
+  renderCountSetup,
   onApproveOpeningInventoryCutover,
   onRefreshOpeningInventory,
 }: WmsModuleFT2Props) {
   const [countDialogOpen, setCountDialogOpen] = useState(false);
-  const [countDialogLoading, setCountDialogLoading] = useState(false);
-  const [countDialogError, setCountDialogError] = useState<string | null>(null);
-  const [countPreviewBins, setCountPreviewBins] = useState<RecountPreviewBin[]>([]);
-  const [countAssignees, setCountAssignees] = useState<Array<{
-    user_id: number;
-    first_name: string | null;
-    last_name: string | null;
-    role: string;
-  }>>([]);
-  const [selectedCountBins, setSelectedCountBins] = useState<string[]>([]);
-  const [countAssignedTo, setCountAssignedTo] = useState<number | ''>('');
-  const [countNotes, setCountNotes] = useState('');
-  const [countCreating, setCountCreating] = useState(false);
 
   // RECOUNT-CLAIM-ABANDONED-131
   const [reassignTask, setReassignTask] = useState<CountingTask | null>(null);
@@ -2819,74 +2810,9 @@ function WmsModuleFT2Inner({
     }
   };
 
-  const openCountDialog = async () => {
+  const openCountDialog = () => {
     setCountDialogOpen(true);
-    setCountDialogLoading(true);
-    setCountDialogError(null);
-    setSelectedCountBins([]);
-    setCountAssignedTo('');
-    setCountNotes('');
-
-    try {
-      const [bins, assignees] = await Promise.all([
-        onFetchCountingPreview(),
-        onFetchCountingAssignees(),
-      ]);
-      setCountPreviewBins(bins);
-      setCountAssignees(assignees);
-    } catch (error) {
-      setCountDialogError(
-        error instanceof Error ? error.message : 'Failed to load count setup.'
-      );
-    } finally {
-      setCountDialogLoading(false);
-    }
   };
-
-  const toggleCountBin = (locationCode: string) => {
-    setSelectedCountBins((current) =>
-      toggleRecountBinSelection(current, locationCode)
-    );
-  };
-
-  const selectAllSuggestedCountBins = () => {
-    setSelectedCountBins(selectAllRecountBins(countPreviewBins));
-  };
-
-  const createCount = async () => {
-    if (selectedCountBins.length === 0) return;
-
-    setCountCreating(true);
-    setCountDialogError(null);
-
-    try {
-      await onCreateCountingTask({
-        scope: 'locations',
-        location_codes: selectedCountBins,
-        assigned_to: countAssignedTo === '' ? null : countAssignedTo,
-        ...(countNotes.trim() ? { notes: countNotes.trim() } : {}),
-      });
-      setCountDialogOpen(false);
-    } catch (error) {
-      setCountDialogError(
-        error instanceof Error ? error.message : 'Failed to create count.'
-      );
-    } finally {
-      setCountCreating(false);
-    }
-  };
-
-  const countBinCanvasSelection = mapRecountPreviewBinsToCanvas(
-    gridLocations,
-    countPreviewBins
-  );
-  const selectedCanvasBins = selectedCountBins.filter((locationCode) =>
-    countBinCanvasSelection.selectableCodes.has(locationCode)
-  );
-  const recountBinAvailability = classifyRecountBinAvailability(
-    gridLocations,
-    countPreviewBins
-  );
 
   // Auto-enter receive session if handed off from Suppliers portal via URL param
   const [activeSession, setActiveSession] = useState<ActiveSession>(
@@ -3431,11 +3357,11 @@ function WmsModuleFT2Inner({
   }, [freeScanOpen, problemBinRecovery, freeStowRecovery]);
 
   useEffect(() => {
-    if (restoreFreeScanFocus.current && !freeScanOpen && !scanInfoOpen && !countDialogOpen && !activeSession && !isOpsConsoleOpen) {
+    if (restoreFreeScanFocus.current && !freeScanOpen && !scanInfoOpen && !countDialogOpen && !activeSession && !isOpsConsoleOpen && !externalExecutionActive) {
       restoreFreeScanFocus.current = false;
       (freeScanTriggerRef.current ?? document.getElementById('global-free-scan-trigger'))?.focus();
     }
-  }, [freeScanOpen, scanInfoOpen, countDialogOpen, activeSession, isOpsConsoleOpen]);
+  }, [freeScanOpen, scanInfoOpen, countDialogOpen, activeSession, isOpsConsoleOpen, externalExecutionActive]);
   const handleReconcile = () => {
     if (recountLocked) {
       onRecountUpgrade?.();
@@ -3449,9 +3375,9 @@ function WmsModuleFT2Inner({
     setFreeScanOpen(false);
     restoreFreeScanFocus.current = true;
     if (mode === 'stow' && freeStowRecovery) {
-      setActiveSession({ type: 'free_stow' });
+      onStartFreeScanExecution?.('free_stow');
     } else if (mode === 'problem') {
-      if (physicalPresence || (onResolveProblemBin && onQuarantineProblemBin && problemBinRecovery)) setActiveSession({ type: 'problem_bin' });
+      if (physicalPresence || (onResolveProblemBin && onQuarantineProblemBin && problemBinRecovery)) onStartFreeScanExecution?.('problem_bin');
     } else if (mode === 'reconcile') {
       if (operationsShell !== 'operator' && canManageRecount) handleReconcile();
     } else if (mode === 'info' && onScanInfoLookup) {
@@ -3460,16 +3386,19 @@ function WmsModuleFT2Inner({
   };
 
 
-  const scannerBusy = Boolean(
+  const ownScannerBusy = Boolean(
     activeSession || loadingSession || pendingPackBatchId ||
     pendingReturnJobId || pendingPickBatchId || pendingReceiveSession ||
     pendingStowTaskId || pendingCountTaskId ||
     freeScanOpen || scanInfoOpen || countDialogOpen ||
     packEntryUncertain || quickScanResult || stageListStage || reviewTaskId
   );
+  // FS-D47: the shell host's execution blocks this module's scanner, but is
+  // never re-published as Warehouse ownership (no self-suspension).
+  const scannerBusy = ownScannerBusy || externalExecutionActive;
   useEffect(() => {
-    onScannerBusyChange?.(scannerBusy || Boolean(requestedFreeScanMode));
-  }, [scannerBusy, requestedFreeScanMode, onScannerBusyChange]);
+    onScannerBusyChange?.(ownScannerBusy || Boolean(requestedFreeScanMode));
+  }, [ownScannerBusy, requestedFreeScanMode, onScannerBusyChange]);
 
   useEffect(() => () => onScannerBusyChange?.(false), [onScannerBusyChange]);
 
@@ -3563,7 +3492,8 @@ function WmsModuleFT2Inner({
       return;
     }
 
-    if (activeSession) return;
+    // FS-D47: the shell host's execution owns the scanner; never steal focus.
+    if (activeSession || externalExecutionActive) return;
 
     // Initial Operations entry keeps the existing scanner autofocus.
     // Console close restores focus only when the scanner owned it before open.
@@ -3576,7 +3506,7 @@ function WmsModuleFT2Inner({
       // Only claim focus nobody owns: Scan & Act's Free Scan restoration and
       // any open dialog keep theirs.
       const unowned = document.activeElement === null || document.activeElement === document.body;
-      if (!activeSession && !isOpsConsoleOpen && unowned) {
+      if (!activeSession && !externalExecutionActive && !isOpsConsoleOpen && unowned) {
         quickScanInputRef.current?.focus();
       }
 
@@ -3590,7 +3520,7 @@ function WmsModuleFT2Inner({
         scannerFocusTimerRef.current = null;
       }
     };
-  }, [activeSession, isOpsConsoleOpen]);
+  }, [activeSession, isOpsConsoleOpen, externalExecutionActive]);
 
   useEffect(() => {
     if (!pendingPackBatchId || activeSession || packScanLoading || packEntryUncertain || !isOnline || isOpsConsoleOpen) return;
@@ -3985,21 +3915,7 @@ function WmsModuleFT2Inner({
     );
   }
 
-  if (activeSession?.type === 'free_stow' && freeStowRecovery) {
-    return <FreeStowSessionPage recovery={freeStowRecovery} onExit={exitSession} suspended={isOpsConsoleOpen} floorZones={pickFloorZones} />;
-  }
-
-  if (activeSession?.type === 'problem_bin' && physicalPresence && problemRecoveryState === 'none') {
-    return <ProblemBinPresenceFlow key={physicalPresence.session} adapter={physicalPresence}
-      disabled={isOpsConsoleOpen} onExit={exitSession} />;
-  }
-
-  // Retain outcome recovery for operations submitted before physical presence.
-  if (activeSession?.type === 'problem_bin' && onResolveProblemBin && problemBinRecovery) {
-    return <ProblemBinScanFlow<ProblemBinQuarantineResult> onResolveBin={onResolveProblemBin} recovery={problemBinRecovery}
-      disabled={isOpsConsoleOpen} floorZones={pickFloorZones} onQuarantine={async()=>{throw new Error('Use registration recovery.');}}
-      onExit={exitSession} exitLabel="Return to Operations" />;
-  }
+  // L1.3: Free Stow and Problem Bin execution render in the shell host.
 
   // Active stow session
   if (activeSession?.type === 'stow') {
@@ -4081,6 +3997,7 @@ function WmsModuleFT2Inner({
         openingInventorySpotlight={openingInventorySpotlight}
         onExecutionFocusChange={handleCountExecutionFocusChange}
         suspended={isOpsConsoleOpen}
+        floorZones={pickFloorZones}
       />
     );
   }
@@ -4674,233 +4591,18 @@ function WmsModuleFT2Inner({
           error={openingInventoryCutoverError ?? null}
           onApprove={onApproveOpeningInventoryCutover}
           onRefresh={onRefreshOpeningInventory}
+          shopId={packShopId}
         />
       )}
 
-      <Dialog
-        open={countDialogOpen}
-        onClose={() => {
-          if (!countCreating) setCountDialogOpen(false);
-        }}
-        fullWidth
-        maxWidth="sm"
-      >
-        <DialogTitle>Reconcile inventory</DialogTitle>
-
-        <DialogContent dividers>
-          <Typography sx={{ fontSize: 13, color: 'var(--ink-3)', mb: 2 }}>
-            Count what’s physically in your warehouse and compare it with system stock.
-          </Typography>
-
-          {countDialogLoading && (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-              <CircularProgress size={24} />
-            </Box>
-          )}
-
-          {countDialogError && (
-            <Alert severity="error" sx={{ mb: 2 }}>
-              {countDialogError}
-            </Alert>
-          )}
-
-          {!countDialogLoading && (
-            <>
-              <RecountEmptyState
-                availability={recountBinAvailability}
-                onSetupBinsClick={onSetupBinsClick}
-              />
-
-              {recountBinAvailability === 'suggestions_available' && (
-                <>
-                  <Typography
-                    sx={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-3)', mb: 1 }}
-                  >
-                    Suggested bins
-                  </Typography>
-
-                  {countBinCanvasSelection.canvasZones.length > 0 && (
-                    <Box
-                      sx={{
-                        height: 260,
-                        border: '1px solid var(--rule)',
-                        borderRadius: '8px',
-                        bgcolor: 'var(--bg-2)',
-                        overflow: 'hidden',
-                        mb: countBinCanvasSelection.fallbackBins.length > 0 ? 1.5 : 2.5,
-                      }}
-                    >
-                      <IsometricCanvas
-                        zones={countBinCanvasSelection.canvasZones}
-                        onZoneClick={(locationCode) => {
-                          if (
-                            countBinCanvasSelection.selectableCodes.has(locationCode)
-                          ) {
-                            toggleCountBin(locationCode);
-                          }
-                        }}
-                        focusedBins={
-                          selectedCanvasBins.length > 0
-                            ? selectedCanvasBins
-                            : undefined
-                        }
-                        focusTone="risk"
-                        focusDimOpacity={0.58}
-                        showLegend={false}
-                        showControls={false}
-                        disablePan
-                        autoFit
-                        fitPhysicalFloorFirst
-                        fitPadding={0.82}
-                      />
-                    </Box>
-                  )}
-
-                  {countBinCanvasSelection.fallbackBins.length > 0 && (
-                    <Box sx={{ display: 'grid', gap: 0.75, mb: 2.5 }}>
-                      {countBinCanvasSelection.fallbackBins.map((bin) => {
-                        const selected = selectedCountBins.includes(bin.location_code);
-
-                        return (
-                          <Box
-                            key={bin.location_code}
-                            component="button"
-                            type="button"
-                            onClick={() => toggleCountBin(bin.location_code)}
-                            sx={{
-                              width: '100%',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: 2,
-                              px: 1.5,
-                              py: 1.25,
-                              borderRadius: '10px',
-                              border: selected
-                                ? '2px solid var(--accent)'
-                                : '1px solid var(--rule)',
-                              bgcolor: selected
-                                ? 'var(--bg-3)'
-                                : 'var(--bg-2)',
-                              color: 'var(--ink)',
-                              font: 'inherit',
-                              textAlign: 'left',
-                              cursor: 'pointer',
-                            }}
-                          >
-                            <Box>
-                              <Typography sx={{ fontSize: 14, fontWeight: 600 }}>
-                                {bin.location_code}
-                              </Typography>
-                              <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
-                                {bin.variant_count} variant{bin.variant_count === 1 ? '' : 's'}
-                                {' · '}
-                                {bin.reason.replace(/_/g, ' ')}
-                              </Typography>
-                            </Box>
-
-                            <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
-                              {bin.units} units
-                            </Typography>
-                          </Box>
-                        );
-                      })}
-                    </Box>
-                  )}
-                </>
-              )}
-
-              <TextField
-                select
-                fullWidth
-                size="small"
-                label="Assign to"
-                value={countAssignedTo}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setCountAssignedTo(value === '' ? '' : Number(value));
-                }}
-                sx={{ mb: 2 }}
-              >
-                <MenuItem value="">Anyone can claim</MenuItem>
-                {countAssignees.map((operator) => {
-                  const name =
-                    `${operator.first_name ?? ''} ${operator.last_name ?? ''}`.trim() ||
-                    `Operator ${operator.user_id}`;
-
-                  return (
-                    <MenuItem key={operator.user_id} value={operator.user_id}>
-                      {name} · {operator.role}
-                    </MenuItem>
-                  );
-                })}
-              </TextField>
-
-              <TextField
-                fullWidth
-                size="small"
-                label="Notes"
-                placeholder="Optional note"
-                multiline
-                minRows={2}
-                value={countNotes}
-                onChange={(event) => setCountNotes(event.target.value)}
-              />
-            </>
-          )}
-        </DialogContent>
-
-        <DialogActions>
-          <Button
-            onClick={() => setCountDialogOpen(false)}
-            disabled={countCreating}
-            sx={{ color: 'var(--accent-text)' }}
-          >
-            Cancel
-          </Button>
-
-          <Button
-            variant="outlined"
-            onClick={selectAllSuggestedCountBins}
-            disabled={
-              countDialogLoading ||
-              countCreating ||
-              countPreviewBins.length === 0
-            }
-            sx={{
-              borderColor: 'var(--rule)',
-              color: 'var(--ink)',
-              borderRadius: '6px',
-              fontWeight: 600,
-            }}
-          >
-            Select all suggested bins
-          </Button>
-
-          <Button
-            variant="contained"
-            onClick={() => {
-              void createCount();
-            }}
-            disabled={
-              countDialogLoading ||
-              countCreating ||
-              selectedCountBins.length === 0
-            }
-            sx={{
-              bgcolor: 'var(--accent)',
-              color: 'var(--accent-ink)',
-              borderRadius: '6px',
-              fontWeight: 600,
-              '&:hover': { bgcolor: 'var(--accent-hover)' },
-            }}
-          >
-            {`Create count · ${selectedCountBins.length} ${
-              selectedCountBins.length === 1 ? 'bin' : 'bins'
-            }`}
-          </Button>
-        </DialogActions>
-      </Dialog>
+      {countDialogOpen && (() => {
+        const countSetupProps: CountSetupDialogProps = { gridLocations,
+          onFetchPreview: onFetchCountingPreview, onFetchAssignees: onFetchCountingAssignees,
+          onCreate: onCreateCountingTask, onSetupBinsClick,
+          onClose: () => setCountDialogOpen(false) };
+        // MI-D03/MI-D04: the host supplies stock truth and opening guidance.
+        return renderCountSetup ? renderCountSetup(countSetupProps) : <CountSetupDialog {...countSetupProps} />;
+      })()}
 
       {/* RECOUNT-CLAIM-ABANDONED-131: small, focused — pick a target, explicit
           confirm, no one-click takeover. Not a redesign of the task card. */}
@@ -5340,7 +5042,7 @@ function WmsModuleFT2Inner({
         )}
       {(!hideLocalFreeScan || isOperatorShell) && (
       <Button ref={freeScanTriggerRef} variant="contained" startIcon={<ScanBarcode size={20} />}
-        disabled={isLoading || loadingSession} aria-haspopup="dialog" aria-expanded={freeScanOpen}
+        disabled={isLoading || loadingSession || externalExecutionActive} aria-haspopup="dialog" aria-expanded={freeScanOpen}
         onClick={() => setFreeScanOpen(true)}
         sx={{ minHeight: 44, justifySelf: { xs: 'stretch', md: 'end' }, bgcolor: 'var(--accent)', color: 'var(--accent-ink)', fontWeight: 500 }}>
         Free Scan
@@ -5668,6 +5370,7 @@ function WmsModuleFT2Inner({
               onReviewLine={onReviewRecountLine}
               onCommit={onCommitRecount}
               onDone={() => setReviewTaskId(null)}
+              floorZones={pickFloorZones}
             />
           )}
         </EntityDetailModal>

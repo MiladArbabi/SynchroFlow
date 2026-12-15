@@ -65,3 +65,69 @@ test('duplicate scans confirm an existing location and collection remains bound 
   expect(api.submit).toHaveBeenCalledWith({ action: 'collect', operation_id: expect.any(String), unit: 'LSU-ONE', registration });
   await waitFor(() => expect(localStorage.length).toBe(0));
 });
+
+// SF-UX-FREE-SCAN-CONSOLIDATION-001 A5 — canonical task-based Stow exit sheet.
+test('Exit presents the canonical exit sheet; a pending scan stays recoverable and is stated honestly', async () => {
+  const api = adapter();
+  api.submit.mockRejectedValueOnce(new Error('Connection lost'));
+  const onExit = jest.fn();
+  render(<ProblemBinPresenceFlow adapter={api} disabled={false} onExit={onExit} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Exit' }));
+  expect(onExit).not.toHaveBeenCalled();
+  expect(await screen.findByRole('dialog')).toHaveTextContent('Progress is saved.');
+  fireEvent.click(screen.getByRole('button', { name: 'Keep scanning' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  scan('Scan Problem Bin', 'PB-BARCODE');
+  await screen.findByText('Scanning items into PB-1');
+  scan('Scan item LSU', 'LSU-ONE');
+  await screen.findByText('Pending registration for LSU-ONE.');
+  fireEvent.click(screen.getByRole('button', { name: 'Exit' }));
+  expect(await screen.findByRole('dialog')).toHaveTextContent('Confirmation is pending.');
+  fireEvent.click(screen.getByRole('button', { name: 'Leave Problem Bin' }));
+  expect(onExit).toHaveBeenCalledTimes(1);
+  expect(localStorage.length).toBe(1);
+});
+
+// SF-UX-FREE-SCAN-CONSOLIDATION-001 A6 — exact registration exit confirmation,
+// pending recovery preserved, and no exit while a submission is in flight.
+test('registration exit confirmation is exact, keeps the pending operation and refuses exit in flight', async () => {
+  const api = adapter();
+  let settle!: (value: unknown) => void;
+  api.submit.mockImplementationOnce(() => new Promise((resolve) => { settle = resolve; }))
+    .mockRejectedValueOnce(new Error('Connection lost'));
+  const onExit = jest.fn();
+  render(<ProblemBinPresenceFlow adapter={api} disabled={false} onExit={onExit} />);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Exit' }));
+  const saved = await screen.findByRole('dialog');
+  expect(saved).toHaveTextContent('Leave Problem Bin');
+  expect(saved).toHaveTextContent('Progress is saved.');
+  expect(saved).toHaveTextContent('Items already registered or collected stay recorded. Nothing else changes when you leave.');
+  fireEvent.click(screen.getByRole('button', { name: 'Keep scanning' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  scan('Scan Problem Bin', 'PB-BARCODE');
+  await screen.findByText('Scanning items into PB-1');
+  scan('Scan item LSU', 'LSU-ONE');
+  await waitFor(() => expect(api.submit).toHaveBeenCalledTimes(1));
+  // In flight: exit is refused and no sheet opens.
+  expect(screen.getByRole('button', { name: 'Exit' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Exit' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(onExit).not.toHaveBeenCalled();
+  settle({ operation_id: api.submit.mock.calls[0][0].operation_id, action: 'register', location: 'PB-1' });
+  await screen.findByText('LSU-ONE registered in PB-1.');
+
+  scan('Scan item LSU', 'LSU-TWO');
+  await screen.findByText('Pending registration for LSU-TWO.');
+  const pending = api.submit.mock.calls[1][0];
+  fireEvent.click(screen.getByRole('button', { name: 'Exit' }));
+  const sheet = await screen.findByRole('dialog');
+  expect(sheet).toHaveTextContent('Confirmation is pending.');
+  expect(sheet).toHaveTextContent('This scan is still being confirmed. Its record stays on this device: reopen Problem Bin to retry it before scanning this item again.');
+  fireEvent.click(screen.getByRole('button', { name: 'Leave Problem Bin' }));
+  expect(onExit).toHaveBeenCalledTimes(1);
+  expect(localStorage.length).toBe(1);
+  expect(localStorage.getItem(localStorage.key(0)!)).toContain(pending.operation_id);
+});

@@ -10,12 +10,12 @@ function readSource(relPath: string): string {
 }
 
 describe('Overview live-map inspection architecture boundary', () => {
-  it('/problem-center and /orders/flow route ownership stays in Overview', () => {
+  it('/warehouse/problem-center and /orders/flow route ownership stays in Overview', () => {
     const overviewSource = readSource('apps/frontend/src/pages/ft2-pages/OverviewFT2Page.tsx');
     const rendererSource = readSource('modules/shared/src/ui/IsometricCanvas.tsx');
     const rendererTypesSource = readSource('modules/shared/src/ui/IsometricCanvas.types.ts');
 
-    expect(overviewSource).toContain("to: '/problem-center'");
+    expect(overviewSource).toContain("to: '/warehouse/problem-center'"); // canonical (2M.6); renderer checks below still exclude any /problem-center substring
     expect(overviewSource).toContain("to: '/orders/flow'");
     expect(rendererSource).not.toContain('/problem-center');
     expect(rendererSource).not.toContain('/orders/flow');

@@ -15,8 +15,6 @@ import { Box, Typography, CircularProgress, Collapse } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { Package, Plus, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
-import { ModuleTabBar } from '../../components/ModuleTabBar';
-import { ORDERS_MODULE_TABS } from './ordersModuleTabs';
 import { axiosInstance } from 'api/axiosConfig';
 import { daysUntilCalendarDay } from '../../utils/calendarDays';
 import { RECEIVE_JOB_OPEN_STATUSES } from '@lasyncro/shared';
@@ -278,14 +276,14 @@ export default function OrdersInboundPage() {
   const handleReceive = useCallback(async (poId: string) => {
     try {
       const { receive_job_id } = await createReceiveJob(poId);
-      navigate(`/wms?receiveJobId=${receive_job_id}`);
+      navigate(`/warehouse/operations?receiveJobId=${receive_job_id}`);
     } catch {
       // create failed — PO not in receivable state; no-op (row stays)
     }
   }, [createReceiveJob, navigate]);
 
   const handleViewJob = useCallback((jobId: string) => {
-    navigate(`/wms?receiveJobId=${jobId}`);
+    navigate(`/warehouse/operations?receiveJobId=${jobId}`);
   }, [navigate]);
 
   // ── Pulse ──
@@ -369,7 +367,6 @@ const activeJobs = receiveJobs.filter(
 
   return (
     <Box sx={{ bgcolor: 'var(--bg)', minHeight: '100%' }}>
-      <ModuleTabBar tabs={ORDERS_MODULE_TABS} />
 
       <Box sx={{ p: '32px 40px' }}>
 

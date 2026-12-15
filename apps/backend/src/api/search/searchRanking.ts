@@ -1,4 +1,4 @@
-export type SearchResultType = 'order' | 'variant' | 'batch';
+export type SearchResultType = 'order' | 'variant' | 'batch' | 'location';
 export type SearchMatchKind = 'exact' | 'prefix' | 'text';
 
 export interface SearchResult {
@@ -13,6 +13,12 @@ export interface SearchResult {
 export interface SearchCandidate extends SearchResult {
   identifiers: string[];
   text: string[];
+  /**
+   * MI-D26 — displayed hierarchical addresses. Discovery only: an exact match
+   * ranks as an exact result directly after exact identifiers, but an address
+   * is never an identifier (scan identity is unchanged).
+   */
+  addresses?: string[];
 }
 
 const TYPE_HINTS: Record<string, SearchResultType> = {
@@ -20,6 +26,7 @@ const TYPE_HINTS: Record<string, SearchResultType> = {
   product: 'variant',
   sku: 'variant',
   batch: 'batch',
+  location: 'location',
 };
 
 function normalize(value: string): string {
@@ -56,21 +63,25 @@ function queryParts(query: string): {
   };
 }
 
-function classifyMatch(candidate: SearchCandidate, term: string): SearchMatchKind | null {
+type RankedMatch = SearchMatchKind | 'exact_address';
+
+function classifyMatch(candidate: SearchCandidate, term: string): RankedMatch | null {
   const identifiers = candidate.identifiers.map(normalize).filter(Boolean);
   const text = candidate.text.map(normalize).filter(Boolean);
 
   if (identifiers.some((identifier) => identifier === term)) return 'exact';
+  if ((candidate.addresses ?? []).some((address) => normalize(address) === term)) return 'exact_address';
   if (identifiers.some((identifier) => identifier.startsWith(term))) return 'prefix';
   if ([...identifiers, ...text].some((value) => value.includes(term))) return 'text';
 
   return null;
 }
 
-function matchWeight(match: SearchMatchKind): number {
+function matchWeight(match: RankedMatch): number {
   if (match === 'exact') return 0;
-  if (match === 'prefix') return 1;
-  return 2;
+  if (match === 'exact_address') return 1;
+  if (match === 'prefix') return 2;
+  return 3;
 }
 
 export function rankSearchResults(
@@ -93,7 +104,7 @@ export function rankSearchResults(
           label: candidate.label,
           secondary: candidate.secondary,
           meta: candidate.meta,
-          match,
+          match: match === 'exact_address' ? 'exact' as const : match,
         },
         weight: matchWeight(match),
         typeBoost: hintedType === candidate.type ? 0 : 1,

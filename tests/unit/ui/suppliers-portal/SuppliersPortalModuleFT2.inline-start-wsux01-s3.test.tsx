@@ -287,7 +287,7 @@ describe('WS-UX-01 S3 — Start receiving claims exactly once', () => {
 
     fireEvent.click(await readyStart());
 
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith(`/wms?receiveJobId=${JOB_ID}`));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith(`/warehouse/operations?receiveJobId=${JOB_ID}`));
     expect(props.onClaimReceiveJob).toHaveBeenCalledTimes(1);
     expect(props.onClaimReceiveJob).toHaveBeenCalledWith(JOB_ID);
     expect(props.onCreateReceiveJob).not.toHaveBeenCalled();
@@ -314,7 +314,7 @@ describe('WS-UX-01 S3 — Start receiving claims exactly once', () => {
 
       await act(async () => { claim.resolve(); });
       expect(onClaimReceiveJob).toHaveBeenCalledTimes(1);
-      expect(mockNavigate).toHaveBeenCalledWith(`/wms?receiveJobId=${JOB_ID}`);
+      expect(mockNavigate).toHaveBeenCalledWith(`/warehouse/operations?receiveJobId=${JOB_ID}`);
     } finally {
       jest.useRealTimers();
     }
@@ -331,7 +331,7 @@ describe('WS-UX-01 S3 — Start receiving claims exactly once', () => {
 
     fireEvent.click(await readyStart());
 
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith(`/wms?receiveJobId=${JOB_ID}`));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith(`/warehouse/operations?receiveJobId=${JOB_ID}`));
     expect(props.onClaimReceiveJob).toHaveBeenCalledTimes(1);
     expect(onFetchReceiveJob).toHaveBeenLastCalledWith(JOB_ID);
   });
@@ -351,7 +351,7 @@ describe('WS-UX-01 S3 — Start receiving claims exactly once', () => {
 
     onClaimReceiveJob.mockResolvedValueOnce(undefined);
     fireEvent.click(retry);
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith(`/wms?receiveJobId=${JOB_ID}`));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith(`/warehouse/operations?receiveJobId=${JOB_ID}`));
     expect(onClaimReceiveJob).toHaveBeenCalledTimes(2);
   });
 
@@ -540,7 +540,7 @@ describe('WS-UX-01 S3 D5 — action=receive deep-link state matrix', () => {
     const props = buildProps(basePo({ ...OWN_PENDING, receive_status: 'in_progress' }));
     render(moduleAt(DEEP, props));
 
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith(`/wms?receiveJobId=${JOB_ID}`));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith(`/warehouse/operations?receiveJobId=${JOB_ID}`));
     expect(mockNavigate).toHaveBeenCalledTimes(1);
     expect(props.onClaimReceiveJob).not.toHaveBeenCalled();
   });
@@ -583,7 +583,7 @@ describe('WS-UX-01 S3 — never claims outside an explicit Start', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /resume receive/i }));
 
-    expect(mockNavigate).toHaveBeenCalledWith(`/wms?receiveJobId=${JOB_ID}`);
+    expect(mockNavigate).toHaveBeenCalledWith(`/warehouse/operations?receiveJobId=${JOB_ID}`);
     expect(props.onClaimReceiveJob).not.toHaveBeenCalled();
     expect(props.onFetchReceiveJob).not.toHaveBeenCalled();
   });

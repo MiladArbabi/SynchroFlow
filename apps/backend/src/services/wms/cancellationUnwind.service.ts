@@ -520,7 +520,7 @@ async function loadPackRecoveryCustody(
   lineIds: string[]
 ): Promise<Map<string, typeof EMPTY_RECOVERY>> {
   const out = new Map<string, typeof EMPTY_RECOVERY>();
-  if (process.env.PACK_EXCEPTION_CYCLES_ENABLED !== 'true' || lineIds.length === 0) return out;
+  if (lineIds.length === 0) return out;
   const bump = (lineId: string, key: keyof typeof EMPTY_RECOVERY, q: number) => {
     if (!lineIds.includes(lineId)) return;
     const row = out.get(lineId) ?? { ...EMPTY_RECOVERY };

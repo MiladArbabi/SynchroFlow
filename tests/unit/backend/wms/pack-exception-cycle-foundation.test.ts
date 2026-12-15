@@ -40,11 +40,6 @@ it('rejects a mixed operation, cycle or reused per-line event in an order confir
   expect(() => validatePackOrderResolutionEvidence([evidence(),evidence({ cycle_id:id(99),device_event_id:id(98) })])).toThrow();
   expect(() => validatePackOrderResolutionEvidence([evidence(),evidence()])).toThrow();
 });
-it('refuses cycle writes before database access while dependency gate is off', async () => {
-  const trx = jest.fn();
-  await expect(appendPackExceptionSource(trx as unknown as Knex.Transaction,input)).rejects.toMatchObject({ code: 'PACK_EXCEPTION_DEPENDENCIES_REQUIRED' });
-  expect(trx).not.toHaveBeenCalled();
-});
 
 // Scripted query boundary: verifies service composition/replay, not SQL/DB invariants.
 function creationHarness() {

@@ -49,8 +49,9 @@ test('plain stage prompts and explicit restart restore scanner focus',async()=>{
  const r=sequenceRecovery();await selectSource(r);expect(screen.getByRole('heading',{name:'What are you moving?'})).toBeInTheDocument();expect(screen.getByRole('list',{name:'Movement steps'}).querySelector('[aria-current="step"]')).toHaveTextContent('Product');scan('LSU-a');await screen.findByRole('textbox',{name:'Scan new location'});fireEvent.click(screen.getByRole('button',{name:'Change locations'}));await waitFor(()=>expect(screen.getByRole('textbox',{name:'Scan current location'})).toHaveFocus());expect(screen.queryByTestId('scan-product-card')).not.toBeInTheDocument();
 });
 test('responsive map retains source until final verified destination; one map and scanner focus',async()=>{
- const r=sequenceRecovery();const zones=[{location_code:'A',barcode:'LOC-A-3',active:true},{location_code:'B',barcode:'LOC-B-4',active:true}] as any;
- render(<FreeStowSessionPage recovery={r} floorZones={zones} onExit={jest.fn()}/>);const map=screen.getByTestId('warehouse-canvas');expect(map).not.toHaveAttribute('data-highlight');scan('LOC-A-3');await screen.findByRole('textbox',{name:'Scan product'});expect(map).toHaveAttribute('data-selected','A');scan('LSU-a');await waitFor(()=>expect(screen.getByRole('textbox',{name:'Scan new location'})).toHaveFocus());expect(map).toHaveAttribute('data-selected','A');scan('LOC-B-4');await screen.findByText('Stock moved');expect(map).toHaveAttribute('data-selected','B');expect(map).toHaveAttribute('data-highlight','confirmed');expect(screen.getAllByTestId('warehouse-canvas')).toHaveLength(1);
+ const r=sequenceRecovery();// L1.3 FS-D09/D24: only a placed floor earns a map; on mobile it sits behind the canonical shell toggle.
+ const zones=[{location_code:'A',barcode:'LOC-A-3',active:true,type:'bin',position_x:1,position_y:1},{location_code:'B',barcode:'LOC-B-4',active:true,type:'bin',position_x:2,position_y:1}] as any;
+ render(<FreeStowSessionPage recovery={r} floorZones={zones} onExit={jest.fn()}/>);fireEvent.click(screen.getByRole('button',{name:'Show map'}));const map=screen.getByTestId('warehouse-canvas');expect(map).not.toHaveAttribute('data-highlight');scan('LOC-A-3');await screen.findByRole('textbox',{name:'Scan product'});expect(map).toHaveAttribute('data-selected','A');scan('LSU-a');await waitFor(()=>expect(screen.getByRole('textbox',{name:'Scan new location'})).toHaveFocus());expect(map).toHaveAttribute('data-selected','A');scan('LOC-B-4');await screen.findByText('Stock moved');expect(map).toHaveAttribute('data-selected','B');expect(map).toHaveAttribute('data-highlight','confirmed');expect(screen.getAllByTestId('warehouse-canvas')).toHaveLength(1);
 });
 
 const sequenceRecovery = () => {
@@ -70,7 +71,9 @@ test('SEQUENCE exact LSU identifies read-only before final destination intent an
  expect(screen.getByText('A → B')).toBeInTheDocument();expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
  fireEvent.click(screen.getByRole('button',{name:'Move another product'}));await waitFor(()=>expect(screen.getByRole('textbox',{name:'Scan current location'})).toHaveFocus());
  expect(screen.getByText('Movements: 1')).toBeInTheDocument();expect(screen.getByText('Units moved: 1')).toBeInTheDocument();expect(screen.queryByText('Blue cup')).not.toBeInTheDocument();
- fireEvent.click(screen.getByRole('button',{name:'Exit',exact:true}));expect(exit).toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button',{name:'Exit',exact:true}));expect(exit).not.toHaveBeenCalled();
+ expect(await screen.findByText('Nothing else changes when you leave.',{exact:false})).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'Leave Free Stow'}));expect(exit).toHaveBeenCalled();
 });
 test('SEQUENCE quantity confirmation is read-only and final scan submits the confirmed count',async()=>{
  const r=sequenceRecovery();render(<FreeStowSessionPage recovery={r} onExit={jest.fn()}/>);scan('A');await screen.findByRole('textbox',{name:'Scan product'});scan('EAN');

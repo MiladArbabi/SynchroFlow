@@ -9,10 +9,14 @@ import {
 } from './geometry.validation.js';
 import db from '@lasyncro/backend-core/db.js';
 import { lockLocationHierarchy, validateLocationHierarchy, locationIntegrityError } from '../../services/inventory/locationHierarchy.service.js';
+import { loadLocationAddresses } from '../../services/inventory/locationAddress.service.js';
 import { meetsTier } from '../../middleware/require-entitlement.middleware.js';
 import { 
   generateWarehouseLabelPdf, 
   generateWarehouseLabelSheetPdf, 
+  assessWarehouseLabelFormats,
+  LabelFormatIncompatibleError,
+  SINGLE_LABEL_FORMAT,
   WarehouseLabelZone
 } from '../../services/wms/warehouseLabelPdf.service.js';
 import {
@@ -66,6 +70,7 @@ const GROWTH_SPATIAL_FIELDS = [
   'depth',
   'orientation',
   'rack_levels',
+  'rack_level',
   'dock_face',
 ] as const;
 
@@ -151,6 +156,7 @@ export async function httpGetLayout(req: Request, res: Response) {
           'warehouse_locations.depth',
           'warehouse_locations.orientation',
           'warehouse_locations.rack_levels',
+          'warehouse_locations.rack_level',
           'warehouse_locations.zone_type',
           'warehouse_locations.dock_face',
           'warehouse_locations.last_printed_at',
@@ -331,6 +337,7 @@ export async function httpGetGrid(req: Request, res: Response) {
           'depth',
           'orientation',
           'rack_levels',
+          'rack_level',
           'zone_type',
           'last_printed_at'
         );
@@ -391,6 +398,9 @@ export async function httpGetBinOccupancy(req: Request, res: Response) {
           'it.reserved_quantity',
           'v.sku',
           'v.title as variant_title',
+          // MI-D08 — product barcodes for contextual map search (inspection only).
+          'v.barcode',
+          'v.lasyncro_barcode',
           'p.title as product_title'
         )
         .orderBy('it.location_code', 'asc');
@@ -412,6 +422,8 @@ export async function httpGetBinOccupancy(req: Request, res: Response) {
         sku: string | null;
         product_title: string | null;
         variant_title: string | null;
+        barcode: string | null;
+        lasyncro_barcode: string | null;
         on_hand_quantity: number;
         available_quantity: number;
         reserved_quantity: number;
@@ -440,6 +452,8 @@ export async function httpGetBinOccupancy(req: Request, res: Response) {
         sku: row.sku ?? null,
         product_title: row.product_title ?? null,
         variant_title: row.variant_title ?? null,
+        barcode: row.barcode ?? null,
+        lasyncro_barcode: row.lasyncro_barcode ?? null,
         on_hand_quantity: onHand,
         available_quantity: available,
         reserved_quantity: reserved,
@@ -699,6 +713,7 @@ export async function httpCreateZone(req: Request, res: Response) {
     depth, 
     orientation, 
     rack_levels, 
+    rack_level,
     zone_type,
     dock_face
     } = req.body;
@@ -811,6 +826,7 @@ export async function httpCreateZone(req: Request, res: Response) {
         depth: depth ?? null,
         orientation: orientation ?? 0,
         rack_levels: rack_levels ?? null,
+        rack_level: rack_level ?? null,
         zone_type: effectiveZoneType,
         // ZONE-SHAPE-01c-ii: a dock created without explicit direction defaults
         // to 'none' (solid, honest, merchant-changeable) rather than NULL/Auto.
@@ -1533,6 +1549,7 @@ export async function httpUpdateZone(req: Request, res: Response) {
     depth, 
     orientation, 
     rack_levels, 
+    rack_level,
     zone_type,
     dock_face
   } = req.body;
@@ -1555,7 +1572,7 @@ export async function httpUpdateZone(req: Request, res: Response) {
 
     const current = await trx('warehouse_locations')
       .where({ shop_id: shopId, location_code: locationCode })
-      .select('location_code', 'active', 'zone_type', 'type', 'warehouse_id', 'parent_location_code', 'barcode', 'position_x', 'position_y', 'width', 'depth')
+      .select('location_code', 'active', 'zone_type', 'type', 'warehouse_id', 'parent_location_code', 'barcode', 'position_x', 'position_y', 'width', 'depth', 'rack_level')
       .forUpdate()
       .first();
 
@@ -1565,7 +1582,10 @@ export async function httpUpdateZone(req: Request, res: Response) {
       (active !== undefined && active !== current.active) ||
       (barcode !== undefined && (barcode?.trim() ?? null) !== current.barcode) ||
       (parent_location_code !== undefined && (parent_location_code?.trim() ?? null) !== current.parent_location_code) ||
-      (zone_type !== undefined && (zone_type ?? null) !== current.zone_type);
+      (zone_type !== undefined && (zone_type ?? null) !== current.zone_type) ||
+      // Package 4 closure: repositioning a level is gated by the same stock,
+      // reservation, unit, stow and count dependencies as other identity edits.
+      (rack_level !== undefined && (rack_level ?? null) !== (current.rack_level ?? null));
     if (identityChanged) await assertLocationLifecycleEligible(trx, shopId, [locationCode]);
 
     if (parent_location_code !== undefined || barcode !== undefined) {
@@ -1642,6 +1662,7 @@ export async function httpUpdateZone(req: Request, res: Response) {
       if (depth !== undefined)                updates.depth = depth ?? null;
       if (orientation !== undefined)          updates.orientation = orientation ?? 0;
       if (rack_levels !== undefined)          updates.rack_levels = rack_levels ?? null;
+      if (rack_level !== undefined)           updates.rack_level = rack_level ?? null;
       if (zone_type !== undefined)            updates.zone_type = zone_type ?? null;
 
       // ZONE-SHAPE-01b: leaving a dock zone clears stale physical dock intent.
@@ -1739,7 +1760,7 @@ export async function httpPrintBarcode(req: Request, res: Response) {
   if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
   const { locationCode } = req.params;
   try {
-    const { updated, childBinCodes } = await db.transaction(async (trx) => {
+    const { updated, pdf } = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
       const updated = await trx('warehouse_locations')
         .where({ shop_id: shopId, location_code: locationCode })
@@ -1754,18 +1775,84 @@ export async function httpPrintBarcode(req: Request, res: Response) {
           .select('location_code');
         childBinCodes = children.map((c) => c.location_code);
       }
-      return { updated, childBinCodes };
+      // MI-D24 — display address from the shared formatter (encoding unchanged).
+      if (updated[0]) {
+        const addresses = await loadLocationAddresses(trx, shopId, [updated[0].location_code]);
+        updated[0].address = addresses.get(updated[0].location_code) ?? null;
+      }
+      // MI-D24 final closure: generate inside the transaction so a rejected
+      // (incompatible) label rolls back last_printed_at — no partial success.
+      const pdf = updated[0] ? await generateWarehouseLabelPdf(updated[0], childBinCodes) : null;
+      return { updated, childBinCodes, pdf };
     });
 
-    if (!Array.isArray(updated) || !updated.length) return res.status(404).json({ error: 'Zone not found' });
+    if (!Array.isArray(updated) || !updated.length || !pdf) return res.status(404).json({ error: 'Zone not found' });
 
-    const pdfBuffer = await generateWarehouseLabelPdf(updated[0], childBinCodes);
+    const pdfBuffer = pdf;
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${updated[0].location_code}.pdf"`);
     return res.send(pdfBuffer);
   } catch (err) {
+    if (err instanceof LabelFormatIncompatibleError) return labelIncompatible(res, err);
     console.error('[floor-planning] httpPrintBarcode failed', err);
     return res.status(500).json({ error: 'Failed to generate label' });
+  }
+}
+
+/**
+ * Active printable location zones for a selection, with the shared display
+ * address attached. Used by batch print and by the MI-D24 compatibility
+ * check, so both judge exactly the same labels.
+ */
+async function loadPrintableZones(shopId: number, locationCodes: string[]): Promise<WarehouseLabelZone[]> {
+  return db.transaction<WarehouseLabelZone[]>(async (trx) => {
+    await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+    // REV-HARD-01: printability is NOT gated on `barcode`. The renderer
+    // (warehouseLabelPdf.service) draws Code128 from location_code, which is
+    // non-null and part of the PK — every active location is printable.
+    // `barcode` is an optional merchant override for pre-existing rack labels.
+    const rows = await trx('warehouse_locations')
+      .where({ shop_id: shopId })
+      .whereIn('location_code', locationCodes)
+      .andWhere({ active: true })
+      .orderBy('location_code')
+      .select('location_code', 'type', 'zone_type', 'barcode');
+    // MI-D24 — display address from the shared formatter (encoding unchanged).
+    const addresses = await loadLocationAddresses(trx, shopId, rows.map((r: WarehouseLabelZone) => r.location_code));
+    return rows.map((r: WarehouseLabelZone) => ({ ...r, address: addresses.get(r.location_code) ?? null }));
+  });
+}
+
+function labelIncompatible(res: Response, err: LabelFormatIncompatibleError, formats?: Record<string, string[]>) {
+  return res.status(422).json({
+    error: 'Some labels cannot show their full address on this format.',
+    code: err.code,
+    formatId: err.formatId,
+    incompatible: err.incompatible,
+    ...(formats ? { compatibleFormats: Object.keys(formats).filter((id) => id !== SINGLE_LABEL_FORMAT && formats[id].length === 0) } : {}),
+  });
+}
+
+/**
+ * POST /api/v1/floor-planning/zones/print-compatibility
+ * MI-D24 — which selected labels each format can print with the full address,
+ * decided by the same planners the PDF generator uses.
+ */
+export async function httpLabelFormatCompatibility(req: Request, res: Response) {
+  const shopId = req.user?.shopId;
+  if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
+  const { locationCodes } = req.body as { locationCodes?: string[] };
+  if (!Array.isArray(locationCodes) || locationCodes.length === 0) {
+    return res.status(400).json({ error: 'locationCodes required' });
+  }
+  try {
+    const zones = await loadPrintableZones(shopId, locationCodes);
+    const formats = await assessWarehouseLabelFormats(zones);
+    delete formats[SINGLE_LABEL_FORMAT];
+    return res.json({ formats });
+  } catch (err) {
+    console.error('[floor-planning] httpLabelFormatCompatibility failed', err);
+    return res.status(500).json({ error: 'Failed to check label formats' });
   }
 }
 
@@ -1782,24 +1869,19 @@ export async function httpBatchPrintBarcodes(req: Request, res: Response) {
     return res.status(400).json({ error: 'locationCodes required' });
   }
   try {
-    const zones = await db.transaction<WarehouseLabelZone[]>(async (trx) => {
-      await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
-      // REV-HARD-01: printability is NOT gated on `barcode`. The renderer
-      // (warehouseLabelPdf.service) draws Code128 from location_code, which is
-      // non-null and part of the PK — every active location is printable.
-      // `barcode` is an optional merchant override for pre-existing rack labels.
-      const rows = await trx('warehouse_locations')
-        .where({ shop_id: shopId })
-        .whereIn('location_code', locationCodes)
-        .andWhere({ active: true })
-        .orderBy('location_code')
-        .select('location_code', 'type', 'zone_type', 'barcode');
-      return rows;
-    });
+    const zones = await loadPrintableZones(shopId, locationCodes);
 
     if (!zones.length) return res.status(404).json({ error: 'No printable zones in selection' });
 
-    const pdfBuffer = await generateWarehouseLabelSheetPdf(zones, formatId ?? 'avery-5160');
+    let pdfBuffer: Buffer;
+    try {
+      pdfBuffer = await generateWarehouseLabelSheetPdf(zones, formatId ?? 'avery-5160');
+    } catch (err) {
+      if (err instanceof LabelFormatIncompatibleError) {
+        return labelIncompatible(res, err, await assessWarehouseLabelFormats(zones));
+      }
+      throw err;
+    }
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'inline; filename="warehouse-labels.pdf"');
     return res.send(pdfBuffer);

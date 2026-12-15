@@ -265,7 +265,6 @@ export interface PackReplacementAcquisitionInput extends PackReplacementScope {
  */
 export async function acquirePackReplacement(trx: Knex.Transaction, input: PackReplacementAcquisitionInput) {
   if (!trx.isTransaction) throw packExceptionError('PACK_REPLACEMENT_TRANSACTION_REQUIRED');
-  if (process.env.PACK_EXCEPTION_CYCLES_ENABLED !== 'true') throw packExceptionError('PACK_EXCEPTION_DEPENDENCIES_REQUIRED');
   const preview = isPackReadOnlyValidation(trx);
   const { shopId, actorId, batchId, orderId, lineId, cycleId, sourceExceptionId, operationId, kind, locationCode, quantity } = input;
 

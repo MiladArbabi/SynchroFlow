@@ -4,8 +4,6 @@ import React from 'react';
 import { ModuleContentHost } from './ModuleContentHost';
 import { useModuleLifecycle } from './useModuleLifecycle';
 
-// FT2 pages (explicit, additive)
-import OrdersFT2Page from 'pages/ft2-pages/OrdersFT2Page';
 
 interface ModuleLifecycleShellProps {
   moduleId: string;
@@ -27,10 +25,7 @@ export function ModuleLifecycleShell({
         phase={phase}
       />
 
-      {/* FT2 additive capability surfaces */}
-      {phase === 'FT2_READY' && moduleId === 'orders' && (
-        <OrdersFT2Page />
-      )}
+
     </>
   );
 }

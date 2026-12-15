@@ -28,7 +28,6 @@ import { useReturns, type ReturnsByVariant, type OrphanedReturnJob } from '../fi
 import { useReturnsCorrelation } from '../returns/useReturnsCorrelation';
 import { CommercialGate } from '../../components/CommercialGate';
 import { useCommercialAccess } from '../../runtime/commercialContext';
-import { ExportDrawer } from 'components/ExportDrawer';
 import { useState } from 'react';
 import ReturnScanDialog from '../returns/ReturnScanDialog';
 
@@ -208,7 +207,6 @@ export default function ReturnsOverviewPage() {
   const { decide, isResolved } = useCommercialAccess();
   const analysisDecision = decide('returns.analysis');
   const hasAnalysisAccess = isResolved && analysisDecision.allowed;
-  const [exportDrawerOpen, setExportDrawerOpen] = useState(false);
   const { data, isLoading, isError } = useReturns();
   const correlationQuery = useReturnsCorrelation(hasAnalysisAccess);
   const correlationRows = correlationQuery.data?.data ?? [];
@@ -246,23 +244,7 @@ export default function ReturnsOverviewPage() {
           Returns
         </Typography>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          {/* Export is a secondary data handoff; return scanning remains the primary workflow action. */}
-          <Box
-            onClick={() => setExportDrawerOpen(true)}
-            sx={{
-              display: 'inline-flex', alignItems: 'center',
-              px: 1.25, py: 0.5,
-              fontSize: 11, fontWeight: 500,
-              color: 'var(--accent-text)',
-              border: '0.5px solid var(--accent)',
-              borderRadius: '6px',
-              cursor: 'pointer',
-              '&:hover': { opacity: 0.75 },
-            }}
-          >
-            Export →
-          </Box>
-
+          {/* RP-D15: the contextual Export CTA is retired — TopNav Reports is the canonical entry point. */}
           <Box
             onClick={() => setReturnScanOpen(true)}
             sx={{
@@ -285,13 +267,8 @@ export default function ReturnsOverviewPage() {
           setReturnScanOpen(false);
           const id = encodeURIComponent(result.returnJobId);
           navigate(result.status === 'awaiting_decision'
-            ? `/returns/items?returnJobId=${id}` : `/wms?returnJobId=${id}`);
+            ? `/returns/items?returnJobId=${id}` : `/warehouse/operations?returnJobId=${id}`);
         }} />}
-      <ExportDrawer
-        open={exportDrawerOpen}
-        onClose={() => setExportDrawerOpen(false)}
-        reportIds={['returns']}
-      />
 
       {isLoading && (
         <Box sx={{ display: 'flex', justifyContent: 'center', pt: 6 }}>
@@ -338,7 +315,7 @@ export default function ReturnsOverviewPage() {
                   title={orphanTitle(job)}
                   detail={job.refund_amount > 0 ? `${fmt(job.refund_amount)} refunded, still unclaimed` : 'Unclaimed — no item logged'}
                   cta="Claim"
-                  onClick={() => navigate('/wms')}
+                  onClick={() => navigate('/warehouse/operations')}
                 />
               ))}
               {warningOrphans.map(job => (
@@ -349,7 +326,7 @@ export default function ReturnsOverviewPage() {
                   title={orphanTitle(job)}
                   detail={job.refund_amount > 0 ? `${fmt(job.refund_amount)} refunded, still unclaimed` : 'Unclaimed — no item logged'}
                   cta="Claim"
-                  onClick={() => navigate('/wms')}
+                  onClick={() => navigate('/warehouse/operations')}
                 />
               ))}
               {okOrphans.length > 0 && (
@@ -368,7 +345,7 @@ export default function ReturnsOverviewPage() {
                       title={orphanTitle(job)}
                       detail={job.refund_amount > 0 ? `${fmt(job.refund_amount)} refunded, still unclaimed` : 'Unclaimed — no item logged'}
                       cta="Claim"
-                      onClick={() => navigate('/wms')}
+                      onClick={() => navigate('/warehouse/operations')}
                     />
                   ))}
                 </Box>

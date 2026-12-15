@@ -53,7 +53,6 @@ export function bootstrapNavGroups() {
     icon: ShoppingBag,
     requiredModuleId: 'order-nexus',
     children: [
-      { id: 'orders-overview', title: 'Overview',   path: '/orders'   },
       { id: 'order-flow',      title: 'Order Flow', path: '/orders/flow'   },
       { id: 'outbound',        title: 'Outbound',   path: '/orders/outbound' },
     ],
@@ -95,19 +94,19 @@ export function bootstrapNavGroups() {
   registerNavItem({
     id: 'warehouse',
     title: 'Warehouse',
-    path: '/wms',
+    path: '/warehouse',
     group: 'workspace',
     order: 40,
     icon: Warehouse,
     capabilityId: 'warehouse.free_scan',
     children: [
-      { id: 'wms-free-scan', title: 'Free Scan', path: '/wms/free-scan', capabilityId: 'warehouse.free_scan' },
-      { id: 'wms-operations',  title: 'Operations',     path: '/wms',              capabilityId: 'warehouse.operations' },
-      { id: 'floor-planning',  title: 'Floor Planning', path: '/floor-planning',   capabilityId: 'warehouse.floor_planning', parentId: 'warehouse' },
-      { id: 'wms-analytics',   title: 'Analytics',      path: '/wms/analytics',    capabilityId: 'warehouse.analytics' },
+      { id: 'wms-free-scan', title: 'Free Scan', path: '/warehouse/free-scan', capabilityId: 'warehouse.free_scan' },
+      { id: 'wms-operations',  title: 'Operations',     path: '/warehouse/operations', capabilityId: 'warehouse.operations' },
+      { id: 'floor-planning',  title: 'Floor Planning', path: '/warehouse/floor-planning', capabilityId: 'warehouse.floor_planning', parentId: 'warehouse' },
+      { id: 'wms-analytics',   title: 'Analytics',      path: '/warehouse/analytics', capabilityId: 'warehouse.analytics' },
       // DEC-01/DEC-03: relocated from returns-resolution — Problem Center is a warehouse-floor exception queue (pick/pack/stow/receive), not a customer-returns screen. parentId set explicitly since path (/problem-center) is not URL-nested under /wms.
       // GH-1222: BASE navigation is operational (warehouse.operations); warehouse.problem_center gates Growth-only functions inside the page, not entry.
-      { id: 'product-issues', title: 'Problem Center', path: '/problem-center',    capabilityId: 'warehouse.operations', parentId: 'warehouse' },
+      { id: 'product-issues', title: 'Problem Center', path: '/warehouse/problem-center', capabilityId: 'warehouse.operations', parentId: 'warehouse' },
     ],
   });
 

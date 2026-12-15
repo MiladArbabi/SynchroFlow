@@ -28,9 +28,14 @@ const mockIsometricCanvas = jest.fn((_props: Record<string, unknown>) => (
 const mockNavigate = jest.fn();
 const mockUseMorningBriefSnapshot = jest.fn();
 const mockFloorPlanningRefetch = jest.fn();
+const mockFloorPlanningError = jest.fn(() => false);
 const mockOverviewModuleFT2 = jest.fn((_props: Record<string, unknown>) => <div />);
 
 // GH-1179: preserve this operational page fixture's mature onboarding state.
+// UX-C15 harness: the map product-inspection seam is inert here.
+jest.mock('components/OpsConsole/useMapProductInspection', () => ({
+  useMapProductInspection: () => ({ inspectVariant: jest.fn(), thumbnails: {}, modal: null }),
+}));
 jest.mock('hooks/useActivationChecklist', () => ({
   useActivationChecklist: () => ({ firstEntry: false, externalLocationMapped: true }),
 }));
@@ -45,6 +50,8 @@ jest.mock('@lasyncro/overview', () => ({
 }), { virtual: true });
 
 jest.mock('@lasyncro/shared/ui', () => ({
+  ProductSearchField: require('../../../../modules/shared/src/ui/ProductSearchField').ProductSearchField,
+  FilterChipGroup: require('../../../../modules/shared/src/ui/FilterChipGroup').FilterChipGroup,
   IsometricCanvas: (props: Record<string, unknown>) => mockIsometricCanvas(props),
 }));
 
@@ -131,7 +138,7 @@ jest.mock('pages/floor-planning/useFloorPlanning', () => ({
       ],
     },
     isLoading: false,
-    isError: false,
+    isError: mockFloorPlanningError(),
     refetch: mockFloorPlanningRefetch,
   }),
 }));
@@ -190,6 +197,7 @@ function setSearchParams(search: string) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockFloorPlanningError.mockReturnValue(false);
   mockS4Idle.mockReturnValue({ alerts: [], hasData: true, isLoading: false, isError: false });
   mockS4Problems.mockReturnValue({
     // One open problem at A-1 -> primaryBadge "1 issue", state critical.
@@ -255,6 +263,18 @@ function renderMapContentAndGetIsometricCanvasProps(): Record<string, unknown> {
   return mockIsometricCanvas.mock.calls[0][0];
 }
 
+function renderOperationsAndGetCanvasProps(): Record<string, unknown> {
+  const page = render(<OverviewPageFT2 />);
+  const initial = mockOverviewModuleFT2.mock.calls.at(-1)![0].mapContent as React.ReactNode;
+  const controls = render(<>{initial}</>);
+  fireEvent.click(screen.getByRole('button', { name: 'Operations' }));
+  controls.unmount();
+  const content = mockOverviewModuleFT2.mock.calls.at(-1)![0].mapContent as React.ReactNode;
+  render(<>{content}</>);
+  page.unmount();
+  return mockIsometricCanvas.mock.calls.at(-1)![0];
+}
+
 describe('OverviewFT2Page wires Slice D presentation into IsometricCanvas', () => {
   it('passes operationalPresentationByLocation with the exact badge/state the pure helper derives for an open problem', () => {
     const props = renderMapContentAndGetIsometricCanvasProps();
@@ -274,7 +294,7 @@ describe('OverviewFT2Page wires Slice D presentation into IsometricCanvas', () =
   });
 
   it('passes operationalPresentationByStation with a badge per rendered synthetic station', () => {
-    const props = renderMapContentAndGetIsometricCanvasProps();
+    const props = renderOperationsAndGetCanvasProps();
     const byStation = props.operationalPresentationByStation as Record<
       string,
       { state: string; primaryBadge: { label: string; count?: number } | null }
@@ -333,7 +353,7 @@ describe('OVERVIEW-LIVE-MAP-01 Slice D.1: occupancy suppression + station identi
   });
 
   it('wires showIdentityLabel per the approved mapping: pool keeps identity, blocked/shipped suppress it', () => {
-    const props = renderMapContentAndGetIsometricCanvasProps();
+    const props = renderOperationsAndGetCanvasProps();
     const byStation = props.operationalPresentationByStation as Record<
       string,
       { showIdentityLabel?: boolean }
@@ -341,7 +361,7 @@ describe('OVERVIEW-LIVE-MAP-01 Slice D.1: occupancy suppression + station identi
     expect(byStation.pool.showIdentityLabel).toBe(true);
     expect(byStation.shipped.showIdentityLabel).toBe(false);
     // blocked_count is 2 in this fixture -> non-neutral -> identity suppressed.
-    expect(byStation.blocked.showIdentityLabel).toBe(false);
+    expect(byStation.blocked).toBeUndefined();
   });
 
   it('blocked badge wording uses the explicit noun, plural for count 2', () => {
@@ -373,18 +393,20 @@ describe('S4 map trust', () => {
     const retry = jest.fn();
     mockS4Activity.mockReturnValue({ ...mockS4Activity(), isError: true, refetch: retry });
     const props = renderMapContentAndGetIsometricCanvasProps() as any;
-    expect(screen.getByText('Activity refresh failed · showing last loaded data.')).toBeVisible();
+    // UX-C09 (ratified): one plain-language notice, one Refresh action.
+    expect(screen.getByText('Warehouse activity may be out of date.')).toBeVisible();
     expect(screen.queryByText('Floor is clear · No active batches')).not.toBeInTheDocument();
     expect(props.operationalPresentationByLocation['A-1'].primaryBadge.label).toBe('1 issue');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry Activity' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     expect(retry).toHaveBeenCalledTimes(1);
   });
   it('keeps loading/failed sources distinct from no work and confirms no batches only after success', () => {
     mockS4Activity.mockReturnValue({ data: undefined, isLoading: true, isError: false });
     mockS4Problems.mockReturnValue({ data: undefined, isError: true, refetch: jest.fn() });
     renderMapContentAndGetIsometricCanvasProps();
-    expect(screen.getByText('Loading Activity…')).toBeVisible();
-    expect(screen.getByText('Problems unavailable.')).toBeVisible();
+    const notice = screen.getByRole('status', { name: 'Map data' });
+    expect(notice).toHaveTextContent("Couldn't load open problems.");
+    expect(notice).toHaveTextContent('Updating warehouse activity…');
     expect(screen.queryByText('Floor is clear · No active batches')).not.toBeInTheDocument();
   });
   it('retains the evidenced Problem Center inspection action', () => {
@@ -394,7 +416,7 @@ describe('S4 map trust', () => {
     const selected = mockIsometricCanvas.mock.calls.at(-1)![0] as any;
     expect(selected.pinnedAction.label).toBe('Open Problem Center →');
     selected.pinnedAction.onClick();
-    expect(mockNavigate).toHaveBeenCalledWith('/problem-center');
+    expect(mockNavigate).toHaveBeenCalledWith('/warehouse/problem-center');
   });
 });
 
@@ -409,11 +431,50 @@ it('S4 displays a canonical zero as zero, and does not call a problem-bearing fl
 });
 
 
-it('S4 exposes idle-alert request failure independently of no alerts and retries it', () => {
-  const retry = jest.fn();
-  mockS4Idle.mockReturnValue({ alerts: [], hasData: false, isLoading: false, isError: true, refetch: retry });
+it('W2.5 does not reacquire retired picker idle alerts', () => {
   renderMapContentAndGetIsometricCanvasProps();
-  expect(screen.getByText('Idle alerts unavailable.')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Retry Idle alerts' }));
-  expect(retry).toHaveBeenCalledTimes(1);
+  expect(mockS4Idle).not.toHaveBeenCalled();
+  expect(screen.queryByText('Idle alerts unavailable.')).not.toBeInTheDocument();
+});
+
+
+it('W3.3/W3.9 picking progress uses confirmed lines over total lines', () => {
+  const current = mockS4Activity();
+  mockS4Activity.mockReturnValue({ ...current, data: { ...current.data, activeBatches: [
+    { batch_id: 'batch-1', status: 'picking', picked_lines: 4, total_lines: 5, total_units: 20, units_packed: 0 },
+  ] } });
+  renderOperationsAndGetCanvasProps();
+  expect(screen.getByText('— 80% lines picked')).toBeVisible();
+});
+
+
+it('W6.7 retains cached floor geometry and retries its failed refresh', () => {
+  mockFloorPlanningError.mockReturnValue(true);
+  const props = renderMapContentAndGetIsometricCanvasProps() as any;
+  expect(props.zones).toEqual(expect.arrayContaining([expect.objectContaining({location_code: 'A-1'})]));
+  expect(screen.getByText('Floor map may be out of date.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: 'Refresh'}));
+  expect(mockFloorPlanningRefetch).toHaveBeenCalledTimes(1);
+});
+
+it('W3.3/W6.7 missing activity is unavailable rather than a confirmed zero batch count', () => {
+  mockS4Activity.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch: jest.fn() });
+  renderMapContentAndGetIsometricCanvasProps();
+  expect(screen.getByRole('status', { name: 'Map data' })).toHaveTextContent("Couldn't load warehouse activity.");
+  expect(screen.queryByText(/0 picking batches/)).not.toBeInTheDocument();
+  expect(screen.queryByText('No active batches')).not.toBeInTheDocument();
+});
+
+// SF-UX-ISOMETRIC-MAP-INTEGRITY-001 UX-C09 — one Refresh retries only failed sources.
+it('UX-C09 one notice with one Refresh that retries only the failed sources', () => {
+  const activityRetry = jest.fn();
+  const problemsRetry = jest.fn();
+  mockS4Activity.mockReturnValue({ ...mockS4Activity(), isError: true, refetch: activityRetry });
+  mockS4Problems.mockReturnValue({ ...mockS4Problems(), isError: false, refetch: problemsRetry });
+  renderMapContentAndGetIsometricCanvasProps();
+  expect(screen.getAllByRole('button', { name: /refresh|retry/i })).toHaveLength(1);
+  expect(screen.getByRole('status', { name: 'Map data' })).not.toHaveTextContent(/refresh failed|last loaded|retry/i);
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(activityRetry).toHaveBeenCalledTimes(1);
+  expect(problemsRetry).not.toHaveBeenCalled();
 });

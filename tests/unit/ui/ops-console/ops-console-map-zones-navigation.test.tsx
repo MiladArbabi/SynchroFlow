@@ -57,7 +57,7 @@ import { ConfigProvider } from 'contexts/ConfigContext';
 
 const mockedGet = axiosInstance.get as jest.Mock;
 
-const GH1176_MAP_ZONES_ROUTE = '/floor-planning?tab=setup&view=canvas';
+const GH1176_MAP_ZONES_ROUTE = '/warehouse/floor-planning?tab=setup&view=canvas';
 
 /** Mature (non-first-entry) readiness with map-zones incomplete. */
 function mockReadiness() {

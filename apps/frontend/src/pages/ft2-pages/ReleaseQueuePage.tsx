@@ -7,8 +7,6 @@
 import { useState, useCallback, useMemo } from 'react';
 import { Box, Typography, Checkbox, CircularProgress } from '@mui/material';
 import { Flag, Clock } from 'lucide-react';
-import { ModuleTabBar } from '../../components/ModuleTabBar';
-import { ORDERS_MODULE_TABS } from './ordersModuleTabs';
 import { useWmsOperators } from '../wms/useWmsOperators';
 import { useOrderPool, useReleaseBatch, useSetPriority, type PoolOrder } from '../wms/useOrderPool';
 
@@ -91,7 +89,6 @@ export default function ReleaseQueuePage() {
 
   return (
     <Box sx={{ bgcolor: 'var(--bg)', minHeight: '100%' }}>
-      <ModuleTabBar tabs={ORDERS_MODULE_TABS} />
 
       <Box sx={{ p: '32px 40px' }}>
 

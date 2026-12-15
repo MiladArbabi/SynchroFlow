@@ -44,6 +44,10 @@ const mockOverviewModuleFT2 = jest.fn((props: Record<string, unknown>) => (
   </div>
 ));
 
+// UX-C15 harness: the map product-inspection seam is inert here.
+jest.mock('components/OpsConsole/useMapProductInspection', () => ({
+  useMapProductInspection: () => ({ inspectVariant: jest.fn(), thumbnails: {}, modal: null }),
+}));
 jest.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
   // OPS-RESOLVE-01 Slice C: OverviewFT2Page now reads the address-session
@@ -57,6 +61,8 @@ jest.mock('@lasyncro/overview', () => ({
 }), { virtual: true });
 
 jest.mock('@lasyncro/shared/ui', () => ({
+  ProductSearchField: require('../../../../modules/shared/src/ui/ProductSearchField').ProductSearchField,
+  FilterChipGroup: require('../../../../modules/shared/src/ui/FilterChipGroup').FilterChipGroup,
   IsometricCanvas: ({ zones }: { zones: Array<{ location_code: string }> }) => (
     <div data-testid={zones[0]?.location_code === 'PREVIEW' ? 'synthetic-map' : 'live-map'} />
   ),
@@ -87,12 +93,13 @@ jest.mock('contexts/EntitlementsContext', () => ({
 // Controlled canonical decision — set per test. Mocked at the shared
 // adapter's public boundary (useCommercialAccess), never re-deriving tier/
 // module/feature policy locally.
+let mockResolved = true;
 let mockDecide: (capabilityId: string) => { allowed: boolean; reason: string; requiredTier?: string };
 jest.mock('runtime/commercialContext', () => ({
   __esModule: true,
   useCommercialAccess: () => ({
     context: { tier: mockTier, modules: new Set<string>(), flags: new Set<string>() },
-    isResolved: true,
+    isResolved: mockResolved,
     decide: (capabilityId: string) => mockDecide(capabilityId),
   }),
 }));
@@ -224,6 +231,7 @@ const initialBrief = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockResolved = true;
   mockUseFloorPlanning.mockReturnValue({
     data: {
       zones: [
@@ -284,7 +292,7 @@ describe('OVLM-A — canonical overview.live_map DENY wins over a permissive leg
     // not merely stop rendering it.
     expect(mockUseFloorPlanning).toHaveBeenLastCalledWith(false);
     expect(mockUseOccupancy).toHaveBeenLastCalledWith(false);
-    expect(mockUseIdleAlerts).toHaveBeenLastCalledWith(false);
+    expect(mockUseIdleAlerts).not.toHaveBeenCalled();
     expect(mockUseProblemCenter).toHaveBeenLastCalledWith(false);
     expect(mockUseOrderPool).toHaveBeenLastCalledWith(false);
   });
@@ -303,7 +311,7 @@ describe('OVLM-A — canonical overview.live_map DENY wins over a permissive leg
     expect(mockUseWmsLiveActivity).toHaveBeenLastCalledWith(false);
     expect(mockUseFloorPlanning).toHaveBeenLastCalledWith(false);
     expect(mockUseOccupancy).toHaveBeenLastCalledWith(false);
-    expect(mockUseIdleAlerts).toHaveBeenLastCalledWith(false);
+    expect(mockUseIdleAlerts).not.toHaveBeenCalled();
     expect(mockUseProblemCenter).toHaveBeenLastCalledWith(false);
     expect(mockUseOrderPool).toHaveBeenLastCalledWith(false);
   });
@@ -334,7 +342,7 @@ describe('OVLM-B — canonical overview.live_map ALLOW wins over a restrictive l
     // P0-A3-2 CORRECTION: an allowance must actually acquire floor geometry.
     expect(mockUseFloorPlanning).toHaveBeenLastCalledWith(true);
     expect(mockUseOccupancy).toHaveBeenLastCalledWith(true);
-    expect(mockUseIdleAlerts).toHaveBeenLastCalledWith(true);
+    expect(mockUseIdleAlerts).not.toHaveBeenCalled();
     expect(mockUseProblemCenter).toHaveBeenLastCalledWith(true);
     expect(mockUseOrderPool).toHaveBeenLastCalledWith(true);
   });
@@ -350,7 +358,7 @@ describe('OVLM-B — canonical overview.live_map ALLOW wins over a restrictive l
     expect(mockUseWmsLiveActivity).toHaveBeenLastCalledWith(true);
     expect(mockUseFloorPlanning).toHaveBeenLastCalledWith(true);
     expect(mockUseOccupancy).toHaveBeenLastCalledWith(true);
-    expect(mockUseIdleAlerts).toHaveBeenLastCalledWith(true);
+    expect(mockUseIdleAlerts).not.toHaveBeenCalled();
     expect(mockUseProblemCenter).toHaveBeenLastCalledWith(true);
     expect(mockUseOrderPool).toHaveBeenLastCalledWith(true);
   });
@@ -380,9 +388,9 @@ describe('GH1176 — warehouse root at (0,0) with no positioned operational loca
     expect(screen.getByTestId('map-content').querySelector('[data-testid="live-map"]')).toBeNull();
     expect(screen.getByText('Map your warehouse')).toBeInTheDocument();
     expect(mockUseFloorPlanning).toHaveBeenLastCalledWith(true);
-    // Occupancy, idle alerts and problem locations all require a usable floor.
+    // Occupancy and problem locations require a usable floor; idle alerts are retired.
     expect(mockUseOccupancy).toHaveBeenLastCalledWith(false);
-    expect(mockUseIdleAlerts).toHaveBeenLastCalledWith(false);
+    expect(mockUseIdleAlerts).not.toHaveBeenCalled();
     expect(mockUseProblemCenter).toHaveBeenLastCalledWith(false);
   });
 });
@@ -416,5 +424,132 @@ describe('OVLM-C — teaser required-tier metadata derives from AccessDecision, 
       requiredTier: 'scale',
     });
     expect(mockNavigate).toHaveBeenCalledWith('/settings/billing');
+  });
+});
+
+
+describe('W6 availability — consolidated Overview', () => {
+  beforeEach(() => {
+    mockTier = 'growth';
+    mockDecide = () => ALLOW;
+  });
+
+  it('fails closed while commercial resolution is pending', () => {
+    mockResolved = false;
+    render(<OverviewPageFT2 />);
+
+    expect(screen.queryByTestId('live-map')).toBeNull();
+
+    for (const hook of [
+      mockUseFloorPlanning,
+      mockUseOccupancy,
+      mockUseWmsLiveActivity,
+      mockUseProblemCenter,
+      mockUseOrderPool,
+    ]) {
+      expect(hook).toHaveBeenLastCalledWith(false);
+      expect(hook).not.toHaveBeenCalledWith(true);
+    }
+
+    expect(mockUseIdleAlerts).not.toHaveBeenCalled();
+    expect(mockEmit.mock.calls.some(
+      ([event]) => event === 'upgrade_prompt.shown',
+    )).toBe(false);
+  });
+
+  it('preserves available non-spatial intelligence without a floor', () => {
+    mockUseFloorPlanning.mockReturnValue({
+      data: { zones: [] },
+      isLoading: false,
+      isError: false,
+      refetch: mockFloorPlanningRefetch,
+    });
+
+    const activity = mockUseWmsLiveActivity();
+
+    mockUseWmsLiveActivity.mockReturnValue({
+      ...activity,
+      data: {
+        ...activity.data,
+        receiveAtDock: [{ location_code: 'RECEIVE-1', units: 7 }],
+      },
+    });
+
+    render(<OverviewPageFT2 />);
+
+    expect(screen.queryByTestId('live-map')).toBeNull();
+    expect(screen.getByText('Map your warehouse')).toBeVisible();
+    expect(screen.getByTestId('pulse-prop')).toHaveTextContent('present');
+    expect(screen.getByTestId('morning-brief-prop')).toHaveTextContent('present');
+
+    const props = mockOverviewModuleFT2.mock.calls.at(-1)![0];
+
+    expect(props.operationsPulse).toMatchObject({
+      inbound: { receiveAtDockUnits: 7 },
+    });
+
+    expect(mockUseWmsLiveActivity).toHaveBeenLastCalledWith(true);
+    expect(mockUseOrderPool).toHaveBeenLastCalledWith(true);
+    expect(mockUseOccupancy).toHaveBeenLastCalledWith(false);
+  });
+
+  it('allows partial floor setup without requiring all locations to be positioned', () => {
+    mockUseFloorPlanning.mockReturnValue({
+      data: {
+        zones: [
+          {
+            location_code: 'PLACED',
+            type: 'bin',
+            active: true,
+            position_x: 1,
+            position_y: 1,
+          },
+          {
+            location_code: 'UNPLACED',
+            type: 'bin',
+            active: true,
+            position_x: null,
+            position_y: null,
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+      refetch: mockFloorPlanningRefetch,
+    });
+
+    render(<OverviewPageFT2 />);
+
+    expect(screen.getByTestId('live-map')).toBeVisible();
+    expect(screen.queryByText('Map your warehouse')).toBeNull();
+    expect(mockUseOccupancy).toHaveBeenLastCalledWith(true);
+
+    for (const name of ['Stock', 'Operations', 'Layout', 'Needs attention']) {
+      const button = screen.getByRole('button', { name, exact: true });
+      fireEvent.click(button);
+      expect(button).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByTestId('live-map')).toBeVisible();
+    }
+  });
+
+  it('distinguishes initial floor failure from an unconfigured warehouse', () => {
+    mockUseFloorPlanning.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      refetch: mockFloorPlanningRefetch,
+    });
+
+    render(<OverviewPageFT2 />);
+
+    expect(screen.getByText("We couldn't load your floor.")).toBeVisible();
+    expect(screen.queryByText('Map your warehouse')).toBeNull();
+    expect(screen.queryByTestId('live-map')).toBeNull();
+
+    fireEvent.click(screen.getByText('Retry', { exact: true }));
+    expect(mockFloorPlanningRefetch).toHaveBeenCalledTimes(1);
+
+    expect(mockUseOccupancy).toHaveBeenLastCalledWith(false);
+    expect(screen.getByTestId('pulse-prop')).toHaveTextContent('present');
   });
 });

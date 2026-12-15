@@ -24,14 +24,15 @@ function readCode(): string {
 }
 
 describe('ProductsModuleFT2 — shared screen architecture', () => {
-  it('imports OperationalContextShell', () => {
-    expect(readCode()).toMatch(
-      /\bimport\s+(?:type\s+)?\{[^}]*\bOperationalContextShell\b[^}]*\}\s*from\s*['"][^'"]+['"]/
+  it('contains no retired dashboard map composition', () => {
+    expect(readCode()).not.toMatch(
+      /mapContent|<OperationalContextShell|<IsometricCanvas/
     );
   });
 
-  it('renders <OperationalContextShell', () => {
-    expect(readCode()).toMatch(/<OperationalContextShell\b/);
+  it('retains the canonical Inventory state surface', () => {
+    expect(readCode()).toMatch(/<InventoryStateRail/);
+    expect(readCode()).toMatch(/!suppressInventoryState/);
   });
 
   it('does not keep the retired fixed 280px rail', () => {

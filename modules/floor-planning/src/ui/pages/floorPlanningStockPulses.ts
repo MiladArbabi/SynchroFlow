@@ -1,0 +1,81 @@
+// SF-UX-ISOMETRIC-MAP-INTEGRITY-001 Package 3 — MI-D10 / MI-D12.
+//
+// Compact, ephemeral hover previews for the Floor Planning map. A preview is a
+// glance: full address, on-hand / available, and at most three product names
+// (matching products first while a product search is active). It never
+// carries a table — the persistent, searchable, interactive selection is the
+// Location rail, so the selected location gets no preview at all.
+import {
+  aggregateRackStock,
+  formatLocationAddress,
+  rackLevelIndex,
+  productDisplayName,
+  normalizeProductQuery,
+  variantMatchesProductQuery,
+} from '@lasyncro/shared';
+import type { LocationPulse, LocationStockDetail, WarehouseZone } from '@lasyncro/shared/ui';
+
+const PREVIEW_LIMIT = 3;
+
+export function floorPlanningHoverPulses(
+  zones: readonly WarehouseZone[],
+  inspection: Readonly<Record<string, LocationStockDetail>> | undefined,
+  options: { selectedCode: string | null; query: string | null },
+): Record<string, LocationPulse> {
+  const pulses: Record<string, LocationPulse> = {};
+  if (!inspection) return pulses;
+  const query = normalizeProductQuery(options.query);
+  // MI-D16/D18 (Package 4): a rack with addressable levels previews its
+  // aggregate (own record + each level once); each level previews itself.
+  const levelIndex = rackLevelIndex(zones);
+  const targets: Array<{ code: string; levelRow?: string }> = [];
+  for (const zone of zones) {
+    if (zone.type !== 'bin' || zone.position_x == null || zone.position_y == null) continue;
+    targets.push({ code: zone.location_code });
+    for (const level of levelIndex.get(zone.location_code) ?? []) {
+      targets.push({ code: level.code, levelRow: `${level.level} of ${zone.rack_levels}` });
+    }
+  }
+  for (const { code, levelRow } of targets) {
+    if (code === options.selectedCode) continue;
+    const title = formatLocationAddress(code, zones);
+    const levels = levelIndex.get(code);
+    const levelRows = levelRow ? [{ label: 'Level', value: levelRow }] : [];
+    if (levels?.length) {
+      const agg = aggregateRackStock(code, zones, inspection);
+      const levelSummary = `${levels.length} addressable${agg.unknownCodes.length ? ` · ${agg.unknownCodes.length} unknown` : ''}`;
+      pulses[code] = agg.on_hand_quantity == null
+        ? { title, rows: [{ label: 'Stock', value: 'Unknown' }, { label: 'Levels', value: levelSummary }] }
+        : { title, rows: [
+          { label: 'On hand', value: String(agg.on_hand_quantity) },
+          { label: 'Available', value: String(agg.available_quantity) },
+          { label: 'Levels', value: levelSummary },
+        ] };
+      continue;
+    }
+    const detail = inspection[code];
+    if (!detail) {
+      pulses[code] = { title, rows: [...levelRows, { label: 'Stock', value: 'Unknown' }] };
+      continue;
+    }
+    const ordered = query
+      ? [...detail.variants].sort((a, b) =>
+        Number(variantMatchesProductQuery(b, query)) - Number(variantMatchesProductQuery(a, query)))
+      : detail.variants;
+    pulses[code] = {
+      title,
+      rows: [
+        ...levelRows,
+        { label: 'On hand', value: String(detail.on_hand_quantity) },
+        { label: 'Available', value: String(detail.available_quantity) },
+      ],
+      preview: ordered.slice(0, PREVIEW_LIMIT).map((variant) => ({
+        label: productDisplayName(variant),
+        value: String(variant.on_hand_quantity),
+        tone: variant.on_hand_quantity < 0 || variant.available_quantity < 0 ? 'critical' as const : 'muted' as const,
+      })),
+      previewRemainder: Math.max(0, detail.variants.length - PREVIEW_LIMIT),
+    };
+  }
+  return pulses;
+}

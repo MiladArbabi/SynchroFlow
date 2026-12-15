@@ -48,6 +48,11 @@ export function validateGeometry(input: Geometry, current: Geometry = {}): void 
     && (typeof levels !== 'number' || !Number.isInteger(levels) || levels < 1 || levels > 20)) {
     throw new GeometryValidationError('rack_levels must be null or an integer from 1 to 20');
   }
+  const position = input.rack_level;
+  if (position !== undefined && position !== null
+    && (typeof position !== 'number' || !Number.isInteger(position) || position < 1 || position > 20)) {
+    throw new GeometryValidationError('rack_level must be null or an integer from 1 to 20');
+  }
 }
 
 /** Add in integer millimetres so decimal translations do not gain float noise. */

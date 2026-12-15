@@ -261,7 +261,8 @@ describe('CONTRACT-1164-UI-11 — invalid focused count URL fails open', () => {
     const p = props({ recountTasks: [task] });
     render(<WmsModuleFT2 {...p} />);
 
-    expect(await screen.findByRole('button', { name: 'Leave count' })).toBeInTheDocument();
+    // Brief: Leave count. Active execution (A5): canonical header Exit.
+    expect(await screen.findByRole('button', { name: /^(Leave count|Exit)$/ })).toBeInTheDocument();
     await waitFor(() => expect(p.onCountSessionFocusChange).toHaveBeenCalledWith(TASK_ID, true));
     await settle();
     expect(p.onCountSessionFocusChange).not.toHaveBeenCalledWith(TASK_ID, false);

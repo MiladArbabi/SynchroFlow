@@ -9,7 +9,7 @@ import { ScanBarcode } from 'lucide-react';
 
 export function ScannerField({
   value, onChange, onSubmit, placeholder, ariaLabel, disabled = false, loading = false, error = false,
-  statusLabel, inputRef: externalRef, testId,
+  statusLabel, inputRef: externalRef, testId, allowEmptySubmit = false,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -23,6 +23,8 @@ export function ScannerField({
   statusLabel?: string;
   inputRef?: Ref<HTMLInputElement>;
   testId?: string;
+  /** Use when the workflow gives explicit feedback for an empty scan. */
+  allowEmptySubmit?: boolean;
 }) {
   const localRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -59,7 +61,7 @@ export function ScannerField({
           if (e.key !== 'Enter') return;
           e.preventDefault(); e.stopPropagation();
           const v = value.trim();
-          if (v && !disabled) onSubmit(v);
+          if ((v || allowEmptySubmit) && !disabled) onSubmit(v);
         }}
         sx={{ minWidth: 0, '& .MuiInputBase-input': { fontSize: 16, color: 'var(--ink)', '&::placeholder': { color: 'var(--ink-4)', opacity: 1 } } }}
       />

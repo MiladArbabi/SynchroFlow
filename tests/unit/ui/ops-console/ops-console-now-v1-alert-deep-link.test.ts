@@ -74,7 +74,7 @@ describe('NOW V1 routing contract — alertDeepLink()', () => {
       entity_type: 'order', entity_id: orderId }));
     expect(link?.label).toBe('Problem Center');
     const url = new URL(link!.route, 'https://local.test');
-    expect(url.pathname).toBe('/problem-center');
+    expect(url.pathname).toBe('/warehouse/problem-center');
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
       orderId, parcelId, exceptionKey: key, shippingKind: 'carrier_attention',
     });
