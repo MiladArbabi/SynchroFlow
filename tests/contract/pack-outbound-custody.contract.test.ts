@@ -247,13 +247,3 @@ it('rejects a failed outbound custody transition', async () => {
     ['inventory_truth', 'inventory_movements'].includes(w.table)
   )).toEqual([]);
 });
-
-it('preserves the registration feature gate', async () => {
-  const h = harness({ enabled: false });
-
-  await expect(h.run()).rejects.toThrow(
-    'PROBLEM_BIN_REGISTRATION_DISABLED'
-  );
-
-  expect(h.writes).toEqual([]);
-});

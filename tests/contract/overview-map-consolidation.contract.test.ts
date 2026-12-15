@@ -67,9 +67,21 @@ describe('SF-UX-MAP-CONSOLIDATION-001 dashboard map boundary', () => {
       'modules/floor-planning/src/ui/pages/FloorPlanningModuleFT2.tsx',
       'modules/wms/src/ui/pages/PickSessionPage.tsx',
       'modules/wms/src/ui/pages/StowSessionPage.tsx',
-      'modules/wms/src/ui/pages/FreeStowSessionPage.tsx',
       'apps/frontend/src/pages/problem-center/ReplacementFinderPanels.tsx',
       'apps/frontend/src/pages/display/WmsDisplayPage.tsx',
     ]) expect(source(relative)).toContain('<IsometricCanvas');
+
+    const freeStow = source(
+      'modules/wms/src/ui/pages/FreeStowSessionPage.tsx'
+    );
+    expect(freeStow).toContain('<StowFloorMap');
+    expect(freeStow).toContain("from './StowSessionPage.js'");
+
+    const sharedMap = source(
+      'modules/wms/src/ui/pages/StowSessionPage.tsx'
+    );
+    expect(sharedMap).toContain('export function StowFloorMap');
+    expect(sharedMap.split('export function StowFloorMap')[1])
+      .toContain('<IsometricCanvas');
   });
 });
