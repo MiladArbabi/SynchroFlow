@@ -240,7 +240,7 @@ async function blockedBy(trx:any, blocker:number, count:number, fresh = false) {
  const deadline=Date.now()+10000;
  for(;;){
   // PostgreSQL caches pg_stat_activity per transaction; newly authenticated writers must be visible.
-  if(fresh) await trx.raw('SELECT pg_stat_clear_snapshot()');
+  await trx.raw('SELECT pg_stat_clear_snapshot()');
   const r=await trx.raw('WITH RECURSIVE waiting(pid) AS (SELECT pid FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)) UNION SELECT a.pid FROM pg_stat_activity a JOIN waiting w ON w.pid = ANY(pg_blocking_pids(a.pid))) SELECT count(DISTINCT pid)::int AS n FROM waiting',[blocker]);
   if(r.rows[0].n>=count){
    if(fresh){
