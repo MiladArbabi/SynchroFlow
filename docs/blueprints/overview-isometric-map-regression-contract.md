@@ -1,3 +1,10 @@
+> **L1 release status — 2026-12-16:** CERT-01 and CERT-02 complete.
+> PR #1368 merged and production SHA `112fa890c9c264627d28e9ae706dee8cf003ae2e`
+> deployed successfully. Earlier pending-release statements are historical.
+> See the authoritative certification record at
+> `docs/evidence/launch-readiness/l1/certification.md`.
+> Deferred verification obligations remain binding.
+
 # SF-UX-MAP-CONSOLIDATION-001 — regression contract / RED
 
 Status: proposed engineering regression contract for the owner-ratified [W1–W6 decisions](overview-isometric-map-decision-contract.md). Dispositions below implement those decisions; they do not amend them. Source baseline: `a727f02d662f4adac5387de0cb51cdf99b8e7295`. No production implementation is claimed.

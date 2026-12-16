@@ -92,6 +92,12 @@ When mutation is authorized:
 
 **Documentation edits.** Follow DOC-01's deterministic pattern; fail rather than duplicate. A blank `git diff --check` does not prove content was written, so verify content directly. Untracked files are invisible to `git diff`; prove they exist with `git status --short`.
 
+**Phase and milestone closure.** Apply DOC-01 and CLOSE-01 to every
+launch phase and milestone. Reconcile authoritative documentation and
+merchant-facing Help content, preserve evidence and report outstanding
+housekeeping obligations before requesting closure. Do not interpret
+CERT-01 or CERT-02 as permission to advance past HOUSEKEEPING.
+
 ## 5. Database and environment facts
 
 - The canonical local environment is root `./.env`, which defines `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGMIGRATION_USER` and `PGMIGRATION_PASSWORD`. Do not assume `DATABASE_URL` exists.
