@@ -52,9 +52,11 @@ const TYPE_LABEL: Record<string, string> = {
 };
 
 export default function GlobalReplacementFinderDialog({
-  onClose, onEnterContext,
+  onClose, onEnterContext, onBack,
 }: {
   onClose: () => void;
+  /** L1.3 FS-D13: Back returns to the Free Scan launcher (global entry only). */
+  onBack?: () => void;
   onEnterContext: (context: ReplacementContext) => void;
 }) {
   const [scan, setScan] = useState('');
@@ -83,9 +85,10 @@ export default function GlobalReplacementFinderDialog({
     <EntityDetailModal
       entityId="global-replacement-finder"
       onClose={onClose}
+      parentNavigation={onBack ? { label: 'Free Scan', onNavigate: () => { if (!busy) onBack(); } } : undefined}
       title="Find Replacement"
       subtitle="Scan a product barcode to locate matching stock."
-      maxWidth="xl"
+      maxWidth="md"
       footerActions={
         <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end' }}>
           <ActionButton tone="secondary" onClick={onClose}>Close</ActionButton>

@@ -23,7 +23,7 @@
 // successful no-floor remain owned by inventory-live-map-commercial-access.
 
 import React from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 
 const mockNavigate = jest.fn();
 const mockCanvas = jest.fn();
@@ -37,12 +37,13 @@ jest.mock('react-router-dom', () => ({
   Navigate: () => null,
 }));
 
-jest.mock('@lasyncro/products', () => ({
-  ProductsModuleFT2: (props: Record<string, unknown>) => {
+jest.mock('../../../../modules/products/src/ui/pages/ProductsModuleFT2', () => ({
+  __esModule: true,
+  default: (props: Record<string, unknown>) => {
     mockModule(props);
     return <div data-testid="products-module-ft2">{props.mapContent as React.ReactNode}</div>;
   },
-}), { virtual: true });
+}));
 
 jest.mock('@lasyncro/shared/ui', () => ({
   __esModule: true,
@@ -167,87 +168,12 @@ function lastModuleProps(): Record<string, any> {
   return mockModule.mock.calls[mockModule.mock.calls.length - 1][0];
 }
 
-function lastCanvasProps(): Record<string, any> {
-  expect(mockCanvas).toHaveBeenCalled();
-  return mockCanvas.mock.calls[mockCanvas.mock.calls.length - 1][0];
-}
-
-/** No occupancy fact is fabricated for the canvas while occupancy is not ready. */
-function expectNoFabricatedInspection() {
-  const props = lastCanvasProps();
-  const size = (value: unknown) => (value instanceof Set ? value.size : 0);
-  expect(size(props.knownOccupancyLocationCodes)).toBe(0);
-  expect(size(props.inspectableLocationCodes)).toBe(0);
-  expect(Object.keys(props.locationPulseByCode ?? {})).toHaveLength(0);
-}
-
 beforeEach(() => {
   jest.clearAllMocks();
   mockFloorState = FLOOR_READY();
   mockOccupancyState = OCCUPANCY_READY();
   mockOperatorState = OPERATOR_READY();
   mockSnapshotState = SNAPSHOT_READY();
-});
-
-describe('Inventory fallbacks — floor geometry', () => {
-  it('A. floor LOADING shows "Checking your floor…", never the no-floor setup state', () => {
-    mockFloorState = { data: undefined, isLoading: true, isError: false, refetch: mockFloorRefetch };
-    render(<ProductsFT2Page />);
-
-    expect(screen.getByText('Checking your floor…')).toBeInTheDocument();
-    expect(screen.queryByText(SETUP_COPY)).toBeNull();
-    expect(screen.queryByText('Map the floor')).toBeNull();
-  });
-
-  it('B. floor ERROR shows "Warehouse map unavailable" with Retry → floorPlanning.refetch()', () => {
-    mockFloorState = { data: undefined, isLoading: false, isError: true, refetch: mockFloorRefetch };
-    render(<ProductsFT2Page />);
-
-    expect(screen.getByText('Warehouse map unavailable')).toBeInTheDocument();
-    expect(screen.queryByText(SETUP_COPY)).toBeNull();
-
-    act(() => { fireEvent.click(screen.getByRole('button', { name: /retry/i })); });
-    expect(mockFloorRefetch).toHaveBeenCalledTimes(1);
-  });
-
-  it('C. floor SUCCESS with no operational floor keeps the existing setup state', () => {
-    mockFloorState = { data: { zones: [] }, isLoading: false, isError: false, refetch: mockFloorRefetch };
-    render(<ProductsFT2Page />);
-
-    expect(screen.getByText(SETUP_COPY)).toBeInTheDocument();
-    expect(screen.queryByText('Checking your floor…')).toBeNull();
-    expect(screen.queryByText('Warehouse map unavailable')).toBeNull();
-  });
-});
-
-describe('Inventory fallbacks — inventory locations (occupancy)', () => {
-  it('D. occupancy LOADING keeps geometry, says "Loading inventory locations…", fabricates nothing', () => {
-    mockOccupancyState = {
-      data: undefined, isLoading: true, isPending: true, isError: false, isSuccess: false, refetch: mockOccupancyRefetch,
-    };
-    render(<ProductsFT2Page />);
-
-    expect(screen.getByTestId('isometric-canvas')).toBeInTheDocument();
-    expect(lastCanvasProps().zones).toBe(mockPlacedZones);
-    expectNoFabricatedInspection();
-    expect(screen.getByText('Loading inventory locations…')).toBeInTheDocument();
-    expect(screen.queryByText(SETUP_COPY)).toBeNull();
-  });
-
-  it('E. occupancy ERROR keeps geometry, says "Inventory locations unavailable", Retry → occupancyQuery.refetch()', () => {
-    mockOccupancyState = {
-      data: undefined, isLoading: false, isPending: false, isError: true, isSuccess: false, refetch: mockOccupancyRefetch,
-    };
-    render(<ProductsFT2Page />);
-
-    expect(screen.getByTestId('isometric-canvas')).toBeInTheDocument();
-    expectNoFabricatedInspection();
-    expect(screen.getByText('Inventory locations unavailable')).toBeInTheDocument();
-    expect(screen.queryByText(SETUP_COPY)).toBeNull();
-
-    act(() => { fireEvent.click(screen.getByRole('button', { name: /retry/i })); });
-    expect(mockOccupancyRefetch).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe('Inventory fallbacks — Inventory state (operator summary)', () => {
@@ -257,14 +183,15 @@ describe('Inventory fallbacks — Inventory state (operator summary)', () => {
     expect(lastModuleProps().inventoryStateStatus).toBe('ready');
   });
 
-  it('F. summary LOADING → status loading; the page is not replaced and the map stays', () => {
+  it('F. summary LOADING → status loading; inventory intelligence remains mounted', () => {
     mockOperatorState = {
       data: undefined, isLoading: true, isPending: true, isError: false, isSuccess: false, refetch: mockOperatorRefetch,
     };
     render(<ProductsFT2Page />);
 
     expect(lastModuleProps().inventoryStateStatus).toBe('loading');
-    expect(screen.getByTestId('isometric-canvas')).toBeInTheDocument();
+    expect(screen.getByTestId('products-module-ft2')).toBeInTheDocument();
+    expect(mockCanvas).not.toHaveBeenCalled();
     expect(screen.queryByText(SNAPSHOT_LOADING_COPY)).toBeNull();
   });
 
@@ -276,7 +203,8 @@ describe('Inventory fallbacks — Inventory state (operator summary)', () => {
 
     const props = lastModuleProps();
     expect(props.inventoryStateStatus).toBe('error');
-    expect(screen.getByTestId('isometric-canvas')).toBeInTheDocument();
+    expect(screen.getByTestId('products-module-ft2')).toBeInTheDocument();
+    expect(mockCanvas).not.toHaveBeenCalled();
 
     expect(typeof props.onRetryInventoryState).toBe('function');
     act(() => { props.onRetryInventoryState(); });
@@ -298,7 +226,8 @@ describe('Inventory fallbacks — FT2 snapshot never takes down independent surf
 
     expect(screen.queryByText(SNAPSHOT_LOADING_COPY)).toBeNull();
     expect(screen.getByTestId('products-module-ft2')).toBeInTheDocument();
-    expect(screen.getByTestId('isometric-canvas')).toBeInTheDocument();
+    expect(screen.getByTestId('products-module-ft2')).toBeInTheDocument();
+    expect(mockCanvas).not.toHaveBeenCalled();
   });
 
   it('I. snapshot ERROR: the Inventory view stays mounted, no permanent loading copy', () => {
@@ -309,7 +238,8 @@ describe('Inventory fallbacks — FT2 snapshot never takes down independent surf
 
     expect(screen.queryByText(SNAPSHOT_LOADING_COPY)).toBeNull();
     expect(screen.getByTestId('products-module-ft2')).toBeInTheDocument();
-    expect(screen.getByTestId('isometric-canvas')).toBeInTheDocument();
+    expect(screen.getByTestId('products-module-ft2')).toBeInTheDocument();
+    expect(mockCanvas).not.toHaveBeenCalled();
     expect(lastModuleProps().inventoryState).toBeDefined();
   });
 });
@@ -320,56 +250,15 @@ describe('Inventory fallbacks — FT2 snapshot never takes down independent surf
 // contract only; browser certification measures the real rectangles.
 // ---------------------------------------------------------------------------
 
-function statusOverlayFor(copy: string): HTMLElement {
-  const overlay = screen.getByText(copy).closest('[role="status"]') as HTMLElement | null;
-  expect(overlay).not.toBeNull();
-  return overlay!;
-}
 
-function expectTopRightOverlayOverMap(overlay: HTMLElement) {
-  const cs = window.getComputedStyle(overlay);
-  expect(cs.getPropertyValue('position')).toBe('absolute');
-  expect(['', 'auto']).not.toContain(cs.getPropertyValue('top'));
-  expect(['', 'auto']).not.toContain(cs.getPropertyValue('right'));
-  expect(['', 'auto']).toContain(cs.getPropertyValue('left'));
-
-  // An overlay inside the map box, alongside — not replacing — the geometry.
-  const mapBox = overlay.parentElement!;
-  expect(mapBox.contains(screen.getByTestId('isometric-canvas'))).toBe(true);
-}
-
-describe('Inventory fallbacks — inventory-location status overlay position', () => {
-  it('occupancy LOADING overlay is anchored top-right over the kept map', () => {
-    mockOccupancyState = {
-      data: undefined, isLoading: true, isPending: true, isError: false, isSuccess: false, refetch: mockOccupancyRefetch,
-    };
-    render(<ProductsFT2Page />);
-
-    expectTopRightOverlayOverMap(statusOverlayFor('Loading inventory locations…'));
-  });
-
-  it('occupancy ERROR overlay is anchored top-right, and its Retry still refetches', () => {
-    mockOccupancyState = {
-      data: undefined, isLoading: false, isPending: false, isError: true, isSuccess: false, refetch: mockOccupancyRefetch,
-    };
-    render(<ProductsFT2Page />);
-
-    const overlay = statusOverlayFor('Inventory locations unavailable');
-    expectTopRightOverlayOverMap(overlay);
-
-    act(() => { fireEvent.click(within(overlay).getByRole('button', { name: /retry/i })); });
-    expect(mockOccupancyRefetch).toHaveBeenCalledTimes(1);
-  });
-});
-
-
-it('S4 retains cached canonical stock after refresh failure and qualifies the stock colours', () => {
-  mockOccupancyState = { ...OCCUPANCY_READY(), isError: true };
+it('preserves canonical inventory quantities without the dashboard map', () => {
   render(<ProductsFT2Page />);
-  expect(screen.getByText('Inventory refresh failed · showing last loaded data.')).toBeVisible();
-  expect(lastCanvasProps().locationPulseByCode['A-01'].qualification).toBe('Last loaded stock quantities');
-  expect(lastCanvasProps().locationPulseByCode['A-01'].rows).toContainEqual({ label: 'On hand', value: '4' });
-  expect(screen.queryByText(/Indicative stock levels/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /retry/i }));
-  expect(mockOccupancyRefetch).toHaveBeenCalledTimes(1);
+  expect(lastModuleProps().inventoryState).toMatchObject({
+    onHandUnits: 4,
+    availableUnits: 4,
+    reservedUnits: 0,
+    hasInventoryTruth: true,
+  });
+  expect(lastModuleProps().mapContent).toBeUndefined();
+  expect(mockCanvas).not.toHaveBeenCalled();
 });

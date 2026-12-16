@@ -9,7 +9,7 @@
 // states, by OverviewModuleFT2.ov-v1-operations-pulse.test.tsx (A), and
 // were removed here as duplicates.
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import OverviewModuleFT2, { type OverviewModuleFT2Props } from '../../../../modules/overview/src/ui/pages/OverviewModuleFT2';
 import { LiveMapTeaser } from '../../../../apps/frontend/src/components/LiveMapTeaser';
 
@@ -44,18 +44,12 @@ describe('Overview Live Intelligence teaser parity', () => {
   });
 });
 
-describe('CROSS-SCREEN-UX-01: Overview header Export utility', () => {
-  it('renders Export → only when supplied and fires onExport, never an onNavigate context route', () => {
-    const onExport = jest.fn();
-    const onNavigate = jest.fn();
-    const { unmount } = render(<OverviewModuleFT2 {...props} onNavigate={onNavigate} />);
-    expect(screen.queryByRole('button', { name: 'Export →' })).toBeNull();
-    unmount();
-
-    render(<OverviewModuleFT2 {...props} onNavigate={onNavigate} onExport={onExport} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Export →' }));
-
-    expect(onExport).toHaveBeenCalledTimes(1);
-    expect(onNavigate).not.toHaveBeenCalled();
+// L1.2 RP-D07 / OD-3: the CROSS-SCREEN-UX-01 header "Export →" utility was
+// retired in favour of the global TopNav Reports launcher (covered by
+// TopnavbarContent.global-reports-l12). The module no longer accepts onExport.
+describe('L1.2 RP-D07: Overview header has no Export utility', () => {
+  it('renders no Export action in the Overview header', () => {
+    render(<OverviewModuleFT2 {...props} onNavigate={jest.fn()} />);
+    expect(screen.queryByRole('button', { name: /export/i })).toBeNull();
   });
 });

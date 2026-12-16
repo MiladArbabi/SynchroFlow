@@ -39,10 +39,9 @@ export type QuarantineReason = (typeof QUARANTINE_REASONS)[number];
  * transaction, tenant GUC and projection GUC.
  */
 
-export const PROBLEM_BIN_QUARANTINE_FLAG = 'PROBLEM_BIN_QUARANTINE_ENABLED';
-export function isProblemBinQuarantineEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env[PROBLEM_BIN_QUARANTINE_FLAG] === 'true';
-}
+// The legacy quarantine mutation endpoints are retired. Existing custody is
+// still recoverable through the outcome and resolution authorities.
+export const isProblemBinQuarantineEnabled = (): boolean => false;
 
 export type ProblemBinError = Error & { statusCode: number; errorCode: string };
 export function problemBinError(code: string, statusCode = 409, message = code): ProblemBinError {
@@ -87,7 +86,6 @@ export interface ProblemBinQuarantineInput {
 }
 
 export async function quarantineUnitToProblemBin(trx: Knex.Transaction, input: ProblemBinQuarantineInput) {
-  if (!isProblemBinQuarantineEnabled()) throw problemBinError('PROBLEM_BIN_QUARANTINE_DISABLED');
   const { shopId, actorId, lasyncroUnitId, problemBinScan, deviceEventId, quarantineReason, adapter } = input;
   if (!(QUARANTINE_REASONS as readonly string[]).includes(quarantineReason)) {
     throw problemBinError('PROBLEM_BIN_QUARANTINE_REASON_REQUIRED', 400);

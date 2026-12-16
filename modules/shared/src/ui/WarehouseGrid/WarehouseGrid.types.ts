@@ -31,6 +31,8 @@ export interface WarehouseLocation {
   orientation: number;
   /** Vertical shelf levels — drives 3D rack height */
   rack_levels: number | null;
+  /** Package 4: addressable level of the parent rack (0268); null = not a level. */
+  rack_level?: number | null;
   /** Operational zone — drives colour coding */
   zone_type: WarehouseZoneType | null;
 }
@@ -66,6 +68,9 @@ export interface LocationStockVariant {
   sku: string | null;
   product_title: string | null;
   variant_title: string | null;
+  /** MI-D08 — supplier EAN/UPC and laSyncro LSP- barcode, for contextual product search. */
+  barcode?: string | null;
+  lasyncro_barcode?: string | null;
   on_hand_quantity: number;
   available_quantity: number;
   reserved_quantity: number;

@@ -47,7 +47,7 @@ function renderRail(extra: Record<string, unknown>) {
   render(
     <MemoryRouter>
       <ProductsModuleFT2
-        {...({ ...BASE_PROPS, mapContent: <div data-testid="map-surface" />, ...extra } as unknown as ProductsModuleFT2Props)}
+        {...({ ...BASE_PROPS, ...extra } as unknown as ProductsModuleFT2Props)}
       />
     </MemoryRouter>
   );

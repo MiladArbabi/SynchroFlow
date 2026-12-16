@@ -251,7 +251,7 @@ function Problems({ state, days, select }: { state: V1HistoricalBlocks['problems
       </Box>
       {data.products_total > 2 && <Box component="button" type="button" onClick={(e) => select({ kind: 'products' }, e.currentTarget)} sx={{ ...button, ...action, p: 0, fontSize: 12, alignSelf: 'flex-start' }}>+{formatCount(data.products_total - 2)} more products</Box>}
     </> : <RequestState state={state} />}
-    <Typography component={Link} to="/problem-center" sx={footerLink}>Open Problem Center →</Typography>
+    <Typography component={Link} to="/warehouse/problem-center" sx={footerLink}>Open Problem Center →</Typography>
   </Region>;
 }
 
@@ -338,7 +338,7 @@ function DetailsContent({ selection, historical, live, locale }: { selection: Se
         <Typography sx={text}>{formatCount(p.count)} problems recorded · last {window.days} days</Typography>
       </Box>)}
       {selection.kind === 'products' && all.products_total > rows.length && <Typography sx={text}>Showing {rows.length} of {formatCount(all.products_total)} products</Typography>}
-      <Typography component={Link} to="/problem-center" sx={link}>Open Problem Center →</Typography>
+      <Typography component={Link} to="/warehouse/problem-center" sx={link}>Open Problem Center →</Typography>
     </>;
   }
   if (historical.team.status !== 'ready') return <RequestState state={historical.team} />;
@@ -436,7 +436,7 @@ function CastButton() {
   const [busy, setBusy]   = useState(false);
 
   const buildUrl = (raw: string) =>
-    `${window.location.origin}/wms/analytics/display?token=${encodeURIComponent(raw)}`;
+    `${window.location.origin}/warehouse/analytics/display?token=${encodeURIComponent(raw)}`;
 
   const provisionToken = async (): Promise<string> => {
     const { data } = await axiosInstance.post('/api/v1/wms/analytics/display-tokens', { label: 'Cast display' });

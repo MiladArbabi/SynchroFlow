@@ -499,15 +499,14 @@ export async function confirmPackScan(
   let reverifiedPackedUnit = false;
   // SF-PACK-REPLACEMENT-RECOVERY-001: a verified replacement acquisition is
   // custody of this batch line, like Pick lineage (exact) or settlement.
-  const cyclesEnabled = process.env.PACK_EXCEPTION_CYCLES_ENABLED === 'true';
-  const acquisitionCustodySql = cyclesEnabled ? `
+  const acquisitionCustodySql = `
       UNION ALL
       SELECT CASE WHEN au.exact_scanned THEN 'pick_lineage' ELSE 'pick_settlement' END AS kind
       FROM pack_replacement_acquisition_units au
       JOIN pack_replacement_acquisitions a ON a.shop_id = au.shop_id AND a.operation_id = au.operation_id
       WHERE au.shop_id = ? AND au.lasyncro_unit_id = ?
         AND a.pick_batch_id = ? AND a.lasyncro_line_item_id = ?
-        AND a.lasyncro_variant_id = ?` : '';
+        AND a.lasyncro_variant_id = ?`;
   if (lasyncroUnitId) {
     const recovered = await trx('orders')
       .where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId })
@@ -547,9 +546,7 @@ export async function confirmPackScan(
       [
         shopId, lasyncroUnitId, pickBatchId, lasyncroLineItemId, lasyncroVariantId,
         shopId, lasyncroUnitId, pickBatchId, lasyncroLineItemId, lasyncroVariantId,
-        ...(cyclesEnabled
-          ? [shopId, lasyncroUnitId, pickBatchId, lasyncroLineItemId, lasyncroVariantId]
-          : []),
+        shopId, lasyncroUnitId, pickBatchId, lasyncroLineItemId, lasyncroVariantId,
       ]
     );
     const kinds: string[] = custody.rows.map((r: { kind: string }) => r.kind);
@@ -751,7 +748,6 @@ export async function confirmPackScan(
                 'unit_id', iu.lasyncro_unit_id
               ))
         )
-      ${cyclesEnabled ? `
       UNION
       SELECT iu.lasyncro_unit_id, iu.id
       FROM pack_replacement_acquisition_units au
@@ -759,12 +755,12 @@ export async function confirmPackScan(
       JOIN inventory_units iu ON iu.shop_id = au.shop_id AND iu.lasyncro_unit_id = au.lasyncro_unit_id
       WHERE au.shop_id = ? AND a.pick_batch_id = ? AND a.lasyncro_line_item_id = ?
         AND au.exact_scanned IS FALSE
-        AND iu.lasyncro_variant_id = ? AND iu.status = 'picked' AND iu.label_printed_at IS NULL` : ''}
+        AND iu.lasyncro_variant_id = ? AND iu.status = 'picked' AND iu.label_printed_at IS NULL
       ORDER BY 2
       LIMIT ?
       `,
       [shopId, pickBatchId, lasyncroLineItemId, lasyncroVariantId,
-        ...(cyclesEnabled ? [shopId, pickBatchId, lasyncroLineItemId, lasyncroVariantId] : []),
+        shopId, pickBatchId, lasyncroLineItemId, lasyncroVariantId,
         quantityConfirmed]
     );
     const ids: string[] = settled.rows.map((r: { lasyncro_unit_id: string }) => r.lasyncro_unit_id);

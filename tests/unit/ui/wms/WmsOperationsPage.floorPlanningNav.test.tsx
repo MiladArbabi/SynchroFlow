@@ -2,7 +2,7 @@
 //
 // Regression coverage for the page-level navigation wiring that failed
 // live: "Set up bins" in the zero-bin Reconcile Inventory dialog must
-// navigate the app to /floor-planning?tab=setup&view=canvas.
+// navigate the app to /warehouse/floor-planning?tab=setup&view=canvas.
 //
 // RecountFreshNoBins.test.tsx (same directory) only proves the
 // presentational RecountEmptyState invokes whatever onSetupBinsClick
@@ -143,7 +143,7 @@ jest.mock('@lasyncro/wms', () => {
   };
 });
 
-/** Sentinel for the /floor-planning route — exposes the query string the
+/** Sentinel for the canonical /warehouse/floor-planning route — exposes the query string the
  *  page actually navigated with, so the test can assert exact params
  *  rather than merely "some navigation happened". */
 function FloorPlanningSentinel() {
@@ -160,7 +160,7 @@ function renderAtWms() {
     <MemoryRouter initialEntries={['/wms']}>
       <Routes>
         <Route path="/wms" element={<WmsOperationsPage />} />
-        <Route path="/floor-planning" element={<FloorPlanningSentinel />} />
+        <Route path="/warehouse/floor-planning" element={<FloorPlanningSentinel />} />
       </Routes>
     </MemoryRouter>, { wrapper: alertsQueryWrapper() });
 }
@@ -179,7 +179,7 @@ describe('WmsOperationsPage — RECOUNT-FRESH-NOBINS-40 Set up bins navigation',
     });
   });
 
-  test('clicking "Set up bins" swaps the rendered route to /floor-planning?tab=setup&view=canvas', async () => {
+  test('clicking "Set up bins" swaps the rendered route to /warehouse/floor-planning?tab=setup&view=canvas', async () => {
     renderAtWms();
 
     // Sanity: we are on the WMS page.

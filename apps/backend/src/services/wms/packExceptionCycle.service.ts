@@ -35,9 +35,6 @@ export async function startPackShortageRecovery(trx: Knex.Transaction, input: {
     throw packExceptionError('PACK_SHORTAGE_SCOPE_INVALID');
   }
 
-  if (process.env.PACK_EXCEPTION_CYCLES_ENABLED !== 'true') {
-    throw packExceptionError('PACK_EXCEPTION_DEPENDENCIES_REQUIRED');
-  }
 
   [taskId, deviceEventId].forEach(assertPackEventId);
   await requireProblemCenterAccess(trx, shopId, actorId, false);
@@ -95,7 +92,6 @@ async function appendPackExceptionSourceInternal(
   input: PackExceptionCreationInput,
   problemTaskId?: string
 ) {
-  if (process.env.PACK_EXCEPTION_CYCLES_ENABLED !== 'true') throw packExceptionError('PACK_EXCEPTION_DEPENDENCIES_REQUIRED');
   const { shopId, actorId, batchId, orderId, lineId, sourceExceptionId, deviceEventId } = input;
   [batchId, orderId, lineId, sourceExceptionId, deviceEventId].forEach(assertPackEventId);
   const defectLsu = input.defectLsu;

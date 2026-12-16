@@ -157,7 +157,7 @@ describe('GH-1245 — own in_progress Receive resumes the existing job', () => {
     fireEvent.click(screen.getByRole('button', { name: /resume receive/i }));
 
     await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith(`/wms?receiveJobId=${EXISTING_JOB_ID}`);
+      expect(mockNavigate).toHaveBeenCalledWith(`/warehouse/operations?receiveJobId=${EXISTING_JOB_ID}`);
     });
     expectNoDispatchSideEffects(props);
   });
@@ -248,7 +248,7 @@ describe('GH-1245 — action=receive deep-link uses the same job-aware decision'
     const props = renderDeepLink(basePo());
 
     await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith(`/wms?receiveJobId=${EXISTING_JOB_ID}`);
+      expect(mockNavigate).toHaveBeenCalledWith(`/warehouse/operations?receiveJobId=${EXISTING_JOB_ID}`);
     });
     expect(mockNavigate).toHaveBeenCalledTimes(1);
     expectNoDispatchSideEffects(props);
@@ -347,7 +347,7 @@ describe('GH-1245 — deep-link waits for authenticated identity hydration', () 
     view.rerender(moduleAt(RECEIVE_DEEP_LINK, { ...props, currentUserId: CURRENT_USER_ID }));
 
     await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith(`/wms?receiveJobId=${EXISTING_JOB_ID}`);
+      expect(mockNavigate).toHaveBeenCalledWith(`/warehouse/operations?receiveJobId=${EXISTING_JOB_ID}`);
     });
     expect(mockNavigate).toHaveBeenCalledTimes(1);
     expectNoDispatchSideEffects(props);

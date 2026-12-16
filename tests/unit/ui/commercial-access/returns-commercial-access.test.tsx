@@ -73,9 +73,6 @@ jest.mock('pages/finances/useReturns', () => ({
   useReturns: () => mockUseReturns(),
 }));
 
-jest.mock('components/ExportDrawer', () => ({
-  ExportDrawer: () => null,
-}));
 
 // PlanGate is rendered transparently here ON PURPOSE. These tests must fail
 // because the page still *depends* on it for the commercial decision, not
@@ -216,6 +213,12 @@ describe('RET-E1 — Core tenant, canonical returns.analysis DENY', () => {
     expect(screen.getByText('Total refunds')).toBeInTheDocument();
     expect(screen.getByText('Restock rate')).toBeInTheDocument();
     expect(screen.getByText('Revenue refunded')).toBeInTheDocument();
+  });
+
+  it('RP-D15: renders no contextual Export CTA (TopNav Reports is canonical)', () => {
+    render(<ReturnsOverviewPage />);
+    expect(screen.queryByText(/^Export/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /export/i })).toBeNull();
   });
 
   it('EXPECTED RED: real correlation acquisition is DISABLED', () => {

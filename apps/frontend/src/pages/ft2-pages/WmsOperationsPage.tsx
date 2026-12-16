@@ -1,17 +1,18 @@
 import { setWarehouseScannerBusy } from '../../utils/warehouseScannerOwnership';
+import { useFreeScanExecution } from '../../runtime/freeScan/freeScanExecutionContext';
+import CountSetupWithContext from '../wms/CountSetupWithContext';
+import { freeScanAffectedKeys } from '../../runtime/freeScan/operationRefreshKeys';
+import { QueryClientContext } from '@tanstack/react-query';
+import { originOwner, restoreFreeScanOrigin, takeFreeScanOrigin } from '../../runtime/freeScan/freeScanOrigin';
+import { addReturnLine, completeReturnJob, fetchReturnJob, processReturnLine } from '../returns/returnIntakeApi';
+import { createRecountTask, fetchRecountAssignees, fetchRecountPreview } from '../wms/recountSetupApi';
 import { createRecountRecovery } from '../wms/recountRecoveryApi';
 import type { RecountRecovery } from '../../../../../modules/wms/src/ui/recountPendingRecovery';
-import { resolvePendingProblemBinOperation } from '../../../../../modules/wms/src/ui/problemBinPendingRecovery';
-import { resolveProblemBinOutcome } from '../wms/problemBinApi';
-import { createPhysicalPresenceAdapter, getProblemBinRegistrationOutcome } from '../wms/problemBinApi';
-import { readPendingFreeStow, submitFreeStowOperation, recoverFreeStowOperation, resolvePendingFreeStowOperation, type FreeStowRecovery } from '../../../../../modules/wms/src/ui/freeStowPendingRecovery';
-import { previewFreeStow, placeFreeStow, getFreeStowOutcome, resolveFreeStowOutcome } from '../wms/freeStowApi';
 import { getSessionGeneration } from 'utils/authStore';
-import { readPendingProblemBin, recoverProblemBinOperation, type ProblemBinRecovery } from '@lasyncro/wms';
 import { readPendingPick, withPickPendingLock, savePendingPick, clearPendingPick, matchesPickReceipt, pickOutcomeSelector, isUncertainPickOutcome, type PickReceipt } from '@lasyncro/wms';
 /* eslint-disable @typescript-eslint/no-unused-vars */
 // apps/frontend/src/pages/ft2-pages/WmsOperationsPage.tsx
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { 
   WmsModuleFT2, 
   useOfflineScanQueue, 
@@ -222,123 +223,25 @@ export default function WmsOperationsPage() {
       }
     };
   },[problemScopeKey,problemAuthGeneration,user?.shop_id,currentUserId]);
-  const physicalPresence = useMemo(() => {
-    if (!user?.shop_id || !currentUserId) return undefined;
-    const token = problemScopeRef.current.token;
-    return createPhysicalPresenceAdapter(problemScopeKey, problemAuthGeneration,
-      () => problemHostMounted.current && problemScopeRef.current.token === token &&
-        getSessionGeneration() === problemAuthGeneration);
-  }, [problemScopeKey, user?.shop_id, currentUserId, problemAuthGeneration]);
-
-  const problemBinRecovery = useMemo<ProblemBinRecovery>(() => {
-    const scope = { shopId: Number(user?.shop_id), userId: Number(currentUserId) };
-    const token = problemScopeRef.current.token;
-    const current = () => problemHostMounted.current && problemScopeRef.current.token === token && getSessionGeneration() === problemAuthGeneration;
-    const retired = async (): Promise<never> => { throw new Error('Use the physical presence registry.'); };
-    return {
-      scopeKey: `${problemScopeKey}:${problemAuthGeneration}`,
-      writesEnabled: false,
-      registration: { preview: retired, submit: retired },
-      read: () => { if (!current()) throw new Error('Account changed. Reopen Problem Bin recovery.'); return readPendingProblemBin(scope); },
-      submit: retired,
-      probeConnection: async()=>{
-        if(!current()||!navigator.onLine)
-          throw new Error('Connection unavailable.');
-
-        // Read-only connectivity probe. This ID is never submitted.
-        const id=crypto.randomUUID();
-        const result=await getProblemBinRegistrationOutcome(id) as {
-          status?:string;operation_identity?:string
-        };
-
-        if(!current()||!navigator.onLine
-          ||result?.status!=='unresolved'
-          ||result.operation_identity!==id)
-          throw new Error('Connection could not be verified.');
-      },
-      resolve: options=>resolvePendingProblemBinOperation(
-        scope,resolveProblemBinOutcome,current,
-        {...options,retainNoncommitment:false}
-      ),
-      check: () => recoverProblemBinOperation(scope, readPendingProblemBin(scope)?.version === 2 ? getProblemBinRegistrationOutcome : getProblemBinOperationOutcome, current),
-    };
-  }, [problemScopeKey, user?.shop_id, currentUserId, problemAuthGeneration]);
-
-  const freeStowReadyKey = `${problemScopeKey}:${problemAuthGeneration}`;
-  const [freeStowReadiness,setFreeStowReadiness] = useState<{key:string;enabled:boolean}|null>(null);
-  const freeStowReady = freeStowReadiness?.key === freeStowReadyKey && freeStowReadiness.enabled;
-  const freeStowAccess = useRef(false);
-  freeStowAccess.current = freeStowReady && ['owner','admin','operator'].includes(userRole);
-
+  // L1.3 FS-D35/D36 — Free Stow, Problem Bin and physical presence are the
+  // persistent shell owner's authorities, shared with global Free Scan. This
+  // page only consumes them and keeps readiness probing alive while mounted.
+  const freeScan = useFreeScanExecution();
+  const registerFreeScanConsumer = freeScan?.registerConsumer;
+  useEffect(() => registerFreeScanConsumer?.(), [registerFreeScanConsumer]);
+  const freeScanAuthorities = freeScan?.authorities;
+  // L1.3 OD-1/FS-D48: a Count entered from Free Scan returns to the
+  // originating screen once its explicit exit has cleared the count identity.
+  // Owner-fenced; every other exit is unchanged.
+  const countTaskIdParam = searchParams.get('countTaskId');
+  const previousCountTaskId = useRef(countTaskIdParam);
   useEffect(() => {
-    let active = true;
-    let inFlight = false;
-    let retry = true;
-    const probe = async () => {
-      if (!active || inFlight || !retry || !navigator.onLine) return;
-      inFlight = true;
-      try {
-        const result = await previewFreeStow();
-        if (active && getSessionGeneration() === problemAuthGeneration) {
-          setFreeStowReadiness({key:freeStowReadyKey,enabled:result.enabled === true});
-          retry = false;
-        }
-      } catch {
-        if (active) setFreeStowReadiness({key:freeStowReadyKey,enabled:false});
-      } finally { inFlight = false; }
-    };
-    void probe();
-    const online = () => { void probe(); };
-    window.addEventListener('online',online);
-    const timer = window.setInterval(online,5000);
-    return () => {
-      active = false;
-      window.removeEventListener('online',online);
-      window.clearInterval(timer);
-    };
-  },[freeStowReadyKey,problemAuthGeneration]);
-  const freeStowRecovery = useMemo<FreeStowRecovery>(() => {
-    const scope = { shopId: Number(user?.shop_id), userId: Number(currentUserId) };
-    const token = problemScopeRef.current.token;
-    const current = () => problemHostMounted.current && problemScopeRef.current.token === token && getSessionGeneration() === problemAuthGeneration;
-    const allowed = freeStowReady && ['owner', 'admin', 'operator'].includes(userRole);
-    return {
-      scopeKey: `${problemScopeKey}:${problemAuthGeneration}`, writesEnabled: allowed,
-      read: () => { if (!current()) throw new Error('Account changed.'); return readPendingFreeStow(scope); },
-      preview: async input => { if (!current() || !allowed) throw new Error('Free Stow unavailable.'); const result = await previewFreeStow(input); if (!current()) throw new Error('Account changed.'); return result; },
-      probeConnection: async () => {
-        if (!current()) throw new Error('Account changed.');
-        const result = await previewFreeStow();
-        if (!current()) throw new Error('Account changed.');
-        setFreeStowReadiness({key:freeStowReadyKey,enabled:result.enabled === true});
-      },
-      submit: async (body,replacement,observe) => {
-        if (!current() || !freeStowAccess.current || !navigator.onLine) throw new Error('Free Stow unavailable.');
-        const operation_id = crypto.randomUUID();
-        const pending = 'mode' in body
-          ? { version: 2 as const, ...scope, body: { ...body, operation_id } }
-          : { version: 1 as const, ...scope, body: { ...body, operation_id } };
-        const confirmed = await submitFreeStowOperation(pending, async request => {
-          observe?.(pending);
-          if (!current() || !freeStowAccess.current || !navigator.onLine) throw new Error('Free Stow unavailable.');
-          return placeFreeStow(request);
-        }, getFreeStowOutcome, current, replacement
-          ? {pending:replacement,resolve:resolveFreeStowOutcome}
-          : undefined);
-        if (current()) void refetch();
-        return confirmed;
-      },
-      check: () => recoverFreeStowOperation(scope, getFreeStowOutcome, current),
-      resolve: async options => {
-        const outcome = await resolvePendingFreeStowOperation(
-          scope, resolveFreeStowOutcome, current,
-          {...options,retainNoncommitment:true}
-        );
-        if (current() && outcome.status === 'recorded') void refetch();
-        return outcome;
-      },
-    };
-  }, [problemScopeKey, problemAuthGeneration, freeStowReady, userRole, user?.shop_id, currentUserId, refetch]);
+    const previous = previousCountTaskId.current;
+    previousCountTaskId.current = countTaskIdParam;
+    if (!previous || countTaskIdParam) return;
+    const origin = takeFreeScanOrigin(`count:${previous}`, originOwner(user?.shop_id, currentUserId));
+    if (origin) restoreFreeScanOrigin(navigate, origin);
+  }, [countTaskIdParam, navigate, user?.shop_id, currentUserId]);
 
   const canReleaseBatch = userRole === 'owner' || userRole === 'admin';
   // WMS-OPS-LIFECYCLE-IA-02 — AuthContext user.role is the only role input:
@@ -590,6 +493,13 @@ export default function WmsOperationsPage() {
     await refetchOpeningInventory?.();
   }, [refetchOpeningInventory]);
 
+  // MI-D07: confirmed inventory changes refresh every map's authorities.
+  // Same tolerant read as the Free Scan host (FS-D49): no client, no refresh.
+  const queryClient = useContext(QueryClientContext);
+  const refreshCommittedInventory = useCallback((kind: 'count_commit' | 'opening_cutover') => {
+    freeScanAffectedKeys({ kind }).forEach(queryKey => { void queryClient?.invalidateQueries({ queryKey: [...queryKey] }); });
+  }, [queryClient]);
+
   const handleApproveOpeningInventoryCutover = useCallback(async (acceptPhysicalTruth: boolean, comparisonToken?: string) => {
     setOpeningCutoverSubmitting(true);
     setOpeningCutoverError(null);
@@ -598,6 +508,7 @@ export default function WmsOperationsPage() {
         accept_physical_truth: acceptPhysicalTruth,
         ...(comparisonToken ? { comparison_token: comparisonToken } : {}),
       });
+      refreshCommittedInventory('opening_cutover');
       refetch();
     } catch (err) {
       const message = (err as { response?: { data?: { error?: unknown } } })
@@ -612,7 +523,7 @@ export default function WmsOperationsPage() {
       // Refresh after every attempt so a persisted failed/complete state shows.
       await fetchOpeningInventory();
     }
-  }, [refetch, fetchOpeningInventory]);
+  }, [refetch, fetchOpeningInventory, refreshCommittedInventory]);
 
   const handleCountFinished = useCallback((label: string) => {
     setFinishedCountLabel(label);
@@ -1428,17 +1339,8 @@ export default function WmsOperationsPage() {
     []
   );
 
-  const handleFetchCountingPreview = useCallback(async () => {
-    const { data } = await axiosInstance.get(
-      '/api/v1/wms/recount-tasks/preview'
-    );
-    return data.bins ?? [];
-  }, []);
-
-  const handleFetchCountingAssignees = useCallback(async () => {
-    const { data } = await axiosInstance.get('/api/v1/operators/team');
-    return data.operators ?? [];
-  }, []);
+  const handleFetchCountingPreview = fetchRecountPreview;
+  const handleFetchCountingAssignees = fetchRecountAssignees;
 
   const handleCreateCountingTask = useCallback(async (input: {
     scope: 'location' | 'locations' | 'suggested';
@@ -1447,7 +1349,7 @@ export default function WmsOperationsPage() {
     assigned_to?: number | null;
     notes?: string;
   }) => {
-    const response = await axiosInstance.post('/api/v1/wms/recount-tasks', input);
+    const createdTaskId = await createRecountTask(input);
     refetch();
 
     // GH-1201 — a creator who may count the new task (unassigned, or assigned
@@ -1455,10 +1357,9 @@ export default function WmsOperationsPage() {
     // the dispatch choice is the just-persisted submitted assignment (create
     // does not return it). Ordinary recount: countTaskId only — never
     // warehouseFocus. Entry never claims; Claim & Start Count stays explicit.
-    const createdTaskId: unknown = response?.data?.task?.recount_task_id;
     const assignedTo = input.assigned_to ?? null;
     const creatorOwnsEntry = assignedTo === null || assignedTo === currentUserId;
-    if (creatorOwnsEntry && typeof createdTaskId === 'string' && createdTaskId) {
+    if (creatorOwnsEntry && createdTaskId) {
       setSearchParams({ countTaskId: createdTaskId }, { replace: true });
     }
   }, [refetch, currentUserId, setSearchParams]);
@@ -1494,7 +1395,7 @@ export default function WmsOperationsPage() {
   // window.history.pushState/replaceState and never notifies the active
   // <Routes> tree, so the rendered page never actually changes.
   const handleSetupBinsClick = useCallback(() => {
-    navigate('/floor-planning?tab=setup&view=canvas');
+    navigate('/warehouse/floor-planning?tab=setup&view=canvas');
   }, [navigate]);
 
   // RECOUNT-CLAIM-ABANDONED-131
@@ -1563,11 +1464,12 @@ export default function WmsOperationsPage() {
   const handleCommitRecount = useCallback(async (taskId: string) => {
     try {
       const { data } = await axiosInstance.post(`/api/v1/wms/recount-tasks/${taskId}/commit`);
+      refreshCommittedInventory('count_commit');
       return data;
     } finally {
       refetch();
     }
-  }, [refetch]);
+  }, [refetch, refreshCommittedInventory]);
 
   // #1164: opening inventory discovery — the server anchors the line to the
   // task's frozen bin, so no location is sent.
@@ -1592,35 +1494,6 @@ export default function WmsOperationsPage() {
   // STOW-SPLIT-01 — stow no longer reports quantity shortfalls from a separate
   // confirmation screen. Unit-placement failures remain scanner failures and
   // do not create an exception through the retired bulk-stow callback.
-
-  const handleFetchReturnJob = async (returnJobId: string) => {
-    const { data } = await axiosInstance.get(`/api/v1/modules/returns/jobs/${returnJobId}`);
-    return data.data;
-  };
-
-  const handleAddReturnLine = async (returnJobId: string, input: { scannedValue: string; quantityReceived: number; itemCondition: string; conditionNotes?: string }) => {
-    await axiosInstance.post(`/api/v1/modules/returns/jobs/${returnJobId}/lines`, {
-      scanned_value: input.scannedValue,
-      quantity_received: input.quantityReceived,
-      item_condition: input.itemCondition,
-      condition_notes: input.conditionNotes,
-    });
-  };
-
-  const handleProcessReturnLine = async (returnJobId: string, input: { lineId: string; itemCondition: string; quantityReceived: number; conditionNotes?: string }) => {
-    await axiosInstance.patch(`/api/v1/modules/returns/jobs/${returnJobId}/lines/${input.lineId}`, {
-      item_condition: input.itemCondition,
-      quantity_received: input.quantityReceived,
-      condition_notes: input.conditionNotes,
-    });
-  };
-
-  const handleCompleteReturnJob = async (returnJobId: string, input: { returnReason?: string; returnNotes?: string }) => {
-    await axiosInstance.post(`/api/v1/modules/returns/jobs/${returnJobId}/complete`, {
-      return_reason: input.returnReason,
-      return_notes: input.returnNotes,
-    });
-  };
 
   // GH-1245 — Receive handoff hold. Rendered only before the module has ever
   // mounted for this page instance and only while the requested job is
@@ -1746,7 +1619,11 @@ export default function WmsOperationsPage() {
       isOpsConsoleOpen={isOpsConsoleOpen}
       hideLocalFreeScan={userRole === 'owner' || userRole === 'admin'}
       requestedFreeScanMode={searchParams.get('freeScanMode')}
-      freeStowRecoveryReady={freeStowReadiness?.key === freeStowReadyKey}
+      freeStowRecoveryReady={freeScanAuthorities?.freeStowRecoveryReady ?? false}
+      onStartFreeScanExecution={freeScan?.start}
+      renderCountSetup={(countSetupProps) => <CountSetupWithContext {...countSetupProps} />}
+      // FS-D47: entry modals own the scanner as well as executions.
+      externalExecutionActive={Boolean(freeScan?.scannerOwned)}
       onScannerBusyChange={setWarehouseScannerBusy}
       onFreeScanRequestHandled={() => setSearchParams(previous => {
         const next = new URLSearchParams(previous);
@@ -1983,9 +1860,9 @@ export default function WmsOperationsPage() {
       onClaimStowTask={handleClaimStowTask}
       onConfirmStow={handleConfirmStow}
       onQuarantineStow={quarantineStowUnit}
-      physicalPresence={physicalPresence}
-      problemBinRecovery={problemBinRecovery}
-      freeStowRecovery={freeStowRecovery}
+      physicalPresence={freeScanAuthorities?.physicalPresence}
+      problemBinRecovery={freeScanAuthorities?.problemBinRecovery}
+      freeStowRecovery={freeScanAuthorities?.freeStowRecovery}
       onResolveProblemBin={resolveProblemBin}
       onFetchStowTasks={handleFetchStowTasks}
       onFetchStowPlacements={handleFetchStowPlacements}
@@ -1994,10 +1871,10 @@ export default function WmsOperationsPage() {
       canAssignStow={canAssignStow}
       onFetchStowAssignees={handleFetchCountingAssignees}
       onAssignStowTask={handleAssignStowTask}
-      onFetchReturnJob={handleFetchReturnJob}
-      onAddReturnLine={handleAddReturnLine}
-      onProcessReturnLine={handleProcessReturnLine}
-      onCompleteReturnJob={handleCompleteReturnJob}
+      onFetchReturnJob={fetchReturnJob}
+      onAddReturnLine={addReturnLine}
+      onProcessReturnLine={processReturnLine}
+      onCompleteReturnJob={completeReturnJob}
       openingInventory={openingInventory}
       canApproveOpeningInventoryCutover={canApproveOpeningInventoryCutover}
       openingInventoryCutoverSubmitting={openingCutoverSubmitting}

@@ -78,7 +78,7 @@ function renderPage() {
         <EntitlementsProvider>
           <Routes>
             <Route path="/problem-center" element={<ProblemCenterPage />} />
-            <Route path="/wms" element={<Where />} />
+            <Route path="/warehouse/operations" element={<Where />} />
           </Routes>
         </EntitlementsProvider>
       </MemoryRouter>
@@ -178,7 +178,7 @@ it('auto check → Confirm → next exception selected, resolution notice surviv
   expect(screen.getByTestId('pc-resolved-notice')).toHaveTextContent('#1796064603427162586'); // notice survives the poll
   expect(screen.queryByTestId('where')).toBeNull(); // still in Problem Center — no navigation happened
   fireEvent.click(within(screen.getByTestId('pc-resolved-notice')).getByRole('button', { name: 'Open in Pack' }));
-  expect(screen.getByTestId('where')).toHaveTextContent(`/wms?packBatchId=${BATCH}`);
+  expect(screen.getByTestId('where')).toHaveTextContent(`/warehouse/operations?packBatchId=${BATCH}`); // 2M.10: canonical Operations (2M.6)
   expect(screen.getByTestId('where').textContent).not.toContain('packOrderId');
   expect(mockPost).toHaveBeenCalledTimes(2);
 });

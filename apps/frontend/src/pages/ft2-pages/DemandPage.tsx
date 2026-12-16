@@ -6,8 +6,6 @@ import { useDemand } from '../products/useDemand';
 import { useEntitlements } from '../../contexts/EntitlementsContext';
 import { useExchangeRates } from '../../hooks/useExchangeRates';
 import { CommercialGate } from '../../components/CommercialGate';
-import { ModuleTabBar } from '../../components/ModuleTabBar';
-import { INVENTORY_MODULE_TABS } from './inventoryModuleTabs';
 
 export default function DemandPage() {
   const { state: { isOpsConsoleOpen } } = useConfig();
@@ -26,7 +24,6 @@ export default function DemandPage() {
     // canonical demand.forecasting capability (Growth+) — same behaviour,
     // decision now comes from the shared commercial adapter.
     <CommercialGate capabilityId="demand.forecasting">
-      <ModuleTabBar tabs={INVENTORY_MODULE_TABS} />
       <DemandModuleFT2
         data={data ?? null}
         isLoading={isLoading}

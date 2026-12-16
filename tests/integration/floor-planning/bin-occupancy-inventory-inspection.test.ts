@@ -154,7 +154,7 @@ async function seedWarehouse(shopId: number, binCodes: string[]): Promise<string
 
 async function seedVariant(
   shopId: number,
-  opts: { sku: string | null; variantTitle: string | null; productTitle: string | null }
+  opts: { sku: string | null; variantTitle: string | null; productTitle: string | null; barcode?: string | null; lasyncroBarcode?: string | null }
 ): Promise<string> {
   const productId = crypto.randomUUID();
   const variantId = crypto.randomUUID();
@@ -174,6 +174,8 @@ async function seedVariant(
       shop_id: shopId,
       sku: opts.sku,
       title: opts.variantTitle,
+      barcode: opts.barcode ?? null,
+      lasyncro_barcode: opts.lasyncroBarcode ?? null,
       unit_cost: '5.00',
       status: 'active',
     });
@@ -227,7 +229,7 @@ describe('INVENTORY INTELLIGENCE RED-C — occupancy route carries additive inve
 
     await seedWarehouse(shopA, [POSITIVE_A, ZERO_A, PHANTOM_A, METADATA_A, NEVER_USED_A]);
 
-    v.a = await seedVariant(shopA, { sku: 'REDC-SKU-A', variantTitle: 'Variant A', productTitle: 'Product A' });
+    v.a = await seedVariant(shopA, { sku: 'REDC-SKU-A', variantTitle: 'Variant A', productTitle: 'Product A', barcode: '0123456789012', lasyncroBarcode: 'LSP-REDC0001' });
     v.b = await seedVariant(shopA, { sku: 'REDC-SKU-B', variantTitle: 'Variant B', productTitle: 'Product B' });
     v.zero = await seedVariant(shopA, { sku: 'REDC-SKU-ZERO', variantTitle: 'Variant Zero', productTitle: 'Product Zero' });
     v.phantom = await seedVariant(shopA, { sku: 'REDC-SKU-PHANTOM', variantTitle: 'Variant Phantom', productTitle: 'Product Phantom' });
@@ -329,6 +331,8 @@ describe('INVENTORY INTELLIGENCE RED-C — occupancy route carries additive inve
           sku: 'REDC-SKU-A',
           product_title: 'Product A',
           variant_title: 'Variant A',
+          barcode: '0123456789012',
+          lasyncro_barcode: 'LSP-REDC0001',
           on_hand_quantity: 8,
           available_quantity: 5,
           reserved_quantity: 3,
@@ -338,6 +342,8 @@ describe('INVENTORY INTELLIGENCE RED-C — occupancy route carries additive inve
           sku: 'REDC-SKU-B',
           product_title: 'Product B',
           variant_title: 'Variant B',
+          barcode: null,
+          lasyncro_barcode: null,
           on_hand_quantity: 4,
           available_quantity: 4,
           reserved_quantity: 0,
@@ -377,6 +383,8 @@ describe('INVENTORY INTELLIGENCE RED-C — occupancy route carries additive inve
         sku: null,
         product_title: null,
         variant_title: null,
+        barcode: null,
+        lasyncro_barcode: null,
         on_hand_quantity: 3,
         available_quantity: 3,
         reserved_quantity: 0,

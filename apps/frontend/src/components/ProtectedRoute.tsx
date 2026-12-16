@@ -1,9 +1,9 @@
-import { useProblemCenterAccess } from '../pages/problem-center/useProblemCenterAccess';
 // apps/frontend/src/components/ProtectedRoute.tsx
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { Box, CircularProgress } from '@mui/material';
 import { useAuth } from 'contexts/AuthContext';
+import { WAREHOUSE_BROWSER } from '../runtime/warehouseBrowserRoutes';
 
 /**
  * ProtectedRoute
@@ -25,17 +25,19 @@ function isWithin(pathname: string, base: string): boolean {
   return pathname === base || pathname.startsWith(`${base}/`);
 }
 
-function isOperatorAdmitted(pathname: string): boolean {
+export function isOperatorAdmitted(pathname: string): boolean {
   if (isWithin(pathname, '/wms/analytics')) return false;
-  return isWithin(pathname, '/wms') || isWithin(pathname, '/problem-center');
+  return pathname === WAREHOUSE_BROWSER.root ||
+    pathname === WAREHOUSE_BROWSER.operations ||
+    pathname === WAREHOUSE_BROWSER.freeScan ||
+    isWithin(pathname, WAREHOUSE_BROWSER.problemCenter) ||
+    isWithin(pathname, '/wms') || isWithin(pathname, '/problem-center');
 }
 
 // apps/frontend/src/components/ProtectedRoute.tsx
 export default function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isLoggedIn, isLoading, accessToken, user } = useAuth();
   const location = useLocation();
-  const isProblemCenter = isWithin(location.pathname, '/problem-center');
-  const pcAccess = useProblemCenterAccess(isLoggedIn && isProblemCenter);
 
   if (isLoading) {
     return (
@@ -70,16 +72,17 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
    * OPERATOR ROUTE GUARD (WM-31, GH-1222)
    * -------------------------------------
    * Operators are admitted to warehouse execution surfaces only:
-   *   /wms and its descendants, EXCEPT /wms/analytics (owner/admin management)
-   *   /problem-center (operational exception queue)
-   * Everything else redirects to /wms. Role-route UX admission only — backend
+   *   canonical Operations and Free Scan, plus legacy WMS compatibility links
+   *   grant-authorized Problem Center; never canonical Analytics or Floor Planning
+   * Everything else redirects to /warehouse. Role-route UX admission only — backend
    * requireAction remains the authority; no commercial inspection here.
    */
   if (user?.role === 'operator' && !isOperatorAdmitted(location.pathname)) {
-    return <Navigate to="/wms" replace />;
+    return <Navigate to={WAREHOUSE_BROWSER.root} replace />;
   }
 
-  if (isProblemCenter && !pcAccess.resolved) return <Box role="status">Checking Problem Center access…</Box>;
-  if (isProblemCenter && !pcAccess.canAccess) return <Navigate to="/wms" replace />;
+  // Problem Center grant/revocation is page-specific: enforced by
+  // ProblemCenterAccessBoundary inside the persistent shell (2M.8), never here,
+  // so resolving it cannot unmount AuthenticatedAppShell.
   return <>{children}</>;
 };

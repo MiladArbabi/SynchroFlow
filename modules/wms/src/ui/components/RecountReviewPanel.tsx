@@ -1,4 +1,5 @@
 // modules/wms/src/ui/components/RecountReviewPanel.tsx
+import { formatLocationAddress, type AddressableLocation } from '@lasyncro/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, CircularProgress, TextField, Typography } from '@mui/material';
 import { ReceiveCta } from './receive/ReceiveSessionShell.js';
@@ -62,6 +63,8 @@ export type RecountReviewPanelProps = {
   onReviewLine: (taskId: string, lineId: string, body: RecountReviewDecision) => Promise<void>;
   onCommit: (taskId: string) => Promise<RecountCommitResult>;
   onDone: () => void;
+  /** MI-D23 — floor used only to present the hierarchical address. */
+  floorZones?: readonly AddressableLocation[];
 };
 
 const REASONS: Array<[string, string]> = [
@@ -106,7 +109,7 @@ function isUncertain(error: unknown): boolean {
   return status === undefined || status >= 500;
 }
 
-export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine, onCommit, onDone }: RecountReviewPanelProps) {
+export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine, onCommit, onDone, floorZones }: RecountReviewPanelProps) {
   const [lines, setLines] = useState<RecountReviewLine[] | null>(null);
   const [taskStatus, setTaskStatus] = useState<string | null>(null);
   const [reasons, setReasons] = useState<Record<string, string>>({});
@@ -261,7 +264,7 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
           >
             <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
               <Typography sx={{ fontSize: 14, fontWeight: 600, color: 'var(--ink)', minWidth: 0, overflowWrap: 'anywhere' }}>{name}</Typography>
-              <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>{line.location_code}</Typography>
+              <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>{floorZones ? formatLocationAddress(line.location_code, floorZones) : line.location_code}</Typography>
             </Box>
 
             <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', fontSize: 13 }}>

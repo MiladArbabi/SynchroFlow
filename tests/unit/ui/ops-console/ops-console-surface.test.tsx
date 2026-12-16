@@ -120,6 +120,7 @@ jest.mock('hooks/useAppTheme', () => ({
 import { OpsConsoleButton, OpsConsolePanel } from 'components/OpsConsole';
 import { axiosInstance } from 'api/axiosConfig';
 import { ConfigProvider } from 'contexts/ConfigContext';
+import { setWarehouseScannerBusy } from 'utils/warehouseScannerOwnership';
 import useConfig from 'hooks/useConfig';
 
 // SF-CI-EFFICIENCY-002 F: shared shell-child stubs (see __fixtures__/shellStubs).
@@ -911,7 +912,9 @@ describe('top-nav consolidation', () => {
   it('mounts the Ops Console trigger and neither of the two surfaces it replaced', () => {
     const src = topnav();
 
-    expect(src).toMatch(/<OpsConsoleButton alerts=\{allInbox\} \/>/);
+    // MI-D20/D27: the trigger also carries the caller-resolved Locations access
+    // for the TopNav Global Search it renders.
+    expect(src).toMatch(/<OpsConsoleButton\s+alerts=\{allInbox\}/);
 
     // The activation checklist trigger is gone.
     expect(src).not.toMatch(/ActivationChecklist/);
@@ -971,16 +974,18 @@ describe('alert deep-link mapping', () => {
   it('preserves the destination of every alert type that was mapped before', () => {
     // Frozen from the pre-extraction BELL_ROUTE_MAP. A silent destination loss
     // or rename fails here.
+    // L1.1 (2M.6): Warehouse destinations were deliberately renamed to canonical
+    // /warehouse/* routes; legacy server-provided routes are canonicalized at read.
     const EXPECTED: Record<string, { route: string; label: string }> = {
-      wms_pick_exception:      { route: '/problem-center', label: 'Problem Center' },
-      wms_pack_exception:      { route: '/problem-center', label: 'Problem Center' },
-      wms_stow_pending:        { route: '/wms',            label: 'Warehouse' },
-      wms_stow_exception:      { route: '/problem-center', label: 'Problem Center' },
-      wms_batch_ready_to_pack: { route: '/wms',            label: 'Warehouse' },
-      wms_batch_ready_to_ship: { route: '/wms',            label: 'Warehouse' },
-      wms_batch_released:      { route: '/wms',            label: 'Warehouse' },
-      wms_receive_arrived:     { route: '/wms',            label: 'Warehouse' },
-      wms_receive_exception:   { route: '/problem-center', label: 'Problem Center' },
+      wms_pick_exception:      { route: '/warehouse/problem-center', label: 'Problem Center' },
+      wms_pack_exception:      { route: '/warehouse/problem-center', label: 'Problem Center' },
+      wms_stow_pending:        { route: '/warehouse/operations',            label: 'Warehouse' },
+      wms_stow_exception:      { route: '/warehouse/problem-center', label: 'Problem Center' },
+      wms_batch_ready_to_pack: { route: '/warehouse/operations',            label: 'Warehouse' },
+      wms_batch_ready_to_ship: { route: '/warehouse/operations',            label: 'Warehouse' },
+      wms_batch_released:      { route: '/warehouse/operations',            label: 'Warehouse' },
+      wms_receive_arrived:     { route: '/warehouse/operations',            label: 'Warehouse' },
+      wms_receive_exception:   { route: '/warehouse/problem-center', label: 'Problem Center' },
       stockout_risk:           { route: '/suppliers-portal/sourcing', label: 'Sourcing' },
       reorder_warning:         { route: '/suppliers-portal/sourcing', label: 'Sourcing' },
       revenue_at_risk:         { route: '/overview',       label: 'Overview' },
@@ -2085,7 +2090,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
     );
 
     await waitFor(() =>
-      expect(mockNavigate).toHaveBeenCalledWith('/wms?countTaskId=task-self&warehouseFocus=count')
+      expect(mockNavigate).toHaveBeenCalledWith('/warehouse/operations?countTaskId=task-self&warehouseFocus=count')
     );
 
     expect(refresh).toHaveBeenCalledTimes(1);
@@ -2174,7 +2179,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
 
     await waitFor(() =>
       expect(mockNavigate).toHaveBeenCalledWith(
-        '/wms?countTaskId=t-first-open&warehouseFocus=count'
+        '/warehouse/operations?countTaskId=t-first-open&warehouseFocus=count'
       )
     );
 
@@ -2280,7 +2285,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
 
     await waitFor(() =>
       expect(mockNavigate).toHaveBeenCalledWith(
-        '/wms?countTaskId=t-1&warehouseFocus=count'
+        '/warehouse/operations?countTaskId=t-1&warehouseFocus=count'
       )
     );
 
@@ -2322,7 +2327,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
     );
 
     expect(mockNavigate).toHaveBeenCalledWith(
-      '/wms?countTaskId=t-2&warehouseFocus=count'
+      '/warehouse/operations?countTaskId=t-2&warehouseFocus=count'
     );
 
     // Canonical re-read now reports counting.
@@ -2360,8 +2365,8 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
     expect(within(openingRow()).queryByRole('button', { name: /start/i })).toBeNull();
 
     fireEvent.click(within(openingRow()).getByRole('button', { name: /Continue/ }));
-    expect(mockNavigate).toHaveBeenCalledWith('/wms?countTaskId=t-2&warehouseFocus=count');
-    expect(mockNavigate).not.toHaveBeenCalledWith('/wms');
+    expect(mockNavigate).toHaveBeenCalledWith('/warehouse/operations?countTaskId=t-2&warehouseFocus=count');
+    expect(mockNavigate).not.toHaveBeenCalledWith('/warehouse/operations');
     expect(postSpy).not.toHaveBeenCalled();
     expect(screen.queryByTestId('entity-detail-modal')).toBeNull();
   });
@@ -2377,7 +2382,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
       expect(openingRow()).toHaveTextContent('Review required');
 
       fireEvent.click(within(openingRow()).getByRole('button', { name: /Review/ }));
-      expect(mockNavigate).toHaveBeenCalledWith('/wms');
+      expect(mockNavigate).toHaveBeenCalledWith('/warehouse/operations');
       expect(postSpy).not.toHaveBeenCalled();
     }
   );
@@ -2401,7 +2406,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
     expandSetup();
 
     fireEvent.click(within(openingRow()).getByRole('button', { name: /Continue/ }));
-    expect(mockNavigate).toHaveBeenCalledWith('/wms?countTaskId=t-2&warehouseFocus=count');
+    expect(mockNavigate).toHaveBeenCalledWith('/warehouse/operations?countTaskId=t-2&warehouseFocus=count');
     expect(postSpy).not.toHaveBeenCalled();
   });
 
@@ -2415,7 +2420,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
 
     expect(openingRow()).toHaveAttribute('data-status', rowStatus);
     fireEvent.click(within(openingRow()).getByRole('button', { name: cta }));
-    expect(mockNavigate).toHaveBeenCalledWith('/wms');
+    expect(mockNavigate).toHaveBeenCalledWith('/warehouse/operations');
     expect(postSpy).not.toHaveBeenCalled();
   });
 
@@ -2511,7 +2516,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
 
     await waitFor(() =>
       expect(mockNavigate).toHaveBeenCalledWith(
-        '/wms?countTaskId=t-retry&warehouseFocus=count'
+        '/warehouse/operations?countTaskId=t-retry&warehouseFocus=count'
       )
     );
 
@@ -2605,7 +2610,7 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
   }
 
   const trigger = () => screen.getByRole('button', { name: /^Ops Console — / });
-  const searchInput = () => screen.getByLabelText('Search orders, products, SKUs, barcodes, or batches');
+  const searchInput = () => screen.getByLabelText(/^Search orders, products, SKUs, barcodes(?:, locations)?, or batches$/);
   const introPosts = () => postSpy.mock.calls.filter(([url]) => url === INTRO_URL).length;
   const advance = (ms: number) => act(() => { jest.advanceTimersByTime(ms); });
 
@@ -2649,9 +2654,9 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
     expect(screen.getByTestId('ops-row-setup:first-entry-count').compareDocumentPosition(nowRow)
       & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    // Search stays visible but passive.
-    expect(searchInput()).toBeInTheDocument();
-    expect(document.activeElement).not.toBe(searchInput());
+    // MI-D20: Global Search is no longer rail content; it lives in TopNav
+    // (passivity there is covered by the trigger/Spotlight tests below).
+    expect(screen.queryByTestId('ops-global-search-input')).not.toBeInTheDocument();
   });
 
   it('Shopify location unmapped: Choose location is the only setup action; Map and Count stay gated', () => {
@@ -2883,18 +2888,75 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
     expect(document.activeElement).not.toBe(searchInput());
   });
 
-  it('Ctrl+K (non-macOS) while closed opens the console with search focused and suppresses the browser default', () => {
+  // MI-D20 / MI-D21 — Cmd/Ctrl+K focuses the persistent TopNav Global Search;
+  // it no longer opens Ops Console (retired GH-1165 "opens the console").
+  it('Ctrl+K (non-macOS) focuses TopNav search without opening Ops Console and suppresses the browser default', () => {
     renderButton(<OpsConsoleButton alerts={[alert()]} deepLink={deepLink} />);
+    expect(screen.queryByTestId('ops-console')).not.toBeInTheDocument();
 
     const event = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true });
     act(() => { window.dispatchEvent(event); });
 
     expect(event.defaultPrevented).toBe(true);
-    expect(trigger()).toHaveAttribute('aria-expanded', 'true');
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false');
     expect(document.activeElement).toBe(searchInput());
   });
 
-  it('Ctrl+K while already open focuses search; a later manual reopen does not', async () => {
+  // C03 — Cmd/Ctrl+K toggles: a second press closes search (query cleared,
+  // focus released) and a third opens it again.
+  it('Ctrl+K toggles Global Search closed and open again', () => {
+    renderButton(<OpsConsoleButton alerts={[alert()]} deepLink={deepLink} />);
+    const press = () => {
+      const event = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true });
+      act(() => { window.dispatchEvent(event); });
+      return event;
+    };
+    press();
+    expect(document.activeElement).toBe(searchInput());
+    fireEvent.change(searchInput(), { target: { value: 'A-01' } });
+    const closing = press();
+    expect(closing.defaultPrevented).toBe(true);
+    expect(document.activeElement).not.toBe(searchInput());
+    expect(searchInput()).toHaveValue('');
+    press();
+    expect(document.activeElement).toBe(searchInput());
+  });
+
+  it('Global Search is one TopNav instance: opening Ops Console adds no second search input', () => {
+    renderButton(<OpsConsoleButton alerts={[alert()]} deepLink={deepLink} />);
+    fireEvent.click(trigger());
+    expect(screen.getByTestId('ops-console')).toBeInTheDocument();
+    expect(screen.getAllByTestId('ops-global-search-input')).toHaveLength(1);
+    expect(within(screen.getByTestId('ops-console')).queryByTestId('ops-global-search-input')).toBeNull();
+  });
+
+  it('Cmd/Ctrl+K stands down while a conflicting modal is open or a scanner owner is active', () => {
+    renderButton(<OpsConsoleButton alerts={[alert()]} deepLink={deepLink} />);
+    const modal = document.createElement('div');
+    modal.setAttribute('aria-modal', 'true');
+    document.body.appendChild(modal);
+    try {
+      const blocked = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true });
+      act(() => { window.dispatchEvent(blocked); });
+      expect(blocked.defaultPrevented).toBe(false);
+      expect(document.activeElement).not.toBe(searchInput());
+    } finally {
+      modal.remove();
+    }
+
+    act(() => { setWarehouseScannerBusy(true); });
+    try {
+      const scanning = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true });
+      act(() => { window.dispatchEvent(scanning); });
+      expect(scanning.defaultPrevented).toBe(false);
+      expect(document.activeElement).not.toBe(searchInput());
+      expect(searchInput()).toBeDisabled();
+    } finally {
+      act(() => { setWarehouseScannerBusy(false); });
+    }
+  });
+
+  it('Ctrl+K while Ops Console is open focuses search; a later manual reopen does not', async () => {
     renderButton(<OpsConsoleButton alerts={[alert()]} deepLink={deepLink} />);
     fireEvent.click(trigger());
     expect(document.activeElement).not.toBe(searchInput());
@@ -2904,12 +2966,15 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Close Ops Console' }));
     await waitForElementToBeRemoved(() => screen.queryByTestId('ops-console'));
+    // The persistent TopNav input keeps focus until the user leaves it (the
+    // rail no longer unmounts it); a manual reopen must not re-focus it.
+    act(() => { searchInput().blur(); });
     fireEvent.click(trigger());
     expect(screen.getByTestId('ops-console')).toBeInTheDocument();
     expect(document.activeElement).not.toBe(searchInput());
   });
 
-  it('Cmd+K on macOS opens into search; Ctrl+K on macOS is left alone', () => {
+  it('Cmd+K on macOS focuses search; Ctrl+K on macOS is left alone', () => {
     const platform = jest.spyOn(window.navigator, 'platform', 'get').mockReturnValue('MacIntel');
     try {
       renderButton(<OpsConsoleButton alerts={[alert()]} deepLink={deepLink} />);
@@ -2922,6 +2987,7 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
       const cmd = new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true });
       act(() => { window.dispatchEvent(cmd); });
       expect(cmd.defaultPrevented).toBe(true);
+      expect(trigger()).toHaveAttribute('aria-expanded', 'false');
       expect(document.activeElement).toBe(searchInput());
     } finally {
       platform.mockRestore();
@@ -3160,7 +3226,7 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
     renderButton(<OpsConsoleButton alerts={[]} deepLink={deepLink} />);
 
     act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true })); });
-    expect(trigger()).toHaveAttribute('aria-expanded', 'true');
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false');
     expect(document.activeElement).toBe(searchInput());
     expect(anySpotlight()).toBeNull();
     expect(dimmer()).toBeNull();

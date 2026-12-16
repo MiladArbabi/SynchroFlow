@@ -197,11 +197,14 @@ describe('STOW-UX-01 — warehouse map', () => {
     expect(screen.queryByTestId('isometric-canvas-stub')).not.toBeInTheDocument();
   });
 
+  // MI-D23 — directions name the full hierarchical address (shared formatter),
+  // while the scan instruction keeps the scannable identity.
   it('gives textual directions from real geometry, without the warehouse root', async () => {
     renderSession({ floorZones: FLOOR });
     await screen.findByPlaceholderText(ITEM_HINT);
     expect(screen.getByTestId('stow-directions')).toHaveTextContent('Placing into BIN-A');
-    expect(screen.getByTestId('stow-directions')).toHaveTextContent('Found in LANE-1 › SHELF-2');
+    expect(screen.getByTestId('stow-directions')).toHaveTextContent('Address LANE-1-SHELF-2-BIN-A');
+    expect(screen.getByTestId('stow-directions')).not.toHaveTextContent('Found in');
     expect(screen.getByTestId('stow-directions')).not.toHaveTextContent('WH-ROOT');
   });
 
@@ -597,4 +600,16 @@ describe('STOW-UX-01 — WmsModuleFT2 host', () => {
     expect(host.urlWrites).toEqual(['stow-a']);
     expect(screen.getByTestId('stow-directions')).toHaveTextContent('Placing into BIN-A');
   });
+});
+
+// Package 4 (Phase A) — an addressable rack level inherits its rack's place on
+// the map: the destination is drawn (exact level selected), not "unmapped".
+it('MI-D17: a rack-level destination is shown on the map at its rack, selecting the exact level', async () => {
+  const floor = [...FLOOR, zone('RACK-9', { rack_levels: 3, position_x: 6, position_y: 1 }),
+    zone('RACK-9-B-01', { parent_location_code: 'RACK-9', rack_level: 2, position_x: null, position_y: null })];
+  renderSession({ tasks: [task({ location_code: 'RACK-9-B-01' })], floorZones: floor });
+  await screen.findByPlaceholderText(ITEM_HINT);
+  expect(lastCanvas().selectedLocationCode).toBe('RACK-9-B-01');
+  expect(screen.queryByText(/is not placed on this map/)).not.toBeInTheDocument();
+  expect(screen.getByText(/RACK-9-B-01 is highlighted on the map/)).toBeInTheDocument();
 });

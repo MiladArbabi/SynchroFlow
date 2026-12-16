@@ -104,11 +104,13 @@ it('S4 explains stock levels, the fixed low-stock threshold and whole-warehouse 
   render(<FloorPlanningModuleFT2 {...props} gridOccupancy={occupancy} inventoryInspection={inspection} />);
   expect(screen.getByRole('button', { name: 'Stock levels' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Low stock · 1–3 units' })).toBeVisible();
-  expect(screen.getByText(/Indicative stock levels · not storage capacity/)).toBeVisible();
-  expect(screen.getByText(/Whole-warehouse counts · include filtered and unplaced bins/)).toBeVisible();
+  // UX-C11 (ratified): one short line each; essential semantics kept.
+  expect(screen.getByText('Indicative levels, not capacity · grey is confirmed zero · unknown stays neutral.')).toBeVisible();
+  expect(screen.getByText('Counts include filtered and unplaced locations.')).toBeVisible();
+  expect(screen.queryByText(/nested addresses are not separate floor objects/)).not.toBeInTheDocument();
   expect(screen.queryByText('Below 50%')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Low stock · 1–3 units' }));
-  expect(screen.getByText(/Fixed rule: more than 0 and at most 3 on-hand units · not a forecast/)).toBeVisible();
+  expect(screen.getByText('Not a forecast.')).toBeVisible();
 });
 
 

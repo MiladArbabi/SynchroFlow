@@ -5,7 +5,7 @@ import {
   recordScanActNoncommitment
 } from '../../services/inventory/scanActTerminalNoncommitment.service.js';
 import type { Request, Response, NextFunction } from 'express';
-import { registrationEnabled, parseRegistrationBody } from '../../services/inventory/problemBinRegistration.service.js';
+import { parseRegistrationBody } from '../../services/inventory/problemBinRegistration.service.js';
 import { settleExactRegistration, settleAggregateRegistration, parseAggregateSettlement, parseCohortSettlement, settleCohortRegistration, type ExactSettlementBody } from '../../services/inventory/problemBinRegistrationResolution.service.js';
 import { requireProblemCenterAccess, changeProblemCenterAccess } from '../../services/permissions/problemCenterAccess.service.js';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -24,7 +24,7 @@ export function requireProblemCenterRoute() {
  };
 }
 export const httpProblemCenterAccess = (req:Request,res:Response)=>respond(req,res,async(trx,s,a)=>{
- try {const authority=await requireProblemCenterAccess(trx,s,a);return {enabled:registrationEnabled(),can_access:true,can_resolve:true,can_manage_access:authority==='management'};}
+ try {const authority=await requireProblemCenterAccess(trx,s,a);return {enabled:true,can_access:true,can_resolve:true,can_manage_access:authority==='management'};}
  catch(e:any){if(e.statusCode===403)return {enabled:true,can_access:false,can_resolve:false,can_manage_access:false};throw e;}
 });
 export const httpProblemCenterMembers = (req:Request,res:Response)=>respond(req,res,async(trx,s,a)=>{
@@ -32,7 +32,6 @@ export const httpProblemCenterMembers = (req:Request,res:Response)=>respond(req,
  return {members:await trx('shop_memberships as m').join('users as u',function(this:any){this.on('u.id','m.user_id').andOn('u.shop_id','m.shop_id');}).leftJoin('problem_center_access_grants as g',function(this:any){this.on('g.shop_id','m.shop_id').andOn('g.user_id','m.user_id').andOnNull('g.revoked_at');}).where({'m.shop_id':s,'m.role':'operator'}).whereNull('m.revoked_at').select('m.user_id','g.grant_id',trx.raw("COALESCE(NULLIF(trim(concat_ws(' ',u.first_name,u.last_name)),''),u.email) AS display_name"))};
 });
 export const httpChangeProblemCenterAccess = (req:Request,res:Response)=>respond(req,res,async(trx,s,a)=>{
- if(!registrationEnabled() && req.method==='POST') throw Object.assign(new Error('PROBLEM_BIN_REGISTRATION_DISABLED'),{statusCode:409});
  const target=Number(req.params.userId); if(!Number.isSafeInteger(target)||target<=0)throw Object.assign(new Error('INVALID_MEMBER'),{statusCode:400});
  return changeProblemCenterAccess(trx,s,a,target,req.method==='POST');
 });

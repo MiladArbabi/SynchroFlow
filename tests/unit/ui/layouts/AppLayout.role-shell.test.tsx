@@ -49,7 +49,9 @@ jest.mock('lifecycle/ShopLifecycleContext', () => ({
 }));
 
 jest.mock('contexts/EntitlementsContext', () => ({
-  useEntitlements: () => mockEntitlements,
+  // L1.3: AppLayout now mounts the Free Scan owner, which reads the full
+  // entitlement snapshot; the shared shell fixture supplies the missing fields.
+  useEntitlements: () => require('../__fixtures__/shellStubs').entitlements(mockEntitlements),
 }));
 
 jest.mock('hooks/useSystemHealth', () => ({

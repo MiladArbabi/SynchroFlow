@@ -13,7 +13,6 @@ export interface ExactFreeStowBody {
   lasyncro_unit_id: string; custody_version: string;
 }
 const NS = '836651a6-368a-4cce-9702-ba82af76ad5b';
-export const freeStowEnabled = () => process.env.FREE_STOW_ENABLED === 'true';
 export function refuse(code: string, statusCode = 409): never {
   throw Object.assign(new Error(code), { errorCode: code, statusCode });
 }
@@ -157,7 +156,6 @@ async function inspectExactSource(trx: Knex.Transaction, shopId: number,
     lasyncro_unit_id: lsu, variant_id: unit.lasyncro_variant_id as string, custody_version: version };
 }
 async function moveExactFreeStow(trx: Knex.Transaction, shopId: number, actorId: number, body: ExactFreeStowBody) {
-  if (!freeStowEnabled()) refuse('FREE_STOW_DISABLED');
   await lockStowDestinationHierarchy(trx, shopId);
   await assertScanActOperationOpen(trx,shopId,actorId,'free-stow',body.operation_id);
   const prior = await trx('free_stow_operations').where({ shop_id: shopId, operation_id: body.operation_id }).first();
@@ -458,7 +456,6 @@ async function inspectQuantitySource(trx: Knex.Transaction, shopId: number, sour
 export async function moveFreeStow(trx: Knex.Transaction, shopId: number, actorId: number, body: FreeStowBody) {
   if (!('mode' in body)) return moveExactFreeStow(trx, shopId, actorId, body);
   if (!parseFreeStowBody(body)) refuse('FREE_STOW_INVALID_REQUEST', 400);
-  if (!freeStowEnabled()) refuse('FREE_STOW_DISABLED');
   await lockStowDestinationHierarchy(trx, shopId);
   await assertScanActOperationOpen(trx,shopId,actorId,'free-stow',body.operation_id);
   const prior = await trx('free_stow_operations').where({ shop_id: shopId, operation_id: body.operation_id }).first();

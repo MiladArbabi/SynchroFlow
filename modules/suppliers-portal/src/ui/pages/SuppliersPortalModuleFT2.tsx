@@ -1952,7 +1952,7 @@ function PoDetail({
   // (started) that exact job. Never creates or reassigns work.
   const handleOpenOwnReceive = useCallback(() => {
     if (!existingReceiveJobId) return;
-    navigate(`/wms?receiveJobId=${existingReceiveJobId}`);
+    navigate(`/warehouse/operations?receiveJobId=${existingReceiveJobId}`);
   }, [existingReceiveJobId, navigate]);
 
   // WS-UX-01 S3 — the viewer's own pending job shows an inline brief read
@@ -2059,7 +2059,7 @@ function PoDetail({
             return;
           }
           if (isReceiveStartedBy(detail, jobId, currentUserId)) {
-            navigate(`/wms?receiveJobId=${jobId}`);
+            navigate(`/warehouse/operations?receiveJobId=${jobId}`);
             return;
           }
           if (resolveReceiveBrief(detail, { jobId, poId: po.id, currentUserId }).ok) {
@@ -2095,7 +2095,7 @@ function PoDetail({
         unlock();
         return;
       }
-      navigate(`/wms?receiveJobId=${jobId}`);
+      navigate(`/warehouse/operations?receiveJobId=${jobId}`);
     } finally {
       clearTimeout(slowTimer);
       setReceiveSlow(false);

@@ -460,7 +460,7 @@ describe('GH-1058 — BatchDetailModalBody', () => {
       // the exact batch (?batchId= → pendingPickBatchId → Pick Brief); pack
       // work lands on Operations without entering a pick session.
       const target = navigationTarget(control);
-      expect(target.pathname).toBe('/wms');
+      expect(target.pathname).toBe('/warehouse/operations');
       expect(target.searchParams.get('batchId')).toBe(
         opensPickBrief ? batch.pick_batch_id : null,
       );

@@ -137,13 +137,6 @@ export type OverviewModuleFT2Props = OverviewModuleFT2DataProps & {
    * two-column track list; the empty second column is deliberate.
    */
   suppressOperationsPulse?: boolean;
-  /**
-   * CROSS-SCREEN-UX-01: header Tier-2 ghost "Export →", same utility slot as
-   * the Orders and Inventory headers. The page owns the handler (it opens the
-   * canonical ExportDrawer); this is not an onNavigate context route. Hidden
-   * when absent.
-   */
-  onExport?: () => void;
 };
 
 // ─── HELPERS ──────────────────────────────────────────────────
@@ -164,11 +157,13 @@ function timeOfDay(): string {
 // one contextual navigation button (PULSE_CONTEXT_ROUTES) — never remediation,
 // never per-metric actions. Without onNavigate the pulse is non-interactive.
 
+// UX-C07: priority order — Needs action, Fulfillment, Inbound, Inventory
+// integrity. Same permission-safe routes as before.
 const PULSE_CONTEXT_ROUTES = {
-  Orders: '/orders/flow',
-  Fulfillment: '/wms',
-  Inventory: '/orders/flow?constraint=inventory',
-  Inbound: '/wms',
+  'Needs action': '/orders/flow',
+  Fulfillment: '/warehouse/operations',
+  Inbound: '/warehouse/operations',
+  'Inventory integrity': '/orders/flow?constraint=inventory',
 } as const;
 
 type PulseDomain = keyof typeof PULSE_CONTEXT_ROUTES;
@@ -218,7 +213,7 @@ function PulseGroup({
     <Box
       role="group"
       aria-label={label}
-      sx={{ display: 'flex', flexDirection: 'column', gap: '2px', py: '10px', borderTop: '0.5px solid var(--rule)', '&:first-of-type': { borderTop: 'none', pt: 0 } }}
+      sx={{ display: 'flex', flexDirection: 'column', gap: '2px', py: '10px', minHeight: 0, borderTop: '0.5px solid var(--rule)', '&:first-of-type': { borderTop: 'none', pt: 0 } }}
     >
       {onNavigate ? (
         <Box
@@ -271,15 +266,19 @@ function OperationsPulse({
   const money = (v: number) => formatCurrencyCompact(v, currency);
   const { orders, fulfillment, inventory, inbound } = pulse;
 
-  const orderRows: ReactNode[] = [<PulseRow key="ready" text={`${orders.readyCount} ready`} />];
+  // Blocked and past-SLA orders overlap: each is shown on its own row with
+  // its own value — never summed into one total.
+  const needsActionRows: ReactNode[] = [];
   if (orders.blockedCount > 0) {
-    orderRows.push(<PulseRow key="blocked" text={`${orders.blockedCount} blocked · ${money(orders.blockedRevenue)}`} />);
+    needsActionRows.push(<PulseRow key="blocked" text={`${orders.blockedCount} blocked · ${money(orders.blockedRevenue)}`} />);
   }
   if (orders.pastSlaCount > 0) {
-    orderRows.push(<PulseRow key="sla" text={`${orders.pastSlaCount} past SLA · ${money(orders.pastSlaRevenue)}`} />);
+    needsActionRows.push(<PulseRow key="sla" text={`${orders.pastSlaCount} past SLA · ${money(orders.pastSlaRevenue)}`} />);
   }
+  if (needsActionRows.length === 0) needsActionRows.push(<PulseRow key="clear" tone="clear" text="Clear" />);
 
   const fulfillmentRows: ReactNode[] = [
+    <PulseRow key="ready" text={`${orders.readyCount} ready to release`} />,
     <PulseRow
       key="active"
       text={`${fulfillment.activeBatchCount} active ${pluralize(fulfillment.activeBatchCount, 'batch', 'batches')}`}
@@ -315,17 +314,22 @@ function OperationsPulse({
         py: '14px',
         display: 'flex',
         flexDirection: 'column',
-        // Content-height and top-aligned: never stretch to the map row height.
-        alignSelf: 'start',
+        // UX-C08: symmetrical with the map — fills the row height; the four
+        // groups share it equally.
+        alignSelf: 'stretch',
+        height: '100%',
       }}
+      data-pulse-layout="equal-height"
     >
       <Typography component="h2" sx={{ fontSize: 14, fontWeight: 500, color: 'var(--ink)', lineHeight: 1, mb: '12px' }}>
         Operations
       </Typography>
-      <PulseGroup label="Orders" rows={orderRows} onNavigate={onNavigate} />
-      <PulseGroup label="Fulfillment" rows={fulfillmentRows} onNavigate={onNavigate} />
-      <PulseGroup label="Inventory" rows={inventoryRows} onNavigate={onNavigate} />
-      <PulseGroup label="Inbound" rows={inboundRows} onNavigate={onNavigate} />
+      <Box sx={{ flex: 1, display: 'grid', gridTemplateRows: 'repeat(4, minmax(0, 1fr))', minHeight: 0 }}>
+        <PulseGroup label="Needs action" rows={needsActionRows} onNavigate={onNavigate} />
+        <PulseGroup label="Fulfillment" rows={fulfillmentRows} onNavigate={onNavigate} />
+        <PulseGroup label="Inbound" rows={inboundRows} onNavigate={onNavigate} />
+        <PulseGroup label="Inventory integrity" rows={inventoryRows} onNavigate={onNavigate} />
+      </Box>
     </Box>
   );
 }
@@ -337,7 +341,6 @@ function OverviewModuleV1({
   currency = 'USD',
   suppressOperationsPulse = false,
   onNavigate,
-  onExport,
 }: OverviewModuleFT2Props) {
   const greetingText = userName ? `Good ${timeOfDay()}, ${userName}.` : `Good ${timeOfDay()}.`;
 
@@ -361,22 +364,6 @@ function OverviewModuleV1({
             {greetingText}
           </Typography>
         </Box>
-        {onExport && (
-          <Box
-            component="button"
-            type="button"
-            onClick={onExport}
-            sx={{
-              display: 'inline-flex', alignItems: 'center', flexShrink: 0, mt: 0.5,
-              px: '12px', py: '6px', fontSize: 12, fontWeight: 500, fontFamily: 'inherit',
-              color: 'var(--accent-text)', bgcolor: 'transparent', border: '0.5px solid var(--accent-border)',
-              borderRadius: '6px', cursor: 'pointer', '&:hover': { opacity: 0.75 },
-              '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '2px' },
-            }}
-          >
-            Export →
-          </Box>
-        )}
       </Box>
 
       {/* ── BODY — shared OperationalContextShell: map ~75% + Operations

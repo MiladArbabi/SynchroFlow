@@ -48,10 +48,6 @@ jest.mock('components/ModuleTabBar', () => ({
   ModuleTabBar: () => null,
 }));
 
-jest.mock('components/ExportDrawer', () => ({
-  __esModule: true,
-  ExportDrawer: () => null,
-}));
 
 jest.mock('contexts/EntitlementsContext', () => ({
   useEntitlements: () => ({

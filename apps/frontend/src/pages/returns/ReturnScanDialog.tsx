@@ -1,13 +1,16 @@
 import { useRef, useState } from 'react';
-import { Alert, Box, Button, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Typography } from '@mui/material';
 import { EntityDetailModal } from '@lasyncro/shared/ui';
+import { ScannerField } from '../../../../../modules/wms/src/ui/components/ScannerField';
 import { useReturnScan, type ReturnScanResult } from './useReturnScan';
 
 type Choice = NonNullable<ReturnScanResult['candidates']>;
 
 // S7 canonical return intake. S8 can mount the same component from Free Scan.
-export default function ReturnScanDialog({ onClose, onResolved }: {
+export default function ReturnScanDialog({ onClose, onResolved, onBack }: {
   onClose: () => void;
+  /** L1.3 FS-D13: Back returns to the Free Scan launcher (global entry only). */
+  onBack?: () => void;
   onResolved: (result: ReturnScanResult) => void;
 }) {
   const scan = useReturnScan();
@@ -45,8 +48,9 @@ export default function ReturnScanDialog({ onClose, onResolved }: {
 
   return (
     <EntityDetailModal entityId="return-scan" title="Scan a return" maxWidth="md"
-      onClose={() => { if (!guard.current) onClose(); }}>
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, p: 2 }}>
+      onClose={() => { if (!guard.current) onClose(); }}
+      parentNavigation={onBack ? { label: 'Free Scan', onNavigate: () => { if (!guard.current) onBack(); } } : undefined}>
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {choice ? (
           <>
             <Typography role="status" sx={{ fontSize: 14, fontWeight: 600 }}>
@@ -67,8 +71,8 @@ export default function ReturnScanDialog({ onClose, onResolved }: {
         ) : (
           <Box component="form" sx={{ display: 'flex', gap: 1, alignItems: 'center' }}
             onSubmit={(e) => { e.preventDefault(); void submit(value); }}>
-            <TextField autoFocus fullWidth size="small" autoComplete="off" label="Invoice or unit barcode"
-              value={value} disabled={busy} onChange={(e) => setValue(e.target.value)} />
+            <ScannerField ariaLabel="Invoice or unit barcode" placeholder="Scan invoice or unit barcode" value={value}
+              onChange={setValue} onSubmit={v => void submit(v)} disabled={busy} loading={busy} error={Boolean(error)} />
             <Button type="submit" variant="contained" disabled={busy || !value.trim()}>Scan</Button>
           </Box>
         )}

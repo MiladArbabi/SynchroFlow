@@ -1,7 +1,7 @@
 // GH-1208 — real planning page/module; isolate only data and shell boundaries.
 import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { ConfigProvider } from 'contexts/ConfigContext';
 import useConfig from 'hooks/useConfig';
 import DemandPage from 'pages/ft2-pages/DemandPage';
@@ -46,9 +46,11 @@ function ConsoleControls() {
   </>;
 }
 
+function RouterLocation() { const l = useLocation(); return <output data-testid="router-location">{l.pathname + l.search}</output>; }
+
 function renderPlanning(search = '') {
   return render(<ConfigProvider><MemoryRouter initialEntries={[`/inventory/replenishment${search}`]}>
-    <ConsoleControls /><DemandPage />
+    <ConsoleControls /><DemandPage /><RouterLocation />
   </MemoryRouter></ConfigProvider>);
 }
 
@@ -359,6 +361,13 @@ describe('GH-1208 Replenishment browser correction', () => {
     expect(row.getByText('Low confidence')).toBeVisible();
     expect(row.getAllByRole('cell')[4]).toHaveTextContent(/^26$/);
     expect(row.getByRole('link', { name: /^Review sourcing$/ })).toHaveAttribute('href', '/suppliers-portal/sourcing?variantId=critical-item');
+  });
+
+  it('2M.10: Review sourcing navigates in-app to Sourcing without a full document load', () => {
+    renderPlanning();
+    const link = within(screen.getByText('critical-item').closest('tr')!).getByRole('link', { name: /^Review sourcing$/ });
+    expect(fireEvent.click(link)).toBe(false);
+    expect(screen.getByTestId('router-location')).toHaveTextContent('/suppliers-portal/sourcing?variantId=critical-item');
   });
 
   it('caps long cover displays at >365d and retains the 365d boundary', () => {

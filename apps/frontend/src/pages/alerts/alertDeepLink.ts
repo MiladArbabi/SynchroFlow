@@ -1,3 +1,4 @@
+import { canonicalWarehouseBrowserDestination } from '../../runtime/warehouseBrowserRoutes';
 // apps/frontend/src/pages/alerts/alertDeepLink.ts
 //
 // OPS-CONSOLE-01 — canonical alert deep-link resolver.
@@ -15,30 +16,30 @@
 import type { Alert } from './useAlerts';
 
 export const ALERT_ROUTE_MAP: Record<string, { route: string; label: string }> = {
-  wms_pick_exception:      { route: '/problem-center', label: 'Problem Center' },
-  wms_pack_exception:      { route: '/problem-center', label: 'Problem Center' },
-  wms_stow_pending:        { route: '/wms',            label: 'Warehouse' },
-  wms_stow_exception:      { route: '/problem-center', label: 'Problem Center' },
-  wms_batch_ready_to_pack: { route: '/wms',            label: 'Warehouse' },
-  wms_batch_ready_to_ship: { route: '/wms',            label: 'Warehouse' },
-  wms_batch_released:      { route: '/wms',            label: 'Warehouse' },
-  wms_receive_arrived:     { route: '/wms',            label: 'Warehouse' },
-  wms_receive_exception:   { route: '/problem-center', label: 'Problem Center' },
-  inventory_reconciliation_conflict: { route: '/problem-center', label: 'Problem Center' },
+  wms_pick_exception:      { route: '/warehouse/problem-center', label: 'Problem Center' },
+  wms_pack_exception:      { route: '/warehouse/problem-center', label: 'Problem Center' },
+  wms_stow_pending:        { route: '/warehouse/operations', label: 'Warehouse' },
+  wms_stow_exception:      { route: '/warehouse/problem-center', label: 'Problem Center' },
+  wms_batch_ready_to_pack: { route: '/warehouse/operations', label: 'Warehouse' },
+  wms_batch_ready_to_ship: { route: '/warehouse/operations', label: 'Warehouse' },
+  wms_batch_released:      { route: '/warehouse/operations', label: 'Warehouse' },
+  wms_receive_arrived:     { route: '/warehouse/operations', label: 'Warehouse' },
+  wms_receive_exception:   { route: '/warehouse/problem-center', label: 'Problem Center' },
+  inventory_reconciliation_conflict: { route: '/warehouse/problem-center', label: 'Problem Center' },
   // SF-SHIP-S5.5: shipping recovery lives in Problem Center (Shipping section).
-  shopify_writeback_uncertain:          { route: '/problem-center', label: 'Problem Center' },
-  shopify_writeback_stale_pending:      { route: '/problem-center', label: 'Problem Center' },
-  shopify_writeback_skipped:            { route: '/problem-center', label: 'Problem Center' },
-  shopify_writeback_skipped_incomplete: { route: '/problem-center', label: 'Problem Center' },
-  shopify_writeback_resend_authorization: { route: '/problem-center', label: 'Problem Center' },
-  physical_shipment_commercial_mismatch: { route: '/problem-center', label: 'Problem Center' },
-  carrier_handoff_ambiguous:            { route: '/problem-center', label: 'Problem Center' },
-  overdue_collection: { route: '/problem-center', label: 'Problem Center' },
-  label_without_movement: { route: '/problem-center', label: 'Problem Center' },
-  delivery_commitment_missed: { route: '/problem-center', label: 'Problem Center' },
-  carrier_stalled: { route: '/problem-center', label: 'Problem Center' },
-  carrier_unknown_status: { route: '/problem-center', label: 'Problem Center' },
-  carrier_return: { route: '/problem-center', label: 'Problem Center' },
+  shopify_writeback_uncertain:          { route: '/warehouse/problem-center', label: 'Problem Center' },
+  shopify_writeback_stale_pending:      { route: '/warehouse/problem-center', label: 'Problem Center' },
+  shopify_writeback_skipped:            { route: '/warehouse/problem-center', label: 'Problem Center' },
+  shopify_writeback_skipped_incomplete: { route: '/warehouse/problem-center', label: 'Problem Center' },
+  shopify_writeback_resend_authorization: { route: '/warehouse/problem-center', label: 'Problem Center' },
+  physical_shipment_commercial_mismatch: { route: '/warehouse/problem-center', label: 'Problem Center' },
+  carrier_handoff_ambiguous:            { route: '/warehouse/problem-center', label: 'Problem Center' },
+  overdue_collection: { route: '/warehouse/problem-center', label: 'Problem Center' },
+  label_without_movement: { route: '/warehouse/problem-center', label: 'Problem Center' },
+  delivery_commitment_missed: { route: '/warehouse/problem-center', label: 'Problem Center' },
+  carrier_stalled: { route: '/warehouse/problem-center', label: 'Problem Center' },
+  carrier_unknown_status: { route: '/warehouse/problem-center', label: 'Problem Center' },
+  carrier_return: { route: '/warehouse/problem-center', label: 'Problem Center' },
   // FIX (2026-06-30): was routing to /demand — Sourcing module didn't
   // exist when this was written. Real path confirmed in
   // purchasingSubTabs.ts. alertDeepLink() already appends ?variantId=
@@ -110,20 +111,20 @@ export function shippingProblemKind(alertType: string): string | null {
 
 export function alertDeepLink(alert: Alert): { route: string; label: string } | null {
   const shippingKind = shippingProblemKind(alert.alert_type);
-  if (alert.action && (!shippingKind || !alert.action.route.startsWith('/problem-center'))) {
-    return { route: alert.action.route, label: alert.action.label };
+  if (alert.action && (!shippingKind || !alert.action.route.startsWith('/warehouse/problem-center') && !alert.action.route.startsWith('/problem-center'))) {
+    return { route: canonicalWarehouseBrowserDestination(alert.action.route), label: alert.action.label };
   }
   if (shippingKind && alert.entity_type === 'order' && alert.entity_id) {
-    const destination = new URL(alert.action?.route ?? '/problem-center', 'https://local.test');
+    const destination = new URL(alert.action?.route ?? '/warehouse/problem-center', 'https://local.test');
     const params = destination.searchParams;
     params.set('shippingKind', shippingKind);
     params.set('orderId', alert.entity_id);
     params.set('exceptionKey', alert.alert_key);
     const parcelId = /^shipment_monitoring:([0-9a-f-]{36}):/.exec(alert.alert_key)?.[1];
     if (parcelId) params.set('parcelId', parcelId);
-    return { route: `${destination.pathname}?${params}`, label: alert.action?.label ?? 'Problem Center' };
+    return { route: `${canonicalWarehouseBrowserDestination(destination.pathname)}?${params}`, label: alert.action?.label ?? 'Problem Center' };
   }
-  if (alert.action) return { route: alert.action.route, label: alert.action.label };
+  if (alert.action) return { route: canonicalWarehouseBrowserDestination(alert.action.route), label: alert.action.label };
   const base = ALERT_ROUTE_MAP[alert.alert_type];
   if (!base) return null;
   if (alert.entity_id && alert.entity_type === 'variant' &&

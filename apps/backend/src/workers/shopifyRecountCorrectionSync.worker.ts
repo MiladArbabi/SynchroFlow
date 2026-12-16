@@ -2,16 +2,11 @@
 // Cross-tenant discovery lists shops only (0239 SECURITY DEFINER function);
 // every correction read/write then runs under that shop's tenant context.
 //
-// Default OFF: only SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED === 'true' enables
-// it. Disabled, neither start nor a cycle touches the database or Shopify.
+// Every committed eligible intent is discoverable; tenant baseline and durable
+// dispatch guards decide whether any external correction can be published.
 import db, { systemQuery } from '@lasyncro/backend-core/db.js';
 import { runShopifyRecountCorrectionSyncForShop } from '../services/wms/shopifyRecountCorrectionSync.service.js';
 
-export const SHOPIFY_RECOUNT_CORRECTION_SYNC_FLAG = 'SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED';
-
-export function isShopifyRecountCorrectionSyncEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env[SHOPIFY_RECOUNT_CORRECTION_SYNC_FLAG] === 'true';
-}
 
 const SYNC_INTERVAL_MS = 60 * 1000;
 const SLEEP_SLICE_MS = 1000;
@@ -44,7 +39,6 @@ async function interruptibleSleep(ms: number): Promise<void> {
 }
 
 export async function runShopifyRecountCorrectionSyncCycle(): Promise<void> {
-  if (!isShopifyRecountCorrectionSyncEnabled()) return;
   if (cycleRunning) return;
   cycleRunning = true;
 
@@ -85,7 +79,6 @@ async function runLoop(): Promise<void> {
 }
 
 export async function startShopifyRecountCorrectionSyncWorker(): Promise<void> {
-  if (!isShopifyRecountCorrectionSyncEnabled()) return;
   if (running) return;
 
   running = true;

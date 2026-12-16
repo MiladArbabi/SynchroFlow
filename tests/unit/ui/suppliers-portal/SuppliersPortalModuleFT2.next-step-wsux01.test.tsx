@@ -286,7 +286,7 @@ describe('WS-UX-01 S1 — Arrived: existing Receive dispatch unchanged', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: /resume receive/i }));
-    expect(mockNavigate).toHaveBeenCalledWith('/wms?receiveJobId=receive-job-1005');
+    expect(mockNavigate).toHaveBeenCalledWith('/warehouse/operations?receiveJobId=receive-job-1005');
   });
 
   it("another operator's pending job still offers explicit Reassign", async () => {

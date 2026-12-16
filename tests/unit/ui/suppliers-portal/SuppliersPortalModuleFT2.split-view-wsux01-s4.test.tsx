@@ -278,7 +278,7 @@ describe('WS-UX-01 S4 (5) — action=receive deep link (D3 + certified D5)', () 
     const props = buildProps([started]);
     renderAt(`/?action=receive&poId=${started.id}`, props);
 
-    await waitFor(() => expect(location.pathname).toBe('/wms'));
+    await waitFor(() => expect(location.pathname).toBe('/warehouse/operations'));
     expect(location.search).toBe('?receiveJobId=job-run');
     expect(props.onClaimReceiveJob).not.toHaveBeenCalled();
   });

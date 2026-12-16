@@ -13,6 +13,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import OverviewPageFT2 from 'pages/ft2-pages/OverviewFT2Page';
 
 // SF-CI-EFFICIENCY-002 F: shared shell-child stubs (see __fixtures__/shellStubs).
+// UX-C15 harness: the map product-inspection seam is inert here.
+jest.mock('components/OpsConsole/useMapProductInspection', () => ({
+  useMapProductInspection: () => ({ inspectVariant: jest.fn(), thumbnails: {}, modal: null }),
+}));
 jest.mock('hooks/useActivationChecklist', () => require('../__fixtures__/shellStubs').activationChecklist);
 
 const mockNavigate = jest.fn();
@@ -44,6 +48,8 @@ jest.mock('@lasyncro/overview', () => ({
 }), { virtual: true });
 
 jest.mock('@lasyncro/shared/ui', () => ({
+  ProductSearchField: require('../../../../modules/shared/src/ui/ProductSearchField').ProductSearchField,
+  FilterChipGroup: require('../../../../modules/shared/src/ui/FilterChipGroup').FilterChipGroup,
   IsometricCanvas: () => <div data-testid="live-map" />,
 }));
 

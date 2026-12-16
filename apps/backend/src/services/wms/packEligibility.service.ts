@@ -154,16 +154,14 @@ async function loadBatchEvidence(
   trx: Knex.Transaction,
   scope: BatchScope
 ): Promise<EvidenceRow[]> {
-  // Replacement acquisitions exist only with exception cycles (0246); the
-  // legacy query path is unchanged when cycles are disabled.
-  const cycles = process.env.PACK_EXCEPTION_CYCLES_ENABLED === 'true';
-  const acquisitionCustody = cycles ? `
+  // Migration 0246 supplies durable replacement custody for every Pack read.
+  const acquisitionCustody = `
       UNION ALL
       SELECT a.lasyncro_line_item_id, au.lasyncro_unit_id, au.exact_scanned AS exact_at_pick
       FROM pack_replacement_acquisition_units au
       JOIN pack_replacement_acquisitions a
         ON a.shop_id = au.shop_id AND a.operation_id = au.operation_id
-      WHERE a.shop_id = ? AND a.pick_batch_id = ?` : '';
+      WHERE a.shop_id = ? AND a.pick_batch_id = ?`;
   const result = await trx.raw(
     `
     WITH custody AS (
@@ -290,7 +288,7 @@ async function loadBatchEvidence(
     [
       scope.shopId, scope.pickBatchId,
       scope.shopId, scope.pickBatchId,
-      ...(cycles ? [scope.shopId, scope.pickBatchId] : []),
+      scope.shopId, scope.pickBatchId,
       scope.shopId,
       scope.shopId, scope.pickBatchId,
     ]
@@ -348,9 +346,6 @@ async function loadResolvedCycles(
   scope: BatchScope,
   evidence: EvidenceRow[]
 ): Promise<ResolvedCycleRow[]> {
-  if (process.env.PACK_EXCEPTION_CYCLES_ENABLED !== 'true') {
-    return [];
-  }
 
   const orderIds = [...new Set(
     evidence

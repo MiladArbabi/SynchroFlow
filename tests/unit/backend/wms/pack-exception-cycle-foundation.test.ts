@@ -4,6 +4,18 @@ import { getBatchPackEligibility } from 'api-src/services/wms/packEligibility.se
 import { assertPackSessionWrite } from 'api-src/services/wms/packOrderSession.service';
 import { anchorPackOrders } from 'api-src/services/wms/packOrderAnchor.service';
 import type { Knex } from 'knex';
+
+jest.mock('@lasyncro/backend-core/db.js', () => {
+  const unexpectedDatabaseAccess = () => {
+    throw new Error('UNEXPECTED_DATABASE_ACCESS_IN_PACK_UNIT_TEST');
+  };
+  return {
+    __esModule: true,
+    default: jest.fn(unexpectedDatabaseAccess),
+    systemQuery: jest.fn(unexpectedDatabaseAccess),
+    withTenant: jest.fn(unexpectedDatabaseAccess),
+  };
+});
 jest.mock('api-src/services/wms/packOrderAnchor.service', () => ({ anchorPackOrders: jest.fn().mockResolvedValue(true), enterPackBatchPhase: jest.fn() }));
 jest.mock('api-src/services/wms/packOrderSession.service', () => ({ assertPackSessionWrite: jest.fn().mockResolvedValue({ id: 'session' }) }));
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
@@ -14,7 +26,7 @@ const evidence = (over: Partial<PackLineResolutionEvidence> = {}): PackLineResol
   damaged_unit_refs: [], missing_quantity: 0, usable_refs: ['unit1','unit2'], acquisition_refs: [], disposition_refs: [], reservation_settlement_refs: [],
   approved_target: 2, remaining_deficit: 0, requester_id: 1, resolver_id: 2, resolved_at: '2026-11-30T12:00:00.000Z', ...over,
 });
-afterEach(() => { delete process.env.PACK_EXCEPTION_CYCLES_ENABLED; jest.clearAllMocks(); });
+afterEach(() => { jest.clearAllMocks(); });
 it('canonical replay fingerprints ignore object order but preserve evidence array order', () => {
   expect(packEvidenceFingerprint({ b: 2, a: [1,2] })).toBe(packEvidenceFingerprint({ a: [1,2], b: 2 }));
   expect(packEvidenceFingerprint([1,2])).not.toBe(packEvidenceFingerprint([2,1]));
@@ -40,11 +52,6 @@ it('rejects a mixed operation, cycle or reused per-line event in an order confir
   expect(() => validatePackOrderResolutionEvidence([evidence(),evidence({ cycle_id:id(99),device_event_id:id(98) })])).toThrow();
   expect(() => validatePackOrderResolutionEvidence([evidence(),evidence()])).toThrow();
 });
-it('refuses cycle writes before database access while dependency gate is off', async () => {
-  const trx = jest.fn();
-  await expect(appendPackExceptionSource(trx as unknown as Knex.Transaction,input)).rejects.toMatchObject({ code: 'PACK_EXCEPTION_DEPENDENCIES_REQUIRED' });
-  expect(trx).not.toHaveBeenCalled();
-});
 
 // Scripted query boundary: verifies service composition/replay, not SQL/DB invariants.
 function creationHarness() {
@@ -66,7 +73,7 @@ function creationHarness() {
   return { trx, events, replay: (event: any) => { prior={metadata:event}; }, current:()=>request };
 }
 it('preserves each extension event response and replays the original snapshot after later extension', async () => {
-  process.env.PACK_EXCEPTION_CYCLES_ENABLED='true';
+
   const h=creationHarness();
   const first=await appendPackExceptionSource(h.trx,input);
   const second=await appendPackExceptionSource(h.trx,{...input,deviceEventId:id(6),sourceExceptionId:id(7)});
@@ -80,20 +87,20 @@ it('preserves each extension event response and replays the original snapshot af
   await expect(appendPackExceptionSource(h.trx,{...input,sourceExceptionId:id(9)})).rejects.toMatchObject({code:'PACK_EXCEPTION_REPLAY_CONFLICT'});
 });
 it('current session authority precedes an otherwise valid replay', async () => {
-  process.env.PACK_EXCEPTION_CYCLES_ENABLED='true';
+
   const h=creationHarness(); await appendPackExceptionSource(h.trx,input);h.replay(h.events[0]);
   (assertPackSessionWrite as jest.Mock).mockRejectedValueOnce(new Error('PACK_SESSION_SUPERSEDED'));
   await expect(appendPackExceptionSource(h.trx,input)).rejects.toThrow('PACK_SESSION_SUPERSEDED');
   expect(h.events).toHaveLength(1);
 });
 it('refuses a terminal per-line request instead of extending frozen evidence', async () => {
-  process.env.PACK_EXCEPTION_CYCLES_ENABLED='true';
+
   const h=creationHarness();await appendPackExceptionSource(h.trx,input);h.current().status='approved';
   await expect(appendPackExceptionSource(h.trx,{...input,deviceEventId:id(6)})).rejects.toMatchObject({code:'PACK_EXCEPTION_RESOLUTION_DEPENDENCIES_REQUIRED'});
   expect(h.events).toHaveLength(1);
 });
 it('refuses unknown order anchors before any cycle query', async () => {
-  process.env.PACK_EXCEPTION_CYCLES_ENABLED='true';(anchorPackOrders as jest.Mock).mockResolvedValueOnce(false);
+  (anchorPackOrders as jest.Mock).mockResolvedValueOnce(false);
   const h=creationHarness();await expect(appendPackExceptionSource(h.trx,input)).rejects.toMatchObject({code:'PACK_EXCEPTION_ORDER_NOT_FOUND'});
   expect(h.trx).not.toHaveBeenCalled();
 });
@@ -101,9 +108,42 @@ it.each([null,id(12)])('legacy full Pick evidence with epoch %s cannot bypass ne
   const row={ lasyncro_order_id:id(2),lasyncro_line_item_id:id(3),lasyncro_variant_id:id(9),ordered_quantity:2,
     picked_quantity:2,packed_quantity:2,has_fulfillment_exception:false,lsu_required_quantity:0,lsu_verified_quantity:0,
     exact_other_quantity:0,generic_packed_quantity:2,pack_exception_epoch:epoch };
-  const trx: any=jest.fn(()=>({where:()=>({select:async()=>[{lasyncro_order_id:id(2),status:'approved',partial_shipment:true}]})}));
+  const resolutionSelect = jest.fn(async () => []);
+  const resolutionWhereRaw = jest.fn(() => ({
+    select: resolutionSelect,
+  }));
+  const resolutionWhereIn = jest.fn(() => ({
+    whereRaw: resolutionWhereRaw,
+  }));
+
+  const trx: any = jest.fn((table: string) => {
+    if (table === 'pack_order_resolution_events as e') {
+      return {
+        where: () => ({ whereIn: resolutionWhereIn }),
+      };
+    }
+
+    return {
+      where: () => ({
+        select: async () => [{
+          lasyncro_order_id: id(2),
+          status: 'approved',
+          partial_shipment: true,
+        }],
+      }),
+    };
+  });
   trx.raw=jest.fn(async()=>({rows:[row]}));
   const result=await getBatchPackEligibility(trx,{shopId:1,pickBatchId:id(1)});
   expect(result.get(id(2))?.packable).toBe(epoch===null);
   expect(result.get(id(2))?.packEvidenceComplete).toBe(epoch===null);
+  if (epoch === null) {
+    expect(resolutionWhereIn).not.toHaveBeenCalled();
+    expect(resolutionSelect).not.toHaveBeenCalled();
+  } else {
+    expect(resolutionWhereIn).toHaveBeenCalledWith(
+      'e.lasyncro_order_id', [id(2)]
+    );
+    expect(resolutionSelect).toHaveBeenCalledTimes(1);
+  }
 });

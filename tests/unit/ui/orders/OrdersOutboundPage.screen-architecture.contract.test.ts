@@ -10,8 +10,8 @@
 // no workflow execution surfaces (carrier handoff confirmation, label
 // backfill). Order Detail stays the canonical EntityDetailModal +
 // OrderDetailModalBody pair directly in this file
-// (ORD-MODAL-FOOTER-STABILITY-1053 parses it here), and export stays the
-// shared ExportDrawer scoped to the 'orders-outbound' report.
+// (ORD-MODAL-FOOTER-STABILITY-1053 parses it here). Export is no longer a
+// page CTA (L1.2 RP-D14): TopNav Reports owns the 'orders-outbound' report.
 //
 // The shell's internal grid is owned by the shared shell tests and is
 // deliberately not asserted here. Plain source-text scan, matching this
@@ -67,15 +67,10 @@ describe('OrdersOutboundPage — canonical shared surfaces stay in this file', (
     expect(code).toMatch(/<EntityDetailModal\b[\s\S]*<OrderDetailModalBody\b[\s\S]*<\/EntityDetailModal>/);
   });
 
-  it('keeps the shared ExportDrawer scoped to the orders-outbound report', () => {
+  it('RP-D14: mounts no page-level ExportDrawer or Export CTA', () => {
     const code = readCode();
-
-    expect(code).toMatch(/\bimport\s+\{[^}]*\bExportDrawer\b[^}]*\}\s*from\s*['"][^'"]*components\/ExportDrawer['"]/);
-    // Props may contain arrow functions ("=>"), so bound the element by its
-    // self-closing tag rather than by the first ">".
-    const drawer = code.match(/<ExportDrawer\b[\s\S]*?\/>/);
-    expect(drawer).not.toBeNull();
-    expect(drawer![0]).toMatch(/\breportIds\s*=\s*\{\s*\[\s*['"]orders-outbound['"]\s*\]\s*\}/);
+    expect(code).not.toMatch(/\bExportDrawer\b/);
+    expect(code).not.toMatch(/Export →/);
   });
 });
 

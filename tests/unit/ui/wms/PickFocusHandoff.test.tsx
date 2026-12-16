@@ -182,7 +182,7 @@ describe('WAREHOUSE-SESSION-FOCUS-02A — Batch Detail Pick handoff carries focu
     (status, label) => {
       followHandoff(status, label);
 
-      expect(currentLocation.pathname).toBe('/wms');
+      expect(currentLocation.pathname).toBe('/warehouse/operations');
       expect(currentParams().get('batchId')).toBe(BATCH_ID);
       expect(currentParams().get('warehouseFocus')).toBe('pick');
 
@@ -197,7 +197,7 @@ describe('WAREHOUSE-SESSION-FOCUS-02A — Batch Detail Pick handoff carries focu
   ] as const)('%s batch → pack handoff never carries Pick focus', (status, label) => {
     followHandoff(status, label);
 
-    expect(currentLocation.pathname).toBe('/wms');
+    expect(currentLocation.pathname).toBe('/warehouse/operations');
     expect(currentParams().get('warehouseFocus')).toBeNull();
     expectNoWrites();
   });

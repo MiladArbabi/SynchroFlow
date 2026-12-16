@@ -230,11 +230,15 @@ test('closed Receive placement requires proven root stock and no live assigned o
  const b=await envelope(f,f.lasyncroUnitIds[0],f.rootCode,'B');const before=await state(f);expect((await post(f,b)).status).toBe(200);
  const after=await state(f);expect(after.truth.reduce((n,r)=>n+Number(r.on_hand_quantity),0)).toBe(before.truth.reduce((n,r)=>n+Number(r.on_hand_quantity),0));expect(after.tasks).toEqual(before.tasks);expect(after.units[0].current_location_code).toBe('B');
 });
-test('server readiness and FT2 lifecycle gate writes, while GET receipt recovery remains available',async()=>{
+test('environment switch does not gate writes; FT2 lifecycle still gates writes and GET recovery remains available',async()=>{
  const f=await fixture();const b=await envelope(f);const before=await state(f);
- process.env.FREE_STOW_ENABLED='false';expect((await post(f,b)).status).toBe(409);expect((await outcome(f,b.operation_id)).body.status).toBe('unresolved');expect(await state(f)).toEqual(before);process.env.FREE_STOW_ENABLED='true';
+ const priorFlag=process.env.FREE_STOW_ENABLED;
+ try {
+  process.env.FREE_STOW_ENABLED='false';expect((await post(f,b)).status).toBe(200);expect((await outcome(f,b.operation_id)).body.status).toBe('recorded');
+ } finally { if(priorFlag===undefined) delete process.env.FREE_STOW_ENABLED; else process.env.FREE_STOW_ENABLED=priorFlag; }
+ const moved=await state(f);expect(moved).not.toEqual(before);
  await withTenant(f.shopId,trx=>trx('user_lifecycle_snapshot').where({shop_id:f.shopId,user_id:f.operatorId}).update({phase:'FT1'}));
- expect((await post(f,b)).status).toBe(403);expect((await outcome(f,b.operation_id)).status).toBe(200);expect(await state(f)).toEqual(before);
+ expect((await post(f,{...b,operation_id:crypto.randomUUID()})).status).toBe(403);expect((await outcome(f,b.operation_id)).status).toBe(200);expect(await state(f)).toEqual(moved);
 });
 test('uncertain identities and inconsistent stock refuse with no side effects',async()=>{
  const f=await fixture();const b=await envelope(f);await withTenant(f.shopId,trx=>trx('inventory_units').where({shop_id:f.shopId,lasyncro_unit_id:b.lasyncro_unit_id}).update({identity_unverified:true}));
@@ -266,19 +270,27 @@ async function aggregateFixture(quantity=5) {
   await trx('warehouses').insert({shop_id:shop.shopId,warehouse_id:warehouseId,name:'Quantity warehouse',root_location_code:rootCode,is_default:true,active:true});
   for(const code of [rootCode,'A','B'])await trx('warehouse_locations').insert({shop_id:shop.shopId,warehouse_id:warehouseId,location_code:code,type:code===rootCode?'warehouse':'bin',zone_type:code===rootCode?null:'pick',parent_location_code:code===rootCode?null:rootCode,active:true,max_capacity:code==='B'?5:null});
   await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
-  for(const [code,n] of [['A',quantity],['B',0]] as const){
+  // A positive B scope is counted to zero through the ordinary review path.
+  for(const [code,n] of [['A',quantity],['B',1]] as const){
    await trx('inventory_truth').insert({shop_id:shop.shopId,lasyncro_variant_id:variantId,location_code:code,on_hand_quantity:n,available_quantity:n,reserved_quantity:0,committed_quantity:0,last_evaluated_at:new Date()});
    await trx('inventory_movements').insert({shop_id:shop.shopId,lasyncro_variant_id:variantId,lasyncro_inventory_movement_id:crypto.randomUUID(),device_event_id:crypto.randomUUID(),movement_type:'opening_balance',quantity_delta:n,location_code:code,reference_type:'test_seed',reference_id:crypto.randomUUID(),platform:'wms',triggered_by:'test_seed',occurred_at:new Date()});
   }
  });
  const f={...shop,token,variantId,productId,warehouseId,rootCode,barcode,lsp};
- for(const [code,n] of [['A',quantity],['B',0]] as const){
+ for(const [code,n,review] of [['A',quantity,false],['B',1,false],['B',0,true]] as const){
   const created=await request(app).post('/api/v1/wms/recount-tasks').set('Authorization',`Bearer ${token}`).send({scope:'location',location_code:code});expect(created.status).toBe(201);
   const id=created.body.task.recount_task_id;
-  expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/claim`).set('Authorization',`Bearer ${token}`).send({})).status).toBe(200);
+  const recountClaim=await request(app).post(`/api/v1/wms/recount-tasks/${id}/claim`).set('Authorization',`Bearer ${token}`).send({operation_id:crypto.randomUUID(),claim_generation:null});expect(recountClaim.status).toBe(200);const recountGeneration=recountClaim.body.claim_generation;expect(typeof recountGeneration).toBe('string');
   const line=await withTenant(f.shopId,trx=>trx('inventory_recount_lines').where({shop_id:f.shopId,recount_task_id:id,lasyncro_variant_id:variantId}).first());expect(line).toBeDefined();
-  expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/lines/${line.recount_line_id}/count`).set('Authorization',`Bearer ${token}`).send({counted_quantity:n,count_method:'bin_quantity'})).status).toBe(200);
-  const closed=await request(app).post(`/api/v1/wms/recount-tasks/${id}/close`).set('Authorization',`Bearer ${token}`).send({});expect(closed.status).toBe(200);expect(closed.body.status).toBe('committed');
+  expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/lines/${line.recount_line_id}/count`).set('Authorization',`Bearer ${token}`).send({counted_quantity:n,count_method:'bin_quantity',operation_id:crypto.randomUUID(),claim_generation:recountGeneration})).status).toBe(200);
+  const closed=await request(app).post(`/api/v1/wms/recount-tasks/${id}/close`).set('Authorization',`Bearer ${token}`).send({operation_id:crypto.randomUUID(),claim_generation:recountGeneration});expect(closed.status).toBe(200);
+  const taskStatus=async()=>(await withTenant(f.shopId,trx=>trx('inventory_recount_tasks').where({shop_id:f.shopId,recount_task_id:id}).first('status'))).status;
+  if(review){
+   expect(await taskStatus()).toBe('manual_review');
+   expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/lines/${line.recount_line_id}/review`).set('Authorization',`Bearer ${token}`).send({decision:'accept',variance_reason:'count_error'})).status).toBe(200);
+   expect((await request(app).post(`/api/v1/wms/recount-tasks/${id}/commit`).set('Authorization',`Bearer ${token}`).send({})).status).toBe(200);
+  }
+  expect(await taskStatus()).toBe('committed');
  }
  return f;
 }

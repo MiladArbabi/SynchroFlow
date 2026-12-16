@@ -9,7 +9,18 @@ const mockOnClose = jest.fn();
 const mockUseGlobalSearch = jest.fn();
 const mockUsePickBatches = jest.fn();
 
+const mockFreeScan = { current: null as null | { active: boolean; scannerOwned: boolean; executionActive: boolean } };
+const mockScannerBusy = { current: false };
+
 jest.mock('react-router-dom', () => ({ useNavigate: () => mockNavigate }));
+
+// MI-D21 — Free Scan and Warehouse scanner ownership suspend Global Search.
+jest.mock('runtime/freeScan/freeScanExecutionContext', () => ({
+  useFreeScanExecution: () => mockFreeScan.current,
+}));
+jest.mock('utils/warehouseScannerOwnership', () => ({
+  useWarehouseScannerBusy: () => mockScannerBusy.current,
+}));
 
 jest.mock('components/OpsConsole/useGlobalSearch', () => ({
   useGlobalSearch: (...args: unknown[]) => mockUseGlobalSearch(...args),
@@ -128,6 +139,7 @@ jest.mock('hooks/useAppTheme', () => ({
 }));
 
 import { OpsConsolePanel } from 'components/OpsConsole';
+import { GlobalSearch } from 'components/OpsConsole/GlobalSearch';
 
 const searchResults: GlobalSearchResult[] = [
   { type: 'order', id: 'order-1', label: '100200', secondary: 'paid', meta: null, match: 'exact' },
@@ -138,6 +150,11 @@ const searchResults: GlobalSearchResult[] = [
   { type: 'order', id: 'order-4', label: '100203', secondary: null, meta: null, match: 'text' },
   { type: 'order', id: 'order-5', label: '100204', secondary: null, meta: null, match: 'text' },
 ];
+
+const locationResult: GlobalSearchResult = {
+  type: 'location', id: 'A-01-PICK-02', label: 'A-01-PICK-02', secondary: 'bin · pick', meta: 'SCAN-77', match: 'exact',
+};
+
 
 function alert(over: Partial<Alert> = {}): Alert {
   return {
@@ -153,16 +170,22 @@ function alert(over: Partial<Alert> = {}): Alert {
   };
 }
 
-function renderPanel(searchFocusRequest?: number) {
+function renderConsolePanel() {
   return render(
     <OpsConsolePanel
       alerts={[alert()]}
       deepLink={() => ({ route: '/problem-center', label: 'Problem Center' })}
       open
       onClose={mockOnClose}
-      searchFocusRequest={searchFocusRequest}
     />,
   );
+}
+
+// MI-D20 — Global Search lives in the persistent TopNav, not in Ops Console.
+// Every surviving search guarantee below is asserted against that single
+// instance; console-placement assertions are retired.
+function renderPanel(focusRequest?: number, locationsAllowed = true) {
+  return render(<GlobalSearch focusRequest={focusRequest} locationsAllowed={locationsAllowed} />);
 }
 
 function activeBatchQuery() {
@@ -196,6 +219,8 @@ function activeBatchQuery() {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockFreeScan.current = null;
+  mockScannerBusy.current = false;
   mockUsePickBatches.mockReturnValue({
     data: { batches: [] },
     isLoading: false,
@@ -208,13 +233,12 @@ beforeEach(() => {
   }));
 });
 
-describe('Ops Console global search', () => {
+describe('TopNav Global Search (MI-D20 placement; surviving GH search guarantees)', () => {
   it('shows the idle discovery copy and terminal caret only while empty and unfocused', () => {
     renderPanel();
 
-    const input = screen.getByLabelText('Search orders, products, SKUs, barcodes, or batches');
+    const input = screen.getByLabelText(/^Search orders, products, SKUs, barcodes(?:, locations)?, or batches$/);
 
-    expect(screen.getByText('Pick exception on batch 12')).toBeInTheDocument();
     expect(screen.queryByRole('listbox', { name: 'Search results' })).not.toBeInTheDocument();
     expect(document.activeElement).not.toBe(input);
     expect(screen.getByTestId('ops-search-idle-hint')).toHaveTextContent('FIND ORDER, SKU, BARCODE OR BATCH');
@@ -247,7 +271,7 @@ describe('Ops Console global search', () => {
 
   it('does not request results for one character and shows quiet guidance', () => {
     renderPanel();
-    fireEvent.change(screen.getByLabelText('Search orders, products, SKUs, barcodes, or batches'), {
+    fireEvent.change(screen.getByLabelText(/^Search orders, products, SKUs, barcodes(?:, locations)?, or batches$/), {
       target: { value: 'a' },
     });
 
@@ -257,7 +281,7 @@ describe('Ops Console global search', () => {
 
   it('renders bounded backend results for 2+ characters', () => {
     renderPanel();
-    fireEvent.change(screen.getByLabelText('Search orders, products, SKUs, barcodes, or batches'), {
+    fireEvent.change(screen.getByLabelText(/^Search orders, products, SKUs, barcodes(?:, locations)?, or batches$/), {
       target: { value: '10' },
     });
 
@@ -271,7 +295,7 @@ describe('Ops Console global search', () => {
   it('uses ArrowDown + Enter to activate the selected result', () => {
     mockUsePickBatches.mockReturnValue(activeBatchQuery());
     renderPanel();
-    const input = screen.getByLabelText('Search orders, products, SKUs, barcodes, or batches');
+    const input = screen.getByLabelText(/^Search orders, products, SKUs, barcodes(?:, locations)?, or batches$/);
     fireEvent.change(input, { target: { value: '10' } });
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -281,7 +305,7 @@ describe('Ops Console global search', () => {
 
   it('uses ArrowUp + Enter to keep the first result selected at the top boundary', () => {
     renderPanel();
-    const input = screen.getByLabelText('Search orders, products, SKUs, barcodes, or batches');
+    const input = screen.getByLabelText(/^Search orders, products, SKUs, barcodes(?:, locations)?, or batches$/);
     fireEvent.change(input, { target: { value: '10' } });
 
     fireEvent.keyDown(input, { key: 'ArrowUp' });
@@ -290,9 +314,9 @@ describe('Ops Console global search', () => {
     expect(screen.getByTestId('order-detail-body')).toHaveTextContent('ORDER:order-1');
   });
 
-  it('clears results with Escape without closing the console', () => {
+  it('clears results with Escape without navigating', () => {
     renderPanel();
-    const input = screen.getByLabelText('Search orders, products, SKUs, barcodes, or batches');
+    const input = screen.getByLabelText(/^Search orders, products, SKUs, barcodes(?:, locations)?, or batches$/);
     fireEvent.change(input, { target: { value: '10' } });
     expect(screen.getAllByRole('option')).toHaveLength(6);
 
@@ -300,21 +324,20 @@ describe('Ops Console global search', () => {
 
     expect(input).toHaveValue('');
     expect(screen.queryByRole('listbox', { name: 'Search results' })).not.toBeInTheDocument();
-    expect(screen.getByTestId('ops-console')).toBeInTheDocument();
-    expect(mockOnClose).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it('opens canonical order and batch destinations from search', () => {
     mockUsePickBatches.mockReturnValue(activeBatchQuery());
     renderPanel();
-    fireEvent.change(screen.getByLabelText('Search orders, products, SKUs, barcodes, or batches'), {
+    fireEvent.change(screen.getByLabelText(/^Search orders, products, SKUs, barcodes(?:, locations)?, or batches$/), {
       target: { value: '10' },
     });
 
     fireEvent.click(screen.getByTestId('ops-search-result-order-order-1'));
     expect(screen.getByTestId('order-detail-body')).toHaveTextContent('ORDER:order-1');
 
-    fireEvent.change(screen.getByLabelText('Search orders, products, SKUs, barcodes, or batches'), {
+    fireEvent.change(screen.getByLabelText(/^Search orders, products, SKUs, barcodes(?:, locations)?, or batches$/), {
       target: { value: '10' },
     });
     fireEvent.click(screen.getByTestId('ops-search-result-batch-batch-1'));
@@ -324,7 +347,7 @@ describe('Ops Console global search', () => {
   it('transitions from Batch Detail to Order Detail', () => {
     mockUsePickBatches.mockReturnValue(activeBatchQuery());
     renderPanel();
-    fireEvent.change(screen.getByLabelText('Search orders, products, SKUs, barcodes, or batches'), {
+    fireEvent.change(screen.getByLabelText(/^Search orders, products, SKUs, barcodes(?:, locations)?, or batches$/), {
       target: { value: '10' },
     });
     fireEvent.click(screen.getByTestId('ops-search-result-batch-batch-1'));
@@ -338,7 +361,7 @@ describe('Ops Console global search', () => {
     const openBatchThenOrder = () => {
       mockUsePickBatches.mockReturnValue(activeBatchQuery());
       renderPanel();
-      fireEvent.change(screen.getByLabelText('Search orders, products, SKUs, barcodes, or batches'), {
+      fireEvent.change(screen.getByLabelText(/^Search orders, products, SKUs, barcodes(?:, locations)?, or batches$/), {
         target: { value: '10' },
       });
       fireEvent.click(screen.getByTestId('ops-search-result-batch-batch-1'));
@@ -379,9 +402,9 @@ describe('Ops Console global search', () => {
     });
   });
 
-  it('opens canonical variant detail over the current route without closing the console', () => {
+  it('opens canonical variant detail in place over the current route', () => {
     renderPanel();
-    const input = screen.getByLabelText('Search orders, products, SKUs, barcodes, or batches');
+    const input = screen.getByLabelText(/^Search orders, products, SKUs, barcodes(?:, locations)?, or batches$/);
 
     fireEvent.change(input, {
       target: { value: '10' },
@@ -389,8 +412,6 @@ describe('Ops Console global search', () => {
     fireEvent.click(screen.getByTestId('ops-search-result-variant-variant-1'));
 
     expect(mockNavigate).not.toHaveBeenCalled();
-    expect(mockOnClose).not.toHaveBeenCalled();
-    expect(screen.getByTestId('ops-console')).toBeInTheDocument();
     expect(screen.getByTestId('variant-detail-host')).toHaveTextContent('VARIANT:variant-1');
     expect(input).toHaveValue('');
     expect(screen.queryByRole('listbox', { name: 'Search results' })).not.toBeInTheDocument();
@@ -399,11 +420,13 @@ describe('Ops Console global search', () => {
 
     expect(screen.queryByTestId('variant-detail-host')).not.toBeInTheDocument();
     expect(mockNavigate).not.toHaveBeenCalled();
-    expect(screen.getByTestId('ops-console')).toBeInTheDocument();
   });
 
-  it('keeps existing OPEN/HISTORY behavior intact', () => {
-    renderPanel();
+  it('keeps existing OPEN/HISTORY behavior intact and renders no second search in Ops Console', () => {
+    renderConsolePanel();
+
+    expect(screen.getByText('Pick exception on batch 12')).toBeInTheDocument();
+    expect(screen.queryByTestId('ops-global-search-input')).not.toBeInTheDocument();
 
     expect(screen.getByText('NOW')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'HISTORY' }));
@@ -414,8 +437,8 @@ describe('Ops Console global search', () => {
 
 // ─── GH-1165 — SEARCH INTENT ─────────────────────────────────────────────────
 
-describe('Ops Console global search intent (GH-1165)', () => {
-  const searchInput = () => screen.getByLabelText('Search orders, products, SKUs, barcodes, or batches');
+describe('TopNav Global Search intent (GH-1165)', () => {
+  const searchInput = () => screen.getByLabelText(/^Search orders, products, SKUs, barcodes(?:, locations)?, or batches$/);
 
   it('Escape with a query clears query/results and stays in search; empty focused Escape leaves search', () => {
     renderPanel();
@@ -432,9 +455,7 @@ describe('Ops Console global search intent (GH-1165)', () => {
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(document.activeElement).not.toBe(input);
 
-    // Neither Escape navigates, closes the console or manufactures anything.
-    expect(screen.getByTestId('ops-console')).toBeInTheDocument();
-    expect(mockOnClose).not.toHaveBeenCalled();
+    // Neither Escape navigates or manufactures anything.
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
@@ -451,15 +472,119 @@ describe('Ops Console global search intent (GH-1165)', () => {
     act(() => { input.blur(); });
     expect(document.activeElement).not.toBe(input);
 
-    rerender(
-      <OpsConsolePanel
-        alerts={[alert()]}
-        deepLink={() => ({ route: '/problem-center', label: 'Problem Center' })}
-        open
-        onClose={mockOnClose}
-        searchFocusRequest={2}
-      />,
-    );
+    rerender(<GlobalSearch focusRequest={2} locationsAllowed />);
     expect(document.activeElement).toBe(input);
   });
+});
+
+// ─── MI-D27 — CATEGORY PILLS ──────────────────────────────────────────────────
+
+describe('MI-D27 — Global Search category pills', () => {
+  const searchInput = () => screen.getByTestId('ops-global-search-input');
+  const pill = (name: string) => screen.getByRole('button', { name });
+  const lastCategory = () => mockUseGlobalSearch.mock.calls.at(-1)?.[2];
+
+  it('shows compact All / Products / Orders / Locations / Batches pills while searching, All selected', () => {
+    renderPanel();
+    expect(screen.queryByRole('group', { name: 'Search category' })).not.toBeInTheDocument();
+
+    act(() => { searchInput().focus(); });
+    const group = screen.getByRole('group', { name: 'Search category' });
+    expect(within(group).getAllByRole('button').map((b) => b.textContent))
+      .toEqual(['All', 'Products', 'Orders', 'Locations', 'Batches']);
+    expect(pill('All')).toHaveAttribute('aria-pressed', 'true');
+    expect(lastCategory()).toBe('all');
+  });
+
+  it('a pill filters at the backend source: the category is passed to the search authority', () => {
+    renderPanel();
+    act(() => { searchInput().focus(); });
+    fireEvent.click(pill('Products'));
+    fireEvent.change(searchInput(), { target: { value: '10' } });
+
+    expect(pill('Products')).toHaveAttribute('aria-pressed', 'true');
+    expect(pill('All')).toHaveAttribute('aria-pressed', 'false');
+    expect(lastCategory()).toBe('variant');
+    expect(document.activeElement).toBe(searchInput());
+
+    fireEvent.click(pill('Locations'));
+    expect(lastCategory()).toBe('location');
+    fireEvent.click(pill('Orders'));
+    expect(lastCategory()).toBe('order');
+    fireEvent.click(pill('Batches'));
+    expect(lastCategory()).toBe('batch');
+  });
+
+  it('hides the Locations pill and never requests locations without spatial inspection access', () => {
+    renderPanel(0, false);
+    act(() => { searchInput().focus(); });
+
+    expect(screen.queryByRole('button', { name: 'Locations' })).not.toBeInTheDocument();
+    expect(mockUseGlobalSearch.mock.calls.every((call) => call[2] !== 'location')).toBe(true);
+  });
+
+  it('a location result opens the existing Floor Planning spatial inspection for that exact location', () => {
+    mockUseGlobalSearch.mockImplementation((query: string) => ({
+      data: query.trim().length >= 2 ? { results: [locationResult] } : undefined,
+      isLoading: false,
+      isError: false,
+    }));
+    renderPanel();
+    const input = searchInput();
+    fireEvent.change(input, { target: { value: 'A-01' } });
+
+    expect(within(screen.getByRole('listbox', { name: 'Search results' })).getByText('LOCATION')).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(mockNavigate).toHaveBeenCalledWith('/warehouse/floor-planning?location=A-01-PICK-02');
+    expect(input).toHaveValue('');
+    expect(screen.queryAllByTestId('entity-detail-modal')).toHaveLength(0);
+  });
+});
+
+// ─── MI-D21 — SCANNER OWNERSHIP SUSPENDS SEARCH ──────────────────────────────
+
+describe('MI-D21 — Global Search yields to scanner ownership', () => {
+  const searchInput = () => screen.getByTestId('ops-global-search-input');
+  const lastEnabled = () => mockUseGlobalSearch.mock.calls.at(-1)?.[1];
+
+  it.each([
+    ['an active Free Scan surface', () => { mockFreeScan.current = { active: true, scannerOwned: true, executionActive: false }; }],
+    ['a Free Scan operational execution', () => { mockFreeScan.current = { active: false, scannerOwned: false, executionActive: true }; }],
+    ['Warehouse scanner ownership (Pick / Stow / Count execution)', () => { mockScannerBusy.current = true; }],
+  ])('is suspended during %s: disabled, no request, and a focus request is ignored', (_label, arrange) => {
+    arrange();
+    renderPanel(1);
+
+    expect(searchInput()).toBeDisabled();
+    expect(document.activeElement).not.toBe(searchInput());
+    expect(lastEnabled()).toBe(false);
+  });
+
+  it('suspension clears an in-progress query so a scan never lands in search', () => {
+    const { rerender } = renderPanel();
+    fireEvent.change(searchInput(), { target: { value: '10' } });
+    expect(screen.getAllByRole('option')).toHaveLength(6);
+
+    mockFreeScan.current = { active: true, scannerOwned: true, executionActive: false };
+    rerender(<GlobalSearch locationsAllowed />);
+
+    expect(searchInput()).toHaveValue('');
+    expect(screen.queryByRole('listbox', { name: 'Search results' })).not.toBeInTheDocument();
+  });
+});
+
+
+it('MI-D21: announces location search only when authorized', () => {
+  const { rerender } = renderPanel(undefined, true);
+
+  expect(screen.getByLabelText(
+    'Search orders, products, SKUs, barcodes, locations, or batches'
+  )).toBeInTheDocument();
+
+  rerender(<GlobalSearch locationsAllowed={false} />);
+
+  expect(screen.getByLabelText(
+    'Search orders, products, SKUs, barcodes, or batches'
+  )).toBeInTheDocument();
 });

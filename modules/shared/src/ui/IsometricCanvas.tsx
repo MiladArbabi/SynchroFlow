@@ -24,6 +24,7 @@ import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo } fr
 import { Box, Typography } from '@mui/material';
 import { boundsOfPoints, unionViewportBounds, fitViewport, clampViewportOffset, preserveViewport, zoomViewportAtCenter } from './warehouseViewport.js';
 import { DEFAULT_COMPONENT_FOOTPRINT, floorObjects, projectWarehouseRoot } from './warehouseGeometry.js';
+import { rackLevelIndex } from '../contracts/rack-levels.js';
 import type { LocationPulse, WarehouseZone, OperationalMapState, OperationalMapPresentation, DestinationHighlight, DestinationHighlightTone } from './IsometricCanvas.types.js';
 
 // ── IsometricZoneView ─────────────────────────────────────────────────────────
@@ -339,6 +340,25 @@ interface BoxProps {
   /** SF-STOW-UX-REFINEMENT-01 — whole-geometry destination emphasis; overrides selection paint. */
   destinationTone?: DestinationHighlightTone;
   /**
+   * MI-D11 — contextual search match. Its own channel: a marker glyph above
+   * the top face. Never a fill, selection stroke or status ring.
+   */
+  searchMatchCode?: string;
+  /** UX-C13 — this box itself is an exact search match (amber highlight). */
+  searchHighlight?: boolean;
+  /** UX-C13 — prefers-reduced-motion: keep the highlight, drop the pulse. */
+  reduceMotion?: boolean;
+  /**
+   * MI-D13 / MI-D16 — rack levels claimed by a child location (rack_level).
+   * Only these slices carry an identity and are selectable; every other
+   * slice stays decorative geometry.
+   */
+  addressableLevels?: ReadonlyArray<{ code: string; level: number; selected: boolean; matched: boolean; destination?: DestinationHighlightTone }>;
+  /** Exact level selection; never selects the host rack. */
+  onSelectLevel?: (code: string) => void;
+  /** Level slices are keyboard targets only when the canvas is inspectable. */
+  levelsFocusable?: boolean;
+  /**
    * ZONE-SHAPE-01: carve a truck berth out of the top face on this building
    * edge. Derived in IsometricCanvas, which owns the world bbox — this is
    * geometry, not business truth, so the renderer resolves it.
@@ -383,6 +403,12 @@ function IsometricBox({
   isCritical,
   operationalState,
   destinationTone,
+  searchMatchCode,
+  searchHighlight,
+  reduceMotion,
+  addressableLevels,
+  onSelectLevel,
+  levelsFocusable,
   dockBay,
 }: BoxProps) {
   const baseFill      = ZONE_COLORS[colorKey] ?? ZONE_COLORS.storage;
@@ -534,6 +560,18 @@ function IsometricBox({
         opacity={isFlat ? 0.6 : 1}
       />
 
+      {/* UX-C13 — exact search match: amber wash + outline on the top face with
+          a subtle pulse (none under prefers-reduced-motion). Drawn beneath the
+          status/selection overlays so those channels stay on top. */}
+      {searchHighlight && searchMatchCode != null && (
+        <g data-search-highlight={searchMatchCode} style={{ pointerEvents: 'none' }}>
+          <polygon points={pts(...topFacePoints)} fill="var(--warning-ink)" fillOpacity={0.34}
+            stroke="var(--warning-ink)" strokeWidth={1.8}>
+            {!reduceMotion && <animate attributeName="fill-opacity" values="0.34;0.14;0.34" dur="2.4s" repeatCount="indefinite" />}
+          </polygon>
+        </g>
+      )}
+
       {operationalTreatment && (
         <polygon
           points={pts(...topFacePoints)}
@@ -603,6 +641,19 @@ function IsometricBox({
           </text>
         );
       })()}
+      {searchMatchCode != null && (() => {
+        // MI-D11 — search-match marker: an ink pin above the top face, outlined
+        // in the background colour so it reads on any fill or status ring.
+        const top = project(wx + ww / 2, wy + wd / 2, wh + 0.05, zoom, flipped);
+        const r = Math.max(3, Math.min(5, TILE_W * zoom * 0.05));
+        const cy = top.sy - r * 3.2;
+        return (
+          <g data-search-match={searchMatchCode} style={{ pointerEvents: 'none' }}>
+            <line x1={top.sx} y1={cy + r} x2={top.sx} y2={top.sy - r * 0.6} stroke="var(--warning-ink)" strokeWidth={1.4} />
+            <circle cx={top.sx} cy={cy} r={r} fill="var(--warning-ink)" stroke="var(--bg)" strokeWidth={1.2} />
+          </g>
+        );
+      })()}
       {/* Rack level faces — every non-flat bin receives at least one filled slice.
           Additional levels retain the existing dark→light→default cycle. */}
       {!isFlat && Array.from({ length: renderedRackLevels }, (_, i) => {
@@ -651,8 +702,26 @@ function IsometricBox({
           faces.push({ pts: [q(wx + ww, wy, z0), q(wx + ww, wy + wd, z0), q(wx + ww, wy + wd, z1), q(wx + ww, wy, z1)], fill: lFillDark });
         }
 
+        const addressable = addressableLevels?.find((l) => l.level === i + 1);
+        const select = addressable && onSelectLevel ? () => onSelectLevel(addressable.code) : undefined;
         return (
-          <g key={i}>
+          <g key={i}
+            data-rack-level-code={addressable?.code}
+            data-rack-level={addressable ? String(addressable.level) : undefined}
+            data-level-selected={addressable?.selected ? 'true' : undefined}
+            data-level-search-match={addressable?.matched ? 'true' : undefined}
+            data-level-destination={addressable?.destination}
+            role={addressable ? 'button' : undefined}
+            aria-label={addressable ? `Inspect level ${addressable.level} · ${addressable.code}` : undefined}
+            aria-pressed={addressable ? addressable.selected : undefined}
+            tabIndex={addressable && levelsFocusable ? 0 : undefined}
+            onClick={select ? (event) => { event.stopPropagation(); select(); } : undefined}
+            onKeyDown={select ? (event) => {
+              if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+                event.preventDefault(); event.stopPropagation(); select();
+              }
+            } : undefined}
+          >
             {faces.map((f, fi) => (
               <polygon
                 key={fi}
@@ -660,6 +729,21 @@ function IsometricBox({
                 fill={f.fill}
                 stroke={destinationTreatment ? destinationTreatment.color : faceStroke}
                 strokeWidth={destinationTreatment ? 0.8 : operationalTreatment ? operationalTreatment.sideStrokeWidth : 0.4}
+              />
+            ))}
+            {/* Addressable level: a thin ink tick on the visible edge marks it as a
+                real position; selection (accent dashed) and search (ink outline)
+                use the same channels as whole-bin selection and search. */}
+            {addressable && faces.map((f, fi) => (
+              <polygon
+                key={`level-${fi}`}
+                points={pts(...f.pts)}
+                fill="none"
+                stroke={addressable.destination ? resolveDestinationVisualTreatment(addressable.destination)?.color ?? selStroke
+                  : addressable.selected ? selStroke : addressable.matched ? 'var(--warning-ink)' : 'var(--ink-3)'}
+                strokeWidth={addressable.destination ? 2 : addressable.selected ? 1.6 : addressable.matched ? 2 : 0.6}
+                strokeDasharray={addressable.selected ? '4 2' : undefined}
+                style={{ pointerEvents: 'none' }}
               />
             ))}
             {destinationTreatment && faces.map((f, fi) => (
@@ -762,6 +846,10 @@ export interface IsometricCanvasProps {
   selectedStationId?: string | null;
   /** Generic action for the pinned pulse card; caller owns label and behavior. */
   pinnedAction?: { label: string; onClick: () => void } | null;
+  /** UX-C14/C15 — activate a pinned-card product match (exact variant). */
+  onInspectProduct?: (variantId: string) => void;
+  /** UX-C14 — optional thumbnail URL per variant id. */
+  productThumbnails?: Readonly<Record<string, string | null | undefined>>;
   /** Optional pinned card width in pixels; hover and default pinned width stay 228. */
   pinnedPulseWidth?: number;
   /** Called when the pinned pulse close control clears selection. */
@@ -791,6 +879,13 @@ export interface IsometricCanvasProps {
   stationPulseById?: Record<string, LocationPulse>;
   /** Bin location codes to emphasize; an empty array means focus mode has zero matches. */
   focusedBins?: string[];
+  /**
+   * MI-D08 / MI-D11 — contextual search matches (exact location codes). Each
+   * match carries a marker; other bins are dimmed. Independent of selection,
+   * hover, overlays and operational status. Absent = rendering unchanged; an
+   * empty set means the search has zero matches.
+   */
+  searchMatchCodes?: ReadonlySet<string>;
   /** Semantic colour applied to bins contained in focusedBins. */
   focusTone?: FocusTone;
   /** Opt-in contrast for non-focused bins; default preserves existing rendering. */
@@ -967,6 +1062,8 @@ export function IsometricCanvas({
     onStationSelect,
     selectedStationId,
     pinnedAction,
+    onInspectProduct,
+    productThumbnails,
     pinnedPulseWidth,
     onPinnedClose,
     inspectableLocationCodes,
@@ -976,6 +1073,7 @@ export function IsometricCanvas({
     locationPulseByCode,
     stationPulseById,
     focusedBins,
+    searchMatchCodes,
     focusTone,
     focusDimOpacity = 0.25,
     occupancy,
@@ -1015,6 +1113,9 @@ export function IsometricCanvas({
     summaryCounts,
     onRefresh,
   }: IsometricCanvasProps) {
+  // UX-C13 — honour prefers-reduced-motion for the search pulse.
+  const [reduceMotion] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const svgRef = useRef<SVGSVGElement>(null);
   const [zoom, setZoom]         = useState(initialZoom);
   const [offset, setOffset]     = useState(initialOffset);
@@ -1044,6 +1145,8 @@ export function IsometricCanvas({
   offsetRef.current = offset;
   sizeRef.current   = size;
   const zones = useMemo(() => floorObjects(allZones).map(projectWarehouseRoot), [allZones]);
+  // MI-D13: addressable levels come only from persisted child locations.
+  const levelIndex = useMemo(() => rackLevelIndex(allZones), [allZones]);
   const isInspectableLocation = (code: string): boolean =>
     inspectableLocationCodes == null || inspectableLocationCodes.has(code);
   const requestedSelectedLocation = selectedLocationCode !== undefined ? selectedLocationCode : selected;
@@ -1519,6 +1622,8 @@ export function IsometricCanvas({
             const isFrame = zone.type === 'warehouse' || zone.type === 'lane' || zone.type === 'shelf';
             const rackLevels = zone.rack_levels ?? null;
             const wh = isFrame ? 0 : (rackLevels ?? 1) * LEVEL_HEIGHT;
+            const levelCodes = isFrame ? [] : levelIndex.get(zone.location_code) ?? [];
+            const matchedLevel = levelCodes.find((l) => searchMatchCodes?.has(l.code));
             const colorKey = isFrame ? zone.type : (zone.zone_type ?? 'storage');
             // Occupancy fraction: bins only. Capacity = rack_levels × 10 units (fallback 10).
             // FP-214: inactive zones are excluded from occupancy heat. A
@@ -1706,9 +1811,26 @@ export function IsometricCanvas({
                         !highlightZoneTypes.has(zone.zone_type ?? '')) ||
                       (focusedBins != null &&
                         zone.type === 'bin' &&
-                        !focusedBins.includes(zone.location_code))
+                        !focusedBins.includes(zone.location_code)) ||
+                      (searchMatchCodes != null &&
+                        zone.type === 'bin' &&
+                        !searchMatchCodes.has(zone.location_code) &&
+                        matchedLevel == null)
                     )
                   }
+                  searchMatchCode={
+                    !isFrame && searchMatchCodes?.has(zone.location_code) ? zone.location_code : matchedLevel?.code
+                  }
+                  searchHighlight={!isFrame && (searchMatchCodes?.has(zone.location_code) ?? false)}
+                  reduceMotion={reduceMotion}
+                  addressableLevels={levelCodes.length ? levelCodes.map((l) => ({
+                    code: l.code, level: l.level,
+                    selected: activeSelectedLocation === l.code,
+                    matched: searchMatchCodes?.has(l.code) ?? false,
+                    destination: destinationHighlight?.locationCode === l.code ? destinationHighlight.tone : undefined,
+                  })) : undefined}
+                  levelsFocusable={enableHoverFocus}
+                  onSelectLevel={(code) => handleSelect(code, selectionAnchor())}
                   dimmedOpacity={focusDimOpacity}
                   focusTone={
                     !isFrame &&
@@ -2210,11 +2332,14 @@ export function IsometricCanvas({
           clamps vertically so it never leaves the map container. */}
       {activePulse && activePulseAnchor && (() => {
         const HOVER_PULSE_WIDTH = 228;
-        const PW = isPinnedPulse ? pinnedPulseWidth ?? HOVER_PULSE_WIDTH : HOVER_PULSE_WIDTH;
+        const PW = isPinnedPulse ? activePulse.table ? Math.max(pinnedPulseWidth ?? 0, 368) : pinnedPulseWidth ?? HOVER_PULSE_WIDTH : HOVER_PULSE_WIDTH;
         const GAP = 14;
         const rows = isPinnedPulse
           ? activePulse.rows.filter(row => row.label !== 'State')
           : activePulse.rows;
+        const visibleRows = isPinnedPulse && activePulse.table
+          ? rows.filter(row => row.label === 'Condition' || row.label === 'Coverage')
+          : rows;
         const stateLine = isPinnedPulse
           ? activePulse.rows.find(row => row.label === 'State')?.value ?? activePulse.subtitle
           : activePulse.subtitle;
@@ -2222,8 +2347,9 @@ export function IsometricCanvas({
         const ay = activePulseAnchor.y + offset.y;
         const alx = activePulseAnchor.leftX + offset.x;
         const flipLeft = ax + GAP + PW > size.w - 8;
-        const left = flipLeft ? Math.max(8, alx - GAP - PW) : ax + GAP;
-        const estH = 46 + rows.length * 20 + (pinnedAction && isPinnedPulse ? 34 : 0);
+        const left = Math.max(8, Math.min(flipLeft ? alx - GAP - PW : ax + GAP, size.w - Math.min(PW, Math.max(0, size.w - 16)) - 8));
+        const pinnedMatches = isPinnedPulse ? activePulse.matches ?? [] : [];
+        const estH = 46 + (visibleRows.length + (isPinnedPulse ? activePulse.table?.rows.length ?? 0 : 0)) * 20 + pinnedMatches.length * 40 + (pinnedAction && isPinnedPulse ? 34 : 0);
         const top = Math.max(8, Math.min(ay - estH / 2, size.h - estH - 8));
         return (
           <Box
@@ -2305,7 +2431,39 @@ export function IsometricCanvas({
               </Typography>
             )}
             <Box sx={{ borderTop: '1px solid var(--rule)', mt: 0.75, pt: 0.75, minHeight: 0, overflowY: 'auto' }}>
-              {[...rows, ...(!isPinnedPulse ? activePulse.preview ?? [] : [])].map((r, i) => (
+              {pinnedMatches.length > 0 && (
+                <Box component="ul" aria-label="Matching products" sx={{ listStyle: 'none', m: 0, p: 0, mb: 0.75, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+                  {pinnedMatches.map((m) => {
+                    const thumb = productThumbnails?.[m.variantId];
+                    const body = (
+                      <>
+                        <Box sx={{ width: 28, height: 28, flexShrink: 0, borderRadius: '4px', overflow: 'hidden', bgcolor: 'var(--bg-3)', border: '0.5px solid var(--rule)' }}>
+                          {thumb && <Box component="img" src={thumb} alt="" sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />}
+                        </Box>
+                        <Box sx={{ minWidth: 0, flex: 1, textAlign: 'left' }}>
+                          <Typography sx={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink)', lineHeight: 1.25 }}>{m.title}</Typography>
+                          {m.detail && <Typography sx={{ fontSize: 10, color: 'var(--ink-3)', lineHeight: 1.25 }}>{m.detail}</Typography>}
+                          <Typography sx={{ fontSize: 10, fontFamily: 'monospace', lineHeight: 1.25, color: m.critical ? 'var(--critical-ink)' : 'var(--ink-2)' }}>{m.quantity}</Typography>
+                        </Box>
+                      </>
+                    );
+                    const rowSx = { display: 'flex', alignItems: 'center', gap: 0.75, width: '100%', p: 0.5, borderRadius: '5px' } as const;
+                    return (
+                      <Box component="li" key={m.variantId}>
+                        {onInspectProduct ? (
+                          <Box component="button" type="button" data-tone={m.critical ? 'critical' : 'default'}
+                            onClick={() => onInspectProduct(m.variantId)}
+                            sx={{ ...rowSx, font: 'inherit', color: 'inherit', bgcolor: 'transparent', border: 'none', cursor: 'pointer',
+                              '&:hover': { bgcolor: 'var(--bg-3)' }, '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '1px' } }}>
+                            {body}
+                          </Box>
+                        ) : <Box data-tone={m.critical ? 'critical' : 'default'} sx={rowSx}>{body}</Box>}
+                      </Box>
+                    );
+                  })}
+                </Box>
+              )}
+              {[...visibleRows, ...(!isPinnedPulse ? activePulse.preview ?? [] : [])].map((r, i) => (
                 <Box key={i} sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, py: 0.25 }}>
                   <Typography sx={{ fontSize: 10, color: 'var(--ink-3)', minWidth: 0 }}>{r.label}</Typography>
                   <Typography sx={{
@@ -2317,6 +2475,20 @@ export function IsometricCanvas({
                   }}>{r.value}</Typography>
                 </Box>
               ))}
+              {isPinnedPulse && activePulse.table && (
+                <Box sx={{ overflowX: 'auto', mt: 0.75 }}>
+                  <Box component="table" sx={{ width: '100%', minWidth: 320, borderCollapse: 'collapse', tableLayout: 'fixed', fontSize: 10, fontVariantNumeric: 'tabular-nums', '& th': { textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 600, color: 'var(--ink-2)', py: 0.5, px: 0.4 }, '& td': { textAlign: 'right', fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums', py: 0.4, px: 0.4, verticalAlign: 'top' }, '& th:first-child': { textAlign: 'left', overflowWrap: 'anywhere', whiteSpace: 'normal' } }}>
+                    <colgroup><col style={{ width: '40%' }} /><col style={{ width: '20%' }} /><col style={{ width: '20%' }} /><col style={{ width: '20%' }} /></colgroup>
+                    <thead><tr>{activePulse.table.columns.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
+                    <tbody>{activePulse.table.rows.map((row, i) => (
+                      <tr key={`${row.label}-${i}`}>
+                        <th scope="row" style={{ textAlign: 'left', overflowWrap: 'anywhere', fontWeight: 400, color: row.tone === 'critical' ? 'var(--critical-ink)' : 'var(--ink)' }}>{row.label}</th>
+                        {row.values.map((value, j) => <td key={j} style={{ color: row.tone === 'critical' ? 'var(--critical-ink)' : 'var(--ink)' }}>{value == null ? 'Unknown' : value.toLocaleString()}</td>)}
+                      </tr>
+                    ))}</tbody>
+                  </Box>
+                </Box>
+              )}
             </Box>
             {!isPinnedPulse && (activePulse.previewRemainder ?? 0) > 0 && (
               <Typography sx={{ fontSize: 10, color: 'var(--ink-3)' }}>

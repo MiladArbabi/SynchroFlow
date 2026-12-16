@@ -393,7 +393,7 @@ function scrollingAncestorWithin(el: Element, boundary: Element): Element | null
   return null;
 }
 
-function pinOnly(code: string, pulse: { title: string; rows: Array<{ label: string; value: string }> }) {
+function pinOnly(code: string, pulse: { title: string; rows: Array<{ label: string; value: string }>; table?: { columns: readonly [string, string, string, string]; rows: readonly { label: string; values: readonly [number | null, number | null, number | null] }[] } }) {
   const view = render(
     <IsometricCanvas
       zones={[zone(code)]}
@@ -408,6 +408,20 @@ function pinOnly(code: string, pulse: { title: string; rows: Array<{ label: stri
 }
 
 describe('IsometricCanvas pinned pulse card — long / many rows', () => {
+  it('renders independent signed, zero and unknown quantities in an accessible table', () => {
+    const card = pinOnly('B-1', {title: 'B-1', rows: [], table: {
+      columns: ['SKU', 'On hand', 'Available', 'Reserved'],
+      rows: [{label: 'Electric', values: [4, 4, 0]}, {label: 'Powder', values: [-8, null, 2]}],
+    }});
+    const table = within(card).getByRole('table');
+    expect(within(table).getAllByRole('columnheader').map(el => el.textContent)).toEqual(['SKU', 'On hand', 'Available', 'Reserved']);
+    expect(table.querySelectorAll('col')).toHaveLength(4);
+    expect(Array.from(table.querySelectorAll('col')).map(col => (col as HTMLElement).style.width)).toEqual(['40%', '20%', '20%', '20%']);
+    expect(window.getComputedStyle(table).tableLayout).toBe('fixed');
+    expect(window.getComputedStyle(table).fontVariantNumeric).toBe('tabular-nums');
+    expect(within(table).getByRole('rowheader', {name: 'Electric'}).closest('tr')).toHaveTextContent('440');
+    expect(within(table).getByRole('rowheader', {name: 'Powder'}).closest('tr')).toHaveTextContent('-8Unknown2');
+  });
   it('A. many rows: bounded card, scrollable body holding every row, close control outside the scroll body', () => {
     const rows = Array.from({ length: 40 }, (_, i) => ({ label: `Row label ${i + 1}`, value: `${i + 1} units` }));
     const card = pinOnly('A-1', { title: 'A-1', rows });

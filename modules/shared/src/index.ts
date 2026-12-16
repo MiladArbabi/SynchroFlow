@@ -9,6 +9,10 @@ export * from './contracts/returns-quality-contract.js';
 export * from './contracts/finances-intelligence.js';
 export * from './contracts/work-queue-statuses.js';
 export * from './contracts/operational-episode.js';
+export * from './contracts/location-address.js';
+export * from './contracts/location-product.js';
+export * from './contracts/rack-levels.js';
+export * from './contracts/data-refresh.js';
 
 // --- Runtime helpers ---
 export * from './modules/module-presence.js';

@@ -377,14 +377,12 @@ async function startWorkersInternal(): Promise<void> {
     );
   }
 
-  // start RC04-B Shopify recount correction sync worker (default OFF:
-  // SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED must be exactly 'true')
+  // Start RC04-B Shopify recount correction sync worker. Tenant baseline and
+  // durable intent guards decide which corrections may be published.
   try {
     const recountCorrectionSync = await import('../workers/shopifyRecountCorrectionSync.worker.js');
     if (stopRequested) return;
-    if (!recountCorrectionSync.isShopifyRecountCorrectionSyncEnabled()) {
-      console.log('[bootstrap/workers] Shopify recount correction sync worker disabled');
-    } else if (typeof recountCorrectionSync.startShopifyRecountCorrectionSyncWorker === 'function') {
+    if (typeof recountCorrectionSync.startShopifyRecountCorrectionSyncWorker === 'function') {
       superviseWorker(
         'shopify-recount-correction-sync',
         () => recountCorrectionSync.startShopifyRecountCorrectionSyncWorker()

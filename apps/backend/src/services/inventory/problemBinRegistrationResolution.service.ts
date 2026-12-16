@@ -1,6 +1,6 @@
 import { assertScanActOperationOpen } from './scanActTerminalNoncommitment.service.js';
 import { productIdentity, quantityRestrictions } from '../wms/freeStow.service.js';
-import { assertRegistrationHierarchy, assertProblemBinBacking, registrationEnabled, cohortMembershipFingerprint } from './problemBinRegistration.service.js';
+import { assertRegistrationHierarchy, assertProblemBinBacking, cohortMembershipFingerprint } from './problemBinRegistration.service.js';
 import type { Knex } from 'knex';
 import { v5 as uuidv5 } from 'uuid';
 import { requireProblemCenterAccess } from '../permissions/problemCenterAccess.service.js';
@@ -13,7 +13,6 @@ import { writeAuditLog } from '../audit/operatorAudit.service.js';
 export interface ExactSettlementBody { operation_id: string; registration_id: string; action: 'release' | 'write_off'; problem_bin_scan: string; lasyncro_unit_id: string; destination_scan?: string; write_off_reason?: 'damaged' | 'defective' }
 const NS = 'b1d6c0de-5e2a-4b8f-8c3a-0f4e7d9a2c61';
 export async function settleExactRegistration(trx: Knex.Transaction, shopId: number, actorId: number, body: ExactSettlementBody) {
-  if (!registrationEnabled()) throw problemBinError('PROBLEM_BIN_REGISTRATION_DISABLED');
   await lockStowDestinationHierarchy(trx,shopId);
   const authority = await requireProblemCenterAccess(trx,shopId,actorId);
   await assertScanActOperationOpen(trx,shopId,actorId,'problem-bin-registration-settlement',body.operation_id);
@@ -99,7 +98,6 @@ export function aggregateSettlementTransition(balance:AggregateBalance,body:Pick
  return {...balance,remaining_quantity:balance.remaining_quantity-body.quantity,released_quantity:balance.released_quantity+(body.action==='release'?body.quantity:0),written_off_quantity:balance.written_off_quantity+(body.action==='write_off'?body.quantity:0),version:balance.version+1};
 }
 export async function settleAggregateRegistration(trx:Knex.Transaction,shopId:number,actorId:number,body:AggregateSettlementBody) {
- if(!registrationEnabled())throw problemBinError('PROBLEM_BIN_REGISTRATION_DISABLED');
  if(!parseAggregateSettlement(body))throw problemBinError('INVALID_AGGREGATE_SETTLEMENT',400);
  await lockStowDestinationHierarchy(trx,shopId);
  const authority=await requireProblemCenterAccess(trx,shopId,actorId);
@@ -193,7 +191,6 @@ export function validateCohortSettlementMembership(reg:any,members:any[],units:a
    ||u.identity_unverified!==false||u.label_printed_at!=null||Number(u.reprint_count)!==0||u.held_placed_at!=null;}))throw problemBinError('PROBLEM_BIN_COHORT_MEMBERSHIP_CHANGED');
 }
 export async function settleCohortRegistration(trx:Knex.Transaction,shopId:number,actorId:number,body:CohortSettlementBody) {
- if(!registrationEnabled())throw problemBinError('PROBLEM_BIN_REGISTRATION_DISABLED');
  if(!parseCohortSettlement(body))throw problemBinError('INVALID_COHORT_SETTLEMENT',400);
  await lockStowDestinationHierarchy(trx,shopId);
  const authority=await requireProblemCenterAccess(trx,shopId,actorId);

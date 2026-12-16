@@ -1,17 +1,19 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 // apps/frontend/src/layouts/AppLayout/TopnavbarContent.tsx
 import React, { useState } from "react";
+import { useFreeScanExecution } from 'runtime/freeScan/freeScanExecutionContext';
 import { useLocation, Link as RouterLink, useNavigate } from "react-router-dom";
 import { useCommercialAccess } from '../../runtime/commercialContext';
 import { warehouseNavigationPath } from '../../pages/ft2-pages/warehouseModuleTabs';
 import { getBreadcrumbLabel } from "runtime/registerNav";
 import {
   Box, Typography, Breadcrumbs as MuiBreadcrumbs,
-  Link, Tooltip, Popover, IconButton,
+  Link, Tooltip, Popover, IconButton, Portal,
 } from "@mui/material";
 import { useColorScheme } from "@mui/material/styles";
-import { Home, Menu } from 'lucide-react';
+import { Home, Menu, FileText } from 'lucide-react';
 import { OpsConsoleButton } from '../../components/OpsConsole';
+import { ExportDrawer } from '../../components/ExportDrawer';
 import { useAlerts } from '../../pages/alerts/useAlerts';
 import { useShopLifecycle } from 'lifecycle/ShopLifecycleContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -28,6 +30,9 @@ interface TopnavbarContentProps {
   mobileNav?: { open: boolean; controlsId: string; onOpen: () => void };
 }
 
+/** OD-1 (L1.2): canonical registry ids exposed by the global Reports launcher. */
+export const GLOBAL_REPORT_IDS = ['orders-all', 'orders-outbound', 'returns', 'products'];
+
 const TopnavbarContent: React.FC<TopnavbarContentProps> = ({ onToggleSidenav, mobileNav }) => {
   const location  = useLocation();
   const navigate = useNavigate();
@@ -39,6 +44,10 @@ const TopnavbarContent: React.FC<TopnavbarContentProps> = ({ onToggleSidenav, mo
   const isFt2     = phase === 'FT2_READY';
   const isOwner = user?.role === 'owner';
   const [usageAnchor, setUsageAnchor] = useState<null | HTMLElement>(null);
+  // L1.2 RP-D01/D02/D03: global Reports launcher. State is local to TopNav, so
+  // opening it never navigates or re-renders the shell or the underlying screen.
+  const [reportsOpen, setReportsOpen] = useState(false);
+  const freeScan = useFreeScanExecution();
 
   // Alerts is an FT2-protected surface, and the topnav remains the SINGLE
   // shell-level owner of the live inbox poll. The bell popover that used to
@@ -155,7 +164,54 @@ const TopnavbarContent: React.FC<TopnavbarContentProps> = ({ onToggleSidenav, mo
             {/* OPS CONSOLE — persistent right-side operational rail, left of bell.
                 Receives the canonical inbox alerts this component already owns,
                 so NOW is backed by live truth without a second poll. */}
-            <OpsConsoleButton alerts={allInbox} />
+            {/* MI-D20/D27 — Global Search renders with the console trigger.
+                Locations open Floor Planning inspection, so the pill follows
+                that destination's access: capability + owner/admin (operators
+                are not admitted to Floor Planning). The backend re-checks. */}
+            <OpsConsoleButton
+              alerts={allInbox}
+              searchLocationsAllowed={isResolved && decide('warehouse.floor_planning')?.allowed === true &&
+                (user?.role === 'owner' || user?.role === 'admin')}
+            />
+
+            {/* REPORTS (L1.2) — opens the canonical ExportDrawer in place. The
+                global scope is the four ratified reports (OD-1); Finances &
+                Margin stays in the registry and in Settings → Reports. Commercial
+                gating stays inside ExportDrawer/ColumnPicker (RP-D08). */}
+            <Tooltip title={reportsOpen ? '' : 'Reports'}>
+              <IconButton
+                size="small"
+                disableRipple
+                aria-label="Reports"
+                aria-haspopup="dialog"
+                aria-expanded={reportsOpen}
+                // L1.3 FS-D47: Reports never competes with an open Free Scan surface.
+                disabled={Boolean(freeScan?.active)}
+                onClick={() => setReportsOpen(true)}
+                sx={{
+                  borderRadius: '8px',
+                  '@media (pointer: coarse) and (max-width: 767.98px)': { width: 44, height: 44 },
+                  color: reportsOpen ? 'var(--accent)' : 'text.secondary',
+                  bgcolor: reportsOpen ? 'var(--accent-ghost)' : 'transparent',
+                  boxShadow: reportsOpen ? 'inset 0 0 0 1px var(--accent-border)' : 'none',
+                  outline: 'none',
+                  transition: 'background-color 150ms ease, box-shadow 150ms ease, color 150ms ease',
+                  '&:hover': { color: 'var(--accent-hover)' },
+                  '&.Mui-focusVisible': { boxShadow: '0 0 0 2px var(--accent)' },
+                }}
+              >
+                <FileText size={18} strokeWidth={1.8} />
+              </IconButton>
+            </Tooltip>
+            {/* Portalled to <body>: the TopNav wrapper is a z-indexed flex item
+                (its own stacking context), as MUI Modal portals its surfaces. */}
+            <Portal>
+              <ExportDrawer
+                open={reportsOpen}
+                onClose={() => setReportsOpen(false)}
+                reportIds={GLOBAL_REPORT_IDS}
+              />
+            </Portal>
 
             {showBillingUsage && billingUsage && (
               <>

@@ -64,10 +64,6 @@ jest.mock('components/ModuleTabBar', () => ({
   ModuleTabBar: () => null,
 }));
 
-jest.mock('components/ExportDrawer', () => ({
-  __esModule: true,
-  ExportDrawer: () => null,
-}));
 
 jest.mock('contexts/EntitlementsContext', () => ({
   useEntitlements: () => ({
@@ -697,5 +693,17 @@ describe('OUTBOUND SLICE D — Review missing tracking navigates the ledger', ()
     await user.click(cta);
 
     await expectLastOutbound({ state: 'missing_tracking', period: 'month', q: 'ADA', page: 1 });
+  });
+});
+
+// ─── L1.2 Attempt 3 — RP-D14: redundant Export CTA retired ───────────────────
+// TopNav Reports is the canonical global entry point (orders-outbound report).
+
+describe('RP-D14 — /orders/outbound has no contextual Export CTA', () => {
+  it('renders no Export action in the page header', async () => {
+    renderPage();
+    await findRail();
+    expect(screen.queryByText(/^Export/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /export/i })).toBeNull();
   });
 });

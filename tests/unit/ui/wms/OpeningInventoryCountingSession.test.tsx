@@ -558,12 +558,16 @@ describe('CONTRACT-1164-UI-10 — protected pre-bin phases have a non-mutating e
     expectNoCountMutation(props);
   });
 
-  it('the location confirmation phase offers Leave count, which exits without recording or completing anything', async () => {
+  // A5: the active session exits through the canonical task-based Stow exit sheet.
+  it('the location confirmation phase offers Exit, which exits through the canonical sheet without recording or completing anything', async () => {
     const props = renderSession(buildProps(openingTask, []));
 
     const input = await screen.findByPlaceholderText('Scan bin barcode');
     fireEvent.change(input, { target: { value: OPENING_BIN } });
-    fireEvent.click(screen.getByRole('button', { name: 'Leave count' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Exit' }));
+    expect(props.onComplete).not.toHaveBeenCalled();
+    expect(await screen.findByRole('dialog')).toHaveTextContent('The count is not closed or cancelled.');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Warehouse' }));
 
     expectPlainExit(props);
     expectNoCountMutation(props);

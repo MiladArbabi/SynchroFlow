@@ -5,7 +5,7 @@
 // Route: /orders/outbound
 //
 // Layout:
-//   1. Header — title + permanent orientation + export
+//   1. Header — title + permanent orientation (export: TopNav Reports, RP-D14)
 //   2. Body   — shared OperationalContextShell:
 //               primary Shipped orders ledger | Shipping state rail
 //
@@ -19,7 +19,6 @@ import { EntityDetailModal, FilterChipGroup, OperationalContextShell } from '@la
 import { OrderDetailModalBody } from 'pages/orders/OrderDetailModalBody';
 import { useBulkSetPriority } from '../wms/useOrderPool';
 import { useEntitlements } from 'contexts/EntitlementsContext';
-import { ExportDrawer } from 'components/ExportDrawer';
 import useConfig from 'hooks/useConfig';
 import {
   Box,
@@ -28,12 +27,11 @@ import {
 } from '@mui/material';
 import { Package } from 'lucide-react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
-import { ModuleTabBar } from '../../components/ModuleTabBar';
-import { ORDERS_MODULE_TABS } from './ordersModuleTabs';
 import { axiosInstance } from 'api/axiosConfig';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { shippingProblemKind } from '../alerts/alertDeepLink';
 import { getSessionGeneration } from '../../utils/authStore';
+import { useFreeScanViewState } from '../../runtime/freeScan/useFreeScanViewState';
 
 // ─── TYPES ────────────────────────────────────────────
 /** Row of GET /api/v1/orders/outbound — physically shipped orders. */
@@ -316,6 +314,10 @@ export default function OrdersOutboundPage() {
   // (entity-detail-modal-playbook.md §2). OrderDetailPage.tsx removed 2026-07-11
   // (ISS-OD-01) — modal is now the single order detail surface.
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  // L1.3 2C FS-D48: restored after a Free Scan decision handoff back path.
+  useFreeScanViewState('outbound-view', { page, perPage, sortField, sortDir, shippingState, period, search, selectedOrderId },
+    v => { setPage(v.page); setPerPage(v.perPage); setSortField(v.sortField); setSortDir(v.sortDir);
+      setShippingState(v.shippingState); setPeriod(v.period); setSearch(v.search); setSelectedOrderId(v.selectedOrderId); });
   const requestedOrderId = routeParams.get('orderId');
   const requestedParcelId = routeParams.get('parcelId');
   const requestedExceptionKey = routeParams.get('exceptionKey');
@@ -380,13 +382,9 @@ export default function OrdersOutboundPage() {
     setPage(1);
   };
 
-  // ISS-03 FIX: was a hardcoded blob-download bypassing the established
-  // ExportDrawer pattern (export_system_playbook.md §6) — same bug class
-  // as ORDM-01, never applied here. 'orders-outbound' report ID added to
-  // exportReports.ts to carry the fulfilled-status filter.
-  const { tier, locale } = useEntitlements();
-  const [exportDrawerOpen, setExportDrawerOpen] = useState(false);
-  const handleExportOutbound = async () => setExportDrawerOpen(true);
+  // RP-D14: the contextual Export CTA is retired — TopNav Reports owns the
+  // orders-outbound report (registry entry unchanged).
+  const { locale } = useEntitlements();
 
   // Ledger rows, total and paging are exactly the server response.
   const ledgerRows = useMemo(() => data?.orders ?? [], [data?.orders]);
@@ -431,7 +429,6 @@ export default function OrdersOutboundPage() {
     // rows viewport scrolls. Below lg everything keeps its natural height and
     // the AppLayout content area owns vertical scrolling.
     <Box sx={{ bgcolor: 'var(--bg)', minHeight: '100%', height: { lg: '100%' }, display: 'flex', flexDirection: 'column' }}>
-      <ModuleTabBar tabs={ORDERS_MODULE_TABS} />
 
       <Box sx={{ p: { xs: 2, md: '24px 40px' }, flex: { lg: 1 }, minHeight: { lg: 0 }, display: 'flex', flexDirection: 'column' }}>
 
@@ -456,14 +453,6 @@ export default function OrdersOutboundPage() {
             </Typography>
           </Box>
 
-          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mt: 0.5, flexShrink: 0 }}>
-            <Box
-              onClick={handleExportOutbound}
-              sx={{ display: 'inline-flex', alignItems: 'center', px: '12px', py: '6px', fontSize: 12, fontWeight: 500, color: 'var(--accent-text)', border: '0.5px solid var(--accent-border)', borderRadius: '6px', cursor: 'pointer', '&:hover': { opacity: 0.75 } }}
-            >
-              Export →
-            </Box>
-          </Box>
         </Box>
 
         {/* OUTBOUND OPERATIONAL CONTEXT — PRIMARY: Shipped orders ledger |
@@ -851,11 +840,6 @@ export default function OrdersOutboundPage() {
         </Box>
       </Box>
 
-      <ExportDrawer
-        open={exportDrawerOpen}
-        onClose={() => setExportDrawerOpen(false)}
-        reportIds={['orders-outbound']}
-      />
       <EntityDetailModal
         entityId={activeOrderId}
         onClose={handleCloseOrderDetail}
@@ -897,7 +881,7 @@ export default function OrdersOutboundPage() {
               const parcelId = /^shipment_monitoring:([0-9a-f-]{36}):/.exec(alert.alert_key)?.[1];
               if (parcelId) params.set('parcelId', parcelId);
               return <Box component="button" type="button" key={alert.alert_key}
-                onClick={() => navigate(`/problem-center?${params}`)}
+                onClick={() => navigate(`/warehouse/problem-center?${params}`)}
                 aria-current={requestedExceptionKey === alert.alert_key ? 'true' : undefined}
                 sx={{ display: 'block', mt: 1, p: 0, border: 0, bgcolor: 'transparent', color: 'var(--accent-text)', cursor: 'pointer', fontWeight: requestedExceptionKey === alert.alert_key ? 700 : 400 }}>
                 Resolve {alert.alert_type.replace(/_/g, ' ')} in Problem Center →

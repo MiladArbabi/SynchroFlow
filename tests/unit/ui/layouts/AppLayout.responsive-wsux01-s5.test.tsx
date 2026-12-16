@@ -272,13 +272,21 @@ describe('S5-A lifecycle, role and focus invariants on mobile', () => {
   });
 
   it('a valid warehouseFocus session suppresses topnav and the mobile trigger', () => {
-    renderAt('/wms?warehouseFocus=stow&stowTaskId=task-1', 390);
+    renderAt('/warehouse/operations?warehouseFocus=stow&stowTaskId=task-1', 390);
     expect(screen.queryByTestId('topnav-stub')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Open navigation' })).toBeNull();
   });
 
+  // 2M.10: focus is honoured only on canonical execution routes (2M.6). A legacy
+  // /wms focus URL reaches AppLayout only after LegacyWarehouseRedirect has
+  // normalised it (query preserved; see LifecycleRouteHost phase-route-authority).
+  it('a legacy /wms focus URL is not itself a focus route', () => {
+    renderAt('/wms?warehouseFocus=stow&stowTaskId=task-1', 390);
+    expect(screen.getByTestId('topnav-stub')).toBeInTheDocument();
+  });
+
   it('an incomplete warehouseFocus URL does not suppress the shell', () => {
-    renderAt('/wms?warehouseFocus=stow', 390);
+    renderAt('/warehouse/operations?warehouseFocus=stow', 390);
     expect(screen.getByTestId('topnav-stub')).toBeInTheDocument();
     expect(trigger()).toBeInTheDocument();
   });

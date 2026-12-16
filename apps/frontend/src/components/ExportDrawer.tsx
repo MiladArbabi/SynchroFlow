@@ -10,9 +10,9 @@
 // "Go to Reports →" (/settings/reports) — the deeper Reports hub handoff,
 // mirroring the Ops Console footer grammar. Never a competing primary CTA.
 
-import { useState } from 'react';
+import { useId, useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Typography, IconButton, CircularProgress } from '@mui/material';
+import { Box, Typography, IconButton, CircularProgress, Unstable_TrapFocus as FocusTrap } from '@mui/material';
 import { X, Download, Lock } from 'lucide-react';
 import { axiosInstance } from 'api/axiosConfig';
 import { isEntitlementDenial } from 'api/entitlementDenial';
@@ -138,6 +138,17 @@ export function ExportDrawer({ open, onClose, reportIds }: ExportDrawerProps) {
   const reports = reportIds ? QUICK_REPORTS.filter(r => reportIds.includes(r.id)) : QUICK_REPORTS;
   // Only one picker open at a time across the drawer.
   const [openPickerId, setOpenPickerId] = useState<string | null>(null);
+  const titleId = useId();
+
+  // OD-2 (L1.2): canonical Escape. A nested column picker closes first; the
+  // drawer closes on the next Escape. Focus stays trapped while open and is
+  // restored to the originating trigger on close (MUI FocusTrap, as in Modal).
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Escape') return;
+    event.stopPropagation();
+    if (openPickerId) setOpenPickerId(null);
+    else onClose();
+  };
 
   // Keep guidance truthful when a module exposes only a subset of report formats.
   const formats = new Set(reports.map(report => report.format));
@@ -157,8 +168,20 @@ export function ExportDrawer({ open, onClose, reportIds }: ExportDrawerProps) {
           transition: 'opacity 0.2s ease', zIndex: 1200,
         }}
       />
+      <FocusTrap open={open}>
       <Box
+        // Dialog semantics only while open: consumers keep the drawer mounted
+        // when closed, and an always-present aria-modal would block other
+        // overlays (GlobalFreeScanButton checks [aria-modal="true"]).
+        role={open ? 'dialog' : undefined}
+        aria-modal={open ? true : undefined}
+        aria-labelledby={open ? titleId : undefined}
+        aria-hidden={open ? undefined : true}
+        inert={!open}
+        tabIndex={-1}
+        onKeyDown={handleKeyDown}
         sx={{
+          outline: 'none',
           position: 'fixed', top: 0, right: 0, height: '100%',
           width: 400, maxWidth: '90vw', bgcolor: 'var(--bg)',
           borderLeft: '1px solid var(--rule)',
@@ -168,8 +191,8 @@ export function ExportDrawer({ open, onClose, reportIds }: ExportDrawerProps) {
         }}
       >
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 3, py: 2.5, borderBottom: '1px solid var(--rule)', flexShrink: 0 }}>
-          <Typography sx={{ fontSize: 16, fontWeight: 700, color: 'var(--ink)' }}>Export data</Typography>
-          <IconButton onClick={onClose} size="small" sx={{ color: 'var(--ink-3)' }}><X size={16} /></IconButton>
+          <Typography id={titleId} sx={{ fontSize: 16, fontWeight: 700, color: 'var(--ink)' }}>Export data</Typography>
+          <IconButton onClick={onClose} size="small" aria-label="Close export drawer" sx={{ color: 'var(--ink-3)' }}><X size={16} /></IconButton>
         </Box>
         <Box sx={{ flex: 1, overflowY: 'auto', px: 3, py: 2.5, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
           <Typography sx={{ fontSize: 12, fontWeight: 300, color: 'var(--ink-3)', mb: 0.5 }}>
@@ -201,6 +224,7 @@ export function ExportDrawer({ open, onClose, reportIds }: ExportDrawerProps) {
           Go to Reports →
         </Box>
       </Box>
+      </FocusTrap>
     </>
   );
 }

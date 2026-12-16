@@ -4,6 +4,7 @@ import FloorPlanningModuleFT2, { type WarehouseZone } from '../../../../modules/
 import type { PrintSubmitResult } from '../../../../modules/floor-planning/src/ui/components/PrintPreviewPanel';
 
 jest.mock('@lasyncro/shared/ui', () => ({
+  ProductSearchField: require('../../../../modules/shared/src/ui/ProductSearchField').ProductSearchField,
   ModuleErrorBoundary: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   ModuleLoadingSkeleton: () => null,
   IsometricCanvas: () => null,

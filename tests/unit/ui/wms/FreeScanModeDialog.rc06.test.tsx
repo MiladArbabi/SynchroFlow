@@ -1,6 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import WmsModuleFT2 from '../../../../modules/wms/src/ui/pages/WmsModuleFT2';
+import FreeScanExecutionView, { type FreeScanExecution } from '../../../../modules/wms/src/ui/components/FreeScanExecutionView';
 import { readPendingProblemBin, savePendingProblemBin } from '../../../../modules/wms/src/ui/problemBinPendingRecovery';
 
 const scope = { shopId: 7, userId: 9 };
@@ -29,6 +30,18 @@ function openLauncher() {
   return screen.getByRole('dialog', { name: 'Free Scan' });
 }
 beforeEach(() => localStorage.clear());
+// L1.3 FS-D36/D41 — Warehouse-local entry requests the shared execution host,
+// which renders the canonical flow over the mounted Operations screen.
+function Hosted(p: any) {
+  const [execution, setExecution] = React.useState<FreeScanExecution | null>(null);
+  return <>
+    <WmsModuleFT2 {...p} externalExecutionActive={execution !== null}
+      onStartFreeScanExecution={(kind: 'free_stow' | 'problem_bin') => setExecution({ id: `${kind}-1`, kind })} />
+    {execution && <FreeScanExecutionView execution={execution} onExit={() => setExecution(null)}
+      freeStowRecovery={p.freeStowRecovery}
+      problemBinRecovery={p.problemBinRecovery} onResolveProblemBin={p.onResolveProblemBin} />}
+  </>;
+}
 const quickScan = () => screen.getByPlaceholderText('Scan an item or invoice barcode');
 
 test('one dashboard entry opens exactly four ordered modes without placeholders', () => {
@@ -106,7 +119,7 @@ test('pending reporting stays discoverable with flag OFF and survives close, exi
   const p = props({ problemBinEnabled: false });
   p.problemBinRecovery.writesEnabled = false;
   p.problemBinRecovery.check.mockRejectedValue(new Error('Still unresolved'));
-  const view = render(<WmsModuleFT2 {...p} />);
+  const view = render(<Hosted {...p} />);
   let dialog = openLauncher(); expect(within(dialog).getByText('Confirmation pending')).toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
   expect(readPendingProblemBin(scope)).toEqual(pending);
@@ -115,9 +128,9 @@ test('pending reporting stays discoverable with flag OFF and survives close, exi
   expect(await screen.findByRole('heading', { name: 'Register into Problem Bin' })).toBeInTheDocument();
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Check again' })); await screen.findByText('Still unresolved');
-  fireEvent.click(screen.getByRole('button', { name: 'Return to Operations' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Exit Problem Bin' }));
   expect(readPendingProblemBin(scope)).toEqual(pending); view.unmount();
-  render(<WmsModuleFT2 {...p} />); openLauncher();
+  render(<Hosted {...p} />); openLauncher();
   expect(screen.getByRole('button', { name: 'Register into Problem Bin' })).not.toBeDisabled();
   expect(p.problemBinRecovery.submit).not.toHaveBeenCalled(); expect(p.onQuarantineProblemBin).not.toHaveBeenCalled();
 });
@@ -146,7 +159,7 @@ test('Ops Console suspends the relocated scanner and restores only its prior foc
 
 test('ready Free Stow hands off to its dedicated scanner and preserves assigned callbacks', async () => {
  const recovery={scopeKey:'7:9',writesEnabled:true,read:()=>null,preview:jest.fn(),submit:jest.fn(),check:jest.fn()};
- const p=props({freeStowRecovery:recovery});render(<WmsModuleFT2 {...p}/>);openLauncher();
+ const p=props({freeStowRecovery:recovery});render(<Hosted {...p}/>);openLauncher();
  expect(screen.getByText('Move stock between locations')).toBeInTheDocument();
  fireEvent.click(screen.getByRole('button',{name:'Free Stow'}));
  expect(screen.queryByRole('dialog',{name:'Free Scan'})).not.toBeInTheDocument();

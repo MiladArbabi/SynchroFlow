@@ -572,6 +572,51 @@ jobs:
           npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns 'tests/unit/services/shopify/shopifyOrder(Agreements|AmendmentPlan|Snapshot)\.test\.ts$'
           npm run test:integration -- --testPathPatterns '(wms/(pack-commercial-b1-order-metering|pack-recovery-certification|problem-bin-registration)|orders/inventory-outcome-attribution|overview/business-pulse-revenue-semantics|webhooks/webhook-redelivery-gh1224|shopify/order-update-receipt-recovery|shopify/order-updated-webhook-activation)\.test\.ts$'
 
+      - name: Run location and spatial integrity regressions
+        if: steps.live-rls.outcome == 'success' && !cancelled()
+        shell: *isolated-db-shell
+        timeout-minutes: 30
+        env:
+          PGUSER: sf_app
+          PGPASSWORD: sf_app_pass
+          PGMIGRATION_USER: sf_user
+          PGMIGRATION_PASSWORD: sf_pass
+          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
+        run: |
+          set -euo pipefail
+          npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns '(tests/unit/services/data-refresh-notice-c09\.test\.ts|tests/unit/services/location-address\.mi-d22\.test\.ts|tests/unit/services/location-product-suggestions-c12\.test\.ts|tests/unit/services/location-product\.mi-d08\.test\.ts|tests/unit/services/rack-levels\.mi-d13\.test\.ts|tests/unit/services/warehouse-label-layout-c04\.test\.ts|tests/unit/services/warehouse-label-long-address\.mi-d24-closure\.test\.ts)$'
+          npm run test:integration -- --testPathPatterns '(tests/integration/floor-planning/bin-occupancy-inventory-inspection\.test\.ts|tests/integration/floor-planning/location-address-labels-mi-d24\.test\.ts|tests/integration/floor-planning/rack-level-positions-mi-d13\.test\.ts)$'
+
+      - name: Run Global Search integrity regressions
+        if: steps.live-rls.outcome == 'success' && !cancelled()
+        shell: *isolated-db-shell
+        timeout-minutes: 30
+        env:
+          PGUSER: sf_app
+          PGPASSWORD: sf_app_pass
+          PGMIGRATION_USER: sf_user
+          PGMIGRATION_PASSWORD: sf_pass
+          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
+        run: |
+          set -euo pipefail
+          npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns '(tests/unit/search/global-search-ranking\.test\.ts)$'
+          npm run test:integration -- --testPathPatterns '(tests/integration/search/global-search-categories-mi-d27\.test\.ts)$'
+
+      - name: Run warehouse execution integrity regressions
+        if: steps.live-rls.outcome == 'success' && !cancelled()
+        shell: *isolated-db-shell
+        timeout-minutes: 30
+        env:
+          PGUSER: sf_app
+          PGPASSWORD: sf_app_pass
+          PGMIGRATION_USER: sf_user
+          PGMIGRATION_PASSWORD: sf_pass
+          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
+        run: |
+          set -euo pipefail
+          npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns '(tests/unit/backend/wms/pack-exception-cycle-foundation\.test\.ts|tests/unit/backend/wms/problem-bin-quarantine-gate\.test\.ts|tests/unit/backend/wms/problem-bin-registration-boundaries\.test\.ts|tests/unit/backend/workers/registered-worker-lifecycle\.test\.ts)$'
+          npm run test:integration -- --testPathPatterns '(tests/integration/wms/free-stow\.rc02\.test\.ts|tests/integration/wms/pack-ui-integration-001\.test\.ts|tests/integration/wms/recount-multi-location\.test\.ts|tests/integration/wms/shopify-recount-correction-dispatch-rc04\.test\.ts|tests/integration/wms/warehouse-role-boundaries-gh1222\.test\.ts)$'
+
       - name: Run Shopify privacy security contracts
         if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell

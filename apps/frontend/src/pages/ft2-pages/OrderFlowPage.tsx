@@ -55,11 +55,10 @@ import { useSpotlight } from '../../hooks/useSpotlight';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Typography, CircularProgress, Checkbox, useTheme, Collapse } from '@mui/material';
 import { Clock, Flag, ChevronDown, ChevronUp, X } from 'lucide-react';
+import { useFreeScanViewState } from '../../runtime/freeScan/useFreeScanViewState';
 import { EntityDetailModal } from '@lasyncro/shared/ui';
 import { OrderDetailModalBody } from '../orders/OrderDetailModalBody';
 import { BatchDetailModalBody } from './BatchDetailModalBody';
-import { ModuleTabBar } from '../../components/ModuleTabBar';
-import { ORDERS_MODULE_TABS } from './ordersModuleTabs';
 import { 
   getAgeLabel, 
   getBlockerReason, 
@@ -184,6 +183,8 @@ export default function OrderFlowPage() {
   );
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [selectedBatchId, setSelectedBatchId] = useState<string | null>(null);
+  useFreeScanViewState('order-flow-inspection', { selectedOrderId, selectedBatchId },
+    v => { setSelectedOrderId(v.selectedOrderId); setSelectedBatchId(v.selectedBatchId); });
   // BATCH-DETAIL-HANDOFF-01: Order Detail opened from Batch Detail keeps the
   // originating batch as its parent. X ends the whole inspection flow (order
   // and retained batch); Back clears only the order. Clearing the batch is a
@@ -295,6 +296,10 @@ export default function OrderFlowPage() {
   const [poolSearch, setPoolSearch] = useState('');
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10);
+  // L1.3 2C FS-D48: read-only pool view state (never the bulk `selected` set).
+  useFreeScanViewState('order-pool-view', { sortField, sortDir, statusFilter: [...statusFilter], poolSearch, page, perPage },
+    v => { setSortField(v.sortField); setSortDir(v.sortDir); setStatusFilter(new Set(v.statusFilter));
+      setPoolSearch(v.poolSearch); setPage(v.page); setPerPage(v.perPage); });
   const handleSort = useCallback((field: PoolSortField) => {
     setSortField((prevField) => {
       if (prevField === field) {
@@ -718,7 +723,6 @@ export default function OrderFlowPage() {
         flexDirection: 'column',
       }}
     >
-     <ModuleTabBar tabs={ORDERS_MODULE_TABS} />
       <Box
         sx={{
           p: '20px 28px',

@@ -7,8 +7,6 @@
 import { useState } from 'react';
 import { Box, Typography, CircularProgress, Checkbox } from '@mui/material';
 import { Package } from 'lucide-react';
-import { ModuleTabBar } from '../../components/ModuleTabBar';
-import { ORDERS_MODULE_TABS } from './ordersModuleTabs';
 import { axiosInstance } from 'api/axiosConfig';
 import { useQuery } from '@tanstack/react-query';
 
@@ -93,7 +91,6 @@ export default function BlockedOrdersPage() {
 
   return (
     <Box sx={{ bgcolor: 'var(--bg)', minHeight: '100%' }}>
-      <ModuleTabBar tabs={ORDERS_MODULE_TABS} />
 
       <Box sx={{ p: '32px 40px' }}>
 

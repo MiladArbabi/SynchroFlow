@@ -7,6 +7,8 @@ import { useVariantWarehouseBins, type VariantWarehouseBin } from '../floor-plan
 import { useCommercialAccess } from '../../runtime/commercialContext';
 import { AuthContext } from 'contexts/AuthContext';
 import { ActionButton } from '@lasyncro/problem-center';
+import { IsometricCanvas, type WarehouseZone } from '@lasyncro/shared/ui';
+import { useFloorPlanning } from '../floor-planning/useFloorPlanning';
 
 function uniqueBins(bins: VariantWarehouseBin[]) {
   const byCode = new Map<string, number>();
@@ -104,11 +106,16 @@ export function VariantDetailModalBody({ variant, physicalUnit, readOnly = false
 }) {
   const { decide, isResolved } = useCommercialAccess();
   // Placement uses the existing floor-planning fact endpoint and its capability.
-  // It does not acquire floor geometry or require the Intelligence map capability.
+  // UX-C16: the floor geometry for the Placement map uses the SAME capability
+  // (warehouse.floor_planning), never inventory.live_map.
   const placementAllowed = isResolved && decide('warehouse.floor_planning').allowed;
   const labelingAllowed = isResolved && decide('warehouse.operations').allowed;
   const binsQuery = useVariantWarehouseBins(variant.lasyncro_variant_id, placementAllowed);
   const bins = useMemo(() => uniqueBins(binsQuery.data?.bins ?? []), [binsQuery.data?.bins]);
+  const floorQuery = useFloorPlanning(placementAllowed);
+  const floorZones = (floorQuery.data?.zones ?? []) as WarehouseZone[];
+  const stockedCodes = useMemo(() => new Set(bins.map((b) => b.location_code)), [bins]);
+  const mapShowsStock = floorZones.some((z) => stockedCodes.has(z.location_code));
   const [editingCost, setEditingCost] = useState(false);
   // Owner-ratified: cost visibility and cost entry follow explicit authorization,
   // not cost availability, so owner/admin can still enter a missing cost.
@@ -155,6 +162,13 @@ export function VariantDetailModalBody({ variant, physicalUnit, readOnly = false
         <Typography sx={{ fontSize: 12 }}>Placement is unavailable.</Typography> : bins.length === 0 ?
         <Typography sx={{ fontSize: 12 }}>No sellable stock is currently assigned to a warehouse location.</Typography> : <>
           <Typography sx={{ fontSize: 12, mb: 1 }}>{bins.length} locations · {bins.slice(0, 2).map(b => b.location_code).join(' · ')}{bins.length > 2 ? ` · +${bins.length - 2}` : ''}</Typography>
+          {/* UX-C16 — the shared isometric map, exact locations highlighted. */}
+          {mapShowsStock && (
+            <Box role="region" aria-label="Placement map" sx={{ height: 220, mb: 1, borderRadius: '6px', overflow: 'hidden', border: '0.5px solid var(--rule)' }}>
+              <IsometricCanvas zones={floorZones} searchMatchCodes={stockedCodes} occupancyPresentation="neutral"
+                showLegend={false} fitPhysicalFloorFirst />
+            </Box>
+          )}
           {bins.slice(0, 4).map(bin => <Fact key={bin.location_code} label={bin.location_code} value={`${bin.available_quantity} available`} />)}
           {bins.length > 4 && <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>+{bins.length - 4} more locations</Typography>}
         </>}

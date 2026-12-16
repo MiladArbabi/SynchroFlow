@@ -101,7 +101,7 @@ export interface OpeningInventoryProgressView {
 
 export const OPENING_INVENTORY_SETUP_KEY = 'opening-inventory';
 const OPENING_INVENTORY_LABEL = 'Establish opening inventory';
-const WAREHOUSE_ROUTE = '/wms';
+const WAREHOUSE_ROUTE = '/warehouse/operations';
 
 /**
  * #1164 — the single opening-task selection policy, shared by the Ops Console
@@ -301,7 +301,7 @@ export function buildOpeningInventoryItem(
  * (the six-item map-zones row and the first-entry map step). Mirrors the
  * map-zones action in the backend readiness manifest.
  */
-export const MAP_WAREHOUSE_ROUTE = '/floor-planning?tab=setup&view=canvas';
+export const MAP_WAREHOUSE_ROUTE = '/warehouse/floor-planning?tab=setup&view=canvas';
 export const SHOPIFY_LOCATION_ROUTE = '/settings/warehouse';
 
 export const FIRST_ENTRY_SHOPIFY_LOCATION_KEY = 'first-entry-shopify-location';

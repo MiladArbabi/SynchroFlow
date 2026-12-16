@@ -8,7 +8,7 @@ import type { Knex } from 'knex';
 import { readPickCommittedOutcome, PickOutcomeReadError } from '../../services/wms/pickCommittedOutcome.service.js';
 import { quarantineStowUnit } from '../../services/wms/stowQuarantine.service.js';
 import { isProblemBinQuarantineEnabled, problemBinError, QUARANTINE_REASONS, type QuarantineReason } from '../../services/inventory/problemBinQuarantine.service.js';
-import { registrationEnabled, parseExactRegistration, inspectRegistration, registerExactUnit } from '../../services/inventory/problemBinRegistration.service.js';
+import { parseExactRegistration, inspectRegistration, registerExactUnit } from '../../services/inventory/problemBinRegistration.service.js';
 import { resolveProblemBinIncident, grantProblemSolver, revokeProblemSolver, listProblemSolvers, assertLossDecisionAuthority, WRITE_OFF_REASONS, type WriteOffReason } from '../../services/inventory/problemBinResolution.service.js';
 import { resolveActiveProblemBin } from '../../services/wms/receiveHeldCustody.service.js';
 import { assertStowDestinationEligible, lockStowDestinationHierarchy, StowDestinationEligibilityError } from '../../services/wms/stowDestinationEligibility.service.js';
@@ -4250,7 +4250,6 @@ export const httpReportPickException = async (req: Request, res: Response) => {
         : null;
 
       if (packDefect || packLinkSource) {
-        if (process.env.PACK_EXCEPTION_CYCLES_ENABLED !== 'true') throw new Error('PACK_EXCEPTION_DEPENDENCIES_REQUIRED');
         if (!deviceEventId || !PACK_EVENT_UUID.test(deviceEventId)) throw new Error('PACK_EXCEPTION_EVENT_REQUIRED');
       }
       if (packDefect && (!defectLsu || quantity_required !== 1 || quantity_found !== 0)) {
@@ -5043,7 +5042,6 @@ function packRecoveryCode(err: unknown): string {
  * cycle rotated the epoch). Read-only; packScan.service re-checks under lock.
  */
 async function isPackReverification(trx: Knex.Transaction, shopId: number, lsu: string): Promise<boolean> {
-  if (process.env.PACK_EXCEPTION_CYCLES_ENABLED !== 'true') return false;
   const scans = await trx('pack_scan_log').where({ shop_id: shopId, lasyncro_unit_id: lsu, status: 'confirmed' })
     .select('lasyncro_order_id', trx.raw("to_jsonb(pack_scan_log)->>'verification_epoch' AS epoch"));
   if (!scans.length || scans.some((s: any) => s.lasyncro_order_id !== scans[0].lasyncro_order_id)) return false;
@@ -5054,7 +5052,6 @@ async function isPackReverification(trx: Knex.Transaction, shopId: number, lsu: 
 
 /** Exact-LSU custody from a verified replacement acquisition (same shape as a Pick record). */
 async function packAcquisitionCustody(trx: Knex.Transaction, shopId: number, lsu: string, variantId: string) {
-  if (process.env.PACK_EXCEPTION_CYCLES_ENABLED !== 'true') return undefined;
   return trx('pack_replacement_acquisition_units as au')
     .join('pack_replacement_acquisitions as a', function () {
       this.on('a.shop_id', '=', 'au.shop_id').andOn('a.operation_id', '=', 'au.operation_id');
@@ -5231,12 +5228,10 @@ export const httpRegisterPackOutboundProblemBin = async (req: Request, res: Resp
   const shopId = req.user?.shopId;
   const userId = req.user?.userId;
   if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
-  if (!registrationEnabled()) return res.status(409).json({ error: 'PROBLEM_BIN_REGISTRATION_DISABLED' });
   const { confirm, batch_id, order_id, cycle_id, pack_session_id, ...rest } = req.body ?? {};
   if (![batch_id, order_id, cycle_id, pack_session_id].every(v => typeof v === 'string' && PACK_RESOLVE_UUID.test(v))) {
     return res.status(400).json({ error: 'batch_id, order_id, cycle_id and pack_session_id must be lowercase UUIDs' });
   }
-  if (process.env.PACK_EXCEPTION_CYCLES_ENABLED !== 'true') return res.status(409).json({ error: 'PACK_EXCEPTION_DEPENDENCIES_REQUIRED' });
   if (typeof confirm !== 'boolean') return res.status(400).json({ error: 'confirm must be a boolean' });
   const lsu = rest.lasyncro_unit_id;
   const bin = rest.problem_bin_location;
@@ -8087,8 +8082,8 @@ export const httpGetOrdersLiveActivity = async (req: Request, res: Response): Pr
 
 
 // SF-PROBLEM-BIN Phase A — shared Problem Bin quarantine endpoints.
-// Server flag PROBLEM_BIN_QUARANTINE_ENABLED (default OFF) refuses every
-// write and bin resolution before any database access.
+// Legacy quarantine mutation remains closed. Bin resolution is shared with
+// current registration and retains its tenant-scoped location checks.
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LSU_RE = /^LSU-[A-Za-z0-9-]{1,16}$/;
 const PROBLEM_BIN_DISABLED = { code: 'PROBLEM_BIN_QUARANTINE_DISABLED', error: 'Problem Bin quarantine is unavailable.' };
@@ -8128,11 +8123,10 @@ async function runProblemBinWrite(res: Response, shopId: number, logContext: Rec
 /** Read-only: lets clients show the action only when the server allows it. */
 export const httpGetProblemBinStatus = async (req: Request, res: Response) => {
   if (!req.user?.shopId || !req.user?.userId) return res.status(401).json({ error: 'Unauthorized' });
-  return res.status(200).json({ enabled: isProblemBinQuarantineEnabled(), registration_enabled: registrationEnabled(), registration_modes: registrationEnabled() ? ['exact','quantity'] : [] });
+  return res.status(200).json({ enabled: isProblemBinQuarantineEnabled(), registration_enabled: true, registration_modes: ['exact','quantity'] });
 };
 
 export const httpResolveProblemBin = async (req: Request, res: Response) => {
-  if (!registrationEnabled() && !isProblemBinQuarantineEnabled()) return res.status(409).json(PROBLEM_BIN_DISABLED);
   const shopId = req.user?.shopId;
   if (!shopId || !req.user?.userId) return res.status(401).json({ error: 'Unauthorized' });
   const scan = req.query.scan;
@@ -8152,8 +8146,7 @@ export const httpResolveProblemBin = async (req: Request, res: Response) => {
 };
 
 // SCAN-ACT-01 RC-01 (#1328) — authoritative Free Scan quarantine outcome read.
-// Not gated by PROBLEM_BIN_QUARANTINE_ENABLED: the flag governs new writes,
-// never recovery of an already-committed receipt. Read-only transaction on the
+// Recovery of an already-committed legacy receipt remains available. Read-only transaction on the
 // restricted role; RLS plus explicit shop/actor/context predicates mean another
 // actor's, another tenant's, an uncommitted and an unknown operation are all
 // indistinguishable 'unresolved'. Absence is never reported as not-committed,
@@ -8198,7 +8191,7 @@ export const httpQuarantineStow = async (req: Request, res: Response) => {
 
 
 // ── SF-PROBLEM-BIN Phase B S2 — barcode-verified resolution ────────────────
-// Not gated by PROBLEM_BIN_QUARANTINE_ENABLED: units already in custody must
+// Units already in custody must
 // stay resolvable. Authority is decided in the service (management vs
 // designated problem solver) and re-proved by the 0232 event trigger.
 const SCAN_MAX = 255;

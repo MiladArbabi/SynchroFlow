@@ -1,4 +1,16 @@
+> **Dashboard-map supersession (2026-12-14):** [Overview Isometric Map governing decision contract](../blueprints/overview-isometric-map-decision-contract.md), W1–W6, supersedes earlier instructions for separate Orders/Inventory dashboard maps, Overview picker-position/idle highlighting, positive-only occupancy presentation, and overlapping Overview-specific visual grammar. Historical certification and unrelated Floor Planning, WMS and operational-map contracts remain historical or independently applicable; this link does not claim implementation or recertification.
+
 # LaSyncro — Modules UX Playbook
+
+## Primary navigation authority (2026-12-14)
+
+SideNav owns primary modules and main screens. ModularTabBar owns subordinate screens only. A screen must not repeat the same hierarchy in both controls. Navigation labels, page headings, breadcrumbs and canonical URLs must describe the same screen. Retain backward-compatible redirects and deep links when changing a landing screen. In FT2, Orders contains Order Flow (`/orders/flow`, default) and Outbound (`/orders/outbound`); the former Orders Overview entry is retired. FT1 routing remains governed by its existing lifecycle branch.
+
+**FT2 navigation audit, Attempt 2K correction:** Inventory retains Intelligence (`/inventory`) as its landing screen, Items and Replenishment; retirement or default-to-Items has not been ratified. Warehouse, Returns and Purchasing keep their registered SideNav main-screen children and existing route capability gates. Matching horizontal module bars are removed where SideNav already owns those screens. Warehouse execution focus still governs the AppLayout shell. Legacy URLs continue through their existing routes and redirects. A future ModularTabBar belongs only to a screen's genuinely subordinate views, with labels and breadcrumbs consistent with its owning SideNav screen.
+
+**Operator Warehouse exception:** The operator AppLayout intentionally mounts no SideNav. Its Warehouse route choices remain in the WMS page and remain subject to the existing role, commercial and Problem Center grant filters. That bar is hidden during execution focus. Owner/admin Warehouse navigation remains SideNav-only; their WMS page has no duplicate bar.
+
+**Warehouse browser routes (Attempt 2M.6):** The canonical browser hierarchy is `/warehouse/operations`, `/warehouse/free-scan`, `/warehouse/analytics`, `/warehouse/analytics/display`, `/warehouse/floor-planning` and `/warehouse/problem-center`. `/warehouse` chooses Operations or Free Scan through the existing commercial eligibility check. The legacy `/wms`, `/wms/free-scan`, `/wms/analytics`, `/wms/analytics/display`, `/floor-planning` and `/problem-center` URLs redirect to their canonical destinations; `/wms/readiness` redirects to `/inventory`. Redirects retain search, hash and navigation state. Browser route names do not change backend API paths, mobile contracts or persisted external links; the frontend resolves old links on arrival. Operators may enter only their approved Warehouse execution routes and grant-authorized Problem Center. Analytics Display remains a separate public token-guarded route. `/settings/warehouse` is unrelated and unchanged.
 
 > **Scope:** Webapp FT2 modules — all operator-facing surfaces. Auth pages (`apps/frontend/src/pages/authentication/*`) are a **brand surface**, governed by `docs/blueprints/auth_blueprint.md` — the font ban and layout rules below do not apply there.
 > **Last updated:** 2026-10-28
@@ -1895,3 +1907,11 @@ Closes the gaps left by §23:
 (`ShopSettingsWarehousePage` `ROLE_COLORS`), FT2 trust tones (`trust-*`),
 third-party brand marks (OAuth buttons) and mode-invariant accent strokes
 in SVG/charts.
+
+## Spatial discovery — final UX contract (2026-12-15)
+
+Reuse shared product discovery, map rendering and canonical inspection components.
+Use compact merchant-facing copy and symmetrical responsive layouts.
+Avoid redundant explanatory text and competing floating panels.
+Offer new addressable rack-level assignment for storage locations only.
+Preserve existing valid addressable levels and operational safeguards.

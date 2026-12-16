@@ -7,7 +7,6 @@ import {
 } from './packOrderResolutionFacts.service.js';
 
 import {
-  registrationEnabled,
   assertRegistrationHierarchy
 } from '../inventory/problemBinRegistration.service.js';
 
@@ -41,9 +40,6 @@ export async function settlePackOutboundDispositions(
   input: PackResolutionFactsInput,
   lockedContext?: Awaited<ReturnType<typeof collectPackResolutionFacts>>
 ) {
-  if (!registrationEnabled()) {
-    throw packExceptionError('PROBLEM_BIN_REGISTRATION_DISABLED');
-  }
 
   const context = lockedContext ?? await collectPackResolutionFacts(trx, input);
 
@@ -244,7 +240,6 @@ export async function recoverCancelledPackOutbound(
 ) {
   const { shopId, actorId, registrationId, operationId, disposition } = input;
   if (!trx.isTransaction) throw packExceptionError('PACK_RESOLUTION_TRANSACTION_REQUIRED');
-  if (!registrationEnabled()) throw packExceptionError('PROBLEM_BIN_REGISTRATION_DISABLED');
   [registrationId, operationId].forEach(assertPackEventId);
   if (!Number.isSafeInteger(shopId) || shopId <= 0 || !Number.isSafeInteger(actorId) || actorId <= 0 ||
       (disposition !== 'usable' && disposition !== 'damaged')) {

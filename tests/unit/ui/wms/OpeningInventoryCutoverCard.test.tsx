@@ -208,9 +208,15 @@ describe('OpeningInventoryCutoverCard — cutover lifecycle', () => {
     ['cutover.status complete', view(READY.progress, { cutover: cutover({ status: 'complete', completed_at: '2026-09-23T10:00:00.000Z' }) })],
     ['shopify_synced_at set', view(REVIEW_REQUIRED.progress, { shopify_synced_at: '2026-09-23T10:00:00.000Z' })],
   ])('GRILL-04F %s => success, no action', (_label, v) => {
+    // UX-D02: success is temporary — pin "now" inside the 24h window of the
+    // fixture's completion timestamp (lifecycle covered by *.success-lifecycle-uxd).
+    jest.useFakeTimers().setSystemTime(Date.parse('2026-09-23T11:00:00.000Z'));
     renderCard({ view: v, canApprove: true });
     expect(screen.getByText(/synced to shopify/i)).toBeInTheDocument();
-    expectNoAction();
+    // No sync action; the only control is the UX-D02 acknowledgement.
+    expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Dismiss opening inventory confirmation']);
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    jest.useRealTimers();
   });
 
   test('GRILL-04I persisted executing + no local request: owner/admin can resume via the same callback', () => {

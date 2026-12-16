@@ -22,7 +22,9 @@
 // - Routing is the single source of truth
 //
 import { lazy, Suspense, useEffect, useRef } from 'react';
+import { ProblemCenterAccessBoundary } from 'pages/problem-center/ProblemCenterAccessBoundary';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { canonicalWarehouseBrowserPath } from '../runtime/warehouseBrowserRoutes';
 import { useShopLifecycle } from './ShopLifecycleContext';
 import { CircularProgress, Box } from '@mui/material';
 
@@ -59,7 +61,6 @@ const CustomersPage = lazy(() => import('pages/ft1-pages/CustomersPage'));
  */
 // FT2 pages
 const AlertsPage = lazy(() => import('pages/ft2-pages/AlertsPage'));
-const OrdersFT2Page = lazy(() => import('pages/ft2-pages/OrdersFT2Page'));
 /* const CustomersFT2Page = lazy(() => import('pages/ft2-pages/CustomersFT2Page')); */
 const ProductsFT2Page = lazy(() => import('pages/ft2-pages/ProductsFT2Page'));
 /* const FinancesFT2Page = lazy(() => import('pages/ft2-pages/FinancesFT2Page')); */
@@ -92,6 +93,11 @@ function PageLoader() {
       <CircularProgress sx={{ color: 'var(--accent-text)' }} />
     </Box>
   );
+}
+
+function LegacyWarehouseRedirect() {
+  const location = useLocation();
+  return <Navigate to={{pathname: canonicalWarehouseBrowserPath(location.pathname), search: location.search, hash: location.hash}} state={location.state} replace />;
 }
 
 // NOTE:
@@ -270,7 +276,7 @@ export function LifecycleRouteHost() {
       <Route path="/orders/pool" element={<Navigate to="/orders/flow" replace />} />
       <Route path="/orders/outbound" element={<OrdersOutboundPage />} />
       <Route path="/orders/inbound" element={<OrdersInboundPage />} />
-      <Route path="/orders/*" element={<OrdersFT2Page />} />
+      <Route path="/orders/*" element={<Navigate to={{ pathname: "/orders/flow", search: location.search, hash: location.hash }} replace />} />
 
       {/* PRODUCTS */}
       <Route path="/inventory/*" element={<ProductsFT2Page />} />
@@ -297,20 +303,21 @@ export function LifecycleRouteHost() {
       <Route path="/inventory/replenishment" element={<DemandPage />} />
       <Route path="/demand/*" element={<Navigate to={{ pathname: "/inventory/replenishment", search: location.search, hash: location.hash }} replace />} />
 
-      {/* WMS */}
-      {/* /wms/analytics and /wms/readiness must precede /wms/* — wildcard would shadow them otherwise */}
-      {/* ISS-070: redirect old top-level route to new nested location */}
-      <Route path="/wms/readiness" element={<Navigate to={{ pathname: "/inventory", search: location.search, hash: location.hash }} replace />} />
-      <Route path="/wms/*" element={<WmsFT2Page />} />
+      {/* Canonical Warehouse routes and legacy browser-link compatibility. */}
+      <Route path="/warehouse/*" element={<WmsFT2Page />} />
+      <Route path="/warehouse/floor-planning/*" element={<FloorPlanningPage />} />
+      <Route path="/warehouse/problem-center/*" element={<ProblemCenterAccessBoundary><ProblemCenterPage /></ProblemCenterAccessBoundary>} />
+      <Route path="/wms/readiness" element={<LegacyWarehouseRedirect />} />
+      <Route path="/wms/*" element={<LegacyWarehouseRedirect />} />
 
       {/* SUPPLIERS PORTAL */}
       <Route path="/suppliers-portal/*" element={<SuppliersPortalPage />} />
 
       {/* FLOOR PLANNING */}
-      <Route path="/floor-planning/*" element={<FloorPlanningPage />} />
+      <Route path="/floor-planning/*" element={<LegacyWarehouseRedirect />} />
 
       {/* PROBLEM-CENTER */}
-      <Route path="/problem-center/*" element={<ProblemCenterPage />} />
+      <Route path="/problem-center/*" element={<LegacyWarehouseRedirect />} />
 
       {/* SHOP SETTINGS */}
       <Route

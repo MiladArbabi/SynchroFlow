@@ -141,7 +141,7 @@ async function nextRecountLabel(
  */
 function suspectCte(shopId: number): string {
   return `WITH root AS (
-      SELECT root_location_code FROM warehouses
+      SELECT warehouse_id, root_location_code FROM warehouses
       WHERE warehouse_id = ? AND shop_id = ?
     ),
       suspect AS (
@@ -175,13 +175,16 @@ function suspectCte(shopId: number): string {
       WHERE it.shop_id = ?
         AND it.location_code <> (SELECT root_location_code FROM root)
         AND wl.zone_type IN ('pick', 'storage')
+        AND wl.active = true
+        AND wl.warehouse_id = (SELECT warehouse_id FROM root)
+        AND it.on_hand_quantity <> 0
         AND (
           it.on_hand_quantity < 0
           OR it.lasyncro_variant_id IN (
             SELECT DISTINCT lasyncro_variant_id FROM inventory_movements
             WHERE shop_id = ? AND triggered_by = 'reconciliation_unlocated'
           )
-          OR (it.on_hand_quantity <> 0 AND NOT EXISTS (
+          OR (NOT EXISTS (
             SELECT 1 FROM inventory_movements m
             WHERE m.shop_id = it.shop_id
               AND m.lasyncro_variant_id = it.lasyncro_variant_id

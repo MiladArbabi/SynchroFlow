@@ -14,7 +14,7 @@ import type { ReactNode } from 'react';
 import { Box } from '@mui/material';
 
 /** The single spatial-edit destination shared by every live map. */
-export const EDIT_FLOOR_MAP_ROUTE = '/floor-planning?tab=setup&view=canvas';
+export const EDIT_FLOOR_MAP_ROUTE = '/warehouse/floor-planning?tab=setup&view=canvas';
 
 const FOOTER_ACTION_SX = {
   appearance: 'none', border: 'none', bgcolor: 'transparent', p: 0, fontFamily: 'inherit',

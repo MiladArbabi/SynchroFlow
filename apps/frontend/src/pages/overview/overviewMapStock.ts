@@ -1,0 +1,150 @@
+import type { LocationPulse, LocationStockDetail, LocationStockVariant, WarehouseZone } from '@lasyncro/shared/ui';
+import { locationProductMatches, mapSearchLocationCodes, normalizeProductQuery, productDisplayName, productStockLabel, variantMatchesProductQuery } from '@lasyncro/shared';
+import { parentInventoryInspection } from '../floor-planning/parentInventoryInspection';
+
+export type StockQuality = 'Phantom' | 'Physically empty' | 'Fully reserved' | 'Confirmed';
+export function stockQuality(detail: LocationStockDetail): StockQuality {
+  if (detail.on_hand_quantity < 0 || detail.available_quantity < 0 || detail.variants.some(v => v.on_hand_quantity < 0 || v.available_quantity < 0)) return 'Phantom';
+  if (detail.on_hand_quantity === 0) return 'Physically empty';
+  if (detail.on_hand_quantity > 0 && detail.available_quantity === 0 && detail.reserved_quantity > 0) return 'Fully reserved';
+  return 'Confirmed';
+}
+const units = (n: number) => `${n.toLocaleString()} units`;
+// MI-D09 — shared naming: product + variant, the actual SKU explicitly labelled.
+const variantName = (v: LocationStockVariant) => productStockLabel(v);
+const variantCounts = (v: LocationStockVariant) => `${v.on_hand_quantity} · ${v.available_quantity} · ${v.reserved_quantity}`;
+const counts = (d: Pick<LocationStockDetail, 'on_hand_quantity' | 'available_quantity' | 'reserved_quantity'>) =>
+  `${d.on_hand_quantity.toLocaleString()} on hand · ${d.available_quantity.toLocaleString()} available · ${d.reserved_quantity.toLocaleString()} reserved`;
+const stockValues = (d: Pick<LocationStockDetail, 'on_hand_quantity' | 'available_quantity' | 'reserved_quantity'>): [number, number, number] =>
+  [d.on_hand_quantity, d.available_quantity, d.reserved_quantity];
+const stockColumns = ['Product', 'On hand', 'Available', 'Reserved'] as const;
+
+/** Signed exact-location records are the only stock source; absence is unknown. */
+export function projectOverviewStock(zones: readonly WarehouseZone[], inspection: Readonly<Record<string, LocationStockDetail>> | undefined, selectedCode: string | null, stale: boolean, productQuery: string | null = null) {
+  // MI-D08 closure — the Stock search filters the pinned location's item list
+  // (never its totals, which stay the location's truth) and orders hover
+  // previews matches-first.
+  const query = normalizeProductQuery(productQuery);
+  const isMatch = (v: LocationStockVariant) => query != null && variantMatchesProductQuery(v, query);
+  // UX-C14: when the search matches here, the matching variants are shown ONCE
+  // as the pinned card's match list (local quantities), not repeated as rows.
+  const contents = (variants: readonly LocationStockVariant[]) => {
+    const matching = variants.filter(isMatch);
+    if (query && matching.length) {
+      return { shown: [] as LocationStockVariant[], note: [{label: 'Search', value: `${matching.length} of ${variants.length} items match`, tone: 'muted' as const}] };
+    }
+    if (!query || matching.length === 0 || matching.length === variants.length) {
+      return { shown: variants, note: query && variants.length ? [{label: 'Search', value: matching.length ? `${matching.length} of ${variants.length} items match` : 'No items here match', tone: 'muted' as const}] : [] };
+    }
+    return { shown: matching, note: [{label: 'Search', value: `${matching.length} of ${variants.length} items match`, tone: 'muted' as const}] };
+  };
+  const pulses: Record<string, LocationPulse> = {};
+  const presentation: Record<string, {state: 'neutral' | 'critical'; primaryBadge: {label: string} | null}> = {};
+  const inspectable = new Set<string>();
+  const zoneByCode = new Map(zones.map(z => [z.location_code, z]));
+  // Package 4 (MI-D16): placed bins plus addressable levels of placed racks.
+  const mapScope = new Set(mapSearchLocationCodes(zones));
+  for (const [code, detail] of Object.entries(inspection ?? {})) {
+    const zone = zoneByCode.get(code);
+    if (!zone || zone.type !== 'bin' || !mapScope.has(code)) continue;
+    const quality = stockQuality(detail);
+    inspectable.add(code);
+    presentation[code] = {state: quality === 'Phantom' ? 'critical' : 'neutral', primaryBadge: quality === 'Confirmed' ? null : {label: quality}};
+    pulses[code] = {
+      title: zone.zone_type ? `${code} · ${zone.zone_type.toUpperCase()}` : code,
+      matches: selectedCode === code && query ? locationProductMatches(detail.variants, query) : undefined,
+      qualification: stale ? 'Last loaded stock quantities' : 'Verified stock quantities',
+      preview: [...detail.variants].sort((a, b) => (Number(isMatch(b)) - Number(isMatch(a))) || (Number(b.on_hand_quantity < 0 || b.available_quantity < 0) - Number(a.on_hand_quantity < 0 || a.available_quantity < 0))).slice(0, 3).map(v => ({label: productDisplayName(v), value: units(v.on_hand_quantity), tone: v.on_hand_quantity < 0 || v.available_quantity < 0 ? 'critical' : 'muted'})),
+      previewRemainder: Math.max(0, detail.variants.length - 3),
+      table: selectedCode === code ? {
+        columns: stockColumns,
+        rows: [{label: 'Total', values: stockValues(detail), tone: quality === 'Phantom' ? 'critical' as const : 'muted' as const}, ...contents(detail.variants).shown.map(v => ({
+          label: variantName(v), values: stockValues(v),
+          tone: v.on_hand_quantity < 0 || v.available_quantity < 0 ? 'critical' as const : 'muted' as const,
+        }))],
+      } : undefined,
+      rows: [
+        {label: 'On hand', value: units(detail.on_hand_quantity)},
+        {label: 'Available', value: units(detail.available_quantity)},
+        ...(selectedCode === code ? [
+          {label: 'Reserved', value: units(detail.reserved_quantity)},
+          ...(quality === 'Confirmed' ? [] : [{label: 'Condition', value: quality, tone: quality === 'Phantom' ? 'critical' as const : 'muted' as const}]),
+          ...contents(detail.variants).note,
+          ...(contents(detail.variants).shown.length ? [{label: 'Product', value: 'On hand · Available · Reserved', tone: 'muted' as const}] : []),
+          ...contents(detail.variants).shown.map(v => ({label: variantName(v), value: variantCounts(v), tone: v.on_hand_quantity < 0 || v.available_quantity < 0 ? 'critical' as const : 'muted' as const})),
+        ] : [{label: 'Items', value: String(detail.variants.length)}]),
+      ],
+    };
+  }
+  for (const zone of zones) {
+    if (zone.position_x == null || zone.position_y == null) continue;
+    if (zone.type !== 'shelf' && !(zone.type === 'bin' && zones.some(child => child.parent_location_code === zone.location_code))) continue;
+    const aggregate = parentInventoryInspection(zone.location_code, zones, inspection);
+    inspectable.add(zone.location_code);
+    const unknownLocations = aggregate.unknownLocations;
+    const phantom = aggregate.locations.some(row => row.detail && stockQuality(row.detail) === 'Phantom');
+    presentation[zone.location_code] = {state: phantom ? 'critical' : 'neutral', primaryBadge: phantom ? {label: 'Phantom stock'} : null};
+    pulses[zone.location_code] = {
+      title: zone.location_code,
+      matches: selectedCode === zone.location_code && query ? locationProductMatches(aggregate.total.variants, query) : undefined,
+      qualification: stale ? 'Last loaded recorded stock' : 'Recorded stock quantities',
+      table: selectedCode === zone.location_code ? {
+        columns: stockColumns,
+        rows: [
+          {label: unknownLocations ? 'Recorded sum (partial)' : 'Total', values: aggregate.locations.every(row => !row.detail) ? [null, null, null] as [null, null, null] : stockValues(aggregate.total)},
+          ...aggregate.locations.map(row => ({
+            label: row.code,
+            values: row.detail ? stockValues(row.detail) : [null, null, null] as [null, null, null],
+            tone: row.detail && stockQuality(row.detail) === 'Phantom' ? 'critical' as const : 'muted' as const,
+          })),
+          ...contents(aggregate.total.variants).shown.map(v => ({
+            label: variantName(v), values: stockValues(v),
+            tone: v.on_hand_quantity < 0 || v.available_quantity < 0 ? 'critical' as const : 'muted' as const,
+          })),
+        ],
+      } : undefined,
+      rows: [
+        {label: unknownLocations ? 'Recorded sum (partial)' : 'Total', value: aggregate.locations.every(row => !row.detail) ? 'Unknown' : counts(aggregate.total)},
+        {label: 'Coverage', value: unknownLocations ? `${unknownLocations} ${unknownLocations === 1 ? 'location' : 'locations'} unknown` : 'All locations recorded'},
+        ...(selectedCode === zone.location_code ? [
+          ...aggregate.locations.map(row => ({
+            label: row.code,
+            value: row.detail ? counts(row.detail) : 'Stock unknown',
+            tone: row.detail && stockQuality(row.detail) === 'Phantom'
+              ? 'critical' as const : 'muted' as const,
+          })),
+          ...aggregate.locations.flatMap(row =>
+            (row.detail?.variants ?? [])
+              .filter(v => v.on_hand_quantity < 0 || v.available_quantity < 0)
+              .map(v => ({
+                label: `${row.code} · ${variantName(v)}`,
+                value: counts(v),
+                tone: 'critical' as const,
+              }))
+          ),
+          ...contents(aggregate.total.variants).note,
+          ...contents(aggregate.total.variants).shown.map(v => ({
+            label: variantName(v),
+            value: counts(v),
+            tone: v.on_hand_quantity < 0 || v.available_quantity < 0
+              ? 'critical' as const : 'muted' as const,
+          })),
+        ] : []),
+      ],
+    };
+  }
+  const unknownStandaloneLocations = inspection === undefined
+    ? null
+    : zones.filter(zone =>
+        zone.type === 'bin' &&
+        zone.position_x != null &&
+        zone.position_y != null &&
+        inspection[zone.location_code] == null &&
+        !zones.some(parent =>
+          parent.location_code === zone.parent_location_code &&
+          (parent.type === 'bin' || parent.type === 'shelf')
+        )
+      ).length;
+
+  return {pulses, presentation, inspectable, unknownStandaloneLocations};
+}

@@ -24,9 +24,8 @@ import {
   usePrintBarcode,
   useBatchPrintBarcodes,
 } from '../floor-planning/useZoneManagement';
-import { ModuleTabBar } from '../../components/ModuleTabBar';
 import { CommercialGate } from '../../components/CommercialGate';
-import { WAREHOUSE_MODULE_TABS } from './warehouseModuleTabs';
+import { useMapProductInspection } from 'components/OpsConsole/useMapProductInspection';
 
 /**
  * FLOOR PLANNING GATE PAGE
@@ -49,6 +48,15 @@ export default function FloorPlanningPage() {
   const [selectedBin, setSelectedBin]     = useState<string | undefined>();
   const [searchParams, setSearchParams] = useSearchParams();
   const variantId = searchParams.get('variantId');
+  // MI-D21 — Global Search Location results land here (?location=<code>).
+  // The param is consumed into a request so each search re-selects.
+  const locationParam = searchParams.get('location');
+  const [inspectLocationRequest, setInspectLocationRequest] = useState<{ code: string; seq: number } | null>(null);
+  useEffect(() => {
+    if (!locationParam) return;
+    setInspectLocationRequest((prev) => ({ code: locationParam, seq: (prev?.seq ?? 0) + 1 }));
+    setSearchParams((prev) => { prev.delete('location'); return prev; }, { replace: true });
+  }, [locationParam, setSearchParams]);
   const mode: FloorPlanningMode = searchParams.get('tab') === 'setup' ? 'edit' : 'inspect';
   // Shared Ops Console owns attention while open — same app-level state as
   // Overview / Orders / Products; the module only withdraws its rail.
@@ -59,6 +67,10 @@ export default function FloorPlanningPage() {
   const gridQuery = useWarehouseGrid();
   const { data: gridData, isLoading: isGridLoading } = gridQuery;
   const occupancyQuery = useWarehouseGridOccupancy(!isGridLoading);
+  // UX-C15 — exact variants open the canonical product inspection (shared with
+  // Overview and Global Search); search and selection stay in the module (C17).
+  const productInspection = useMapProductInspection();
+  const productThumbnails = productInspection.thumbnails;
   const occupancyData = occupancyQuery.data;
   const printBarcode  = usePrintBarcode();
   const batchPrintBarcodes = useBatchPrintBarcodes();
@@ -100,6 +112,8 @@ export default function FloorPlanningPage() {
     } catch (err) {
       const status = err instanceof AxiosError ? err.response?.status : undefined;
       if (status === 400 || status === 404) return { outcome: 'empty' };
+      // MI-D24 — server refused: a label cannot carry its full address on this format.
+      if (status === 422) return { outcome: 'error', message: 'Some labels can’t show their full address on this format. Choose a format that fits.' };
       return { outcome: 'error', message: 'Could not generate the labels. Please try again.' };
     }
     const dispatch = await printViaQz(blob, role, axiosInstance);
@@ -119,8 +133,8 @@ export default function FloorPlanningPage() {
             Previously a local duplicate (ISS-P21 follow-up, 2026-07-14) —
             consolidated to prevent tier-label drift recurring a fourth time. */}
         <Box sx={{ flexShrink: 0 }}>
-          <ModuleTabBar tabs={WAREHOUSE_MODULE_TABS} />
         </Box>
+        {productInspection.modal}
         <Box sx={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
           <FloorPlanningModuleFT2
             data={data ?? null}
@@ -133,6 +147,8 @@ export default function FloorPlanningPage() {
             inventoryInspection={occupancyData?.inventoryInspection}
             stockStatus={occupancyQuery.isError ? 'error' : occupancyData == null ? 'loading' : 'ready'}
             onRetryStock={() => { void occupancyQuery.refetch(); }}
+            onInspectProduct={(variantId: string) => productInspection.inspectVariant(variantId)}
+            productThumbnails={productThumbnails}
             isGridLoading={isGridLoading}
             gridUnavailable={gridQuery.isError}
             onRetryGrid={() => { void gridQuery.refetch(); }}
@@ -142,6 +158,8 @@ export default function FloorPlanningPage() {
             binStats={binStatsData}
             onBinSelect={setSelectedBin}
             variantFocusBins={variantFocusBins.length > 0 ? variantFocusBins : undefined}
+            inspectLocationRequest={inspectLocationRequest}
+            allowRackLevelAssignment
             onCreateZone={async (payload) => {
               const created = await createZone.mutateAsync(payload);
               // GH-1341 UX-09: brief confirmation for the first stock location;
@@ -161,6 +179,8 @@ export default function FloorPlanningPage() {
             onBatchPrintBarcodes={(locationCodes, formatId) =>
               submitPrint(() => batchPrintBarcodes.mutateAsync({ locationCodes, formatId }), 'location_label')
             }
+            onCheckLabelFormats={async (locationCodes) => (await axiosInstance
+              .post<{ formats: Record<string, string[]> }>('/api/v1/floor-planning/zones/print-compatibility', { locationCodes })).data.formats}
             mode={mode}
             onModeChange={handleModeChange}
             suppressLocationRail={isOpsConsoleOpen}

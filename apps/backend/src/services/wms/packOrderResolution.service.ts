@@ -43,9 +43,6 @@ export async function lockPackOrderResolutionScope(
     throw packExceptionError('PACK_RESOLUTION_TRANSACTION_REQUIRED');
   }
 
-  if (process.env.PACK_EXCEPTION_CYCLES_ENABLED !== 'true') {
-    throw packExceptionError('PACK_EXCEPTION_DEPENDENCIES_REQUIRED');
-  }
 
   const {
     shopId, actorId, batchId, orderId,

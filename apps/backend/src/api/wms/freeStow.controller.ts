@@ -2,7 +2,7 @@ import { lockStowDestinationHierarchy } from '../../services/wms/stowDestination
 import { assertScanActRecoveryRequest, recordScanActNoncommitment } from '../../services/inventory/scanActTerminalNoncommitment.service.js';
 import type { Request, Response } from 'express';
 import db from '@lasyncro/backend-core/db.js';
-import { freeStowEnabled, inspectFreeStow, inspectFreeStowQuantity, moveFreeStow, parseFreeStowBody, freeStowRecordedOutcome } from '../../services/wms/freeStow.service.js';
+import { inspectFreeStow, inspectFreeStowQuantity, moveFreeStow, parseFreeStowBody, freeStowRecordedOutcome } from '../../services/wms/freeStow.service.js';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const text = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 255 && v === v.trim() && !/[\u0000-\u001f\u007f]/.test(v);
 const lsu = (v: unknown): v is string => typeof v === 'string' && /^LSU-[A-Za-z0-9-]{1,16}$/.test(v);
@@ -16,8 +16,6 @@ export async function httpPreviewFreeStow(req: Request, res: Response) {
   const shopId = req.user?.shopId;
   if (!shopId || !req.user?.userId) return res.status(401).json({ error: 'Unauthorized' });
   res.setHeader('Cache-Control', 'no-store');
-  if (Object.keys(req.query).length === 0) return res.json({ enabled: freeStowEnabled() });
-  if (!freeStowEnabled()) return res.status(409).json({ error: 'FREE_STOW_DISABLED' });
   const { source_scan: source, destination_scan: destination, lasyncro_unit_id: unit, product_scan: product } = req.query;
   if (!text(source) || (destination !== undefined && !text(destination)) || (unit !== undefined && !lsu(unit)) || (product !== undefined && (!text(product) || unit !== undefined)) ||
       Object.keys(req.query).some(k => !['source_scan', 'destination_scan', 'lasyncro_unit_id', 'product_scan'].includes(k))) return res.status(400).json({ error: 'FREE_STOW_INVALID_REQUEST' });

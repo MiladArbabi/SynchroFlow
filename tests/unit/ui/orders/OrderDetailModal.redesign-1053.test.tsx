@@ -375,7 +375,7 @@ describe('ORD-MODAL-FOOTER-1053 — blocker remediation lives in footerActions',
     fireEvent.click(footerCta);
 
     // Unchanged contract (see returned-undelivered.test.tsx).
-    expect(mockNavigate).toHaveBeenCalledWith('/wms?returnJobId=return-job-1');
+    expect(mockNavigate).toHaveBeenCalledWith('/warehouse/operations?returnJobId=return-job-1');
     expect(mockExecute).not.toHaveBeenCalled();
   });
 
@@ -593,7 +593,7 @@ describe('GH-1053 live-browser regression contracts', () => {
     const fs = require('fs') as typeof import('fs');
     const path = require('path') as typeof import('path');
     const violations: string[] = [];
-    for (const page of ['OrderFlowPage', 'OrdersFT2Page', 'OrdersOutboundPage']) {
+    for (const page of ['OrderFlowPage', 'OrdersOutboundPage']) {
       const filename = path.resolve(__dirname, '../../../../apps/frontend/src/pages/ft2-pages', `${page}.tsx`);
       const source = ts.createSourceFile(filename, fs.readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
       const declarations = new Map<string, import('typescript').Expression>();

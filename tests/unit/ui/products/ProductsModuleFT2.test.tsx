@@ -47,7 +47,7 @@ describe('ProductsModuleFT2 (no map surface supplied)', () => {
 // rail withdraws while the shared Console is open and the module owns no
 // local Console control.
 
-describe('ProductsModuleFT2 — live intelligence map layout', () => {
+describe('ProductsModuleFT2 — Inventory state layout', () => {
   const operatorSummary = {
     sellability: {
       sellable: 8,
@@ -131,13 +131,12 @@ describe('ProductsModuleFT2 — live intelligence map layout', () => {
     operationalCounts: null,
   } as unknown as ProductsModuleFT2Props;
 
-  function renderWithMap() {
+  function renderInventory() {
     return render(
       <MemoryRouter>
         <ProductsModuleFT2
           {...baseProps}
           operatorSummary={operatorSummary as ProductsModuleFT2Props['operatorSummary']}
-          mapContent={<div data-testid="map-surface" />}
         />
       </MemoryRouter>
     );
@@ -152,7 +151,7 @@ describe('ProductsModuleFT2 — live intelligence map layout', () => {
     'No valid pick location',
   ];
 
-  function renderWithMapProps(extra: Record<string, unknown>) {
+  function renderInventoryProps(extra: Record<string, unknown>) {
     // suppressInventoryState is the target presentation prop; cast so the
     // contract can be expressed before the module declares it.
     return render(
@@ -160,12 +159,50 @@ describe('ProductsModuleFT2 — live intelligence map layout', () => {
         <ProductsModuleFT2
           {...baseProps}
           operatorSummary={operatorSummary as ProductsModuleFT2Props['operatorSummary']}
-          mapContent={<div data-testid="map-surface" />}
           {...(extra as Partial<ProductsModuleFT2Props>)}
         />
       </MemoryRouter>
     );
   }
+
+
+  it('preserves canonical Inventory state without restoring legacy dashboards', () => {
+    renderInventoryProps({
+      inventoryState: {
+        onHandUnits: 30,
+        availableUnits: 21,
+        reservedUnits: 9,
+        hasInventoryTruth: true,
+      },
+    });
+
+    const state = screen.getByRole('region', { name: 'Inventory state' });
+
+    expect(within(state).getByText('On hand')).toBeInTheDocument();
+    expect(within(state).getByText('Available')).toBeInTheDocument();
+    expect(within(state).getByText('Reserved')).toBeInTheDocument();
+
+    for (const label of [
+      'Action queue',
+      'Inbound pipeline',
+      'Inventory pulse',
+      'Return leakage',
+    ]) {
+      expect(screen.queryByText(label)).toBeNull();
+    }
+  });
+
+  it('withdraws Inventory state while Ops Console is open without a map', () => {
+    renderInventoryProps({
+      suppressInventoryState: true,
+    });
+
+    expect(screen.queryByRole('region', {
+      name: 'Inventory state',
+    })).toBeNull();
+
+    expect(screen.getByText('Inventory')).toBeInTheDocument();
+  });
 
   // Owner-ratified financial visibility (no-map branch renders the inventory pulse).
   function renderNoMap(canViewFinancials?: boolean) {
@@ -181,7 +218,7 @@ describe('ProductsModuleFT2 — live intelligence map layout', () => {
     );
   }
 
-  it('hides the Margin at risk tile unless financial visibility is explicitly granted', () => {
+  it('does not restore the retired Margin at risk tile at any financial visibility level', () => {
     const { unmount } = renderNoMap(false);
     expect(screen.queryByText('Margin at risk')).toBeNull();
     unmount();
@@ -189,13 +226,13 @@ describe('ProductsModuleFT2 — live intelligence map layout', () => {
     expect(screen.queryByText('Margin at risk')).toBeNull();
     r2.unmount();
     renderNoMap(true);
-    expect(screen.getByText('Margin at risk')).toBeInTheDocument();
+    expect(screen.queryByText('Margin at risk')).toBeNull();
   });
 
-  it('renders the supplied map surface beside an accessible Inventory state region with the six canonical states', () => {
-    renderWithMap();
+  it('renders an accessible Inventory state region with the six canonical states', () => {
+    renderInventory();
 
-    expect(screen.getByTestId('map-surface')).toBeInTheDocument();
+    expect(screen.getByText('Inventory')).toBeInTheDocument();
 
     const rail = screen.getByRole('region', { name: 'Inventory state' });
     for (const label of INVENTORY_STATE_LABELS) {
@@ -204,7 +241,7 @@ describe('ProductsModuleFT2 — live intelligence map layout', () => {
   });
 
   it('renders none of the retired decision / pulse / Stocked out vocabulary', () => {
-    renderWithMap();
+    renderInventory();
 
     expect(screen.queryByText('Needs a decision')).toBeNull();
     expect(screen.queryByText('Inventory pulse')).toBeNull();
@@ -212,7 +249,7 @@ describe('ProductsModuleFT2 — live intelligence map layout', () => {
   });
 
   it('does not render the legacy parent detail sections in the map branch', () => {
-    renderWithMap();
+    renderInventory();
 
     expect(screen.queryByText('Action queue')).toBeNull();
     expect(screen.queryByText('Inbound pipeline')).toBeNull();
@@ -220,20 +257,18 @@ describe('ProductsModuleFT2 — live intelligence map layout', () => {
   });
 
   it('suppressInventoryState=false keeps the Inventory state rail present', () => {
-    renderWithMapProps({ suppressInventoryState: false });
+    renderInventoryProps({ suppressInventoryState: false });
 
-    expect(screen.getByTestId('map-surface')).toBeInTheDocument();
+    expect(screen.getByText('Inventory')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Inventory state' })).toBeInTheDocument();
   });
 
-  it('suppressInventoryState toggles the Inventory state rail while the same map surface node stays mounted', () => {
-    const mapElement = <div data-testid="map-surface" />;
+  it('suppressInventoryState toggles the Inventory state rail while the same Inventory header node stays mounted', () => {
     const ui = (suppressInventoryState: boolean) => (
       <MemoryRouter>
         <ProductsModuleFT2
           {...baseProps}
           operatorSummary={operatorSummary as ProductsModuleFT2Props['operatorSummary']}
-          mapContent={mapElement}
           {...({ suppressInventoryState } as Partial<ProductsModuleFT2Props>)}
         />
       </MemoryRouter>
@@ -242,42 +277,42 @@ describe('ProductsModuleFT2 — live intelligence map layout', () => {
     // A. rail visible — precondition that makes suppression non-vacuous.
     const { rerender } = render(ui(false));
     expect(screen.getByRole('region', { name: 'Inventory state' })).toBeInTheDocument();
-    const mapNode = screen.getByTestId('map-surface');
+    const headerNode = screen.getByText('Inventory');
 
     // B. suppressed — rail withdrawn, map surface not remounted.
     rerender(ui(true));
     expect(screen.queryByRole('region', { name: 'Inventory state' })).toBeNull();
-    expect(screen.getByTestId('map-surface')).toBe(mapNode);
+    expect(screen.getByText('Inventory')).toBe(headerNode);
 
     // C. restored — rail returns, map surface still not remounted.
     rerender(ui(false));
     expect(screen.getByRole('region', { name: 'Inventory state' })).toBeInTheDocument();
-    expect(screen.getByTestId('map-surface')).toBe(mapNode);
+    expect(screen.getByText('Inventory')).toBe(headerNode);
   });
 
   it('renders no local Ops Console control', () => {
-    renderWithMap();
+    renderInventory();
 
     expect(screen.queryByRole('button', { name: /ops console/i })).toBeNull();
     expect(screen.queryByText(/ops console/i)).toBeNull();
   });
 
   it('carries the Inventory orientation copy and no local standalone Live badge', () => {
-    renderWithMap();
+    renderInventory();
 
     expect(
-      screen.getByText('Physical stock, availability and inventory truth by location')
+      screen.getByText('Physical stock, availability and inventory truth')
     ).toBeInTheDocument();
     expect(screen.queryByText('Live')).toBeNull();
     expect(screen.queryByText('LIVE')).toBeNull();
   });
 
   it('does not show a generic synchronization warning for legacy stale sales freshness', () => {
-    renderWithMapProps({ dataFreshness: {
+    renderInventoryProps({ dataFreshness: {
       structural: 'fresh', inventory: 'fresh', sales: 'stale', fulfillment: 'fresh', cost: 'fresh',
     } });
 
-    expect(screen.getByTestId('map-surface')).toBeInTheDocument();
+    expect(screen.getByText('Inventory')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Inventory state' })).toBeInTheDocument();
     expect(screen.queryByText(/Some data may be stale/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/data needs a sync/i)).not.toBeInTheDocument();
@@ -285,7 +320,7 @@ describe('ProductsModuleFT2 — live intelligence map layout', () => {
 
   it('keeps Export available when a handler is supplied', () => {
     const onExport = jest.fn();
-    renderWithMapProps({ onExport });
+    renderInventoryProps({ onExport });
 
     fireEvent.click(screen.getByText(/Export/));
     expect(onExport).toHaveBeenCalledTimes(1);

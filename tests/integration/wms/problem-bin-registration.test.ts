@@ -654,7 +654,7 @@ test('F1 trusted whole-cohort registration also admits an eligible storage sourc
  expect(after.incidents).toEqual(before.incidents);expect(after.members).toHaveLength(3);
 });
 
-test.each(['release','write-off'] as const)('F2 exact %s OFF refuses unsettled authorized custody with zero effects and own GET recovery intact',async action=>{
+test.each(['release','write-off'] as const)('F2 exact %s ignores rollout switch while preserving resolution authority and GET recovery',async action=>{
  const f=await createFixture(2),first=await registrationBody(f,0),second=await registrationBody(f,1);
  await tx(f,trx=>registerExactUnit(trx,f.shopId,f.operatorId,first));
  await tx(f,trx=>registerExactUnit(trx,f.shopId,f.operatorId,second));
@@ -667,12 +667,14 @@ test.each(['release','write-off'] as const)('F2 exact %s OFF refuses unsettled a
  const flag=process.env.PROBLEM_BIN_REGISTRATION_ENABLED;process.env.PROBLEM_BIN_REGISTRATION_ENABLED='false';
  try {
   const r=await request(app).post(`/api/v1/wms/problem-bin/registrations/${second.operation_id}/${action}`).set(auth(f.solver)).send(body);
-  expect(r.status).toBe(409);expect(r.body.code).toBe('PROBLEM_BIN_REGISTRATION_DISABLED');expect(await snapshot()).toEqual(before);
+  expect(r.status).toBe(action==='release'?200:403);
+  const after=await snapshot();expect(after.registrations.length).toBe(before.registrations.length);
+  if(action==='release')expect(after).not.toEqual(before);else expect(after).toEqual(before);
   const registration=await request(app).get(`/api/v1/wms/problem-bin/registrations/${second.operation_id}/outcome`).set(auth(f.operator));expect(registration.status).toBe(200);expect(registration.body).toMatchObject({status:'recorded',operation_identity:second.operation_id,operator_id:f.operatorId});
   const historical=await request(app).get(`/api/v1/wms/problem-bin/registration-resolutions/${settled.operation_id}/outcome`).set(auth(f.solver));expect(historical.status).toBe(200);expect(historical.body).toMatchObject({status:'recorded',operation_identity:settled.operation_id,operator_id:f.solverId,request:settled});
   const foreign=await request(app).get(`/api/v1/wms/problem-bin/registration-resolutions/${settled.operation_id}/outcome`).set(auth(f.operator));expect(foreign.status).toBe(200);expect(foreign.body).toEqual({status:'unresolved',operation_identity:settled.operation_id});
-  const missing=await request(app).get(`/api/v1/wms/problem-bin/registration-resolutions/${operation}/outcome`).set(auth(f.solver));expect(missing.status).toBe(200);expect(missing.body).toEqual({status:'unresolved',operation_identity:operation});
-  expect(await snapshot()).toEqual(before);
+  const missing=await request(app).get(`/api/v1/wms/problem-bin/registration-resolutions/${operation}/outcome`).set(auth(f.solver));expect(missing.status).toBe(200);expect(missing.body.status).toBe(action==='release'?'recorded':'unresolved');
+  expect(await snapshot()).toEqual(after);
  } finally {if(flag===undefined)delete process.env.PROBLEM_BIN_REGISTRATION_ENABLED;else process.env.PROBLEM_BIN_REGISTRATION_ENABLED=flag;}
 });
 

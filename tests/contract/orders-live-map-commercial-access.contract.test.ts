@@ -217,40 +217,19 @@ describe('ORDLM-C4 — GET /orders-live-activity is the Orders-owned live map ro
 // ===========================================================================
 // ORDLM-C5 — the Orders page reads the canonical decision, not a raw tier
 // ===========================================================================
-describe('ORDLM-C5 — OrdersFT2Page gates the map on the canonical decision', () => {
-  it('consumes the shared commercial-access adapter and references orders.live_map', () => {
-    const src = read(ORDERS_PAGE);
-    expect(/useCommercialAccess/.test(src)).toBe(true);
-    expect(/decide\(\s*'orders\.live_map'\s*\)/.test(src)).toBe(true);
+describe('ORDLM-C5 — Orders dashboard map retired', () => {
+  it('the retired page and acquisition hook no longer exist', () => {
+    expect(fs.existsSync(path.join(REPO, ORDERS_PAGE))).toBe(false);
+    expect(read('apps/frontend/src/pages/wms/useWmsLiveActivity.ts'))
+      .not.toMatch(/export function useOrdersLiveActivity/);
   });
 
-  it('eligibility is not reconstructed from a raw tier comparison', () => {
-    const src = read(ORDERS_PAGE);
-    expect(/tier\s*===\s*'(?:scale|growth)'/.test(src)).toBe(false);
-  });
-
-  it('the access boolean derives from the decision plus its resolution signal', () => {
-    const src = read(ORDERS_PAGE);
-    const decl = /const\s+hasMapAccess\s*=\s*([^;]*)/.exec(src);
-    expect(decl).not.toBeNull();
-    const init = (decl as RegExpExecArray)[1];
-    expect(/isResolved/.test(init)).toBe(true);
-    expect(/\.allowed/.test(init)).toBe(true);
-  });
-
-  it('floor-geometry acquisition is gated on that same boolean', () => {
-    // A denied tenant must not fetch real floor geometry at all — hiding the
-    // rendered map while still issuing GET /api/v1/floor-planning/layout would
-    // pass the render-level tests and still leak the gated resource.
-    const src = read(ORDERS_PAGE);
-    const floorCall = /useFloorPlanning\(([^)]*)\)/.exec(src);
-    expect(floorCall).not.toBeNull();
-    expect((floorCall as RegExpExecArray)[1].trim()).toBe('hasMapAccess');
-  });
-
-  it('Orders reads its own live-activity hook, never the Overview-owned one', () => {
-    const src = read(ORDERS_PAGE);
-    expect(/useOrdersLiveActivity\(/.test(src)).toBe(true);
-    expect(/useWmsLiveActivity\(/.test(src)).toBe(false);
+  it('surviving Orders surfaces acquire no dashboard map data', () => {
+    for (const name of ['OrderFlowPage', 'OrdersOutboundPage']) {
+      const src = read(`apps/frontend/src/pages/ft2-pages/${name}.tsx`);
+      expect(src).not.toMatch(
+        /useFloorPlanning|useWarehouseGridOccupancy|useOrdersLiveActivity|useWmsLiveActivity|<LiveMapTeaser|mapContent=/
+      );
+    }
   });
 });

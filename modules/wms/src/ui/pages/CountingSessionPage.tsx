@@ -2,6 +2,7 @@ import type {
  RecountRecovery,RecountAction,PendingRecount
 } from '../recountPendingRecovery.js';
 // modules/wms/src/ui/pages/CountingSessionPage.tsx
+import { formatLocationAddress, type AddressableLocation } from '@lasyncro/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -27,8 +28,10 @@ import {
 import {
   DecisionConfirmationModal, SpotlightCoachMark } from '@lasyncro/shared/ui';
 import { WmsSessionBrief } from '../components/WmsSessionBrief.js';
+import { ScannerField } from '../components/ScannerField.js';
 import { recountErrorCode, recountErrorMessage } from '../components/recountErrorCopy.js';
 import { WmsConnectionBadge } from '../components/WmsConnectionBadge.js';
+import { ReceiveCta, ReceiveExitSheet, ReceiveFooterButton } from '../components/receive/ReceiveSessionShell.js';
 
 // WMS-CTA-CONSISTENCY-34: canonical Tier-1 commit/workflow-action treatment —
 // same token pair already used by the Reconcile-inventory and Create-count
@@ -203,6 +206,8 @@ export type CountingSessionPageProps = {
    * scanner returns, focused, when the console closes.
    */
   suspended?: boolean;
+  /** MI-D23 — floor used only to present the hierarchical bin address. */
+  floorZones?: readonly AddressableLocation[];
 };
 
 // RC04-A (F21): the approved 44px minimum touch target for every session
@@ -470,6 +475,7 @@ export default function CountingSessionPage({
   openingInventorySpotlight,
   onExecutionFocusChange,
   suspended:externallySuspended = false,
+  floorZones,
 }: CountingSessionPageProps) {
   const recovery = providedRecovery;
 
@@ -580,6 +586,9 @@ export default function CountingSessionPage({
   const openingInterrupted=Boolean(task.purpose==='opening_inventory'&&recovery&&!externallySuspended
    &&!recountStopped&&(recountPaused||(recountBlocked&&!normalRecountConfirmation)));
   const locked=submitting||suspended;
+  // SF-UX-FREE-SCAN-CONSOLIDATION-001 A5 — active-session Exit uses the
+  // canonical task-based Stow exit sheet. Leaving stays non-mutating.
+  const [exitOpen,setExitOpen]=useState(false);
   const interruptionMessage=!openingInterrupted?null:!navigator.onLine
    ?'Connection lost. Counting is paused. Your unsaved counts are kept in this session. Reconnect to continue.'
    :recountBlocked
@@ -693,6 +702,9 @@ export default function CountingSessionPage({
 
   const activeBin =
     bins.find((bin) => bin.location_code === activeBinCode) ?? null;
+  const activeBinAddress = activeBin && floorZones
+    ? formatLocationAddress(activeBin.location_code, floorZones)
+    : activeBin?.location_code;
 
   const activeBinResolved = activeBin
     ? activeBin.lines.filter(isResolved).length
@@ -2460,7 +2472,7 @@ export default function CountingSessionPage({
   };
 
   return (
-    <Box sx={{ p: '30px 24px', maxWidth: 720, mx: 'auto', ...COUNT_TOUCH_SX }}>
+    <Box sx={{ py: { xs: 2, md: 3 }, px: { xs: 2, md: 3 }, maxWidth: 600, mx: 'auto', ...COUNT_TOUCH_SX }}>
       <Box sx={{ mb: 3 }}>
         {/* GH-1341 UX-15: connection badge shares the task-reference row. */}
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 0.5 }}>
@@ -2469,9 +2481,18 @@ export default function CountingSessionPage({
           >
             {task.label}
           </Typography>
-          {isOpening && recovery && (
-            <WmsConnectionBadge isOnline={isOnline} queuedCount={0} />
-          )}
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+            {isOpening && recovery && (
+              <WmsConnectionBadge isOnline={isOnline} queuedCount={0} />
+            )}
+            <ReceiveFooterButton
+              onClick={() => setExitOpen(true)}
+              disabled={locked}
+              sx={{ height: 36, '&:hover': { bgcolor: 'var(--bg-2)', borderColor: 'var(--rule-2)' } }}
+            >
+              Exit
+            </ReceiveFooterButton>
+          </Box>
         </Box>
 
         <Typography
@@ -2640,6 +2661,11 @@ export default function CountingSessionPage({
                 <Typography sx={{ fontSize: 13, fontWeight: 500, fontFamily: 'monospace', color: 'text.primary' }}>
                   {activeBin.location_code}
                 </Typography>
+                {activeBinAddress !== activeBin.location_code && (
+                  <Typography data-testid="counting-bin-address" sx={{ fontSize: 11, color: 'var(--ink-3)', overflowWrap: 'anywhere' }}>
+                    {`Address ${activeBinAddress}`}
+                  </Typography>
+                )}
               </Box>
 
               <Box sx={{ position: 'absolute', left: 'calc(66% - 20px)', top: 0, width: 40 }}>
@@ -2695,21 +2721,9 @@ export default function CountingSessionPage({
 
           {isLocationPhase && (
             <Box>
-              <TextField
-                inputRef={locationInputRef}
-                fullWidth
-                value={locationInput}
-                onChange={(event) =>
-                  setLocationInput(event.target.value.toUpperCase())
-                }
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') handleLocation();
-                }}
-                placeholder="Scan bin barcode"
-                disabled={locked}
-                autoComplete="off"
-                inputProps={{ autoComplete: 'off' }}
-              />
+              <ScannerField inputRef={locationInputRef} ariaLabel="Scan bin barcode" placeholder="Scan bin barcode"
+                value={locationInput} onChange={value => setLocationInput(value.toUpperCase())}
+                onSubmit={handleLocation} disabled={locked} />
 
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mt: 1.5 }}>
                 <Button
@@ -2721,19 +2735,6 @@ export default function CountingSessionPage({
                   Confirm bin
                 </Button>
 
-                {/* #1164 — protected Opening Inventory location confirmation
-                    has no app chrome; same non-mutating exit as the Brief. */}
-                {isOpening && (
-                  <Button
-                    variant="text"
-                    size="small"
-                    onClick={() => onComplete()}
-                    disabled={locked}
-                    sx={{ minWidth: 'auto', px: 0, fontSize: 11, textTransform: 'none' }}
-                  >
-                    Leave count
-                  </Button>
-                )}
               </Box>
             </Box>
           )}
@@ -2757,17 +2758,6 @@ export default function CountingSessionPage({
                   </Typography>
                 </Box>
 
-                {isOpening && (
-                <Button
-                  variant="text"
-                  size="small"
-                  onClick={() => onComplete()}
-                  disabled={locked}
-                  sx={{ minWidth: 'auto', px: 0, fontSize: 11, textTransform: 'none' }}
-                >
-                  Leave count
-                </Button>
-                )}
               </Box>
 
               {/* RECOUNT-LEAVE-SEMANTICS-138: tally and verified-location
@@ -2820,21 +2810,10 @@ export default function CountingSessionPage({
                   </Typography>
                 </Box>
               ) : (
-                <TextField
-                  inputRef={scanInputRef}
-                  fullWidth
-                  size="small"
-                  value={scanInput}
-                  onChange={(event) => setScanInput(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') void handleScan();
-                  }}
-                  placeholder="Scan product barcode"
-                  disabled={locked || activeBinComplete || quantityTarget !== null || productSearchOpen}
-                  autoComplete="off"
-                  inputProps={{ autoComplete: 'off' }}
-                  sx={{ mb: 1.25 }}
-                />
+                <Box sx={{ mb: 1.25 }}><ScannerField inputRef={scanInputRef} ariaLabel="Scan product barcode"
+                  placeholder="Scan product barcode" value={scanInput} onChange={setScanInput}
+                  onSubmit={() => { void handleScan(); }}
+                  disabled={locked || activeBinComplete || quantityTarget !== null || productSearchOpen} /></Box>
               )}
 
               {isOpening && onSearchProducts && (
@@ -2901,22 +2880,6 @@ export default function CountingSessionPage({
                   sx={{ ...WMS_TIER1_ACTION_SX, mt: 2 }}
                 >
                   Done With This Bin
-                </Button>
-              )}
-              {!isOpening && (
-                <Button
-                  variant="outlined"
-                  onClick={() => onComplete()}
-                  disabled={locked}
-                  sx={{
-                    mt: 2,
-                    minHeight: 44,
-                    color: 'var(--accent)',
-                    borderColor: 'var(--accent)',
-                    textTransform: 'none'
-                  }}
-                >
-                  Leave count
                 </Button>
               )}
               </Box>
@@ -3208,6 +3171,20 @@ export default function CountingSessionPage({
           </Button>
         </DialogActions>
       </Dialog>
+
+      <ReceiveExitSheet
+        open={exitOpen}
+        eyebrow="Leave count"
+        title="Progress is"
+        accent="saved."
+        body={isOpening
+          ? 'Saved bin counts stay recorded. Scans for the current bin are kept in this task session until you save the bin count. The count is not closed or cancelled.'
+          : 'Counts already recorded stay saved. The count is not closed or cancelled: reopen it from Warehouse Operations to continue.'}
+        onDismiss={() => setExitOpen(false)}
+      >
+        <ReceiveCta onClick={() => setExitOpen(false)}>Keep counting</ReceiveCta>
+        <ReceiveCta tier="secondary" disabled={locked} onClick={() => { setExitOpen(false); onComplete(); }}>Back to Warehouse</ReceiveCta>
+      </ReceiveExitSheet>
     </Box>
   );
 }

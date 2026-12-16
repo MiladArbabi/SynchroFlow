@@ -2,7 +2,7 @@
 // apps/frontend/src/App.tsx
 
 import React from 'react';
-import { Routes, Route, Navigate, Outlet } from 'react-router-dom';
+import { Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from 'contexts/AuthContext';
 
@@ -31,6 +31,7 @@ import CheckInboxPage from 'pages/authentication/CheckInboxPage';
 import VerifyEmailPage from 'pages/authentication/VerifyEmailPage';
 import ResetPasswordPage from 'pages/authentication/ResetPasswordPage';
 import WmsDisplayPage from 'pages/display/WmsDisplayPage';
+import { WAREHOUSE_BROWSER } from './runtime/warehouseBrowserRoutes';
 import { shouldEnableActivationPreviewRoute } from 'activation/activationPreviewFixtures';
 
 // OV-36: intentionally NOT constructed here. A module-scope client is a
@@ -202,6 +203,11 @@ function AuthenticatedAppShell() {
 /* ─────────────────────────────
    ROOT ROUTER
 ───────────────────────────── */
+function LegacyDisplayRedirect() {
+  const location = useLocation();
+  return <Navigate to={{pathname: WAREHOUSE_BROWSER.display, search: location.search, hash: location.hash}} state={location.state} replace />;
+}
+
 export default function App() {
   return (
     <AuthProvider>
@@ -228,7 +234,8 @@ export default function App() {
           <Route path="/verify-email" element={<VerifyEmailPage />} />
           {/* Password reset — token from email link */}
           <Route path="/reset-password" element={<ResetPasswordPage />} />
-          <Route path="/wms/analytics/display" element={<WmsDisplayPage />} />
+          <Route path="/warehouse/analytics/display" element={<WmsDisplayPage />} />
+          <Route path="/wms/analytics/display" element={<LegacyDisplayRedirect />} />
           {activationPreviewRouteEnabled && ActivationExperiencePreview && (
             <Route
               path="/dev/activation-preview"

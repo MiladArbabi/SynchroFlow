@@ -373,7 +373,7 @@ describe('WS-UX-01 S2 (7) — started-job protection', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: /resume receive/i }));
-    expect(mockNavigate).toHaveBeenCalledWith('/wms?receiveJobId=receive-job-own');
+    expect(mockNavigate).toHaveBeenCalledWith('/warehouse/operations?receiveJobId=receive-job-own');
   });
 });
 

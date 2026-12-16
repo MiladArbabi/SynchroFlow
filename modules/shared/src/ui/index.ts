@@ -12,6 +12,7 @@ export * from './DecisionConfirmationModal.js';
 export * from './ReorderTransitionList.js';
 export * from './SpotlightCoachMark.js';
 export * from './FilterChipGroup.js';
+export * from './ProductSearchField.js';
 export * from './PulseCard.js'
 export * from './OperationalContextShell.js';
 

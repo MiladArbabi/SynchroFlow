@@ -14,7 +14,7 @@
 // and the shared-ui barrel are never imported.
 
 import React from 'react';
-import { render } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import OverviewPageFT2 from 'pages/ft2-pages/OverviewFT2Page';
 
@@ -30,6 +30,10 @@ const mockFloorPlanningRefetch = jest.fn();
 const mockOverviewModuleFT2 = jest.fn((_props: Record<string, unknown>) => <div />);
 
 // GH-1179: preserve this operational page fixture's mature onboarding state.
+// UX-C15 harness: the map product-inspection seam is inert here.
+jest.mock('components/OpsConsole/useMapProductInspection', () => ({
+  useMapProductInspection: () => ({ inspectVariant: jest.fn(), thumbnails: {}, modal: null }),
+}));
 jest.mock('hooks/useActivationChecklist', () => ({
   useActivationChecklist: () => ({ firstEntry: false, externalLocationMapped: true }),
 }));
@@ -44,6 +48,8 @@ jest.mock('@lasyncro/overview', () => ({
 }), { virtual: true });
 
 jest.mock('@lasyncro/shared/ui', () => ({
+  ProductSearchField: require('../../../../modules/shared/src/ui/ProductSearchField').ProductSearchField,
+  FilterChipGroup: require('../../../../modules/shared/src/ui/FilterChipGroup').FilterChipGroup,
   IsometricCanvas: (props: Record<string, unknown>) => mockIsometricCanvas(props),
 }));
 
@@ -246,6 +252,18 @@ function renderMapContentAndGetIsometricCanvasProps(): Record<string, unknown> {
   return mockIsometricCanvas.mock.calls[0][0];
 }
 
+function renderOperationsAndGetCanvasProps(): Record<string, unknown> {
+  const page = render(<OverviewPageFT2 />);
+  const initial = mockOverviewModuleFT2.mock.calls.at(-1)![0].mapContent as React.ReactNode;
+  const controls = render(<>{initial}</>);
+  fireEvent.click(screen.getByRole('button', { name: 'Operations' }));
+  controls.unmount();
+  const content = mockOverviewModuleFT2.mock.calls.at(-1)![0].mapContent as React.ReactNode;
+  render(<>{content}</>);
+  page.unmount();
+  return mockIsometricCanvas.mock.calls.at(-1)![0];
+}
+
 describe('9: OverviewFT2Page wires the Slice B operational-state projections into IsometricCanvas', () => {
   it('passes operationalStateByLocation exactly as derived (open problem at A-1 -> critical)', () => {
     const props = renderMapContentAndGetIsometricCanvasProps();
@@ -254,7 +272,7 @@ describe('9: OverviewFT2Page wires the Slice B operational-state projections int
   });
 
   it('passes operationalStateByStation with an entry per rendered synthetic station id', () => {
-    const props = renderMapContentAndGetIsometricCanvasProps();
+    const props = renderOperationsAndGetCanvasProps();
     const byStation = props.operationalStateByStation as Record<string, string>;
     expect(byStation).toBeDefined();
     // pool has eligible orders -> active; shipped has shippedToday -> healthy.

@@ -648,3 +648,14 @@ test('RC1330 changed counted custody during reconnect requires source verificati
   else Reflect.deleteProperty(navigator,'onLine');
  }
 });
+
+// SF-UX-ISOMETRIC-MAP-INTEGRITY-001 MI-D05 — geometry without placement
+// (the bootstrapped root alone) never opens an empty map panel.
+test('MI-D05 registration map requires placed geometry', () => {
+ const recovery={scopeKey:'mi',writesEnabled:true,read:()=>null,submit:jest.fn(),check:jest.fn(),registration:{preview:jest.fn(),submit:jest.fn()}};
+ const root={location_code:'WH-1-ROOT',type:'warehouse',position_x:null,position_y:null} as any;
+ const view=render(<ProblemBinScanFlow onResolveBin={jest.fn()} onQuarantine={jest.fn()} recovery={recovery} floorZones={[root]}/>);
+ expect(screen.queryByLabelText('Warehouse map')).toBeNull();
+ view.rerender(<ProblemBinScanFlow onResolveBin={jest.fn()} onQuarantine={jest.fn()} recovery={recovery} floorZones={[root,{location_code:'PB-1',type:'bin',zone_type:'problem',position_x:1,position_y:1} as any]}/>);
+ expect(screen.getByLabelText('Warehouse map')).toBeInTheDocument();
+});

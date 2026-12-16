@@ -44,17 +44,19 @@ const mockNestedZones: WarehouseZone[] = [
 ];
 beforeEach(() => { mockRealCanvas = false; mockS4GridState = undefined; mockS4OccupancyState = undefined; mockS4OccupancyRetry.mockClear(); });
 
-jest.mock('@lasyncro/floor-planning', () => ({
+const mockFloorPlanningModule = jest.fn();
+jest.mock('@lasyncro/floor-planning', () => {
   // Resolve directly to current source, not a potentially stale package dist.
-  FloorPlanningModuleFT2: jest.requireActual(
-    '../../../../modules/floor-planning/src/ui/pages/FloorPlanningModuleFT2',
-  ).default,
-}), { virtual: true });
+  const Actual = jest.requireActual('../../../../modules/floor-planning/src/ui/pages/FloorPlanningModuleFT2').default;
+  // Records props (UX-C15 wiring) and renders the real module unchanged.
+  return { FloorPlanningModuleFT2: (p: any) => { mockFloorPlanningModule(p); return require('react').createElement(Actual, p); } };
+}, { virtual: true });
 
 jest.mock('@lasyncro/shared/ui', () => ({
   ModuleErrorBoundary: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   ModuleLoadingSkeleton: () => <div>Loading floor planning</div>,
   WarehouseGrid: () => <div data-testid="warehouse-grid" />,
+  ProductSearchField: require('../../../../modules/shared/src/ui/ProductSearchField').ProductSearchField,
   IsometricCanvas: (props: IsometricCanvasProps) => mockRealCanvas ? require('react').createElement(require('../../../../modules/shared/src/ui/IsometricCanvas').IsometricCanvas, props) : (
     <div data-testid="inspection-workspace">
       <button onClick={() => props.onSelect?.('STOCK-RED-01')}>Select stock location</button>
@@ -66,6 +68,11 @@ jest.mock('../../../../modules/floor-planning/src/ui/components/CanvasEditor', (
   ZONE_COLORS: {}, ZONE_STROKE: {},
 }));
 jest.mock('components/ModuleTabBar', () => ({ ModuleTabBar: () => null }));
+// UX-C15 — the canonical product inspection, mocked at its single map seam.
+const mockInspectProduct = jest.fn();
+jest.mock('components/OpsConsole/useMapProductInspection', () => ({
+  useMapProductInspection: () => ({ inspectVariant: (id: string) => mockInspectProduct({ type: 'variant', id }), thumbnails: { 'v-1': 'https://cdn.example/1.png' }, modal: null }),
+}));
 jest.mock('components/CommercialGate', () => ({
   CommercialGate: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
@@ -233,16 +240,19 @@ it('S4 exposes a cached occupancy refresh failure while preserving selection and
     'STOCK-RED-01': { on_hand_quantity: -2, available_quantity: -3, reserved_quantity: 1, variants: [] },
   } }, isError: true, refetch: mockS4OccupancyRetry };
   renderPage();
-  expect(screen.getByText('Stock refresh failed · showing last loaded data.')).toBeVisible();
+  // UX-C09 (ratified): one plain-language notice with one Refresh action.
+  expect(screen.getByText('Stock levels may be out of date.')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Select stock location' }));
   expect(screen.getByText('-2 units')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Retry stock' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(mockS4OccupancyRetry).toHaveBeenCalledTimes(1);
+  expect(mockS4GridRetry).not.toHaveBeenCalled();
 });
 it('S4 stock loading never claims empty inventory', () => {
   mockS4OccupancyState = { data: undefined, isLoading: true, isError: false };
   renderPage();
-  expect(screen.getByText('Loading stock information…')).toBeVisible();
+  expect(screen.getByText('Updating stock levels…')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Refresh' })).not.toBeInTheDocument();
   expect(screen.queryByText(/0 out of stock/)).not.toBeInTheDocument();
 });
 
@@ -251,8 +261,17 @@ it('S4 reports a failed location-list request without hiding known layout geomet
   mockRealCanvas = true;
   mockS4GridState = { data: undefined, isLoading: false, isError: true, refetch: mockS4GridRetry };
   renderPage();
-  expect(screen.getByText('Location list unavailable · showing known layout locations.')).toBeVisible();
+  expect(screen.getByRole('status', { name: 'Map data' })).toHaveTextContent("Couldn't load the location list.");
   expect(screen.getByText('STOCK-RED-01', { selector: 'text' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Retry location list' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(mockS4GridRetry).toHaveBeenCalledTimes(1);
+});
+
+
+it('UX-C15 Floor Planning opens the same canonical product inspection and supplies thumbnails', () => {
+  renderPage();
+  const props = mockFloorPlanningModule.mock.calls.at(-1)![0] as any;
+  expect(props.productThumbnails).toEqual({ 'v-1': 'https://cdn.example/1.png' });
+  props.onInspectProduct('v-1');
+  expect(mockInspectProduct).toHaveBeenCalledWith({ type: 'variant', id: 'v-1' });
 });

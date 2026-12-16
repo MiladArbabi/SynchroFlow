@@ -196,3 +196,47 @@ describe('PrintPreviewPanel — SHOP-REVIEW-BARCODE-PRINT-05', () => {
     expect(revoked).toContain(createdUrls[1]);
   });
 });
+
+// MI-D24 final closure — format compatibility guard. The decision comes from
+// the backend label authority (onCheckFormats → /zones/print-compatibility);
+// the panel never estimates fit itself.
+describe('PrintPreviewPanel — MI-D24 format compatibility', () => {
+  const FIVE = [...FORMATS, { id: 'avery-5163', label: 'Avery 5163 · large', labelsPerSheet: 10, columns: 2, labelWidthMm: 101, labelHeightMm: 51, paperSize: 'A4' } as LabelFormat];
+
+  it('BP15 — blocks print when a label beyond the first sheet is incompatible and offers a compatible format', async () => {
+    const items = labels(30); // 30 > 24: LOC-029 is on sheet 2
+    const onCheckFormats = jest.fn().mockResolvedValue({ 'avery-5160': ['LOC-029'], 'zebra-4x6': [], 'avery-5163': [] });
+    const onBatchPrint = jest.fn().mockResolvedValue({ outcome: 'dispatched', printerName: 'P' });
+    render(<PrintPreviewPanel items={items} formats={FIVE} defaultFormatId="avery-5160" emptyMessage="none"
+      onBatchPrint={onBatchPrint} onCheckFormats={onCheckFormats} />);
+    const alert = await screen.findByTestId('label-format-incompatible');
+    expect(onCheckFormats).toHaveBeenCalledWith(items.map((i) => i.id));
+    expect(alert).toHaveTextContent('LOC-029');
+    expect(screen.getByRole('button', { name: /Print sheet/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Use Avery 5163 · large' }));
+    await waitFor(() => expect(screen.queryByTestId('label-format-incompatible')).toBeNull());
+    const print = screen.getByRole('button', { name: /Print sheet/ });
+    expect(print).toBeEnabled();
+    fireEvent.click(print);
+    await waitFor(() => expect(onBatchPrint).toHaveBeenCalledWith(items.map((i) => i.id), 'avery-5163'));
+    expect(onCheckFormats).toHaveBeenCalledTimes(1);
+  });
+
+  it('BP16 — print stays disabled while compatibility is being checked', async () => {
+    let resolve!: (v: Record<string, string[]>) => void;
+    const onCheckFormats = jest.fn(() => new Promise<Record<string, string[]>>((r) => { resolve = r; }));
+    render(<PrintPreviewPanel items={labels(2)} formats={FORMATS} defaultFormatId="avery-5160" emptyMessage="none"
+      onBatchPrint={jest.fn()} onCheckFormats={onCheckFormats} />);
+    expect(screen.getByRole('button', { name: /Checking|Print sheet/ })).toBeDisabled();
+    resolve({ 'avery-5160': [], 'zebra-4x6': [] });
+    await waitFor(() => expect(screen.getByRole('button', { name: /Print sheet/ })).toBeEnabled());
+  });
+
+  it('BP17 — no compatible format: print blocked with guidance to change the selection', async () => {
+    const onCheckFormats = jest.fn().mockResolvedValue({ 'avery-5160': ['LOC-000'], 'zebra-4x6': ['LOC-000'] });
+    render(<PrintPreviewPanel items={labels(1)} formats={FORMATS} defaultFormatId="avery-5160" emptyMessage="none"
+      onBatchPrint={jest.fn()} onCheckFormats={onCheckFormats} />);
+    expect(await screen.findByTestId('label-format-incompatible')).toHaveTextContent(/No available format/);
+    expect(screen.getByRole('button', { name: /Print sheet/ })).toBeDisabled();
+  });
+});

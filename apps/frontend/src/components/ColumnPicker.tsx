@@ -124,9 +124,16 @@ export function ColumnPicker({ endpoint, open, onToggle, onSelectionChange }: Co
 
   return (
     <Box sx={{ position: 'relative', flexShrink: 0 }}>
+      {/* OD-2 (L1.2): a real button so the nested picker is keyboard-reachable
+          inside the trapped ExportDrawer; native button chrome neutralised. */}
       <Box
+        component="button"
+        type="button"
+        aria-expanded={open}
         onClick={handleToggle}
         sx={{
+          bgcolor: 'transparent', fontFamily: 'inherit', lineHeight: 'inherit',
+          '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '2px' },
           display: 'inline-flex', alignItems: 'center', gap: '5px',
           px: '8px', py: '4px',
           fontSize: 11, fontWeight: 500,

@@ -60,7 +60,7 @@ describe('ProtectedRoute — OPERATOR is redirected to /wms (WM-31)', () => {
       renderAt(path);
 
       const child = screen.getByTestId('protected-child');
-      expect(child).toHaveTextContent('/wms');
+      expect(child).toHaveTextContent('/warehouse');
       expect(screen.queryByText(path)).toBeNull();
       expect(screen.getAllByTestId('protected-child')).toHaveLength(1);
     }
@@ -100,6 +100,9 @@ describe('GH-1222 C — OPERATOR Warehouse admission matrix', () => {
     ['C1 GREEN CONTROL', '/wms'],
     ['C2 GREEN CONTROL', '/wms/pick'],
     ['C3 EXPECTED RED', '/problem-center'],
+    ['CANONICAL', '/warehouse/operations'],
+    ['CANONICAL', '/warehouse/free-scan'],
+    ['CANONICAL', '/warehouse/problem-center'],
   ])('%s: operator %s is admitted and the protected child renders for it', (_id, path) => {
     renderAt(path);
 
@@ -109,11 +112,14 @@ describe('GH-1222 C — OPERATOR Warehouse admission matrix', () => {
   it.each([
     ['C4 GREEN CONTROL', '/floor-planning'],
     ['C5 EXPECTED RED', '/wms/analytics'],
+    ['CANONICAL', '/warehouse/floor-planning'],
+    ['CANONICAL', '/warehouse/analytics'],
+    ['CANONICAL', '/warehouse/unknown'],
   ])('%s: operator %s is redirected to /wms', (_id, path) => {
     renderAt(path);
 
     const child = screen.getByTestId('protected-child');
-    expect(child.textContent).toBe('/wms');
+    expect(child.textContent).toBe('/warehouse');
     expect(screen.getAllByTestId('protected-child')).toHaveLength(1);
   });
 });
@@ -132,4 +138,8 @@ describe('GH-1222 C — OWNER / ADMIN Warehouse admission unchanged', () => {
   );
 });
 
-test('I1 standard operator direct PC route redirects before protected content',()=>{mockRole='operator';mockProblemAccess=false;renderAt('/problem-center');expect(screen.getByTestId('protected-child')).toHaveTextContent('/wms');mockProblemAccess=true;});
+// 2M.8: the Problem Center grant denial (I1) moved from this guard to
+// ProblemCenterAccessBoundary inside the persistent shell — see
+// ProblemCenterAccessBoundary.shell-persistence.test.tsx. The guard admits the
+// PC path by role only and never resolves the grant itself.
+test.each(['/problem-center','/warehouse/problem-center'])('I1 guard admits operator PC path %s by role only; grant denial is the page boundary\'s',path=>{mockRole='operator';mockProblemAccess=false;renderAt(path);expect(screen.getByTestId('protected-child')).toHaveTextContent(path);mockProblemAccess=true;});

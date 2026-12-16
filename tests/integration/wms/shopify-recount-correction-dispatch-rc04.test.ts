@@ -160,10 +160,10 @@ async function correction(quantity = 8, held = false) {
   });
   const count = async (n: number) => {
     const task = await withTenant(shopId, trx => createRecountTask(trx, { shopId, scope: 'location', locationCode: storageBin, createdBy: userId }));
-    await withTenant(shopId, trx => claimRecountTask(trx, shopId, task.recount_task_id, userId));
+    const claim=await withTenant(shopId, trx => claimRecountTask(trx, shopId, task.recount_task_id, userId,{operation_id:crypto.randomUUID(),claim_generation:null}));
     const line = await withTenant(shopId, trx => trx('inventory_recount_lines').where({ shop_id: shopId, recount_task_id: task.recount_task_id }).first('recount_line_id'));
-    await withTenant(shopId, trx => recordCount(trx, { shopId, recountTaskId: task.recount_task_id, recountLineId: line.recount_line_id, countedQuantity: n, countMethod: 'bin_quantity', countedBy: userId }));
-    await withTenant(shopId, trx => closeCount(trx, shopId, task.recount_task_id, userId));
+    await withTenant(shopId, trx => recordCount(trx, { shopId, recountTaskId: task.recount_task_id, recountLineId: line.recount_line_id, countedQuantity: n, countMethod: 'bin_quantity', countedBy: userId, recovery:{operation_id:crypto.randomUUID(),claim_generation:claim.claim_generation} }));
+    await withTenant(shopId, trx => closeCount(trx, shopId, task.recount_task_id, userId,{operation_id:crypto.randomUUID(),claim_generation:claim.claim_generation}));
     return { taskId: task.recount_task_id, lineId: String(line.recount_line_id) };
   };
   // Separate clean aggregate authority, then the actual discrepancy.
@@ -349,11 +349,5 @@ describe('RC04-B PostgreSQL and fake-provider fault injection — AUTHORED NOT E
       else{await expect(attempt).rejects.toThrow('RECOUNT_CORRECTION_SYNC_RETRY_WINDOW_EXPIRED');expect(await trx(TABLE).where({shop_id:fx.shop.shopId,recount_line_id:fx.lineId}).first()).toEqual(before);}
       console.log('C6_EXACT_CUTOFF',JSON.stringify({headroom,expired:clock.expired,clock:'same PostgreSQL transaction now()',role:(await trx.raw('SELECT session_user,current_user,pg_backend_pid() AS pid')).rows[0]}));
     });
-  });
-  it('C6 actual default-OFF worker start cycle stop creates no DB work or timer resources',async()=>{
-    const worker=await import('api-src/workers/shopifyRecountCorrectionSync.worker');const savedFlag=process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED;const queries:string[]=[];const observed=(q:{sql:string})=>queries.push(q.sql);const timerCount=()=>process.getActiveResourcesInfo().filter(x=>x==='Timeout').length;
-    await worker.stopShopifyRecountCorrectionSyncWorker();delete process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED;const before=timerCount();db.on('query',observed);
-    try{expect(worker.isShopifyRecountCorrectionSyncEnabled()).toBe(false);await worker.startShopifyRecountCorrectionSyncWorker();await worker.runShopifyRecountCorrectionSyncCycle();await worker.stopShopifyRecountCorrectionSyncWorker();expect(queries).toEqual([]);expect(timerCount()).toBe(before);console.log('C6_DEFAULT_OFF_LIFECYCLE',JSON.stringify({queries:queries.length,timersBefore:before,timersAfter:timerCount(),realTimers:true}));}
-    finally{await worker.stopShopifyRecountCorrectionSyncWorker();db.removeListener('query',observed);if(savedFlag===undefined)delete process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED;else process.env.SHOPIFY_RECOUNT_CORRECTION_SYNC_ENABLED=savedFlag;}
   });
 });

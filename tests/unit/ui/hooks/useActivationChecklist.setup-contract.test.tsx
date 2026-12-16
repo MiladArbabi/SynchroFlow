@@ -234,7 +234,7 @@ describe('useActivationChecklist — SETUP contract', () => {
     );
 
     // GH1176: supersedes the bare /floor-planning route.
-    expect(routeByKey['map-zones']).toBe('/floor-planning?tab=setup&view=canvas');
+    expect(routeByKey['map-zones']).toBe('/warehouse/floor-planning?tab=setup&view=canvas');
   });
 
   it('surfaces the reconcile-inventory task as "Establish opening inventory", never the internal wording', async () => {
@@ -290,7 +290,7 @@ describe('useActivationChecklist — Opening Inventory canonical lifecycle (GH-1
       expect(item?.meta).toBe('6 / 17 bins');
       expect(item?.subtitle).toBe('Warehouse Operations · Inventory checks');
       // #1164: plain /wms never enters a count session.
-      expect(item?.action).toEqual({ kind: 'navigate', label: 'Continue', route: '/wms?countTaskId=t-2&warehouseFocus=count' });
+      expect(item?.action).toEqual({ kind: 'navigate', label: 'Continue', route: '/warehouse/operations?countTaskId=t-2&warehouseFocus=count' });
     }
   );
 
@@ -304,7 +304,7 @@ describe('useActivationChecklist — Opening Inventory canonical lifecycle (GH-1
     const result = await renderWithProgressApplied();
 
     expect(openingItem(result.current.items)?.action)
-      .toEqual({ kind: 'navigate', label: 'Continue', route: '/wms?countTaskId=t-2&warehouseFocus=count' });
+      .toEqual({ kind: 'navigate', label: 'Continue', route: '/warehouse/operations?countTaskId=t-2&warehouseFocus=count' });
   });
 
   it('counting with no actionable bin: keeps canonical progress but offers no misleading Continue', async () => {
@@ -336,7 +336,7 @@ describe('useActivationChecklist — Opening Inventory canonical lifecycle (GH-1
       expect(item?.complete).toBe(false);
       expect(item?.lifecycle).toBe('attention');
       expect(item?.subtitle).toBe('Review required');
-      expect(item?.action).toEqual({ kind: 'navigate', label: 'Review', route: '/wms' });
+      expect(item?.action).toEqual({ kind: 'navigate', label: 'Review', route: '/warehouse/operations' });
     }
   );
 
@@ -351,7 +351,7 @@ describe('useActivationChecklist — Opening Inventory canonical lifecycle (GH-1
     const item = openingItem(result.current.items);
     expect(item?.complete).toBe(false);
     expect(item?.lifecycle).toBe(lifecycle);
-    expect(item?.action).toEqual({ kind: 'navigate', label: cta, route: '/wms' });
+    expect(item?.action).toEqual({ kind: 'navigate', label: cta, route: '/warehouse/operations' });
   });
 
   it.each([
@@ -520,7 +520,7 @@ describe('useActivationChecklist — first-entry projection (GH-1165)', () => {
     // GH-1183: satisfaction is explicitly limited to the minimum milestone.
     expect(mapItem(result.current.firstEntryItems)?.label).toMatch(/map.*basics/i);
     expect(buildSetupRows(result.current.firstEntryItems).find(row => row.id === 'setup:first-entry-map')?.action)
-      .toMatchObject({ kind: 'navigate', route: '/floor-planning?tab=setup&view=canvas' });
+      .toMatchObject({ kind: 'navigate', route: '/warehouse/floor-planning?tab=setup&view=canvas' });
 
     const count = countItem(result.current.firstEntryItems);
     expect(count?.label).toBe('Count opening stock');
@@ -540,11 +540,11 @@ describe('useActivationChecklist — first-entry projection (GH-1165)', () => {
   });
 
   it.each([
-    ['counting', progressView({ state: 'counting', total_bins: 17, complete_bins: 6, bins: COUNTING_BINS }), undefined, 'Continue', '/wms?countTaskId=t-2&warehouseFocus=count'],
-    ['review_required', progressView({ state: 'review_required', total_bins: 17, complete_bins: 17 }), 'attention', 'Review', '/wms'],
-    ['ready_for_cutover', progressView({ state: 'ready_for_cutover', total_bins: 3, complete_bins: 3 }), undefined, 'Review', '/wms'],
-    ['cutover executing', progressView({ state: 'ready_for_cutover', cutover: { status: 'executing' } }), 'waiting', 'View', '/wms'],
-    ['cutover failed', progressView({ state: 'review_required', cutover: { status: 'failed' } }), 'failed', 'Retry', '/wms'],
+    ['counting', progressView({ state: 'counting', total_bins: 17, complete_bins: 6, bins: COUNTING_BINS }), undefined, 'Continue', '/warehouse/operations?countTaskId=t-2&warehouseFocus=count'],
+    ['review_required', progressView({ state: 'review_required', total_bins: 17, complete_bins: 17 }), 'attention', 'Review', '/warehouse/operations'],
+    ['ready_for_cutover', progressView({ state: 'ready_for_cutover', total_bins: 3, complete_bins: 3 }), undefined, 'Review', '/warehouse/operations'],
+    ['cutover executing', progressView({ state: 'ready_for_cutover', cutover: { status: 'executing' } }), 'waiting', 'View', '/warehouse/operations'],
+    ['cutover failed', progressView({ state: 'review_required', cutover: { status: 'failed' } }), 'failed', 'Retry', '/warehouse/operations'],
   ])('%s: first-entry mode persists and the count row reuses the GH-1156 lifecycle', async (_label, progress, lifecycle, cta, route) => {
     mockReadiness({ zonesConfigured: true, progress });
     const result = await renderFirstEntry();
@@ -786,7 +786,7 @@ describe('GH-1179 first-entry Shopify Location milestone', () => {
     expect(mapItem(result.current.firstEntryItems)?.action).toEqual({
       kind: 'navigate',
       label: 'Map warehouse',
-      route: '/floor-planning?tab=setup&view=canvas',
+      route: '/warehouse/floor-planning?tab=setup&view=canvas',
     });
 
     expect(countItem(result.current.firstEntryItems)?.action).toBeUndefined();

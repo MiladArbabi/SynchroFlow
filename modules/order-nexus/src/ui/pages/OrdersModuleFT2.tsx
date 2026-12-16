@@ -122,15 +122,7 @@ export interface OrdersModuleFT2DataProps extends FT2TemporalProps {
    */
   onExport?: () => void | Promise<void>;
 
-  /**
-   * ORD-UX-01 — live Orders map surface supplied by the app shell.
-   *
-   * The module never decides map eligibility and never acquires floor or
-   * activity data; it only leases the primary slot of the shared
-   * OperationalContextShell. When absent, the same normalized composition
-   * renders with an empty primary slot — there is no triage-first variant.
-   */
-  mapContent?: ReactNode;
+
 
   /**
    * SCREEN-ARCH — when true, the Ops Console is open and owns attention, so
@@ -319,7 +311,6 @@ export default function OrdersModuleFT2(props: OrdersModuleFT2DataProps) {
     currency, 
     onExport, 
     onOrderClick,
-    mapContent,
     suppressOrderHealth = false,
     operationalEpisodeVisuals
   } = props
@@ -782,7 +773,7 @@ export default function OrdersModuleFT2(props: OrdersModuleFT2DataProps) {
           One composition for every input; there is no triage-first variant.
           The rail withdraws while the Ops Console is open. */}
       <OperationalContextShell
-        primary={mapContent ?? null}
+        primary={null}
         suppressRail={suppressOrderHealth}
         rail={
           <Box

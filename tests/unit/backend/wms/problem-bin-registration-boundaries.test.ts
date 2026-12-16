@@ -39,7 +39,7 @@ function sourceTrx() {
     q.first = jest.fn(async (...columns: string[]) => {
       if (table === 'warehouses') return { root_location_code: 'ROOT' };
       if (table === 'warehouse_locations') return locations[String(filters.location_code)];
-      if (table === 'inventory_units') return filters.lasyncro_unit_id === 'LSU-one' ? { status: 'stowed', current_location_code: 'STORAGE', receive_job_line_id: 'receive' } : undefined;
+      if (table === 'inventory_units') return filters.lasyncro_unit_id === 'LSU-one' ? { status: 'stowed', current_location_code: 'STORAGE', receive_job_line_id: 'receive', identity_unverified: false, held_placed_at: null, quarantined_from_location: null } : undefined;
       if (table === 'variants' && columns[0] !== 'lasyncro_variant_id') return { lasyncro_variant_id: 'variant' };
       return undefined;
     });
@@ -84,16 +84,17 @@ describe('F1 registration storage source and unchanged Free Stow admission', () 
   });
 });
 
-describe('F2 exact settlement default-OFF write boundary', () => {
+describe('F2 exact settlement authority without a rollout switch', () => {
   const saved = process.env.PROBLEM_BIN_REGISTRATION_ENABLED;
   afterEach(() => { if (saved === undefined) delete process.env.PROBLEM_BIN_REGISTRATION_ENABLED; else process.env.PROBLEM_BIN_REGISTRATION_ENABLED = saved; });
-  it.each([undefined, 'false', 'TRUE', '1'].flatMap(flag => ['release', 'write_off'].map(action => [flag, action] as const)))('flag %s rejects %s before locks, authority or persistence', async (flag, action) => {
+  it.each([undefined, 'false', 'TRUE', '1'].flatMap(flag => ['release', 'write_off'].map(action => [flag, action] as const)))('flag %s does not bypass %s resolver authority', async (flag, action) => {
     if (flag === undefined) delete process.env.PROBLEM_BIN_REGISTRATION_ENABLED; else process.env.PROBLEM_BIN_REGISTRATION_ENABLED = flag;
+    (requireProblemCenterAccess as jest.Mock).mockRejectedValueOnce(new Error('AUTHORITY_REQUIRED'));
     const trx = jest.fn(() => { throw new Error('UNEXPECTED_DATABASE_ACCESS'); });
-    await expect(settleExactRegistration(trx as unknown as Knex.Transaction, SHOP, ACTOR, { operation_id: OP, registration_id: OP, action: action as 'release' | 'write_off', problem_bin_scan: 'PB', lasyncro_unit_id: 'LSU-one', destination_scan: 'PICK', write_off_reason: 'damaged' })).rejects.toMatchObject({ errorCode: 'PROBLEM_BIN_REGISTRATION_DISABLED', statusCode: 409 });
+    await expect(settleExactRegistration(trx as unknown as Knex.Transaction, SHOP, ACTOR, { operation_id: OP, registration_id: OP, action: action as 'release' | 'write_off', problem_bin_scan: 'PB', lasyncro_unit_id: 'LSU-one', destination_scan: 'PICK', write_off_reason: 'damaged' })).rejects.toThrow('AUTHORITY_REQUIRED');
     expect(trx).not.toHaveBeenCalled();
-    expect(lockStowDestinationHierarchy).not.toHaveBeenCalled();
-    expect(requireProblemCenterAccess).not.toHaveBeenCalled();
+    expect(lockStowDestinationHierarchy).toHaveBeenCalledWith(trx,SHOP);
+    expect(requireProblemCenterAccess).toHaveBeenCalledWith(trx,SHOP,ACTOR);
   });
   it('enabled exact settlement still requires current resolver authorization', async () => {
     process.env.PROBLEM_BIN_REGISTRATION_ENABLED = 'true';
@@ -102,10 +103,10 @@ describe('F2 exact settlement default-OFF write boundary', () => {
     await expect(settleExactRegistration(trx as unknown as Knex.Transaction, SHOP, ACTOR, { operation_id: OP, registration_id: OP, action: 'write_off', problem_bin_scan: 'PB', lasyncro_unit_id: 'LSU-one', write_off_reason: 'damaged' })).rejects.toThrow('AUTHORITY_REQUIRED');
     expect(trx).not.toHaveBeenCalled();
   });
-  it.each([settleAggregateRegistration, settleCohortRegistration])('retains the aggregate/cohort disabled-write refusal', async settle => {
+  it.each([settleAggregateRegistration, settleCohortRegistration])('retains aggregate/cohort request validation', async settle => {
     process.env.PROBLEM_BIN_REGISTRATION_ENABLED = 'false';
     const trx = jest.fn();
-    await expect(settle(trx as unknown as Knex.Transaction, SHOP, ACTOR, {} as any)).rejects.toMatchObject({ errorCode: 'PROBLEM_BIN_REGISTRATION_DISABLED' });
+    await expect(settle(trx as unknown as Knex.Transaction, SHOP, ACTOR, {} as any)).rejects.toMatchObject({ statusCode: 400 });
     expect(trx).not.toHaveBeenCalled();
   });
   it.each([[SHOP, ACTOR, 'recorded'], [SHOP, ACTOR + 1, 'unresolved'], [SHOP + 1, ACTOR, 'unresolved']])('disabled own GET recovery keeps tenant/actor boundary %s/%s', async (shop, actor, status) => {

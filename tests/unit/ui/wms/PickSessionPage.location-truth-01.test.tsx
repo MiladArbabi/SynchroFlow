@@ -261,6 +261,17 @@ describe('SF-PICK-LOCATION-TRUTH-01 — location step UX', () => {
     expect(screen.queryByRole('list', { name: /route/i })).not.toBeInTheDocument();
   });
 
+  it('MI-D23: the Location step names the full address; the heading keeps the scannable code', () => {
+    const hierarchy = [
+      { location_code: 'WH-1-ROOT', type: 'warehouse', parent_location_code: null, position_x: null, position_y: null, width: 20, depth: 20 },
+      { location_code: 'A-01', type: 'lane', parent_location_code: 'WH-1-ROOT', position_x: null, position_y: null },
+      { location_code: 'PICK-0A', type: 'bin', zone_type: 'pick', parent_location_code: 'A-01', position_x: 1, position_y: 1 },
+    ];
+    setup([line({ id: '1' })], { floorZones: hierarchy });
+    expect(target()).toHaveTextContent(/^PICK-0A$/);
+    expect(screen.getByTestId('pick-stage-location')).toHaveTextContent('A-01-PICK-0A');
+  });
+
   it('the map highlights only the instructed target, orange while pending', () => {
     setup([line({ id: '1' }), line({ id: '2', location_code: 'PICK-0B' })]);
     expect(target()).toHaveAttribute('data-location-state', 'pending');
@@ -488,5 +499,37 @@ describe('SF-PICK-LOCATION-TRUTH-01 — labelled units at a pick bin', () => {
     expect(props.onConfirmScan.mock.calls[0][0]).toMatchObject({
       location_code: 'PICK-0A', quantity_confirmed: 2, lasyncro_unit_ids: ['LSU-B0000001'],
     });
+  });
+});
+
+// SF-UX-ISOMETRIC-MAP-INTEGRITY-001 MI-D05 — a pick target the canvas cannot
+// draw (no placement) falls back to its label instead of an unmarked map.
+describe('MI-D05 — unplaced pick target', () => {
+  it('draws no map for a bin without placement and names its label', () => {
+    mockCanvasProps.length = 0;
+    setup([line({ id: 'u', location_code: 'PICK-0C' })], {
+      floorZones: [...ZONES, { location_code: 'PICK-0C', type: 'bin', zone_type: 'pick', position_x: null, position_y: null }],
+    });
+    expect(mockCanvasProps).toHaveLength(0);
+    expect(screen.getByText('Floor map position unavailable. Follow the location label PICK-0C.')).toBeInTheDocument();
+  });
+  it('still draws the map with the placed target selected', () => {
+    mockCanvasProps.length = 0;
+    setup([line({ id: 'p', location_code: 'PICK-0B' })]);
+    expect(lastCanvas().selectedLocationCode).toBe('PICK-0B');
+  });
+});
+
+describe('Package 4 (Phase A) — rack-level pick target', () => {
+  it('draws the map for an addressable level of a placed rack, selecting the exact level', () => {
+    mockCanvasProps.length = 0;
+    setup([line({ id: 'u', location_code: 'RACK-9-B-01' })], {
+      floorZones: [...ZONES,
+        { location_code: 'RACK-9', type: 'bin', zone_type: 'pick', position_x: 6, position_y: 1, rack_levels: 3 },
+        { location_code: 'RACK-9-B-01', type: 'bin', zone_type: 'pick', parent_location_code: 'RACK-9', rack_level: 2, position_x: null, position_y: null }],
+    });
+    expect(mockCanvasProps.length).toBeGreaterThan(0);
+    expect(mockCanvasProps[mockCanvasProps.length - 1].selectedLocationCode).toBe('RACK-9-B-01');
+    expect(screen.queryByText(/Floor map position unavailable/)).not.toBeInTheDocument();
   });
 });

@@ -11,6 +11,8 @@
 // tests/unit/ui/wms/WmsCtaTierConsistency.test.tsx (CONTRACT-WMS-CTA-03) —
 // not duplicated here (CONTRACT-LEAVE-05).
 import { fireEvent, render, screen } from '@testing-library/react';
+// SF-UX-FREE-SCAN-CONSOLIDATION-001 A5 — the active session exits through
+// its header Exit and the canonical task-based Stow exit sheet (non-destructive).
 import CountingSessionPage, {
   type CountingLine,
   type CountingTask,
@@ -86,9 +88,15 @@ async function renderAtCountPhase() {
   // Confirms the fixture actually reached phase 'bin' (not 'location'),
   // not just that render() didn't throw. LOCATION_CODE itself renders in
   // more than one place on this phase (header + line rows), so it isn't a
-  // reliable single-match locator — "Leave count" only exists in this phase.
-  await screen.findByText('Leave count');
+  // reliable single-match locator — the saved-progress note only exists here.
+  await screen.findByText('Progress is saved automatically.');
   return callbacks;
+}
+
+/** Header Exit, then the canonical sheet's leave action. */
+async function leave() {
+  fireEvent.click(screen.getByRole('button', { name: 'Exit' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Back to Warehouse' }));
 }
 
 beforeEach(() => {
@@ -100,7 +108,7 @@ describe('CONTRACT-LEAVE-01 — Leave calls onComplete() with zero arguments, no
   it('calls onComplete once with zero arguments and calls no mutation callback', async () => {
     const callbacks = await renderAtCountPhase();
 
-    fireEvent.click(screen.getByText('Leave count'));
+    await leave();
 
     expect(callbacks.onComplete).toHaveBeenCalledTimes(1);
     expect(callbacks.onComplete.mock.calls[0]).toHaveLength(0);
@@ -126,7 +134,7 @@ describe('CONTRACT-LEAVE-02 — Leave does not clear provisional tally or verifi
     expect(tallyBeforeClick).toBe(SEEDED_TALLY_JSON);
     expect(verifiedLocationBeforeClick).toBe(LOCATION_CODE);
 
-    fireEvent.click(screen.getByText('Leave count'));
+    await leave();
 
     expect(sessionStorage.getItem(TALLY_STORAGE_KEY)).toBe(tallyBeforeClick);
     expect(sessionStorage.getItem(VERIFIED_LOCATION_STORAGE_KEY)).toBe(
@@ -136,7 +144,7 @@ describe('CONTRACT-LEAVE-02 — Leave does not clear provisional tally or verifi
 });
 
 describe('CONTRACT-LEAVE-03 — reassurance copy is visible on the active counting surface', () => {
-  it('shows "Progress is saved automatically." near Leave count', async () => {
+  it('shows "Progress is saved automatically." on the active counting surface', async () => {
     await renderAtCountPhase();
 
     expect(
@@ -145,21 +153,23 @@ describe('CONTRACT-LEAVE-03 — reassurance copy is visible on the active counti
   });
 });
 
-describe('CONTRACT-LEAVE-04 — no destructive confirmation', () => {
-  it('shows no dialog and no discard/unsaved-progress language before or after the click', async () => {
-    await renderAtCountPhase();
-
+describe('CONTRACT-LEAVE-04 — canonical non-destructive exit confirmation (A5)', () => {
+  it('Exit opens the canonical sheet with no discard/unsaved language; Keep counting resumes; leaving needs the explicit action', async () => {
+    const callbacks = await renderAtCountPhase();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exit' }));
+    const sheet = await screen.findByRole('dialog');
+    expect(callbacks.onComplete).not.toHaveBeenCalled();
+    expect(sheet).toHaveTextContent('Leave count');
+    expect(sheet).toHaveTextContent('Progress is saved.');
+    expect(sheet).toHaveTextContent('The count is not closed or cancelled');
     expect(screen.queryByText(/discard/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/unsaved/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/are you sure/i)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('Leave count'));
-
-    // onComplete fires on the single click — no intermediate confirm state.
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.queryByText(/discard/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/unsaved/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/are you sure/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep counting' }));
+    expect(callbacks.onComplete).not.toHaveBeenCalled();
+    expect(callbacks.onCloseTask).not.toHaveBeenCalled();
   });
 });

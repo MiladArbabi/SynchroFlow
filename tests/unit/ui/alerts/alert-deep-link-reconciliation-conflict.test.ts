@@ -51,12 +51,12 @@ describe(
         expect(
           ALERT_ROUTE_MAP.inventory_reconciliation_conflict
         ).toEqual({
-          route: '/problem-center',
+          route: '/warehouse/problem-center',
           label: 'Problem Center',
         });
 
         expect(alertDeepLink(alert())).toEqual({
-          route: '/problem-center',
+          route: '/warehouse/problem-center',
           label: 'Problem Center',
         });
       }

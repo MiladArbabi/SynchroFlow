@@ -12,11 +12,8 @@
 // D3 ANALYTICS DISPLAY WRITE — display-token create/patch/rotate/revoke use
 //    wms:analytics:display:write (owner/admin). Operator -> 403 with zero
 //    token-row mutation.
-// D4 PROBLEM CENTER OPERATIONAL READ — operator keeps GET /wms/problem-center.
-// D5 PROBLEM CENTER MANAGEMENT RESOLVE — POST /wms/problem-center/:taskId/resolve
-//    uses wms:problem:resolve (owner/admin). Operator is denied by authorization
-//    BEFORE the controller runs; owner/admin pass authorization (a non-existent
-//    task then yields the controller's own 404).
+// D4: Problem Center admission requires management or a current per-member grant.
+// D5: Granted operators retain routine resolution; loss decisions remain management-only.
 //
 // Operator authority is the canonical default policy: no shop_role_permissions
 // rows are seeded, so requireAction resolves through ACTION_ROLE_MAP defaults.
@@ -37,6 +34,8 @@ import db, {
 import { createTenantShop } from '@lasyncro/backend-core/services/pre-tenant.service.js';
 import { transitionShopSubscription } from 'api-src/services/billing/subscriptionTransition.service';
 import { issueTestToken } from '../../unit/helpers/auth';
+import { changeProblemCenterAccess } from 'api-src/services/permissions/problemCenterAccess.service';
+
 
 jest.setTimeout(30000);
 
@@ -285,35 +284,83 @@ describe('GH-1222 D3 — Analytics display-token write authority', () => {
 // ---------------------------------------------------------------------------
 
 describe('GH-1222 D4 — Problem Center operational read', () => {
-  it('D4 GREEN CONTROL: operator @ Core GET /wms/problem-center -> 200', async () => {
+  it('D4: operator access follows grant and revocation', async () => {
     await setCurrentTier('core');
 
-    const res = await request(app).get('/api/v1/wms/problem-center').set(asRole('operator', 'core'));
+    const read = () => request(app)
+      .get('/api/v1/wms/problem-center')
+      .set(asRole('operator', 'core'));
 
-    expect(res.status).toBe(200);
-    expect(Array.isArray(res.body.problem_tasks)).toBe(true);
+    const denied = await read();
+    expect(denied.status).toBe(403);
+    expect(denied.body.code).toBe('PROBLEM_CENTER_ACCESS_FORBIDDEN');
+
+    await withTenant(SHOP_ID, trx =>
+      changeProblemCenterAccess(
+        trx, SHOP_ID, USER_IDS.owner!, USER_IDS.operator!, true,
+      ),
+    );
+
+    try {
+      const allowed = await read();
+      expect(allowed.status).toBe(200);
+      expect(Array.isArray(allowed.body.problem_tasks)).toBe(true);
+    } finally {
+      await withTenant(SHOP_ID, trx =>
+        changeProblemCenterAccess(
+          trx, SHOP_ID, USER_IDS.owner!, USER_IDS.operator!, false,
+        ),
+      );
+    }
+
+    expect((await read()).status).toBe(403);
   });
 });
 
-describe('GH-1222 D5 — Problem Center management resolve authority', () => {
+describe('GH-1222 D5 — Problem Center resolution authority', () => {
   const NONEXISTENT_TASK_ID = '00000000-0000-4000-8000-000000001222';
   const RESOLVE_BODY = {
     resolution_action: 'write_off',
     resolution_notes: 'GH-1222 auth boundary',
   };
 
-  it('D5 EXPECTED RED: operator @ Core resolve -> 403 ACTION_FORBIDDEN on wms:problem:resolve (authorization, before controller)', async () => {
+  it('D5: routine resolution requires an active grant; loss remains restricted', async () => {
     await setCurrentTier('core');
 
-    const res = await request(app)
+    const resolve = (action: string) => request(app)
       .post(`/api/v1/wms/problem-center/${NONEXISTENT_TASK_ID}/resolve`)
       .set(asRole('operator', 'core'))
-      .send(RESOLVE_BODY);
+      .send({ ...RESOLVE_BODY, resolution_action: action });
 
-    expect(res.body?.error).not.toBe('COMMERCIAL_ACCESS_DENIED');
-    expect(res.status).toBe(403);
-    expect(res.body.error).toBe('ACTION_FORBIDDEN');
-    expect(res.body.action).toBe('wms:problem:resolve');
+    for (const action of ['re_stow', 'write_off']) {
+      const denied = await resolve(action);
+      expect(denied.status).toBe(403);
+      expect(denied.body.code).toBe('PROBLEM_CENTER_ACCESS_FORBIDDEN');
+    }
+
+    await withTenant(SHOP_ID, trx =>
+      changeProblemCenterAccess(
+        trx, SHOP_ID, USER_IDS.owner!, USER_IDS.operator!, true,
+      ),
+    );
+
+    try {
+      // Routine resolution reaches task lookup, rather than being denied.
+      expect((await resolve('re_stow')).status).toBe(404);
+
+      const loss = await resolve('write_off');
+      expect(loss.status).toBe(403);
+      expect(loss.body.error).toBe('ACTION_FORBIDDEN');
+      expect(loss.body.action).toBe('wms:problem:resolve');
+    } finally {
+      await withTenant(SHOP_ID, trx =>
+        changeProblemCenterAccess(
+          trx, SHOP_ID, USER_IDS.owner!, USER_IDS.operator!, false,
+        ),
+      );
+    }
+
+    expect((await resolve('re_stow')).status).toBe(403);
   });
 
   it.each(['owner', 'admin'] as const)(
@@ -331,4 +378,32 @@ describe('GH-1222 D5 — Problem Center management resolve authority', () => {
       expect(res.status).toBe(404);
     },
   );
+});
+
+// SF-UX-MAP-CONSOLIDATION-001 — preserve independent server authority.
+describe('Consolidated Overview — effective warehouse permissions', () => {
+  it('Growth operator cannot acquire restricted inventory occupancy', async () => {
+    await setCurrentTier('growth');
+
+    const res = await request(app)
+      .get('/api/v1/floor-planning/grid/occupancy')
+      .set(asRole('operator', 'growth'));
+
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('ACTION_FORBIDDEN');
+    expect(res.body.action).toBe('floor-planning:read');
+  });
+
+  it.each([
+    '/api/v1/wms/live-activity',
+    '/api/v1/wms/orders-live-activity',
+  ])('Growth operator retains authorized operational read: %s', async (route) => {
+    await setCurrentTier('growth');
+
+    const res = await request(app)
+      .get(route)
+      .set(asRole('operator', 'growth'));
+
+    expect(res.status).toBe(200);
+  });
 });

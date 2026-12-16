@@ -179,7 +179,7 @@ export default function JWTLogin({ ...others }: AuthLoginProps) {
             const savedPath = sessionStorage.getItem('returnTo');
             sessionStorage.removeItem('returnTo');
             const landingPath = response.data.user?.role === 'operator'
-              ? '/wms'
+              ? '/warehouse/operations'
               : (savedPath && savedPath !== '/login' ? savedPath : '/overview');
             navigate(landingPath);
           } else {

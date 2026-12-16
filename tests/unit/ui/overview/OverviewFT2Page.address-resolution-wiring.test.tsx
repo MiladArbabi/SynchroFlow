@@ -58,6 +58,10 @@ const mockOverviewModuleFT2 = jest.fn((props: Record<string, unknown>) => (
 ));
 
 // GH-1179: preserve this operational page fixture's mature onboarding state.
+// UX-C15 harness: the map product-inspection seam is inert here.
+jest.mock('components/OpsConsole/useMapProductInspection', () => ({
+  useMapProductInspection: () => ({ inspectVariant: jest.fn(), thumbnails: {}, modal: null }),
+}));
 jest.mock('hooks/useActivationChecklist', () => ({
   useActivationChecklist: () => ({ firstEntry: false, externalLocationMapped: true }),
 }));
@@ -72,6 +76,8 @@ jest.mock('@lasyncro/overview', () => ({
 }), { virtual: true });
 
 jest.mock('@lasyncro/shared/ui', () => ({
+  ProductSearchField: require('../../../../modules/shared/src/ui/ProductSearchField').ProductSearchField,
+  FilterChipGroup: require('../../../../modules/shared/src/ui/FilterChipGroup').FilterChipGroup,
   IsometricCanvas: () => <div data-testid="live-map" />,
 }));
 

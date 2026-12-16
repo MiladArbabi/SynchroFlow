@@ -147,7 +147,7 @@ function buildCallbacks(overrides: Partial<Record<string, jest.Mock>> = {}) {
 async function renderAtCountPhase(claimGeneration: string | null, overrides: Partial<Record<string, jest.Mock>> = {}) {
   const callbacks = buildCallbacks(overrides);
   render(<CountingSessionPage task={buildTask(claimGeneration)} {...(callbacks as any)} />);
-  await screen.findByText('Leave count');
+  await screen.findByText('Progress is saved automatically.');
   return callbacks;
 }
 
@@ -159,7 +159,7 @@ async function renderCountingSession(claimGeneration: string | null) {
   render(<CountingSessionPage task={buildTask(claimGeneration)} {...(callbacks as any)} />);
   await waitFor(() => {
     expect(
-      screen.queryByText('Leave count') ?? screen.queryByText('Confirm bin')
+      screen.queryByText('Progress is saved automatically.') ?? screen.queryByText('Confirm bin')
     ).not.toBeNull();
   });
   return callbacks;
@@ -179,7 +179,7 @@ describe('CONTRACT-REASSIGN-10 — claim-generation storage isolation', () => {
 
     // Resume restored verified-location -> phase 'bin' directly (no
     // location-confirmation step), proven by renderAtCountPhase itself only
-    // resolving once 'Leave count' (bin-phase-only text) is present.
+    // resolving once the bin-phase-only saved-progress note is present.
     await renderAtCountPhase('gen-A');
 
     expect(sessionStorage.getItem(tallyKey('gen-A'))).toBe(JSON.stringify({ [LINE_ID]: 2 }));
@@ -213,7 +213,7 @@ describe('CONTRACT-REASSIGN-10 — claim-generation storage isolation', () => {
     sessionStorage.setItem(`recount-scan-tally-${TASK_ID}-legacy`, JSON.stringify({ [LINE_ID]: 3 }));
     sessionStorage.setItem(`recount-verified-location-${TASK_ID}-legacy`, LOCATION_CODE);
 
-    // Reaching bin phase (Leave count only renders there) proves the
+    // Reaching bin phase (the saved-progress note only renders there) proves the
     // 'legacy' bucket's verified-location was read for a null-generation task.
     await renderAtCountPhase(null);
   });
@@ -223,7 +223,8 @@ describe('CONTRACT-REASSIGN-10 — claim-generation storage isolation', () => {
     sessionStorage.setItem(verifiedLocationKey('gen-A'), LOCATION_CODE);
 
     const callbacks = await renderAtCountPhase('gen-A');
-    fireEvent.click(screen.getByText('Leave count'));
+    fireEvent.click(screen.getByRole('button', { name: 'Exit' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to Warehouse' }));
 
     expect(callbacks.onComplete).toHaveBeenCalledTimes(1);
     expect(sessionStorage.getItem(tallyKey('gen-A'))).toBe(JSON.stringify({ [LINE_ID]: 2 }));
@@ -253,7 +254,7 @@ describe('CONTRACT-REASSIGN-10b — legacy task-only key migration', () => {
   it('(B) a pre-deployment old verified-location key resumes (reaches bin phase directly)', async () => {
     sessionStorage.setItem(OLD_VERIFIED_LOCATION_KEY, LOCATION_CODE);
 
-    // renderAtCountPhase only resolves once 'Leave count' (bin-phase-only
+    // renderAtCountPhase only resolves once the saved-progress note (bin-phase-only
     // text) appears — reaching it proves the old verified-location key was
     // read and honored for this null-generation task.
     await renderAtCountPhase(null);

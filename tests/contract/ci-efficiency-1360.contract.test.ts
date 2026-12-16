@@ -23,6 +23,13 @@ describe('CI efficiency v2 safety contract', () => {
     expect(selected.files.length).toBeLessThan(inventory.files.length);
     expect(selected.files).toContain('tests/unit/ui/wms/WmsModuleFT2.operations-lifecycle-ia.test.tsx');
     expect(selected.files).toContain('tests/unit/ui/wms/unit-label-entry-l2.test.tsx');
+    expect(inventory.groups['free-scan']).toHaveLength(3);
+    const freeScan = selectFrontendTests([
+      'apps/frontend/src/runtime/freeScan/FreeScanExecutionProvider.tsx'
+    ]);
+    expect(freeScan.files).toEqual(
+      expect.arrayContaining(inventory.groups['free-scan'])
+    );
   });
 
   it('keeps certification-mandatory suites in the inventory but selects them only when impacted', () => {
@@ -30,7 +37,15 @@ describe('CI efficiency v2 safety contract', () => {
     const inventory = frontendInventory();
     const floorPlanning = inventory.groups['floor-planning'];
     expect(MANDATORY).toHaveLength(11);
-    expect(MANDATORY.length + floorPlanning.length).toBe(28);
+    expect(floorPlanning).toEqual(expect.arrayContaining([
+      'tests/unit/ui/floor-planning/CanvasEditor.rackLevels-mi-d13-closure.test.tsx',
+      'tests/unit/ui/floor-planning/FloorPlanningModuleFT2.address-mi-d23.test.tsx',
+      'tests/unit/ui/floor-planning/FloorPlanningModuleFT2.product-search-c12.test.tsx',
+      'tests/unit/ui/floor-planning/FloorPlanningModuleFT2.product-search-mi-d08.test.tsx',
+      'tests/unit/ui/floor-planning/FloorPlanningModuleFT2.search-location-mi-d21.test.tsx',
+      'tests/unit/ui/floor-planning/PrintPreviewPanel.layout-c04.test.tsx',
+      'tests/unit/ui/floor-planning/floorPlanningStockPulses.rack-levels-mi-d18.test.ts'
+    ]));
     for (const file of [...MANDATORY, ...floorPlanning]) expect(inventory.files).toContain(file);
     const unrelated = selectFrontendTests(['modules/alerts/src/ui/index.ts']);
     expect(unrelated.mode).toBe('targeted');
@@ -40,7 +55,7 @@ describe('CI efficiency v2 safety contract', () => {
 
   it('refuses ratified retired suites without a new disposition', () => {
     const { RETIRED } = require('../../scripts/ci/ui-impact.js');
-    expect(RETIRED).toHaveLength(27);
+    expect(RETIRED).toHaveLength(32);
     for (const file of RETIRED) expect(fs.existsSync(path.join(root, file))).toBe(false);
     for (const [key, entry] of Object.entries<any>(registry.frontendRetirements)) {
       if (key === '_comment') continue;

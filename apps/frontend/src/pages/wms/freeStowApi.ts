@@ -3,7 +3,7 @@ import { getSessionGeneration } from 'utils/authStore';
 import { axiosInstance } from 'api/axiosConfig';
 import type { FreeStowBody, FreeStowPreview } from '../../../../../modules/wms/src/ui/freeStowPendingRecovery';
 const config = (): AxiosRequestConfig & { _retry: boolean; _sessionGeneration: number } => ({ _retry: true, _sessionGeneration: getSessionGeneration() });
-export async function previewFreeStow(params: { source_scan?: string; destination_scan?: string; lasyncro_unit_id?: string; product_scan?: string } = {}): Promise<FreeStowPreview & { enabled?: boolean }> {
+export async function previewFreeStow(params: { source_scan?: string; destination_scan?: string; lasyncro_unit_id?: string; product_scan?: string }): Promise<FreeStowPreview> {
   const { data } = await axiosInstance.get('/api/v1/wms/free-stow/preview', { ...config(), params }); return data;
 }
 export async function placeFreeStow(body: FreeStowBody): Promise<unknown> {

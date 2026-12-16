@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { canonicalWarehouseBrowserDestination } from '../../runtime/warehouseBrowserRoutes';
 import {
   Box,
   Chip,
@@ -375,7 +376,7 @@ function RecentPanel() {
                 try {
                   await markClicked.mutateAsync(selected.id);
                 } finally {
-                  navigate(selected.action.route);
+                  navigate(canonicalWarehouseBrowserDestination(selected.action.route));
                 }
               }}
             />

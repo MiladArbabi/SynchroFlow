@@ -127,3 +127,51 @@ export function classifyRecountBinAvailability(
 
   return hasOperationalBin ? 'no_suggestions' : 'no_bins_configured';
 }
+
+/** Mirrors RECOUNT_PROTECTED_ZONE_TYPES: their units belong to Problem Center. */
+const COUNT_PROTECTED_ZONE_TYPES = new Set(['problem', 'quarantine']);
+
+export interface CountSetupFloor {
+  /** Every active, placed bin: the map follows geometry, never suggestions. */
+  canvasZones: WarehouseZone[];
+  /** Placed bins an ordinary count can accept. */
+  selectableCodes: Set<string>;
+  /** Placed suggested bins, highlighted until the merchant selects. */
+  suggestedCodes: string[];
+  /** Suggestions without placement stay reachable as a list. */
+  fallbackBins: RecountPreviewBin[];
+  /** Placed bins selectable only through recorded stock (not suggestions). */
+  stockedCodes: string[];
+}
+
+/**
+ * SF-UX-ISOMETRIC-MAP-INTEGRITY-001 MI-D03/MI-D06. An ordinary count needs
+ * a non-zero recorded truth line at every selected, active, unprotected
+ * location (createRecountTask scope=locations). Suggestions are such bins by
+ * construction. Any other bin is selectable only from a known non-zero
+ * record; unknown stock (no inspection loaded, or no record) never is.
+ */
+export function buildCountSetupFloor(
+  gridLocations: WarehouseLocation[] | undefined,
+  previewBins: RecountPreviewBin[],
+  inventoryInspection: Record<string, { on_hand_quantity: number }> | undefined,
+): CountSetupFloor {
+  const suggested = new Set(previewBins.map((bin) => bin.location_code));
+  const placed = (gridLocations ?? []).filter((location) =>
+    location.type === 'bin' && location.active !== false &&
+    location.position_x != null && location.position_y != null);
+  const placedCodes = new Set(placed.map((location) => location.location_code));
+  const stockedCodes = placed.filter((location) => {
+    if (suggested.has(location.location_code) || COUNT_PROTECTED_ZONE_TYPES.has(String(location.zone_type))) return false;
+    const onHand = inventoryInspection?.[location.location_code]?.on_hand_quantity;
+    return typeof onHand === 'number' && onHand !== 0;
+  }).map((location) => location.location_code);
+  const suggestedCodes = placed.filter((location) => suggested.has(location.location_code)).map((location) => location.location_code);
+  return {
+    canvasZones: placed.map(warehouseLocationToZone),
+    selectableCodes: new Set([...suggestedCodes, ...stockedCodes]),
+    suggestedCodes,
+    fallbackBins: previewBins.filter((bin) => !placedCodes.has(bin.location_code)),
+    stockedCodes,
+  };
+}

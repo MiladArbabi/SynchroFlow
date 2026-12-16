@@ -1,12 +1,8 @@
 // WAREHOUSE-FOCUS-SHELL-01B
 //
-// WmsFT2Page renders the module tab bar (Operations | Floor Planning |
-// Analytics | Problem Center) above the routed Stow/Receive content. The
-// same URL-backed warehouseFocus truth AppLayout reads for topnav/sidenav
-// (WAREHOUSE-FOCUS-SHELL-01A) now also gates this module-level navigation:
-// hidden only during active execution, visible on Brief and once focus is
-// removed. AppLayout itself is untouched by this slice — this suite exercises
-// WmsFT2Page in isolation.
+// Operators have no SideNav, so WmsFT2Page keeps their Warehouse route bar
+// across brief and recovered focus URLs, hides it during active execution,
+// and preserves the routed content. AppLayout owns focus-mode shell navigation.
 //
 // CommercialGate, ModuleTabBar, and the lazy-loaded WmsOperationsPage/
 // WmsAnalyticsPage are stubbed so the only variable under test is
@@ -14,8 +10,9 @@
 // tests/unit/ui/layouts/AppLayout.warehouseFocus.test.tsx.
 import React from 'react';
 import { render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import WmsFT2Page from '../../../../apps/frontend/src/pages/ft2-pages/WmsFT2Page';
+jest.mock('contexts/AuthContext', () => ({ useAuth: () => ({user: {id: 1, shop_id: 1, role: 'operator'}}) }));
 
 // SF-CI-EFFICIENCY-002 F: full-shape entitlements (useCommercialAccess reads snapshot/hasResolved).
 jest.mock('contexts/EntitlementsContext', () => ({ useEntitlements: () => require('../__fixtures__/shellStubs').entitlements({ tier: 'growth' }) }));
@@ -43,8 +40,8 @@ jest.mock('../../../../apps/frontend/src/pages/ft2-pages/WmsAnalyticsPage', () =
 
 function renderAt(path: string) {
   return render(
-    <MemoryRouter initialEntries={[path]}>
-      <WmsFT2Page />
+    <MemoryRouter initialEntries={[`/warehouse/operations${path.slice(1)}`]}>
+      <Routes><Route path="/warehouse/*" element={<WmsFT2Page />} /></Routes>
     </MemoryRouter>
   );
 }
@@ -85,19 +82,20 @@ describe('WAREHOUSE-FOCUS-SHELL-01B — WmsFT2Page module tab bar execution focu
     // exit's setSearchParams({}, { replace: true }) would leave the URL,
     // without depending on rerender semantics.
     const before = render(
-      <MemoryRouter initialEntries={['/?stowTaskId=task-a&warehouseFocus=stow']}>
-        <WmsFT2Page />
+      <MemoryRouter initialEntries={['/warehouse/operations?stowTaskId=task-a&warehouseFocus=stow']}>
+        <Routes><Route path="/warehouse/*" element={<WmsFT2Page />} /></Routes>
       </MemoryRouter>
     );
     expect(within(before.container).queryByTestId('module-tab-bar-stub')).not.toBeInTheDocument();
     before.unmount();
 
     const after = render(
-      <MemoryRouter initialEntries={['/']}>
-        <WmsFT2Page />
+      <MemoryRouter initialEntries={['/warehouse/operations']}>
+        <Routes><Route path="/warehouse/*" element={<WmsFT2Page />} /></Routes>
       </MemoryRouter>
     );
     expect(await within(after.container).findByTestId('module-tab-bar-stub')).toBeInTheDocument();
+    expect(await within(after.container).findByTestId('wms-operations-content-stub')).toBeInTheDocument();
   });
 
   it('warehouseFocus=stow with no stowTaskId (stale/edited URL) does not hide tabs', () => {

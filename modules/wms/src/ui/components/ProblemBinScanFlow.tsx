@@ -1,4 +1,4 @@
-import { ReceiveCta, ReceiveFooterButton } from './receive/ReceiveSessionShell.js';
+import { ReceiveCta, ReceiveExitSheet, ReceiveFooterButton } from './receive/ReceiveSessionShell.js';
 import { ExecutionSessionShell } from './ExecutionSessionShell.js';
 import { ScanProductCard } from './ScanProductCard.js';
 import { IsometricCanvas, type WarehouseZone } from '@lasyncro/shared/ui';
@@ -220,6 +220,9 @@ function ExactRegistrationFlow<R>({recovery,onResolveBin,onExit,disabled=false,f
  const [pending,setPending]=useState(false),[confirmed,setConfirmed]=useState(0),[product,setProduct]=useState<ExactRegistrationPreview|null>(null);
  const [identified,setIdentified]=useState<RegistrationProduct|null>(null),[productScan,setProductScan]=useState(''),[quantityProof,setQuantityProof]=useState<QuantityRegistrationPreview|null>(null),[quantity,setQuantity]=useState(0);
  const quantityInput=useRef<HTMLInputElement>(null);
+ // MI-D05: same rule as Stow's hasPlacedFloor — the root alone is not a floor.
+ const placedFloor=floorZones.some(z=>z.type!=='warehouse'&&z.position_x!=null&&z.position_y!=null);
+ const [exitOpen,setExitOpen]=useState(false);
  const input=useRef<HTMLInputElement>(null),guard=useRef(false),mounted=useRef(true),suspended=useRef(disabled),latest=useRef(recovery);suspended.current=disabled;latest.current=recovery;
  const automatic=Boolean(recovery.resolve);
  const connectionRef=useRef(automatic&&!navigator.onLine);
@@ -729,9 +732,21 @@ function ExactRegistrationFlow<R>({recovery,onResolveBin,onExit,disabled=false,f
    if(mounted.current){const server=(e as {response?:{data?:{error?:unknown}}})?.response?.data?.error;const code=(e as {response?:{data?:{code?:string}}})?.response?.data?.code;setError(cohort&&code&&/COHORT|SOURCE_CHANGED|BALANCE_STALE/.test(code)?'Cohort membership or custody changed. Do not repeat registration. Check its outcome; rescan the product and source only after confirmation.':(code ?? server ?? (e instanceof Error ? e.message : ''))==='FREE_STOW_ASSIGNED_STOW_REQUIRED'?'Use the assigned Stow task for this stock.':(code ?? server ?? (e instanceof Error ? e.message : ''))==='FREE_STOW_LOCATION_INELIGIBLE'?'Scan an active warehouse or pick-bin source location.':typeof server==='string'?server:e instanceof Error?e.message:'Registration could not be confirmed. Check its outcome.');}}
   finally{guard.current=false;if(mounted.current){setBusy(false);refresh();}}
  };
- return <ExecutionSessionShell workflowLabel="Register into Problem Bin" workflowAsHeading testId="problem-bin-registration-session" backAriaLabel="Exit registration" sourceLabel={bin?`Problem Bin: ${bin}`:'Scan Problem Bin first'} positionLabel={cohort?'Complete cohort':identified?'Counted stock':'Scan items'} progressLabel={`Registered: ${confirmed}`} bars={[]} onBack={onExit} onExit={onExit} exitDisabled={false} desktopMapLayout={false} map={null} overlay={null}>
-  <Box aria-hidden={disabled||undefined} inert={disabled?true:undefined} sx={{display:'grid',gridTemplateColumns:{xs:'minmax(0,1fr)',md:floorZones.length?'minmax(0,1fr) minmax(0,1fr)':'minmax(0,1fr)'},gap:2,minWidth:0,p:2}}>
-   {floorZones.length>0&&<Box aria-label="Warehouse map" sx={{height:{xs:220,md:480},minWidth:0,overflow:'hidden'}}><IsometricCanvas zones={floorZones} selectedLocationCode={bin||null} showLegend={false} showControls={false} disablePan autoFit /></Box>}
+ return <ExecutionSessionShell workflowLabel="Register into Problem Bin" workflowAsHeading testId="problem-bin-registration-session" backAriaLabel="Exit registration" sourceLabel={bin?`Problem Bin: ${bin}`:'Scan Problem Bin first'} positionLabel={cohort?'Complete cohort':identified?'Counted stock':'Scan items'} progressLabel={`Registered: ${confirmed}`} bars={[]} onBack={onExit&&(()=>{if(!busy)setExitOpen(true);})} onExit={onExit&&(()=>{if(!busy)setExitOpen(true);})} exitDisabled={busy} desktopMapLayout={false} map={null}
+  overlay={onExit&&<ReceiveExitSheet open={exitOpen} eyebrow="Leave Problem Bin"
+   title={pending?'Confirmation is':identified||quantityProof?'This registration is':'Progress is'}
+   accent={pending?'pending.':identified||quantityProof?'not finished.':'saved.'}
+   body={pending
+    ?'This registration is still being confirmed. Its record stays on this device: reopen Problem Bin to check the outcome before registering this stock again.'
+    :identified||quantityProof
+     ?'Registrations already confirmed stay recorded. The registration you started is not saved and will be discarded.'
+     :'Registrations already confirmed stay recorded. Nothing else changes when you leave.'}
+   onDismiss={()=>setExitOpen(false)}>
+   <ReceiveCta onClick={()=>setExitOpen(false)}>Keep scanning</ReceiveCta>
+   <ReceiveCta tier="secondary" disabled={busy} onClick={()=>{setExitOpen(false);onExit();}}>Leave Problem Bin</ReceiveCta>
+  </ReceiveExitSheet>}>
+  <Box aria-hidden={disabled||undefined} inert={disabled?true:undefined} sx={{display:'grid',gridTemplateColumns:{xs:'minmax(0,1fr)',md:placedFloor?'minmax(0,1fr) minmax(0,1fr)':'minmax(0,1fr)'},gap:2,minWidth:0,p:2}}>
+   {placedFloor&&<Box aria-label="Warehouse map" sx={{height:{xs:220,md:480},minWidth:0,overflow:'hidden'}}><IsometricCanvas zones={floorZones} selectedLocationCode={bin||null} showLegend={false} showControls={false} disablePan autoFit /></Box>}
    <Box sx={{display:'grid',gap:2,minWidth:0,alignContent:'start',alignItems:'start'}}>
     <Typography>{connectionPaused
      ?(!navigator.onLine?'Waiting for connection':'Verifying connection')

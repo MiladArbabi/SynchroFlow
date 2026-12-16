@@ -757,3 +757,64 @@ test('LT-11 Short Pick at a stop that is no longer an active pick bin: found uni
   expect(after.scans).toEqual(before.scans);
   expect(after.exceptions).toEqual([expect.objectContaining({ exception_type: 'item_missing', quantity_found: 0 })]);
 });
+
+// SF-UX-ISOMETRIC-MAP-INTEGRITY-001 Package 4 — an addressable rack level is a
+// real destination: Stow places into the exact level (its rack host is
+// structural), release allocates at the level, and Pick verifies and settles
+// against the level identity, never the rack.
+async function rackWithLevel(fx: Fx) {
+  const shopId = fx.shop.shopId;
+  const suffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+  const rack = `RACK-${suffix}`;
+  const level = `${rack}-B-01`;
+  await withTenant(shopId, async (trx) => {
+    const root = await trx('warehouse_locations').where({ shop_id: shopId, location_code: rootOf(fx) }).first('warehouse_id');
+    await trx('warehouse_locations').insert({ shop_id: shopId, warehouse_id: root.warehouse_id, location_code: rack,
+      type: 'bin', zone_type: 'pick', active: true, parent_location_code: rootOf(fx), rack_levels: 3, position_x: 1, position_y: 1 });
+    await trx('warehouse_locations').insert({ shop_id: shopId, warehouse_id: root.warehouse_id, location_code: level,
+      type: 'bin', zone_type: 'pick', active: true, parent_location_code: rack, rack_level: 2 });
+  });
+  return { rack, level };
+}
+
+test('LT-P4 addressable rack level: Stow into the exact level (rack host refused), then Pick verifies and settles at the level', async () => {
+  const fx = await fixture();
+  const v = fx.variants[0];
+  const { rack, level } = await rackWithLevel(fx);
+
+  // Stow: the rack host is a structural parent; the level is the placement target.
+  const received = await seedReceivedUnits(fx, v.lasyncro_variant_id, 2);
+  const hostTask = await inboundStowTask(fx, v.lasyncro_variant_id, received.receiveJobLineId, 1, rack);
+  expect((await stowClaim(fx, hostTask)).status).toBe(200);
+  const hostRefused = await stowConfirm(fx, hostTask, received.ids[0]);
+  expect(hostRefused.status).toBeGreaterThanOrEqual(400);
+  expect(JSON.stringify(hostRefused.body)).toContain('STOW_DESTINATION_STRUCTURAL');
+  expect(await binTruth(fx, v.lasyncro_variant_id, rack)).toBeNull();
+  await withTenant(fx.shop.shopId, (trx) => trx('stow_tasks').where({ shop_id: fx.shop.shopId, stow_task_id: hostTask })
+    .update({ status: 'cancelled' }));
+
+  const taskId = await inboundStowTask(fx, v.lasyncro_variant_id, received.receiveJobLineId, 2, level);
+  expect((await stowClaim(fx, taskId)).status).toBe(200);
+  for (const id of received.ids) expect((await stowConfirm(fx, taskId, id)).status).toBe(200);
+  expect(await stowTask(fx, taskId)).toMatchObject({ quantity_placed: 2, status: 'completed' });
+  expect(await binTruth(fx, v.lasyncro_variant_id, level)).toMatchObject({ on_hand: 2 });
+  expect(await binTruth(fx, v.lasyncro_variant_id, rack)).toBeNull();
+  expect(await units(fx, received.ids)).toEqual(sortedUnits(received.ids.map((id) =>
+    ({ lasyncro_unit_id: id, status: 'stowed', current_location_code: level }))));
+
+  // Pick: release allocates at the exact level; the rack code is a location mismatch.
+  await attachLabel(fx, received.ids[0]);
+  const { batchId, alloc } = await releaseOne(fx, v, 1, level);
+  expect((await lineItems(fx.A.token, batchId)).body.line_items[0]).toMatchObject({ location_code: level, location_scan_required: true });
+  const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
+  const before = await evidence(fx.shop.shopId, batchId);
+  const body = { pick_batch_id: batchId, lasyncro_line_item_id: alloc.lasyncro_line_item_id, reservation_allocation_id: alloc.allocation_id };
+  const wrong = await verify(fx.A.token, { ...body, scanned_value: rack });
+  expect(wrong.status).toBe(422);
+  expect(wrong.body).toMatchObject({ code: 'PICK_LOCATION_MISMATCH', location_code: level });
+  expect((await verify(fx.A.token, { ...body, scanned_value: level })).body).toEqual({ verified: true, location_code: level });
+  expect(await evidence(fx.shop.shopId, batchId)).toEqual(before);
+  expect((await scanUnits(fx.A.token, batchId, alloc, gen, [received.ids[0]])).status).toBe(201);
+  expect(await binTruth(fx, v.lasyncro_variant_id, level)).toEqual({ on_hand: 1, reserved: 0 });
+  expect((await complete(fx.A.token, batchId, gen)).status).toBe(200);
+});

@@ -38,6 +38,7 @@ import {
 } from '../components/receive/ReceiveSessionShell';
 import { IsometricCanvas } from '@lasyncro/shared/ui';
 import type { DestinationHighlight, WarehouseZone } from '@lasyncro/shared/ui';
+import { formatLocationAddress, isLocationOnMap } from '@lasyncro/shared';
 
 /**
  * PICK SESSION PAGE — WEBAPP
@@ -1676,7 +1677,8 @@ export default function PickSessionPage({
         {/* QUANTITY-UX-001 — the map is drawn only for the current allocation's real bin with
             canonical geometry; root (unbinned) or geometry-less stops get a truthful text fallback,
             so no other bin is ever presented as the destination. */}
-        {floorZones && floorZones.length > 0 && currentLocationCode && floorZones.some(z => z.location_code === currentLocationCode) ? (
+        {/* MI-D05: the target itself must be placed, or the canvas cannot draw it. */}
+        {floorZones && isLocationOnMap(currentLocationCode, floorZones) ? (
           <IsometricCanvas
             zones={floorZones}
             selectedLocationCode={currentLocationCode}
@@ -1796,7 +1798,10 @@ export default function PickSessionPage({
   const pickStages: ExecutionStage[] = [];
   if (currentItem && !currentUnbinned) {
     pickStages.push({
-      id: 'location', label: 'Location', meta: currentItem.location_code,
+      // MI-D23 — the step names the full address (shared formatter); the
+      // heading and scan field keep the scannable code.
+      id: 'location', label: 'Location',
+      meta: floorZones ? formatLocationAddress(currentItem.location_code, floorZones) : currentItem.location_code,
       state: locationVerified ? 'complete' : phase === 'location_scan' ? 'active' : 'pending',
     });
   }

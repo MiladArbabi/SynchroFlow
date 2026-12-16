@@ -19,6 +19,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type * as React from 'react';
 import { Box } from '@mui/material';
+import { Link as RouterLink } from 'react-router-dom';
 import { ArrowRight, Check } from 'lucide-react';
 import { ActionButton, lineName, PACK_PROBLEM_LABEL, packOrderRef, type PackCycle, type PackCycleDetailParts } from '@lasyncro/problem-center';
 import { axiosInstance } from 'api/axiosConfig';
@@ -490,7 +491,7 @@ function Body({ ctx, cycle }: { ctx: PackCycleContext; cycle: PackCycle }) {
                   ))}
                 </Box>
               </Box>
-              <Box component="a" href="/wms?warehouseFocus=count" sx={{ fontSize: 12, color: 'var(--accent-text)' }}>Open warehouse recount</Box>
+              <Box component={RouterLink} to="/warehouse/operations?warehouseFocus=count" sx={{ fontSize: 12, color: 'var(--accent-text)' }}>Open warehouse recount</Box>
             </Box>
           ))}
         </Block>

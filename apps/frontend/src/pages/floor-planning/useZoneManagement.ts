@@ -16,6 +16,8 @@ interface CreateZonePayload {
   zone_type?: string | null;
   parent_location_code?: string;
   barcode?: string;
+  /** Package 4: claim one level of the parent rack (optional). */
+  rack_level?: number;
 }
 
 interface UpdateZonePayload {

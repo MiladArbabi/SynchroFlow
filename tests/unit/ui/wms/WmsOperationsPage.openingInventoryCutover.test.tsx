@@ -239,3 +239,47 @@ describe('OC01 blind product search wiring',()=>{
   expect(results).toEqual([{lasyncro_variant_id:'canonical-id',product_title:'Blue mug',variant_title:null,sku:'MUG',image_url:null}]);
  });
 });
+
+// SF-UX-ISOMETRIC-MAP-INTEGRITY-001 MI-D07 — a committed count or opening
+// cutover changes inventory truth, so every map's stock, location and
+// readiness authority refreshes; a refused commit changes nothing.
+describe('MI-D07 — committed inventory refreshes map authorities', () => {
+  const MAP_KEYS = [['floor-planning', 'grid', 'occupancy'], ['floor-planning', 'variant-bins'], ['overview'], ['products', 'catalog'], ['onboarding', 'readiness']];
+  function renderWithSpy() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(['alerts', { status: 'inbox' }], { data: [], meta: { total: 0, status: 'inbox' } });
+    const spy = jest.spyOn(client, 'invalidateQueries');
+    render(<MemoryRouter initialEntries={['/wms']}><QueryClientProvider client={client}><WmsOperationsPage /></QueryClientProvider></MemoryRouter>);
+    return spy;
+  }
+  const invalidated = (spy: jest.SpyInstance) => spy.mock.calls.map(([filters]) => (filters as { queryKey: unknown[] }).queryKey);
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockRole = 'owner';
+    (axiosInstance.get as jest.Mock).mockImplementation((url: string) => Promise.resolve({ data: url === PROGRESS_URL ? VIEW : {} }));
+  });
+
+  test('a committed count invalidates stock, location, Overview and readiness', async () => {
+    (axiosInstance.post as jest.Mock).mockResolvedValue({ data: { status: 'committed' } });
+    const spy = renderWithSpy();
+    await waitFor(() => expect(mockModuleProps.current?.onCommitRecount).toBeDefined());
+    await act(async () => { await mockModuleProps.current?.onCommitRecount('task-1'); });
+    for (const key of MAP_KEYS) expect(invalidated(spy)).toContainEqual(key);
+  });
+
+  test('a refused commit invalidates no inventory authority', async () => {
+    (axiosInstance.post as jest.Mock).mockRejectedValue(new Error('409'));
+    const spy = renderWithSpy();
+    await waitFor(() => expect(mockModuleProps.current?.onCommitRecount).toBeDefined());
+    await act(async () => { await expect(mockModuleProps.current?.onCommitRecount('task-1')).rejects.toThrow('409'); });
+    for (const key of MAP_KEYS) expect(invalidated(spy)).not.toContainEqual(key);
+  });
+
+  test('a completed opening cutover invalidates the same authorities', async () => {
+    (axiosInstance.post as jest.Mock).mockResolvedValue({ data: { status: 'complete' } });
+    const spy = renderWithSpy();
+    await waitFor(() => expect(mockModuleProps.current?.onApproveOpeningInventoryCutover).toBeDefined());
+    await act(async () => { await mockModuleProps.current?.onApproveOpeningInventoryCutover(true); });
+    for (const key of MAP_KEYS) expect(invalidated(spy)).toContainEqual(key);
+  });
+});

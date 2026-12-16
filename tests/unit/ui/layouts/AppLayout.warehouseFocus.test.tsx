@@ -17,6 +17,7 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import AppLayout from 'layouts/AppLayout';
+import { canonicalWarehouseBrowserDestination } from '../../../../apps/frontend/src/runtime/warehouseBrowserRoutes';
 
 jest.mock('api/axiosConfig', () => ({
   axiosInstance: { get: jest.fn().mockResolvedValue({ data: {} }) },
@@ -34,7 +35,9 @@ let mockEntitlements = DEFAULT_ENTITLEMENTS;
 let mockSystemHealth: unknown = null;
 
 jest.mock('contexts/EntitlementsContext', () => ({
-  useEntitlements: () => mockEntitlements,
+  // L1.3: AppLayout now mounts the Free Scan owner, which reads the full
+  // entitlement snapshot; the shared shell fixture supplies the missing fields.
+  useEntitlements: () => require('../__fixtures__/shellStubs').entitlements(mockEntitlements),
 }));
 
 jest.mock('hooks/useSystemHealth', () => ({
@@ -75,8 +78,9 @@ jest.mock('layouts/AppLayout/TopnavbarContent', () => ({
 }));
 
 function renderAt(path: string) {
+  const canonical = canonicalWarehouseBrowserDestination(path).replace(/^\/warehouse(?=[?#]|$)/, '/warehouse/operations');
   return render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryRouter initialEntries={[canonical]}>
       <AppLayout>
         <div data-testid="page-content" />
       </AppLayout>

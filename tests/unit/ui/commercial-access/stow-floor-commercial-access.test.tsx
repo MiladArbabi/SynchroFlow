@@ -77,6 +77,11 @@ import WmsFT2Page from '../../../../apps/frontend/src/pages/ft2-pages/WmsFT2Page
 
 // SF-CI-EFFICIENCY-002 F: shared shell-child stubs (see __fixtures__/shellStubs).
 jest.mock('pages/problem-center/useProblemCenterAccess', () => require('../__fixtures__/shellStubs').problemCenterAccess);
+// 2M.10: WmsFT2Page reads the session role (operator-only tab bar). Same
+// authenticated-owner shape as the routing suites; commercial gating is unchanged.
+jest.mock('contexts/AuthContext', () => ({
+  useAuth: () => ({ isLoggedIn: true, isLoading: false, accessToken: 'test-token', user: { id: 1, shop_id: 1, role: 'owner' } }),
+}));
 
 const ALLOW = { allowed: true, reason: 'ALLOWED' };
 const DENY = { allowed: false, reason: 'TIER_TOO_LOW', requiredTier: 'core' };
@@ -85,9 +90,10 @@ function renderWms() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/wms?stowTaskId=stow-a']}>
+      {/* 2M.10: canonical Warehouse mount (2M.6); entry via the index route keeps its entitlement routing under test. */}
+      <MemoryRouter initialEntries={['/warehouse?stowTaskId=stow-a']}>
         <Routes>
-          <Route path="/wms/*" element={<WmsFT2Page />} />
+          <Route path="/warehouse/*" element={<WmsFT2Page />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,

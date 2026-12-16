@@ -12,6 +12,15 @@ import { render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import WmsOperationsPage from 'pages/ft2-pages/WmsOperationsPage';
+import { FreeScanExecutionProvider } from 'runtime/freeScan/FreeScanExecutionProvider';
+
+// L1.3 FS-D35/D36 — the Free Stow, Problem Bin and physical-presence
+// authorities moved from the page to the persistent shell owner. The page
+// still hands the SAME shared instances to WmsModuleFT2, so every guarantee
+// below is asserted through the real page under the real owner.
+function ShellHostedOperationsPage() {
+  return <FreeScanExecutionProvider><WmsOperationsPage/></FreeScanExecutionProvider>;
+}
 import { readPendingFreeStow } from '../../../../modules/wms/src/ui/freeStowPendingRecovery';
 import { axiosInstance } from 'api/axiosConfig';
 
@@ -34,6 +43,8 @@ let mockUser = { id: 3, shop_id: 1, role: 'operator' };
 let mockEnabled = true;
 jest.mock('contexts/AuthContext', () => ({ useAuth: () => ({ user: mockUser }) }));
 jest.mock('components/UpgradePrompt', () => ({ UpgradePrompt: () => null }));
+jest.mock('runtime/commercialContext', () => ({ useCommercialAccess: () => ({ isResolved: true, decide: () => ({ allowed: true }) }) }));
+jest.mock('hooks/usePlanEntitlement', () => ({ usePlanEntitlement: () => ({ can: () => true, hasResolved: true }) }));
 jest.mock('pages/wms/useWms', () => ({
   useWms: () => ({
     problemBinEnabled: mockEnabled,
@@ -75,7 +86,7 @@ beforeEach(() => {
  Object.defineProperty(navigator,'locks',{configurable:true,value:{request:async(_k:any,_o:any,fn:any)=>fn({})}});
 });
 test('real host scopes the pending request, uses dedicated routes and waits for GET receipt',async()=>{
- const view=render(<MemoryRouter><WmsOperationsPage/></MemoryRouter>,{wrapper:wrapper()});
+ const view=render(<MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>,{wrapper:wrapper()});
  await waitFor(()=>expect(mockProps.current.freeStowRecovery.writesEnabled).toBe(true));
  const body={source_scan:'A',destination_scan:'B',lasyncro_unit_id:'LSU-a',custody_version:'v1'};
  get.mockImplementation(async(url:string)=>{
@@ -89,15 +100,15 @@ test('real host scopes the pending request, uses dedicated routes and waits for 
  expect(readPendingFreeStow(scope)).toBeNull();view.unmount();
 });
 test('old scoped adapter cannot dispatch after account change',async()=>{
- const view=render(<MemoryRouter><WmsOperationsPage/></MemoryRouter>,{wrapper:wrapper()});
+ const view=render(<MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>,{wrapper:wrapper()});
  await waitFor(()=>expect(mockProps.current.freeStowRecovery.writesEnabled).toBe(true));const old=mockProps.current.freeStowRecovery;
- mockUser={id:4,shop_id:2,role:'operator'};view.rerender(<MemoryRouter><WmsOperationsPage/></MemoryRouter>);
+ mockUser={id:4,shop_id:2,role:'operator'};view.rerender(<MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>);
  await expect(old.submit({source_scan:'A',destination_scan:'B',lasyncro_unit_id:'LSU-a',custody_version:'v1'})).rejects.toThrow(/Account changed|unavailable/);
  expect(post).not.toHaveBeenCalled();view.unmount();
 });
 
 test('RC02B host persists v2 and counts only the matching quantity receipt',async()=>{
- const view=render(<MemoryRouter><WmsOperationsPage/></MemoryRouter>,{wrapper:wrapper()});await waitFor(()=>expect(mockProps.current.freeStowRecovery.writesEnabled).toBe(true));
+ const view=render(<MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>,{wrapper:wrapper()});await waitFor(()=>expect(mockProps.current.freeStowRecovery.writesEnabled).toBe(true));
  const body={mode:'quantity',representation:'aggregate_counted',source_scan:'A',destination_scan:'B',product_scan:'EAN',variant_id:'11111111-1111-4111-8111-111111111111',quantity:3,custody_version:'a'.repeat(64)};
  post.mockImplementation(async(_url,b)=>{const p=readPendingFreeStow(scope)!;expect(p.version).toBe(2);expect(p.body).toEqual(b);return{data:{}};});
  get.mockImplementation(async(url)=>{const p=readPendingFreeStow(scope)!;expect(url).toContain('/outcome');return{data:{status:'recorded',shop_id:1,operator_id:3,operation_identity:p.body.operation_id,request:p.body,result:{context:'free_stow',operation_id:p.body.operation_id,...body,source_location:'A',destination_location:'B',verification:'aggregate_count',scanned_unit_ids:[]}}};});
@@ -106,7 +117,7 @@ test('RC02B host persists v2 and counts only the matching quantity receipt',asyn
 
 
 test('RC1330 real host resolves the durable movement without replaying placement',async()=>{
-  const view=render(<MemoryRouter><WmsOperationsPage/></MemoryRouter>,{wrapper:wrapper()});
+  const view=render(<MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>,{wrapper:wrapper()});
   await waitFor(()=>expect(mockProps.current.freeStowRecovery.writesEnabled).toBe(true));
   const recovery=mockProps.current.freeStowRecovery;
 
@@ -172,7 +183,7 @@ test('RC1330 real host resolves the durable movement without replaying placement
 
 test('RC1330 host publishes operation identity only after durable persistence',async()=>{
   const view=render(
-    <MemoryRouter><WmsOperationsPage/></MemoryRouter>,
+    <MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>,
     {wrapper:wrapper()}
   );
 
@@ -217,35 +228,21 @@ test('RC1330 host publishes operation identity only after durable persistence',a
 });
 
 
-test('RC1330 failed cold-start readiness recovers automatically without mutation',async()=>{
-  let available=false;
-
+test('FS-D50 connectivity failure does not revoke commercial Free Stow admission',async()=>{
   get.mockImplementation(async(url:string)=>{
-    if(url==='/api/v1/wms/free-stow/preview'&&!available){
-      throw new Error('Connection unavailable');
-    }
-    return {data:{enabled:true}};
+    if(url.includes('/free-stow/operations/')) throw new Error('Connection unavailable');
+    return {data:{}};
   });
-
   const view=render(
-    <MemoryRouter><WmsOperationsPage/></MemoryRouter>,
+    <MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>,
     {wrapper:wrapper()}
   );
 
   try{
-    await waitFor(()=>expect(get).toHaveBeenCalledWith(
-      '/api/v1/wms/free-stow/preview',expect.anything()
-    ));
-
-    expect(mockProps.current.freeStowRecovery.writesEnabled).toBe(false);
-
-    available=true;
-    window.dispatchEvent(new Event('online'));
-
-    await waitFor(()=>expect(
-      mockProps.current.freeStowRecovery.writesEnabled
-    ).toBe(true));
-
+    await waitFor(()=>expect(mockProps.current.freeStowRecovery.writesEnabled).toBe(true));
+    await expect(mockProps.current.freeStowRecovery.probeConnection()).rejects.toThrow('Connection unavailable');
+    expect(mockProps.current.freeStowRecovery.writesEnabled).toBe(true);
+    expect(get.mock.calls.some(([url])=>url==='/api/v1/wms/free-stow/preview')).toBe(false);
     expect(post).not.toHaveBeenCalled();
     expect(readPendingFreeStow(scope)).toBeNull();
   }finally{view.unmount();}
@@ -259,7 +256,7 @@ test('the host closes an interrupted historical registration without creating a 
   };
   const pending = { ...scope, version: 2 as const, context: 'free_scan' as const, body };
   savePendingProblemBin(pending);
-  render(<MemoryRouter><WmsOperationsPage/></MemoryRouter>, { wrapper: wrapper() });
+  render(<MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>, { wrapper: wrapper() });
   const recovery = mockProps.current.problemBinRecovery;
   expect(recovery.writesEnabled).toBe(false);
   expect(recovery.read()).toEqual(pending);
@@ -281,7 +278,7 @@ test('the host recovers historical quarantine without replaying the write', asyn
     lasyncro_unit_id: 'LSU-a', problem_bin_location: 'PB', quarantine_reason: 'damaged' as const };
   const pending = { ...scope, version: 1 as const, context: 'free_scan' as const, body };
   savePendingProblemBin(pending);
-  render(<MemoryRouter><WmsOperationsPage/></MemoryRouter>, { wrapper: wrapper() });
+  render(<MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>, { wrapper: wrapper() });
   const recovery = mockProps.current.problemBinRecovery;
   expect(recovery.read()).toEqual(pending);
   await expect(recovery.submit('LSU-b', 'PB', 'routine')).rejects.toThrow();
@@ -300,7 +297,7 @@ test('the host recovers historical quarantine without replaying the write', asyn
 
 test('RC1330 Problem Bin connection probe is read-only and validates the response identity',async()=>{
  const view=render(
-  <MemoryRouter><WmsOperationsPage/></MemoryRouter>,
+  <MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>,
   {wrapper:wrapper()}
  );
 
@@ -350,7 +347,7 @@ test('RC1330 real host exposes scoped ordinary recount transport',async()=>{
  mockRecountTasks=[ordinaryTask];
 
  const view=render(
-  <MemoryRouter><WmsOperationsPage/></MemoryRouter>,
+  <MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>,
   {wrapper:wrapper()}
  );
 
@@ -411,7 +408,7 @@ test('RC1330 host rejects Opening Inventory and unknown tasks',async()=>{
  }];
 
  const view=render(
-  <MemoryRouter><WmsOperationsPage/></MemoryRouter>,
+  <MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>,
   {wrapper:wrapper()}
  );
 
@@ -436,7 +433,7 @@ test('RC1330 host blocks locked recount and obsolete account adapter',async()=>{
  mockRecountTasks=[ordinaryTask];
 
  const view=render(
-  <MemoryRouter><WmsOperationsPage/></MemoryRouter>,
+  <MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>,
   {wrapper:wrapper()}
  );
 
@@ -444,7 +441,7 @@ test('RC1330 host blocks locked recount and obsolete account adapter',async()=>{
 
  mockRecountLocked=true;
 
- view.rerender(<MemoryRouter><WmsOperationsPage/></MemoryRouter>);
+ view.rerender(<MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>);
 
  await expect(previous.submit(
   recountTaskId,'finish',recountGeneration,{}
@@ -453,7 +450,7 @@ test('RC1330 host blocks locked recount and obsolete account adapter',async()=>{
  mockRecountLocked=false;
  mockUser={id:4,shop_id:2,role:'operator'};
 
- view.rerender(<MemoryRouter><WmsOperationsPage/></MemoryRouter>);
+ view.rerender(<MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>);
 
  await expect(previous.submit(
   recountTaskId,'finish',recountGeneration,{}
@@ -475,7 +472,7 @@ test('RC1330 authoritative refresh works during transient query lock',async()=>{
  }]);
 
  const view=render(
-  <MemoryRouter><WmsOperationsPage/></MemoryRouter>,
+  <MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>,
   {wrapper:wrapper()}
  );
 
@@ -509,7 +506,7 @@ test('RC1330 task refresh refuses stale account and revoked entitlement',async()
  }]);
 
  const view=render(
-  <MemoryRouter><WmsOperationsPage/></MemoryRouter>,
+  <MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>,
   {wrapper:wrapper()}
  );
 
@@ -518,7 +515,7 @@ test('RC1330 task refresh refuses stale account and revoked entitlement',async()
  mockRecountReadable=false;
  mockRecountLocked=true;
 
- view.rerender(<MemoryRouter><WmsOperationsPage/></MemoryRouter>);
+ view.rerender(<MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>);
 
  await expect(previous.refreshTask(recountTaskId)).rejects.toThrow();
 
@@ -528,7 +525,7 @@ test('RC1330 task refresh refuses stale account and revoked entitlement',async()
  mockRecountLocked=false;
  mockUser={id:4,shop_id:2,role:'operator'};
 
- view.rerender(<MemoryRouter><WmsOperationsPage/></MemoryRouter>);
+ view.rerender(<MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>);
 
  await expect(previous.refreshTask(recountTaskId)).rejects.toThrow();
 
@@ -540,7 +537,7 @@ test('RC1330 task refresh refuses stale account and revoked entitlement',async()
 
 test('RC1330 task refresh recovers opening counts but never returns malformed ownership',async()=>{
  const view=render(
-  <MemoryRouter><WmsOperationsPage/></MemoryRouter>,
+  <MemoryRouter><ShellHostedOperationsPage/></MemoryRouter>,
   {wrapper:wrapper()}
  );
 

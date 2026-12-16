@@ -7,9 +7,8 @@ import { axiosInstance } from 'api/axiosConfig';
 
 /**
  * SF-PROBLEM-BIN Phase A — Problem Bin quarantine HTTP adapters.
- * Server-gated (PROBLEM_BIN_QUARANTINE_ENABLED); the server refuses every call
- * while disabled. Free Scan keeps every uncertain operation fenced; its
- * certified outcome read remains available when new writes are disabled.
+ * Legacy quarantine mutation routes remain closed. Current registration bin
+ * resolution and actor-scoped outcome recovery remain available.
  *
  * Kept out of WmsOperationsPage: that page must not own Problem Bin location
  * settings (GH-1217 contract). `problem_bin_location` here is only the scanned
