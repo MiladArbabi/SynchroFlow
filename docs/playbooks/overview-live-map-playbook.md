@@ -1,3 +1,10 @@
+> **L1 release status — 2026-12-16:** CERT-01 and CERT-02 complete.
+> PR #1368 merged and production SHA `112fa890c9c264627d28e9ae706dee8cf003ae2e`
+> deployed successfully. Earlier pending-release statements are historical.
+> See the authoritative certification record at
+> `docs/evidence/launch-readiness/l1/certification.md`.
+> Deferred verification obligations remain binding.
+
 > **Dashboard-map supersession (2026-12-14):** [Overview Isometric Map governing decision contract](../blueprints/overview-isometric-map-decision-contract.md), W1–W6, supersedes earlier instructions for separate Orders/Inventory dashboard maps, Overview picker-position/idle highlighting, positive-only occupancy presentation, and overlapping Overview-specific visual grammar. Historical certification and unrelated Floor Planning, WMS and operational-map contracts remain historical or independently applicable; this link does not claim implementation or recertification.
 
 # LaSyncro — Overview Live Map Playbook

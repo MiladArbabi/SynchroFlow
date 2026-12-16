@@ -1,3 +1,10 @@
+> **L1 release status — 2026-12-16:** CERT-01 and CERT-02 complete.
+> PR #1368 merged and production SHA `112fa890c9c264627d28e9ae706dee8cf003ae2e`
+> deployed successfully. Earlier pending-release statements are historical.
+> See the authoritative certification record at
+> `docs/evidence/launch-readiness/l1/certification.md`.
+> Deferred verification obligations remain binding.
+
 # Overview Isometric Map — Governing Decision Contract
 
 - Initiative: `SF-UX-MAP-CONSOLIDATION-001` (L1.1 — Shopify launch readiness)

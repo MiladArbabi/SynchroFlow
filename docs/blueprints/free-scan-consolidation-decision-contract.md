@@ -1,3 +1,10 @@
+> **L1 release status — 2026-12-16:** CERT-01 and CERT-02 complete.
+> PR #1368 merged and production SHA `112fa890c9c264627d28e9ae706dee8cf003ae2e`
+> deployed successfully. Earlier pending-release statements are historical.
+> See the authoritative certification record at
+> `docs/evidence/launch-readiness/l1/certification.md`.
+> Deferred verification obligations remain binding.
+
 # Free Scan consolidation (L1.3): decision contract
 
 Initiative: SF-UX-FREE-SCAN-CONSOLIDATION-001. Baseline HEAD: `a727f02d662f4adac5387de0cb51cdf99b8e7295`. L1.1 and L1.2 are CERT-01 and uncommitted; release is consolidated after L1.3 (FS-D11).

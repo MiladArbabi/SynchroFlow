@@ -666,6 +666,19 @@ Never change production source merely because CI is red. A mainline CI blocker i
 - Documentation is part of the issue and rides with its ship. It is not a separate gate or round.
 - At ship the lead records `WORKFLOW_DOC_UPDATE_REQUIRED: YES|NO`: did the issue change how we work, what agents may do, or a standing rule? If YES, update this workflow, and the agent guidelines when agent behaviour changed, in the same ship. Defer only with explicit lead approval and a recorded issue ID.
 - Never rely on chat history for workflow rules.
+- **Mandatory phase and milestone closure — owner-ratified 2026-12-16.**
+  Every launch phase (L1–L6) and its milestones MUST complete housekeeping,
+  authoritative documentation reconciliation and merchant-facing Help content
+  reconciliation before advancing. These are existing HOUSEKEEPING obligations,
+  not additional lifecycle or certification stages.
+- Review affected Help articles, navigation instructions, screenshots,
+  permissions, commercial access and workflow guidance against verified
+  released behaviour. Update and publish affected content; record a justified
+  no-change disposition when no Help content is affected.
+- Documentation and Help updates SHOULD ride with the intended release.
+  Outstanding required updates MUST be completed before closure. Apply
+  proportional content, link, build and publication verification without
+  repeating unaffected application certification.
 - Document only verified contracts, invariants, architecture, important reasoning, traps, deliberate exclusions, deferred issue IDs and verification boundaries. Distinguish runtime acceptance from automated regression evidence. Prefer one authoritative playbook over copies.
 - Mutation pattern: anchor preflight → deterministic edit (Python when appropriate) → unique-anchor and no-duplicate assertions → verify the content exists once → `git diff --check` → status.
 - `git diff` and `git diff --check` do not cover untracked files: verify new files directly. After staging, `git diff --cached --check` is authoritative.
@@ -773,12 +786,22 @@ An issue is complete only after its intended release, unless the issue contract 
 - targeted and neighbour regressions accepted;
 - live/DB/runtime acceptance where selected;
 - review and certification for HIGH;
-- documentation decision recorded and applied;
+- authoritative documentation and roadmap reconciliation completed;
+- merchant-facing Help content reviewed, updated and published where affected,
+  or an evidence-backed no-change disposition recorded;
+- housekeeping reconciliation completed, including permanent evidence
+  preservation, issue disposition, safe branch/worktree retirement and
+  establishment of the next clean baseline;
+- deferred obligations tracked with issue IDs and reasons;
 - commit and `PUSH_CONFIRMED`;
 - CI and deploy accepted where required;
 - production certification at the selected level.
 
 Then: ISSUE CLOSED → REPEAT (next issue). Deferred consequential work carries an issue ID and reason.
+
+Technical certification does not constitute administrative closure.
+No launch phase or milestone may advance while its required housekeeping,
+documentation or Help reconciliation remains incomplete.
 
 ### REPORT-01 — Concise reports and handoffs (HANDOFF-01)
 
