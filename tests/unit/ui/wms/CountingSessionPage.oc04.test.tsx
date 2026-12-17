@@ -1,3 +1,4 @@
+import { screen as ux11Screen, within as ux11Within } from '@testing-library/react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import CountingSessionPage, { type CountingLine, type CountingTask } from '../../../../modules/wms/src/ui/pages/CountingSessionPage';
 import { createRecountRecovery } from '../../../../apps/frontend/src/pages/wms/recountRecoveryApi';
@@ -32,12 +33,12 @@ async function submit(quantity: number) {
  fireEvent.change(location, { target: { value: 'PICK-01' } });
  fireEvent.keyDown(location, { key: 'Enter' });
  const scanner = await screen.findByPlaceholderText('Scan product barcode');
- if (!quantity) { fireEvent.click(screen.getByRole('button', { name: 'None here' })); return; }
+ if (!quantity) { fireEvent.change(screen.getByRole('textbox', { name: 'Quantity counted for Mug' }), { target: { value: '0' } }); await saveBinCount(); return; }
  for (let i = 0; i < quantity; i++) {
   fireEvent.change(scanner, { target: { value: 'MUG' } }); fireEvent.keyDown(scanner, { key: 'Enter' });
   await waitFor(() => expect(scanner).toHaveValue(''));
  }
- fireEvent.click(screen.getByRole('button', { name: 'Save Bin Count' }));
+ await saveBinCount();
 }
 beforeEach(() => {
  localStorage.clear(); sessionStorage.clear(); get.mockReset(); post.mockReset();
@@ -113,3 +114,12 @@ it.each([[2, 5], [0, 5], [2, 2]])('terminal refusal preserves submitted %i even 
  expect(props.onCompleteOpening).not.toHaveBeenCalled();
  expect(screen.queryByText('Count confirmed.')).not.toBeInTheDocument();
 });
+
+// SF-L2.8 UX-11: Save Bin Count is superseded by Review & Complete Bin ->
+// Confirm & Continue/Complete (same exact-operation save path). Opens the review
+// and confirms when quantities are valid; otherwise the review shows the refusal.
+async function saveBinCount() {
+  fireEvent.click(await ux11Screen.findByRole('button', { name: 'Review & Complete Bin' }));
+  const dialog = ux11Screen.queryByRole('dialog');
+  if (dialog) fireEvent.click(ux11Within(dialog).getByRole('button', { name: /^Confirm & / }));
+}

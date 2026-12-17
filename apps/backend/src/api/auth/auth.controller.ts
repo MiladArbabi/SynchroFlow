@@ -29,6 +29,9 @@ import { sendVerificationEmail, sendPasswordResetEmail } from '../../services/em
 import { captureEvent } from '../../utils/analytics.js';
 import { transitionShopSubscription } from '../../services/billing/subscriptionTransition.service.js';
 import { readShopifyConnection } from '../../services/shopify/shopifyConnectionState.service.js';
+import {
+  clearedHandoffCookieOptions, consumeShopifySessionHandoff, handoffCookieName, isHandoffId,
+} from '../../services/shopify/shopifySessionHandoff.service.js';
 
 const SALT_ROUNDS = 10; // Standard for bcrypt
 
@@ -464,9 +467,18 @@ export const refreshToken = async (req: Request, res: Response) => {
       const claimed = await trx('refresh_tokens').where({ id: original.id, shop_id: context.shopId,
         revoked_at: null }).update({ revoked_at: new Date() });
       if (claimed !== 1) return containReplay();
+      // SF-L2-SHOPIFY-LAUNCH-IDENTITY-001: refresh preserves provenance and never
+      // extends a Shopify-originated session past its verified identity window.
+      const provider = original.auth_provider === 'shopify' ? 'shopify' : 'password';
+      const verifiedUntil = original.verified_until ? new Date(original.verified_until) : undefined;
+      if (provider === 'shopify' && (!verifiedUntil || verifiedUntil.getTime() <= Date.now() + 1000)) {
+        await trx('refresh_tokens').where({ shop_id: context.shopId, user_id: userId,
+          session_id: sessionId, revoked_at: null }).update({ revoked_at: new Date() });
+        return { kind: 'reverify' as const };
+      }
       const tokens = await issueAuthTokens({ userId, shopId: context.shopId, actorType: 'shop_user',
-        authProvider: 'password', shopRoles: [context.role], scopes: [], tokenVersion: version,
-        sessionId, transaction: trx });
+        authProvider: provider, shopRoles: [context.role], scopes: [], tokenVersion: version,
+        sessionId, transaction: trx, verifiedUntil });
       return { kind: 'rotated' as const, tokens,
         ipDrift: !!original.ip_address && original.ip_address !== ip,
         uaDrift: !!original.user_agent && !!req.headers['user-agent'] &&
@@ -476,6 +488,9 @@ export const refreshToken = async (req: Request, res: Response) => {
     // Replay containment must commit before its terminal response is returned.
     if (outcome.kind === 'compromised') {
       return res.status(403).json({ error: 'SESSION_COMPROMISED', action: 'LOGOUT_REQUIRED' });
+    }
+    if (outcome.kind === 'reverify') {
+      return res.status(401).json({ error: 'SHOPIFY_REVERIFICATION_REQUIRED', action: 'LOGOUT_REQUIRED' });
     }
     const { tokens } = outcome;
     // Audit only committed rotations; never log raw headers or credentials.
@@ -792,4 +807,47 @@ export const resetPassword = async (req: Request, res: Response) => {
   console.info('[AUTH][RESET_PASSWORD] password reset successful', { userId: user.id });
 
   return res.status(200).json({ message: 'Password reset successfully. Please sign in.' });
+};
+
+/**
+ * SF-L2-SHOPIFY-SESSION-HANDOFF-001 — POST /api/v1/auth/shopify/handoff.
+ * Exchanges the HttpOnly, single-use handoff left by the verified founder callback
+ * for a session. Only the handoff selects the identity: any other cookie or bearer
+ * the browser still holds is ignored, and the refresh cookie is replaced.
+ */
+export const exchangeShopifyHandoff = async (req: Request, res: Response) => {
+  const invalid = () => res.status(401).json({ error: 'SHOPIFY_HANDOFF_INVALID', action: 'RELAUNCH_FROM_SHOPIFY' });
+  // The correlation id only selects this tab's cookie; the cookie secret authorizes.
+  const handoffId = req.body?.handoff;
+  if (!isHandoffId(handoffId)) return invalid();
+  const cookieName = handoffCookieName(handoffId);
+  res.clearCookie(cookieName, clearedHandoffCookieOptions());
+  try {
+    const handoff = await consumeShopifySessionHandoff(handoffId, req.cookies?.[cookieName]);
+    if (!handoff || handoff.verifiedUntil.getTime() <= Date.now() + 1000) return invalid();
+
+    // Re-verify at exchange time: still this shop's bound founder and an active owner.
+    const founder = await withTenant(handoff.shopId, trx => trx('shop_founder_identity')
+      .where({ shop_id: handoff.shopId }).first('founder_user_id'));
+    if (Number(founder?.founder_user_id) !== handoff.userId) return invalid();
+    let context: ResolvedShopContext;
+    try { context = await requireShopContextForUser(handoff.userId); } catch { return invalid(); }
+    if (context.shopId !== handoff.shopId || context.role !== 'owner') return invalid();
+
+    const tokens = await issueAuthTokens({
+      userId: handoff.userId, shopId: handoff.shopId, actorType: 'shop_user', authProvider: 'shopify',
+      shopRoles: [context.role], scopes: [], tokenVersion: 1, verifiedUntil: handoff.verifiedUntil,
+    });
+    audit({ level: 'INFO', event: 'shopify_session_handoff_exchanged', userId: handoff.userId, shopId: handoff.shopId });
+    res.cookie('refreshToken', tokens.refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      maxAge: Math.max(0, handoff.verifiedUntil.getTime() - Date.now()),
+    });
+    return res.status(200).json({ accessToken: tokens.accessToken });
+  } catch {
+    console.error('[AUTH] Shopify handoff exchange failed', { message: 'Shopify handoff exchange failed' });
+    return res.status(503).json({ error: 'SHOPIFY_HANDOFF_UNAVAILABLE', action: 'RELAUNCH_FROM_SHOPIFY' });
+  }
 };

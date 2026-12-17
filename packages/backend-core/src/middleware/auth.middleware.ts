@@ -2,7 +2,7 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { runWithTenantContext } from '../tenant-context.js';
-import { resolveShopContextForUser, resolveTierForShop } from '../services/shop-resolution.service.js';
+import { resolveSessionCutoff, resolveShopContextForUser, resolveTierForShop } from '../services/shop-resolution.service.js';
 
 /**
  * Canonical Auth Context extracted from JWT + resolved at request time.
@@ -94,6 +94,14 @@ export const authenticateToken = (req: Request, res: Response, next: NextFunctio
     // AUTH-ADMISSION-01: shop_user JWT claims are issuance-time hints.
     // Resolve current membership before publishing auth or tenant context.
     // Other actor types retain their existing JWT role behavior.
+    // SF-L2-SHOPIFY-LAUNCH-IDENTITY-001: a Shopify-originated session is valid
+    // only inside its verified founder-identity window. Tokens issued before
+    // founder verification carry no window and are rejected.
+    if (payload.auth_provider === 'shopify'
+      && !(Number.isInteger(payload.verified_until) && payload.verified_until * 1000 > Date.now())) {
+      return res.status(401).json({ error: 'SHOPIFY_REVERIFICATION_REQUIRED', action: 'LOGOUT_REQUIRED' });
+    }
+
     let currentRoles = payload.shop_roles;
     if (payload.actor_type === 'shop_user') {
       try {
@@ -105,6 +113,12 @@ export const authenticateToken = (req: Request, res: Response, next: NextFunctio
           return res.status(403).json({ error: 'Shop context mismatch.' });
         }
         currentRoles = [membership.role];
+        // Tenant-scoped session cutoff: sessions issued before it are void.
+        const cutoff = await resolveSessionCutoff(shopId, payload.user_id);
+        if (cutoff && !(Number.isInteger(payload.iat)
+          && payload.iat >= Math.floor(cutoff.getTime() / 1000))) {
+          return res.status(401).json({ error: 'SESSION_REVOKED', action: 'LOGOUT_REQUIRED' });
+        }
       } catch (resolutionError) {
         console.error('[auth] Failed to resolve authoritative membership for user', {
           userId: payload.user_id,

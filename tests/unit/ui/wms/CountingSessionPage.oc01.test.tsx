@@ -1,3 +1,4 @@
+import { screen as ux11Screen, within as ux11Within } from '@testing-library/react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import CountingSessionPage, { type CountingLine, type CountingTask } from '../../../../modules/wms/src/ui/pages/CountingSessionPage';
 import { createRecountRecovery } from '../../../../apps/frontend/src/pages/wms/recountRecoveryApi';
@@ -34,16 +35,16 @@ function setup(initial: CountingLine[] = [line], extra: Record<string, unknown> 
 async function confirmBin() {
  const field = await screen.findByPlaceholderText('Scan bin barcode');
  fireEvent.change(field, { target: { value: 'PICK-01' } }); fireEvent.keyDown(field, { key: 'Enter' });
- return screen.findByPlaceholderText('Scan product barcode');
+ return screen.findByPlaceholderText('Scan barcode or search products');
 }
 async function scan(times = 1) {
- const field = screen.getByPlaceholderText('Scan product barcode');
+ const field = screen.getByPlaceholderText('Scan barcode or search products');
  for (let i=0;i<times;i++) { fireEvent.change(field, { target: { value: 'MUG' } }); fireEvent.keyDown(field, { key: 'Enter' }); await waitFor(() => expect(field).toHaveValue('')); }
 }
 async function searchAndSelect() {
- fireEvent.click(screen.getByRole('button', { name: 'Find product' }));
- fireEvent.change(await screen.findByRole('textbox', { name: 'Search product or SKU' }), { target: { value: 'Mug' } });
- fireEvent.click(await screen.findByRole('button', { name: /Blue mug.*MUG/i }));
+ fireEvent.focus(screen.getByRole('combobox', { name: 'Find product' }));
+ fireEvent.change(screen.getByRole('combobox', { name: 'Find product' }), { target: { value: 'Mug' } });
+ fireEvent.mouseDown(await screen.findByRole('option', { name: /Blue mug.*MUG/i }));
  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 }
 beforeEach(() => {
@@ -52,28 +53,28 @@ beforeEach(() => {
  post.mockResolvedValue({ data: {} }); get.mockImplementation(async () => ({ data: receipt() }));
 });
 
+// SF-L2.8 QTY-01: the Enter quantity modal is superseded by the inline row field (same guarantees).
+const inlineQty = () => screen.getByRole('textbox', { name: 'Quantity counted for Blue mug' });
 it.each([0,5])('OC01 manual total %i replaces a two-scan tally and uses the exact-operation save', async quantity => {
  const {props}=setup(); await confirmBin(); await scan(2);
- fireEvent.click(screen.getByRole('button', { name: 'Enter quantity' }));
- const input = await screen.findByRole('textbox', { name: 'Quantity counted' });
- fireEvent.change(input, { target: { value: String(quantity) } });
- fireEvent.click(screen.getByRole('button', { name: 'Confirm quantity' }));
+ fireEvent.change(inlineQty(), { target: { value: String(quantity) } });
  expect(post).not.toHaveBeenCalled();
- fireEvent.click(await screen.findByRole('button', { name: 'Save Bin Count' }));
+ await saveBinCount();
  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
  expect(post.mock.calls[0][1]).toMatchObject({ counted_quantity: quantity, count_method: 'bin_quantity', claim_generation: generation });
  await waitFor(() => expect(readPendingRecount(scope)).toBeNull());
- expect(props.onRecordCount).not.toHaveBeenCalled(); expect(props.onCompleteOpening).not.toHaveBeenCalled();
+ // SF-L2.8 UX-11: Confirm & Continue completes only after the verified save.
+ expect(props.onRecordCount).not.toHaveBeenCalled(); await waitFor(() => expect(props.onCompleteOpening).toHaveBeenCalledTimes(1));
 });
 it.each(['-1','1.5','NaN','2147483648',''])('OC01 invalid manual total %s cannot save', async value => {
- setup(); await confirmBin(); fireEvent.click(screen.getByRole('button', { name: 'Enter quantity' }));
- const input=await screen.findByRole('textbox',{name:'Quantity counted'}); fireEvent.change(input,{target:{value}});
- expect(screen.getByRole('button',{name:'Confirm quantity'})).toBeDisabled(); expect(post).not.toHaveBeenCalled();
+ setup(); await confirmBin(); fireEvent.change(inlineQty(),{target:{value}});
+ await saveBinCount();
+ expect(await screen.findByText(/Enter a (quantity|whole number) for each product, or remove it\./)).toBeInTheDocument(); expect(post).not.toHaveBeenCalled();
 });
 it('OC01 selecting an existing product preserves its tally without scanning or saving',async()=>{
  const {props}=setup(); await confirmBin(); await scan(2); await searchAndSelect();
  expect(props.onResolveBarcode).toHaveBeenCalledTimes(2); expect(props.onCreateOpeningLine).not.toHaveBeenCalled(); expect(post).not.toHaveBeenCalled();
- fireEvent.click(await screen.findByRole('button',{name:'Save Bin Count'}));
+ await saveBinCount();
  await waitFor(()=>expect(post).toHaveBeenCalledTimes(1)); expect(post.mock.calls[0][1].counted_quantity).toBe(2);
 });
 it('OC01 selecting a new canonical product adds no unit; its first scan counts exactly one',async()=>{
@@ -81,15 +82,13 @@ it('OC01 selecting a new canonical product adds no unit; its first scan counts e
  expect(props.onCreateOpeningLine).toHaveBeenCalledWith(taskId,{lasyncro_variant_id:variantId});
  expect(props.onResolveBarcode).not.toHaveBeenCalled();expect(post).not.toHaveBeenCalled();
  expect(document.body.textContent).not.toMatch(/expected|unit cost|on.hand/i);
- await scan();fireEvent.click(await screen.findByRole('button',{name:'Save Bin Count'}));
+ await scan();await saveBinCount();
  await waitFor(()=>expect(post).toHaveBeenCalledTimes(1));expect(post.mock.calls[0][1].counted_quantity).toBe(1);
 });
 it('OC01 failed manual save retains the exact intended total and cannot confirm from an unrelated receipt',async()=>{
  post.mockRejectedValue(new Error('Lost response'));get.mockRejectedValue(new Error('Unavailable'));
- setup();await confirmBin();await scan(2);fireEvent.click(screen.getByRole('button',{name:'Enter quantity'}));
- fireEvent.change(await screen.findByRole('textbox',{name:'Quantity counted'}),{target:{value:'5'}});
- fireEvent.click(screen.getByRole('button',{name:'Confirm quantity'}));
- expect(post).not.toHaveBeenCalled();fireEvent.click(await screen.findByRole('button',{name:'Save Bin Count'}));
+ setup();await confirmBin();await scan(2);fireEvent.change(inlineQty(),{target:{value:'5'}});
+ expect(post).not.toHaveBeenCalled();await saveBinCount();
  await waitFor(()=>expect(readPendingRecount(scope)?.request.payload.counted_quantity).toBe(5));
  expect(await screen.findByText(/Do not repeat the operation/)).toBeInTheDocument();expect(post).toHaveBeenCalledTimes(1);
 });
@@ -99,9 +98,9 @@ it('OC01 old search results are ignored when the claim changes', async()=>{
  let finish!:(value:unknown)=>void;
  const search=jest.fn(()=>new Promise<any[]>(resolve=>{finish=resolve;}));
  const {props,rerender}=setup([line],{onSearchProducts:search});await confirmBin();
- fireEvent.click(screen.getByRole('button',{name:'Find product'}));
- fireEvent.change(await screen.findByRole('textbox',{name:'Search product or SKU'}),{target:{value:'Mug'}});
- await waitFor(()=>expect(search).toHaveBeenCalledTimes(1));
+ fireEvent.focus(screen.getByRole('combobox', { name: 'Find product' }));
+ fireEvent.change(screen.getByRole('combobox', { name: 'Find product' }),{target:{value:'Mug'}});
+ await waitFor(()=>expect(search).toHaveBeenCalledWith('Mug'));
  rerender(<CountingSessionPage {...props} task={{...task,claim_generation:'52345678-1234-4234-8234-123456789abc'}} />);
  finish([{...identity,product_title:'Old search result'}]);
  await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -110,20 +109,27 @@ it('OC01 old search results are ignored when the claim changes', async()=>{
 it('OC01 selecting an already saved product cannot open saved-quantity correction',async()=>{
  const {props}=setup([{...line,counted_quantity:5,counted_at:'2026-12-04T01:00:00Z'}]);
  const field=await screen.findByPlaceholderText('Scan bin barcode');fireEvent.change(field,{target:{value:'PICK-01'}});fireEvent.keyDown(field,{key:'Enter'});
- fireEvent.click(await screen.findByRole('button',{name:'Find product'}));
- fireEvent.change(await screen.findByRole('textbox',{name:'Search product or SKU'}),{target:{value:'Mug'}});
- fireEvent.click(await screen.findByRole('button',{name:/Blue mug.*MUG/i}));
+ fireEvent.focus(await screen.findByRole('combobox', { name: 'Find product' }));
+ fireEvent.change(screen.getByRole('combobox', { name: 'Find product' }),{target:{value:'Mug'}});
+ fireEvent.mouseDown(await screen.findByRole('option', { name: /Blue mug.*MUG/i }));
  expect(await screen.findByText('This product has already been counted.')).toBeInTheDocument();
  expect(screen.queryByRole('textbox',{name:'Quantity counted'})).not.toBeInTheDocument();expect(post).not.toHaveBeenCalled();expect(props.onCreateOpeningLine).not.toHaveBeenCalled();
 });
 
 
 it('OC01 manual total stays unsaved and a subsequent scan adds exactly one',async()=>{
- setup();await confirmBin();await scan(2);fireEvent.click(screen.getByRole('button',{name:'Enter quantity'}));
- fireEvent.change(await screen.findByRole('textbox',{name:'Quantity counted'}),{target:{value:'5'}});
- fireEvent.click(screen.getByRole('button',{name:'Confirm quantity'}));
- expect(post).not.toHaveBeenCalled();await screen.findByRole('button',{name:'Save Bin Count'});await scan();
- fireEvent.click(await screen.findByRole('button',{name:'Save Bin Count'}));
+ setup();await confirmBin();await scan(2);fireEvent.change(inlineQty(),{target:{value:'5'}});
+ expect(post).not.toHaveBeenCalled();await screen.findByRole('button',{name:'Review & Complete Bin'});await scan();
+ await saveBinCount();
  await waitFor(()=>expect(post).toHaveBeenCalledTimes(1));
  expect(post.mock.calls[0][1]).toMatchObject({counted_quantity:6,count_method:'bin_quantity'});
 });
+
+// SF-L2.8 UX-11: Save Bin Count is superseded by Review & Complete Bin ->
+// Confirm & Continue/Complete (same exact-operation save path). Opens the review
+// and confirms when quantities are valid; otherwise the review shows the refusal.
+async function saveBinCount() {
+  fireEvent.click(await ux11Screen.findByRole('button', { name: 'Review & Complete Bin' }));
+  const dialog = ux11Screen.queryByRole('dialog');
+  if (dialog) fireEvent.click(ux11Within(dialog).getByRole('button', { name: /^Confirm & / }));
+}

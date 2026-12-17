@@ -24,6 +24,7 @@
 // deterministically.
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { screen as ux11Screen, within as ux11Within } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import WmsOperationsPage from 'pages/ft2-pages/WmsOperationsPage';
 import WmsModuleFT2 from '../../../../modules/wms/src/ui/pages/WmsModuleFT2';
@@ -155,8 +156,8 @@ function LocationProbe() {
 
 const countSessionVisible = () =>
   screen.queryByPlaceholderText('Scan bin barcode') !== null ||
-  screen.queryByPlaceholderText('Scan product barcode') !== null ||
-  screen.queryByRole('button', { name: 'Complete bin' }) !== null;
+  screen.queryByPlaceholderText('Scan barcode or search products') !== null ||
+  screen.queryByRole('button', { name: 'Review & Complete Bin' }) !== null;
 
 const settle = async () => {
   for (let i = 0; i < 5; i += 1) {
@@ -205,7 +206,8 @@ describe('GH-1191 — completed Opening Inventory bin exits to the ordinary WMS 
 
     fireEvent.change(binInput, { target: { value: OPENING_BIN } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm bin' }));
-    const completeBin = await screen.findByRole('button', { name: 'Complete bin' });
+    // SF-L2.8 UX-11: Review & Complete Bin -> Confirm & Complete (final bin).
+    const completeBin = await screen.findByRole('button', { name: 'Review & Complete Bin' });
     await settle();
     const fetchesBeforeExit = linesFetches();
 
@@ -215,7 +217,7 @@ describe('GH-1191 — completed Opening Inventory bin exits to the ordinary WMS 
     expect(post).not.toHaveBeenCalledWith(`/api/v1/wms/recount-tasks/${TASK_ID}/opening-complete`);
     const confirmDialog = await screen.findByRole('dialog');
     expect(within(confirmDialog).getByText(/can't change them after completing/)).toBeInTheDocument();
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Complete bin' }));
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Confirm & Complete' }));
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(`/api/v1/wms/recount-tasks/${TASK_ID}/opening-complete`)
     );
@@ -348,14 +350,87 @@ describe('OC04 real page opening save recovery wiring', () => {
     render(<MemoryRouter initialEntries={[`/wms?countTaskId=${TASK_ID}&warehouseFocus=count`]}><WmsOperationsPage /></MemoryRouter>, { wrapper: alertsQueryWrapper() });
     const bin = await screen.findByPlaceholderText('Scan bin barcode');
     fireEvent.change(bin, { target: { value: OPENING_BIN } }); fireEvent.keyDown(bin, { key: 'Enter' });
-    await screen.findByPlaceholderText('Scan product barcode');
+    await screen.findByPlaceholderText('Scan barcode or search products');
     // Zero is also an exact count operation and exercises the real adapter without product lookup.
-    fireEvent.click(screen.getByRole('button', { name: 'None here' }));
+    // SF-L2.8 QTY-01: opening "None here" is superseded by an explicit inline 0 + Save Bin Count.
+    fireEvent.change(screen.getByRole('textbox', { name: 'Quantity counted for Reviewer product' }), { target: { value: '0' } });
+    await saveBinCount();
     expect(await screen.findByText('Count confirmed.')).toBeInTheDocument();
     const writes = post.mock.calls.filter(([url]) => url.endsWith('/count'));
     expect(writes).toHaveLength(1);
-    expect(writes[0][1]).toMatchObject({ counted_quantity: 0, count_method: 'unit_scan', claim_generation: generation });
+    expect(writes[0][1]).toMatchObject({ counted_quantity: 0, count_method: 'bin_quantity', claim_generation: generation });
     expect(localStorage.getItem('sf:recount-pending:v1:47:7')).toBeNull();
     expect(mockWms.refreshRecountTasks).toHaveBeenCalled();
   });
 });
+
+// L2.8 OC-05 — with another location waiting for this operator, completing a
+// location continues into it through the page's own orchestration instead of
+// exiting. The next session is a fresh mount on the next frozen task, starts
+// at its Brief (claim stays the server's authority) and the URL follows it.
+describe('L28-OC-05 real page continues to the next opening location', () => {
+  // SF-L2.8 UX-11 supersedes the "Continue to" click and the next Brief:
+  // Confirm & Continue completes, re-reads progress, then claims the next task
+  // through the normal claim endpoint. The completed task is not re-entered.
+  it('Confirm & Continue completes, then claims and opens PICK-02 without re-establishing the completed one', async () => {
+    const NEXT_TASK = '5a8e1c2d-7b3f-4c6a-9d10-2f4e6a8b0c12';
+    const nextTask = openingTask({
+      recount_task_id: NEXT_TASK, label: 'CNT-47-0002', status: 'dispatched', claimed_by: null,
+      claimed_at: null, claim_generation: null, line_count: 0, counted_count: 0, scope_location_code: 'PICK-02',
+    });
+    const bin = (id: string, code: string, status: string, claimedBy: number | null) => ({
+      recount_task_id: id, warehouse_id: 'wh-47', location_code: code, status,
+      progress_state: status === 'committed' ? 'complete' : claimedBy ? 'in_progress' : 'not_started',
+      assigned_to: ME, claimed_by: claimedBy,
+    });
+    mockWms = {
+      ...mockWms,
+      recountTasks: [openingTask(), nextTask],
+      openingInventory: { progress: {
+        bootstrap_model: 'reconcile_opening_expectation_v2', reconciliation_required: true, started_at: null,
+        state: 'counting', total_bins: 2, complete_bins: 0, in_progress_bins: 1, needs_review_bins: 0,
+        not_started_bins: 1, remaining_bins: 2, progress_pct: 0, all_bins_settled: false,
+        difference_count: 0, differences: [],
+        bins: [bin(TASK_ID, OPENING_BIN, 'claimed', ME), bin(NEXT_TASK, 'PICK-02', 'dispatched', null)],
+      }, cutover: null, shopify_synced_at: null },
+    };
+
+    render(
+      <MemoryRouter initialEntries={[`/wms?countTaskId=${TASK_ID}&warehouseFocus=count`]}>
+        <WmsOperationsPage />
+        <LocationProbe />
+      </MemoryRouter>, { wrapper: alertsQueryWrapper() });
+
+    const binInput = await screen.findByPlaceholderText('Scan bin barcode');
+    fireEvent.change(binInput, { target: { value: OPENING_BIN } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm bin' }));
+    expect(await screen.findByText(/Location 1 of 2/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Review & Complete Bin' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm & Continue' }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(`/api/v1/wms/recount-tasks/${TASK_ID}/opening-complete`));
+
+    // Progress is re-read after completion; the completed task is not re-entered.
+    expect(mockWms.refetchOpeningInventory).toHaveBeenCalled();
+    await waitFor(() => expect(new URLSearchParams(search).get('countTaskId')).toBe(NEXT_TASK));
+    // Continuous counting claims through the server's claim authority, once,
+    // without showing the Brief CTA.
+    await waitFor(() => expect(post.mock.calls.filter(([url]) => String(url).includes(`/recount-tasks/${NEXT_TASK}/claim`))).toHaveLength(1));
+    // This fixture has no claimed-task readback, so ownership verification fails
+    // and the Brief is offered as the safe retry: no second automatic claim, and
+    // the completed bin is never completed twice.
+    expect(await screen.findByRole('button', { name: /Claim & Start Count/i })).toBeInTheDocument();
+    await settle();
+    expect(post.mock.calls.filter(([url]) => String(url).includes(`/recount-tasks/${NEXT_TASK}/claim`))).toHaveLength(1);
+    expect(post.mock.calls.filter(([url]) => String(url).endsWith(`/recount-tasks/${TASK_ID}/opening-complete`))).toHaveLength(1);
+  });
+});
+
+// SF-L2.8 UX-11: Save Bin Count is superseded by Review & Complete Bin ->
+// Confirm & Continue/Complete (same exact-operation save path). Opens the review
+// and confirms when quantities are valid; otherwise the review shows the refusal.
+async function saveBinCount() {
+  fireEvent.click(await ux11Screen.findByRole('button', { name: 'Review & Complete Bin' }));
+  const dialog = ux11Screen.queryByRole('dialog');
+  if (dialog) fireEvent.click(ux11Within(dialog).getByRole('button', { name: /^Confirm & / }));
+}

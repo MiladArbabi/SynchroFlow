@@ -29,6 +29,16 @@ import { requireAuthStrict } from '@lasyncro/backend-core/middleware/requireAuth
 import { EntitlementsService } from '@lasyncro/backend-core/services/entitlements.service.js';
 import { requireShopContextForUser } from '@lasyncro/backend-core/services/shop-resolution.service.js';
 import { registerWebhooksForShop } from '../../services/shopify/shopifyWebhook.service.js';
+import {
+  acquireShopifyOnlineIdentity,
+  authenticateShopifyFounder,
+  type FounderDecision,
+  type ShopifyOnlineIdentity,
+} from '../../services/shopify/shopifyFounderAuthentication.service.js';
+import {
+  bindingCookieName, bindingCookieOptions, browserBindingMatches,
+  createShopifySessionHandoff, handoffCookieName, handoffCookieOptions, newBrowserBinding,
+} from '../../services/shopify/shopifySessionHandoff.service.js';
 import { modulesForTier, flagsForTier } from '@lasyncro/commercial-policy';
 import { audit } from '../../utils/audit.js';
 import { rateLimit } from '../../utils/rateLimit.js';
@@ -253,6 +263,42 @@ export const initiateOAuth = async (req: Request, res: Response) => {
 /**
  * Maps technical Shopify error codes to user-friendly messages.
  */
+// SF-L2-OAUTH-RECOVERY-001: presentation only; never grants authority.
+type ShopifyRecoveryFlow = 'install' | 'reconnect' | 'launch';
+
+function redirectShopifyRecovery(
+  res: Response,
+  reason: string,
+  flow: ShopifyRecoveryFlow,
+) {
+  const url = new URL('/login', process.env.FRONTEND_URL!);
+  url.searchParams.set('connect', 'error');
+  url.searchParams.set('reason', reason);
+  url.searchParams.set('flow', flow);
+  res.set('Cache-Control', 'no-store');
+  res.set('Referrer-Policy', 'no-referrer');
+  return res.redirect(url.toString());
+}
+
+function shopifyRecoveryResponse(
+  req: Request,
+  res: Response,
+  reason: string,
+  flow: ShopifyRecoveryFlow,
+  status: number,
+  body: { error: string; retryable?: boolean } | string,
+) {
+  const browser = req.get('accept')?.split(',').some(
+    value => value.split(';')[0].trim().toLowerCase() === 'text/html',
+  ) && req.accepts('html');
+
+  return browser
+    ? redirectShopifyRecovery(res, reason, flow)
+    : typeof body === 'string'
+      ? res.status(status).send(body)
+      : res.status(status).json(body);
+}
+
 export const getHumanReadableError = (shopifyError: string, description: string): string => {
   const errorMap: Record<string, string> = {
     'access_denied': 'Authorization was canceled. Please try again and approve the installation.',
@@ -271,6 +317,119 @@ export const getHumanReadableError = (shopifyError: string, description: string)
   
   return errorMap[shopifyError] || description || 'An unknown error occurred during installation.';
 };
+
+/**
+ * SF-L2-SHOPIFY-LAUNCH-IDENTITY-001 — online (per-user) authorization.
+ * The state is bound to no LaSyncro user: Shopify's signed associated_user
+ * decides identity after the callback.
+ */
+async function issueShopifyOnlineAuthorization(
+  res: Response,
+  shopDomain: string,
+  purpose: 'online_install' | 'online_launch',
+): Promise<string> {
+  const shopifyApiKey = process.env.SHOPIFY_API_KEY;
+  if (!shopifyApiKey) throw new Error('SHOPIFY_API_KEY_MISSING');
+  const state = crypto.randomBytes(16).toString('hex');
+  const binding = newBrowserBinding();
+  await systemQuery(db('integration_oauth_states')
+    .whereNull('user_id').andWhere({ platform: 'shopify', shop_domain: shopDomain })
+    .andWhere('expires_at', '<', new Date()).delete());
+  await systemQuery(db('integration_oauth_states').insert({
+    user_id: null,
+    platform: 'shopify',
+    state,
+    shop_domain: shopDomain,
+    install_source: 'app_store',
+    purpose,
+    // SF-L2-SHOPIFY-SESSION-HANDOFF-001 (SH-09): bound to this browser by its own cookie.
+    browser_binding_hash: binding.hash,
+    expires_at: new Date(Date.now() + 10 * 60 * 1000),
+  }));
+  res.cookie(bindingCookieName(state), binding.value, bindingCookieOptions());
+  const redirectUri = `${process.env.API_URL}/api/v1/integrations/oauth/callback/shopify`;
+  return `https://${shopDomain}/admin/oauth/authorize`
+    + `?client_id=${shopifyApiKey}`
+    + `&scope=${encodeURIComponent(SHOPIFY_REQUIRED_SCOPE_STRING)}`
+    + `&redirect_uri=${encodeURIComponent(redirectUri)}`
+    + `&state=${state}`
+    + '&grant_options[]=per-user';
+}
+
+/** Online callback: verify the founder, then issue a session capped at verified_until. */
+async function completeShopifyFounderAuthentication(
+  req: Request,
+  res: Response,
+  input: { shopDomain: string; code: string; purpose: 'online_install' | 'online_launch' },
+) {
+  const deny = (reason: string, metadata: Record<string, unknown> = {}) => {
+    audit({ level: 'SECURITY', event: 'shopify_founder_authentication_denied',
+      metadata: { reason, purpose: input.purpose, ...metadata } });
+    const guidance = reason === 'FOUNDER_LINKAGE_REQUIRED' ? '&reason=owner_linkage'
+      : ['BROWSER_BINDING_MISMATCH', 'ONLINE_IDENTITY_UNVERIFIABLE'].includes(reason)
+        ? '&reason=relaunch' : '';
+    return res.redirect(`${process.env.FRONTEND_URL}/login?connect=access_denied${guidance}`);
+  };
+
+  let identity: ShopifyOnlineIdentity;
+  try {
+    identity = await acquireShopifyOnlineIdentity(input.shopDomain, input.code);
+  } catch {
+    return deny('ONLINE_IDENTITY_UNVERIFIABLE');
+  }
+
+  let decision: FounderDecision;
+  try {
+    decision = await authenticateShopifyFounder({
+      shopDomain: input.shopDomain, purpose: input.purpose, user: identity.user,
+    });
+  } catch {
+    console.error('[OAuth] Founder authentication failed', { message: 'Shopify founder authentication failed' });
+    return shopifyRecoveryResponse(
+      req, res, 'relaunch',
+      input.purpose === 'online_launch' ? 'launch' : 'install',
+      500, { error: 'Failed to verify Shopify founder' },
+    );
+  }
+  if (decision.kind === 'DENIED') {
+    return deny(decision.reason, { shopId: decision.shopId, shopifyUserId: identity.user.id });
+  }
+
+  try {
+    const context = await requireShopContextForUser(decision.userId);
+    if (context.shopId !== decision.shopId || context.role !== 'owner') {
+      return deny('FOUNDER_MEMBERSHIP_INACTIVE', { shopId: decision.shopId, shopifyUserId: identity.user.id });
+    }
+    // SF-L2-SHOPIFY-SESSION-HANDOFF-001: no tokens here. A single-use handoff is
+    // exchanged by the browser (same origin) and only then are tokens minted.
+    const handoff = await createShopifySessionHandoff({
+      shopId: decision.shopId, userId: decision.userId, verifiedUntil: identity.verifiedUntil,
+    });
+
+    // GH-1132 — billing entry reflects effective LOCAL post-reconciliation
+    // state; only 'canceled' (no plan, no valid trial) goes to hosted pricing.
+    const subscription = await withTenant(decision.shopId, (trx) =>
+      trx('shop_subscriptions').where({ shop_id: decision.shopId }).first('status'));
+    const requiresBillingEntry = subscription?.status === 'canceled';
+
+    audit({ level: 'INFO', event: 'shopify_founder_authenticated', userId: decision.userId,
+      shopId: decision.shopId, metadata: { purpose: input.purpose } });
+
+    res.cookie(handoffCookieName(handoff.handoffId), handoff.value, handoffCookieOptions(handoff.maxAgeMs));
+    // The non-secret correlation id selects this tab's cookie; it never authorizes alone.
+    const redirectParams = new URLSearchParams({ connect: 'app_store', handoff: handoff.handoffId });
+    if (requiresBillingEntry) redirectParams.set('billing_entry', 'required');
+    const redirectPath = requiresBillingEntry ? '/settings/billing' : '/';
+    return res.redirect(`${process.env.FRONTEND_URL}${redirectPath}?${redirectParams.toString()}`);
+  } catch {
+    console.error('[OAuth] Founder session issuance failed', { message: 'Shopify founder session issuance failed' });
+    return shopifyRecoveryResponse(
+      req, res, 'relaunch',
+      input.purpose === 'online_launch' ? 'launch' : 'install',
+      500, { error: 'Failed to issue Shopify founder session' },
+    );
+  }
+}
 
 export const handleOAuthCallback = async (req: Request, res: Response) => {
   const { platform } = req.params as { platform: string };
@@ -369,6 +528,8 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
       userId: number;
       shopDomain: string | null;
       installSource: 'app_store' | 'reconnect' | null;
+      purpose: 'offline' | 'online_install' | 'online_launch';
+      browserBound: boolean;
     };
 
   try {
@@ -410,6 +571,14 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
         throw new Error('OAUTH_STATE_EXPIRED');
       }
 
+      // SH-09: an online state completes only in the browser that started it. A foreign
+      // browser (login CSRF) neither burns the state nor proceeds.
+      const purpose = (row.purpose ?? 'offline') as 'offline' | 'online_install' | 'online_launch';
+      if (purpose !== 'offline'
+        && !browserBindingMatches(req.cookies?.[bindingCookieName(state)], row.browser_binding_hash)) {
+        return { userId: row.user_id, shopDomain: row.shop_domain, installSource: null, purpose, browserBound: false };
+      }
+
       // Only authenticated, shop-bound success callbacks burn the locked state.
       // A signed denial safely redirects without invalidating a pending install.
       if (!error) {
@@ -422,6 +591,8 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
         userId: row.user_id,
         shopDomain: row.shop_domain,
         installSource: (row.install_source ?? null) as 'app_store' | 'reconnect' | null,
+        purpose,
+        browserBound: true,
       };
     });
   } catch (err: any) {
@@ -443,11 +614,20 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
     return res.status(403).json({ error: reason });
   }
 
+  const recoveryFlow: ShopifyRecoveryFlow =
+    oauthContext.installSource === 'reconnect' ? 'reconnect'
+      : oauthContext.purpose === 'online_launch' ? 'launch'
+      : 'install';
+
   if (error) {
-    const redirectUrl = new URL(`${process.env.FRONTEND_URL}/`);
-    redirectUrl.searchParams.append('connect', 'error');
-    redirectUrl.searchParams.append('message', getHumanReadableError(error, error_description || ''));
-    return res.redirect(redirectUrl.toString());
+    return redirectShopifyRecovery(
+      res,
+      !oauthContext.browserBound ? 'relaunch'
+        : error === 'access_denied' ? 'authorization_cancelled'
+        : error === 'invalid_scope' ? 'permissions_required'
+        : 'connection_failed',
+      recoveryFlow,
+    );
   }
 
     console.info('[OAuth] State validated — starting token exchange', {
@@ -462,6 +642,20 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
 
   if (platform !== 'shopify') {
     return res.status(400).json({ error: 'Unsupported platform' });
+  }
+
+  // SF-L2-SHOPIFY-LAUNCH-IDENTITY-001: an online state authenticates a person;
+  // it never acquires, replaces or refreshes the offline credential.
+  if (oauthContext.purpose !== 'offline') {
+    res.clearCookie(bindingCookieName(state), { ...bindingCookieOptions(), maxAge: undefined });
+    if (!oauthContext.browserBound) {
+      audit({ level: 'SECURITY', event: 'shopify_founder_authentication_denied',
+        metadata: { reason: 'BROWSER_BINDING_MISMATCH', purpose: oauthContext.purpose } });
+      return res.redirect(`${process.env.FRONTEND_URL}/login?connect=access_denied&reason=relaunch`);
+    }
+    return completeShopifyFounderAuthentication(req, res, {
+      shopDomain: oauthContext.shopDomain!, code, purpose: oauthContext.purpose,
+    });
   }
 
   // Resolve only the consumed state's user membership before any Shopify acquisition.
@@ -483,7 +677,7 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
       shopId, shopDomain: oauthContext.shopDomain!, now: new Date(),
     });
     if (preparation.kind === 'REFRESH_IN_PROGRESS' || preparation.kind === 'RETRYABLE') {
-      return res.status(409).json({ error: 'SHOPIFY_RECONNECT_IN_PROGRESS', retryable: true });
+      return shopifyRecoveryResponse(req, res, 'connection_in_progress', recoveryFlow, 409, { error: 'SHOPIFY_RECONNECT_IN_PROGRESS', retryable: true });
     }
     if (preparation.kind === 'RECONNECT_PREPARED') {
       reconnect = preparation;
@@ -499,7 +693,7 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
     }
   } catch (err) {
     console.error('[OAuth] Credential preparation failed', { message: 'Shopify credential preparation failed' });
-    return res.status(500).json({ error: 'Failed to prepare Shopify integration' });
+    return shopifyRecoveryResponse(req, res, 'connection_failed', recoveryFlow, 500, { error: 'Failed to prepare Shopify integration' });
   }
 
   let acquisition: ShopifyOAuthAcquisition;
@@ -516,7 +710,7 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
         } });
       } catch (cleanupError) {
         console.error('[OAuth] Reconnect cleanup failed', { message: 'Shopify reconnect cleanup failed' });
-        return res.status(500).json({ error: 'Failed to settle Shopify integration' });
+        return shopifyRecoveryResponse(req, res, 'outcome_unconfirmed', recoveryFlow, 500, { error: 'Failed to settle Shopify integration' });
       }
     }
     // OBS-162B-2: an incomplete Shopify grant is a permissions problem, not a
@@ -535,20 +729,21 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
             : {}),
         },
       });
-      return res
-        .status(403)
-        .json({ error: 'Shopify did not grant all required permissions' });
+      return shopifyRecoveryResponse(
+        req, res, 'permissions_required', recoveryFlow, 403,
+        { error: 'Shopify did not grant all required permissions' },
+      );
     }
 
     if (err instanceof ShopifyOAuthAcquisitionError && err.kind === 'SHOP_IDENTITY_FAILURE') {
       console.warn('[OAuth] Failed to fetch Shopify currency/identity/GID', err.diagnostics);
-      return res.status(502).json({ error: 'Failed to verify Shopify shop identity' });
+      return shopifyRecoveryResponse(req, res, recoveryFlow === 'reconnect' ? 'outcome_unconfirmed' : 'connection_failed', recoveryFlow, 502, { error: 'Failed to verify Shopify shop identity' });
     }
 
     console.error('[OAuth] Token exchange failed',
       err instanceof ShopifyOAuthAcquisitionError
         ? err.diagnostics : { message: 'Shopify OAuth acquisition failed' });
-    return res.status(502).json({ error: 'Failed to exchange OAuth token' });
+    return shopifyRecoveryResponse(req, res, recoveryFlow === 'reconnect' ? 'outcome_unconfirmed' : 'connection_failed', recoveryFlow, 502, { error: 'Failed to exchange OAuth token' });
   }
 
   const shopBaseCurrency = acquisition.shopIdentity.currencyCode ?? 'USD';
@@ -568,7 +763,7 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
         ...reconnect, credentials: acquisition, recoveryStateHash,
       });
       if (completion.kind === 'STALE_RESULT') {
-        return res.status(409).json({ error: 'SHOPIFY_RECONNECT_STALE', retryable: true });
+        return shopifyRecoveryResponse(req, res, 'outcome_unconfirmed', recoveryFlow, 409, { error: 'SHOPIFY_RECONNECT_STALE', retryable: true });
       }
       if (completion.kind !== 'RECONNECTED') throw new Error('SHOPIFY_RECONNECT_EXECUTOR_REJECTED');
       result = { integration: completion.integration, shopId };
@@ -838,18 +1033,6 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
       });
     }
 
-    // GH-1132 — the redirect's billing-entry decision must reflect effective
-    // LOCAL post-reconciliation state, not the raw Partner API planHandle.
-    // A fresh install (or a preserved app-granted Growth trial) has
-    // planHandle=null yet must NOT be sent to hosted pricing. Read fresh
-    // rather than captured out of the reconciliation closure above, so this
-    // reflects exactly what was just committed.
-    const effectiveLocalSubscription = await withTenant(result.shopId, (trx) =>
-      trx('shop_subscriptions')
-        .where({ shop_id: result.shopId })
-        .first('tier', 'status', 'billing_provider', 'trial_ends_at')
-    );
-
     // 🔒 Security invariants
     if (!oauthContext.userId) {
       throw new Error('OAUTH_INVARIANT_VIOLATION: missing userId');
@@ -859,29 +1042,8 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
       throw new Error('OAUTH_INVARIANT_VIOLATION: missing shop domain');
     }
 
-    // 🔐 Issue fresh auth tokens (OAuth = login)
-    let authTokens: { accessToken: any; refreshToken: any };
-
     try {
-     const shopContext = await requireShopContextForUser(oauthContext.userId);
-      authTokens = await issueAuthTokens({
-        userId: oauthContext.userId,
-        shopId: result.shopId,
-        actorType: 'shop_user',
-        authProvider: 'shopify',
-        shopRoles: [shopContext.role],
-        scopes: [],
-        tokenVersion: 1,
-      });
-      } catch (err) {
-        console.error('[OAuth] Token issuance invariant failed', err);
-        throw new Error('OAUTH_FATAL: auth token issuance failed');
-      }
-  
-    const { accessToken: userJwt, refreshToken } = authTokens;
-
-    try {
-      await registerWebhooksForShop(result.shopId);
+      await registerWebhooksForShop(result.shopId, { trigger: 'oauth' });
     } catch (webhookErr) {
       // Retain only known credential-state messages; unexpected errors may carry secrets.
       const message = webhookErr instanceof Error &&
@@ -910,35 +1072,15 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
       },
     });
 
-    // Set rotated refresh token cookie
-    res.cookie('refreshToken', refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
-
-    const connectParam = oauthContext.installSource === 'app_store' ? 'app_store' : 'success';
-    // GH-1132 — 'canceled' is the only effective local state with no
-    // Growth-trial or real-plan access: no active Shopify plan and no valid
-    // local onboarding trial (never granted, already expired, or already
-    // superseded). 'trialing' (fresh or preserved trial) and 'active' (real
-    // Shopify plan) must never be sent to hosted pricing.
-    const requiresBillingEntry =
-      oauthContext.installSource === 'app_store' &&
-      effectiveLocalSubscription?.status === 'canceled';
-    const redirectPath = requiresBillingEntry ? '/settings/billing' : '/';
-    const redirectParams = new URLSearchParams({
-      connect: connectParam,
-      token: userJwt,
-    });
-    if (requiresBillingEntry) {
-      redirectParams.set('billing_entry', 'required');
+    // SF-L2-SHOPIFY-LAUNCH-IDENTITY-001: the offline grant proves the shop
+    // authorized the app, not who is at the keyboard. It never issues a
+    // session. App Store entry continues to the online per-user grant; an
+    // authenticated reconnect returns to the caller's existing session.
+    if (oauthContext.installSource === 'app_store') {
+      const authorizationUrl = await issueShopifyOnlineAuthorization(res, oauthContext.shopDomain!, 'online_install');
+      return res.redirect(authorizationUrl);
     }
-
-    return res.redirect(
-      `${process.env.FRONTEND_URL}${redirectPath}?${redirectParams.toString()}`
-    );
+    return res.redirect(`${process.env.FRONTEND_URL}/?connect=success`);
   } catch (err) {
     if (reconnect && !reconnectFinalized) {
       // Issuance already happened. Cleanup must never restore predecessor ACTIVE.
@@ -949,7 +1091,7 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
       }
     }
     console.error('[OAuth] Integration persistence failed', { message: 'Shopify integration persistence failed' });
-    return res.status(500).json({ error: 'Failed to finalize integration' });
+    return shopifyRecoveryResponse(req, res, 'outcome_unconfirmed', recoveryFlow, 500, { error: 'Failed to finalize integration' });
   }
 }
 
@@ -1000,7 +1142,10 @@ export const handleShopifyInstall = async (req: Request, res: Response) => {
   const secret = process.env.SHOPIFY_API_SECRET;
   if (!secret) {
     console.error('[shopify-install] SHOPIFY_API_SECRET not set');
-    return res.status(500).send('Server configuration error');
+    return shopifyRecoveryResponse(
+      req, res, 'configuration_unavailable', 'install',
+      500, 'Server configuration error',
+    );
   }
 
   // HMAC validation — exclude hmac param, sort remaining, digest with app secret
@@ -1036,12 +1181,26 @@ export const handleShopifyInstall = async (req: Request, res: Response) => {
   // Replay protection — 5-minute timestamp window
   const ts = parseInt(timestamp, 10);
   if (isNaN(ts) || Math.abs(Date.now() / 1000 - ts) > 300) {
-    return res.status(401).send('Request timestamp expired');
+    return shopifyRecoveryResponse(
+      req, res, 'installation_expired', 'install',
+      401, 'Request timestamp expired',
+    );
+  }
+
+  const shopifyApiKey = process.env.SHOPIFY_API_KEY;
+  if (!shopifyApiKey) {
+    return shopifyRecoveryResponse(
+      req, res, 'configuration_unavailable', 'install',
+      500, 'Server configuration error',
+    );
   }
 
   const shopDomain = normalizeShopDomain(shop.toLowerCase());
   const ghostEmail = `shopify-install+${shopDomain}@lasyncro.internal`;
   let userId: number;
+  // SF-L2-SHOPIFY-LAUNCH-IDENTITY-001: an Admin launch on an installation with
+  // an ACTIVE offline credential needs only the online identity grant.
+  let onlineLaunch = false;
 
   try {
     userId = await systemTransaction(async (trx) => {
@@ -1081,10 +1240,26 @@ export const handleShopifyInstall = async (req: Request, res: Response) => {
           .onConflict('shop_id')
           .ignore();
 
+        const activeInstallation = await trx('shopify_app_installations as i')
+          .join('shopify_admin_credentials as c', function joinActiveCredential() {
+            this.on('c.installation_id', '=', 'i.id').andOn('c.shop_id', '=', 'i.shop_id');
+          })
+          .where({ 'i.shop_id': shopId, 'i.shop_domain': shopDomain })
+          .whereNull('i.uninstalled_at')
+          .andWhere('c.credential_state', 'ACTIVE')
+          // SF-L2-SHOPIFY-LAUNCH-IDENTITY-001: only a live offline credential is a
+          // launch; an expired one keeps the canonical GH-979 offline reinstall.
+          .andWhere(function liveAccess() {
+            this.whereNull('c.access_expires_at').orWhere('c.access_expires_at', '>', trx.raw('pg_catalog.now()'));
+          })
+          .first('i.id');
+        onlineLaunch = !!activeInstallation;
+
         console.info('[shopify-install] Reinstall detected', {
           shopDomain,
           shopId,
           userId: owners[0].user_id,
+          onlineLaunch,
         });
         return Number(owners[0].user_id);
       }
@@ -1298,7 +1473,24 @@ export const handleShopifyInstall = async (req: Request, res: Response) => {
   } catch {
     // Database errors may include failed-row data; do not log credential material.
     console.error('[shopify-install] Failed to resolve/create user', { shopDomain });
-    return res.status(500).send('Installation error — please try again');
+    return shopifyRecoveryResponse(
+      req, res, 'connection_failed', 'install',
+      500, 'Installation error — please try again',
+    );
+  }
+
+  if (onlineLaunch) {
+    try {
+      const authorizationUrl = await issueShopifyOnlineAuthorization(res, shopDomain, 'online_launch');
+      audit({ level: 'INFO', event: 'shopify_launch_initiated', metadata: { shopDomain } });
+      return res.redirect(authorizationUrl);
+    } catch {
+      console.error('[shopify-install] Failed to seed online launch state', { shopDomain });
+      return shopifyRecoveryResponse(
+      req, res, 'connection_failed', 'install',
+      500, 'Installation error — please try again',
+    );
+    }
   }
 
   // Seed OAuth state with install_source: 'app_store'
@@ -1323,16 +1515,15 @@ export const handleShopifyInstall = async (req: Request, res: Response) => {
         expires_at: expiresAt,
       })
     );
-  } catch (err) {
-    console.error('[shopify-install] Failed to seed OAuth state', { shopDomain, userId, err });
-    return res.status(500).send('Installation error — please try again');
+  } catch {
+    console.error('[shopify-install] Failed to seed OAuth state', { shopDomain, userId });
+    return shopifyRecoveryResponse(
+      req, res, 'connection_failed', 'install',
+      500, 'Installation error — please try again',
+    );
   }
 
   // Redirect directly to Shopify OAuth — no frontend step for App Store installs
-  const shopifyApiKey = process.env.SHOPIFY_API_KEY;
-  if (!shopifyApiKey) {
-    return res.status(500).send('Server configuration error');
-  }
 
   const redirectUri = `${process.env.API_URL}/api/v1/integrations/oauth/callback/shopify`;
 

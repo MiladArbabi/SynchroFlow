@@ -66,7 +66,9 @@ export type AuditActionType =
   | 'recount_line_review'
   | 'recount_commit'
   // RECOUNT-CLAIM-ABANDONED-131: owner/admin explicit ownership recovery.
-  | 'recount_reassign';
+  | 'recount_reassign'
+  // GH-1372: owner/admin opening-count correction or scope extension.
+  | 'opening_inventory_supplement';
 export type AuditEntityType =
   | 'receive_job'
   | 'stow_task'

@@ -94,7 +94,8 @@ const PARTNER_GRAPHQL_URL = 'https://partners.shopify.com/123/api/2026-07/graphq
 const realFetch = global.fetch;
 let billingFetch: jest.Mock;
 const fixtureShops = new Map<string, number>();
-const adminUrl = (domain: string) => `https://${domain}/admin/api/2024-01/graphql.json`;
+// SF-L2-SHOPIFY-WEBHOOK-RELIABILITY-001 WR-04: canonical Admin API version (shopify.app.toml).
+const adminUrl = (domain: string) => `https://${domain}/admin/api/2026-04/graphql.json`;
 let rejectAdminForShop: number | undefined;
 let adminObservations: { url: string; canonicalAccess: boolean }[];
 let savedAppBaseUrl: string | undefined;
@@ -312,6 +313,19 @@ async function d07Fixture() {
   const query = d07SignedQuery({ code: 'd07-synthetic-code', state, shop: shopDomain,
     timestamp: String(Math.floor(Date.now() / 1000)) });
   return { ...fixture, state, query };
+}
+
+
+// SF-L2-SHOPIFY-LAUNCH-IDENTITY-001: the offline grant never issues a session; an
+// App Store install continues to the per-user grant, which authenticates the founder.
+function expectPerUserHandoff(res: { headers: Record<string, any>; body?: any }, shopDomain: string) {
+  const location = new URL(String(res.headers.location));
+  expect(location.origin).toBe(`https://${shopDomain}`);
+  expect(location.pathname).toBe('/admin/oauth/authorize');
+  expect(location.searchParams.getAll('grant_options[]')).toEqual(['per-user']);
+  expect(location.searchParams.get('token')).toBeNull();
+  expect(res.body?.token ?? res.body?.accessToken ?? null).toBeNull();
+  expect(((res.headers['set-cookie'] ?? []) as string[]).filter(c => c.startsWith('refreshToken='))).toHaveLength(0);
 }
 
 function d07SessionEffects(res: request.Response) {
@@ -549,6 +563,11 @@ describe('SHOP-REVIEW-OAUTH-REGRESSION-162 — OAuth callback (provider-mocked, 
       adminObservations.push({ url: href,
         canonicalAccess: !!credential && access === decrypt(credential.access_token_encrypted, 'shopify.dev') });
       if (rejectAdminForShop === shopId) throw new Error('A13_SYNTHETIC_WEBHOOK_PROVIDER_FAILURE');
+      // WR-01: registration reads the shop's subscriptions first (none here), then creates.
+      if (!/webhookSubscriptionCreate/.test(String(JSON.parse(String(init.body)).query))) {
+        return { ok: true, status: 200, json: async () => ({ data: { webhookSubscriptions: {
+          nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } }) };
+      }
       return {
         ok: true,
         status: 200,
@@ -585,7 +604,7 @@ describe('SHOP-REVIEW-OAUTH-REGRESSION-162 — OAuth callback (provider-mocked, 
         expect(fixtureShops.has(href)).toBe(true);
         const init = call[1] as RequestInit;
         expect(init.method).toBe('POST');
-        expect(JSON.parse(String(init.body)).query).toContain('webhookSubscriptionCreate');
+        expect(JSON.parse(String(init.body)).query).toMatch(/\bwebhookSubscription(s|Create)\b/);
       }
     }
     const adminCalls = billingFetch.mock.calls.filter(call => String(call[0]) !== PARTNER_GRAPHQL_URL);
@@ -722,17 +741,130 @@ describe('SHOP-REVIEW-OAUTH-REGRESSION-162 — OAuth callback (provider-mocked, 
     expect(billingFetch.mock.calls.length).toBe(billingCallsBefore);
   });
 
+
+  // SF-L2-OAUTH-RECOVERY-001 RED
+  it.each([
+    ['access_denied', 'authorization_cancelled'],
+    ['unknown_provider_error', 'connection_failed'],
+  ])('OR-01/05: browser denial %s receives safe recovery guidance',
+    async (error, reason) => {
+      const fixture = await d07Fixture();
+      const before = await d07Authority(fixture.shopId);
+      const { code: _code, ...query } = fixture.query;
+      programAxios({});
+
+      const res = await d07Callback(d07SignedQuery({
+        ...query,
+        error,
+        error_description: 'SENSITIVE_PROVIDER_DESCRIPTION',
+      })).set('Accept', 'text/html');
+
+      expect(res.status).toBe(302);
+      const location = new URL(String(res.headers.location));
+      expect(location.origin).toBe(new URL(process.env.FRONTEND_URL!).origin);
+      expect(location.searchParams.get('connect')).toBe('error');
+      expect(location.searchParams.get('reason')).toBe(reason);
+      expect(location.searchParams.get('message')).toBeNull();
+      expect(location.href).not.toContain('SENSITIVE_PROVIDER_DESCRIPTION');
+      expect(isDeepStrictEqual(
+        await d07Authority(fixture.shopId), before
+      )).toBe(true);
+      expect(await oauthStateRows(fixture.state)).toBe(1);
+      expect(axiosPost).not.toHaveBeenCalled();
+      expect(d07SessionEffects(res)).toEqual({
+        redirectToken: null,
+        bodyToken: null,
+        refreshCookies: [],
+      });
+    }
+  );
+
+  it('OR-02/03: browser token failure offers safe recovery without persistence',
+    async () => {
+      const fixture = await d07Fixture();
+      programAxios({
+        token: { reject: new Error('SENSITIVE_TOKEN_FAILURE') },
+      });
+
+      const res = await d07Callback(fixture.query)
+        .set('Accept', 'text/html');
+
+      expect(res.status).toBe(302);
+      const location = new URL(String(res.headers.location));
+      expect(location.origin).toBe(new URL(process.env.FRONTEND_URL!).origin);
+      expect(location.searchParams.get('connect')).toBe('error');
+      expect(location.searchParams.get('reason')).toBe('connection_failed');
+      expect(location.href).not.toContain('SENSITIVE_TOKEN_FAILURE');
+
+      const c = await counts(fixture.shopId);
+      expect(c.integrationsShopify).toBe(0);
+      expect(c.installations).toBe(0);
+      expect(await oauthStateRows(fixture.state)).toBe(0);
+      expect(d07SessionEffects(res).refreshCookies).toHaveLength(0);
+    }
+  );
+
+
+  // L2.5 — signed installation-entry recovery
+  it.each([
+    ['expired', 'installation_expired'],
+    ['configuration', 'configuration_unavailable'],
+  ])('OR: %s installation failure safely guides the browser',
+    async (scenario, reason) => {
+      const shop = `oauth-recovery-${crypto.randomBytes(8).toString('hex')}.myshopify.com`;
+      const query = d07SignedQuery({
+        shop,
+        timestamp: String(Math.floor(Date.now() / 1000)
+          - (scenario === 'expired' ? 600 : 0)),
+      });
+
+      const previous = process.env.SHOPIFY_API_KEY;
+      programAxios({});
+
+      try {
+        if (scenario === 'configuration') {
+          delete process.env.SHOPIFY_API_KEY;
+        }
+
+        const res = await request(app)
+          .get('/api/v1/integrations/shopify/install')
+          .query(query)
+          .set('Accept', 'text/html')
+          .redirects(0);
+
+        expect(res.status).toBe(302);
+        const url = new URL(String(res.headers.location));
+        expect(url.origin).toBe(new URL(process.env.FRONTEND_URL!).origin);
+        expect(url.pathname).toBe('/login');
+        expect(url.searchParams.get('reason')).toBe(reason);
+        expect(url.searchParams.get('token')).toBeNull();
+        expect(url.searchParams.get('message')).toBeNull();
+        expect(url.searchParams.get('shop')).toBeNull();
+        expect(axiosPost).not.toHaveBeenCalled();
+
+        const rows = await systemQuery(db('integration_oauth_states')
+          .where({ platform: 'shopify', shop_domain: shop }));
+        expect(rows).toHaveLength(0);
+
+        const user = await systemQuery(db.raw(
+          'SELECT public.resolve_auth_user_by_email(?) AS value',
+          [`shopify-install+${shop}@lasyncro.internal`],
+        ));
+        expect(user.rows?.[0]?.value).toBeFalsy();
+      } finally {
+        if (previous === undefined) delete process.env.SHOPIFY_API_KEY;
+        else process.env.SHOPIFY_API_KEY = previous;
+      }
+    }
+  );
+
   it('D07: valid signed callback preserves credentials, state burn, sync and session issuance (positive control)', async () => {
     const fixture = await d07Fixture();
     programAxios({ token: tokenOk('d07-valid-access', FULL_GRANT_STRING, 'd07-valid-refresh'),
       graphql: graphqlOk(fixture.shopDomain) });
     const res = await d07Callback(fixture.query);
     expect(res.status).toBe(302);
-    const location = new URL(String(res.headers.location));
-    expect(location.origin).toBe(new URL(process.env.FRONTEND_URL!).origin);
-    expect(location.searchParams.get('connect')).toBe('app_store');
-    expect(location.searchParams.get('token')).toBeTruthy();
-    expect(d07SessionEffects(res).refreshCookies).toHaveLength(1);
+    expectPerUserHandoff(res, fixture.shopDomain);
     expect(await oauthStateRows(fixture.state)).toBe(0);
     const authority = await d07Authority(fixture.shopId);
     expect(authority.integrations).toHaveLength(1);
@@ -779,8 +911,10 @@ describe('SHOP-REVIEW-OAUTH-REGRESSION-162 — OAuth callback (provider-mocked, 
     expect(authority.credentials).toHaveLength(1);
     expect(decrypt(authority.credentials[0].access_token_encrypted, 'shopify.dev')).toBe('reauth-authorized-access');
     expect(decrypt(authority.credentials[0].refresh_token_encrypted, 'shopify.dev')).toBe('reauth-authorized-refresh');
-    expect(d07SessionEffects(res).redirectToken).toBeTruthy();
-    expect(d07SessionEffects(res).refreshCookies).toHaveLength(1);
+    // Reconnect refreshes the offline credential only; the existing session is retained.
+    expect(new URL(String(res.headers.location)).searchParams.get('connect')).toBe('success');
+    expect(d07SessionEffects(res).redirectToken).toBeNull();
+    expect(d07SessionEffects(res).refreshCookies).toHaveLength(0);
     const events = await syncRequestedEvents(fixture.shopId);
     expect(events).toHaveLength(eventsBefore.length + 1);
     expect(await outboxRowsForEvent(fixture.shopId, Number(events[events.length - 1].id))).toHaveLength(1);
@@ -1285,11 +1419,7 @@ describe('SHOP-REVIEW-OAUTH-REGRESSION-162 — OAuth callback (provider-mocked, 
 
     // --- HTTP ---
     expect(res.status).toBe(302);
-    const location = String(res.headers.location);
-    expect(location.startsWith(process.env.FRONTEND_URL!)).toBe(true);
-    const q = new URL(location).searchParams;
-    expect(q.get('connect')).toBe('app_store');
-    expect((q.get('token') ?? '').length).toBeGreaterThan(0);
+    expectPerUserHandoff(res, shopDomain);
 
     // --- integrations persistence ---
     const integration = await withTenant(shopId, (trx) =>
@@ -1366,12 +1496,7 @@ describe('SHOP-REVIEW-OAUTH-REGRESSION-162 — OAuth callback (provider-mocked, 
     try {
       const res = await callback({ code: 'fake-oauth-code-a13', state, shop: shopDomain });
       expect(res.status).toBe(302);
-      const location = String(res.headers.location);
-      expect(location.startsWith(process.env.FRONTEND_URL!)).toBe(true);
-      const params = new URL(location).searchParams;
-      expect(params.get('connect')).toBe('app_store');
-      expect((params.get('token') ?? '').length).toBeGreaterThan(0);
-      expect(res.headers['set-cookie'].some((cookie: string) => cookie.startsWith('refreshToken='))).toBe(true);
+      expectPerUserHandoff(res, shopDomain);
       expect(await oauthStateRows(state)).toBe(0);
       const integration = await withTenant(shopId, trx =>
         trx('integrations').where({ shop_id: shopId, platform: 'shopify' }).first());
@@ -1400,10 +1525,13 @@ describe('SHOP-REVIEW-OAUTH-REGRESSION-162 — OAuth callback (provider-mocked, 
         installation_id: Number(installation.id), source: 'install' });
       expect(intents[0]).toMatchObject({ published_at: null, processing_at: null });
       expect(billingFetch.mock.calls.some(call => String(call[0]) === PARTNER_GRAPHQL_URL)).toBe(true);
-      expect(billingFetch.mock.calls.filter(call => String(call[0]) === adminUrl(shopDomain))).toHaveLength(1);
-      expect(adminObservations).toHaveLength(1);
+      // WR-06: the transient provider failure is retried within the bounded in-call budget (3).
+      const a13AdminCalls = billingFetch.mock.calls.filter(call => String(call[0]) === adminUrl(shopDomain));
+      expect(a13AdminCalls).toHaveLength(3);
+      expect(adminObservations).toHaveLength(3);
+      // WR-05: reported truthfully as incomplete, still non-fatal for OAuth.
       expect(logs.some(args => args[0] === '[SHOPIFY_WEBHOOK_REGISTRATION_FAILED_NON_FATAL]' &&
-        (args[1] as { error?: string })?.error === 'A13_SYNTHETIC_WEBHOOK_PROVIDER_FAILURE')).toBe(true);
+        /SHOPIFY_WEBHOOK_REGISTRATION_INCOMPLETE/.test(String((args[1] as { error?: string })?.error)))).toBe(true);
       expect(axiosPost.mock.calls.filter(call => typeof call[1] === 'string'
         && new URLSearchParams(call[1]).get('grant_type') === 'refresh_token')).toHaveLength(0);
       const publicAndLogs = canonicaliseCalls(logs) + JSON.stringify({ body: res.body, headers: res.headers });

@@ -44,22 +44,13 @@ beforeEach(()=>{
  mockPost.mockReset();
  mockRefetch.mockReset();
  mockGet.mockReset();mockSet.mockReset();mockGet.mockResolvedValue({data:{members:[{user_id:9,grant_id:null,display_name:'Alex'}]}});});
-test('RC03 one Manage Access dialog uses authoritative binary controls, loading, success and failure states',async()=>{
+test('TM-02/07: Problem Center no longer exposes a separate access-management surface', () => {
  render(<MemoryRouter><ProblemCenterPage/></MemoryRouter>);
- expect(await screen.findByRole('button',{name:'Manage Access'})).toBeInTheDocument();expect(screen.queryByText(/Grant Problem Center access/)).toBeNull();
- fireEvent.click(screen.getByRole('button',{name:'Manage Access'}));
- const toggle=await screen.findByRole('checkbox',{name:'Problem Center access for Alex'});expect(toggle).not.toBeChecked();
- let finish!:()=>void;mockSet.mockImplementation(()=>new Promise<void>(r=>{finish=r;}));
- fireEvent.click(toggle);expect(toggle).toBeDisabled();expect(toggle).not.toBeChecked();expect(mockSet).toHaveBeenCalledWith(9,true);
- mockGet.mockResolvedValue({data:{members:[{user_id:9,grant_id:'grant',display_name:'Alex'}]}});
- await act(async()=>finish());await waitFor(()=>expect(toggle).toBeChecked());expect(await screen.findByText('Problem Center access updated.')).toBeInTheDocument();
- mockSet.mockRejectedValue(new Error('Denied'));fireEvent.click(toggle);
- expect(await screen.findByText('Unable to change Problem Center access. Refresh access before trying again.')).toBeInTheDocument();expect(toggle).toBeChecked();
- fireEvent.click(screen.getByRole('button',{name:'Refresh access'}));await waitFor(()=>expect(toggle).toBeEnabled());
- mockSet.mockResolvedValue(undefined);mockGet.mockResolvedValue({data:{members:[{user_id:9,grant_id:null,display_name:'Alex'}]}});fireEvent.click(toggle);
- await waitFor(()=>expect(toggle).not.toBeChecked());expect(mockSet).toHaveBeenLastCalledWith(9,false);
+ expect(screen.queryByRole('button',{name:'Manage Access'})).toBeNull();
+ expect(mockGet.mock.calls.some(([url]) =>
+  url === '/api/v1/wms/problem-center/access/members'
+ )).toBe(false);
 });
-
 
 const settlementId='12345678-1234-4234-8234-123456789abc';
 const nextSettlementId='22345678-1234-4234-8234-123456789abc';

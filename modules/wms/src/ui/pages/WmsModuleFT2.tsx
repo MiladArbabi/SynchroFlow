@@ -685,9 +685,16 @@ export type WmsModuleFT2Props = {
   onFetchRecountReview?: RecountReviewPanelProps['onFetchReview'];
   onReviewRecountLine?: RecountReviewPanelProps['onReviewLine'];
   onCommitRecount?: RecountReviewPanelProps['onCommit'];
-  /** #1164: opening_inventory discovery — server anchors the line to the task bin. */
-  onSearchCountingProducts?: CountingSessionPageProps['onSearchProducts'];
+  /**
+   * #1164 / L2.8: opening_inventory discovery — the countable catalogue of the
+   * active opening task. The server anchors any chosen line to the task bin.
+   */
+  onSearchCountingProducts?: (
+    query: string,
+    taskId: string
+  ) => ReturnType<NonNullable<CountingSessionPageProps['onSearchProducts']>>;
   onCreateOpeningLine: CountingSessionPageProps['onCreateOpeningLine'];
+  onRemoveOpeningLine?: CountingSessionPageProps['onRemoveOpeningLine'];
   /** #1164: opening_inventory bin settlement — never the generic close. */
   onCompleteOpening: CountingSessionPageProps['onCompleteOpening'];
 
@@ -755,8 +762,10 @@ export type WmsModuleFT2Props = {
   openingInventoryCutoverError?: string | null;
   /** MI-D03/MI-D04: host-supplied Reconcile setup (stock truth, opening guidance). */
   renderCountSetup?: (props: CountSetupDialogProps) => ReactNode;
-  onRefreshOpeningInventory?: () => void;
+  onRefreshOpeningInventory?: () => void | Promise<void>;
   onApproveOpeningInventoryCutover?: (acceptPhysicalTruth: boolean, comparisonToken?: string) => Promise<void>;
+  /** GH-1372: start a pre-sync correction count for one opening bin. */
+  onCorrectOpeningInventoryBin?: (locationCode: string) => Promise<void>;
 };
 
 const STATUS_LABELS: Record<string, {
@@ -2434,7 +2443,7 @@ type ActiveSession =
       lines: ReceiveJobLine[];
     }
   | { type: 'stow'; taskId: string }
-  | { type: 'count'; task: CountingTask }
+  | { type: 'count'; task: CountingTask; /** SF-L2.8 UX-11: entered by continuous counting. */ autoClaim?: boolean }
   | { type: 'return'; returnJobId: string }
   | null;
 
@@ -2591,6 +2600,7 @@ function WmsModuleFT2Inner({
   onReviewRecountLine,
   onCommitRecount,
   onCreateOpeningLine,
+  onRemoveOpeningLine,
   onSearchCountingProducts,
   onCompleteOpening,
   currentUserId,
@@ -2609,6 +2619,7 @@ function WmsModuleFT2Inner({
   openingInventoryCutoverError,
   renderCountSetup,
   onApproveOpeningInventoryCutover,
+  onCorrectOpeningInventoryBin,
   onRefreshOpeningInventory,
 }: WmsModuleFT2Props) {
   const [countDialogOpen, setCountDialogOpen] = useState(false);
@@ -3671,6 +3682,38 @@ function WmsModuleFT2Inner({
     };
   }
 
+  // L2.8 OC-05: continue from a confirmed opening location to the next one
+  // through the same usability rule as any count entry. The session's claim
+  // step stays the authority; an unusable task falls back to a normal exit.
+  // L2.8: stable per task, so the session's catalogue read does not refire on
+  // unrelated module renders.
+  const activeCountTaskId = activeSession?.type === 'count' ? activeSession.task.recount_task_id : null;
+  const searchActiveCountingProducts = useMemo(
+    () => (onSearchCountingProducts && activeCountTaskId
+      ? (query: string) => onSearchCountingProducts(query, activeCountTaskId)
+      : undefined),
+    [onSearchCountingProducts, activeCountTaskId]
+  );
+
+  const continueOpeningLocation = (taskId: string) => {
+    const next = findUsableCountTask(recountTasks, taskId, currentUserId);
+    if (!next) {
+      exitSession();
+      return;
+    }
+    // GH-1191 exit fence: the completed task stays usable in the task list
+    // until the refresh lands, and the URL still names it until the handoff
+    // commits. Without the fence the resolution effect re-opens it and the two
+    // sessions alternate URL ownership indefinitely.
+    const current = activeSessionRef.current;
+    if (current?.type === 'count') {
+      exitedCountTaskIdRef.current = current.task.recount_task_id;
+    }
+    onCountSessionEnter?.(taskId);
+    setActiveSession({ type: 'count', task: next, autoClaim: true });
+    onRefresh();
+  };
+
   const exitSession = (finishedLabel?: string) => {
     const current = activeSessionRef.current;
     if (current?.type === 'count') {
@@ -3980,6 +4023,8 @@ function WmsModuleFT2Inner({
        &&activeSession.task.purpose!=='opening_inventory'))) {
     return (
       <CountingSessionPage
+        // L2.8 OC-05: each opening location is its own session state.
+        key={activeSession.task.recount_task_id}
         task={activeSession.task}
         onComplete={exitSession}
         onFetchLines={onFetchCountingLines}
@@ -3991,9 +4036,23 @@ function WmsModuleFT2Inner({
         onRecordCount={onRecordCountingLine}
         onSkipLine={onSkipCountingLine}
         onCloseTask={onCloseCountingTask}
-        onSearchProducts={onSearchCountingProducts}
+        onSearchProducts={searchActiveCountingProducts}
         onCreateOpeningLine={onCreateOpeningLine}
-        onCompleteOpening={onCompleteOpening}
+        onRemoveOpeningLine={onRemoveOpeningLine}
+        onCompleteOpening={async (taskId) => {
+          await onCompleteOpening(taskId);
+          // L2.8 OC-06 / UX-11: re-read authoritative progress before continuing,
+          // so the completed bin is green and the next one current. A failed
+          // refresh never undoes the completed bin.
+          try { await onRefreshOpeningInventory?.(); } catch { /* progress re-reads on entry */ }
+        }}
+        openingInventoryProgress={activeSession.task.purpose === 'opening_inventory'
+          ? openingInventory?.progress ?? null
+          : null}
+        onContinueOpeningLocation={activeSession.task.purpose === 'opening_inventory'
+          ? continueOpeningLocation
+          : undefined}
+        autoClaimOnEntry={activeSession.task.purpose === 'opening_inventory' && activeSession.autoClaim === true}
         openingInventorySpotlight={openingInventorySpotlight}
         onExecutionFocusChange={handleCountExecutionFocusChange}
         suspended={isOpsConsoleOpen}
@@ -4590,6 +4649,7 @@ function WmsModuleFT2Inner({
           submitting={Boolean(openingInventoryCutoverSubmitting)}
           error={openingInventoryCutoverError ?? null}
           onApprove={onApproveOpeningInventoryCutover}
+          onCorrectBin={onCorrectOpeningInventoryBin}
           onRefresh={onRefreshOpeningInventory}
           shopId={packShopId}
         />

@@ -1,4 +1,4 @@
-import { buildOpeningInventoryComparison, type OpeningInventoryComparisonLine } from './openingInventoryComparison.service.js';
+import { buildOpeningInventoryComparison, openingInventorySetupIssue, OpeningInventorySetupError, type OpeningInventoryComparisonLine, type OpeningInventorySetupAffected } from './openingInventoryComparison.service.js';
 // apps/backend/src/services/wms/openingInventoryCutoverGeneration.service.ts
 //
 // GH-1179 Slice D — IMMUTABLE OPENING INVENTORY CUTOVER GENERATION
@@ -357,7 +357,8 @@ async function readLatestGenerationDecision(
     await trx('shop_wms_settings')
       .where({ shop_id: shopId })
       .first(
-        'opening_inventory_shopify_synced_at'
+        'opening_inventory_shopify_synced_at',
+        'opening_inventory_scope_revised_at'
       );
 
   const latest =
@@ -397,6 +398,15 @@ async function readLatestGenerationDecision(
 
   if (!latest) {
     return { kind: 'none' };
+  }
+
+  // GH-1372 C4: a scope revision supersedes a frozen approval only when
+  // no execution has begun. Executing, verifying and blocked generations
+  // retain their operation state and must be resolved through Slice-E.
+  if (status === null && settings?.opening_inventory_scope_revised_at &&
+      new Date(latest.created_at).getTime() <
+      new Date(settings.opening_inventory_scope_revised_at).getTime()) {
+    return { kind: 'regenerate', generation: latest };
   }
 
   if (status === 'requires_regeneration') {
@@ -487,6 +497,9 @@ function assertGenerationProgress(
   acceptPhysicalTruth:
     boolean
 ): void {
+  if (progress.uncounted_locations.length > 0) {
+    throw new Error('[UNCOUNTED_STOCK_LOCATION] Active stock locations must have settled opening counts');
+  }
   // Historical comparison availability is not a physical-readiness gate.
   // Settled counts may obtain fresh evidence; preview/freeze still validate it.
   const historicalComparisonUnavailable =
@@ -1258,6 +1271,10 @@ async function freezeOpeningInventoryCutoverGeneration(
         OpeningInventoryGenerationEntryDraft[] =
           [];
 
+      // L2.8 U1.3: every configuration incompatibility is collected and
+      // reported together, distinct from provider failures. Nothing is frozen.
+      const setupIssues: OpeningInventorySetupAffected[] = [];
+
       for (
         const targetRow of target
       ) {
@@ -1288,9 +1305,9 @@ async function freezeOpeningInventoryCutoverGeneration(
           line.inventory_level_present !==
             true
         ) {
-          throw new Error(
-            `[OPENING_CUTOVER_SHOPIFY] Target inventory item ${mapped.itemGid} is not present at the mapped Shopify Location`
-          );
+          // Target inventory item is not present at the mapped Shopify Location.
+          setupIssues.push({ lasyncro_variant_id: targetRow.lasyncroVariantId, issue: 'not_stocked_at_location' });
+          continue;
         }
 
         // Provider-supplied ProductVariant evidence must agree with the
@@ -1311,6 +1328,12 @@ async function freezeOpeningInventoryCutoverGeneration(
           throw new Error(
             `[OPENING_CUTOVER_IDENTITY] Shopify inventory item ${mapped.itemGid} reports a ProductVariant that differs from the mapped identity for target variant ${targetRow.lasyncroVariantId}`
           );
+        }
+
+        const setupIssue = openingInventorySetupIssue(line);
+        if (setupIssue) {
+          setupIssues.push({ lasyncro_variant_id: targetRow.lasyncroVariantId, issue: setupIssue });
+          continue;
         }
 
         if (
@@ -1388,6 +1411,12 @@ async function freezeOpeningInventoryCutoverGeneration(
           batchPosition:
             null,
         });
+      }
+
+      // Before provider-only evaluation: a skipped target item must never be
+      // reinterpreted as provider-only evidence.
+      if (setupIssues.length > 0) {
+        throw new OpeningInventorySetupError(setupIssues);
       }
 
       for (

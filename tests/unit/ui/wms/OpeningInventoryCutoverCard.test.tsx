@@ -377,6 +377,20 @@ describe('OC05 publication comparison and consent', () => {
     expect(screen.getByText(/couldn't reach Shopify.*Settings → Connections, then refresh/)).toBeInTheDocument();
     expect(screen.queryByText(/Refresh before approving publication/)).not.toBeInTheDocument();
   });
+  it('L28-U1.3 inventory setup is not reported as connectivity and names each affected product', () => {
+    renderCard({ view: { ...READY, comparison: { status: 'unavailable', reason: 'OPENING_CUTOVER_INVENTORY_SETUP', lines: [], token: null, resume: false,
+      affected: [
+        { lasyncro_variant_id: 'v1', issue: 'not_tracked', product_title: 'Ski Wax', variant_title: 'Blue', sku: null },
+        { lasyncro_variant_id: 'v2', issue: 'not_stocked_at_location', product_title: 'Archived Board', variant_title: 'Default Title', sku: 'BRD' },
+      ] } } as any });
+    expect(screen.getByText('Inventory setup needs attention')).toBeInTheDocument();
+    expect(screen.getByText('Some counted products are not configured for inventory tracking at this Shopify location. Review the affected products before syncing your stock.')).toBeInTheDocument();
+    const affected = within(screen.getByRole('list', { name: 'Affected products' }));
+    expect(affected.getByText(/Ski Wax · Blue — Inventory tracking is off in Shopify/)).toBeInTheDocument();
+    expect(affected.getByText(/Archived Board · BRD — Not stocked at this Shopify location/)).toBeInTheDocument();
+    expect(screen.queryByText(/couldn't reach Shopify/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: SYNC_LABEL })).toBeDisabled();
+  });
   it('#1341 falls back to a generic cause with a next step for unknown reasons', () => {
     renderCard({ view: { ...READY, comparison: { status: 'unavailable', lines: [], token: null, resume: false } } as any });
     expect(screen.getByText(/Refresh to try again.*Settings → Connections/)).toBeInTheDocument();

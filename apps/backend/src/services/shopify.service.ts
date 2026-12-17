@@ -370,7 +370,7 @@ export const performInitialSync = async (
      */
     // Webhook registration is a non-fatal side effect — never block or crash sync
     try {
-      await registerWebhooksForShop(shopId);
+      await registerWebhooksForShop(shopId, { trigger: 'sync' });
     } catch (webhookErr) {
       console.warn('[WEBHOOK_REGISTRATION_FAILED] Non-fatal — sync already completed', {
         shopId,

@@ -450,11 +450,15 @@ describe('P0-B3 CORRECTION — OAuth reconnect commercial reconciliation', () =>
 
       // Issuing a session first mints it from pre-reconnect commercial state —
       // the stale-JWT ordering risk in the production finding.
+      // SF-L2-SHOPIFY-LAUNCH-IDENTITY-001: the offline callback may instead issue no
+      // session at all; the founder session is minted by a later request after the
+      // reconciled commercial state has committed.
       expect({
         reconcileIndex: result.reconcileIndex,
         issueTokensIndex: result.issueTokensIndex,
-        reconcileBeforeIssue: result.reconcileBeforeIssue,
-      }).toMatchObject({ reconcileBeforeIssue: true });
+        compliant: result.reconcileBeforeIssue
+          || (result.reconcileIndex !== null && result.issueTokensIndex === null),
+      }).toMatchObject({ compliant: true });
     });
 
     it('the deliberate provider-ownership migration survives (P0-B3 protection intact)', () => {

@@ -1,9 +1,25 @@
 # Shopify App Store Submission Playbook
 
+## Governing launch directive — 2026-12-16
+
+Owner approved and ratified:
+
+**Shopify App Store submission takes precedence over further product expansion until explicitly superseded by the owner.**
+
+- Resolve review blockers, security defects, merchant-impacting data-integrity defects and broken essential journeys.
+- Defer non-blocking UX refinements and feature expansion to tracked GitHub issues.
+- Reuse verified evidence and avoid redundant testing.
+- Complete mandatory documentation, Help reconciliation and housekeeping at milestone and phase boundaries.
+
+Current launch evidence:
+[ L2 milestone ledger ](../evidence/launch-readiness/l2/milestone-ledger.md).
+
+The historical submission-ready statements below do not constitute current release certification.
+
 **Sprint:** LaSyncro Shopify App Store Listing
 **Date:** June 15–16, 2026
 **Last updated:** August 13, 2026
-**Status:** ✅ Submission-ready
+**Historical status:** Submission-ready at the earlier verification point.
 
 ---
 

@@ -12,16 +12,19 @@ import {
   Select, MenuItem, Chip, Button,
   Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, FormControl, InputLabel,
-  Stack,
+  Stack, Tabs, Tab, Checkbox,
 } from '@mui/material';
 import { UserPlus } from 'lucide-react';
-import { useMembers, useUpdateMemberRole, useCreateMember, type MemberRole, type SeatCapacity } from '../members/useMembers';
+import { useMembers, useUpdateMemberRole, useCreateMember, useRevokeMember, type MemberRole, type SeatCapacity } from '../members/useMembers';
 import { useUiEvents } from '../../analytics/useUiEvents';
 import { useEntitlements } from '../../contexts/EntitlementsContext';
 import { UpgradePrompt } from '../../components/UpgradePrompt';
 import { AddSeatsModal } from '../../components/AddSeatsModal';
 import { LinearProgress } from '@mui/material';
 import { SettingsShellHeader } from './SettingsShellHeader';
+import PermissionsSettings from '../account-settings/PermissionsSettings';
+import { useTeamProblemCenterAccess } from '../members/useTeamProblemCenterAccess';
+import { getSessionGeneration } from '../../utils/authStore';
 
 /**
  * MEMBERS PAGE (WM-31)
@@ -43,7 +46,7 @@ const ROLE_COLORS: Record<MemberRole, 'default' | 'primary' | 'secondary'> = {
   operator: 'default',
 };
 
-const VALID_ROLES: MemberRole[] = ['owner', 'admin', 'operator'];
+const VALID_ROLES: MemberRole[] = ['admin', 'operator'];
 
 interface CreateMemberForm {
   email: string;
@@ -66,6 +69,11 @@ function resolveUpgradeTier(seatCapacity: SeatCapacity | undefined): 'core' | 'g
 }
 
 export default function MembersPage() {
+  const { user } = useAuth();
+  return <TeamContent key={`${user?.shop_id}:${user?.id}:${user?.role}:${getSessionGeneration()}`} />;
+}
+
+function TeamContent() {
   const { data, isLoading, isError, error, refetch } = useMembers();
   const is403 = (error as Error & { response?: { status?: number } })?.response?.status === 403;
 
@@ -73,7 +81,11 @@ export default function MembersPage() {
   const { mutate: createMember, isPending: isCreating, error: createError, reset: resetCreate } = useCreateMember();
 
   const { user } = useAuth();
-  const canWrite = user?.role === 'owner' || user?.role === 'admin';
+  const canWrite = user?.role === 'owner';
+  const { mutate: revokeMember, isPending: isRevoking } = useRevokeMember();
+  const [revokeTarget, setRevokeTarget] = useState<number | null>(null);
+  const [mutationError, setMutationError] = useState<string | null>(null);
+  const [invitationSent, setInvitationSent] = useState(false);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<CreateMemberForm>(EMPTY_FORM);
@@ -82,6 +94,12 @@ export default function MembersPage() {
 
   const navigate = useNavigate();
   const members = data?.members ?? [];
+  const [teamTab, setTeamTab] = useState(0);
+  const canViewPermissions = user?.role === 'owner' || user?.role === 'admin';
+  const access = useTeamProblemCenterAccess(
+    teamTab === 0 && !isLoading && !isError,
+    members.map(member => `${member.user_id}:${member.role}`).join(','),
+  );
   const seatCapacity = data?.seat_capacity;
   const { emit } = useUiEvents();
   // SHB-03/SHB-05 interim: Shopify-billed shops have no pay-per-order path
@@ -144,10 +162,13 @@ export default function MembersPage() {
       {
         onSuccess: (data) => {
           setSuccessEmail(data.email);
-          emit('team.invite_sent', {
-            invite_count: 1,
-            workspace_operator_total: members.length + 1,
-          });
+          setInvitationSent(data.invitation_sent === true);
+          if (data.invitation_sent === true) {
+            emit('team.invite_sent', {
+              invite_count: 1,
+              workspace_operator_total: members.length + 1,
+            });
+          }
         },
         onError: async (err: Error & { response?: { data?: { error?: string } } }) => {
           const msg = err?.response?.data?.error;
@@ -179,7 +200,7 @@ export default function MembersPage() {
             Team
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-            Manage shop members and their roles.
+            Manage your team and their access to your workspace.
           </Typography>
         </Box>
         {canWrite && (
@@ -194,6 +215,25 @@ export default function MembersPage() {
           </Button>
         )}
       </Box>
+
+      {canViewPermissions && (
+        <Tabs
+          value={teamTab}
+          onChange={(_, value) => setTeamTab(value)}
+          aria-label="Team management"
+          sx={{ mb: 3, borderBottom: 1, borderColor: 'divider' }}
+        >
+          <Tab label="Members" id="team-members-tab" aria-controls="team-members-panel" />
+          <Tab label="Role permissions" id="team-permissions-tab" aria-controls="team-permissions-panel" />
+        </Tabs>
+      )}
+
+      {teamTab === 1 && canViewPermissions ? (
+        <Box role="tabpanel" id="team-permissions-panel" aria-labelledby="team-permissions-tab">
+          <PermissionsSettings />
+        </Box>
+      ) : (
+      <Box role="tabpanel" id="team-members-panel" aria-labelledby="team-members-tab">
 
       {/* SEAT USAGE */}
       {seatCapacity && (
@@ -312,6 +352,8 @@ export default function MembersPage() {
               <TableCell>Email</TableCell>
               <TableCell>Member Since</TableCell>
               <TableCell>Role</TableCell>
+              {access.visible && <TableCell>Problem Center</TableCell>}
+              {canWrite && <TableCell>Actions</TableCell>}
             </TableRow>
           </TableHead>
           <TableBody>
@@ -338,13 +380,20 @@ export default function MembersPage() {
                       color={ROLE_COLORS[member.role]}
                       variant="outlined"
                     />
-                    {canWrite && (
+                    {canWrite && member.role !== 'owner' && member.user_id !== user?.id && (
                       <Select
+                        onClick={(e) => e.stopPropagation()}
                         size="small"
                         value={member.role}
                         disabled={isUpdating}
                         onChange={(e) =>
-                          updateRole({ userId: member.user_id, role: e.target.value as MemberRole })
+                          updateRole(
+                            { userId: member.user_id, role: e.target.value as MemberRole },
+                            {
+                              onSuccess: () => setMutationError(null),
+                              onError: () => setMutationError('Unable to change role. Please try again.'),
+                            },
+                          )
                         }
                         sx={{ fontSize: 12, height: 28 }}
                       >
@@ -355,10 +404,62 @@ export default function MembersPage() {
                     )}
                   </Box>
                 </TableCell>
+                {access.visible && (
+                  <TableCell onClick={event => event.stopPropagation()}>
+                    {member.role !== 'operator' ? (
+                      <Typography variant="caption">Included</Typography>
+                    ) : access.grants.has(member.user_id) ? (
+                      <Checkbox
+                        checked={access.grants.get(member.user_id) === true}
+                        disabled={!access.fresh || access.busy ||
+                          (!access.grants.get(member.user_id) && !access.enabled)}
+                        inputProps={{
+                          'aria-label': `Problem Center access for ${
+                            [member.first_name, member.last_name].filter(Boolean).join(' ') || member.email
+                          }`,
+                        }}
+                        onChange={(_, checked) => void access.change(member.user_id, checked)}
+                      />
+                    ) : (
+                      <Typography variant="caption" color="text.secondary">
+                        {access.fresh ? 'Unavailable' : 'Checking…'}
+                      </Typography>
+                    )}
+                  </TableCell>
+                )}
+                {canWrite && (
+                  <TableCell onClick={event => event.stopPropagation()}>
+                    {member.role !== 'owner' && member.user_id !== user?.id && (
+                      <Button
+                        color="error"
+                        size="small"
+                        disabled={isRevoking || isUpdating}
+                        onClick={() => {
+                          setMutationError(null);
+                          setRevokeTarget(member.user_id);
+                        }}
+                      >
+                        Revoke access
+                      </Button>
+                    )}
+                  </TableCell>
+                )}
               </TableRow>
             ))}
           </TableBody>
         </Table>
+      )}
+
+      {access.visible && (
+        <Box sx={{ mt: 2 }}>
+          {access.error && <MuiAlert severity="error">{access.error}</MuiAlert>}
+          {access.success && <MuiAlert severity="success">{access.success}</MuiAlert>}
+          {access.busy && <Typography role="status">Updating access…</Typography>}
+          <Button size="small" disabled={access.busy}
+            onClick={() => void access.refresh()}>
+            Refresh access
+          </Button>
+        </Box>
       )}
 
       {/* EMPTY STATE */}
@@ -371,13 +472,65 @@ export default function MembersPage() {
         </Box>
       )}
 
+      </Box>
+      )}
+
+      {mutationError && <MuiAlert severity="error">{mutationError}</MuiAlert>}
+
+      <Dialog
+        open={canWrite && revokeTarget !== null}
+        onClose={() => { if (!isRevoking) setRevokeTarget(null); }}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle>Revoke member access?</DialogTitle>
+        <DialogContent>
+          <Typography>
+            {members.find(member => member.user_id === revokeTarget)?.email}
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+            This member will lose access to your workspace.
+            Their existing activity records will be retained.
+          </Typography>
+          {mutationError && <MuiAlert severity="error">{mutationError}</MuiAlert>}
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={isRevoking} onClick={() => setRevokeTarget(null)}>
+            Cancel
+          </Button>
+          <Button
+            color="error"
+            variant="contained"
+            disabled={isRevoking}
+            onClick={() => {
+              const target = members.find(member => member.user_id === revokeTarget);
+              if (!canWrite || isRevoking || !target ||
+                  target.role === 'owner' || target.user_id === user?.id) return;
+
+              setMutationError(null);
+              revokeMember(target.user_id, {
+                onSuccess: () => setRevokeTarget(null),
+                onError: () => setMutationError('Unable to revoke access. Please try again.'),
+              });
+            }}
+          >
+            {isRevoking ? 'Revoking…' : 'Revoke access'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
       {/* CREATE MEMBER MODAL */}
       <Dialog open={modalOpen} onClose={closeModal} maxWidth="xs" fullWidth>
         <DialogTitle>Add Team Member</DialogTitle>
         <DialogContent>
           {successEmail ? (
-            <MuiAlert severity="success" sx={{ mt: 1 }}>
-              Invite sent to <strong>{successEmail}</strong>. They will receive login credentials by email.
+            <MuiAlert severity={invitationSent ? 'success' : 'warning'} sx={{ mt: 1 }}>
+              {invitationSent ? (
+                <>Member added. Invitation email submitted for <strong>{successEmail}</strong>.</>
+              ) : (
+                <>Member added, but the invitation email could not be confirmed.
+                  Ask the member to reset their password using <strong>{successEmail}</strong>.</>
+              )}
             </MuiAlert>
           ) : (
             <Stack spacing={2} sx={{ mt: 1 }}>

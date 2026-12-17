@@ -14,10 +14,10 @@
 // already-authenticated redirect still works.
 
 import React from 'react';
-import { render, screen } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
-import { AuthProvider } from 'contexts/AuthContext';
+import { AuthProvider, useAuth } from 'contexts/AuthContext';
 import { clearToken } from 'utils/authStore';
 import LoginPage from 'pages/authentication/LoginPage';
 
@@ -44,6 +44,13 @@ jest.mock('api/axiosConfig', () => {
   };
 });
 
+function AuthenticatedRecoveryMarker() {
+  const { isLoggedIn } = useAuth();
+  const { search } = useLocation();
+  return <div data-testid="connections-marker"
+    data-authenticated={String(isLoggedIn)}>{search}</div>;
+}
+
 const renderLoginAt = (path = '/login') =>
   render(
     <ThemeProvider theme={createTheme()}>
@@ -52,6 +59,7 @@ const renderLoginAt = (path = '/login') =>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/overview" element={<div data-testid="overview-marker" />} />
+            <Route path="/settings/connections" element={<AuthenticatedRecoveryMarker />} />
             <Route path="*" element={<div data-testid="other-route-marker" />} />
           </Routes>
         </AuthProvider>
@@ -77,6 +85,69 @@ describe('AUTH-LOGOUT-HANG-01 — LoginPage keeps the auth form on the stable re
     expect(screen.getByText(/let's sync up/i)).toBeInTheDocument();
   });
 
+  it('D. SF-L2-SHOPIFY-LAUNCH-IDENTITY-001: a refused Shopify launch explains who may open the app and keeps sign-in available', () => {
+    renderLoginAt('/login?connect=access_denied');
+    const guidance = screen.getByTestId('shopify-access-denied');
+    expect(guidance).toHaveTextContent(/only the verified shopify store owner/i);
+    expect(guidance).toHaveTextContent(/ask your store owner for an invitation/i);
+    expect(screen.getByTestId('jwt-auth-login-form')).toBeInTheDocument();
+  });
+
+  it('F. an owner needing verified linkage is told how to recover: password sign-in or support verification', () => {
+    renderLoginAt('/login?connect=access_denied&reason=owner_linkage');
+    const guidance = screen.getByTestId('shopify-owner-linkage-required');
+    expect(guidance).toHaveTextContent(/sign in below with your lasyncro email and password/i);
+    expect(guidance).toHaveTextContent(/contact lasyncro support to verify store ownership/i);
+    expect(screen.queryByTestId('shopify-access-denied')).not.toBeInTheDocument();
+    expect(screen.getByTestId('jwt-auth-login-form')).toBeInTheDocument();
+  });
+
+  it('G. SF-L2-SHOPIFY-SESSION-HANDOFF-001 SH-07: a failed Shopify handoff tells the merchant to relaunch from Shopify Admin', () => {
+    renderLoginAt('/login?connect=access_denied&reason=relaunch');
+    const guidance = screen.getByTestId('shopify-handoff-relaunch');
+    expect(guidance).toHaveTextContent(/open lasyncro again from shopify admin/i);
+    expect(screen.queryByTestId('shopify-access-denied')).not.toBeInTheDocument();
+    expect(screen.getByTestId('jwt-auth-login-form')).toBeInTheDocument();
+  });
+
+
+  // SF-L2-OAUTH-RECOVERY-001 RED
+  it.each([
+    '/login?connect=access_denied',
+    '/login?connect=access_denied&reason=owner_linkage',
+    '/login?connect=access_denied&reason=relaunch',
+    '/login?connect=error&reason=authorization_cancelled',
+    '/login?connect=error&reason=connection_failed',
+  ])('OR-08: presents one accessible recovery modal for %s', (path) => {
+    renderLoginAt(path);
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
+
+  it('OR-05: never renders arbitrary provider descriptions', () => {
+    renderLoginAt(
+      '/login?connect=error&reason=unknown&message=SENSITIVE_PROVIDER_DESCRIPTION'
+    );
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByText(/SENSITIVE_PROVIDER_DESCRIPTION/))
+      .not.toBeInTheDocument();
+  });
+
+  it('OR-08: dismisses recovery in one click and preserves sign-in', async () => {
+    renderLoginAt('/login?connect=error&reason=authorization_cancelled');
+
+    fireEvent.click(screen.getByRole('button', { name: /close|dismiss/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(screen.getByTestId('jwt-auth-login-form')).toBeVisible();
+  });
+
+  it('E. ordinary sign-in shows no Shopify access guidance', () => {
+    renderLoginAt('/login');
+    expect(screen.queryByTestId('shopify-access-denied')).not.toBeInTheDocument();
+  });
+
   it('B. never shows a loading spinner in place of the login form', () => {
     renderLoginAt('/login');
 
@@ -84,6 +155,24 @@ describe('AUTH-LOGOUT-HANG-01 — LoginPage keeps the auth form on the stable re
     // while (and, on chunk failure, forever after) AuthLoginComponent === null.
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(screen.getByTestId('jwt-auth-login-form')).toBeInTheDocument();
+  });
+
+
+  it('OR-09: an authenticated reconnect failure preserves the session and reaches Connections', async () => {
+    localStorage.setItem('accessToken', 'seeded-token');
+    localStorage.setItem('user', JSON.stringify({
+      email: 'owner@test.com',
+      first_name: 'Owner',
+    }));
+
+    renderLoginAt('/login?connect=error&flow=reconnect&reason=connection_failed&message=SENSITIVE_PROVIDER_DESCRIPTION');
+
+    const destination = await screen.findByTestId('connections-marker');
+
+    expect(destination).toHaveAttribute('data-authenticated', 'true');
+    expect(destination).toHaveTextContent('reason=connection_failed');
+    expect(destination).not.toHaveTextContent('SENSITIVE_PROVIDER_DESCRIPTION');
+    expect(screen.queryByTestId('overview-marker')).not.toBeInTheDocument();
   });
 
   it('C. still redirects an already-authenticated visitor away from /login', async () => {

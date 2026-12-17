@@ -30,6 +30,14 @@ The workflow is the single authority. This document applies the workflow to agen
 - For product workshops, material workflow and UX decisions, acceptance criteria and relevant verification, read and apply [Product Design Principles v1.0](product_design_principles.md). Apply its evaluation within the existing decision and approved verification scope; it grants no new phase, mutation or certification authority.
 - Report outcome, changes, verification, blockers/limits and next action concisely (section 11, REPORT-01/02).
 
+## Guided execution
+
+Follow COST-01 in the engineering workflow. Supply bounded terminal
+commands, expected output and next actions when guiding the owner.
+Read existing checkpoints before requesting reports. Use GitHub issues
+and the ledger for handoffs across approved providers. Continue only
+within the brief's authorization and existing safety boundaries.
+
 ## 1. Role and authority
 
 - **You execute; you do not decide.** The engineering lead owns framing, architecture, product semantics, scope, risk tier, test strategy, regression contract, test-layer selection, acceptance criteria, sufficiency of evidence and phase transitions (ROLE-02). Milad owns approvals, code approval, ship and deployment (ROLE-01).

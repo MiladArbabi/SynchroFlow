@@ -34,16 +34,16 @@ function setup(initial: CountingLine[] = [line], extra: Record<string, unknown> 
 async function confirmBin() {
  const field = await screen.findByPlaceholderText('Scan bin barcode');
  fireEvent.change(field, { target: { value: 'PICK-01' } }); fireEvent.keyDown(field, { key: 'Enter' });
- return screen.findByPlaceholderText('Scan product barcode');
+ return screen.findByPlaceholderText('Scan barcode or search products');
 }
 async function scan(times = 1) {
- const field = screen.getByPlaceholderText('Scan product barcode');
+ const field = screen.getByPlaceholderText('Scan barcode or search products');
  for (let i=0;i<times;i++) { fireEvent.change(field, { target: { value: 'MUG' } }); fireEvent.keyDown(field, { key: 'Enter' }); await waitFor(() => expect(field).toHaveValue('')); }
 }
 async function searchAndSelect() {
- fireEvent.click(screen.getByRole('button', { name: 'Find product' }));
- fireEvent.change(await screen.findByRole('textbox', { name: 'Search product or SKU' }), { target: { value: 'Mug' } });
- fireEvent.click(await screen.findByRole('button', { name: /Blue mug.*MUG/i }));
+ fireEvent.focus(screen.getByRole('combobox', { name: 'Find product' }));
+ fireEvent.change(screen.getByRole('combobox', { name: 'Find product' }), { target: { value: 'Mug' } });
+ fireEvent.mouseDown(await screen.findByRole('option', { name: /Blue mug.*MUG/i }));
  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 }
 beforeEach(() => {
@@ -109,15 +109,14 @@ it('OC02 rescanning or rediscovering a corrected product never adds to or duplic
  await edit('2');await waitFor(()=>expect(post).toHaveBeenCalledTimes(1));
  await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
  // Barcode rescan of the corrected product: explained, never tallied or saved.
- fireEvent.change(screen.getByPlaceholderText('Scan product barcode'),{target:{value:'MUG'}});
- fireEvent.keyDown(screen.getByPlaceholderText('Scan product barcode'),{key:'Enter'});
+ fireEvent.change(screen.getByPlaceholderText('Scan barcode or search products'),{target:{value:'MUG'}});
+ fireEvent.keyDown(screen.getByPlaceholderText('Scan barcode or search products'),{key:'Enter'});
  await screen.findByText('This product is already counted. Use Edit quantity to change its saved total.');
  // Search rediscovery of the corrected product: refused without a new line.
- fireEvent.click(screen.getByRole('button',{name:'Find product'}));
- fireEvent.change(await screen.findByRole('textbox',{name:'Search product or SKU'}),{target:{value:'Mug'}});
- fireEvent.click(await screen.findByRole('button',{name:/Blue mug.*MUG/i}));
+ fireEvent.focus(screen.getByRole('combobox', { name: 'Find product' }));
+ fireEvent.change(screen.getByRole('combobox', { name: 'Find product' }),{target:{value:'Mug'}});
+ fireEvent.mouseDown(await screen.findByRole('option', { name: /Blue mug.*MUG/i }));
  await screen.findByText('This product has already been counted.');
- fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
  await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
  expect(props.onCreateOpeningLine).not.toHaveBeenCalled();expect(props.onRecordCount).not.toHaveBeenCalled();
  expect(post).toHaveBeenCalledTimes(1);expect(screen.getAllByText('Blue mug')).toHaveLength(1);

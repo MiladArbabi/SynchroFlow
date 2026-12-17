@@ -528,3 +528,67 @@ describe('OC05 explicit publication approval', () => {
     expect(advanceMock).not.toHaveBeenCalled();
   });
 });
+
+// L2.8 U1.3 (owner-ratified): an inventory CONFIGURATION incompatibility is
+// classified apart from connectivity, names each affected product with its
+// issue (identity only) and keeps approval blocked. Connectivity coverage above
+// is unchanged.
+describe('L28-U1.3 inventory setup classification', () => {
+  const { OpeningInventorySetupError } = jest.requireActual('api-src/services/wms/openingInventoryComparison.service');
+  const { withTenant } = jest.requireMock('@lasyncro/backend-core/db.js');
+  const setupError = () => new OpeningInventorySetupError([
+    { lasyncro_variant_id: 'variant-untracked', issue: 'not_tracked' },
+    { lasyncro_variant_id: 'variant-absent', issue: 'not_stocked_at_location' },
+  ]);
+  const identities = [
+    { lasyncro_variant_id: 'variant-untracked', product_title: 'Ski Wax', variant_title: 'Blue', sku: null },
+    { lasyncro_variant_id: 'variant-absent', product_title: 'Archived Board', variant_title: 'Default Title', sku: 'BRD' },
+  ];
+  beforeEach(() => {
+    (withTenant as jest.Mock).mockImplementation(async (_shopId: number, run: (trx: unknown) => unknown) => {
+      const builder: any = {};
+      for (const method of ['join', 'where', 'whereIn', 'select']) builder[method] = () => builder;
+      builder.then = (resolve: (rows: unknown) => unknown) => Promise.resolve(identities).then(resolve);
+      return run(() => builder);
+    });
+  });
+
+  it('classifies setup apart from connectivity with the ratified message and affected products', () => {
+    const result = classifyOpeningInventoryCutoverError(setupError());
+    expect(result.code).toBe('OPENING_CUTOVER_INVENTORY_SETUP');
+    expect(result.message).toBe('Some counted products are not configured for inventory tracking at this Shopify location. Review the affected products before syncing your stock.');
+    expect(result.affected).toEqual([
+      { lasyncro_variant_id: 'variant-absent', issue: 'not_stocked_at_location' },
+      { lasyncro_variant_id: 'variant-untracked', issue: 'not_tracked' },
+    ]);
+  });
+
+  it('progress read exposes the setup cause and names each product, with no quantities and no generation', async () => {
+    const view = { progress: { all_bins_settled: true, state: 'ready_for_cutover', differences: [], difference_count: 0, bins: [] },
+      cutover: null, shopify_synced_at: null };
+    viewMock.mockResolvedValue(view);
+    (getOpeningInventoryPublicationPreview as jest.Mock).mockRejectedValueOnce(setupError());
+
+    const res = await request(buildApp()).get('/opening-inventory/progress').expect(200);
+
+    expect(res.body.comparison).toMatchObject({ status: 'unavailable', reason: 'OPENING_CUTOVER_INVENTORY_SETUP', token: null, lines: [] });
+    expect(res.body.comparison.affected).toEqual([
+      { lasyncro_variant_id: 'variant-absent', issue: 'not_stocked_at_location', product_title: 'Archived Board', variant_title: 'Default Title', sku: 'BRD' },
+      { lasyncro_variant_id: 'variant-untracked', issue: 'not_tracked', product_title: 'Ski Wax', variant_title: 'Blue', sku: null },
+    ]);
+    expect(JSON.stringify(res.body.comparison)).not.toMatch(/quantity/);
+    expect(generationMock).not.toHaveBeenCalled();
+  });
+
+  it('approval is refused 409 with the affected products; nothing is synced', async () => {
+    generationMock.mockRejectedValue(setupError());
+
+    const res = await request(buildApp())
+      .post('/opening-inventory/cutover')
+      .send({ accept_physical_truth: true })
+      .expect(409);
+
+    expect(res.body.code).toBe('OPENING_CUTOVER_INVENTORY_SETUP');
+    expect(res.body.affected.map((row: any) => row.issue)).toEqual(['not_stocked_at_location', 'not_tracked']);
+  });
+});

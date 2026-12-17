@@ -999,6 +999,8 @@ async function addOpeningTestWarehouse(
     (_, index) => `OPEN-${suffix}-B${index + 1}`
   );
 
+  const active = options?.active ?? true;
+
   await withTenant(fixture.shopId, async (trx) => {
     await trx('warehouses').insert({
       warehouse_id: warehouseId,
@@ -1006,7 +1008,13 @@ async function addOpeningTestWarehouse(
       name: `Opening test ${suffix}`,
       root_location_code: rootCode,
       is_default: false,
-      active: options?.active ?? true,
+      // Migration 0251 (rooted operational locations) refuses a location insert
+      // under an inactive warehouse (LOCATION_WAREHOUSE_INVALID) and refuses
+      // deactivating a warehouse that still owns active geography
+      // (LOCATION_PARENT_IN_USE). An inactive warehouse with bins therefore has
+      // exactly one supported construction order: create it active, build the
+      // hierarchy, then stand it down bottom-up. This fixture predates 0251.
+      active: true,
       // GH-1179: mapped, so a start rejection can only come from scope rules
       // under test, never from an accidentally missing mapping.
       external_location_id: String(crypto.randomInt(1_000_000_000, 2_000_000_000)),
@@ -1030,6 +1038,23 @@ async function addOpeningTestWarehouse(
         type: 'bin',
         active: true,
       });
+    }
+
+    if (!active) {
+      // Children before parent, parent before the warehouse: 0251 refuses any
+      // other order. The end state is identical to what this fixture always
+      // meant — an inactive warehouse owning no active operational geography.
+      for (const binCode of binCodes) {
+        await trx('warehouse_locations')
+          .where({ shop_id: fixture.shopId, warehouse_id: warehouseId, location_code: binCode })
+          .update({ active: false });
+      }
+      await trx('warehouse_locations')
+        .where({ shop_id: fixture.shopId, warehouse_id: warehouseId, location_code: rootCode })
+        .update({ active: false });
+      await trx('warehouses')
+        .where({ shop_id: fixture.shopId, warehouse_id: warehouseId })
+        .update({ active: false });
     }
   });
 

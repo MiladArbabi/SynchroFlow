@@ -20,6 +20,8 @@ import {
   previewSuggestedBins,
   resolveDefaultWarehouseId,
   addOpeningInventoryRecountLine,
+  removeOpeningInventoryRecountLine,
+  listOpeningInventoryCountCatalogue,
   completeOpeningInventoryBin,
   type RecountFindingType,
 } from '../../services/wms/inventoryRecount.service.js';
@@ -44,6 +46,11 @@ import { RecountRefusal } from '../../services/wms/recountCorrectionEligibility.
 // an unmatched business-state rejection silently degrades to HTTP 500.
 function recountErrorStatus(message: string): number {
   if (message.toLowerCase().includes('not found')) return 404;
+
+  // L2.8 U1.1: a non-physical product is refused as an opening line.
+  if (message.includes('OPENING_VARIANT_NOT_COUNTABLE')) return 409;
+  // SF-L2.8 QTY-03: a recorded/corrected/escalated line is never removable.
+  if (message.includes('OPENING_LINE_NOT_REMOVABLE')) return 409;
 
   if (
     message.includes('requires') ||
@@ -96,6 +103,8 @@ function recountErrorStatus(message: string): number {
  * skip/close/finding gates.
  */
 function recountErrorCode(message: string): string | undefined {
+  if (message.includes('OPENING_VARIANT_NOT_COUNTABLE')) return 'OPENING_VARIANT_NOT_COUNTABLE';
+  if (message.includes('OPENING_LINE_NOT_REMOVABLE')) return 'OPENING_LINE_NOT_REMOVABLE';
   if (message.includes('different operator')) return 'RECOUNT_OWNERSHIP_CHANGED';
   if (message.includes('RECOUNT_LOCATION_PROTECTED')) return 'RECOUNT_LOCATION_PROTECTED';
   if (message.includes('RECOUNT_LOCATION_INELIGIBLE')) return 'RECOUNT_LOCATION_INELIGIBLE';
@@ -631,6 +640,85 @@ export const httpAddOpeningInventoryLine = async (req: Request, res: Response) =
     });
   } catch (error) {
     return respondRecountError(res, 'OPENING_LINE', error);
+  }
+};
+
+/**
+ * SF-L2.8 QTY-03: remove an unsaved opening selection. Same count RBAC as
+ * opening-lines; purpose, countable status, claimant ownership and
+ * "never recorded" are enforced in the service under the task lock.
+ */
+export const httpRemoveOpeningInventoryLine = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+
+  const recountTaskId = String(req.params.taskId ?? '');
+  const recountLineId = String(req.params.lineId ?? '');
+  if (!recountTaskId || !UUID_PATTERN.test(recountLineId)) {
+    return res.status(400).json({ error: 'lineId must be a valid UUID' });
+  }
+
+  try {
+    const result = await db.transaction(async (trx) => {
+      await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+      return removeOpeningInventoryRecountLine(trx, { shopId, recountTaskId, recountLineId, removedBy: userId });
+    });
+    return res.status(200).json(result);
+  } catch (error) {
+    return respondRecountError(res, 'OPENING_LINE_REMOVE', error);
+  }
+};
+
+const OPENING_CATALOGUE_DEFAULT_LIMIT = 100;
+const OPENING_CATALOGUE_MAX_LIMIT = 200;
+const OPENING_CATALOGUE_MAX_QUERY = 200;
+
+/**
+ * L2.8: countable catalogue for the claimant of an opening task (OC-01/02/10,
+ * U1.1, U1.2, U2). Browsable with no query; any query length matches. Blind:
+ * identity, product status and a Shopify-compatibility warning only.
+ */
+export const httpGetOpeningInventoryCatalogue = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+
+  const recountTaskId = String(req.params.taskId ?? '');
+  if (!UUID_PATTERN.test(recountTaskId)) {
+    return res.status(400).json({ error: 'taskId must be a valid UUID' });
+  }
+
+  const rawQuery = req.query.q;
+  if (rawQuery !== undefined && typeof rawQuery !== 'string') {
+    return res.status(400).json({ error: 'q must be a string' });
+  }
+  const query = (rawQuery ?? '').slice(0, OPENING_CATALOGUE_MAX_QUERY);
+
+  const limit = req.query.limit === undefined ? OPENING_CATALOGUE_DEFAULT_LIMIT : Number(req.query.limit);
+  const offset = req.query.offset === undefined ? 0 : Number(req.query.offset);
+  if (!Number.isInteger(limit) || limit < 1 || limit > OPENING_CATALOGUE_MAX_LIMIT) {
+    return res.status(400).json({ error: `limit must be an integer from 1 to ${OPENING_CATALOGUE_MAX_LIMIT}` });
+  }
+  if (!Number.isInteger(offset) || offset < 0) {
+    return res.status(400).json({ error: 'offset must be a non-negative integer' });
+  }
+
+  try {
+    const catalogue = await db.transaction(async (trx) => {
+      await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+      return listOpeningInventoryCountCatalogue(trx, {
+        shopId,
+        recountTaskId,
+        actorId: userId,
+        query,
+        limit,
+        offset,
+      });
+    });
+    return res.status(200).json(catalogue);
+  } catch (error) {
+    return respondRecountError(res, 'OPENING_CATALOGUE', error);
   }
 };
 

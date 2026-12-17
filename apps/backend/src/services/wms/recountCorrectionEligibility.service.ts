@@ -195,15 +195,27 @@ export function custodyBlocker(e: CustodyEvidence): string | null {
 }
 
 /** Free Stow's positive identity predicates: any writer that creates labelled units. */
-export async function readLabelledFootprint(trx: Knex.Transaction, shopId: number, variantId: string): Promise<boolean> {
+export async function readLabelledFootprint(
+  trx: Knex.Transaction, shopId: number, variantId: string,
+  /**
+   * GH-1372: lines of the count being settled are evidence ABOUT this bin, not
+   * prior labelled history of it. Counting them would make every measured line
+   * its own footprint and refuse the settlement it belongs to.
+   */
+  excludeRecountLineIds: readonly string[] = [],
+): Promise<boolean> {
+  const openingLines = trx('inventory_recount_lines as l').join('inventory_recount_tasks as t', function joinTask() {
+    this.on('t.recount_task_id', 'l.recount_task_id').andOn('t.shop_id', 'l.shop_id');
+  }).where({ 'l.shop_id': shopId, 'l.lasyncro_variant_id': variantId, 't.purpose': 'opening_inventory' })
+    .where('l.counted_quantity', '>', 0);
+  if (excludeRecountLineIds.length > 0) {
+    openingLines.whereNotIn('l.recount_line_id', [...excludeRecountLineIds]);
+  }
   return Boolean(
     await trx('inventory_units').where({ shop_id: shopId, lasyncro_variant_id: variantId }).first('id')
     || await trx('receive_job_lines').where({ shop_id: shopId, lasyncro_variant_id: variantId }).where('quantity_accepted', '>', 0).first('receive_job_line_id')
     || await trx('inventory_movements').where({ shop_id: shopId, lasyncro_variant_id: variantId, reference_type: 'inventory_unit' }).first('lasyncro_inventory_movement_id')
-    || await trx('inventory_recount_lines as l').join('inventory_recount_tasks as t', function joinTask() {
-      this.on('t.recount_task_id', 'l.recount_task_id').andOn('t.shop_id', 'l.shop_id');
-    }).where({ 'l.shop_id': shopId, 'l.lasyncro_variant_id': variantId, 't.purpose': 'opening_inventory' })
-      .where('l.counted_quantity', '>', 0).first('l.recount_line_id'),
+    || await openingLines.first('l.recount_line_id'),
   );
 }
 
@@ -252,6 +264,7 @@ export async function readRepresentationEvidence(
   trx: Knex.Transaction,
   shopId: number,
   line: { lasyncro_variant_id: string; location_code: string; count_method: string | null; scan_count: number | null },
+  excludeRecountLineIds: readonly string[] = [],
 ): Promise<RepresentationEvidence> {
   const unitsHere = await trx('inventory_units')
     .where({ shop_id: shopId, lasyncro_variant_id: line.lasyncro_variant_id, current_location_code: line.location_code })
@@ -262,11 +275,31 @@ export async function readRepresentationEvidence(
   return {
     unitsHere,
     aggregateVerified: await readAggregateCountProof(trx, shopId, line, Number(truth?.on_hand_quantity ?? 0)),
-    labelledFootprint: await readLabelledFootprint(trx, shopId, line.lasyncro_variant_id),
+    labelledFootprint: await readLabelledFootprint(trx, shopId, line.lasyncro_variant_id, excludeRecountLineIds),
     onHand: Number(truth?.on_hand_quantity ?? 0),
     countMethod: line.count_method ?? null,
     scanCount: line.scan_count === null || line.scan_count === undefined ? null : Number(line.scan_count),
   };
+}
+
+export interface CustodyEvidenceOptions {
+  /**
+   * GH-1372 Step 1 (owner-approved, opt-in). Discount an open Problem Center
+   * task ONLY when the current evidence positively proves it is about other
+   * stock: a resolvable unit identity, at a different bin, with a lineage
+   * outside this bin's opening cohort, and an authorized custody placement.
+   *
+   * Narrowing is by PROOF, never by absence of proof. Unknown or conflicting
+   * evidence keeps blocking: a task with no unit identity (an aggregate
+   * exception that may be about this very bin), a unit that cannot be
+   * resolved, a unit with no location, a unit anchored to a recount line
+   * (potentially this bin's own cohort), a unit carrying no custody
+   * placement, or a task whose own Problem Bin IS this bin.
+   *
+   * Default false. The general cycle-count authority (commitRecount) and the
+   * variant-wide active-stow fence are deliberately left untouched.
+   */
+  excludeProvenElsewhere?: boolean;
 }
 
 /**
@@ -279,6 +312,7 @@ export async function readCustodyEvidence(
   shopId: number,
   line: { lasyncro_variant_id: string; location_code: string },
   sameTaskLineIds: readonly string[],
+  options: CustodyEvidenceOptions = {},
 ): Promise<CustodyEvidence> {
   const stow: any = await trx('stow_tasks')
     .where({ shop_id: shopId, lasyncro_variant_id: line.lasyncro_variant_id })
@@ -291,6 +325,31 @@ export async function readCustodyEvidence(
     .whereIn('status', ['open', 'investigating']);
   if (sameTaskLineIds.length > 0) {
     problem.whereNot((q) => q.where('source', 'count').whereIn('source_exception_id', [...sameTaskLineIds]));
+  }
+  if (options.excludeProvenElsewhere) {
+    // Every predicate below must hold for the task to be discounted; any one
+    // of them failing (including an unresolvable identity) leaves it blocking.
+    problem.whereNotExists(function provenElsewhere(this: Knex.QueryBuilder) {
+      this.select(trx.raw('1'))
+        .from('inventory_units as pu')
+        // identity — a real unit of this shop and the task variant; NULL or
+        // conflicting identity never matches.
+        .whereRaw('pu.shop_id = problem_center_tasks.shop_id')
+        .whereRaw('pu.lasyncro_unit_id = problem_center_tasks.lasyncro_unit_id')
+        .whereRaw('pu.lasyncro_variant_id = problem_center_tasks.lasyncro_variant_id')
+        // location — the unit and task agree on a recorded Problem Bin
+        // outside the bin being settled. Missing or conflicting locations block.
+        .whereNotNull('problem_center_tasks.problem_bin_location')
+        .whereRaw('pu.current_location_code = problem_center_tasks.problem_bin_location')
+        .whereNot('pu.current_location_code', line.location_code)
+        // lineage — receive-anchored (0195 source_anchor_xor), so it is not a
+        // member of any opening recount cohort, this bin's included.
+        .whereNull('pu.recount_line_id')
+        // custody — an authorized placement (0226 held, 0231 quarantine).
+        .where((q) => q
+          .whereNotNull('pu.held_placed_at')
+          .orWhereNotNull('pu.quarantined_from_location'));
+    });
   }
   const open: any = await problem.count({ n: '*' }).first();
   return {

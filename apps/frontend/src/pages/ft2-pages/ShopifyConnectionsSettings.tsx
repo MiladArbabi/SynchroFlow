@@ -1,3 +1,8 @@
+import { useSearchParams } from 'react-router-dom';
+import {
+  ConnectionErrorModal,
+  getShopifyRecovery,
+} from 'components/ConnectionErrorModal';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Chip, CircularProgress, Typography } from '@mui/material';
 import { ExternalLink, RefreshCw, Store, Unplug } from 'lucide-react';
@@ -155,6 +160,7 @@ const destructiveSx = {
 };
 
 export default function ShopifyConnectionsSettings() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const submitting = useRef(false);
   const [requestedId, setRequestedId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -316,8 +322,43 @@ export default function ShopifyConnectionsSettings() {
 
   const connection = status ? CONNECTION_COPY[status.connectionState] : null;
 
+  const recovery = searchParams.get('flow') === 'reconnect'
+    ? getShopifyRecovery(searchParams)
+    : null;
+
+  const recoveryReason = searchParams.get('reason');
+  const canRetryRecovery = canReconnect && !actionPending &&
+    ['authorization_cancelled', 'connection_failed'].includes(
+      recoveryReason ?? '',
+    );
+
+  const dismissRecovery = () => {
+    const next = new URLSearchParams(searchParams);
+    ['connect', 'reason', 'flow', 'message'].forEach(key => next.delete(key));
+    setSearchParams(next, { replace: true });
+  };
+
   return (
     <SettingsPageWrapper>
+      {recovery && (
+        <ConnectionErrorModal
+          recovery={{
+            ...recovery,
+            actionLabel: recovery.actionHref
+              ? recovery.actionLabel
+              : canRetryRecovery ? 'Reconnect Shopify' : 'Check status',
+          }}
+          onClose={dismissRecovery}
+          onAction={() => {
+            dismissRecovery();
+            if (canRetryRecovery) {
+              void reconnect();
+            } else {
+              void statusQuery.refetch();
+            }
+          }}
+        />
+      )}
       <Box>
         <Typography component="h2" sx={{ m: 0, fontSize: 16, fontWeight: 600, color: 'var(--ink)' }}>Connections</Typography>
       </Box>

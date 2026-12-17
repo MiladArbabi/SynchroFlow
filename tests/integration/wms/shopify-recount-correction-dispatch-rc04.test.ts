@@ -20,7 +20,7 @@ import { processDomainEvent } from 'api-src/events/processDomainEvent';
 import { syncProducts } from 'api-src/services/shopify/shopifyProducts.core';
 import { createRecountTask, claimRecountTask, recordCount, closeCount, reviewLine, commitRecount, getReviewLines } from 'api-src/services/wms/inventoryRecount.service';
 import { rebuildInventoryProjectionForVariants } from 'api-src/services/inventory/rebuildInventoryProjection';
-import { dispatchNextRecountCorrection, recountRequestSha256, RECOUNT_CORRECTION_SYNCS as TABLE } from 'api-src/services/wms/shopifyRecountCorrectionSync.service';
+import { dispatchNextRecountCorrection, readCorrectionPublicationBaseline, recountRequestSha256, RECOUNT_CORRECTION_SYNCS as TABLE } from 'api-src/services/wms/shopifyRecountCorrectionSync.service';
 import { issueTestToken } from '../../unit/helpers/auth';
 import { makeRecoverySyncEligible, provisionLinkedShopifyIntegration } from './receive-recovery-sync-eligibility.fixture';
 const app = createApp();
@@ -148,8 +148,13 @@ async function seedMappedVariant(shopId: number): Promise<string> {
 
 
 /** A real RC04-A count -> review -> commit creates this dispatchable intent. */
-async function correction(quantity = 8, held = false) {
-  const shop = await provisionFt2Shop(crypto.randomBytes(3).toString('hex'), !held);
+async function correction(quantity = 8, held: boolean | 'boundary_after_commit' = false) {
+  // 'boundary_after_commit' reproduces the real GH-1372 F6 sequence: a REAL
+  // converged cutover exists, but the correction is committed while the
+  // before/after marker is absent, so it is classified held_no_baseline; the
+  // marker is then restored, exactly as convergence sets it.
+  const sequenced = held === 'boundary_after_commit';
+  const shop = await provisionFt2Shop(crypto.randomBytes(3).toString('hex'), held !== true);
   const { shopId, userId, storageBin } = shop;
   const variantId = await seedMappedVariant(shopId);
   await withTenant(shopId, async trx => {
@@ -170,7 +175,20 @@ async function correction(quantity = 8, held = false) {
   await count(10);
   const { taskId, lineId } = await count(quantity);
   await withTenant(shopId, trx => reviewLine(trx, { shopId, recountTaskId: taskId, recountLineId: lineId, decision: 'accept', varianceReason: 'count_error', reviewedBy: userId }));
+  let syncedAt: unknown = null;
+  if (sequenced) {
+    const settings = await withTenant(shopId, trx => trx('shop_wms_settings')
+      .where({ shop_id: shopId }).first('opening_inventory_shopify_synced_at'));
+    syncedAt = settings?.opening_inventory_shopify_synced_at ?? null;
+    expect(syncedAt).toBeTruthy();
+    await withTenant(shopId, trx => trx('shop_wms_settings')
+      .where({ shop_id: shopId }).update({ opening_inventory_shopify_synced_at: null }));
+  }
   await withTenant(shopId, trx => commitRecount(trx, shopId, taskId, userId));
+  if (sequenced) {
+    await withTenant(shopId, trx => trx('shop_wms_settings')
+      .where({ shop_id: shopId }).update({ opening_inventory_shopify_synced_at: syncedAt as Date }));
+  }
   const row = await withTenant(shopId, trx => trx(TABLE).where({ shop_id: shopId, recount_line_id: lineId }).first());
   expect(row.status).toBe(held ? 'held_no_baseline' : 'pending');
   return { shop, variantId, taskId, lineId, row };
@@ -318,6 +336,67 @@ describe('RC04-B PostgreSQL and fake-provider fault injection — AUTHORED NOT E
     await expect(patch(fx, { status: 'pending', baseline_generation_id: crypto.randomUUID() })).rejects.toThrow(/TRANSITION_INVALID/);
     expect((await dispatch(fx, provider)).kind).toBe('IDLE'); expect(provider).not.toHaveBeenCalled();
     expect((await saved(fx)).status).toBe('held_no_baseline');
+  });
+
+  /**
+   * GH-1372 F6 / D5 — the FULL before/after boundary sequence, not just the
+   * held state. `opening_inventory_shopify_synced_at` is the boundary: a
+   * correction committed BEFORE it is held with NO_CONVERGED_CUTOVER, and the
+   * opening cutover itself publishes the bin's settled total. Once convergence
+   * later arrives, the held row must NOT be released and re-published, or the
+   * same physical stock reaches Shopify twice. Source inspection alone was
+   * ruled insufficient for this contract; this is the runtime probe.
+   */
+  it('GH1372-F6-01 a pre-sync held correction is not released or published once the cutover converges', async () => {
+    const fx = await correction(8, 'boundary_after_commit');
+    const provider: jest.Mock = jest.fn().mockResolvedValue(success);
+    expect(fx.row.status).toBe('held_no_baseline');
+    expect(fx.row.hold_reason).toBe('NO_CONVERGED_CUTOVER');
+    const frozen = await saved(fx);
+
+    // The before/after boundary is now in place: marker + exactly one real
+    // converged generation. That is precisely the condition a release needs.
+    expect(await convergedGenerationId(fx.shop.shopId)).toBeTruthy();
+    expect(await withTenant(fx.shop.shopId, (trx) =>
+      readCorrectionPublicationBaseline(trx, fx.shop.shopId))).toMatchObject({ kind: 'valid' });
+
+    // Dispatch after convergence: still idle, still held, row unchanged.
+    await readyAgain(fx);
+    expect((await dispatch(fx, provider)).kind).toBe('IDLE');
+    expect(provider).not.toHaveBeenCalled();
+    const after = await saved(fx);
+    // Only the readiness probe's own bookkeeping may differ; every published
+    // fact — status, hold reason, baseline, request and attempt counters — is
+    // byte-identical to the pre-convergence row.
+    const published = (row: Record<string, any>) => {
+      const { last_attempt_at: _a, updated_at: _u, ...rest } = row;
+      return rest;
+    };
+    expect(published(after)).toEqual(published(frozen));
+    expect(after.status).toBe('held_no_baseline');
+    expect(after.hold_reason).toBe('NO_CONVERGED_CUTOVER');
+    expect(Number(after.attempt_count)).toBe(0);
+    expect(after.baseline_generation_id).toBeNull();
+
+    // sf_app cannot release it by hand either, with the baseline now valid.
+    await expect(patch(fx, { status: 'pending' })).rejects.toThrow(/TRANSITION_INVALID/);
+
+    // No second publication exists for this correction, by any route.
+    expect(await withTenant(fx.shop.shopId, (trx) => trx(TABLE)
+      .where({ shop_id: fx.shop.shopId, recount_line_id: fx.lineId })
+      .whereIn('status', ['pending', 'dispatching', 'applied', 'succeeded']))).toHaveLength(0);
+  });
+
+  /** A correction committed AFTER the boundary is the publishable case: exactly one. */
+  it('GH1372-F6-02 a post-sync correction publishes exactly once and is then terminal', async () => {
+    const fx = await correction(8);
+    const provider: jest.Mock = jest.fn().mockResolvedValue(success);
+    expect(fx.row.status).toBe('pending');
+    expect((await dispatch(fx, provider)).kind).toBe('SUCCEEDED');
+    expect(provider).toHaveBeenCalledTimes(1);
+    await readyAgain(fx);
+    expect((await dispatch(fx, provider)).kind).toBe('IDLE');
+    expect(provider).toHaveBeenCalledTimes(1);
   });
 
   it('a pending record whose recount is not committed is not publishable', async () => {

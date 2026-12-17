@@ -48,10 +48,12 @@ Select a member row to open that member's detail page.
 
 Each plan includes a team seat allowance:
 
-- **Starter**: 1 seat
-- **Core**: 3 seats
-- **Growth**: 5 seats
-- **Scale**: unlimited seats
+- **Starter**: 0 non-owner seats
+- **Core**: 3 non-owner seats
+- **Growth**: 10 non-owner seats
+- **Scale**: 25 non-owner seats
+
+Owner accounts do not consume a team seat.
 
 LaSyncro can block adding another member once the plan allowance is reached.
 
@@ -70,7 +72,21 @@ The add-member form asks for:
 
 Choose **Confirm & Send Invite** to create the member.
 
-When the invite is created, LaSyncro confirms that credentials will be sent by email.
+Choose Admin or Operator when adding a member.
+
+LaSyncro distinguishes successful member creation from invitation email submission. Email submission does not guarantee delivery.
+
+If email submission could not be confirmed, check whether the member already exists before trying again. Use password recovery or contact support if the member cannot sign in.
+
+## Change or revoke member access
+
+Owners can change a non-owner member's role or revoke their workspace access from Team.
+
+Revocation requires confirmation. Existing Owner memberships cannot be demoted or revoked through ordinary Team management.
+
+## Manage Problem Center access
+
+Where the shop's plan supports Problem Center, Owners and Admins can manage individual Operator access from Team. Use Refresh Access if the current access state cannot be confirmed.
 
 ## If the member cannot be added
 

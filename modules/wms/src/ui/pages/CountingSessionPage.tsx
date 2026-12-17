@@ -2,21 +2,23 @@ import type {
  RecountRecovery,RecountAction,PendingRecount
 } from '../recountPendingRecovery.js';
 // modules/wms/src/ui/pages/CountingSessionPage.tsx
-import { formatLocationAddress, type AddressableLocation } from '@lasyncro/shared';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { formatLocationAddress, isLocationOnMap } from '@lasyncro/shared';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Alert,
+  Avatar,
   Box,
   Button,
+  Chip,
   CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  LinearProgress,
   Paper,
   TextField,
   Typography,
+  useMediaQuery,
   useTheme,
 } from '@mui/material';
 import {
@@ -24,11 +26,17 @@ import {
   MapPin,
   Minus,
   PackageCheck,
+  Plus,
+  X,
 } from 'lucide-react';
 import {
-  DecisionConfirmationModal, SpotlightCoachMark } from '@lasyncro/shared/ui';
+  DecisionConfirmationModal, ProductSearchField, SpotlightCoachMark } from '@lasyncro/shared/ui';
+import type { WarehouseZone } from '@lasyncro/shared/ui';
 import { WmsSessionBrief } from '../components/WmsSessionBrief.js';
-import { ScannerField } from '../components/ScannerField.js';
+import { ScannerField, ScannerIconTile, ScannerStatusPill, scannerFrameSx } from '../components/ScannerField.js';
+import { ExecutionSessionShell, type ExecutionProgressTone } from '../components/ExecutionSessionShell.js';
+import { useScanSourceDetector } from '../hooks/useScanSourceDetector.js';
+import { StowFloorMap, hasPlacedFloor } from './StowSessionPage.js';
 import { recountErrorCode, recountErrorMessage } from '../components/recountErrorCopy.js';
 import { WmsConnectionBadge } from '../components/WmsConnectionBadge.js';
 import { ReceiveCta, ReceiveExitSheet, ReceiveFooterButton } from '../components/receive/ReceiveSessionShell.js';
@@ -139,7 +147,63 @@ export type CountingOpeningLine = Pick<
 
 /** Blind-safe catalogue identity; never a quantity, cost or prefilled count. */
 export type CountingProductIdentity = Pick<CountingLine,
-  'lasyncro_variant_id' | 'product_title' | 'variant_title' | 'sku' | 'image_url'>;
+  'lasyncro_variant_id' | 'product_title' | 'variant_title' | 'sku' | 'image_url'> & {
+  /** L2.8 U2: Shopify product status; archived and draft are labelled, never hidden. */
+  product_status?: string | null;
+  /** L2.8 U1.2: why Shopify cannot take this count yet; counting is still allowed. */
+  inventory_warning?: 'not_stocked_at_location' | 'not_tracked' | 'inactive_at_location' | null;
+  /**
+   * L2.8 U1.1: false marks an existing inconsistent record (a non-physical
+   * product holding stock). Shown for owner review and never selectable.
+   */
+  countable?: boolean;
+};
+
+/** L2.8 OC-05/06: subset of GET /api/v1/wms/opening-inventory/progress. */
+export type OpeningSessionProgress = {
+  total_bins: number;
+  complete_bins: number;
+  bins: Array<{
+    recount_task_id: string;
+    location_code: string;
+    status: string;
+    assigned_to?: number | null;
+    claimed_by: number | null;
+  }>;
+};
+
+const OPENING_INVENTORY_WARNING_COPY: Record<NonNullable<CountingProductIdentity['inventory_warning']>, string> = {
+  not_stocked_at_location: 'Not stocked at this Shopify location. Count it anyway; an owner fixes this in Shopify before syncing.',
+  not_tracked: 'Shopify inventory tracking is off. Count it anyway; an owner turns tracking on before syncing.',
+  inactive_at_location: 'Inactive at this Shopify location. Count it anyway; an owner fixes this in Shopify before syncing.',
+};
+
+function productStatusLabel(status: string | null | undefined): string | null {
+  if (status === 'archived') return 'Archived';
+  if (status === 'draft') return 'Draft';
+  return null;
+}
+
+/**
+ * L2.8 OC-05/OC-09: the next opening location this user may take, mirroring
+ * the server claim rule (dispatched, unclaimed, unassigned or assigned to
+ * them), or one they already hold. The server re-checks on claim.
+ */
+export function nextOpeningLocation(
+  progress: OpeningSessionProgress | null | undefined,
+  currentTaskId: string,
+  userId: number | null,
+) {
+  if (!progress || userId === null) return null;
+  const eligible = (bin: OpeningSessionProgress['bins'][number]) =>
+    bin.recount_task_id !== currentTaskId && (
+      (bin.status === 'dispatched' && bin.claimed_by === null
+        && ((bin.assigned_to ?? null) === null || bin.assigned_to === userId))
+      || ((bin.status === 'claimed' || bin.status === 'counting') && bin.claimed_by === userId));
+  const index = progress.bins.findIndex(bin => bin.recount_task_id === currentTaskId);
+  const ordered = index < 0 ? progress.bins : [...progress.bins.slice(index + 1), ...progress.bins.slice(0, index)];
+  return ordered.find(eligible) ?? null;
+}
 
 export type CountingSessionPageProps = {
   onSearchProducts?: (query: string) => Promise<CountingProductIdentity[]>;
@@ -188,6 +252,21 @@ export type CountingSessionPageProps = {
   ) => Promise<CountingOpeningLine>;
   /** #1164: opening_inventory bin settlement; replaces onCloseTask for that purpose. */
   onCompleteOpening: (taskId: string) => Promise<void>;
+  /** SF-L2.8 QTY-03: remove an unsaved opening selection (server refuses recorded lines). */
+  onRemoveOpeningLine?: (taskId: string, lineId: string) => Promise<void>;
+  /** L2.8 OC-06: authoritative warehouse-wide opening progress. */
+  openingInventoryProgress?: OpeningSessionProgress | null;
+  /**
+   * SF-L2.8 UX11-05: continuous counting only — claim this dispatched location
+   * on entry through the normal verified claim path instead of showing its
+   * Brief. A failed claim falls back to the Brief with the error.
+   */
+  autoClaimOnEntry?: boolean;
+  /**
+   * L2.8 OC-05: hand the next pending location to the task orchestration
+   * (claim + session). Without it, completing a location exits as before.
+   */
+  onContinueOpeningLocation?: (taskId: string) => void;
   /**
    * #1164: first-time Opening Inventory count coaching. Dismissal persists in
    * the app layer (useSpotlight); ignored for ordinary recounts.
@@ -206,8 +285,8 @@ export type CountingSessionPageProps = {
    * scanner returns, focused, when the console closes.
    */
   suspended?: boolean;
-  /** MI-D23 — floor used only to present the hierarchical bin address. */
-  floorZones?: readonly AddressableLocation[];
+  /** MI-D23 / L2.8 UX-04 — floor for the bin address and the orientation-only map. */
+  floorZones?: WarehouseZone[];
 };
 
 // RC04-A (F21): the approved 44px minimum touch target for every session
@@ -312,16 +391,45 @@ function migrateLegacyStorageKey(oldKey: string, newKey: string): void {
 function normalizeScanTally(tally: Record<string, number>): Record<string, number> {
   return Object.fromEntries(
     Object.entries(tally).filter(
-      ([, value]) => Number.isSafeInteger(value) && value > 0
+      // SF-L2.8 QTY-02: an explicit opening 0 is a real, unsaved count.
+      ([, value]) => Number.isSafeInteger(value) && value >= 0
     )
   );
+}
+
+/**
+ * SF-L2.8 QTY-02: which unsaved tallies were typed totals (bin_quantity) rather
+ * than unit scans. Derived from the task+claim-generation tally key, so it
+ * inherits the same claimant/generation isolation and is cleared with it.
+ */
+function manualTallyStorageKey(tallyKey: string): string {
+  return `${tallyKey}-manual`;
+}
+
+function persistManualTally(tallyKey: string, manual: ReadonlySet<string>): void {
+  if (manual.size === 0) sessionStorage.removeItem(manualTallyStorageKey(tallyKey));
+  else sessionStorage.setItem(manualTallyStorageKey(tallyKey), JSON.stringify([...manual]));
+}
+
+function readManualTally(tallyKey: string, tally: Record<string, number>): Set<string> {
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem(manualTallyStorageKey(tallyKey)) ?? '[]');
+    return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string' && id in tally) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function clearTallyStorage(tallyKey: string): void {
+  sessionStorage.removeItem(tallyKey);
+  sessionStorage.removeItem(manualTallyStorageKey(tallyKey));
 }
 
 function persistScanTally(storageKey: string, tally: Record<string, number>): void {
   const normalized = normalizeScanTally(tally);
 
   if (Object.keys(normalized).length === 0) {
-    sessionStorage.removeItem(storageKey);
+    clearTallyStorage(storageKey);
     return;
   }
 
@@ -471,7 +579,11 @@ export default function CountingSessionPage({
   onSkipLine,
   onCloseTask,
   onCreateOpeningLine,
+  onRemoveOpeningLine,
   onCompleteOpening,
+  openingInventoryProgress,
+  onContinueOpeningLocation,
+  autoClaimOnEntry = false,
   openingInventorySpotlight,
   onExecutionFocusChange,
   suspended:externallySuspended = false,
@@ -564,6 +676,11 @@ export default function CountingSessionPage({
   const theme = useTheme();
   const locationInputRef = useRef<HTMLInputElement>(null);
   const scanInputRef = useRef<HTMLInputElement>(null);
+  // L2.8 UX-03: Stow's breakpoint and mobile Show/Hide map behaviour.
+  const isDesktop = useMediaQuery(theme.breakpoints.up('md'));
+  const [mobileMapOpen, setMobileMapOpen] = useState(false);
+  // L2.8 UX-01: established scan-source heuristic for the unified input.
+  const scanSource = useScanSourceDetector();
 
   // GH-1201 — every dispatched recount (Opening Inventory or ordinary) begins
   // at its Brief; claimed/counting work resumes execution directly.
@@ -615,8 +732,23 @@ export default function CountingSessionPage({
   const [quantityInput, setQuantityInput] = useState('');
   const [quantityTouched, setQuantityTouched] = useState(false);
   useEffect(() => { setQuantityTouched(false); }, [quantityTarget]);
-  const [manualTallyLines, setManualTallyLines] = useState<Set<string>>(() => new Set());
-  const [productSearchOpen, setProductSearchOpen] = useState(false);
+  const [manualTallyLines, setManualTallyLinesState] = useState<Set<string>>(() => new Set());
+  const manualTallyKeyRef = useRef<string | null>(null);
+  const setManualTallyLines = (update: Set<string> | ((previous: Set<string>) => Set<string>)) => {
+    setManualTallyLinesState((previous) => {
+      const next = typeof update === 'function' ? update(previous) : update;
+      if (manualTallyKeyRef.current) persistManualTally(manualTallyKeyRef.current, next);
+      return next;
+    });
+  };
+  // SF-L2.8 QTY-01/02: inline opening quantity text that is not (yet) a valid count.
+  const [quantityDrafts, setQuantityDrafts] = useState<Record<string, string>>({});
+  const clearQuantityDraft = (lineId: string) => setQuantityDrafts(previous => {
+    if (!(lineId in previous)) return previous;
+    const next = { ...previous }; delete next[lineId]; return next;
+  });
+  // L2.8 OC-05: this location was confirmed; offer the next one.
+  const [openingLocationDone, setOpeningLocationDone] = useState(false);
   const [productQuery, setProductQuery] = useState('');
   const [productResults, setProductResults] = useState<CountingProductIdentity[]>([]);
   const [productSearchBusy, setProductSearchBusy] = useState(false);
@@ -624,8 +756,7 @@ export default function CountingSessionPage({
   useEffect(() => {
     setQuantityTarget(null);
     setQuantityInput('');
-    setManualTallyLines(new Set());
-    setProductSearchOpen(false);
+    setManualTallyLinesState(new Set());
     setProductQuery('');
     setProductResults([]);
   }, [task.recount_task_id, task.claim_generation]);
@@ -635,6 +766,7 @@ export default function CountingSessionPage({
     () => scanTallyStorageKey(task.recount_task_id, task.claim_generation),
     [task.recount_task_id, task.claim_generation]
   );
+  manualTallyKeyRef.current = tallyStorageKey;
   const verifiedLocationKey = useMemo(
     () => verifiedLocationStorageKey(task.recount_task_id, task.claim_generation),
     [task.recount_task_id, task.claim_generation]
@@ -729,11 +861,13 @@ export default function CountingSessionPage({
 
   useEffect(() => {
     let current = true;
+    // L2.8: the integrated search is live for the whole verified-bin phase.
+    const productSearchOpen = phase === 'bin' && Boolean(activeBin);
     if (!productSearchOpen || !onSearchProducts || suspended || !isOpening) return;
     const query = productQuery.trim();
     setProductResults([]);
     setProductSearchError(null);
-    if (query.length < 2) { setProductSearchBusy(false); return; }
+    // L2.8 OC-01: the catalogue is browsable on open; any typed length filters it.
     setProductSearchBusy(true);
     const timer = setTimeout(() => {
       onSearchProducts(query).then(results => {
@@ -743,7 +877,7 @@ export default function CountingSessionPage({
       }).finally(() => { if (current) setProductSearchBusy(false); });
     }, 175);
     return () => { current = false; clearTimeout(timer); };
-  }, [productSearchOpen, productQuery, onSearchProducts, suspended, isOpening, task.recount_task_id, task.claim_generation]);
+  }, [phase, activeBin?.location_code, productQuery, onSearchProducts, suspended, isOpening, task.recount_task_id, task.claim_generation]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const openingRecordedUnits = activeBin
     ? activeBin.lines.reduce(
@@ -764,6 +898,28 @@ export default function CountingSessionPage({
   const binsComplete = isOpening
     ? 0
     : bins.filter((bin) => bin.lines.every(isResolved)).length;
+
+  // L2.8 OC-06: position and completion across the whole opening count, from
+  // the authoritative shop-wide progress (one frozen location per task).
+  const openingPosition = (() => {
+    if (!isOpening || !openingInventoryProgress || openingInventoryProgress.total_bins === 0) return null;
+    const index = openingInventoryProgress.bins.findIndex(bin => bin.recount_task_id === task.recount_task_id);
+    if (index < 0) return null;
+    return { index: index + 1, total: openingInventoryProgress.total_bins, complete: openingInventoryProgress.complete_bins };
+  })();
+
+  // L2.8 UX-01: opening counts use one scan/search input. Ordinary recounts
+  // have no product discovery and keep the scanner alone.
+  const unifiedProductInput = isOpening && Boolean(onSearchProducts);
+  const unifiedInputDisabled = locked || quantityTarget !== null;
+  // A cleared scan clears the search it fed.
+  useEffect(() => { if (unifiedProductInput && scanInput === '') setProductQuery(''); }, [unifiedProductInput, scanInput]);
+  // Scanner-first, as ScannerField: focus whenever the input becomes usable.
+  useEffect(() => {
+    if (!unifiedProductInput || unifiedInputDisabled || phase !== 'bin') return;
+    const timer = setTimeout(() => scanInputRef.current?.focus(), 50);
+    return () => clearTimeout(timer);
+  }, [unifiedProductInput, unifiedInputDisabled, phase]);
 
   const activeBinNumber = activeBin
     ? bins.findIndex((bin) => bin.location_code === activeBin.location_code) + 1
@@ -799,6 +955,7 @@ export default function CountingSessionPage({
   };
 
   const clearLineScanTally = (recountLineId: string) => {
+    clearQuantityDraft(recountLineId);
     updateScanTally((previous) => removeLineFromTally(previous, recountLineId));
     setManualTallyLines(previous => { const next = new Set(previous); next.delete(recountLineId); return next; });
   };
@@ -841,6 +998,7 @@ export default function CountingSessionPage({
         );
         setScanTally(restoredTally);
         persistScanTally(tallyStorageKey, restoredTally);
+        setManualTallyLines(readManualTally(tallyStorageKey, restoredTally));
 
         // RECOUNT-RESUME-POSITION-72: reopening an in-progress count should
         // resume at its first unresolved bin instead of restarting at brief.
@@ -1157,7 +1315,7 @@ export default function CountingSessionPage({
     // A completed task may legitimately disappear from the active list.
     if(outcome?.status==='recorded'
      &&ownTask&&outcome.result.action==='finish'){
-     sessionStorage.removeItem(
+     clearTallyStorage(
       scanTallyStorageKey(taskId,request!.claim_generation)
      );
      sessionStorage.removeItem(
@@ -1265,6 +1423,7 @@ export default function CountingSessionPage({
 
     setScanTally(restored);
     persistScanTally(tallyKey,restored);
+    setManualTallyLinesState(readManualTally(tallyKey,restored));
 
     setError(null);
     setNotice(null);
@@ -1491,8 +1650,10 @@ export default function CountingSessionPage({
    recountBlocked,recountPaused,recountStopped,isOpening && submitting
   ]);
 
+  const startFailedRef = useRef(false);
   const handleStart = async () => {
     if (submitting || loading || !recountReady()) return;
+    startFailedRef.current = false;
 
     setSubmitting(true);
     setError(null);
@@ -1554,6 +1715,7 @@ export default function CountingSessionPage({
         (!openingBinCode && !next) || locationStillVerified ? 'bin' : 'location'
       );
     } catch (startError) {
+      startFailedRef.current = true;
       setError(
         errorMessage(
           startError,
@@ -1564,6 +1726,17 @@ export default function CountingSessionPage({
       setSubmitting(false);
     }
   };
+
+  // SF-L2.8 UX11-05: one automatic attempt per continuous entry.
+  const [autoClaimFailed, setAutoClaimFailed] = useState(false);
+  const autoClaimTried = useRef(false);
+  const autoClaimPending = isOpening && autoClaimOnEntry && phase === 'brief'
+    && task.status === 'dispatched' && !autoClaimFailed;
+  useEffect(() => {
+    if (!autoClaimPending || loading || suspended || autoClaimTried.current) return;
+    autoClaimTried.current = true;
+    void handleStart().finally(() => { if (startFailedRef.current) setAutoClaimFailed(true); });
+  }, [autoClaimPending, loading, suspended]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const autoStartedForRef = useRef<string | null>(null);
 
@@ -1600,7 +1773,7 @@ export default function CountingSessionPage({
   };
 
   const handleChooseOpeningProduct = async (product: CountingProductIdentity) => {
-    if (!isOpening || !activeBin || !productSearchOpen || submitting || suspended || !recountReady()) return;
+    if (!isOpening || !activeBin || submitting || suspended || !recountReady()) return;
     const epoch = recountEpoch.current;
     const current = () => recountMounted.current && recountLatest.current.taskId === task.recount_task_id &&
       recountLatest.current.generation === task.claim_generation && !recountLatest.current.externallySuspended &&
@@ -1630,7 +1803,7 @@ export default function CountingSessionPage({
       }
       if (!current()) return;
       // Identity selection never increments or resets an existing provisional tally.
-      setProductSearchOpen(false);
+      setProductQuery('');
       setScanInput('');
       setTimeout(() => scanInputRef.current?.focus(), 50);
     } catch (error) {
@@ -1641,7 +1814,10 @@ export default function CountingSessionPage({
   // A scan does not commit anything on its own -- unlike stow, a count needs a
   // quantity. The scan only identifies which row the operator is standing in
   // front of and moves focus into that row's input.
-  const handleScan = async () => {
+  // L2.8 UX-01: `quiet` marks a hand-typed submission from the unified input.
+  // It still resolves through barcode authority, but an unknown value is
+  // treated as search text, never as a barcode error.
+  const handleScan = async ({ quiet = false }: { quiet?: boolean } = {}) => {
     if (!recountReady()) return;
     const scanned = scanInput.trim();
 
@@ -1650,7 +1826,7 @@ export default function CountingSessionPage({
       !activeBin ||
       !scanned ||
       submitting ||
-      openingBinReviewReady || quantityTarget !== null || productSearchOpen
+      openingBinReviewReady || quantityTarget !== null
     ) {
       return;
     }
@@ -1675,7 +1851,7 @@ export default function CountingSessionPage({
       ))return;
 
       if (!resolved) {
-        setError('Barcode not recognised. Try again.');
+        if (!quiet) setError('Barcode not recognised. Try again.');
         return;
       }
 
@@ -1699,6 +1875,7 @@ export default function CountingSessionPage({
         }
 
         setLines((previous) => mergeOpeningLine(refreshed ?? previous, created));
+        clearQuantityDraft(created.recount_line_id);
         updateScanTally((previous) => ({
           ...previous,
           [created.recount_line_id]: (previous[created.recount_line_id] ?? 0) + 1,
@@ -1732,6 +1909,7 @@ export default function CountingSessionPage({
         return;
       }
 
+      clearQuantityDraft(match.recount_line_id);
       updateScanTally((previous) => ({
         ...previous,
         [match.recount_line_id]: (previous[match.recount_line_id] ?? 0) + 1,
@@ -1874,7 +2052,29 @@ export default function CountingSessionPage({
       return;
     }
 
-    for (const line of activeBin.lines) {
+    if (isOpening) {
+      const problem = openingQuantityProblem();
+      if (problem) { setError(problem); return; }
+    }
+
+    await saveOutstandingLines();
+  };
+
+  // SF-L2.8 QTY-02: never save an unresolved or invalid quantity as zero.
+  const openingQuantityProblem = (): string | null => {
+    const unresolved = (activeBin?.lines ?? []).filter((line) => !isResolved(line));
+    if (unresolved.some((line) => line.recount_line_id in quantityDrafts)) {
+      return 'Enter a whole number for each product, or remove it.';
+    }
+    if (unresolved.some((line) => scanTally[line.recount_line_id] === undefined)) {
+      return 'Enter a quantity for each product, or remove it.';
+    }
+    return null;
+  };
+
+  /** Saves each unsaved line through the exact-operation path; stops at the first failure. */
+  const saveOutstandingLines = async (): Promise<boolean> => {
+    for (const line of activeBin?.lines ?? []) {
       if (isResolved(line)) continue;
 
       const ok = await handleResolveLine(
@@ -1883,7 +2083,54 @@ export default function CountingSessionPage({
         isOpening && manualTallyLines.has(line.recount_line_id) ? 'bin_quantity' : 'unit_scan'
       );
 
-      if (!ok) break;
+      if (!ok) return false;
+    }
+    return true;
+  };
+
+  // SF-L2.8 QTY-01/04: inline opening quantity. A valid whole number replaces the
+  // unsaved tally (bin_quantity); empty clears it; anything else stays a draft
+  // that Save Bin Count refuses. Nothing is submitted here.
+  const handleInlineQuantity = (lineId: string, raw: string) => {
+    const text = raw.trim();
+    if (text === '') {
+      clearQuantityDraft(lineId);
+      updateScanTally((previous) => removeLineFromTally(previous, lineId));
+      return;
+    }
+    const value = /^\d+$/.test(text) ? Number(text) : NaN;
+    if (!Number.isSafeInteger(value) || value > 2147483647) {
+      setQuantityDrafts((previous) => ({ ...previous, [lineId]: raw }));
+      return;
+    }
+    clearQuantityDraft(lineId);
+    updateScanTally((previous) => ({ ...previous, [lineId]: value }));
+    setManualTallyLines((previous) => new Set(previous).add(lineId));
+  };
+
+  const stepInlineQuantity = (lineId: string, delta: 1 | -1) => {
+    clearQuantityDraft(lineId);
+    updateScanTally((previous) => ({
+      ...previous,
+      [lineId]: Math.max(0, (previous[lineId] ?? 0) + delta),
+    }));
+  };
+
+  // SF-L2.8 QTY-03: the server removes only a never-recorded selection; the row
+  // and its unsaved quantity stay on screen unless removal is confirmed.
+  const handleRemoveOpeningLine = async (line: CountingLine) => {
+    if (!onRemoveOpeningLine || !recountReady() || submitting || suspended || isResolved(line)) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await onRemoveOpeningLine(task.recount_task_id, line.recount_line_id);
+      setLines((previous) => previous.filter((entry) => entry.recount_line_id !== line.recount_line_id));
+      clearLineScanTally(line.recount_line_id);
+      setTimeout(() => scanInputRef.current?.focus(), 50);
+    } catch (removeError) {
+      setError(errorMessage(removeError, 'This product could not be removed. Try again.'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -2058,7 +2305,7 @@ export default function CountingSessionPage({
       }else{
         await onCloseTask(task.recount_task_id);
       }
-      sessionStorage.removeItem(tallyStorageKey);
+      clearTallyStorage(tallyStorageKey);
       sessionStorage.removeItem(verifiedLocationKey);
       setScanTally({});
       onComplete(task.label);
@@ -2075,6 +2322,9 @@ export default function CountingSessionPage({
   // the counted case confirm first through the canonical decision modal.
   const handleRequestBinCompletionConfirmation = () => {
     if (!activeBin || submitting) return;
+    // SF-L2.8 UX11-01: review only quantities that can be recorded.
+    const problem = isOpening ? openingQuantityProblem() : null;
+    if (problem) { setError(problem); return; }
 
     if (scanInput.trim()) {
       setError(
@@ -2091,19 +2341,33 @@ export default function CountingSessionPage({
 
   // #1164: explicit operator completion of a verified opening bin — the
   // physical-truth boundary. Never routed through the generic close.
-  const handleCompleteOpening = async () => {
+  // `savedNow`: the caller has just saved every outstanding line, so this
+  // render's unresolved set is stale. The server still refuses unresolved bins.
+  const handleCompleteOpening = async (savedNow = false) => {
     if (!recountReady()) return;
-    if (!activeBin || unresolvedLines.length > 0 || submitting) return;
+    if (!activeBin || (!savedNow && unresolvedLines.length > 0) || (!savedNow && submitting)) return;
 
     setSubmitting(true);
     setError(null);
 
     try {
       await onCompleteOpening(task.recount_task_id);
-      sessionStorage.removeItem(tallyStorageKey);
+      clearTallyStorage(tallyStorageKey);
       sessionStorage.removeItem(verifiedLocationKey);
       setScanTally({});
-      onComplete(task.label);
+      // SF-L2.8 UX-11: continue straight to the next location waiting for this
+      // user (claimed there through the verified claim path); otherwise exit
+      // exactly as before (GH-1191). Shopify sync is never approved here.
+      const next = onContinueOpeningLocation
+        ? nextOpeningLocation(openingInventoryProgress, task.recount_task_id, task.claimed_by ?? null)
+        : null;
+      setEmptyBinConfirmOpen(false);
+      if (next) {
+        setOpeningLocationDone(true);
+        onContinueOpeningLocation?.(next.recount_task_id);
+      } else {
+        onComplete(task.label);
+      }
     } catch (completeError) {
       setError(
         errorMessage(completeError, 'This bin could not be completed. Try again.')
@@ -2113,10 +2377,17 @@ export default function CountingSessionPage({
     }
   };
 
-  const handleConfirmEmptyOpeningBin = () => {
+  // SF-L2.8 UX11-02: Confirm & Continue — save, then complete, then continue.
+  // A failed save never completes; a failed completion never advances.
+  const handleConfirmEmptyOpeningBin = async () => {
     if (submitting) return;
+    const outstanding = (activeBin?.lines ?? []).some((line) => !isResolved(line));
+    if (outstanding) {
+      const saved = await saveOutstandingLines();
+      if (!saved) { setEmptyBinConfirmOpen(false); return; }
+    }
+    await handleCompleteOpening(outstanding);
     setEmptyBinConfirmOpen(false);
-    void handleCompleteOpening();
   };
 
   // RC04-A (F15): resuming from the Ops Console returns focus to the scanner
@@ -2163,6 +2434,15 @@ export default function CountingSessionPage({
   // before any location/product scanner surface becomes available.
   // GH-1201 — ordinary dispatched recounts share this Brief with their own
   // copy; the Shopify-reference notice stays Opening Inventory only.
+  if (phase === 'brief' && autoClaimPending) {
+    return (
+      <Box role="status" sx={{ position: 'fixed', inset: 0, zIndex: 1300, bgcolor: 'var(--bg)', display: 'flex', alignItems: 'center', gap: 1.5, justifyContent: 'center' }}>
+        <CircularProgress size={20} />
+        <Typography>Starting {openingBinCode ?? 'the next location'}…</Typography>
+      </Box>
+    );
+  }
+
   if (phase === 'brief') {
     const briefFacts = isOpening
       ? [
@@ -2379,7 +2659,44 @@ export default function CountingSessionPage({
           </Typography>
         )}
 
-        {!resolved && (
+        {!resolved && isOpening && (() => {
+          const name = line.product_title ?? line.sku ?? 'product';
+          const tally = scanTally[line.recount_line_id];
+          const draft = quantityDrafts[line.recount_line_id];
+          return (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0, whiteSpace: 'nowrap' }}>
+              <Button size="small" aria-label={`Decrease ${name}`} disabled={locked || !(tally > 0)}
+                onClick={() => stepInlineQuantity(line.recount_line_id, -1)} sx={{ minWidth: 28, px: 0.25 }}>
+                <Minus size={13} />
+              </Button>
+              <TextField
+                size="small"
+                value={draft ?? (tally === undefined ? '' : String(tally))}
+                onChange={(event) => handleInlineQuantity(line.recount_line_id, event.target.value)}
+                disabled={locked}
+                placeholder="Qty"
+                error={draft !== undefined}
+                autoComplete="off"
+                inputProps={{ 'aria-label': `Quantity counted for ${name}`, inputMode: 'numeric', pattern: '[0-9]*',
+                  autoCorrect: 'off', autoCapitalize: 'off', spellCheck: false,
+                  style: { textAlign: 'center', padding: '4px 6px', width: 44, fontSize: 14, fontWeight: 600 } }}
+              />
+              <Button size="small" aria-label={`Increase ${name}`} disabled={locked}
+                onClick={() => stepInlineQuantity(line.recount_line_id, 1)} sx={{ minWidth: 28, px: 0.25 }}>
+                <Plus size={13} />
+              </Button>
+              {onRemoveOpeningLine && (
+                <Button size="small" aria-label={`Remove ${name}`} disabled={locked}
+                  onClick={() => void handleRemoveOpeningLine(line)}
+                  sx={{ minWidth: 28, px: 0.25, color: 'var(--ink-3)' }}>
+                  <X size={13} />
+                </Button>
+              )}
+            </Box>
+          );
+        })()}
+
+        {!resolved && !isOpening && (
           <Box
             sx={{
               display: 'flex',
@@ -2393,13 +2710,12 @@ export default function CountingSessionPage({
               <Button
                 size="small"
                 onClick={() =>
-                  updateScanTally((previous) => ({
-                    ...previous,
-                    [line.recount_line_id]: Math.max(
-                      0,
-                      (previous[line.recount_line_id] ?? 0) - 1
-                    ),
-                  }))
+                  updateScanTally((previous) => {
+                    const next = (previous[line.recount_line_id] ?? 0) - 1;
+                    return next > 0
+                      ? { ...previous, [line.recount_line_id]: next }
+                      : removeLineFromTally(previous, line.recount_line_id);
+                  })
                 }
                 disabled={locked}
                 aria-label="Undo last scan"
@@ -2471,30 +2787,99 @@ export default function CountingSessionPage({
     );
   };
 
-  return (
-    <Box sx={{ py: { xs: 2, md: 3 }, px: { xs: 2, md: 3 }, maxWidth: 600, mx: 'auto', ...COUNT_TOUCH_SX }}>
-      <Box sx={{ mb: 3 }}>
-        {/* GH-1341 UX-15: connection badge shares the task-reference row. */}
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 0.5 }}>
-          <Typography
-            sx={{ fontSize: 12, fontWeight: 600, color: 'var(--accent-text)' }}
-          >
-            {task.label}
-          </Typography>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-            {isOpening && recovery && (
-              <WmsConnectionBadge isOnline={isOnline} queuedCount={0} />
-            )}
-            <ReceiveFooterButton
-              onClick={() => setExitOpen(true)}
-              disabled={locked}
-              sx={{ height: 36, '&:hover': { bgcolor: 'var(--bg-2)', borderColor: 'var(--rule-2)' } }}
-            >
-              Exit
-            </ReceiveFooterButton>
-          </Box>
-        </Box>
+  // ── L2.8 UX-03/04/05/06/07: canonical execution shell (Pick/Stow parity) ──
+  const currentLocationCode = isOpening
+    ? task.scope_location_code ?? activeBin?.location_code ?? null
+    : activeBin?.location_code ?? null;
+  // Completion is authoritative only: committed opening locations, or ordinary
+  // bins whose every line has a server-recorded result. A scan never completes.
+  const completedLocationCodes = isOpening
+    ? (openingInventoryProgress?.bins ?? [])
+      .filter(bin => bin.status === 'committed' || (openingLocationDone && bin.recount_task_id === task.recount_task_id))
+      .map(bin => bin.location_code)
+    : bins.filter(bin => bin.lines.length > 0 && bin.lines.every(isResolved)).map(bin => bin.location_code);
+  const progressBars: ExecutionProgressTone[] = isOpening
+    ? (openingInventoryProgress?.bins ?? []).map(bin =>
+      bin.status === 'committed' || (openingLocationDone && bin.recount_task_id === task.recount_task_id) ? 'done'
+        : bin.recount_task_id === task.recount_task_id ? 'current' : 'idle')
+    : bins.map(bin => completedLocationCodes.includes(bin.location_code) ? 'done'
+      : bin.location_code === activeBin?.location_code ? 'current' : 'idle');
+  const openingTotal = isOpening ? openingInventoryProgress?.total_bins ?? 0 : 0;
+  const shellPositionLabel = openingPosition
+    ? `Location ${openingPosition.index} of ${openingPosition.total}`
+    : !isOpening && activeBin ? `Bin ${activeBinNumber} of ${bins.length}` : '';
+  const shellProgressLabel = isOpening
+    ? openingTotal > 0 ? `${progressBars.filter(tone => tone === 'done').length} of ${openingTotal} locations complete` : ''
+    : `${binsComplete} of ${bins.length} ${bins.length === 1 ? 'bin' : 'bins'} counted`;
+  const showMap = hasPlacedFloor(floorZones) && Boolean(currentLocationCode);
+  const currentOnMap = isLocationOnMap(currentLocationCode, floorZones ?? []);
+  const desktopMapLayout = showMap && isDesktop;
+  const focusScanner = () => setTimeout(() =>
+    (phase === 'location' ? locationInputRef : scanInputRef).current?.focus(), 50);
+  const resumeCounting = () => { setExitOpen(false); focusScanner(); };
+  const toggleMobileMap = () => {
+    setMobileMapOpen(open => !open);
+    // A hardware scan must never land on the toggle (Stow parity).
+    focusScanner();
+  };
+  const mapRegion = showMap && (isDesktop || mobileMapOpen) ? (
+    <StowFloorMap
+      zones={floorZones ?? []}
+      regionId="count-warehouse-map"
+      destinationCode={currentLocationCode}
+      destinationConfirmed={false}
+      destinationTone="active"
+      destinationOnMap={currentOnMap}
+      placements={[]}
+      completedLocationCodes={completedLocationCodes}
+      status={currentOnMap
+        ? `Counting ${currentLocationCode}. Completed locations are green.`
+        : `${currentLocationCode} is not placed on this map. Follow its location label.`}
+    />
+  ) : null;
+  const renderShell = (content: ReactNode, exitAvailable: boolean) => (
+    <ExecutionSessionShell
+      workflowLabel="COUNT"
+      testId="counting-session-shell"
+      backAriaLabel="Back to count"
+      sourceLabel={task.label}
+      positionLabel={shellPositionLabel}
+      progressLabel={shellProgressLabel}
+      bars={progressBars}
+      // UX-07: connectivity is announced only when it needs action.
+      headerAccessory={isOpening && recovery && !isOnline ? <WmsConnectionBadge isOnline={false} queuedCount={0} /> : undefined}
+      onExit={exitAvailable ? () => setExitOpen(true) : undefined}
+      exitDisabled={locked}
+      map={mapRegion}
+      desktopMapLayout={desktopMapLayout}
+      footer={showMap && !isDesktop ? (
+        <ReceiveFooterButton onClick={toggleMobileMap} aria-expanded={mobileMapOpen} aria-controls="count-warehouse-map">
+          {mobileMapOpen ? 'Hide map' : 'Show map'}
+        </ReceiveFooterButton>
+      ) : undefined}
+      overlay={
+        <ReceiveExitSheet
+          open={exitOpen}
+          eyebrow="Leave count"
+          title="Progress is"
+          accent="saved."
+          body={isOpening
+            ? 'Saved bin counts stay recorded. Scans for the current bin are kept in this task session until you save the bin count. The count is not closed or cancelled.'
+            : 'Counts already recorded stay saved. The count is not closed or cancelled: reopen it from Warehouse Operations to continue.'}
+          onDismiss={resumeCounting}
+        >
+          <ReceiveCta onClick={resumeCounting}>Keep counting</ReceiveCta>
+          <ReceiveCta tier="secondary" disabled={locked} onClick={() => { setExitOpen(false); onComplete(); }}>Back to Warehouse</ReceiveCta>
+        </ReceiveExitSheet>
+      }
+    >
+      <Box sx={{ display: 'flex', flexDirection: 'column', minWidth: 0, ...COUNT_TOUCH_SX }}>{content}</Box>
+    </ExecutionSessionShell>
+  );
 
+  return renderShell(
+    <>
+      <Box sx={{ mb: isOpening ? 1.5 : 3 }}>
         <Typography
           sx={{
             fontSize: 26,
@@ -2511,7 +2896,7 @@ export default function CountingSessionPage({
         >
           {isOpening
             ? 'Scan the location, then count the products stored there.'
-            : `${binsComplete} of ${bins.length} ${bins.length === 1 ? 'bin' : 'bins'} counted`}
+            : 'Scan each bin, then count what is stored there.'}
         </Typography>
       </Box>
 
@@ -2557,14 +2942,12 @@ export default function CountingSessionPage({
             bgcolor: 'var(--surface)',
             border: '1px solid var(--rule)',
             borderRadius: '14px',
-            p: 2.25,
+            p: isOpening ? 1.5 : 2.25,
           }}
         >
-          <Box sx={{ mb: 1.5 }}>
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
-              <Typography variant="caption" color="text.secondary">
-                Bin {activeBinNumber} of {bins.length}
-              </Typography>
+          {/* L2.8 UX-05: location position and progress live in the shell header. */}
+          <Box sx={{ mb: isOpening ? 0.5 : 1.5 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 0.5 }}>
               <Typography variant="caption" color="text.secondary">
                 {/* #1164: an opening bin starts with nothing discovered, not
                     with zero expected items. */}
@@ -2575,19 +2958,13 @@ export default function CountingSessionPage({
                     : `${activeBinResolved} of ${activeBin.lines.length} items`}
               </Typography>
             </Box>
-            <LinearProgress
-              variant="determinate"
-              value={isCountPhase ? 100 : 0}
-              sx={{
-                borderRadius: 1,
-                height: 3,
-                bgcolor: 'action.hover',
-                '& .MuiLinearProgress-bar': { bgcolor: 'var(--accent)' },
-              }}
-            />
           </Box>
 
+          {/* SF-L2.8 UX-09: the step track orients the location scan; once an
+              opening location is confirmed the count owns the space. */}
+          {!(isOpening && isCountPhase) && (
           <Paper
+            data-testid="count-step-track"
             variant="outlined"
             sx={{ mb: 1.5, p: 2, borderRadius: 2, bgcolor: 'background.default' }}
           >
@@ -2718,6 +3095,7 @@ export default function CountingSessionPage({
               </Box>
             </Box>
           </Paper>
+          )}
 
           {isLocationPhase && (
             <Box>
@@ -2809,20 +3187,74 @@ export default function CountingSessionPage({
                     {openingRecordedProducts === 1 ? '' : 's'}
                   </Typography>
                 </Box>
-              ) : (
+              ) : null}
+              {unifiedProductInput ? (
+                  // L2.8 UX-01: one input — scanner chrome, product suggestions,
+                  // and barcode authority for intentional (scanner-speed) submissions.
+                  <Box sx={{ mb: 1.25 }}>
+                    <ProductSearchField
+                      fullWidth
+                      inputRef={scanInputRef}
+                      openOnFocus={false}
+                      disabled={unifiedInputDisabled}
+                      placeholder="Scan barcode or search products"
+                      value={scanInput}
+                      onChange={(value) => { scanSource.onInputChange(); setScanInput(value); setProductQuery(value); }}
+                      onSubmit={() => {
+                        const source = scanSource.detectSourceAndReset();
+                        void handleScan({ quiet: source === 'manual' });
+                      }}
+                      frameSx={scannerFrameSx({ disabled: unifiedInputDisabled, loading: submitting })}
+                      leading={<ScannerIconTile loading={submitting} />}
+                      trailing={<ScannerStatusPill loading={submitting} disabled={unifiedInputDisabled} />}
+                      inputStyle={{ fontSize: 16 }}
+                      suggestions={productResults.filter(product => product.countable !== false).map(product => ({
+                        variantId: product.lasyncro_variant_id,
+                        title: product.product_title ?? 'Untitled product',
+                        detail: [product.variant_title === 'Default Title' ? null : product.variant_title, product.sku ?? 'No SKU']
+                          .filter(Boolean).join(' · ') || null,
+                        imageUrl: product.image_url ?? null,
+                        badge: productStatusLabel(product.product_status),
+                        warning: product.inventory_warning ? OPENING_INVENTORY_WARNING_COPY[product.inventory_warning] : null,
+                      }))}
+                      onSelectSuggestion={(variantId) => {
+                        scanSource.reset();
+                        const product = productResults.find(candidate => candidate.lasyncro_variant_id === variantId);
+                        if (product) void handleChooseOpeningProduct(product);
+                      }}
+                    />
+                    {productSearchBusy && <Typography role="status" sx={{ mt: 0.5, fontSize: 12 }}>Loading products…</Typography>}
+                    {productSearchError && <Alert severity="error" sx={{ mt: 1 }}>{productSearchError}</Alert>}
+                    {!productSearchBusy && !productSearchError && productQuery.trim() && productResults.length === 0 &&
+                      <Typography sx={{ mt: 0.5, fontSize: 12 }}>No products found.</Typography>}
+                    {productResults.some(product => product.countable === false) && (
+                      <Alert severity="warning" sx={{ mt: 1 }}>
+                        Not counted here: these items are not physical products but have stock recorded. An owner must
+                        resolve them before syncing to Shopify:{' '}
+                        {productResults.filter(product => product.countable === false)
+                          .map(product => [product.product_title, product.variant_title === 'Default Title' ? null : product.variant_title]
+                            .filter(Boolean).join(' · ')).join(', ')}
+                      </Alert>
+                    )}
+                  </Box>
+              ) : !openingBinReviewReady && (
                 <Box sx={{ mb: 1.25 }}><ScannerField inputRef={scanInputRef} ariaLabel="Scan product barcode"
                   placeholder="Scan product barcode" value={scanInput} onChange={setScanInput}
                   onSubmit={() => { void handleScan(); }}
-                  disabled={locked || activeBinComplete || quantityTarget !== null || productSearchOpen} /></Box>
+                  disabled={locked || activeBinComplete || quantityTarget !== null} /></Box>
               )}
 
-              {isOpening && onSearchProducts && (
-                <Button disabled={locked || quantityTarget !== null} onClick={() => {
-                  if (!recountReady()) return;
-                  setProductQuery(''); setProductResults([]); setProductSearchError(null); setProductSearchOpen(true);
-                }} sx={{ mb: 1.25 }}>Find product</Button>
-              )}
-              <Box sx={{ borderTop: '1px solid var(--rule)' }}>
+              {/* SF-L2.8 UX-09: like Stow activity, only the list scrolls; the
+                  scanner above and Save Bin Count below stay in view. */}
+              <Box
+                data-testid={isOpening ? 'opening-count-lines' : undefined}
+                sx={isOpening ? {
+                  borderTop: '1px solid var(--rule)',
+                  maxHeight: { xs: '38vh', md: 'min(42vh, 360px)' },
+                  overflowY: 'auto',
+                  overscrollBehavior: 'contain',
+                } : { borderTop: '1px solid var(--rule)' }}
+              >
                 {activeBin.lines.map(renderRow)}
               </Box>
 
@@ -2833,25 +3265,14 @@ export default function CountingSessionPage({
                 gap: 1.5
               }}>
               {isOpening ? (
-                activeBinLinesResolved ? (
-                  <Button
-                    variant="contained"
-                    onClick={handleRequestBinCompletionConfirmation}
-                    disabled={locked}
-                    sx={{ ...WMS_TIER1_ACTION_SX, mt: 2 }}
-                  >
-                    {activeBin.lines.length === 0 ? 'Confirm bin is empty' : 'Complete bin'}
-                  </Button>
-                ) : (
-                  <Button
-                    variant="contained"
-                    onClick={() => void handleFinishBin()}
-                    disabled={locked}
-                    sx={{ ...WMS_TIER1_ACTION_SX, mt: 2 }}
-                  >
-                    Save Bin Count
-                  </Button>
-                )
+                <Button
+                  variant="contained"
+                  onClick={handleRequestBinCompletionConfirmation}
+                  disabled={locked}
+                  sx={{ ...WMS_TIER1_ACTION_SX, mt: 2 }}
+                >
+                  {activeBin.lines.length === 0 ? 'Confirm bin is empty' : 'Review & Complete Bin'}
+                </Button>
               ) : activeBinComplete ? (
                 firstOpenBin() ? (
                   <Button
@@ -2888,24 +3309,6 @@ export default function CountingSessionPage({
         </Box>
       )}
 
-      <Dialog open={productSearchOpen} onClose={() => { if (!submitting) setProductSearchOpen(false); }}
-        fullWidth maxWidth="sm" PaperProps={{ sx: COUNT_TOUCH_SX }}>
-        <DialogTitle>Find product</DialogTitle>
-        <DialogContent>
-          <Typography sx={{ mb: 2 }}>Choose a product, then scan units or enter the total counted. Choosing a product adds no units.</Typography>
-          <TextField autoFocus fullWidth label="Search product or SKU" value={productQuery} disabled={locked}
-            onChange={event => setProductQuery(event.target.value)} inputProps={{ autoComplete: 'off' }} />
-          {productSearchBusy && <Typography role="status">Searching…</Typography>}
-          {productSearchError && <Alert severity="error" sx={{ mt: 1 }}>{productSearchError}</Alert>}
-          {!productSearchBusy && productQuery.trim().length >= 2 && productResults.length === 0 && !productSearchError &&
-            <Typography sx={{ mt: 1 }}>No products found.</Typography>}
-          {productResults.map(product => <Button key={product.lasyncro_variant_id} fullWidth disabled={locked}
-            onClick={() => void handleChooseOpeningProduct(product)} sx={{ justifyContent: 'flex-start', mt: 1 }}>
-            {[product.product_title, product.variant_title === 'Default Title' ? null : product.variant_title, product.sku].filter(Boolean).join(' · ')}
-          </Button>)}
-        </DialogContent>
-        <DialogActions><Button disabled={locked} onClick={() => setProductSearchOpen(false)}>Cancel</Button></DialogActions>
-      </Dialog>
 
       <Dialog
         open={quantityTarget !== null && canConfirmAtLocation(quantityTarget.location_code)}
@@ -2949,7 +3352,7 @@ export default function CountingSessionPage({
       <DecisionConfirmationModal
         open={emptyBinConfirmOpen}
         onClose={() => setEmptyBinConfirmOpen(false)}
-        onConfirm={handleConfirmEmptyOpeningBin}
+        onConfirm={() => { void handleConfirmEmptyOpeningBin(); }}
         title={
           activeBin && activeBin.lines.length > 0
             ? `Complete ${activeBin.location_code ?? 'this bin'}?`
@@ -2958,9 +3361,17 @@ export default function CountingSessionPage({
         description={
           activeBin && activeBin.lines.length > 0 ? (
             <>
-              This records the quantities you counted as this bin's opening
-              stock. You can't change them after completing. Shopify isn't
-              updated until an owner or admin approves the opening sync.
+              <Box component="ul" data-testid="opening-bin-review" sx={{ listStyle: 'none', p: 0, m: '0 0 12px', maxHeight: 220, overflowY: 'auto' }}>
+                {activeBin.lines.map((line) => (
+                  <Box component="li" key={line.recount_line_id} sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, py: 0.5, borderBottom: '1px solid var(--rule)' }}>
+                    <span>{line.product_title ?? line.sku ?? 'Product'}</span>
+                    <strong>{isResolved(line) ? line.counted_quantity : scanTally[line.recount_line_id]}</strong>
+                  </Box>
+                ))}
+              </Box>
+              This records these quantities as this bin's opening stock. You
+              can't change them after completing. Shopify isn't updated until
+              an owner or admin approves the opening sync.
             </>
           ) : (
             <>
@@ -2969,7 +3380,10 @@ export default function CountingSessionPage({
             </>
           )
         }
-        confirmLabel={activeBin && activeBin.lines.length > 0 ? 'Complete bin' : 'Confirm empty bin'}
+        confirmLabel={activeBin && activeBin.lines.length > 0
+          ? (onContinueOpeningLocation && nextOpeningLocation(openingInventoryProgress, task.recount_task_id, task.claimed_by ?? null)
+            ? 'Confirm & Continue' : 'Confirm & Complete')
+          : 'Confirm empty bin'}
         cancelLabel="Go back"
         isPending={submitting}
         confirmDisabled={suspended}
@@ -3172,19 +3586,6 @@ export default function CountingSessionPage({
         </DialogActions>
       </Dialog>
 
-      <ReceiveExitSheet
-        open={exitOpen}
-        eyebrow="Leave count"
-        title="Progress is"
-        accent="saved."
-        body={isOpening
-          ? 'Saved bin counts stay recorded. Scans for the current bin are kept in this task session until you save the bin count. The count is not closed or cancelled.'
-          : 'Counts already recorded stay saved. The count is not closed or cancelled: reopen it from Warehouse Operations to continue.'}
-        onDismiss={() => setExitOpen(false)}
-      >
-        <ReceiveCta onClick={() => setExitOpen(false)}>Keep counting</ReceiveCta>
-        <ReceiveCta tier="secondary" disabled={locked} onClick={() => { setExitOpen(false); onComplete(); }}>Back to Warehouse</ReceiveCta>
-      </ReceiveExitSheet>
-    </Box>
+    </>, true
   );
 }

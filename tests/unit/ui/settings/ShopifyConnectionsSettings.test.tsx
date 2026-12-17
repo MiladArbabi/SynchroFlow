@@ -1,4 +1,5 @@
 import React from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ShopifyConnectionsSettings, {
@@ -32,9 +33,15 @@ function status(connectionState: ShopifyConnectionState, overrides: Record<strin
   };
 }
 
-function renderPage() {
+function renderPage(path = '/settings/connections') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}><ShopifyConnectionsSettings /></QueryClientProvider>);
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <QueryClientProvider client={client}>
+        <ShopifyConnectionsSettings />
+      </QueryClientProvider>
+    </MemoryRouter>
+  );
 }
 
 beforeEach(() => {
@@ -45,6 +52,96 @@ beforeEach(() => {
 });
 
 describe('Settings → Connections', () => {
+
+  // SF-L2-OAUTH-RECOVERY-001
+  it('OR-08: dismisses recovery without changing connection state', async () => {
+    mockGet.mockResolvedValue({ data: status('REAUTH_REQUIRED') });
+
+    renderPage('/settings/connections?connect=error&flow=reconnect&reason=authorization_cancelled');
+
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Close recovery' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    expect(await screen.findByText('Authorization required')).toBeInTheDocument();
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(mockGet.mock.calls.some(
+      ([url]) => url === '/api/v1/integrations/oauth/initiate'
+    )).toBe(false);
+  });
+
+  it('OR-03: the modal reconnects only the verified store', async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/api/v1/integrations/oauth/initiate') {
+        return Promise.reject(new Error('synthetic unavailable'));
+      }
+      return Promise.resolve({ data: status('REAUTH_REQUIRED') });
+    });
+
+    renderPage('/settings/connections?connect=error&flow=reconnect&reason=connection_failed&shop=untrusted.example');
+
+    fireEvent.click(await screen.findByRole('button', {
+      name: 'Reconnect Shopify',
+    }));
+
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith(
+      '/api/v1/integrations/oauth/initiate',
+      { params: { platform: 'shopify', shop: 'verified-shop.myshopify.com' } },
+    ));
+
+    expect(mockGet.mock.calls.filter(
+      ([url]) => url === '/api/v1/integrations/oauth/initiate'
+    )).toHaveLength(1);
+  });
+
+  it('OR-04: checks unconfirmed outcomes instead of restarting authorization', async () => {
+    mockGet.mockResolvedValue({ data: status('REAUTH_REQUIRED') });
+
+    renderPage('/settings/connections?connect=error&flow=reconnect&reason=outcome_unconfirmed');
+
+    await screen.findByText('Authorization required');
+
+    const before = mockGet.mock.calls.filter(
+      ([url]) => url === '/api/v1/integrations/sync-status'
+    ).length;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check status' }));
+
+    await waitFor(() => expect(mockGet.mock.calls.filter(
+      ([url]) => url === '/api/v1/integrations/sync-status'
+    ).length).toBeGreaterThan(before));
+
+    expect(mockGet.mock.calls.some(
+      ([url]) => url === '/api/v1/integrations/oauth/initiate'
+    )).toBe(false);
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it('OR-06: recovery does not bypass connection permissions', async () => {
+    mockGet.mockResolvedValue({ data: status('REAUTH_REQUIRED') });
+    mockGetPermissions.mockRejectedValue({
+      response: { status: 403, data: { error: 'ACTION_FORBIDDEN' } },
+    });
+
+    renderPage('/settings/connections?connect=error&flow=reconnect&reason=connection_failed');
+
+    await screen.findByText(/you don.t have permission/i);
+
+    expect(screen.queryByRole('button', {
+      name: 'Reconnect Shopify',
+    })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check status' }));
+
+    expect(mockGet.mock.calls.some(
+      ([url]) => url === '/api/v1/integrations/oauth/initiate'
+    )).toBe(false);
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['NOT_INSTALLED', 'Not installed'],
     ['UNINSTALLED', 'Uninstalled'],

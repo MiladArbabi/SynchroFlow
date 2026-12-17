@@ -1,6 +1,24 @@
 // apps/frontend/src/pages/members/useMembers.ts
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { axiosInstance } from 'api/axiosConfig';
+import { useAuth } from 'contexts/AuthContext';
+import { getSessionGeneration } from '../../utils/authStore';
+
+function useMemberQueryScope() {
+  const { user, isLoggedIn } = useAuth();
+
+  return {
+    key: [
+      'members',
+      user?.shop_id,
+      user?.id,
+      user?.role,
+      getSessionGeneration(),
+    ] as const,
+    enabled: Boolean(isLoggedIn && user?.shop_id && user?.id),
+  };
+}
+
 import type { Tier } from '../../config/tiers';
 
 export type MemberRole = 'owner' | 'admin' | 'operator';
@@ -34,13 +52,14 @@ export type SeatCapacity = {
  * Owner/admin only — backend enforces via requireRole.
  */
 export function useMembers() {
+  const scope = useMemberQueryScope();
   return useQuery<MembersResponse>({
-    queryKey: ['members'],
+    queryKey: scope.key,
+    enabled: scope.enabled,
     queryFn: async () => {
       const { data } = await axiosInstance.get('/api/v1/members');
       return data;
     },
-    placeholderData: (prev) => prev,
   });
 }
 
@@ -52,12 +71,13 @@ export function useMembers() {
  */
 export function useUpdateMemberRole() {
   const queryClient = useQueryClient();
+  const scope = useMemberQueryScope();
   return useMutation<void, Error, { userId: number; role: MemberRole }>({
     mutationFn: async ({ userId, role }) => {
       await axiosInstance.patch(`/api/v1/members/${userId}/role`, { role });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['members'] });
+      queryClient.invalidateQueries({ queryKey: scope.key });
     },
   });
 }
@@ -71,8 +91,9 @@ export function useUpdateMemberRole() {
  */
 export function useCreateMember() {
   const queryClient = useQueryClient();
+  const scope = useMemberQueryScope();
   return useMutation<
-    { user_id: number; email: string; role: MemberRole },
+    { user_id: number; email: string; role: MemberRole; invitation_sent?: boolean },
     Error,
     { email: string; first_name: string; last_name: string; role: MemberRole }
   >({
@@ -81,7 +102,7 @@ export function useCreateMember() {
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['members'] });
+      queryClient.invalidateQueries({ queryKey: scope.key });
     },
   });
 }
@@ -128,19 +149,20 @@ export type MemberDetailResponse = {
 };
 
 export function useMemberDetail(userId: number) {
+  const scope = useMemberQueryScope();
   return useQuery<MemberDetailResponse>({
-    queryKey: ['members', userId, 'detail'],
+    queryKey: [...scope.key, userId, 'detail'],
     queryFn: async () => {
       const { data } = await axiosInstance.get(`/api/v1/members/${userId}`);
       return data;
     },
-    enabled: userId > 0,
-    placeholderData: (prev) => prev,
+    enabled: scope.enabled && userId > 0,
   });
 }
 
 export function usePatchMemberDetail() {
   const queryClient = useQueryClient();
+  const scope = useMemberQueryScope();
   return useMutation<
     void,
     Error,
@@ -150,24 +172,26 @@ export function usePatchMemberDetail() {
       await axiosInstance.patch(`/api/v1/members/${userId}`, body);
     },
     onSuccess: (_d, { userId }) => {
-      queryClient.invalidateQueries({ queryKey: ['members', userId, 'detail'] });
+      queryClient.invalidateQueries({ queryKey: [...scope.key, userId, 'detail'] });
     },
   });
 }
 
 export function useMemberSchedule(userId: number) {
+  const scope = useMemberQueryScope();
   return useQuery<{ user_id: number; schedule: ScheduleRow[] }>({
-    queryKey: ['members', userId, 'schedule'],
+    queryKey: [...scope.key, userId, 'schedule'],
     queryFn: async () => {
       const { data } = await axiosInstance.get(`/api/v1/members/${userId}/schedule`);
       return data;
     },
-    enabled: userId > 0,
+    enabled: scope.enabled && userId > 0,
   });
 }
 
 export function usePutMemberSchedule() {
   const queryClient = useQueryClient();
+  const scope = useMemberQueryScope();
   return useMutation<
     void,
     Error,
@@ -178,7 +202,22 @@ export function usePutMemberSchedule() {
       await axiosInstance.put(`/api/v1/members/${userId}/schedule`, { schedule });
     },
     onSuccess: (_d, { userId }) => {
-      queryClient.invalidateQueries({ queryKey: ['members', userId, 'schedule'] });
+      queryClient.invalidateQueries({ queryKey: [...scope.key, userId, 'schedule'] });
+    },
+  });
+}
+
+
+export function useRevokeMember() {
+  const queryClient = useQueryClient();
+  const scope = useMemberQueryScope();
+
+  return useMutation<void, Error, number>({
+    mutationFn: async (userId) => {
+      await axiosInstance.delete(`/api/v1/members/${userId}`);
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: scope.key });
     },
   });
 }

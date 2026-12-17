@@ -7,6 +7,8 @@ export type WebhookProcessingStatus =
   | 'processed'
   | 'failed';
 
+export type WebhookLedgerScope = { shopId: number; integration: string; externalEventId: string };
+
 export class WebhookLedgerService {
   // ISS-RLS2: trx defaults to bare `db` for backward compatibility with
   // any caller not yet updated. Always pass the caller's transaction
@@ -112,7 +114,7 @@ export class WebhookLedgerService {
         processing_status: 'received',
         verified: true,
       })
-      .onConflict(['integration', 'external_event_id'])
+      .onConflict(['shop_id', 'integration', 'external_event_id'])
       .ignore()
       .returning(['external_event_id']);
 
@@ -146,61 +148,35 @@ export class WebhookLedgerService {
       return !isDuplicate;
     }
 
-  static async markProcessed(
-    externalEventId: string,
-    shopId?: number,
-    trx: Knex | Knex.Transaction = db
+  /**
+   * GH-1225 (WR-07): every status mutation is scoped to (shop, integration, event id)
+   * and never rewrites shop_id. Throws when the scoped row does not exist.
+   */
+  private static async mark(
+    scope: WebhookLedgerScope,
+    patch: Record<string, unknown>,
+    trx: Knex | Knex.Transaction,
   ): Promise<void> {
-    if (shopId === undefined) {
-      console.error('[WEBHOOK_LEDGER_SHOP_ID_MISSING_ON_UPDATE]', {
-        externalEventId
-      });
+    if (!Number.isSafeInteger(scope?.shopId) || scope.shopId <= 0
+      || typeof scope.integration !== 'string' || !scope.integration
+      || typeof scope.externalEventId !== 'string' || !scope.externalEventId) {
+      throw new Error('[WEBHOOK_LEDGER_SCOPE_REQUIRED]');
     }
-    await trx('integration_webhook_events')
-      .where({ external_event_id: externalEventId })
-      .update({
-        processing_status: 'processed',
-        ...(shopId !== undefined ? { shop_id: shopId } : {}),
-      });
+    const updated = await trx('integration_webhook_events')
+      .where({ shop_id: scope.shopId, integration: scope.integration, external_event_id: scope.externalEventId })
+      .update(patch);
+    if (updated !== 1) throw new Error('[WEBHOOK_LEDGER_SCOPED_ROW_NOT_FOUND]');
   }
 
-  static async markIgnored(
-    externalEventId: string,
-    reason: string,
-    shopId?: number,
-    trx: Knex | Knex.Transaction = db
-  ): Promise<void> {
-    if (shopId === undefined) {
-      console.error('[WEBHOOK_LEDGER_SHOP_ID_MISSING_ON_UPDATE]', {
-        externalEventId
-      });
-    }
-    await trx('integration_webhook_events')
-      .where({ external_event_id: externalEventId })
-      .update({
-        processing_status: 'ignored',
-        processing_error: reason,
-        ...(shopId !== undefined ? { shop_id: shopId } : {}),
-      });
+  static async markProcessed(scope: WebhookLedgerScope, trx: Knex | Knex.Transaction = db): Promise<void> {
+    await WebhookLedgerService.mark(scope, { processing_status: 'processed' }, trx);
   }
 
-  static async markFailed(
-    externalEventId: string,
-    error: string,
-    shopId?: number,
-    trx: Knex | Knex.Transaction = db
-  ): Promise<void> {
-    if (shopId === undefined) {
-      console.error('[WEBHOOK_LEDGER_SHOP_ID_MISSING_ON_UPDATE]', {
-        externalEventId
-      });
-    }
-    await trx('integration_webhook_events')
-      .where({ external_event_id: externalEventId })
-      .update({
-        processing_status: 'failed',
-        processing_error: error,
-        ...(shopId !== undefined ? { shop_id: shopId } : {}),
-      });
+  static async markIgnored(scope: WebhookLedgerScope, reason: string, trx: Knex | Knex.Transaction = db): Promise<void> {
+    await WebhookLedgerService.mark(scope, { processing_status: 'ignored', processing_error: reason }, trx);
+  }
+
+  static async markFailed(scope: WebhookLedgerScope, error: string, trx: Knex | Knex.Transaction = db): Promise<void> {
+    await WebhookLedgerService.mark(scope, { processing_status: 'failed', processing_error: error }, trx);
   }
 }

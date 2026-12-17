@@ -137,12 +137,16 @@ export interface DestinationVisualTreatment {
   strokeWidth: number;
   /** Draws an inset cavity on the top face: the bin reads as open, ready to receive. */
   openBin: boolean;
+  /** L2.8 UX-04: subtle pulse (dropped under prefers-reduced-motion). */
+  pulse?: boolean;
 }
 
 const DESTINATION_TREATMENT: Record<DestinationHighlightTone, DestinationVisualTreatment> = {
   confirmed: { color: 'var(--good-ink)', topFillOpacity: 0.45, sideFillOpacity: 0.35, strokeWidth: 2, openBin: true },
   // Restrained: guidance only until the bin's label is scanned.
   suggested: { color: 'var(--accent)', topFillOpacity: 0.16, sideFillOpacity: 0.1, strokeWidth: 1.4, openBin: false },
+  // Same amber channel and pulse as the UX-C13 search highlight.
+  active: { color: 'var(--warning-ink)', topFillOpacity: 0.34, sideFillOpacity: 0.22, strokeWidth: 1.8, openBin: false, pulse: true },
 };
 
 export function resolveDestinationVisualTreatment(
@@ -591,7 +595,11 @@ function IsometricBox({
           stroke={destinationTreatment.color}
           strokeWidth={destinationTreatment.strokeWidth}
           style={{ pointerEvents: 'none' }}
-        />
+        >
+          {destinationTreatment.pulse && !reduceMotion && (
+            <animate attributeName="fill-opacity" values={`${destinationTreatment.topFillOpacity};0.14;${destinationTreatment.topFillOpacity}`} dur="2.4s" repeatCount="indefinite" />
+          )}
+        </polygon>
       )}
       {destinationTreatment?.openBin && !isFlat && renderedRackLevels === 1 && (() => {
         // Open bin: an inset cavity on the top face, shaded like depth. Single

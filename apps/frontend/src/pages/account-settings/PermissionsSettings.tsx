@@ -141,6 +141,10 @@ function DomainGroup({
                     <Switch
                       size="small"
                       checked={currentValue}
+                      inputProps={{
+                        role: 'switch',
+                        'aria-label': `${item.label}: ${ROLE_LABELS[role]}`,
+                      }}
                       disabled={!canEdit}
                       onChange={(e) => onToggle(item.action, role, e.target.checked)}
                       sx={{ opacity: isLocked ? 0.4 : 1 }}
@@ -189,28 +193,40 @@ const PermissionsSettings: React.FC = () => {
   }, []);
 
   const handleSave = async () => {
-    if (pendingChanges.size === 0) return;
+    if (!isOwner || saving || pendingChanges.size === 0) return;
     setSaving(true);
     setSaveError(null);
 
     const updates: PermissionUpdate[] = Array.from(pendingChanges.entries()).map(([key, granted]) => {
-      const [action, role] = key.split(':') as [string, Role];
+      const separator = key.lastIndexOf(':');
+      const action = key.slice(0, separator);
+      const role = key.slice(separator + 1) as Role;
       return { action, role, granted };
     });
 
+    let result: Awaited<ReturnType<typeof updatePermissions>> | null = null;
+    setSaveSuccess(false);
+
     try {
-      const result = await updatePermissions(updates);
-      if (result.rejected.length > 0) {
-        setSaveError(`${result.rejected.length} change(s) rejected. Locked or invalid actions cannot be changed.`);
-      } else {
+      result = await updatePermissions(updates);
+    } catch {
+      setSaveError('Unable to confirm permission changes.');
+    }
+
+    try {
+      const fresh = await getPermissions();
+      setMatrix(fresh);
+      setPendingChanges(new Map());
+
+      if (result?.rejected.length) {
+        setSaveError(`${result.rejected.length} change(s) rejected. Current permissions are shown.`);
+      } else if (result && result.applied === updates.length) {
         setSaveSuccess(true);
-        setPendingChanges(new Map());
-        // Reload matrix to reflect server state
-        const fresh = await getPermissions();
-        setMatrix(fresh);
       }
     } catch {
-      setSaveError('Failed to save permissions. Please try again.');
+      setMatrix(null);
+      setPendingChanges(new Map());
+      setError('Unable to confirm current permissions. Reopen Role permissions to refresh.');
     } finally {
       setSaving(false);
     }

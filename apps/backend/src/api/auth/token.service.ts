@@ -65,6 +65,11 @@ export interface IssueAuthTokensParams {
   tokenVersion?: number;
   sessionId?: string;
   transaction?: Knex.Transaction;
+  /**
+   * SF-L2-SHOPIFY-LAUNCH-IDENTITY-001: required for authProvider 'shopify'.
+   * Access and refresh validity never extend past it.
+   */
+  verifiedUntil?: Date;
 }
 
 
@@ -82,6 +87,8 @@ export async function persistRefreshToken(record: {
   token_version?: number;
   token_hash: string;
   expires_at: Date;
+  auth_provider?: string | null;
+  verified_until?: Date | null;
 }, transaction?: Knex.Transaction): Promise<{ id: number }[]> {
   if (transaction) return transaction('refresh_tokens').insert(record).returning('id');
   return withTenant(record.shop_id, (trx) =>
@@ -186,6 +193,25 @@ export async function issueAuthTokens(
 
   const sessionId = params.sessionId ?? crypto.randomUUID();
 
+  // Shopify-originated sessions are capped at the verified identity window.
+  const ACCESS_TTL_SECONDS = 15 * 60;
+  const REFRESH_TTL_SECONDS = 7 * 24 * 60 * 60;
+  let verifiedUntil: Date | null = null;
+  if (authProvider === 'shopify') {
+    const until = params.verifiedUntil;
+    if (!(until instanceof Date) || !Number.isFinite(until.getTime())) {
+      throw new Error('AUTH_INVARIANT_VIOLATION: shopify session requires verifiedUntil');
+    }
+    if (until.getTime() <= Date.now() + 1000) {
+      throw new Error('AUTH_INVARIANT_VIOLATION: shopify verification expired');
+    }
+    verifiedUntil = until;
+  }
+  const remainingSeconds = verifiedUntil
+    ? Math.floor((verifiedUntil.getTime() - Date.now()) / 1000) : null;
+  const accessTtl = remainingSeconds === null ? ACCESS_TTL_SECONDS : Math.min(ACCESS_TTL_SECONDS, remainingSeconds);
+  const refreshTtl = remainingSeconds === null ? REFRESH_TTL_SECONDS : Math.min(REFRESH_TTL_SECONDS, remainingSeconds);
+
   // Resolve subscription tier for JWT claim (MON-03)
   // Falls back to 'starter' — never blocks token issuance
   const tier = await resolveTierForShop(shopId, params.transaction);
@@ -214,10 +240,11 @@ export async function issueAuthTokens(
       session_id: sessionId,
       token_version: tokenVersion,
       auth_provider: authProvider,
+      ...(verifiedUntil ? { verified_until: Math.floor(verifiedUntil.getTime() / 1000) } : {}),
     },
     jwtSecret,
     {
-      expiresIn: '15m',
+      expiresIn: accessTtl,
     }
   );
 
@@ -236,7 +263,7 @@ export async function issueAuthTokens(
     },
     jwtRefreshSecret,
     {
-      expiresIn: '7d',
+      expiresIn: refreshTtl,
     }
   );
 
@@ -255,7 +282,10 @@ export async function issueAuthTokens(
         session_id: sessionId,
         token_version: tokenVersion,
         token_hash: tokenHash,
-        expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        expires_at: new Date(Date.now() + refreshTtl * 1000),
+        // Always attested: a NULL provider marks pre-cutover runtime code (fenced in DB).
+        auth_provider: authProvider ?? 'password',
+        verified_until: verifiedUntil,
       }, params.transaction);
     } catch {
       throw new Error('AUTH_INVARIANT_VIOLATION: refresh token not persisted');
