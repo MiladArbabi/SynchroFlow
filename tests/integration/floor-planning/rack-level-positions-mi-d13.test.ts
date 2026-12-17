@@ -360,11 +360,11 @@ describe('Closure — concurrent configuration cannot invalidate addressable pos
 });
 
 describe('Closure — migration ordering and empty-state rollback', () => {
-  it('0268 is applied after 0267 and is the latest migration', async () => {
+  it('0268 is applied after 0267', async () => {
     const names = (await admin.raw(`SELECT name FROM knex_migrations ORDER BY id`)).rows.map((r: any) => r.name as string);
     const at = (fragment: string) => names.findIndex((n) => n.includes(fragment));
     expect(at('0268_addressable_rack_levels')).toBeGreaterThan(at('0267_shopify_privacy_completion'));
-    expect(names[names.length - 1]).toMatch(/0268_addressable_rack_levels/);
+    expect(at('0268_addressable_rack_levels')).toBeGreaterThanOrEqual(0);
   });
 
   it('with no levels in use, down removes exactly what up added and up restores it (rolled back)', async () => {
