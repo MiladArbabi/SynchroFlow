@@ -227,14 +227,24 @@ function programProvider(f: Fixture, fail = false) {
   providerAccess = `d08-synthetic-access-${crypto.randomBytes(8).toString('hex')}`;
 }
 
+
+// SF-L2-SHOPIFY-LAUNCH-IDENTITY-001: the offline grant never issues a session; an
+// App Store install continues to the per-user grant, which authenticates the founder.
+function expectPerUserHandoff(res: { headers: Record<string, any>; body?: any }, shopDomain: string) {
+  const location = new URL(String(res.headers.location));
+  expect(location.origin).toBe(`https://${shopDomain}`);
+  expect(location.pathname).toBe('/admin/oauth/authorize');
+  expect(location.searchParams.getAll('grant_options[]')).toEqual(['per-user']);
+  expect(location.searchParams.get('token')).toBeNull();
+  expect(res.body?.token ?? res.body?.accessToken ?? null).toBeNull();
+  expect(((res.headers['set-cookie'] ?? []) as string[]).filter(c => c.startsWith('refreshToken='))).toHaveLength(0);
+}
+
 async function complete(f: Fixture) {
   programProvider(f);
   const res = await callback(f);
   expect(res.status).toBe(302);
-  const redirect = new URL(String(res.headers.location));
-  expect(redirect.origin).toBe(new URL(process.env.FRONTEND_URL!).origin);
-  expect(redirect.searchParams.get('connect')).toBe('app_store');
-  expect(Boolean(redirect.searchParams.get('token'))).toBe(true); // do not print JWT
+  expectPerUserHandoff(res, f.domain);
   const a = await authority(f);
   expect(a.installations).toHaveLength(1);
   expect(a.installations[0]).toMatchObject({ shop_id: f.shopId, shop_domain: f.domain, uninstalled_at: null });
@@ -439,10 +449,26 @@ describe('D08 — signed Shopify install retries (real routes, disposable Postgr
     const owner = await resolveAuthUserByEmail(ownerEmail(f.domain));
     expect(owner !== null && Number(owner.id) === f.userId && Number(owner.shop_id) === f.shopId).toBe(true);
     const before = await provisioning(f);
+    // SF-L2-SHOPIFY-LAUNCH-IDENTITY-001: on a healthy installation the signed App URL
+    // is an Admin launch: a user-unbound per-user grant, no provisioning or authority change.
+    const launch = await install(f.domain);
+    expect(launch.status).toBe(302);
+    const launchUrl = new URL(String(launch.headers.location));
+    expect(launchUrl.origin).toBe(`https://${f.domain}`);
+    expect(launchUrl.searchParams.getAll('grant_options[]')).toEqual(['per-user']);
+    const launchRow = (await oauthRows(f.domain)).filter((row: any) => row.state === launchUrl.searchParams.get('state'));
+    expect(launchRow).toHaveLength(1);
+    expect(launchRow[0]).toMatchObject({ user_id: null, purpose: 'online_launch', install_source: 'app_store' });
+    expect(await provisioning(f)).toEqual(before);
+    expect(isDeepStrictEqual(await authority(f), initial)).toBe(true);
+    // A true reinstall (installation uninstalled) re-acquires the offline credential.
+    await withTenant(f.shopId, trx => trx('shopify_app_installations').where({ shop_id: f.shopId })
+      .update({ uninstalled_at: trx.raw('pg_catalog.now()') }));
+    const uninstalledAuthority = await authority(f);
     const res = await install(f.domain);
     expect(await tenantIds(f.domain, f.shopId)).toEqual([f.shopId]);
     expect(await provisioning(f)).toEqual(before);
-    expect(isDeepStrictEqual(await authority(f), initial)).toBe(true);
+    expect(isDeepStrictEqual(await authority(f), uninstalledAuthority)).toBe(true);
     const state = await authorization(res, f);
     post.mockClear();
     transport.mockClear();

@@ -17,6 +17,20 @@ export default defineConfig(({ command }) => {
     );
   }
 
+  // Isolated runtimes (for example the L2 Shopify acceptance environment) opt in
+  // through LASYNCRO_VITE_* variables. With none set, the dev server keeps its
+  // normal behaviour: port 5173, /api proxied to localhost:3000.
+  const devPort = Number(process.env.LASYNCRO_VITE_PORT) || 5173;
+  const apiProxyTarget = process.env.LASYNCRO_VITE_API_PROXY_TARGET || 'http://localhost:3000';
+  const allowedHosts = (process.env.LASYNCRO_VITE_ALLOWED_HOSTS ?? '')
+    .split(',').map((host) => host.trim()).filter(Boolean);
+  // Shopify sends app installs to the app URL root with shop and hmac query
+  // parameters; production serves that from the backend. Opt-in so a tunnelled
+  // dev server hands the same request to the backend instead of the SPA.
+  const shopifyInstallProxy = process.env.LASYNCRO_VITE_SHOPIFY_INSTALL_PROXY === 'true'
+    ? { '^/\\?(?=(?:.*&)?shop=)(?=(?:.*&)?hmac=)': { target: apiProxyTarget, changeOrigin: true } }
+    : {};
+
   return {
   plugins: [
     lasyncroModulesPlugin(),
@@ -24,11 +38,14 @@ export default defineConfig(({ command }) => {
     tsconfigPaths(),
   ],
   server: {
-    port: 5173,
+    port: devPort,
+    ...(process.env.LASYNCRO_VITE_PORT ? { strictPort: true } : {}),
+    ...(allowedHosts.length > 0 ? { allowedHosts } : {}),
     proxy: {
+      ...shopifyInstallProxy,
       '/api': {
         // prefer IPv4 loopback explicitly to avoid ::1 vs 127.0.0.1 mismatch
-        target: 'http://localhost:3000',
+        target: apiProxyTarget,
         changeOrigin: true
       }
     }

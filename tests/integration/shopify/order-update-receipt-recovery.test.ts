@@ -118,7 +118,7 @@ async function receipt(o: O, updatedAt: string, receivedMinutesAgo: number, stat
       payload: { admin_graphql_api_id: `gid://shopify/Order/${o.externalOrderId}`, updated_at: updatedAt },
       idempotencyKey: `shopify:${eventId}`,
     }, trx);
-    if (status === 'failed') await WebhookLedgerService.markFailed(eventId, 'SOURCE_UNAVAILABLE', o.s.shopId, trx);
+    if (status === 'failed') await WebhookLedgerService.markFailed({ shopId: o.s.shopId, integration: 'shopify', externalEventId: eventId }, 'SOURCE_UNAVAILABLE', trx);
     await trx('integration_webhook_events').where({ shop_id: o.s.shopId, external_event_id: eventId })
       .update({ received_at: minutesAgo(receivedMinutesAgo) });
   });

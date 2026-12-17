@@ -1736,7 +1736,11 @@ describe(
               ]),
             }
           )
-        ).rejects.toThrow(/not present at the mapped Shopify Location/);
+        // L2.8 U1.3: a configuration issue naming the product, not connectivity.
+        ).rejects.toMatchObject({
+          message: expect.stringContaining('[OPENING_CUTOVER_INVENTORY_SETUP]'),
+          affected: [{ lasyncro_variant_id: absent.variantId, issue: 'not_stocked_at_location' }],
+        });
         expect((await generationState(fixture.shopId)).generations).toHaveLength(0);
       }
     );
@@ -1885,7 +1889,11 @@ describe(
               ]),
             }
           )
-        ).rejects.toThrow(/not tracked by Shopify/);
+        // L2.8 U1.3: a configuration issue naming the product, not connectivity.
+        ).rejects.toMatchObject({
+          message: expect.stringContaining('[OPENING_CUTOVER_INVENTORY_SETUP]'),
+          affected: [{ lasyncro_variant_id: extra.variantId, issue: 'not_tracked' }],
+        });
         expect((await generationState(fixture.shopId)).generations).toHaveLength(0);
       }
     );
@@ -4241,8 +4249,9 @@ describe('OC05 refreshed approval and immutable provenance', () => {
   it('never allows absent mapped inventory to become a zero-valued approval', async () => {
     const f = await createFixture(); await makeCountedReady(f, 3, 560);
     const { getOpeningInventoryPublicationPreview } = await import('api-src/services/wms/openingInventoryCutoverGeneration.service');
+    // L2.8 U1.3: still never a zero-valued approval; now classified as inventory setup.
     await expect(getOpeningInventoryPublicationPreview(f.shopId, f.ownerId, { readLocationPage: pageReader([providerPage({ fixture: f, levels: [] })]) }))
-      .rejects.toThrow('[OPENING_CUTOVER_SHOPIFY]');
+      .rejects.toMatchObject({ affected: [{ lasyncro_variant_id: f.variantId, issue: 'not_stocked_at_location' }] });
     expect((await generationState(f.shopId)).generations).toHaveLength(0);
   });
 });

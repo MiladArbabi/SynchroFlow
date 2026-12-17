@@ -5,12 +5,11 @@ import { readSettlement, submitSettlement, recoverSettlement,
  resolvePendingSettlement, type PendingSettlement,
  type SettlementRecovery, type SettlementRequest, type ExpectedBalance } from '../../../../../modules/problem-center/src/ui/problemBinResolutionRecovery';
 import { getSessionGeneration } from '../../utils/authStore';
-import { useProblemCenterAccess, setProblemCenterAccess } from '../problem-center/useProblemCenterAccess';
+import { useProblemCenterAccess } from '../problem-center/useProblemCenterAccess';
 import { useShippingProblems, useResolveShippingProblem } from '../problem-center/useShippingProblems';
 import type { ShippingProblem } from '@lasyncro/problem-center';
 import { useEffect, useState } from 'react';
-import { Button, Alert, Checkbox, FormControlLabel, Typography } from '@mui/material';
-import { EntityDetailModal } from '@lasyncro/shared/ui';
+import { Button, Alert } from '@mui/material';
 // apps/frontend/src/pages/ft2-pages/ProblemCenterPage.tsx
 import { useCallback, useMemo } from 'react';
 import { Box } from '@mui/material';
@@ -57,8 +56,6 @@ export default function ProblemCenterPage() {
   const settlementGeneration=getSessionGeneration();
   const settlementScope={shopId:Number(user?.shop_id),userId:Number(user?.id)};
   const settlementKey=`${settlementScope.shopId}:${settlementScope.userId}:${settlementGeneration}`;
-  const settlementContext=useRef(settlementKey);
-  settlementContext.current=settlementKey;
 
   const settlementIdentity=useRef({key:settlementKey,token:{}});
   if(settlementIdentity.current.key!==settlementKey)
@@ -144,41 +141,6 @@ export default function ProblemCenterPage() {
     }:undefined);
    }};
   },[settlementKey,pcAccess.canResolve,pcAccess.enabled]);
-  const [accessMembers,setAccessMembers] = useState<{key:string;members:Array<{user_id:number;grant_id:string|null;display_name?:string}>}>({key:'',members:[]});
-  const [accessOpen,setAccessOpen] = useState(false);
-  const [accessError,setAccessError] = useState('');
-  const [accessSuccess,setAccessSuccess] = useState('');
-  const [accessBusy,setAccessBusy] = useState(false);
-  const [accessFresh,setAccessFresh] = useState(false);
-  const accessGuard=useRef(false);
-  const accessSequence=useRef(0);
-  const accessAuthority=useRef(pcAccess.canManageAccess);accessAuthority.current=pcAccess.canManageAccess;
-  const accessCurrent=()=>settlementMounted.current && settlementContext.current===settlementKey && getSessionGeneration()===settlementGeneration;
-  const refreshMembers = async () => {
-    const sequence=++accessSequence.current;
-    setAccessFresh(false);
-    try {
-      const {data}=await axiosInstance.get('/api/v1/wms/problem-center/access/members',{_retry:true,_sessionGeneration:settlementGeneration} as any);
-      if(accessCurrent() && sequence===accessSequence.current){setAccessMembers({key:settlementKey,members:data.members ?? []});setAccessFresh(true);setAccessError('');return true;}
-    } catch {
-      if(accessCurrent() && sequence===accessSequence.current)setAccessError('Unable to read Problem Center access. Refresh access before making changes.');
-    }
-  };
-  useEffect(()=>{if(pcAccess.canManageAccess)void refreshMembers();else {accessSequence.current++;setAccessFresh(false);setAccessMembers({key:settlementKey,members:[]});}},[pcAccess.canManageAccess,settlementKey]);
-  const changeAccess=async(userId:number,grant:boolean)=>{
-    if(accessGuard.current || !accessFresh || !accessAuthority.current || !accessCurrent() || (grant&&!pcAccess.enabled))return;
-    accessGuard.current=true;setAccessBusy(true);setAccessSuccess('');setAccessError('');setAccessFresh(false);
-    try {
-      await setProblemCenterAccess(userId,grant);
-      if(!accessCurrent())return;
-      const refreshed=await refreshMembers();
-      if(accessCurrent()&&refreshed)setAccessSuccess('Problem Center access updated.');
-    } catch {
-      if(accessCurrent())setAccessError('Unable to change Problem Center access. Refresh access before trying again.');
-    } finally {
-      accessGuard.current=false;if(accessCurrent())setAccessBusy(false);
-    }
-  };
   const problems = useProblemCenter(pcAccess.canAccess, PROBLEM_CENTER_POLL_MS, { includeRecentResolved: true });
   const shipping = useShippingProblems(pcAccess.canAccess);
   const resolveShippingProblem = useResolveShippingProblem();
@@ -408,20 +370,7 @@ export default function ProblemCenterPage() {
               ← Back to where you were
             </Button>
           </Box>}
-          {pcAccess.canManageAccess && <Box sx={{display:'flex',justifyContent:'flex-end',px:2,py:1}}>
-            <Button variant="outlined" sx={{minHeight:44,borderRadius:'6px',color:'var(--accent-text)',borderColor:'var(--accent)'}} onClick={()=>{setAccessOpen(true);setAccessSuccess('');void refreshMembers();}}>Manage Access</Button>
-            <EntityDetailModal entityId={accessOpen&&!isOpsConsoleOpen?'problem-center-access':null} title="Manage Problem Center Access" subtitle="Allow or remove access for each operator" maxWidth="md" onClose={()=>setAccessOpen(false)}
-              footerActions={<Button variant="outlined" disabled={accessBusy} sx={{minHeight:44,color:'var(--accent-text)',borderColor:'var(--accent)',borderRadius:'6px'}} onClick={()=>void refreshMembers()}>Refresh access</Button>}>
-              <Box sx={{display:'grid',gap:2}}>
-                {accessBusy&&<Typography role="status">Updating access…</Typography>}
-                {!accessFresh&&!accessBusy&&!accessError&&<Typography role="status">Checking current access…</Typography>}
-                {accessError&&<Alert severity="error">{accessError}</Alert>}
-                {accessSuccess&&<Alert severity="success">{accessSuccess}</Alert>}
-                {(accessMembers.key===settlementKey?accessMembers.members:[]).map(member=><FormControlLabel key={member.user_id} label={member.display_name??'Operator'} control={<Checkbox checked={Boolean(member.grant_id)} disabled={accessBusy||!accessFresh||(!member.grant_id&&!pcAccess.enabled)} inputProps={{'aria-label':`Problem Center access for ${member.display_name??'Operator'}`}} onChange={()=>void changeAccess(member.user_id,!member.grant_id)}/>}/>)}
-                {accessFresh&&accessMembers.members.length===0&&<Typography>No operators available.</Typography>}
-              </Box>
-            </EntityDetailModal>
-          </Box>}
+
         </Box>
         <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
           <ProblemCenterModuleFT2

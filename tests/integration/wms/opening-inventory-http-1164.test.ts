@@ -16,6 +16,8 @@
 // CONTRACT-1164-COMPLETE-01: claimant completes an empty opening bin.
 // CONTRACT-1164-COMPLETE-02: an ordinary recount task cannot use opening-complete.
 // CONTRACT-1164-COMPLETE-03: replay does not duplicate physical truth.
+// SF-L2.8 QTY-03-REMOVE-01..04 / QTY-05-REMOVE: unsaved opening selection
+//   removal (claimant only, never a recorded/corrected line, never after settlement).
 // CONTRACT-1164-DTO-01: operator task reads expose purpose + scope_location_code
 //   without expected quantities.
 
@@ -853,6 +855,124 @@ describe('#1164 POST /recount-tasks/:taskId/opening-complete', () => {
     const replay = await postOpeningComplete(fixture.openingTaskId, fixture.operatorAToken);
     expect(replay.status).toBe(200);
     expect(await physicalTruth()).toEqual(afterFirst);
+  });
+});
+
+function deleteOpeningLine(taskId: string, lineId: string, token: string) {
+  return request(app)
+    .delete(`/api/v1/wms/recount-tasks/${taskId}/opening-lines/${lineId}`)
+    .set('Authorization', `Bearer ${token}`);
+}
+
+async function addLine(fixture: Fixture): Promise<string> {
+  const added = await postOpeningLine(fixture.openingTaskId, fixture.operatorAToken, {
+    lasyncro_variant_id: fixture.variantId,
+  });
+  expect(added.status).toBe(200);
+  return String(added.body.line.recount_line_id);
+}
+
+async function saveCount(fixture: Fixture, lineId: string, quantity: number) {
+  return request(app)
+    .post(`/api/v1/wms/recount-tasks/${fixture.openingTaskId}/lines/${lineId}/count`)
+    .set('Authorization', `Bearer ${fixture.operatorAToken}`)
+    .send({
+      operation_id: crypto.randomUUID(),
+      claim_generation: await claimGeneration(fixture, fixture.openingTaskId),
+      counted_quantity: quantity,
+      count_method: 'bin_quantity',
+    });
+}
+
+describe('SF-L2.8 DELETE /recount-tasks/:taskId/opening-lines/:lineId', () => {
+  it('QTY-03-REMOVE-01: the claimant removes an unsaved selection; replay is idempotent', async () => {
+    const fixture = await createFixture();
+    const lineId = await addLine(fixture);
+
+    const removed = await deleteOpeningLine(fixture.openingTaskId, lineId, fixture.operatorAToken);
+    expect(removed.status).toBe(200);
+    expect(removed.body).toEqual({ recount_line_id: lineId, removed: true });
+    expect(await taskLines(fixture, fixture.openingTaskId)).toHaveLength(0);
+
+    const replay = await deleteOpeningLine(fixture.openingTaskId, lineId, fixture.operatorAToken);
+    expect(replay.status).toBe(200);
+    expect(await taskStatus(fixture, fixture.openingTaskId)).toBe('claimed');
+  });
+
+  it('QTY-03-REMOVE-02: another operator cannot remove the selection', async () => {
+    const fixture = await createFixture();
+    const lineId = await addLine(fixture);
+
+    const response = await deleteOpeningLine(fixture.openingTaskId, lineId, fixture.operatorBToken);
+    expect(response.status).toBe(409);
+    expect(await taskLines(fixture, fixture.openingTaskId)).toHaveLength(1);
+  });
+
+  it('QTY-03-REMOVE-03: a recorded or corrected count is never removed', async () => {
+    const fixture = await createFixture();
+    const lineId = await addLine(fixture);
+    expect((await saveCount(fixture, lineId, 3)).status).toBe(200);
+
+    const response = await deleteOpeningLine(fixture.openingTaskId, lineId, fixture.operatorAToken);
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe('OPENING_LINE_NOT_REMOVABLE');
+    const lines = await withTenant(fixture.shopId, (trx) =>
+      trx('inventory_recount_lines')
+        .where({ shop_id: fixture.shopId, recount_line_id: lineId })
+        .first('counted_quantity'));
+    expect(Number(lines.counted_quantity)).toBe(3);
+  });
+
+  it('QTY-03-REMOVE-04: an ordinary recount task cannot use opening-line removal', async () => {
+    const fixture = await createFixture();
+    const cycleTaskId = await createCycleCountTask(fixture);
+
+    const response = await deleteOpeningLine(cycleTaskId, crypto.randomUUID(), fixture.operatorAToken);
+    expect(response.status).toBe(409);
+  });
+
+  it('QTY-03-REMOVE-TENANT: another tenant cannot remove the selection', async () => {
+    const fixture = await createFixture();
+    const foreign = await createFixture();
+    const lineId = await addLine(fixture);
+
+    const response = await deleteOpeningLine(fixture.openingTaskId, lineId, foreign.operatorAToken);
+    expect(response.status).toBe(404);
+    expect(await taskLines(fixture, fixture.openingTaskId)).toHaveLength(1);
+  });
+
+  it('QTY-03-REMOVE-RACE: a concurrent count and removal never lose a recorded count', async () => {
+    const fixture = await createFixture();
+    const lineId = await addLine(fixture);
+
+    const [counted, removed] = await Promise.all([
+      saveCount(fixture, lineId, 4),
+      deleteOpeningLine(fixture.openingTaskId, lineId, fixture.operatorAToken),
+    ]);
+    const lines = await withTenant(fixture.shopId, (trx) =>
+      trx('inventory_recount_lines')
+        .where({ shop_id: fixture.shopId, recount_task_id: fixture.openingTaskId })
+        .select('counted_quantity'));
+    if (removed.status === 200) {
+      expect(counted.status).not.toBe(200);
+      expect(lines).toHaveLength(0);
+    } else {
+      expect(removed.status).toBe(409);
+      expect(counted.status).toBe(200);
+      expect(lines.map((l: any) => Number(l.counted_quantity))).toEqual([4]);
+    }
+  });
+
+  it('QTY-05-REMOVE: a completed (settled) bin refuses removal and keeps its evidence', async () => {
+    const fixture = await createFixture();
+    const lineId = await addLine(fixture);
+    expect((await saveCount(fixture, lineId, 2)).status).toBe(200);
+    expect((await postOpeningComplete(fixture.openingTaskId, fixture.operatorAToken)).status).toBe(200);
+
+    const response = await deleteOpeningLine(fixture.openingTaskId, lineId, fixture.operatorAToken);
+    expect(response.status).toBe(409);
+    expect(await taskLines(fixture, fixture.openingTaskId)).toHaveLength(1);
+    expect(await taskStatus(fixture, fixture.openingTaskId)).toBe('committed');
   });
 });
 

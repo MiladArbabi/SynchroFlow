@@ -157,11 +157,14 @@ import {
   httpListRecountFindings,
   httpPreviewSuggestedBins,
   httpAddOpeningInventoryLine,
+  httpRemoveOpeningInventoryLine,
   httpCompleteOpeningInventoryBin,
+  httpGetOpeningInventoryCatalogue,
 } from './inventoryRecount.controller.js';
 import {
   httpGetOpeningInventoryProgress,
   httpApproveOpeningInventoryCutover,
+  httpCreateOpeningInventorySupplement,
   httpStartOpeningInventoryReconciliation,
 } from './openingInventoryCutover.controller.js';
 
@@ -1385,6 +1388,29 @@ router.post(
   httpAddOpeningInventoryLine
 );
 
+// SF-L2.8 QTY-03: remove an unsaved opening selection (never a recorded count).
+router.delete(
+  '/recount-tasks/:taskId/opening-lines/:lineId',
+  authenticateToken,
+  requireFt2,
+  requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
+  requireAction('wms:recount:count'),
+  httpRemoveOpeningInventoryLine
+);
+
+// L2.8: opening count catalogue. Same count RBAC; the service enforces
+// opening purpose, countable status and claimant ownership.
+router.get(
+  '/recount-tasks/:taskId/opening-catalogue',
+  authenticateToken,
+  requireFt2,
+  requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
+  requireAction('wms:recount:count'),
+  httpGetOpeningInventoryCatalogue
+);
+
 router.post(
   '/recount-tasks/:taskId/opening-complete',
   authenticateToken,
@@ -1439,6 +1465,20 @@ router.post(
   requireCapability('warehouse.operations'),
   requireAction('wms:recount:create'),
   httpStartOpeningInventoryReconciliation
+);
+
+// GH-1372: merchant correction of an already-settled opening bin, or scope
+// extension for a bin mapped after the cohort froze. Uses recount create RBAC;
+// the service owns owner/admin authorization, the pre-sync boundary, in-flight
+// refusals, tenancy and replay.
+router.post(
+  '/opening-inventory/supplements',
+  authenticateToken,
+  requireFt2,
+  requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
+  requireAction('wms:recount:create'),
+  httpCreateOpeningInventorySupplement
 );
 
 router.post(

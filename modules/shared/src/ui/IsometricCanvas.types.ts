@@ -24,7 +24,8 @@ export type OperationalMapState =
  * 'suggested' is a restrained orange tint before the bin is scanned. Rack
  * levels stay visual geometry: the whole rack is lit, never a single level.
  */
-export type DestinationHighlightTone = 'confirmed' | 'suggested';
+/** 'active' (L2.8 UX-04): the location being worked now — pulsing amber, never a completion signal. */
+export type DestinationHighlightTone = 'confirmed' | 'suggested' | 'active';
 
 export interface DestinationHighlight {
   locationCode: string;

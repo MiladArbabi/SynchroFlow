@@ -225,18 +225,31 @@ it('OC05 forwards the reviewed comparison token with explicit consent', async ()
 });
 
 
+// L2.8: opening discovery moved from generic /api/v1/search to the opening
+// task's catalogue. The invariant is unchanged: identity only, never a cost,
+// expectation or other quantity reaches the session.
 describe('OC01 blind product search wiring',()=>{
+ const CATALOGUE_URL='/api/v1/wms/recount-tasks/task-open-1/opening-catalogue';
  beforeEach(()=>{jest.clearAllMocks();mockRole='owner';mockModuleProps.current=null;
-  (axiosInstance.get as jest.Mock).mockImplementation((url:string)=>Promise.resolve({data:url===PROGRESS_URL?VIEW:{results:[
-   {type:'variant',id:'canonical-id',label:'Blue mug',secondary:'MUG',meta:'BARCODE',expected_quantity:999,unit_cost:42},
-   {type:'order',id:'order-id',label:'Order',secondary:null,meta:'USD 42'},
-  ]}}));
+  (axiosInstance.get as jest.Mock).mockImplementation((url:string)=>Promise.resolve({data:url===PROGRESS_URL?VIEW:url===CATALOGUE_URL?{
+   items:[{lasyncro_variant_id:'canonical-id',product_title:'Blue mug',variant_title:null,sku:'MUG',barcode:'BARCODE',
+     image_url:'https://cdn.example/mug.png',product_status:'archived',inventory_warning:'not_tracked',expected_quantity:999,unit_cost:42}],
+   exceptions:[{lasyncro_variant_id:'gift-id',product_title:'Gift card',variant_title:'$10',sku:null,image_url:null,reason:'non_physical_has_stock',on_hand_quantity:3}],
+   has_more:false}:{}}));
  });
- it('requests variant-only identities and passes no costs or expected counts to the session',async()=>{
+ it('requests the opening catalogue and passes no costs or expected counts to the session',async()=>{
   renderPage();await waitFor(()=>expect(typeof mockModuleProps.current?.onSearchCountingProducts).toBe('function'));
-  const results=await mockModuleProps.current?.onSearchCountingProducts('MUG');
-  expect(axiosInstance.get).toHaveBeenCalledWith('/api/v1/search',{params:{q:'MUG',type:'variant'}});
-  expect(results).toEqual([{lasyncro_variant_id:'canonical-id',product_title:'Blue mug',variant_title:null,sku:'MUG',image_url:null}]);
+  const results=await mockModuleProps.current?.onSearchCountingProducts('MUG','task-open-1');
+  expect(axiosInstance.get).toHaveBeenCalledWith(CATALOGUE_URL,{params:{q:'MUG'}});
+  expect(results).toEqual([{lasyncro_variant_id:'canonical-id',product_title:'Blue mug',variant_title:null,sku:'MUG',
+   image_url:'https://cdn.example/mug.png',product_status:'archived',inventory_warning:'not_tracked'}]);
+ });
+ it('browses with no query and marks existing non-physical records as not countable, without quantities',async()=>{
+  renderPage();await waitFor(()=>expect(typeof mockModuleProps.current?.onSearchCountingProducts).toBe('function'));
+  const results=await mockModuleProps.current?.onSearchCountingProducts('','task-open-1');
+  expect(axiosInstance.get).toHaveBeenCalledWith(CATALOGUE_URL,{params:{}});
+  expect(results[1]).toEqual({lasyncro_variant_id:'gift-id',product_title:'Gift card',variant_title:'$10',sku:null,image_url:null,countable:false});
+  expect(JSON.stringify(results)).not.toMatch(/quantity|unit_cost|999|on_hand/);
  });
 });
 

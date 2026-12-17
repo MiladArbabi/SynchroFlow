@@ -77,6 +77,33 @@ function projectRefreshedUser(user: PublicUser | null, token: string): PublicUse
   } as PublicUser;
 }
 
+const SHOPIFY_HANDOFF_PATH = '/api/v1/auth/shopify/handoff';
+const HANDOFF_ID_SHAPE = /^[0-9a-f]{32}$/;
+// OAuth return contexts: the only places a legacy URL token is scrubbed. Other token
+// consumers (password reset, email verification, WMS display) keep theirs.
+const OAUTH_CONNECT_VALUES = new Set(['app_store', 'success']);
+// One exchange per handoff id: the handoff is single-use, so a repeated effect
+// (e.g. React StrictMode) shares the in-flight exchange instead of replaying it.
+const shopifyHandoffsInFlight = new Map<string, Promise<string>>();
+function exchangeShopifyHandoff(handoffId: string): Promise<string> {
+  let pending = shopifyHandoffsInFlight.get(handoffId);
+  if (!pending) {
+    pending = Promise.resolve()
+      .then(() => {
+        if (!HANDOFF_ID_SHAPE.test(handoffId)) throw new Error('SHOPIFY_HANDOFF_INVALID');
+        return axiosInstance.post(SHOPIFY_HANDOFF_PATH, { handoff: handoffId }, { withCredentials: true });
+      })
+      .then((response) => {
+        const token = response?.data?.accessToken;
+        if (typeof token !== 'string' || !token) throw new Error('SHOPIFY_HANDOFF_INVALID');
+        return token;
+      })
+      .finally(() => { shopifyHandoffsInFlight.delete(handoffId); });
+    shopifyHandoffsInFlight.set(handoffId, pending);
+  }
+  return pending;
+}
+
 // --- Create Provider Component ---
 interface AuthProviderProps {
   children: ReactNode;
@@ -93,62 +120,68 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   // Re-hydrate session from localStorage on app load
   React.useEffect(() => {
 
-    // 🔐 OAUTH HANDOFF (URL → AUTH STATE)
+    // SF-L2-SHOPIFY-SESSION-HANDOFF-001 — Shopify session handoff.
+    // SH-08: a token in the URL is never a session; it is only scrubbed.
     const params = new URLSearchParams(window.location.search);
-    const tokenFromUrl = params.get('token');
     const connectParam = params.get('connect');
-    
-    // 'success' = direct/reconnect OAuth completion
-    // 'app_store' = Shopify App Store install completion (handleShopifyInstall flow)
-    if ((connectParam === 'success' || connectParam === 'app_store') && tokenFromUrl) {
-      /* console.info('[AUTH][OAUTH_HANDOFF] token detected in URL'); */
-
-      // Store token immediately
-      advanceSessionGeneration();
-      setToken(tokenFromUrl);
-
-      // ⚠️ User must be fetched OR decoded (depending on your system)
-      // TEMP: mark as logged in without user hydration
-      // Decode JWT payload (base64) to extract shop_id and user claims.
-      // No library needed — JWT payload is standard base64url.
-      let decodedUser = null;
-      const payload = decodeJwtPayload(tokenFromUrl);
-      if (payload) {
-        decodedUser = {
-          id: jwtUserId(tokenFromUrl),
-          shop_id: payload.shop_id ?? null,
-          plan: payload.tier ?? null,
-          trial_ends_at: payload.trial_ends_at ?? null,
-          created_at: payload.created_at ?? null,
-          role: Array.isArray(payload.shop_roles) && typeof payload.shop_roles[0] === 'string'
-            ? payload.shop_roles[0] : undefined,
-          email: payload.email ?? null,
-          first_name: payload.first_name ?? null,
-        } as unknown as PublicUser;
-        // Persist so a hard reload rehydrates this identity, not a stale one.
-        localStorage.setItem('user', JSON.stringify(decodedUser));
-      } else {
-        console.warn('[AUTH][OAUTH_HANDOFF] JWT decode failed — user will be null');
-      }
-      setAuthState({
-        isLoggedIn: true,
-        isLoading: false,
-        user: decodedUser,
-        accessToken: tokenFromUrl,
-      });
-
-      // Clean URL secrets while preserving the destination route and safe handoff params.
-      params.delete('token');
-      params.delete('connect');
+    const writeSearch = () => {
       const search = params.toString();
-      window.history.replaceState(
-        {},
-        document.title,
-        `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`,
-      );
+      window.history.replaceState({}, document.title,
+        `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`);
+    };
+    if (OAUTH_CONNECT_VALUES.has(connectParam ?? '') && params.has('token')) {
+      params.delete('token');
+      writeSearch();
+    }
 
+    // 'app_store' = verified Shopify founder callback. The browser holds an HttpOnly,
+    // single-use handoff; exchanging it is the only way this session is established.
+    if (connectParam === 'app_store') {
+      const handoffId = params.get('handoff') ?? '';
+      params.delete('connect');
+      params.delete('handoff');
+      writeSearch();
+      // SH-04: never restore a stale identity while the handoff resolves.
+      advanceSessionGeneration();
+      clearToken();
+      localStorage.removeItem('user');
+      setAuthState({ isLoggedIn: false, isLoading: true, user: null, accessToken: null });
+      // A later login, logout or handoff supersedes this one; its late result is dropped.
+      const generation = getSessionGeneration();
+
+      exchangeShopifyHandoff(handoffId)
+        .then((token) => {
+          if (generation !== getSessionGeneration()) return;
+          setToken(token);
+          const payload = decodeJwtPayload(token);
+          const handedOffUser = payload ? ({
+            id: jwtUserId(token),
+            shop_id: payload.shop_id ?? null,
+            plan: payload.tier ?? null,
+            trial_ends_at: payload.trial_ends_at ?? null,
+            created_at: payload.created_at ?? null,
+            role: Array.isArray(payload.shop_roles) && typeof payload.shop_roles[0] === 'string'
+              ? payload.shop_roles[0] : undefined,
+            email: payload.email ?? null,
+            first_name: payload.first_name ?? null,
+          } as unknown as PublicUser) : null;
+          // Persist so a hard reload rehydrates this identity, not a stale one.
+          if (handedOffUser) localStorage.setItem('user', JSON.stringify(handedOffUser));
+          setAuthState({ isLoggedIn: true, isLoading: false, user: handedOffUser, accessToken: token });
+        })
+        .catch(() => {
+          if (generation !== getSessionGeneration()) return;
+          // SH-07: clear everything and send the merchant to actionable relaunch guidance.
+          clearToken();
+          localStorage.removeItem('user');
+          setAuthState({ isLoggedIn: false, isLoading: false, user: null, accessToken: null });
+          window.history.replaceState({}, document.title, '/login?connect=access_denied&reason=relaunch');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        });
       return;
     }
+    // A repeated effect while the exchange is pending must not restore any other session.
+    if (shopifyHandoffsInFlight.size > 0) return;
     /* console.log("AuthContext: Initializing..."); */
     try {
       // Playwright's storageState will inject these values

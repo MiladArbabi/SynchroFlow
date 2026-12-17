@@ -1,6 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import ShopifyConnectionsSettings, { type ShopifyConnectionState } from 'pages/ft2-pages/ShopifyConnectionsSettings';
 
 // GH-979 SECTION C — owner-only Shopify disconnect from Settings → Connections.
@@ -32,7 +33,13 @@ function status(connectionState: ShopifyConnectionState) {
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}><ShopifyConnectionsSettings /></QueryClientProvider>);
+  return render(
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <ShopifyConnectionsSettings />
+      </QueryClientProvider>
+    </MemoryRouter>
+  );
 }
 
 async function openConfirmation() {

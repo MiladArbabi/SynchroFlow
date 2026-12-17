@@ -113,11 +113,19 @@ export const updateMemberRole = async (req: Request, res: Response) => {
       const membership = await trx('shop_memberships')
         .where({ shop_id: shopId, user_id: targetUserId })
         .whereNull('revoked_at')
-        .first('id');
+        .forUpdate()
+        .first('id', 'role');
 
       if (!membership) {
         // Throw to trigger rollback and return 404 outside
         throw Object.assign(new Error('MEMBER_NOT_FOUND'), { statusCode: 404 });
+      }
+
+      // TM-04: ordinary role assignment must never alter ownership.
+      if (membership.role === 'owner') {
+        throw Object.assign(new Error('CANNOT_DEMOTE_OWNER'), {
+          statusCode: 403,
+        });
       }
 
       // 2. Update shop_memberships.role (source of truth for JWT)
@@ -140,6 +148,9 @@ export const updateMemberRole = async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err.statusCode === 404) {
       return res.status(404).json({ error: 'MEMBER_NOT_FOUND' });
+    }
+    if (err.statusCode === 403) {
+      return res.status(403).json({ error: 'CANNOT_DEMOTE_OWNER' });
     }
     console.error('[MEMBERS] updateMemberRole failed:', err);
     return res.status(500).json({ error: 'Internal server error' });
@@ -241,6 +252,7 @@ export const createMember = async (req: Request, res: Response) => {
     });
 
     // 3. Send invite email — non-fatal
+    let invitationSent = false;
     try {
       await sendOperatorInviteEmail({
         toEmail: email.toLowerCase(),
@@ -250,8 +262,11 @@ export const createMember = async (req: Request, res: Response) => {
         shopName: shop?.name ?? 'your shop',
         role,
       });
-    } catch (emailErr) {
-      console.error('[MEMBERS] Invite email failed (non-fatal):', emailErr);
+      invitationSent = true;
+    } catch {
+      console.error('[MEMBERS] Invite email submission failed', {
+        shopId, userId: newUser.id,
+      });
     }
 
     return res.status(201).json({
@@ -259,6 +274,7 @@ export const createMember = async (req: Request, res: Response) => {
       user_id: newUser!.id,
       email: newUser!.email,
       role,
+      invitation_sent: invitationSent,
     });
   } catch (err: any) {
     if (err?.code === 'SEAT_LIMIT_REACHED') {
@@ -300,6 +316,7 @@ export const revokeMember = async (req: Request, res: Response) => {
       const membership = await trx('shop_memberships')
         .where({ shop_id: shopId, user_id: targetUserId })
         .whereNull('revoked_at')
+        .forUpdate()
         .first('id', 'role');
 
       if (!membership) throw Object.assign(new Error('MEMBER_NOT_FOUND'), { statusCode: 404 });

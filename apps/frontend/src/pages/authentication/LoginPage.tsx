@@ -9,6 +9,10 @@ import Divider from '@mui/material/Divider';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import Box from '@mui/material/Box';
+import {
+  ConnectionErrorModal,
+  getShopifyRecovery,
+} from 'components/ConnectionErrorModal';
 
 // Analytics
 import { usePostHog } from 'posthog-js/react';
@@ -33,6 +37,7 @@ import AuthLogin from './jwt/AuthLogin';
 export default function Login() {
   const { isLoggedIn } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   /**
    * AUTH-017: LOGGED-IN REDIRECT
@@ -47,16 +52,42 @@ export default function Login() {
    */
   React.useEffect(() => {
     if (isLoggedIn) {
+      if (searchParams.get('connect') === 'error'
+        && searchParams.get('flow') === 'reconnect') {
+        const allowed = [
+          'authorization_cancelled',
+          'connection_failed',
+          'connection_in_progress',
+          'outcome_unconfirmed',
+          'permissions_required',
+        ];
+        const reason = searchParams.get('reason') ?? '';
+        const recoveryParams = new URLSearchParams({
+          connect: 'error',
+          flow: 'reconnect',
+          reason: allowed.includes(reason) ? reason : 'connection_failed',
+        });
+        navigate(`/settings/connections?${recoveryParams}`, { replace: true });
+        return;
+      }
+
       const returnTo = sessionStorage.getItem('returnTo');
       sessionStorage.removeItem('returnTo');
       navigate(returnTo && returnTo !== '/login' ? returnTo : '/overview', { replace: true });
     }
-  }, [isLoggedIn, navigate]);
+  }, [isLoggedIn, navigate, searchParams]);
 
   const downMD = useMediaQuery((theme: Theme) => theme.breakpoints.down('md'));
 
-  const [searchParams] = useSearchParams();
   const authParam = searchParams.get('auth') || '';
+  const recovery = getShopifyRecovery(searchParams);
+
+  const dismissRecovery = () => {
+    const next = new URLSearchParams(searchParams);
+    ['connect', 'reason', 'flow', 'message'].forEach(key => next.delete(key));
+    setSearchParams(next, { replace: true });
+  };
+
   const posthog = usePostHog();
 
   return (
@@ -102,6 +133,18 @@ export default function Login() {
                       Sign in to continue to today's brief.
                     </Typography>
                   </Stack>
+                  {!isLoggedIn && recovery && (
+                    <ConnectionErrorModal
+                      recovery={recovery}
+                      onClose={dismissRecovery}
+                      onAction={() => {
+                        if (searchParams.get('flow') === 'reconnect') {
+                          sessionStorage.setItem('returnTo', '/settings/connections');
+                        }
+                        dismissRecovery();
+                      }}
+                    />
+                  )}
                   <Box sx={{ width: 1 }}>
                     <AuthLogin posthog={posthog} />
                   </Box>

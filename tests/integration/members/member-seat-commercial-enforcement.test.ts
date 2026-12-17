@@ -155,6 +155,62 @@ async function activeNonOwnerSeats(shopId: number): Promise<number> {
 }
 
 describe('MON-REM-01B-3 — member seat commercial enforcement', () => {
+
+  it('TM-11: failed invitation email does not misrepresent member creation or consume another seat', async () => {
+    const fixture = await createFixture({ tier: 'core' });
+    const email = `invite-failure-${crypto.randomUUID()}@test.example`;
+
+    jest.spyOn(emailService, 'sendOperatorInviteEmail')
+      .mockRejectedValueOnce(new Error('Synthetic delivery failure'));
+
+    const response = await invite(fixture.token, email);
+
+    expect(response.status).toBe(201);
+    expect(response.body.invitation_sent).toBe(false);
+    expect(response.body.success).toBe(true);
+    expect(await activeNonOwnerSeats(fixture.shopId)).toBe(1);
+
+    const retry = await invite(fixture.token, email);
+    expect(retry.status).toBe(409);
+    expect(await activeNonOwnerSeats(fixture.shopId)).toBe(1);
+  });
+
+
+  it('TM-04: existing Owner cannot be demoted through ordinary role assignment', async () => {
+    const fixture = await createFixture({
+      tier: 'growth',
+      activeSeats: 1,
+    });
+
+    const targetId = fixture.memberIds[0];
+
+    // Defensive legacy-state fixture; not a new ownership creation flow.
+    await withTenant(fixture.shopId, async trx => {
+      await trx('shop_memberships')
+        .where({ shop_id: fixture.shopId, user_id: targetId })
+        .update({ role: 'owner' });
+
+      await trx('users')
+        .where({ shop_id: fixture.shopId, id: targetId })
+        .update({ role: 'owner' });
+    });
+
+    const res = await request(app)
+      .patch(`/api/v1/members/${targetId}/role`)
+      .set('Authorization', `Bearer ${fixture.token}`)
+      .send({ role: 'operator' });
+
+    const membership = await withTenant(fixture.shopId, trx =>
+      trx('shop_memberships')
+        .where({ shop_id: fixture.shopId, user_id: targetId })
+        .first('role', 'revoked_at')
+    );
+
+    expect(membership?.role).toBe('owner');
+    expect(membership?.revoked_at).toBeNull();
+    expect(res.status).toBe(403);
+  });
+
   it('EXPECTED RED: live Starter subscription wins over stale Scale JWT', async () => {
     const fixture = await createFixture({
       tier: 'starter',

@@ -813,6 +813,54 @@ Persist a concise handoff at meaningful boundaries under AUTHORITY-CONTINUITY-01
 
 State the current lifecycle position and next action when they help the decision. Update the existing approved roadmap at meaningful milestones; a two-column table or status icons are optional, not required on every response. Do not invent roadmap content or block a bounded task because a project-wide roadmap is absent. Report completed work accurately: certification is not shipping, and a release milestone is not done while its required acceptance or production release remains outstanding. Progress reports never authorize scope expansion, shipping or deployment.
 
+### REPORT-03 — Issue-linked coordination (COORDINATION-01)
+
+Owner-ratified: 2026-12-16.
+
+- The repository milestone ledger is the authoritative engineering
+  checkpoint; the relevant GitHub issue is the cross-agent coordination
+  and owner-decision channel.
+- Execution agents read existing ratified contracts and relevant
+  checkpoints before starting or resuming work. Inherit verified
+  evidence instead of repeating audits, tests or certifications.
+- Proceed autonomously within ratified scope until an existing mandatory
+  approval gate, unresolved decision, safety blocker or certification
+  boundary is reached.
+- Post one concise GitHub issue comment at meaningful checkpoints,
+  handoffs or when an owner decision is required. Include status,
+  verification outcome, blockers, required decisions and next action.
+- Retain detailed logs, test evidence and implementation history in
+  the repository. Never post credentials, secret values or unnecessary
+  raw logs.
+- Read new owner decisions from the relevant issue before proceeding.
+  Silence or an agent-authored proposal is not owner approval.
+- Avoid transferring full agent transcripts between ChatGPT, Codex
+  and Claude. Use the existing issue and ledger references instead.
+- Preserve terminal-first execution routing and all existing safety,
+  approval, release and housekeeping requirements.
+- This rule creates no additional lifecycle stage or verification gate.
+
+### COST-01 — Guided terminal-first execution
+
+- The engineering lead provides bounded commands, expected results,
+  interpretation and the next action. The owner need not diagnose raw
+  terminal output independently.
+- Prefer existing scripts and manual terminal commands for verified,
+  repeatable operations. Manual execution requires no AI tokens.
+- For each meaningful checkpoint, provide the next safe command,
+  PASS/FAIL criteria and recovery or stop instructions where practical.
+- Use GitHub issues and the repository ledger for portable decisions
+  and evidence. Keep uncommitted local state distinct from GitHub main.
+- When AI usage is unavailable, the owner can execute documented
+  branches independently. Unexpected results stop only the affected
+  operation until they can be assessed.
+- Choose the least costly capable provider for work requiring reasoning.
+  Any approved provider may use local files and authenticated GitHub CLI.
+  Never expose secrets or sensitive merchant data.
+- Preserve existing authorization, verification, release and safety
+  requirements. Do not invent additional gates or repeat valid evidence.
+- This rule supersedes provider-specific routing advice where conflicting.
+
 ### EXCEPT-01 — Exceptions
 
 Any deviation from a MUST in this document requires an explicit, recorded owner decision naming the rule ID, scope and duration. Exceptions never extend to section 2 without that decision, and never apply to later issues by implication.
@@ -829,3 +877,17 @@ and obtain owner approval.
 Challenge existing restrictions when they obstruct normal workflows.
 Preserve legitimate security, custody and data integrity safeguards.
 Apply within the existing engineering workflow; no additional gate.
+
+## Mandatory Test Relevance and Retirement
+
+Before correcting failing tests, establish whether their underlying
+behavior remains authoritative.
+
+- Fix production defects exposed by valid regression tests.
+- Correct obsolete harnesses only when their behavioral coverage remains valid.
+- Retire tests enforcing superseded logic, deprecated features or retired architecture.
+- Consolidate redundant coverage.
+- Preserve valid security, data-integrity and merchant-facing guarantees.
+- Never weaken assertions or delete valid tests merely to obtain green CI.
+- Record the justification for retired or consolidated coverage.
+- Apply this standard throughout every engineering initiative and housekeeping phase.

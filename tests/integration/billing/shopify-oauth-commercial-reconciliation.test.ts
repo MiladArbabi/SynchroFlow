@@ -65,7 +65,6 @@ jest.mock('axios', () => {
 });
 
 import crypto from 'crypto';
-import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import axios from 'axios';
 import { createApp } from 'api-src/bootstrap/express';
@@ -97,6 +96,18 @@ const REPO = path.resolve(__dirname, '../../..');
 jest.setTimeout(180_000);
 
 // ── axios programming (token exchange + identity) ───────────────────────────
+
+// SF-L2-SHOPIFY-LAUNCH-IDENTITY-001: the offline grant never issues a session; an
+// App Store install continues to the per-user grant, which authenticates the founder.
+function expectPerUserHandoff(res: { headers: Record<string, any>; body?: any }, shopDomain: string) {
+  const location = new URL(String(res.headers.location));
+  expect(location.origin).toBe(`https://${shopDomain}`);
+  expect(location.pathname).toBe('/admin/oauth/authorize');
+  expect(location.searchParams.getAll('grant_options[]')).toEqual(['per-user']);
+  expect(location.searchParams.get('token')).toBeNull();
+  expect(res.body?.token ?? res.body?.accessToken ?? null).toBeNull();
+  expect(((res.headers['set-cookie'] ?? []) as string[]).filter(c => c.startsWith('refreshToken='))).toHaveLength(0);
+}
 
 function programAxios(shopDomain: string) {
   axiosPost.mockReset();
@@ -453,19 +464,17 @@ async function ledgerRowsAfter(shopId: number, afterId: number) {
   );
 }
 
-/** The tier claim the OAuth-issued session actually carries. */
-function tierClaimFrom(location: string): string | null {
-  const token = new URL(location).searchParams.get('token');
-  if (!token) return null;
-  const decoded = jwt.verify(token, process.env.JWT_SECRET!) as Record<string, unknown>;
-  return (decoded.tier as string) ?? null;
-}
-
-function successToken(res: { status: number; headers: Record<string, string> }): string | null {
-  if (res.status !== 302) return null;
+/**
+ * SF-L2-SHOPIFY-SESSION-HANDOFF-001 (SH-01/SH-08): an OAuth callback never hands a
+ * session back through the URL, body or refresh cookie. Reconnect keeps the existing
+ * session; its tier truth is asserted on the reconciled subscription row.
+ */
+function expectNoUrlSession(res: { status: number; headers: Record<string, any>; body?: any }) {
   const location = String(res.headers.location ?? '');
-  if (!location.startsWith(process.env.FRONTEND_URL!)) return null;
-  return new URL(location).searchParams.get('token');
+  expect(new URL(location || '/', 'https://none.invalid').searchParams.get('token')).toBeNull();
+  expect(/eyJ[\w-]+\.[\w-]+\.[\w-]+/.test(location)).toBe(false);
+  expect(res.body?.token ?? res.body?.accessToken ?? null).toBeNull();
+  expect(((res.headers['set-cookie'] ?? []) as string[]).filter(c => c.startsWith('refreshToken='))).toHaveLength(0);
 }
 
 // ── suite ───────────────────────────────────────────────────────────────────
@@ -580,15 +589,10 @@ describe('P0-B3 CORRECTION — Shopify OAuth reconnect reconciles authoritative 
     const res = await callback({ code: 'code-billing-entry', state, shop: shopDomain });
 
     expect(res.status).toBe(302);
-    const redirect = new URL(String(res.headers.location));
-    expect(redirect.origin).toBe(process.env.FRONTEND_URL);
-    // Continues into the normal LaSyncro app path — not hosted pricing.
-    expect(redirect.pathname).toBe('/');
-    expect(redirect.searchParams.get('connect')).toBe('app_store');
-    expect(redirect.searchParams.get('billing_entry')).toBeNull();
-    expect(redirect.searchParams.get('token')).toBeTruthy();
+    // Not hosted pricing: the offline grant continues to founder authentication.
+    expectPerUserHandoff(res, shopDomain);
+    expect(String(res.headers.location)).not.toContain('billing_entry');
     expect(String(res.headers.location)).not.toContain('stripe');
-    expect(tierClaimFrom(String(res.headers.location))).toBe('growth');
 
     const after = await subscriptionRow(shopId);
     expect(after).toMatchObject({
@@ -742,11 +746,7 @@ describe('P0-B3 CORRECTION — Shopify OAuth reconnect reconciles authoritative 
     expect(after!.modules).toEqual(expect.arrayContaining(starterModules));
     expect(starterFlags.every((f) => after!.flags.includes(f))).toBe(true);
 
-    // Any session handed back must reflect starter, never stale scale.
-    const token = successToken(res);
-    if (token) {
-      expect(tierClaimFrom(String(res.headers.location))).toBe('starter');
-    }
+    expectNoUrlSession(res);
   });
 
   // ── B. LIVE SHOPIFY SCALE ─────────────────────────────────────────────────
@@ -771,10 +771,7 @@ describe('P0-B3 CORRECTION — Shopify OAuth reconnect reconciles authoritative 
       billing_provider: 'shopify',
     });
 
-    const token = successToken(res);
-    if (token) {
-      expect(tierClaimFrom(String(res.headers.location))).toBe('scale');
-    }
+    expectNoUrlSession(res);
   });
 
   // ── C. LIVE SHOPIFY GROWTH ────────────────────────────────────────────────
@@ -799,10 +796,7 @@ describe('P0-B3 CORRECTION — Shopify OAuth reconnect reconciles authoritative 
       billing_provider: 'shopify',
     });
 
-    const token = successToken(res);
-    if (token) {
-      expect(tierClaimFrom(String(res.headers.location))).toBe('growth');
-    }
+    expectNoUrlSession(res);
   });
 
   // ── D. RECONCILIATION FAILURE FAILS CLOSED ────────────────────────────────
@@ -823,16 +817,8 @@ describe('P0-B3 CORRECTION — Shopify OAuth reconnect reconciles authoritative 
     const res = await callback({ code: 'code-fail', state, shop: shopDomain });
 
     // The permanent contract is "no successful session", not one exact status.
-    const token = successToken(res);
-    expect(token).toBeNull();
-
     // And no session may exist that still asserts the old paid tier.
-    if (res.status === 302) {
-      const location = String(res.headers.location ?? '');
-      if (location.startsWith(process.env.FRONTEND_URL!)) {
-        expect(new URL(location).searchParams.get('token')).toBeNull();
-      }
-    }
+    expectNoUrlSession(res);
 
     // The tenant must not have been left claiming Shopify-owned paid access on
     // the strength of a reconciliation that never succeeded.

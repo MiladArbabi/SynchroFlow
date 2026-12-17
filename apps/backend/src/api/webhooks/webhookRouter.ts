@@ -369,9 +369,8 @@ export class WebhookRouter {
 
         if (!route) {
           await WebhookLedgerService.markIgnored(
-            envelope.eventId,
+            { shopId: resolvedShopId!, integration: envelope.integration, externalEventId: envelope.eventId },
             'unsupported_event',
-            resolvedShopId,
             trx
           );
 
@@ -448,9 +447,8 @@ export class WebhookRouter {
           });
 
           await WebhookLedgerService.markFailed(
-            envelope.eventId,
+            { shopId: resolvedShopId!, integration: envelope.integration, externalEventId: envelope.eventId },
             handlerError?.message ?? 'handler_error',
-            resolvedShopId,
             trx
           );
 
@@ -459,8 +457,7 @@ export class WebhookRouter {
           capturedAfterFailure = route.afterFailure;
         } else if (!route.receiptOnly) {
           await WebhookLedgerService.markProcessed(
-            envelope.eventId,
-            resolvedShopId,
+            { shopId: resolvedShopId!, integration: envelope.integration, externalEventId: envelope.eventId },
             trx
           );
         }

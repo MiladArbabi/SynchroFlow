@@ -20,6 +20,9 @@ keywords:
 searchAliases:
   - "start here"
   - "count opening stock"
+  - "correct opening count"
+  - "recount opening stock"
+  - "opening count wrong"
   - "Shopify warehouse setup"
 order: 0
 lastReviewed: "2026-12-04"
@@ -131,9 +134,40 @@ Both choices are valid:
 
 Labels are optional: you can type the location code instead of scanning. To print one, select the location in Floor Planning and choose **Print location label**.
 
-In **Count opening stock**, scan the location, then count the products stored there. The screen shows how many items are saved and how many scans are not saved yet. When a bin is done, select **Complete bin** (or **Confirm bin is empty** if nothing is there) and confirm. Completing records what you counted as that bin's opening stock. You can't change it afterwards, and Shopify isn't updated yet.
+In **Count opening stock**, scan the location, then count the products stored there. One field does both jobs: scan a product barcode into it, or click it to browse your physical products, or type any part of a name, variant, SKU or barcode to search. Typing a search never shows a barcode error. Each suggestion shows the product photo, name, variant and SKU, so you don't need to remember identifiers. Choose a product, then type the total you counted in its quantity box, use **+** and **−**, or scan its units (each scan adds one). Choosing a product is not a count: its box stays empty until you enter a quantity, so type **0** if none are there. Picked the wrong product? Select **×** on its row to remove it. Repeat for every product in the location. Every product needs a quantity or must be removed before you can complete the location. Quantities you haven't saved yet stay on this device if the page reloads. The count is blind: Shopify quantities are never shown while you count.
+
+Some suggestions carry a label or a note:
+
+- **Archived** or **Draft**: the product's status in Shopify. Count it if it is physically there.
+- **Not stocked at this Shopify location**, **Shopify inventory tracking is off** or **Inactive at this Shopify location**: count it anyway. An owner fixes the product in Shopify before syncing.
+- Gift cards and other non-physical products are not listed. If one already has stock recorded, a note asks an owner to resolve it.
+
+The top of the screen shows which location you are on and how many locations are complete across the whole warehouse, for example **Location 1 of 4** and **0 of 4 locations complete**, with one progress segment per location. If your warehouse is mapped, a map shows the location you are counting in amber and completed locations in green; on a phone, select **Show map** to see it. Scanning a location does not complete it. Select **Exit** at any time: your saved counts stay recorded and the count is not closed; choose **Keep counting** to return to the scanner. When a location is done, select **Review & Complete Bin**. Check the products and quantities listed. Select **Go back** to change anything, or **Confirm & Continue** to save them and complete the location. If nothing is there, select **Confirm bin is empty** and confirm. Completing records what you counted as that location's opening stock. You can't change it afterwards, and Shopify isn't updated yet. If another location is waiting for you, LaSyncro starts it straight away so you can scan its label. Locations another person is counting aren't offered. If that location can't be started, your completed location stays recorded and you can select **Claim & Start Count** to try again or **Exit**. After the last location, LaSyncro returns you to Warehouse Operations. Select **Exit** whenever you want to stop and continue later.
 
 When every bin is counted, an owner or admin selects **Review Shopify sync** in Warehouse Operations. The review shows each product's current Shopify quantity next to your physical count and the adjustment Shopify will receive. To continue, tick **Update Shopify to match my physical count** and select **Sync opening inventory to Shopify**. If the quantities change before you sync, LaSyncro clears the tick so you review again.
+
+If the review shows **Inventory setup needs attention**, some counted products are not configured for inventory tracking at this Shopify location. The review lists each affected product and what needs fixing: not stocked at this location, inventory tracking off, or inactive at this location. Your counts are kept. Fix each product's inventory settings for this location in Shopify, then refresh the review. Syncing stays unavailable until every listed product is resolved.
+
+## Correct an opening count before you sync
+
+Completing a location records its opening stock and you can't edit it afterwards — but until you sync to Shopify, you can count a location **again**. In Warehouse Operations, an owner or admin selects **Correct opening count**, chooses the location, and LaSyncro dispatches a fresh count of that one location to the operator already assigned to the opening count.
+
+What the new count means:
+
+- The quantity you enter is the **total** physically in that location, not a difference. If you first counted 3 and there are really 5, enter **5**.
+- Products you don't count again keep the quantities already recorded. To say a product is no longer there, count it and enter **0**.
+- The original count is kept as a record. Other locations are untouched.
+- The location shows as not settled until the new count is completed, so the sync waits for it.
+
+Use it when you discover a miscount, find products that were missed, or map a stock location after the opening count began. A location mapped later has never been counted, so it appears with **never been counted** and blocks the sync: without a count, syncing would tell Shopify that location holds nothing.
+
+**Once you have synced to Shopify, opening count is finished.** Corrections after that go through **Reconcile Inventory** instead, which publishes the change to Shopify as a correction.
+
+### When a correction needs investigation
+
+If the new count is **lower** than what was recorded, stock has gone missing, and LaSyncro will not quietly write it off. It first checks that it can account for every unit recorded in that location. When it can, it records the correction with a permanent receipt of exactly which units were replaced.
+
+When it can't — for example a label was printed for one of those units, or a unit has its own movement history — the location is held for review and a **Problem Center** task is opened for the missing quantity. Nothing is changed in your stock. Resolve it by scanning the units still in that location, or by investigating what happened to the missing ones, then correct the count. This is deliberate: a missing unit is a custody question, and guessing which one disappeared would put the wrong identity on your records.
 
 ## Common questions
 

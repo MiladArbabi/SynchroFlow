@@ -456,6 +456,8 @@ export function StowFloorMap({
   placements,
   regionId = 'stow-warehouse-map',
   status,
+  completedLocationCodes,
+  destinationTone,
 }: {
   zones: WarehouseZone[];
   destinationCode: string | null;
@@ -466,19 +468,24 @@ export function StowFloorMap({
   regionId?: string;
   /** Workflow-specific status line; defaults to task Stow's destination wording. */
   status?: string;
+  /** L2.8 UX-04 (Recount): authoritatively completed locations, lit green like committed placements. */
+  completedLocationCodes?: readonly string[];
+  /** L2.8 UX-04 (Recount): overrides the confirmed/suggested destination tone. */
+  destinationTone?: DestinationHighlight['tone'];
 }) {
   const stateByLocation = useMemo(() => {
     const states: Record<string, OperationalMapState> = {};
     // Committed placements keep their ORIGINAL bins lit after a destination switch.
     for (const placement of placements) states[placement.location_code] = 'healthy';
+    for (const code of completedLocationCodes ?? []) states[code] = 'healthy';
     return states;
-  }, [placements]);
+  }, [placements, completedLocationCodes]);
   const destinationHighlight = useMemo<DestinationHighlight | null>(
     () =>
       destinationCode && destinationOnMap
-        ? { locationCode: destinationCode, tone: destinationConfirmed ? 'confirmed' : 'suggested' }
+        ? { locationCode: destinationCode, tone: destinationTone ?? (destinationConfirmed ? 'confirmed' : 'suggested') }
         : null,
-    [destinationCode, destinationOnMap, destinationConfirmed],
+    [destinationCode, destinationOnMap, destinationConfirmed, destinationTone],
   );
   const inspectable = useMemo(
     () => new Set(destinationCode ? [destinationCode] : []),

@@ -37,25 +37,12 @@ export function ScannerField({
     if (typeof externalRef === 'function') externalRef(el);
     else if (externalRef) (externalRef as { current: HTMLInputElement | null }).current = el;
   };
-  const tone = error ? 'critical' : 'accent';
-  const pill = statusLabel ?? (loading ? 'Working…' : error ? 'Hold' : disabled ? 'Paused' : 'Listening');
-  const live = !error && !loading && !disabled;
   return (
-    <Box data-testid={testId} sx={{
-      display: 'flex', alignItems: 'center', gap: 1, minHeight: 56, width: '100%', boxSizing: 'border-box',
-      pl: 1.25, pr: 1, bgcolor: 'var(--surface)', border: '1.5px solid',
-      borderColor: error ? 'var(--critical-border)' : disabled ? 'var(--rule)' : 'var(--accent-border)',
-      borderRadius: '12px', minWidth: 0, opacity: disabled && !loading ? 0.7 : 1,
-      '&:focus-within': { borderColor: error ? 'var(--critical-ink)' : 'var(--accent)', boxShadow: '0 0 0 3px var(--accent-ghost)' },
-    }}>
-      <Box sx={{ width: 36, height: 36, borderRadius: '9px', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-        bgcolor: `var(--${tone}-ghost)` }}>
-        {loading ? <CircularProgress size={16} sx={{ color: 'var(--accent-text)' }} />
-          : <ScanBarcode size={20} color={error ? 'var(--critical-ink)' : 'var(--accent)'} />}
-      </Box>
+    <Box data-testid={testId} sx={scannerFrameSx({ error, disabled, loading })}>
+      <ScannerIconTile error={error} loading={loading} />
       <TextField
         inputRef={setRef} fullWidth variant="standard" value={value} disabled={disabled} placeholder={placeholder}
-        inputProps={{ 'aria-label': ariaLabel }} autoComplete="off" InputProps={{ disableUnderline: true }}
+        inputProps={{ 'aria-label': ariaLabel, autoCorrect: 'off', autoCapitalize: 'off', spellCheck: false }} autoComplete="off" InputProps={{ disableUnderline: true }}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
           if (e.key !== 'Enter') return;
@@ -65,13 +52,47 @@ export function ScannerField({
         }}
         sx={{ minWidth: 0, '& .MuiInputBase-input': { fontSize: 16, color: 'var(--ink)', '&::placeholder': { color: 'var(--ink-4)', opacity: 1 } } }}
       />
-      <Box aria-hidden sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0, borderRadius: '100px', px: { xs: 0.75, sm: 1.375 }, py: { xs: 0.75, sm: 0.5 },
-        border: `1px solid var(--${tone}-border)` }}>
-        <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: error ? 'var(--critical-ink)' : 'var(--accent)',
-          ...(live && { '@keyframes sfListenPulse': { '0%,100%': { opacity: 1 }, '50%': { opacity: 0.35 } }, animation: 'sfListenPulse 1.6s ease-in-out infinite' }) }} />
-        {/* Narrow screens: the pulsing dot alone, so the placeholder keeps its room. */}
-        <Typography sx={{ display: { xs: 'none', sm: 'block' }, fontSize: 11.5, fontWeight: 500, color: error ? 'var(--critical-ink)' : 'var(--accent-text)' }}>{pill}</Typography>
-      </Box>
+      <ScannerStatusPill error={error} loading={loading} disabled={disabled} statusLabel={statusLabel} />
+    </Box>
+  );
+}
+
+// L2.8 UX-01 — the scanner chrome, shared so a unified scan/search combobox
+// keeps the established scanner appearance without a second implementation.
+export function scannerFrameSx({ error = false, disabled = false, loading = false }: { error?: boolean; disabled?: boolean; loading?: boolean }) {
+  return {
+    display: 'flex', alignItems: 'center', gap: 1, minHeight: 56, width: '100%', boxSizing: 'border-box' as const,
+    pl: 1.25, pr: 1, bgcolor: 'var(--surface)', border: '1.5px solid',
+    borderColor: error ? 'var(--critical-border)' : disabled ? 'var(--rule)' : 'var(--accent-border)',
+    borderRadius: '12px', minWidth: 0, opacity: disabled && !loading ? 0.7 : 1,
+    '&:focus-within': { borderColor: error ? 'var(--critical-ink)' : 'var(--accent)', boxShadow: '0 0 0 3px var(--accent-ghost)' },
+  };
+}
+
+export function ScannerIconTile({ error = false, loading = false }: { error?: boolean; loading?: boolean }) {
+  const tone = error ? 'critical' : 'accent';
+  return (
+    <Box sx={{ width: 36, height: 36, borderRadius: '9px', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+      bgcolor: `var(--${tone}-ghost)` }}>
+      {loading ? <CircularProgress size={16} sx={{ color: 'var(--accent-text)' }} />
+        : <ScanBarcode size={20} color={error ? 'var(--critical-ink)' : 'var(--accent)'} />}
+    </Box>
+  );
+}
+
+export function ScannerStatusPill({ error = false, loading = false, disabled = false, statusLabel }: {
+  error?: boolean; loading?: boolean; disabled?: boolean; statusLabel?: string;
+}) {
+  const tone = error ? 'critical' : 'accent';
+  const pill = statusLabel ?? (loading ? 'Working…' : error ? 'Hold' : disabled ? 'Paused' : 'Listening');
+  const live = !error && !loading && !disabled;
+  return (
+    <Box aria-hidden sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0, borderRadius: '100px', px: { xs: 0.75, sm: 1.375 }, py: { xs: 0.75, sm: 0.5 },
+      border: `1px solid var(--${tone}-border)` }}>
+      <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: error ? 'var(--critical-ink)' : 'var(--accent)',
+        ...(live && { '@keyframes sfListenPulse': { '0%,100%': { opacity: 1 }, '50%': { opacity: 0.35 } }, animation: 'sfListenPulse 1.6s ease-in-out infinite' }) }} />
+      {/* Narrow screens: the pulsing dot alone, so the placeholder keeps its room. */}
+      <Typography sx={{ display: { xs: 'none', sm: 'block' }, fontSize: 11.5, fontWeight: 500, color: error ? 'var(--critical-ink)' : 'var(--accent-text)' }}>{pill}</Typography>
     </Box>
   );
 }

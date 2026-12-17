@@ -2,6 +2,7 @@ import db, { systemQuery } from '@lasyncro/backend-core/db.js';
 import { deliverStripeOverageEvent } from '../api/billing/stripe.meter.service.js';
 import { deliverShopifyOverageEvent } from '../api/billing/shopify.events.service.js';
 import { getQueueChannel } from '../queue.js';
+import { dispatchShopifyWebhookRegistrationRecoveryOnce } from '../services/shopify/shopifyWebhookRegistrationRecovery.service.js';
 
 const POLL_INTERVAL_MS = 500;
 const BATCH_SIZE = 20;
@@ -319,6 +320,13 @@ export async function startDomainEventOutboxDispatcher() {
       await dispatchShopifySyncIntentOnce();
     } catch (error) {
       console.error('[domain-event-outbox] sync dispatch error:', error);
+    }
+
+    try {
+      // SF-L2-SHOPIFY-WEBHOOK-RELIABILITY-001: bounded webhook-registration recovery.
+      await dispatchShopifyWebhookRegistrationRecoveryOnce();
+    } catch (error) {
+      console.error('[domain-event-outbox] webhook registration recovery error:', error);
     }
 
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));

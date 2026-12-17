@@ -9,7 +9,8 @@ import {
   verifyEmail, 
   resendVerificationEmail,
   forgotPassword,
-  resetPassword
+  resetPassword,
+  exchangeShopifyHandoff,
 } from './auth.controller.js';
 import { testIssueAccessToken } from './auth.test.controller.js';
 import { authenticateToken } from '@lasyncro/backend-core/middleware/auth.middleware.js';
@@ -28,6 +29,8 @@ if (process.env.NODE_ENV === 'test') {
 
 // Wires POST /api/v1/auth/refresh_token
 router.post('/refresh_token', refreshToken);
+// SF-L2-SHOPIFY-SESSION-HANDOFF-001: single-use Shopify founder session handoff.
+router.post('/shopify/handoff', exchangeShopifyHandoff);
 
 // Wires POST /api/v1/auth/logout
 router.post('/logout', logoutUser);

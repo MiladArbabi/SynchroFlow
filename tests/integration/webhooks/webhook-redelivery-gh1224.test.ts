@@ -18,7 +18,7 @@
 
 import crypto from 'crypto';
 import request from 'supertest';
-import type { Knex } from 'knex';
+import knexFactory, { type Knex } from 'knex';
 
 import db, {
   setTenantContext,
@@ -30,6 +30,7 @@ import { createTenantShop } from '@lasyncro/backend-core/services/pre-tenant.ser
 import { createApp } from 'api-src/bootstrap/express';
 import { WebhookRouter } from 'api-src/api/webhooks/webhookRouter';
 import type { WebhookEnvelope } from 'api-src/api/webhooks/types';
+import { WebhookLedgerService } from '@lasyncro/backend-core/services/webhook-ledger.service.js';
 
 jest.setTimeout(120000);
 
@@ -496,5 +497,355 @@ describe('GH-1224 — real Shopify HTTP redelivery (POST /api/v1/shopify/webhook
     rows = await ledgerRows(shopId, 'shopify', webhookId);
     expect(rows).toHaveLength(1);
     expect(rows[0].processing_status).toBe('processed');
+  });
+});
+
+/**
+ * SF-L2-SHOPIFY-WEBHOOK-RELIABILITY-001 (GH-1225) — ledger identity and every status
+ * mutation are scoped to (shop, integration, external event id). GH-1224 R1–R9 above
+ * remain the idempotency / concurrency / failed-event recovery guards.
+ */
+describe('GH-1225 — ledger identity scoped to shop, integration and event id', () => {
+  const OTHER_INTEGRATION = 'gh1225-other';
+
+  async function seedRow(shopId: number, integration: string, eventId: string,
+    status: 'received' | 'processed' | 'ignored' | 'failed', processingError: string | null = null) {
+    await withTenant(shopId, (trx) => trx('integration_webhook_events').insert({
+      shop_id: shopId, integration, external_event_id: eventId, event_type: TEST_EVENT_TYPE,
+      payload: { gh1225: true, eventId }, idempotency_key: `${integration}:${eventId}`,
+      processing_status: status, verified: true, processing_error: processingError,
+    }));
+  }
+
+  it('WR-07: the same event id delivered for two shops is admitted and processed for each shop', async () => {
+    const a = await createShop('wr07-a');
+    const b = await createShop('wr07-b');
+    const eventId = `gh1225-cross-shop-${a.unique}`;
+    installHandler(async () => {});
+
+    await WebhookRouter.dispatch(envelopeFor(a.shopId, eventId));
+    await WebhookRouter.dispatch(envelopeFor(b.shopId, eventId));
+
+    expect(handlerCalls).toBe(2);
+    expect(await ledgerRows(a.shopId, TEST_INTEGRATION, eventId)).toEqual([
+      expect.objectContaining({ shop_id: a.shopId, processing_status: 'processed' })]);
+    expect(await ledgerRows(b.shopId, TEST_INTEGRATION, eventId)).toEqual([
+      expect.objectContaining({ shop_id: b.shopId, processing_status: 'processed' })]);
+  });
+
+  it('WR-07/WR-08: concurrent first deliveries of one event id for two shops each get exactly one owner', async () => {
+    const a = await createShop('wr08-a');
+    const b = await createShop('wr08-b');
+    const eventId = `gh1225-concurrent-${a.unique}`;
+    installHandler(async () => {});
+
+    const results = await Promise.all([
+      settle(WebhookRouter.dispatch(envelopeFor(a.shopId, eventId))),
+      settle(WebhookRouter.dispatch(envelopeFor(b.shopId, eventId))),
+    ]);
+
+    expect(results.every(r => r.ok)).toBe(true);
+    expect(handlerCalls).toBe(2);
+    for (const shop of [a, b]) {
+      expect(await ledgerRows(shop.shopId, TEST_INTEGRATION, eventId)).toEqual([
+        expect.objectContaining({ shop_id: shop.shopId, processing_status: 'processed' })]);
+    }
+  });
+
+  it('WR-07: marking an event processed never touches another integration\'s row with the same event id', async () => {
+    const { shopId, unique } = await createShop('wr07-int-ok');
+    const eventId = `gh1225-cross-integration-ok-${unique}`;
+    await seedRow(shopId, OTHER_INTEGRATION, eventId, 'failed', 'other integration failure');
+    installHandler(async () => {});
+
+    await WebhookRouter.dispatch(envelopeFor(shopId, eventId));
+
+    expect(await ledgerRows(shopId, TEST_INTEGRATION, eventId)).toEqual([
+      expect.objectContaining({ processing_status: 'processed' })]);
+    expect(await ledgerRows(shopId, OTHER_INTEGRATION, eventId)).toEqual([
+      expect.objectContaining({ shop_id: shopId, processing_status: 'failed', processing_error: 'other integration failure' })]);
+  });
+
+  it('WR-07: marking an event failed never touches another integration\'s row with the same event id', async () => {
+    const { shopId, unique } = await createShop('wr07-int-fail');
+    const eventId = `gh1225-cross-integration-fail-${unique}`;
+    await seedRow(shopId, OTHER_INTEGRATION, eventId, 'processed');
+    installHandler(async () => { throw new Error('gh1225 handler failure'); });
+
+    await settle(WebhookRouter.dispatch(envelopeFor(shopId, eventId)));
+
+    expect(await ledgerRows(shopId, TEST_INTEGRATION, eventId)).toEqual([
+      expect.objectContaining({ processing_status: 'failed' })]);
+    expect(await ledgerRows(shopId, OTHER_INTEGRATION, eventId)).toEqual([
+      expect.objectContaining({ shop_id: shopId, processing_status: 'processed', processing_error: null })]);
+  });
+
+  it('WR-07: status mutations take the full (shop, integration, event id) scope and never rewrite shop_id', async () => {
+    const { shopId, unique } = await createShop('wr07-api');
+    const eventId = `gh1225-api-${unique}`;
+    await seedRow(shopId, TEST_INTEGRATION, eventId, 'received');
+    await seedRow(shopId, OTHER_INTEGRATION, eventId, 'received');
+
+    await withTenant(shopId, async (trx) => {
+      await (WebhookLedgerService.markProcessed as any)(
+        { shopId, integration: TEST_INTEGRATION, externalEventId: eventId }, trx);
+      await (WebhookLedgerService.markFailed as any)(
+        { shopId, integration: OTHER_INTEGRATION, externalEventId: eventId }, 'scoped failure', trx);
+    });
+
+    expect(await ledgerRows(shopId, TEST_INTEGRATION, eventId)).toEqual([
+      expect.objectContaining({ shop_id: shopId, processing_status: 'processed' })]);
+    expect(await ledgerRows(shopId, OTHER_INTEGRATION, eventId)).toEqual([
+      expect.objectContaining({ shop_id: shopId, processing_status: 'failed', processing_error: 'scoped failure' })]);
+  });
+
+  it('WR-09: a pre-deploy (event-id-only conflict) insert never silently drops another shop\'s event', async () => {
+    const a = await createShop('wr09-a');
+    const b = await createShop('wr09-b');
+    const eventId = `gh1225-rolling-${a.unique}`;
+    await seedRow(a.shopId, TEST_INTEGRATION, eventId, 'processed');
+
+    const legacyInsert = withTenant(b.shopId, (trx) => trx('integration_webhook_events')
+      .insert({ shop_id: b.shopId, integration: TEST_INTEGRATION, external_event_id: eventId,
+        event_type: TEST_EVENT_TYPE, payload: { gh1225: true }, idempotency_key: `${TEST_INTEGRATION}:${eventId}`,
+        processing_status: 'received', verified: true })
+      .onConflict(['integration', 'external_event_id']).ignore().returning(['id']));
+    const outcome = await settle(legacyInsert.then(rows => {
+      if (!rows || rows.length === 0) throw new Error('SILENTLY_DROPPED');
+    }));
+
+    // Either the old shape records shop B's event, or it fails loudly (retryable 500);
+    // silently treating it as a duplicate of shop A's event is never acceptable.
+    expect(outcome.ok ? 'recorded' : outcome.message).not.toBe('SILENTLY_DROPPED');
+    expect(await ledgerRows(a.shopId, TEST_INTEGRATION, eventId)).toEqual([
+      expect.objectContaining({ shop_id: a.shopId, processing_status: 'processed' })]);
+  });
+});
+
+/**
+ * SF-L2-SHOPIFY-WEBHOOK-RELIABILITY-001 (WR-D02): controlled webhook-registration
+ * recovery on a dedicated per-shop state table (RLS, privacy fence) driven by the
+ * existing dispatcher loop. It covers one open job per shop, atomic lease-token
+ * claims, the bounded total budget consumed at claim (expired leases included),
+ * exponential backoff with a throttle floor, an immediate stop on permanent failure
+ * or disconnection, and no silent budget reset by the recurring sync trigger.
+ * Provider calls are injected; the SQL functions and rows are real.
+ */
+describe('WR-D02: bounded, deduplicated webhook-registration recovery', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const recovery = require('api-src/services/shopify/shopifyWebhookRegistrationRecovery.service');
+  type Outcome = 'complete' | 'retryable' | 'throttled' | 'permanent' | 'disconnected' | 'hang';
+  const behaviour = new Map<number, Outcome>();
+  let registerCalls = 0;
+  let releaseHang: (() => void) | undefined;
+
+  const deps = {
+    resolveCredential: async ({ shopId }: { shopId: number }) => (behaviour.get(shopId) === 'disconnected'
+      ? { kind: 'REAUTH_REQUIRED' }
+      : { kind: 'READY', shopDomain: `wrd02-${shopId}.myshopify.com`, accessToken: 'synthetic' }) as any,
+    register: async (shopDomain: string) => {
+      registerCalls += 1;
+      const outcome = behaviour.get(Number(/wrd02-(\d+)/.exec(shopDomain)?.[1])) ?? 'complete';
+      if (outcome === 'hang') await new Promise<void>((resolve) => { releaseHang = resolve; });
+      if (outcome === 'complete' || outcome === 'hang') return { complete: true, failures: [], created: [], updated: [], deleted: [] };
+      return { complete: false, created: [], updated: [], deleted: [], failures: [{
+        topic: 'ORDERS_CREATE', operation: 'create', retryable: outcome !== 'permanent',
+        throttled: outcome === 'throttled', reason: outcome.toUpperCase() }] };
+    },
+  };
+
+  const state = async (shopId: number) => withTenant(shopId, (trx) =>
+    trx('shopify_webhook_registration_recoveries').where({ shop_id: shopId }).first());
+  const request = async (shopId: number, trigger: string, reason: string | null = null) =>
+    (await systemQuery(db.raw('SELECT public.request_shopify_webhook_registration_recovery(?, ?, ?) AS r',
+      [shopId, trigger, reason]))).rows[0].r as string;
+
+  // Time travel only: the app role has SELECT only on the recovery table, so the
+  // disposable migration role (same guard as gh1101-manual-recovery) moves the clocks.
+  let admin: Knex | undefined;
+  beforeAll(() => {
+    const database = String(process.env.PGDATABASE || '');
+    if (process.env.SYNCHROFLOW_DISPOSABLE_TEST_DB !== '1' || !/^synchroflow_test_[A-Za-z0-9_]+$/.test(database)
+      || !process.env.PGMIGRATION_USER || process.env.PGMIGRATION_USER === 'sf_app') {
+      throw new Error('WRD02_REFUSING_UNSAFE_DB');
+    }
+    admin = knexFactory({ client: 'pg', pool: { min: 0, max: 1 }, connection: {
+      host: process.env.PGHOST, port: Number(process.env.PGPORT), database,
+      user: process.env.PGMIGRATION_USER, password: String(process.env.PGMIGRATION_PASSWORD || '') } });
+  });
+  afterAll(async () => { await admin?.destroy(); });
+  const age = async (shopId: number, seconds: number) => {
+    const updated = await admin!.raw(`UPDATE public.shopify_webhook_registration_recoveries
+      SET next_attempt_at = next_attempt_at - make_interval(secs => ?),
+          lease_until = lease_until - make_interval(secs => ?) WHERE shop_id = ?`, [seconds, seconds, shopId]);
+    expect(updated.rowCount).toBe(1);
+  };
+  /** Dispatch until this shop's job is claimed (stray jobs of other shops resolve) or nothing is claimable. */
+  async function dispatchFor(shopId: number) {
+    for (let i = 0; i < 25; i++) {
+      const r = await recovery.dispatchShopifyWebhookRegistrationRecoveryOnce(deps);
+      if (r.kind === 'IDLE' || r.shopId === shopId) return r;
+    }
+    throw new Error('WRD02_DISPATCH_DID_NOT_REACH_SHOP');
+  }
+  let spies: jest.SpyInstance[] = [];
+  beforeEach(() => {
+    spies = (['info', 'warn', 'error'] as const).map(m => jest.spyOn(console, m).mockImplementation(() => {}));
+    registerCalls = 0;
+  });
+  afterEach(() => spies.forEach(s => s.mockRestore()));
+
+  it('deduplicates: one row and one open recovery per shop', async () => {
+    const { shopId } = await createShop('wrd02-dedupe');
+    behaviour.set(shopId, 'complete');
+    expect(await request(shopId, 'sync')).toBe('ENQUEUED');
+    expect(await request(shopId, 'oauth')).toBe('ALREADY_OPEN');
+    expect(await request(shopId, 'operator')).toBe('ALREADY_OPEN');
+    expect(await state(shopId)).toMatchObject({ status: 'OPEN', attempt_count: 0, trigger: 'sync' });
+    expect(await dispatchFor(shopId)).toMatchObject({ kind: 'RESOLVED', shopId, attempt: 1 });
+    expect(await state(shopId)).toMatchObject({ status: 'RESOLVED', last_error: null, lease_token: null });
+    expect(registerCalls).toBe(1);
+  });
+
+  it('is bounded: retryable failures back off and stop as UNRESOLVED after 8 attempts; sync cannot reset it', async () => {
+    const { shopId } = await createShop('wrd02-budget');
+    behaviour.set(shopId, 'retryable');
+    expect(await request(shopId, 'sync')).toBe('ENQUEUED');
+    const outcomes: string[] = [];
+    for (let attempt = 1; attempt <= 8; attempt++) {
+      outcomes.push((await dispatchFor(shopId)).kind);
+      if (attempt < 8) expect((await dispatchFor(shopId)).kind).toBe('IDLE'); // backoff
+      await age(shopId, 3601);
+    }
+    expect(outcomes).toEqual([...Array(7).fill('RETRY_SCHEDULED'), 'UNRESOLVED']);
+    expect(registerCalls).toBe(8);
+    const s = await state(shopId);
+    expect(s).toMatchObject({ status: 'UNRESOLVED', attempt_count: 8, lease_token: null });
+    expect(s.last_error).toMatch(/^UNRESOLVED:RETRY_BUDGET_EXHAUSTED:/);
+    expect((await dispatchFor(shopId)).kind).toBe('IDLE');
+    expect(await request(shopId, 'sync')).toBe('HELD_UNRESOLVED');
+    expect(await state(shopId)).toMatchObject({ status: 'UNRESOLVED', attempt_count: 8 });
+    // An explicit merchant/operator action may open one new, bounded attempt cycle.
+    expect(await request(shopId, 'operator')).toBe('ENQUEUED');
+    behaviour.set(shopId, 'complete');
+    expect(await dispatchFor(shopId)).toMatchObject({ kind: 'RESOLVED', attempt: 1 });
+  });
+
+  it('expired leases consume budget: abandoned claims cannot produce unlimited attempts', async () => {
+    const { shopId } = await createShop('wrd02-lease-budget');
+    await request(shopId, 'sync');
+    // Simulate 8 workers that claim and die without reporting.
+    for (let i = 1; i <= 8; i++) {
+      const claimed = (await systemQuery(db.raw('SELECT * FROM public.claim_shopify_webhook_registration_recovery()'))).rows;
+      expect(claimed.filter((r: any) => r.shop_id === shopId)).toEqual([
+        expect.objectContaining({ outcome: 'CLAIMED', attempt_count: i })]);
+      await age(shopId, 301);
+    }
+    expect(await state(shopId)).toMatchObject({ status: 'OPEN', attempt_count: 8 });
+    const r = await dispatchFor(shopId);
+    expect(r).toMatchObject({ kind: 'UNRESOLVED', shopId, attempt: 8 });
+    expect(registerCalls).toBe(0);
+    const s = await state(shopId);
+    expect(s).toMatchObject({ status: 'UNRESOLVED', attempt_count: 8, lease_token: null });
+    expect(s.last_error).toMatch(/^UNRESOLVED:RETRY_BUDGET_EXHAUSTED:LEASE_EXPIRED:/);
+    expect(await request(shopId, 'sync')).toBe('HELD_UNRESOLVED');
+  });
+
+  it('single owner: concurrent claims get one lease, and a stale owner cannot record after re-claim', async () => {
+    const { shopId } = await createShop('wrd02-owner');
+    await request(shopId, 'sync');
+    const claim = () => systemQuery(db.raw('SELECT * FROM public.claim_shopify_webhook_registration_recovery()'))
+      .then((x: any) => x.rows.filter((r: any) => r.shop_id === shopId));
+    const parallel = (await Promise.all([claim(), claim(), claim()])).flat();
+    expect(parallel).toHaveLength(1);
+    const stale = parallel[0].lease_token;
+    expect(await claim()).toEqual([]); // live lease: no second owner
+    await age(shopId, 301); // lease expires
+    const [fresh] = await claim();
+    expect(fresh).toMatchObject({ outcome: 'CLAIMED', attempt_count: 2 });
+    const rec = (token: string) => systemQuery(db.raw(
+      'SELECT public.record_shopify_webhook_registration_recovery_failure(?, ?::uuid, ?, true, false) AS o',
+      [shopId, token, 'X'])).then((x: any) => x.rows[0].o);
+    const resolve = (token: string) => systemQuery(db.raw(
+      'SELECT public.resolve_shopify_webhook_registration_recovery(?, ?::uuid) AS ok', [shopId, token]))
+      .then((x: any) => x.rows[0].ok);
+    expect(await rec(stale)).toBe('LEASE_LOST');
+    expect(await resolve(stale)).toBe(false);
+    expect(await state(shopId)).toMatchObject({ status: 'OPEN', attempt_count: 2, lease_token: fresh.lease_token });
+    expect(await resolve(fresh.lease_token)).toBe(true);
+    expect(await state(shopId)).toMatchObject({ status: 'RESOLVED', lease_token: null });
+  });
+
+  it('a slow in-flight owner blocks other workers until it reports', async () => {
+    const { shopId } = await createShop('wrd02-inflight');
+    behaviour.set(shopId, 'hang');
+    await request(shopId, 'sync');
+    const first = recovery.dispatchShopifyWebhookRegistrationRecoveryOnce(deps);
+    for (let i = 0; i < 50 && !releaseHang; i++) await new Promise(r => setTimeout(r, 10));
+    expect(releaseHang).toBeDefined();
+    expect((await dispatchFor(shopId)).kind).toBe('IDLE');
+    releaseHang!();
+    expect(await first).toMatchObject({ kind: 'RESOLVED', shopId });
+    expect(registerCalls).toBe(1);
+  });
+
+  it('honours provider throttling with a 300s floor over the exponential backoff', async () => {
+    const { shopId } = await createShop('wrd02-throttle');
+    behaviour.set(shopId, 'throttled');
+    await request(shopId, 'sync');
+    expect((await dispatchFor(shopId)).kind).toBe('RETRY_SCHEDULED');
+    expect((await state(shopId)).last_error).toMatch(/^THROTTLED:/);
+    await age(shopId, 130); // past the 120s exponential step, inside the throttle floor
+    expect((await dispatchFor(shopId)).kind).toBe('IDLE');
+    await age(shopId, 180);
+    behaviour.set(shopId, 'complete');
+    expect((await dispatchFor(shopId)).kind).toBe('RESOLVED');
+  });
+
+  it.each([
+    ['permanent', /^UNRESOLVED:PERMANENT:create:ORDERS_CREATE:PERMANENT/],
+    ['disconnected', /^UNRESOLVED:PERMANENT:DISCONNECTED:REAUTH_REQUIRED/],
+  ] as const)('stops immediately on a %s failure and escalates', async (kind, pattern) => {
+    const { shopId } = await createShop(`wrd02-${kind}`);
+    behaviour.set(shopId, kind);
+    await request(shopId, 'sync');
+    expect((await dispatchFor(shopId)).kind).toBe('UNRESOLVED');
+    const s = await state(shopId);
+    expect(s).toMatchObject({ status: 'UNRESOLVED', attempt_count: 1 });
+    expect(s.last_error).toMatch(pattern);
+    expect(registerCalls).toBe(kind === 'disconnected' ? 0 : 1);
+    expect((console.error as jest.Mock).mock.calls.some(c => c[0] === '[SHOPIFY_WEBHOOK_REGISTRATION_UNRESOLVED]'
+      && c[1]?.shopId === shopId
+      && c[1]?.action === (kind === 'disconnected' ? 'MERCHANT_REAUTHORIZATION_REQUIRED' : 'OPERATOR_REVIEW_REQUIRED'))).toBe(true);
+    expect(await request(shopId, 'sync')).toBe('HELD_UNRESOLVED');
+  });
+
+  it('records an unresolved outcome directly; a later complete registration closes it and re-admits sync', async () => {
+    const { shopId } = await createShop('wrd02-close');
+    expect(await request(shopId, 'oauth', 'PERMANENT:create:ORDERS_CREATE:rejected')).toBe('RECORDED_UNRESOLVED');
+    expect(await state(shopId)).toMatchObject({ status: 'UNRESOLVED' });
+    expect(await request(shopId, 'sync')).toBe('HELD_UNRESOLVED');
+    await recovery.noteWebhookRegistrationSuccess(shopId);
+    const s = await state(shopId);
+    expect(s.status).toBe('RESOLVED');
+    expect(s.last_error).toMatch(/^RESOLVED_AFTER_UNRESOLVED:/);
+    expect(await request(shopId, 'sync')).toBe('ENQUEUED');
+    behaviour.set(shopId, 'complete');
+    expect((await dispatchFor(shopId)).kind).toBe('RESOLVED');
+  });
+
+  it('uses no domain-event outbox rows, is tenant-isolated, and is not writable by the app role', async () => {
+    const a = await createShop('wrd02-iso-a');
+    const b = await createShop('wrd02-iso-b');
+    await request(a.shopId, 'sync');
+    expect(await withTenant(a.shopId, (trx) => trx('domain_events')
+      .where({ shop_id: a.shopId }).where('event_type', 'like', '%webhook_registration%'))).toEqual([]);
+    expect(await withTenant(b.shopId, (trx) => trx('shopify_webhook_registration_recoveries')
+      .where({ shop_id: a.shopId }))).toEqual([]);
+    const write = await settle(withTenant(a.shopId, (trx) => trx('shopify_webhook_registration_recoveries')
+      .where({ shop_id: a.shopId }).update({ attempt_count: 0 })));
+    expect(write.ok).toBe(false);
+    behaviour.set(a.shopId, 'complete');
+    expect((await dispatchFor(a.shopId)).kind).toBe('RESOLVED');
   });
 });

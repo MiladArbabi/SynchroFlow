@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { OpeningInventorySetupError, type OpeningInventorySetupAffected } from './openingInventoryComparison.service.js';
 import type { Knex } from 'knex';
 
 import { withTenant } from '@lasyncro/backend-core/db.js';
@@ -1052,6 +1053,7 @@ export type OpeningInventoryCutoverErrorCode =
   | 'OPENING_CUTOVER_PREFLIGHT'
   | 'OPENING_CUTOVER_LOCATION'
   | 'OPENING_CUTOVER_IDENTITY'
+  | 'OPENING_CUTOVER_INVENTORY_SETUP'
   | 'OPENING_CUTOVER_SHOPIFY'
   | 'OPENING_CUTOVER_EXECUTE'
   | 'OPENING_CUTOVER_INTERNAL';
@@ -1059,7 +1061,13 @@ export type OpeningInventoryCutoverErrorCode =
 export interface OpeningInventoryCutoverPublicError {
   code: OpeningInventoryCutoverErrorCode;
   message: string;
+  /** L2.8 U1.3: products whose Shopify inventory setup blocks the sync. */
+  affected?: OpeningInventorySetupAffected[];
 }
+
+/** L2.8 U1.3 (owner-ratified copy): a configuration issue, never connectivity. */
+export const OPENING_INVENTORY_SETUP_PUBLIC_MESSAGE =
+  'Some counted products are not configured for inventory tracking at this Shopify location. Review the affected products before syncing your stock.';
 
 /**
  * Service-authored rejections whose text is written for the merchant and
@@ -1104,6 +1112,14 @@ export function classifyOpeningInventoryCutoverError(
       ? error.message
       : String(error ?? '');
 
+  if (error instanceof OpeningInventorySetupError) {
+    return {
+      code: 'OPENING_CUTOVER_INVENTORY_SETUP',
+      message: OPENING_INVENTORY_SETUP_PUBLIC_MESSAGE,
+      affected: error.affected,
+    };
+  }
+
   const match = /^\[([A-Z_]+)\]\s*(.*)$/s.exec(raw);
   const code = match?.[1] as OpeningInventoryCutoverErrorCode | undefined;
 
@@ -1112,6 +1128,10 @@ export function classifyOpeningInventoryCutoverError(
       code,
       message: match?.[2] || code,
     };
+  }
+
+  if (code === 'OPENING_CUTOVER_INVENTORY_SETUP') {
+    return { code, message: OPENING_INVENTORY_SETUP_PUBLIC_MESSAGE };
   }
 
   if (

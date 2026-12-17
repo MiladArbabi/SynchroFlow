@@ -525,6 +525,59 @@ export default function WmsOperationsPage() {
     }
   }, [refetch, fetchOpeningInventory, refreshCommittedInventory]);
 
+  /**
+   * GH-1372 — start a pre-sync correction count for one opening bin.
+   *
+   * Owner-ratified 2026-12-17: the correction INHERITS the opening count's
+   * assignee rather than asking again, so no second operator choice is imposed
+   * on the merchant. The bin's own assignee is preferred so the person who
+   * counted it recounts it; the cohort's assignee is the fallback for a bin
+   * that never had a task (an uncounted location). Reassignment goes through
+   * the existing recount reassignment path, not this entry.
+   *
+   * Authorization (owner/admin), the pre-sync boundary, the in-flight and
+   * converged refusals, tenancy and replay all belong to the backend; this only
+   * names the bin and surfaces the server's own refusal text.
+   */
+  const handleCorrectOpeningInventoryBin = useCallback(async (locationCode: string) => {
+    const operatorOf = (bin: { assigned_to?: number | null } | undefined) =>
+      typeof bin?.assigned_to === 'number' && bin.assigned_to > 0 ? bin.assigned_to : null;
+    const bins: { location_code: string; assigned_to?: number | null }[] =
+      openingInventory?.progress?.bins ?? [];
+    const assignedTo =
+      operatorOf(bins.find((bin) => bin.location_code === locationCode))
+      ?? bins.map(operatorOf).find((id): id is number => id !== null)
+      ?? null;
+
+    if (!assignedTo) {
+      setOpeningCutoverError(
+        'No operator is assigned to the opening count. Assign one, then start the correction.'
+      );
+      return;
+    }
+
+    setOpeningCutoverSubmitting(true);
+    setOpeningCutoverError(null);
+    try {
+      await axiosInstance.post('/api/v1/wms/opening-inventory/supplements', {
+        location_code: locationCode,
+        assigned_to: assignedTo,
+      });
+      refreshRecountTasks?.();
+    } catch (err) {
+      const message = (err as { response?: { data?: { error?: unknown } } })
+        ?.response?.data?.error;
+      setOpeningCutoverError(
+        typeof message === 'string' && message
+          ? message
+          : 'The opening count correction could not be started. Try again.'
+      );
+    } finally {
+      setOpeningCutoverSubmitting(false);
+      await fetchOpeningInventory();
+    }
+  }, [openingInventory, fetchOpeningInventory, refreshRecountTasks]);
+
   const handleCountFinished = useCallback((label: string) => {
     setFinishedCountLabel(label);
     void fetchOpeningInventory();
@@ -650,12 +703,31 @@ export default function WmsOperationsPage() {
     return data.line_items;
   }, []);
 
-  const handleSearchCountingProducts = useCallback(async (query: string) => {
-    const { data } = await axiosInstance.get('/api/v1/search', { params: { q: query, type: 'variant' } });
-    return (data.results ?? []).filter((row: { type?: string; id?: unknown }) => row.type === 'variant' && typeof row.id === 'string')
-      .map((row: { id: string; label: string; secondary: string | null }) => ({
-        lasyncro_variant_id: row.id, product_title: row.label, variant_title: null, sku: row.secondary, image_url: null,
-      }));
+  // L2.8: the opening task's countable catalogue (browsable with no query).
+  // Non-physical records holding stock are appended as non-countable exceptions.
+  const handleSearchCountingProducts = useCallback(async (query: string, taskId: string) => {
+    const { data } = await axiosInstance.get(
+      `/api/v1/wms/recount-tasks/${encodeURIComponent(taskId)}/opening-catalogue`,
+      { params: query.trim() ? { q: query.trim() } : {} }
+    );
+    const items = (data.items ?? []).map((item: Record<string, any>) => ({
+      lasyncro_variant_id: String(item.lasyncro_variant_id),
+      product_title: item.product_title ?? null,
+      variant_title: item.variant_title ?? null,
+      sku: item.sku ?? null,
+      image_url: item.image_url ?? null,
+      product_status: item.product_status ?? null,
+      inventory_warning: item.inventory_warning ?? null,
+    }));
+    const exceptions = query.trim() ? [] : (data.exceptions ?? []).map((item: Record<string, any>) => ({
+      lasyncro_variant_id: String(item.lasyncro_variant_id),
+      product_title: item.product_title ?? null,
+      variant_title: item.variant_title ?? null,
+      sku: item.sku ?? null,
+      image_url: item.image_url ?? null,
+      countable: false,
+    }));
+    return [...items, ...exceptions];
   }, []);
 
   const handleResolveBarcode = useCallback(async (scannedValue: string) => {
@@ -1484,6 +1556,11 @@ export default function WmsOperationsPage() {
     return data.line;
   }, []);
 
+  // SF-L2.8 QTY-03: remove an unsaved opening selection.
+  const handleRemoveOpeningLine = useCallback(async (taskId: string, lineId: string) => {
+    await axiosInstance.delete(`/api/v1/wms/recount-tasks/${taskId}/opening-lines/${lineId}`);
+  }, []);
+
   // #1164: opening inventory bin settlement (physical-truth boundary).
   const handleCompleteOpening = useCallback(async (taskId: string) => {
     await axiosInstance.post(
@@ -1678,6 +1755,7 @@ export default function WmsOperationsPage() {
       onCommitRecount={handleCommitRecount}
       onSearchCountingProducts={handleSearchCountingProducts}
       onCreateOpeningLine={handleCreateOpeningLine}
+      onRemoveOpeningLine={handleRemoveOpeningLine}
       onCompleteOpening={handleCompleteOpening}
       onCountFinished={handleCountFinished}
       currentUserId={currentUserId}
@@ -1693,6 +1771,8 @@ export default function WmsOperationsPage() {
       // keep the plain countTaskId entry, and an id that does not resolve
       // here never invents protected focus.
       onCountSessionEnter={(id) => {
+        // SF-L2.8 UX-11: a previous count's success notice never outlives the next session.
+        setFinishedCountLabel(null);
         const entered = recountTasks.find(
           (task: { recount_task_id: string; purpose?: string | null }) =>
             task.recount_task_id === id
@@ -1880,6 +1960,7 @@ export default function WmsOperationsPage() {
       openingInventoryCutoverSubmitting={openingCutoverSubmitting}
       openingInventoryCutoverError={openingCutoverError}
       onApproveOpeningInventoryCutover={handleApproveOpeningInventoryCutover}
+      onCorrectOpeningInventoryBin={handleCorrectOpeningInventoryBin}
       onRefreshOpeningInventory={fetchOpeningInventory}
     />
    <UpgradePrompt

@@ -7,7 +7,6 @@ import MainCard from 'ui-component/cards/MainCard';
 
 // project imports
 import LocalizationSettings from '../account-settings/LocalizationSettings';
-import PermissionsSettings from '../account-settings/PermissionsSettings';
 import BillingSettings from '../../pages/account-settings/BillingSettings';
 
 import IconComponent from 'components/Icon';
@@ -103,16 +102,10 @@ const AccountSettingsPage: React.FC = () => {
               {...a11yProps(2)}
             />
             <Tab
-              label="Permissions"
-              icon={<IconComponent name="Shield" size="small" />}
-              iconPosition="start"
-              {...a11yProps(3)}
-            />
-            <Tab
               label="Billing"
               icon={<IconComponent name="CreditCard" size="small" />}
               iconPosition="start"
-              {...a11yProps(4)}
+              {...a11yProps(3)}
             />
           </Tabs>
 
@@ -127,9 +120,6 @@ const AccountSettingsPage: React.FC = () => {
           <Typography>Security settings placeholder. (e.g., change password, 2FA)</Typography>
         </TabPanel>
         <TabPanel value={value} index={3}>
-          <PermissionsSettings />
-        </TabPanel>
-        <TabPanel value={value} index={4}>
           <BillingSettings />
         </TabPanel>
       </Box>

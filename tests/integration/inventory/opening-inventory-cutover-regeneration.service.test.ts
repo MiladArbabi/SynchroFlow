@@ -1486,3 +1486,64 @@ describe('GH-1179 Slice E / E05 — N+1 regeneration authority', () => {
     await expectNUnchanged(frozen);
   });
 });
+
+// ─── GH-1372 C4 — supplements against an in-flight or frozen approval ───────
+// RED. Owner-ratified 2026-12-16. The supplement authority is resolved
+// dynamically so each contract fails on its own until it exists.
+
+async function gh1372Supplement(fixture: Fixture, locationCode: string) {
+  const recount = await import('api-src/services/wms/inventoryRecount.service');
+  const fn = (recount as any).createOpeningInventorySupplement;
+  if (typeof fn !== 'function') {
+    throw new Error('GH1372_RED: createOpeningInventorySupplement is not implemented');
+  }
+  return withTenant(fixture.shopId, (trx) => fn(trx, {
+    shopId: fixture.shopId, locationCode, requestedBy: fixture.ownerId, assignedTo: fixture.operatorId,
+  }));
+}
+
+async function gh1372OpeningTasks(fixture: Fixture) {
+  return coordTenant(fixture.shopId, (trx) => trx('inventory_recount_tasks')
+    .where({ shop_id: fixture.shopId, purpose: 'opening_inventory' })
+    .orderBy('recount_task_id').select('recount_task_id', 'scope_location_code', 'status'));
+}
+
+describe('GH-1372 C4 — supplements never race an approval or a sync', () => {
+  it.each(['executing', 'verifying', 'blocked'] as const)(
+    'GH1372-C4-01 %s execution: supplement refused, no task, generation N unchanged',
+    async (status) => {
+      const { frozen } = await prepareExecutionStatus(status);
+      const before = await gh1372OpeningTasks(frozen.fixture);
+      const settled = await settle(gh1372Supplement(frozen.fixture, frozen.fixture.a1));
+      expect(settled.ok).toBe(false);
+      expect(String((settled as any).error?.message ?? settled))
+        .toMatch(/OPENING_SUPPLEMENT_SYNC_IN_PROGRESS/);
+      expect(await gh1372OpeningTasks(frozen.fixture)).toEqual(before);
+      await expectNUnchanged(frozen);
+    }
+  );
+
+  it('GH1372-C4-02 converged cutover: supplement refused after sync, no task', async () => {
+    const frozen = await prepareConvergedByE04();
+    const before = await gh1372OpeningTasks(frozen.fixture);
+    const settled = await settle(gh1372Supplement(frozen.fixture, frozen.fixture.a1));
+    expect(settled.ok).toBe(false);
+    expect(String((settled as any).error?.message ?? settled)).toMatch(/OPENING_SUPPLEMENT_AFTER_SYNC/);
+    expect(await gh1372OpeningTasks(frozen.fixture)).toEqual(before);
+  });
+
+  it('GH1372-C4-03 frozen N with no execution: a supplement invalidates N; the next approval reads fresh (no replay)', async () => {
+    const frozen = await freezeN();
+    const created = await gh1372Supplement(frozen.fixture, frozen.fixture.a1);
+    await expectNUnchanged(frozen); // N's evidence is immutable
+    // Settle the supplement at the same physical total (delta 0): even an
+    // unchanged target needs a fresh comparison once N was superseded.
+    await countOpeningBin(frozen.fixture, created.recount_task_id, N_TARGET);
+
+    const { reader, settled, state } = await regenerate(frozen);
+    expect(reader.calls).toHaveLength(1); // fresh provider read, not a replay of N
+    expect(describeSettled(settled)).toMatchObject({ ok: true });
+    expect((settled as any).value?.generation_id).not.toBe(frozen.generationId);
+    expect(nPlusOneOf(state, frozen)).toBeDefined();
+  });
+});

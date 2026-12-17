@@ -1,3 +1,4 @@
+import { screen as ux11Screen, within as ux11Within } from '@testing-library/react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import CountingSessionPage, { type CountingLine, type CountingTask } from '../../../../modules/wms/src/ui/pages/CountingSessionPage';
 import { createRecountRecovery } from '../../../../apps/frontend/src/pages/wms/recountRecoveryApi';
@@ -35,13 +36,15 @@ async function confirmBin() {
  fireEvent.change(field, { target: { value: 'PICK-01' } }); fireEvent.keyDown(field, { key: 'Enter' });
 }
 async function scanMug() {
- const field = await screen.findByPlaceholderText('Scan product barcode');
+ const field = await screen.findByPlaceholderText('Scan barcode or search products');
  fireEvent.change(field, { target: { value: 'MUG' } }); fireEvent.keyDown(field, { key: 'Enter' });
  await waitFor(() => expect(field).toHaveValue(''));
 }
 function disconnect() { online = false; act(() => { window.dispatchEvent(new Event('offline')); }); }
 function reconnect() { online = true; act(() => { window.dispatchEvent(new Event('online')); }); }
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
+// SF-L2.8 QTY-01: the unsaved tally is the inline row field (superseded text/modal, same guarantees).
+const qty = () => screen.getByRole('textbox', { name: 'Quantity counted for Blue mug' });
 // Ready only when verification has finished: no interruption notice remains.
 async function resumed() {
  await waitFor(() => expect(screen.queryByText(/Connection lost|Reconnected\.|Verifying count confirmation/)).not.toBeInTheDocument());
@@ -58,37 +61,34 @@ it('OC03 interrupted scanning pauses visibly, keeps the unsaved tally, refuses i
  disconnect();
  expect(await screen.findByText(PAUSED)).toBeInTheDocument();
  expect(screen.getByText('Offline')).toBeInTheDocument();
- const field = screen.getByPlaceholderText('Scan product barcode');
- expect(field).toBeDisabled(); expect(screen.getByText('2')).toBeInTheDocument();
- expect(button('Find product')).toBeDisabled(); expect(button('Enter quantity')).toBeDisabled();
+ const field = screen.getByPlaceholderText('Scan barcode or search products');
+ expect(field).toBeDisabled(); expect(qty()).toHaveValue('2');
+ expect(screen.getByRole('combobox', { name: 'Find product' })).toBeDisabled(); expect(qty()).toBeDisabled();
  fireEvent.keyDown(field, { key: 'Enter' });
  expect(props.onResolveBarcode).toHaveBeenCalledTimes(2);
  reconnect();
  await resumed();
- expect(screen.getByText('Online')).toBeInTheDocument();
+ // L28-UX-07: Online is not announced; only actionable offline state is.
+ expect(screen.queryByText('Online')).not.toBeInTheDocument();
  expect(props.recountRecovery.refreshTask).toHaveBeenCalled();
- expect(screen.getByText('2')).toBeInTheDocument();
- await waitFor(() => expect(screen.getByPlaceholderText('Scan product barcode')).toHaveFocus());
- await scanMug(); expect(screen.getByText('3')).toBeInTheDocument();
+ expect(qty()).toHaveValue('2');
+ await waitFor(() => expect(screen.getByPlaceholderText('Scan barcode or search products')).toHaveFocus());
+ await scanMug(); expect(qty()).toHaveValue('3');
  expect(post).not.toHaveBeenCalled(); expect(props.onCompleteOpening).not.toHaveBeenCalled();
 });
 
 it('OC03 interrupted manual entry keeps the draft read-only and never submits it', async () => {
  setup([open]); await confirmBin();
- fireEvent.click(await screen.findByRole('button', { name: 'Enter quantity' }));
- fireEvent.change(screen.getByRole('textbox', { name: 'Quantity counted' }), { target: { value: '4' } });
+ fireEvent.change(qty(), { target: { value: '4' } });
  disconnect(); await screen.findByText(PAUSED);
- expect(screen.getByRole('textbox', { name: 'Quantity counted' })).toBeDisabled();
- expect(screen.getByRole('textbox', { name: 'Quantity counted' })).toHaveValue('4');
- expect(button('Confirm quantity')).toBeDisabled();
+ expect(qty()).toBeDisabled();
+ expect(qty()).toHaveValue('4');
+ expect(screen.getByRole('button', { name: 'Review & Complete Bin' })).toBeDisabled();
  reconnect();
  expect(await screen.findByText('Reconnected. Checking your saved counts before counting resumes.')).toBeInTheDocument();
  await resumed();
- expect(screen.getByRole('textbox', { name: 'Quantity counted' })).toBeEnabled();
- expect(screen.getByRole('textbox', { name: 'Quantity counted' })).toHaveValue('4');
- fireEvent.click(button('Confirm quantity'));
- await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
- expect(screen.getByText('4')).toBeInTheDocument(); expect(post).not.toHaveBeenCalled();
+ expect(qty()).toBeEnabled();
+ expect(qty()).toHaveValue('4'); expect(post).not.toHaveBeenCalled();
 });
 
 it('OC03 an interrupted correction draft is kept and submitted only once after recovery', async () => {
@@ -133,9 +133,9 @@ it('OC03 the browser online signal alone never resumes; failed readback stays pa
  reconnect();
  // A failed authoritative readback keeps counting paused; it never reopens the scanner.
  expect(await screen.findByText('Verifying count confirmation. Do not repeat the operation.')).toBeInTheDocument();
- expect(screen.getByPlaceholderText('Scan product barcode')).toBeDisabled();
- expect(button('Find product')).toBeDisabled();
- expect(screen.getByText('1')).toBeInTheDocument();
+ expect(screen.getByPlaceholderText('Scan barcode or search products')).toBeDisabled();
+ expect(screen.getByRole('combobox', { name: 'Find product' })).toBeDisabled();
+ expect(qty()).toHaveValue('1');
 });
 
 it('OC03 a claim change discovered on reconnect fails safely without restoring the counting surface', async () => {
@@ -143,6 +143,15 @@ it('OC03 a claim change discovered on reconnect fails safely without restoring t
  disconnect(); await screen.findByText(PAUSED);
  reconnect();
  expect(await screen.findByText('Count ownership changed. Return to Warehouse.')).toBeInTheDocument();
- expect(screen.queryByPlaceholderText('Scan product barcode')).not.toBeInTheDocument();
+ expect(screen.queryByPlaceholderText('Scan barcode or search products')).not.toBeInTheDocument();
  expect(post).not.toHaveBeenCalled();
 });
+
+// SF-L2.8 UX-11: Save Bin Count is superseded by Review & Complete Bin ->
+// Confirm & Continue/Complete (same exact-operation save path). Opens the review
+// and confirms when quantities are valid; otherwise the review shows the refusal.
+async function saveBinCount() {
+  fireEvent.click(await ux11Screen.findByRole('button', { name: 'Review & Complete Bin' }));
+  const dialog = ux11Screen.queryByRole('dialog');
+  if (dialog) fireEvent.click(ux11Within(dialog).getByRole('button', { name: /^Confirm & / }));
+}

@@ -139,6 +139,19 @@ export async function requireShopIdForUser(
 }
 
 /**
+ * SF-L2-SHOPIFY-LAUNCH-IDENTITY-001 — tenant-scoped session cutoff.
+ * Sessions for (shopId, userId) issued before the returned instant are void.
+ * One primary-key lookup under tenant RLS; null when no cutoff exists.
+ */
+export async function resolveSessionCutoff(shopId: number, userId: number): Promise<Date | null> {
+  const row = await withTenant(shopId, (trx) =>
+    trx('auth_session_cutoffs')
+      .where({ shop_id: shopId, user_id: userId })
+      .first('sessions_valid_after'));
+  return row ? new Date(row.sessions_valid_after) : null;
+}
+
+/**
  * Resolve the active subscription tier for a shop.
  *
  * Falls back to 'starter' if no subscription row exists.

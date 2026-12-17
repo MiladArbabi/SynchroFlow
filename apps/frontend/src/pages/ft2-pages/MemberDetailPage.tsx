@@ -9,7 +9,7 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  Box, Typography, Skeleton, Chip, TextField,
+  Box, Typography, Skeleton, Chip, TextField, Alert,
   Switch, FormControlLabel, Button,
 } from '@mui/material';
 import { useTheme, alpha } from '@mui/material/styles';
@@ -115,14 +115,19 @@ function ScheduleGrid({
   userId: number;
   canWrite: boolean;
 }) {
-  const { data, isLoading } = useMemberSchedule(userId);
+  const { data, isLoading, isError, refetch } = useMemberSchedule(userId);
   const { mutate: putSchedule, isPending } = usePutMemberSchedule();
 
-  const [draft, setDraft] = useState<DraftSchedule>({});
+  const [draft, setDraft] = useState<DraftSchedule | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
-    if (!data) return;
+    if (!data || !Array.isArray(data.schedule)) {
+      setDraft(null);
+      setDirty(false);
+      return;
+    }
     const init: DraftSchedule = {};
     for (let d = 0; d <= 6; d++) {
       const row = data.schedule.find((r) => r.weekday === d);
@@ -133,33 +138,55 @@ function ScheduleGrid({
   }, [data]);
 
   const toggle = (day: number) => {
-    setDraft((prev) => ({
+    if (!canWrite || !draft || isError || isPending) return;
+    setSaveError(null);
+    setDraft((prev) => prev ? ({
       ...prev,
       [day]: prev[day] ? null : { start_time: '09:00', end_time: '17:00' },
-    }));
+    }) : prev);
     setDirty(true);
   };
 
   const updateTime = (day: number, field: 'start_time' | 'end_time', val: string) => {
-    setDraft((prev) => ({ ...prev, [day]: { ...prev[day]!, [field]: val } }));
+    if (!canWrite || !draft?.[day] || isError || isPending) return;
+    setSaveError(null);
+    setDraft((prev) => prev?.[day]
+      ? ({ ...prev, [day]: { ...prev[day], [field]: val } })
+      : prev);
     setDirty(true);
   };
 
   const save = () => {
+    if (!canWrite || !draft || isError || !dirty || isPending) return;
+    setSaveError(null);
     const schedule = Object.entries(draft)
       .filter(([, v]) => v !== null)
       .map(([k, v]) => ({ weekday: Number(k), start_time: v!.start_time, end_time: v!.end_time }));
-    putSchedule({ userId, schedule }, { onSuccess: () => setDirty(false) });
+    putSchedule({ userId, schedule }, {
+      onSuccess: () => setDirty(false),
+      onError: () => setSaveError('Unable to save schedule. Please try again.'),
+    });
   };
 
-  if (isLoading) return <Skeleton height={120} sx={{ borderRadius: '6px' }} />;
+  if (isError || (!isLoading && !Array.isArray(data?.schedule))) {
+    return (
+      <Alert severity="error"
+        action={<Button onClick={() => void refetch()}>Retry</Button>}>
+        Schedule unavailable. Please try again.
+      </Alert>
+    );
+  }
+
+  if (isLoading || !draft) {
+    return <Skeleton height={120} sx={{ borderRadius: '6px' }} />;
+  }
 
   return (
     <Box>
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
         {WEEKDAYS.map((label, day) => {
           const entry = draft[day];
-          const active = entry !== null;
+          const active = entry != null;
           return (
             <Box key={day} sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
               <Box
@@ -208,6 +235,7 @@ function ScheduleGrid({
           );
         })}
       </Box>
+      {saveError && <Alert severity="error">{saveError}</Alert>}
       {canWrite && dirty && (
         <Box sx={{ mt: 1.5, display: 'flex', justifyContent: 'flex-end' }}>
           <Button
@@ -238,7 +266,7 @@ export default function MemberDetailPage() {
   const requesterRole = user?.role ?? 'operator';
   const isOwnerOrAdmin = requesterRole === 'owner' || requesterRole === 'admin';
   const isSelf = user?.id === userId;
-  const canWrite = isOwnerOrAdmin && !isSelf;
+  const canWrite = requesterRole === 'owner' && !isSelf;
 
   const { data, isLoading } = useMemberDetail(userId);
   const { mutate: patch, isPending: isPatching } = usePatchMemberDetail();
@@ -496,7 +524,7 @@ export default function MemberDetailPage() {
             <Typography sx={{ fontSize: 11, color: 'var(--ink-3)', mb: 1.25 }}>
               {canWrite ? 'Click a day to toggle. Times are in shop timezone.' : 'Your schedule this week.'}
             </Typography>
-            <ScheduleGrid userId={userId} canWrite={canWrite} />
+            <ScheduleGrid key={userId} userId={userId} canWrite={canWrite} />
           </DetailCard>
 
           {/* NOTES — owner/admin only, never shown to operator */}
