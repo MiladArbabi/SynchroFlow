@@ -214,12 +214,12 @@ describe('GH-1191 — completed Opening Inventory bin exits to the ordinary WMS 
     // B. Final successful completion -> exitSession(label).
     fireEvent.click(completeBin);
     // #1341: completion settles the count, so it is confirmed first.
-    expect(post).not.toHaveBeenCalledWith(`/api/v1/wms/recount-tasks/${TASK_ID}/opening-complete`);
+    expect(post.mock.calls.filter(([url]) => String(url).endsWith(`/recount-tasks/${TASK_ID}/opening-complete`))).toHaveLength(0);
     const confirmDialog = await screen.findByRole('dialog');
     expect(within(confirmDialog).getByText(/can't change them after completing/)).toBeInTheDocument();
     fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Confirm & Complete' }));
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(`/api/v1/wms/recount-tasks/${TASK_ID}/opening-complete`)
+      expect(post).toHaveBeenCalledWith(`/api/v1/wms/recount-tasks/${TASK_ID}/opening-complete`, { claim_generation: "gen-1191" })
     );
     expect(await screen.findByText(`${LABEL} counted and submitted for review.`)).toBeInTheDocument();
 
@@ -408,7 +408,7 @@ describe('L28-OC-05 real page continues to the next opening location', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Review & Complete Bin' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm & Continue' }));
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(`/api/v1/wms/recount-tasks/${TASK_ID}/opening-complete`));
+      expect(post).toHaveBeenCalledWith(`/api/v1/wms/recount-tasks/${TASK_ID}/opening-complete`, { claim_generation: "gen-1191" }));
 
     // Progress is re-read after completion; the completed task is not re-entered.
     expect(mockWms.refetchOpeningInventory).toHaveBeenCalled();

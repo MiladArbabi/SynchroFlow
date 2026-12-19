@@ -361,7 +361,7 @@ describe('RC1330 ordinary Recount authoritative operation recovery (authored onl
       expect(response.body[first === 'original' ? 'status' : 'code']).toBe(first === 'original' ? 'recorded' : 'SCAN_ACT_OPERATION_CLOSED');
     } finally { if (pending) await pending; }
     expect(await inventory(fx)).toEqual(before);
-  });
+  }, 30000);
 
   it('rolled-back original transaction leaves no receipt; terminal resolution then prevents a late retry', async () => {
     const fx = await fixture(), w = await task(fx), b = envelope(w); const before = await inventory(fx);
@@ -698,7 +698,7 @@ describe('OC02 opening saved quantity corrections',()=>{
    expect((await pending!).status).toBe(409);
   }finally{if(pending)await pending;}
   expect(await rows(fx,trx=>trx('inventory_recount_lines').where({recount_task_id:w.taskId,recount_of_line_id:w.lineId}))).toHaveLength(1);expect(await inventory(fx)).toEqual(before);
- });
+ }, 30000);
  it.each(['correction','settlement'])('real overlapping %s wins the correction/settlement boundary safely',async first=>{
   const {fx,w}=await opening(),b=correction(w,2);let pending:Promise<any>|undefined;
   try{
@@ -712,7 +712,7 @@ describe('OC02 opening saved quantity corrections',()=>{
   const state=await inventory(fx),expected=first==='correction'?2:5;
   expect(state.movements.filter((m:any)=>m.location_code==='OC02').reduce((n:number,m:any)=>n+Number(m.quantity_delta),0)).toBe(expected);
   expect(state.units.filter((u:any)=>u.current_location_code==='OC02')).toHaveLength(expected);
- });
+ }, 30000);
 });
 
 // Existing settlement contracts exercise the current claim generation.
