@@ -108,7 +108,7 @@ describe('RED-3B refresh provider boundary — mocked transport, no persistence'
     const [url, encoded, options] = post.mock.calls[0];
     expect(url).toBe(URL);
     expect(typeof encoded).toBe('string');
-    expect(options.headers).toEqual({ 'Content-Type': 'application/x-www-form-urlencoded' });
+    expect(options.headers).toEqual({ 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' });
     expect(encoded.includes('red3b+provider%26client%3Did')).toBe(true);
     const params = new URLSearchParams(encoded);
     expect([...params.keys()].sort()).toEqual(['client_id', 'client_secret', 'grant_type', 'refresh_token']);
@@ -164,6 +164,20 @@ describe('RED-3B refresh provider boundary — mocked transport, no persistence'
   it('R3B-P: HTTP 503 is RETRYABLE', async () => {
     rejection = axiosFailure(503, 'server_error', 'ERR_BAD_RESPONSE');
     expect((await refresh()).kind).toBe('RETRYABLE');
+  });
+
+  it('parses a bounded JSON error body but never trusts malformed or unknown bodies', async () => {
+    for (const [body, expected] of [
+      ['{"error":"invalid_request"}', 'REAUTH_REQUIRED'],
+      ['{"error":', 'PROVIDER_REJECTED'],
+      ['x'.repeat(4097), 'PROVIDER_REJECTED'],
+      ['{"error":"unknown"}', 'PROVIDER_REJECTED'],
+    ]) {
+      rejection = Object.assign(new Error('secret'), { isAxiosError: true, response: { status: 401, data: body } });
+      const result = await refresh();
+      expect(result.kind).toBe(expected);
+      expect(JSON.stringify(result)).not.toContain('secret');
+    }
   });
 
   it('R3B-Q: only HTTP 401 plus invalid_request requires reauth', async () => {

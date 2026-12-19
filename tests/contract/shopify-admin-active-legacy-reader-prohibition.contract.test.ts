@@ -18,7 +18,7 @@ const retiredExecutors = [
   'executeOpeningInventoryCutoverBatch',
 ];
 const tokenFields = ['access_token', 'access_token_encrypted'];
-const metadataOnlyCredentialSql = /SELECT\s+credential\.credential_state,\s*\(credential\.access_token_encrypted IS NOT NULL\s*AND credential\.access_expires_at > pg_catalog\.now\(\)\) AS access_usable,\s*\(credential\.refresh_token_encrypted IS NOT NULL\s*AND credential\.refresh_expires_at > pg_catalog\.now\(\)\) AS refresh_usable,\s*\(credential\.rotation_lease_token IS NOT NULL\s*AND credential\.rotation_lease_expires_at > pg_catalog\.now\(\)\) AS lease_live\s+FROM public\.shopify_admin_credentials AS credential\s+WHERE credential\.shop_id = \? AND credential\.installation_id = \?/;
+const metadataOnlyCredentialSql = /SELECT\s+credential\.credential_state,\s*\(credential\.rejected_generation = credential\.credential_generation\) AS rejection_current,\s*\(credential\.access_token_encrypted IS NOT NULL\s*AND credential\.access_expires_at > pg_catalog\.now\(\)\) AS access_usable,\s*\(credential\.refresh_token_encrypted IS NOT NULL\s*AND credential\.refresh_expires_at > pg_catalog\.now\(\)\) AS refresh_usable,\s*\(credential\.rotation_lease_token IS NOT NULL\s*AND credential\.rotation_lease_expires_at > pg_catalog\.now\(\)\) AS lease_live\s+FROM public\.shopify_admin_credentials AS credential\s+WHERE credential\.shop_id = \? AND credential\.installation_id = \?/;
 function files(directory: string): string[] {
   return fs.readdirSync(path.join(root, directory), { withFileTypes: true }).flatMap(entry => {
     const file = `${directory}/${entry.name}`;
@@ -393,5 +393,17 @@ describe('CERT-4J — active Shopify Admin legacy-reader prohibition', () => {
     const classified = inventory();
     console.info('CERT4J_CLASSIFIED_INVENTORY=' + JSON.stringify(classified, null, 2));
     expect(classified.ACTIVE_LEGACY_ADMIN_CREDENTIAL_READERS).toEqual([]);
+  });
+  it('current rejection evidence keeps both lifecycle and provider consumer fail-closed', () => {
+    const lifecycle = source(`${app}services/shopify/shopifyAdminCredentialLifecycle.service.ts`);
+    const consumer = source(`${app}services/shopify/shopifyAdminCredentialConsumer.service.ts`);
+    expect(lifecycle.getFullText()).toContain(
+      'String(credential.rejected_generation) === String(credential.credential_generation)',
+    );
+    expect(lifecycle.getFullText()).toContain("authority = { kind: 'RETRYABLE' }");
+    expect(calls(`${app}services/shopify/shopifyAdminCredentialConsumer.service.ts`, ['whereRaw'])
+      .some(call => literal(call.arguments[0])
+        === 'credential.rejected_generation IS DISTINCT FROM credential.credential_generation')).toBe(true);
+    expect(consumer.getFullText()).toContain('if (!installation) return { kind: \'RETRYABLE\' }');
   });
 });

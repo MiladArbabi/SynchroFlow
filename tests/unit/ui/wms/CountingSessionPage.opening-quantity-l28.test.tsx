@@ -26,7 +26,7 @@ const line2Id = '72345678-1234-4234-8234-123456789abc';
 const generation = '32345678-1234-4234-8234-123456789abc';
 const variantId = '42345678-1234-4234-8234-123456789abc';
 const task: CountingTask = { recount_task_id: taskId, label: 'CNT-QTY', status: 'claimed', scope: 'location', blind: true, assigned_to: 9, claimed_by: 9, created_at: '2026-12-16T00:00:00Z', claimed_at: '2026-12-16T00:00:00Z', claim_generation: generation, purpose: 'opening_inventory', scope_location_code: 'PICK-01', line_count: 1, counted_count: 0 };
-const mug: CountingLine = { recount_line_id: lineId, lasyncro_variant_id: variantId, location_code: 'PICK-01', counted_quantity: null, count_method: null, scan_count: null, counted_at: null, skip_reason: null, skipped_at: null, product_title: 'Blue mug', variant_title: null, sku: 'MUG', image_url: null };
+const mug: CountingLine = { recount_line_id: lineId, lasyncro_variant_id: variantId, location_code: 'PICK-01', counted_quantity: null, count_method: null, scan_count: null, counted_at: null, skip_reason: null, skipped_at: null, product_title: 'Blue mug', variant_title: null, sku: 'MUG', image_url: null, removal_eligible: true };
 const plate: CountingLine = { ...mug, recount_line_id: line2Id, lasyncro_variant_id: '82345678-1234-4234-8234-123456789abc', product_title: 'Red plate', sku: null };
 const savedMug: CountingLine = { ...mug, counted_quantity: 5, count_method: 'bin_quantity', counted_at: '2026-12-16T01:00:00Z' };
 
@@ -129,10 +129,21 @@ describe('QTY-02 — quantity truth', () => {
 });
 
 describe('QTY-03 — removing an accidental selection', () => {
+  it('DP-03b: a removable selection with a zero reference can be removed', async () => {
+    const props = setup([{ ...mug, reference_quantity: 0, removal_eligible: true } as CountingLine]);
+    await confirmBin();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Blue mug' }));
+    await waitFor(() => expect(props.onRemoveOpeningLine).toHaveBeenCalled());
+  });
+  it('DP-03c: a server-ineligible selection cannot be removed even with a zero reference', async () => {
+    setup([{ ...mug, reference_quantity: 0, removal_eligible: false }]);
+    await confirmBin();
+    expect(screen.queryByRole('button', { name: 'Remove Blue mug' })).not.toBeInTheDocument();
+  });
   it('Remove calls the server authority and drops the unsaved row and its tally', async () => {
     const props = setup([mug, plate]); await confirmBin(); await scanMug();
     fireEvent.click(screen.getByRole('button', { name: 'Remove Blue mug' }));
-    await waitFor(() => expect(props.onRemoveOpeningLine).toHaveBeenCalledWith(taskId, lineId));
+    await waitFor(() => expect(props.onRemoveOpeningLine).toHaveBeenCalledWith(taskId, lineId, generation));
     await waitFor(() => expect(screen.queryByText('Blue mug')).not.toBeInTheDocument());
     expect(screen.getByText('Red plate')).toBeInTheDocument();
     expect(post).not.toHaveBeenCalled();
@@ -183,6 +194,19 @@ describe('QTY-05 — completed bins are not editable', () => {
 });
 
 describe('QTY-02 provenance — a typed total survives reload as bin_quantity', () => {
+  it('DP-04: an explicit zero survives reload and records as bin_quantity', async () => {
+    const first = render(<CountingSessionPage {...(setupProps() as any)} />);
+    await confirmBin();
+    fireEvent.change(qty(), { target: { value: '0' } });
+    first.unmount();
+    render(<CountingSessionPage {...(setupProps() as any)} />);
+    await resumeBin();
+    expect(qty()).toHaveValue('0');
+    await saveBin();
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1]).toMatchObject({ counted_quantity: 0, count_method: 'bin_quantity' });
+  });
+
   it('reload keeps the typed total and saves it as bin_quantity', async () => {
     const first = render(<CountingSessionPage {...(setupProps() as any)} />);
     await confirmBin();

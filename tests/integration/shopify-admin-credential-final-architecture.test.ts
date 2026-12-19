@@ -33,7 +33,7 @@ const CLIENT_ID = 'certification-client-id', CLIENT_SECRET = 'certification-clie
 /** GH-1046 C1: decode the documented form-encoded refresh grant; booleans keep secrets out of failures. */
 function refreshGrant(body: unknown, options: { headers?: Record<string, string>; timeout?: number }) {
   expect(typeof body).toBe('string');
-  expect(options.headers).toEqual({ 'Content-Type': 'application/x-www-form-urlencoded' });
+  expect(options.headers).toEqual({ 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' });
   expect(options.timeout).toBe(10000);
   const params = new URLSearchParams(body as string);
   expect([...params.keys()].sort()).toEqual(['client_id', 'client_secret', 'grant_type', 'refresh_token']);

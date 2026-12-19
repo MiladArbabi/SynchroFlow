@@ -29,7 +29,7 @@ function harness(initialRoles = [role(E), role(O)]) {
   const options: any[] = [];
   const state = { wrongDatabase: false, wrongCluster: false, wrongPrincipal: false,
     superuser: true, publicWrite: false, publicCreate: false, privateSchema: false,
-    failOwnerCreate: false, failCommit: false, failPostcheck: false,
+    failOwnerCreate: false, failCommit: false, failPostcheck: false, failRejectionHealth: false,
     failRollback: false, connections: 0, closed: 0, postchecks: 0,
     // Applied migration ledger: null = no knex_migrations table.
     ledger: null as string[] | null };
@@ -79,6 +79,10 @@ function harness(initialRoles = [role(E), role(O)]) {
         if (sql.includes('DO $boundary$')) { state.postchecks++; return { rows: [] }; }
         if (sql.includes('DO $postconditions$')) {
           if (state.failPostcheck) throw Error('RECONNECT_FINALIZER_ACL_INVALID ' + SECRET);
+          return { rows: [] };
+        }
+        if (sql.includes('DO $rejection_health$')) {
+          if (state.failRejectionHealth) throw Error('SHOPIFY_REJECTION_TRIGGER_INVALID ' + SECRET);
           return { rows: [] };
         }
         if (sql.includes('pg_advisory_xact_lock(1068, 215)')) return { rows: [] };
@@ -302,6 +306,8 @@ it('refuses authoritative postcondition failures without repair or leaked SQL de
 // GH-979 C — the applied ledger selects the reconnect security epoch.
 const M0217 = '20261019120000_0217_shopify_manual_recovery.js';
 const M0220 = '20261021130000_0220_add_state_bound_shopify_reconnect_proof.js';
+const M0266 = '20261222120000_0266_shopify_customer_redaction.js';
+const M0277 = '20270101120000_0277_shopify_credential_rejection_health.js';
 const OVERLOAD = 'shopify_reconnect_private.finalize_reconnect(integer,integer,text,text,bigint,uuid,text,text,timestamptz,timestamptz,text,text,text,text,text)';
 
 function ownedAllowlist(h: ReturnType<typeof harness>) {
@@ -361,8 +367,6 @@ it('the 0220 epoch still refuses extra ownership, memberships and postcondition 
 });
 
 // GH-1076 PRIVACY-FENCE-01 — 0266 extends 0220 by exactly one pinned privacy trigger.
-const M0266 = '20261222120000_0266_shopify_customer_redaction.js';
-
 it('after 0266 is applied, the 0220 contract runs with only the privacy trigger admitted', async () => {
   const h = harness(); h.state.ledger = [M0217, M0220, M0266];
   expect((await run({ ...config(), phase: 'POST' }, h)).security).toBe('0266_PRIVACY_FENCE_VALIDATED');
@@ -387,6 +391,33 @@ it('an applied 0266 without its 0220 predecessor is refused', async () => {
 
 it('the 0266 epoch refuses postcondition drift', async () => {
   const h = harness(); h.state.ledger = [M0217, M0220, M0266]; h.state.failPostcheck = true;
+  await refused({ ...config(), phase: 'POST' }, h);
+  expect(writes(h)).toEqual([]);
+});
+
+it('after 0277 is applied, the 0266 privacy and reconnect contracts remain pinned', async () => {
+  const h = harness(); h.state.ledger = [M0217, M0220, M0266, M0277];
+  expect((await run({ ...config(), phase: 'POST' }, h)).security).toBe('0277_REJECTION_HEALTH_VALIDATED');
+  expect(ownedAllowlist(h)).toEqual([[expect.stringContaining('text,text,text,text)'), OVERLOAD]]);
+  const all = h.calls.map(c => c.sql).join('\n');
+  for (const guard of ['PRIVACY_FENCE_TRIGGER_INVALID', 'PRIVACY_EXECUTOR_GRANTS_INVALID',
+    'RECONNECT_RECOVERY_PROOF_AUTHORITY_INVALID', 'SHOPIFY_REJECTION_COLUMN_INVALID',
+    'SHOPIFY_REJECTION_CONSTRAINT_INVALID', 'SHOPIFY_REJECTION_TRIGGER_INVALID']) {
+    expect(all).toContain(guard);
+  }
+  expect(writes(h)).toEqual([]);
+});
+
+it('an applied 0277 without its 0266 predecessor is refused', async () => {
+  const h = harness(); h.state.ledger = [M0217, M0220, M0277];
+  await refused({ ...config(), phase: 'POST' }, h);
+  expect(ownedAllowlist(h)).toEqual([]);
+  expect(h.state.postchecks).toBe(0);
+});
+
+it('the 0277 epoch refuses rejection-health postcondition drift', async () => {
+  const h = harness(); h.state.ledger = [M0217, M0220, M0266, M0277];
+  h.state.failRejectionHealth = true;
   await refused({ ...config(), phase: 'POST' }, h);
   expect(writes(h)).toEqual([]);
 });

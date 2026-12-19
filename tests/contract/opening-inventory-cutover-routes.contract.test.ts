@@ -48,6 +48,9 @@ const CASES: Array<[string, string, string, string]> = [
   ['post', '/opening-inventory/cutover', 'wms:recount:commit', 'httpApproveOpeningInventoryCutover'],
   // GH-1156: merchant start bridge to the canonical shop-wide opening start.
   ['post', '/opening-inventory/start', 'wms:recount:create', 'httpStartOpeningInventoryReconciliation'],
+  // GH-1372 LU-08b: labelled identity capture carries the same capability chain.
+  ['post', '/recount-tasks/:taskId/lines/:lineId/identity-scans', 'wms:recount:count', 'httpRecordOpeningIdentityScan'],
+  ['post', '/recount-tasks/:taskId/lines/:lineId/identity-seal', 'wms:recount:count', 'httpSealOpeningIdentityCapture'],
 ];
 
 describe('GRILL-03G — opening inventory cutover routes', () => {

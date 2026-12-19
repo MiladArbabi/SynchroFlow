@@ -394,13 +394,14 @@
           "test:integration",
           "--",
           "--testPathPatterns",
-          "gh1101-connection-state|gh1101-manual-recovery|auth-admission-01\\.db|suppliers/po-create-gh1262-s1|suppliers/purchase-order-display-number-1109|wms/receive-outstanding-gh1245|wms/receive-line-recount-s8c5|wms/receive-recoverable-foundation-0224-migration-safety|wms/receive-delivery-accounting-0208-migration-safety|wms/receive-barcode-readiness-1085|wms/stow-receive-lineage-contract|wms/receive-finalization-held-0225-migration-safety|wms/receive-grouped-reconciliation-gh1241-s3b|wms/receive-held-custody-0226-migration-safety|wms/receive-held-recovery-0227-migration-safety|wms/shopify-recovery-inventory-sync-0228-migration-safety|inventory/opening-inventory-cutover-persistence\\.migration|inventory/opening-inventory-cutover-generation-persistence\\.migration|inventory/opening-inventory-cutover-shop-gid-migration-safety|inventory/opening-inventory-cutover-execution-persistence\\.migration"
+          "gh1101-connection-state|gh1101-manual-recovery|auth-admission-01\\.db|suppliers/po-create-gh1262-s1|suppliers/purchase-order-display-number-1109|wms/receive-outstanding-gh1245|wms/receive-line-recount-s8c5|wms/receive-recoverable-foundation-0224-migration-safety|wms/receive-delivery-accounting-0208-migration-safety|wms/receive-barcode-readiness-1085|wms/stow-receive-lineage-contract|wms/receive-finalization-held-0225-migration-safety|wms/receive-grouped-reconciliation-gh1241-s3b|wms/receive-held-custody-0226-migration-safety|wms/receive-held-recovery-0227-migration-safety|wms/shopify-recovery-inventory-sync-0228-migration-safety|inventory/gh1372-opening-supplement\\.migration\\.test\\.ts$|inventory/opening-inventory-cutover-persistence\\.migration|inventory/opening-inventory-cutover-generation-persistence\\.migration|inventory/opening-inventory-cutover-shop-gid-migration-safety|inventory/opening-inventory-cutover-execution-persistence\\.migration"
         ]
       ],
       "domain": "receive",
       "layer": "L4",
       "sources": [
         "tests/integration/auth/auth-admission-01.db.test.ts",
+        "tests/integration/inventory/gh1372-opening-supplement.migration.test.ts",
         "tests/integration/inventory/opening-inventory-cutover-execution-persistence.migration.test.ts",
         "tests/integration/inventory/opening-inventory-cutover-generation-persistence.migration.test.ts",
         "tests/integration/inventory/opening-inventory-cutover-persistence.migration.test.ts",
@@ -644,12 +645,13 @@
           "test:integration",
           "--",
           "--testPathPatterns",
-          "inventory/opening-inventory-cutover\\.service|inventory/opening-inventory-cutover-(ambiguity-recovery|continuation|execution|final-convergence|generation|modern-route|orchestration|regeneration)\\.service|inventory/shopify-opening-inventory-cutover\\.executor|inventory/shopify-recovery-inventory-sync-i4\\.cutover|wms/stow-shopify-push-trigger-contract|wms/stow-inventory-credit-enqueue\\.contract"
+          "inventory/opening-inventory-cutover\\.service|inventory/opening-inventory-cutover-(ambiguity-recovery|continuation|execution|final-convergence|generation|modern-route|orchestration|regeneration)\\.service|inventory/shopify-opening-inventory-cutover\\.executor|inventory/shopify-recovery-inventory-sync-i4\\.cutover|wms/stow-shopify-push-trigger-contract|wms/stow-inventory-credit-enqueue\\.contract|inventory/gh1372-opening-recovery\\.red\\.test\\.ts$|wms/opening-inventory-http-1164\\.test\\.ts$"
         ]
       ],
       "domain": "inventory-cutover",
       "layer": "L4",
       "sources": [
+        "tests/integration/inventory/gh1372-opening-recovery.red.test.ts",
         "tests/integration/inventory/opening-inventory-cutover-ambiguity-recovery.service.test.ts",
         "tests/integration/inventory/opening-inventory-cutover-continuation.service.test.ts",
         "tests/integration/inventory/opening-inventory-cutover-execution.service.test.ts",
@@ -661,6 +663,7 @@
         "tests/integration/inventory/opening-inventory-cutover.service.test.ts",
         "tests/integration/inventory/shopify-opening-inventory-cutover.executor.test.ts",
         "tests/integration/inventory/shopify-recovery-inventory-sync-i4.cutover.test.ts",
+        "tests/integration/wms/opening-inventory-http-1164.test.ts",
         "tests/integration/wms/stow-inventory-credit-enqueue.contract.test.ts",
         "tests/integration/wms/stow-shopify-push-trigger-contract.test.ts"
       ],
@@ -857,7 +860,7 @@
           "test:integration",
           "--",
           "--testPathPatterns",
-          "(tests/integration/wms/free-stow\\.rc02\\.test\\.ts|tests/integration/wms/pack-ui-integration-001\\.test\\.ts|tests/integration/wms/recount-multi-location\\.test\\.ts|tests/integration/wms/shopify-recount-correction-dispatch-rc04\\.test\\.ts|tests/integration/wms/warehouse-role-boundaries-gh1222\\.test\\.ts)$"
+          "(tests/integration/wms/free-stow\\.rc02\\.test\\.ts|tests/integration/wms/pack-ui-integration-001\\.test\\.ts|tests/integration/wms/recount-multi-location\\.test\\.ts|tests/integration/wms/shopify-recount-correction-dispatch-rc04\\.test\\.ts|tests/integration/wms/warehouse-role-boundaries-gh1222\\.test\\.ts|tests/integration/wms/opening-inventory-replay-lifecycle-s4a\\.test\\.ts|tests/integration/wms/recount-integrity-rc04\\.test\\.ts|tests/integration/wms/recount-operation-recovery-rc1330\\.test\\.ts)$"
         ]
       ],
       "domain": "wms-custody",
@@ -868,6 +871,9 @@
         "tests/integration/wms/recount-multi-location.test.ts",
         "tests/integration/wms/shopify-recount-correction-dispatch-rc04.test.ts",
         "tests/integration/wms/warehouse-role-boundaries-gh1222.test.ts",
+        "tests/integration/wms/opening-inventory-replay-lifecycle-s4a.test.ts",
+        "tests/integration/wms/recount-integrity-rc04.test.ts",
+        "tests/integration/wms/recount-operation-recovery-rc1330.test.ts",
         "tests/unit/backend/wms/pack-exception-cycle-foundation.test.ts",
         "tests/unit/backend/wms/problem-bin-quarantine-gate.test.ts",
         "tests/unit/backend/wms/problem-bin-registration-boundaries.test.ts",
@@ -1020,6 +1026,7 @@
         ],
         "tests": [
           "tests/integration/auth/auth-admission-01.db.test.ts",
+          "tests/integration/inventory/gh1372-opening-supplement.migration.test.ts",
           "tests/integration/inventory/opening-inventory-cutover-execution-persistence.migration.test.ts",
           "tests/integration/inventory/opening-inventory-cutover-generation-persistence.migration.test.ts",
           "tests/integration/inventory/opening-inventory-cutover-persistence.migration.test.ts",
@@ -1285,7 +1292,10 @@
           "tests/integration/wms/pack-ui-integration-001.test.ts",
           "tests/integration/wms/recount-multi-location.test.ts",
           "tests/integration/wms/shopify-recount-correction-dispatch-rc04.test.ts",
-          "tests/integration/wms/warehouse-role-boundaries-gh1222.test.ts"
+          "tests/integration/wms/warehouse-role-boundaries-gh1222.test.ts",
+          "tests/integration/wms/opening-inventory-replay-lifecycle-s4a.test.ts",
+          "tests/integration/wms/recount-integrity-rc04.test.ts",
+          "tests/integration/wms/recount-operation-recovery-rc1330.test.ts"
         ]
       }
     ]

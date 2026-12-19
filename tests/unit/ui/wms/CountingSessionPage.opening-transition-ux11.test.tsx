@@ -137,6 +137,17 @@ describe('UX11-03 — failure boundaries', () => {
     expect(props.onContinueOpeningLocation).not.toHaveBeenCalled();
     expect(props.onComplete).not.toHaveBeenCalled();
   });
+
+  it('selected-scope completion advances only to the next selected task', async () => {
+    const { props, order } = setup();
+    await confirmBin();
+    fireEvent.change(qty(), { target: { value: '4' } });
+    review();
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm & Continue' }));
+
+    await waitFor(() => expect(props.onContinueOpeningLocation).toHaveBeenCalledWith(nextTaskId));
+    expect(props.onContinueOpeningLocation).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('UX11-04 — final bin', () => {
@@ -181,6 +192,13 @@ describe('UX11-05/06 — continuous claim without the Brief', () => {
     expect(await screen.findByText('Already claimed')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Claim & Start Count/ })).toBeInTheDocument();
     expect(props.onClaimTask).toHaveBeenCalledTimes(1);
+    expect(screen.queryByPlaceholderText('Scan bin barcode')).not.toBeInTheDocument();
+    expect(props.onRecordCount).not.toHaveBeenCalled();
+    expect(props.onCompleteOpening).not.toHaveBeenCalled();
+    expect(props.onContinueOpeningLocation).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+    expect(dispatched.assigned_to).toBe(9);
+    expect(dispatched.claimed_by).toBeNull();
   });
 
   it('a location entered normally still shows its Brief and does not claim', async () => {

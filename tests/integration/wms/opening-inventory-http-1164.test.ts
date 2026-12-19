@@ -52,12 +52,14 @@ import { encrypt } from 'api-src/security/encryption.service';
 import { SHOPIFY_REQUIRED_SCOPE_STRING, normalizeAndValidateShopifyGrantedScopes } from 'api-src/services/shopify/shopifyScopes';
 import {
   claimRecountTask,
+  reassignRecountTask,
   startOpeningInventoryReconciliation,
 } from 'api-src/services/wms/inventoryRecount.service';
 
 jest.setTimeout(30000);
 
 const app = createApp();
+const taskShops = new Map<string, number>();
 
 const OPENING_BIN = 'PICK-01';
 const OTHER_BIN = 'PICK-02';
@@ -405,6 +407,7 @@ async function createFixture(): Promise<Fixture> {
     claimRecountTask(trx, shopId, openingTask.recount_task_id, operatorAId)
   );
 
+  taskShops.set(openingTask.recount_task_id, shopId);
   return {
     shopId,
     warehouseId,
@@ -437,6 +440,7 @@ async function createCycleCountTask(fixture: Fixture): Promise<string> {
         claim_generation: crypto.randomUUID(),
       })
       .returning(['recount_task_id']);
+    taskShops.set(row.recount_task_id, fixture.shopId);
     return row.recount_task_id as string;
   });
 }
@@ -474,11 +478,13 @@ function postOpeningLine(taskId: string, token: string, body: Record<string, unk
     .send(body);
 }
 
-function postOpeningComplete(taskId: string, token: string) {
+async function postOpeningComplete(taskId: string, token: string) {
+  const shopId = taskShops.get(taskId)!;
+  const task = await withTenant(shopId, trx => trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: taskId }).first('claim_generation'));
   return request(app)
     .post(`/api/v1/wms/recount-tasks/${taskId}/opening-complete`)
     .set('Authorization', `Bearer ${token}`)
-    .send({});
+    .send({ claim_generation: task.claim_generation });
 }
 
 
@@ -858,10 +864,12 @@ describe('#1164 POST /recount-tasks/:taskId/opening-complete', () => {
   });
 });
 
-function deleteOpeningLine(taskId: string, lineId: string, token: string) {
+async function deleteOpeningLine(taskId: string, lineId: string, token: string) {
+  const shopId = taskShops.get(taskId)!;
+  const task = await withTenant(shopId, trx => trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: taskId }).first('claim_generation'));
   return request(app)
     .delete(`/api/v1/wms/recount-tasks/${taskId}/opening-lines/${lineId}`)
-    .set('Authorization', `Bearer ${token}`);
+    .set('Authorization', `Bearer ${token}`).send({ claim_generation: task.claim_generation });
 }
 
 async function addLine(fixture: Fixture): Promise<string> {
@@ -912,6 +920,9 @@ describe('SF-L2.8 DELETE /recount-tasks/:taskId/opening-lines/:lineId', () => {
     const fixture = await createFixture();
     const lineId = await addLine(fixture);
     expect((await saveCount(fixture, lineId, 3)).status).toBe(200);
+    const read = await request(app).get(`/api/v1/wms/recount-tasks/${fixture.openingTaskId}/lines`).set('Authorization', `Bearer ${fixture.operatorAToken}`);
+    expect(read.status).toBe(200);
+    expect(read.body.lines.find((line: any) => line.recount_line_id === lineId).removal_eligible).toBe(false);
 
     const response = await deleteOpeningLine(fixture.openingTaskId, lineId, fixture.operatorAToken);
     expect(response.status).toBe(409);
@@ -994,5 +1005,128 @@ describe('#1164 recount task DTO', () => {
     });
     expect(task).not.toHaveProperty('expected_quantity');
     expect(task).not.toHaveProperty('variance_count');
+  });
+});
+
+describe('GH-1372 LU-08 POST /recount-tasks/:taskId/lines/:lineId/identity-scans|identity-seal', () => {
+  const body = { claim_generation: crypto.randomUUID(), scanned_value: 'LSU-NONE' };
+  const path = (taskId: string, lineId: string, step: 'identity-scans' | 'identity-seal') =>
+    `/api/v1/wms/recount-tasks/${taskId}/lines/${lineId}/${step}`;
+
+  it.each(['identity-scans', 'identity-seal'] as const)(
+    '%s: unauthenticated, malformed, unknown-line, cross-tenant and non-correction calls are refused',
+    async (step) => {
+      const f = await createFixture();
+      const other = await createFixture();
+      const added = await request(app)
+        .post(`/api/v1/wms/recount-tasks/${f.openingTaskId}/opening-lines`)
+        .set('Authorization', `Bearer ${f.operatorAToken}`)
+        .send({ lasyncro_variant_id: f.variantId });
+      const url = path(f.openingTaskId, added.body.line.recount_line_id, step);
+
+      await request(app).post(url).send(body).expect(401);
+      await request(app).post(url).set('Authorization', `Bearer ${f.operatorAToken}`)
+        .send({ scanned_value: 'LSU-NONE' }).expect(400);
+      await request(app).post(path(f.openingTaskId, crypto.randomUUID(), step))
+        .set('Authorization', `Bearer ${f.operatorAToken}`).send(body).expect(404);
+      await request(app).post(url).set('Authorization', `Bearer ${other.operatorAToken}`)
+        .send(body).expect(404);
+
+      const refused = await request(app).post(url)
+        .set('Authorization', `Bearer ${f.operatorAToken}`).send(body);
+      expect(refused.status).toBe(409);
+      expect(refused.body.code).toBe('OPENING_SCAN_CAPTURE_REQUIRED');
+    }
+  );
+});
+
+describe('GH-1372 LU-08 identity capture capability', () => {
+  it.each(['identity-scans', 'identity-seal'])('%s: Starter is denied warehouse operations', async (step) => {
+    const f = await createFixture();
+    await withTenant(f.shopId, (trx) => trx('shop_subscriptions').where({ shop_id: f.shopId }).update({ tier: 'starter' }));
+    const response = await request(app)
+      .post(`/api/v1/wms/recount-tasks/${f.openingTaskId}/lines/${crypto.randomUUID()}/${step}`)
+      .set('Authorization', `Bearer ${f.operatorAToken}`)
+      .send({ claim_generation: crypto.randomUUID(), scanned_value: 'LSU-NONE' });
+    expect(response.status).toBe(403);
+    expect(response.body).toMatchObject({ error: 'COMMERCIAL_ACCESS_DENIED', capabilityId: 'warehouse.operations', reason: 'TIER_TOO_LOW' });
+  });
+
+  it.each(['identity-scans', 'identity-seal'])('%s: a role without count authority is denied', async (step) => {
+    const f = await createFixture();
+    await withTenant(f.shopId, (trx) => trx('shop_role_permissions').insert({
+      shop_id: f.shopId, action: 'wms:recount:count', role: 'operator', granted: false,
+    }));
+    await request(app)
+      .post(`/api/v1/wms/recount-tasks/${f.openingTaskId}/lines/${crypto.randomUUID()}/${step}`)
+      .set('Authorization', `Bearer ${f.operatorAToken}`)
+      .send({ claim_generation: crypto.randomUUID(), scanned_value: 'LSU-NONE' })
+      .expect(403);
+  });
+});
+
+describe('GH-1372 REC-08 review authority on an opening correction', () => {
+  it('a role without review authority and another shop are refused', async () => {
+    const f = await createFixture();
+    const other = await createFixture();
+    const url = `/api/v1/wms/recount-tasks/${f.openingTaskId}/lines/${crypto.randomUUID()}/review`;
+    await request(app).post(url).set('Authorization', `Bearer ${f.operatorAToken}`)
+      .send({ decision: 'recount' }).expect(403);
+    await request(app).post(url).set('Authorization', `Bearer ${issueTestToken({ userId: other.ownerId, shopId: other.shopId, tier: 'core', roles: ['owner'] })}`)
+      .send({ decision: 'recount' }).expect(404);
+  });
+});
+
+
+describe('GH-1372 Issue C generation fencing', () => {
+  async function reassignBack(f: Fixture) {
+    const old = await claimGeneration(f, f.openingTaskId);
+    await withTenant(f.shopId, trx => reassignRecountTask(trx, f.shopId, f.openingTaskId, f.ownerId, f.operatorBId));
+    await withTenant(f.shopId, trx => reassignRecountTask(trx, f.shopId, f.openingTaskId, f.ownerId, f.operatorAId));
+    return { old, current: await claimGeneration(f, f.openingTaskId) };
+  }
+  it('DP-11/12: current generation succeeds and missing or invalid generations fail closed', async () => {
+    const f = await createFixture();
+    const lineId = await addLine(f);
+    const { current } = await reassignBack(f);
+    const remove = (generation: unknown) => request(app).delete(`/api/v1/wms/recount-tasks/${f.openingTaskId}/opening-lines/${lineId}`)
+      .set('Authorization', `Bearer ${f.operatorAToken}`).send(generation === undefined ? {} : { claim_generation: generation });
+    const complete = (generation: unknown) => request(app).post(`/api/v1/wms/recount-tasks/${f.openingTaskId}/opening-complete`)
+      .set('Authorization', `Bearer ${f.operatorAToken}`).send(generation === undefined ? {} : { claim_generation: generation });
+    for (const invalid of [undefined, null, 'invalid']) {
+      for (const response of [await remove(invalid), await complete(invalid)]) {
+        expect(response.status).toBe(409);
+        expect(response.body.code).toBe('RECOUNT_OPERATION_IDENTITY_REQUIRED');
+      }
+    }
+    expect(await taskLines(f, f.openingTaskId)).toHaveLength(1);
+    expect((await remove(current)).status).toBe(200);
+    expect((await complete(current)).status).toBe(200);
+  });
+  it('DP-09: stale completion cannot settle after A to B to A', async () => {
+    const f = await createFixture();
+    const generations = await reassignBack(f);
+    const physical = () => withTenant(f.shopId, async trx => ({
+      movements: await trx('inventory_movements').where({ shop_id: f.shopId }).select('*'),
+      truth: await trx('inventory_truth').where({ shop_id: f.shopId }).select('*'),
+      units: await trx('inventory_units').where({ shop_id: f.shopId }).select('*'),
+    }));
+    const before = await physical();
+    const response = await request(app).post(`/api/v1/wms/recount-tasks/${f.openingTaskId}/opening-complete`)
+      .set('Authorization', `Bearer ${f.operatorAToken}`).send({ claim_generation: generations.old });
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe('RECOUNT_STALE_CLAIM_GENERATION');
+    expect(await taskStatus(f, f.openingTaskId)).toBe('claimed');
+    expect(await physical()).toEqual(before);
+  });
+  it('DP-10: stale removal cannot remove a selection after A to B to A', async () => {
+    const f = await createFixture();
+    const lineId = await addLine(f);
+    const generations = await reassignBack(f);
+    const response = await request(app).delete(`/api/v1/wms/recount-tasks/${f.openingTaskId}/opening-lines/${lineId}`)
+      .set('Authorization', `Bearer ${f.operatorAToken}`).send({ claim_generation: generations.old });
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe('RECOUNT_STALE_CLAIM_GENERATION');
+    expect(await taskLines(f, f.openingTaskId)).toHaveLength(1);
   });
 });

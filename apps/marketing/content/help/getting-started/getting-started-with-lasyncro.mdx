@@ -25,7 +25,7 @@ searchAliases:
   - "opening count wrong"
   - "Shopify warehouse setup"
 order: 0
-lastReviewed: "2026-12-04"
+lastReviewed: "2026-12-19"
 relatedArticles:
   - "/help/getting-started/connect-your-shopify-store"
   - "/help/warehouse/use-floor-planning"
@@ -150,16 +150,23 @@ If the review shows **Inventory setup needs attention**, some counted products a
 
 ## Correct an opening count before you sync
 
-Completing a location records its opening stock and you can't edit it afterwards — but until you sync to Shopify, you can count a location **again**. In Warehouse Operations, an owner or admin selects **Correct opening count**, chooses the location, and LaSyncro dispatches a fresh count of that one location to the operator already assigned to the opening count.
+Completing a location records its opening stock and you can't edit it afterwards — but until you sync to Shopify, you can count a location **again**. In Warehouse Operations, an owner or admin selects **Correct opening count**, then selects one location, several locations, or **Select all bins**.
+
+LaSyncro creates a fresh count for each selected location and assigns it to **you**, the person who requested the correction. When every selected location is ready, the first count opens and you work through them one at a time. If someone else should do the counting, an owner or admin can reassign a count in the usual way.
+
+If a selected location already has an open correction held by another person, or one waiting for review, LaSyncro names it and does not open the counts. Finish, review or reassign that correction, then select the locations again. Retrying never creates a second correction for the same location.
 
 What the new count means:
 
 - The quantity you enter is the **total** physically in that location, not a difference. If you first counted 3 and there are really 5, enter **5**.
-- Products you don't count again keep the quantities already recorded. To say a product is no longer there, count it and enter **0**.
-- The original count is kept as a record. Other locations are untouched.
-- The location shows as not settled until the new count is completed, so the sync waits for it.
+- Every product previously recorded in the location appears with its old quantity for you to confirm or change. To say a product is no longer there, enter **0**.
+- The old quantity is only a reference until you confirm the location.
+- The original count is kept as a record. Locations you did not select are untouched.
+- A location shows as not settled until its new count is completed, so the sync waits for it.
 
 Use it when you discover a miscount, find products that were missed, or map a stock location after the opening count began. A location mapped later has never been counted, so it appears with **never been counted** and blocks the sync: without a count, syncing would tell Shopify that location holds nothing.
+
+**If the units have labels and there are fewer of them,** LaSyncro asks you to scan each unit that is still there before it completes the location, so it removes exactly the missing ones. If you counted none, you confirm that none are there. Once you finish the scan, that quantity can't be changed. If you can't scan the units, choose **I can't scan these units**: the count goes to review and the location's stock stays as it was.
 
 **Once you have synced to Shopify, opening count is finished.** Corrections after that go through **Reconcile Inventory** instead, which publishes the change to Shopify as a correction.
 
@@ -175,7 +182,7 @@ When it can't — for example a label was printed for one of those units, or a u
 
 The card tells you why and what to do:
 
-- **Shopify can't be reached:** check your connection in **Settings → Connections**, then select **Refresh comparison**.
+- **Shopify can't be reached:** check your connection in **Settings → Connections**, then select **Refresh comparison**. If the connection shows **Authorization required** or **Connection unconfirmed**, reconnect Shopify first.
 - **The Shopify location can't be read:** check the warehouse's Shopify Location in **Settings → Warehouse**, then refresh.
 - **Some products aren't tracked at that location:** turn on inventory tracking for them in Shopify, then refresh.
 - **You aren't an owner or admin:** ask one to review and approve the sync.

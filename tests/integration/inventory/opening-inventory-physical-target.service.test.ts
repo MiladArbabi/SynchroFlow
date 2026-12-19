@@ -66,6 +66,7 @@ import {
   commitRecount,
   completeOpeningInventoryBin,
   createOpeningInventoryCohort,
+  createOpeningInventorySupplement,
   createRecountTask,
   recordCount,
   resolveOpeningInventoryStartScope,
@@ -390,11 +391,12 @@ async function countOpeningBin(
       })
     );
 
-    await withTenant(shopId, (trx) =>
+    await withTenant(shopId, async (trx) =>
       recordCount(trx, {
         shopId,
         recountTaskId,
         recountLineId: line.recount_line_id,
+        recovery: { operation_id: crypto.randomUUID(), claim_generation: String((await trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: recountTaskId }).first('claim_generation')).claim_generation) },
         countedQuantity: quantity,
         countMethod: 'bin_quantity',
         countedBy: operatorId,
@@ -403,7 +405,7 @@ async function countOpeningBin(
   }
 
   await withTenant(shopId, (trx) =>
-    completeOpeningInventoryBin(trx, shopId, recountTaskId, operatorId)
+    completeOpeningForTest(trx, shopId, recountTaskId, operatorId)
   );
 }
 
@@ -637,8 +639,8 @@ async function createSecondWarehouse(fixture: Fixture): Promise<string> {
       name: `Second warehouse ${fixture.unique}`,
       root_location_code: rootCode,
       is_default: false,
-      // Inactive so existing one-active-warehouse rules never reject it.
-      active: false,
+      // Location hierarchy validation requires an active owning warehouse.
+      active: true,
       external_location_id: null,
     });
 
@@ -996,7 +998,7 @@ async function recountBin(
   );
 
   await withTenant(shopId, (trx) =>
-    claimRecountTask(trx, shopId, created.recount_task_id, operatorId)
+    claimRecountTask(trx, shopId, created.recount_task_id, operatorId, { operation_id: crypto.randomUUID(), claim_generation: null })
   );
 
   const lines = await withTenant(shopId, (trx) =>
@@ -1011,11 +1013,12 @@ async function recountBin(
       throw new Error(`[FIXTURE] no recount quantity for ${line.lasyncro_variant_id}`);
     }
 
-    await withTenant(shopId, (trx) =>
+    await withTenant(shopId, async (trx) =>
       recordCount(trx, {
         shopId,
         recountTaskId: created.recount_task_id,
         recountLineId: line.recount_line_id,
+        recovery: { operation_id: crypto.randomUUID(), claim_generation: String((await trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: created.recount_task_id }).first('claim_generation')).claim_generation) },
         countedQuantity: quantity,
         countMethod: 'bin_quantity',
         countedBy: operatorId,
@@ -1023,8 +1026,8 @@ async function recountBin(
     );
   }
 
-  const closed = await withTenant(shopId, (trx) =>
-    closeCount(trx, shopId, created.recount_task_id, operatorId)
+  const closed = await withTenant(shopId, async (trx) =>
+    closeCount(trx, shopId, created.recount_task_id, operatorId, { operation_id: crypto.randomUUID(), claim_generation: String((await trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: created.recount_task_id }).first('claim_generation')).claim_generation) })
   );
   expect(closed.status).toBe('manual_review');
 
@@ -1636,10 +1639,37 @@ describe('GH-1179 RED-C current physical target + local readiness', () => {
     expect(await readinessReasons(f)).toEqual([]);
   });
 
-  it('C11 — the target is current truth after a real post-opening recount, not count-time or Shopify quantity', async () => {
+  it('C11 — the target is current truth after an opening correction, not count-time or Shopify quantity', async () => {
     const f = await createCountedFixture();
 
-    await recountBin(f, A1, { [f.v1]: 6, [f.v2]: 1 });
+    expect(await readTarget(f)).toEqual(expectedTarget({ [f.v1]: 5, [f.v2]: 1 }));
+    const before = await withTenant(f.shopId, async (trx) => ({
+      lines: await trx('inventory_recount_lines').where({ shop_id: f.shopId }).orderBy('recount_line_id'),
+      movements: await trx('inventory_movements').where({ shop_id: f.shopId }).orderBy('lasyncro_inventory_movement_id'),
+      units: await trx('inventory_units').where({ shop_id: f.shopId }).orderBy('id'),
+      snapshot: await trx('opening_inventory_shopify_snapshot_lines').where({ shop_id: f.shopId }).orderBy('lasyncro_variant_id'),
+    }));
+    expect(before.snapshot.find((line: any) => line.lasyncro_variant_id === f.v1).on_hand_quantity).toBe(SHOPIFY_ON_HAND_V1);
+    const correction = await withTenant(f.shopId, (trx) => createOpeningInventorySupplement(trx, {
+      shopId: f.shopId, locationCode: A1, requestedBy: f.ownerId, assignedTo: f.operatorId,
+    }));
+    await countOpeningBin(f, correction.recount_task_id, [[f.v1, 6], [f.v2, 1]]);
+    const after = await withTenant(f.shopId, async (trx) => ({
+      lines: await trx('inventory_recount_lines').where({ shop_id: f.shopId }).orderBy('recount_line_id'),
+      movements: await trx('inventory_movements').where({ shop_id: f.shopId }).orderBy('lasyncro_inventory_movement_id'),
+      units: await trx('inventory_units').where({ shop_id: f.shopId }).orderBy('id'),
+      snapshot: await trx('opening_inventory_shopify_snapshot_lines').where({ shop_id: f.shopId }).orderBy('lasyncro_variant_id'),
+    }));
+    for (const line of before.lines) expect(after.lines).toContainEqual(line);
+    for (const movement of before.movements) expect(after.movements).toContainEqual(movement);
+    for (const unit of before.units) expect(after.units).toContainEqual(unit);
+    expect(after.snapshot).toEqual(before.snapshot);
+    const added = after.movements.filter((m: any) => !before.movements.some((b: any) => b.lasyncro_inventory_movement_id === m.lasyncro_inventory_movement_id));
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({ lasyncro_variant_id: f.v1, location_code: A1, quantity_delta: 3, reference_type: 'recount_line' });
+    const addedUnits = after.units.filter((u: any) => !before.units.some((b: any) => b.id === u.id));
+    expect(addedUnits).toHaveLength(3);
+    expect(addedUnits.every((u: any) => u.lasyncro_variant_id === f.v1 && u.current_location_code === A1 && u.recount_line_id === added[0].reference_id)).toBe(true);
 
     // Opening count was V1=5; frozen Shopify on_hand was 9; current is 6 + 2.
     expect(await readTarget(f)).toEqual(
@@ -1902,3 +1932,9 @@ describe('GH-1179 RED-C current physical target + local readiness', () => {
     expect(await readinessReasons(f)).toEqual([]);
   });
 });
+
+// Existing settlement contracts exercise the current claim generation.
+async function completeOpeningForTest(trx: any, shopId: number, taskId: string, userId: number) {
+  const task = await trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: taskId }).first('claim_generation');
+  return completeOpeningInventoryBin(trx, shopId, taskId, userId, task?.claim_generation ?? '00000000-0000-4000-8000-000000000000');
+}

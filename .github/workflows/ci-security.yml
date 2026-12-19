@@ -419,7 +419,7 @@ jobs:
           # Synthetic, CI-only executor credential; valid only inside this
           # job's disposable service cluster.
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
-        run: npm run test:integration -- --testPathPatterns 'gh1101-connection-state|gh1101-manual-recovery|auth-admission-01\.db|suppliers/po-create-gh1262-s1|suppliers/purchase-order-display-number-1109|wms/receive-outstanding-gh1245|wms/receive-line-recount-s8c5|wms/receive-recoverable-foundation-0224-migration-safety|wms/receive-delivery-accounting-0208-migration-safety|wms/receive-barcode-readiness-1085|wms/stow-receive-lineage-contract|wms/receive-finalization-held-0225-migration-safety|wms/receive-grouped-reconciliation-gh1241-s3b|wms/receive-held-custody-0226-migration-safety|wms/receive-held-recovery-0227-migration-safety|wms/shopify-recovery-inventory-sync-0228-migration-safety|inventory/opening-inventory-cutover-persistence\.migration|inventory/opening-inventory-cutover-generation-persistence\.migration|inventory/opening-inventory-cutover-shop-gid-migration-safety|inventory/opening-inventory-cutover-execution-persistence\.migration'
+        run: npm run test:integration -- --testPathPatterns 'gh1101-connection-state|gh1101-manual-recovery|auth-admission-01\.db|suppliers/po-create-gh1262-s1|suppliers/purchase-order-display-number-1109|wms/receive-outstanding-gh1245|wms/receive-line-recount-s8c5|wms/receive-recoverable-foundation-0224-migration-safety|wms/receive-delivery-accounting-0208-migration-safety|wms/receive-barcode-readiness-1085|wms/stow-receive-lineage-contract|wms/receive-finalization-held-0225-migration-safety|wms/receive-grouped-reconciliation-gh1241-s3b|wms/receive-held-custody-0226-migration-safety|wms/receive-held-recovery-0227-migration-safety|wms/shopify-recovery-inventory-sync-0228-migration-safety|inventory/gh1372-opening-supplement\.migration\.test\.ts$|inventory/opening-inventory-cutover-persistence\.migration|inventory/opening-inventory-cutover-generation-persistence\.migration|inventory/opening-inventory-cutover-shop-gid-migration-safety|inventory/opening-inventory-cutover-execution-persistence\.migration'
 
       # S4-2 held-unit safety commits held/discarded fixtures, which the 0224
       # rollback guard rightly treats as persisted recovery evidence. It runs in
@@ -615,7 +615,7 @@ jobs:
         run: |
           set -euo pipefail
           npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns '(tests/unit/backend/wms/pack-exception-cycle-foundation\.test\.ts|tests/unit/backend/wms/problem-bin-quarantine-gate\.test\.ts|tests/unit/backend/wms/problem-bin-registration-boundaries\.test\.ts|tests/unit/backend/workers/registered-worker-lifecycle\.test\.ts)$'
-          npm run test:integration -- --testPathPatterns '(tests/integration/wms/free-stow\.rc02\.test\.ts|tests/integration/wms/pack-ui-integration-001\.test\.ts|tests/integration/wms/recount-multi-location\.test\.ts|tests/integration/wms/shopify-recount-correction-dispatch-rc04\.test\.ts|tests/integration/wms/warehouse-role-boundaries-gh1222\.test\.ts)$'
+          npm run test:integration -- --testPathPatterns '(tests/integration/wms/free-stow\.rc02\.test\.ts|tests/integration/wms/pack-ui-integration-001\.test\.ts|tests/integration/wms/recount-multi-location\.test\.ts|tests/integration/wms/shopify-recount-correction-dispatch-rc04\.test\.ts|tests/integration/wms/warehouse-role-boundaries-gh1222\.test\.ts|tests/integration/wms/opening-inventory-replay-lifecycle-s4a\.test\.ts|tests/integration/wms/recount-integrity-rc04\.test\.ts|tests/integration/wms/recount-operation-recovery-rc1330\.test\.ts)$'
 
       - name: Run Shopify privacy security contracts
         if: steps.live-rls.outcome == 'success' && !cancelled()
@@ -730,7 +730,7 @@ jobs:
           # Synthetic, CI-only executor credential; valid only inside this
           # job's disposable service cluster.
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
-        run: npm run test:integration -- --testPathPatterns 'inventory/opening-inventory-cutover\.service|inventory/opening-inventory-cutover-(ambiguity-recovery|continuation|execution|final-convergence|generation|modern-route|orchestration|regeneration)\.service|inventory/shopify-opening-inventory-cutover\.executor|inventory/shopify-recovery-inventory-sync-i4\.cutover|wms/stow-shopify-push-trigger-contract|wms/stow-inventory-credit-enqueue\.contract'
+        run: npm run test:integration -- --testPathPatterns 'inventory/opening-inventory-cutover\.service|inventory/opening-inventory-cutover-(ambiguity-recovery|continuation|execution|final-convergence|generation|modern-route|orchestration|regeneration)\.service|inventory/shopify-opening-inventory-cutover\.executor|inventory/shopify-recovery-inventory-sync-i4\.cutover|wms/stow-shopify-push-trigger-contract|wms/stow-inventory-credit-enqueue\.contract|inventory/gh1372-opening-recovery\.red\.test\.ts$|wms/opening-inventory-http-1164\.test\.ts$'
 
       - *restore-network
 

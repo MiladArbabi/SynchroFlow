@@ -268,6 +268,22 @@ describe('Settings → Connections', () => {
     expect(SETTINGS_TABS[1].id).toBe('connections');
   });
 
+  it('shows unconfirmed connectivity and permits authorized reconnect', async () => {
+    mockGet.mockResolvedValue({ data: status('CONNECTION_UNCONFIRMED' as ShopifyConnectionState) });
+    renderPage();
+    expect(await screen.findByText('Connection unconfirmed')).toBeInTheDocument();
+    expect(screen.getByText(/could not confirm your Shopify connection/i)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Reconnect Shopify' })).toBeInTheDocument();
+  });
+
+  it('does not offer reconnect without connection management permission', async () => {
+    mockGet.mockResolvedValue({ data: status('CONNECTION_UNCONFIRMED' as ShopifyConnectionState) });
+    mockGetPermissions.mockRejectedValue({ response: { status: 403, data: { error: 'ACTION_FORBIDDEN' } } });
+    renderPage();
+    expect(await screen.findByText('You don’t have permission to manage this connection.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reconnect Shopify' })).not.toBeInTheDocument();
+  });
+
   it('prioritizes reconnect over failed-sync recovery', async () => {
     mockGet.mockResolvedValue({ data: status('REAUTH_REQUIRED', { status: 'FAILED' }) });
     renderPage();

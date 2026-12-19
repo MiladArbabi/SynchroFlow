@@ -163,7 +163,7 @@ describe('GRILL-03A — authenticated identity authority', () => {
   });
 
   it('GET uses req.user shopId only, ignoring forged query identity', async () => {
-    viewMock.mockResolvedValue({ progress: {}, cutover: null, shopify_synced_at: null });
+    viewMock.mockResolvedValue({ progress: { all_bins_settled: true }, cutover: null, shopify_synced_at: null });
 
     await request(buildApp())
       .get('/opening-inventory/progress')
@@ -275,6 +275,16 @@ describe('GRILL-03C/D/E — stable service error mapping', () => {
 });
 
 describe('GRILL-03F — GET returns canonical progress + cutover status + synced marker', () => {
+  it('reports wrapped credential rejection as unavailable without a comparison token', async () => {
+    viewMock.mockResolvedValue({ progress: { all_bins_settled: true }, cutover: null, shopify_synced_at: null });
+    (getOpeningInventoryPublicationPreview as jest.Mock).mockRejectedValueOnce(
+      new Error('[OPENING_START_SHOPIFY_FAILED] SHOPIFY_CREDENTIAL_PROVIDER_REJECTED: secret-detail'));
+    const res = await request(buildApp()).get('/opening-inventory/progress').expect(200);
+    expect(res.body.comparison).toEqual({ status: 'unavailable', reason: 'OPENING_CUTOVER_SHOPIFY', token: null, resume: false, lines: [] });
+    expect(JSON.stringify(res.body)).not.toContain('secret-detail');
+    expect(generationMock).not.toHaveBeenCalled();
+  });
+
   it('passes the service view through unchanged', async () => {
     const view = {
       progress: {
@@ -337,6 +347,14 @@ describe('GRILL-03H/03I — shared public error classifier (POST + GET read mode
     expect(result.message.length).toBeGreaterThan(0);
     expect(JSON.stringify(result)).not.toContain('secret-provider-detail');
     expect(result.message).not.toContain('[OPENING_CUTOVER_SHOPIFY]');
+  });
+
+  it('classifies a wrapped credential rejection as actionable Shopify unavailability without leaking detail', () => {
+    const result = classifyOpeningInventoryCutoverError(
+      new Error('[OPENING_START_SHOPIFY_FAILED] SHOPIFY_CREDENTIAL_PROVIDER_REJECTED: secret-provider-detail')
+    );
+    expect(result.code).toBe('OPENING_CUTOVER_SHOPIFY');
+    expect(JSON.stringify(result)).not.toContain('secret-provider-detail');
   });
 
   it('OPENING_CUTOVER_EXECUTE => fixed public message', () => {

@@ -1,5 +1,5 @@
 import { buildOpeningInventoryPhysicalTarget, resolveOpeningInventoryParticipatingWarehouse } from './openingInventoryPhysicalTarget.service.js';
-import { recountRecoveryFailure, executeRecountOperation, recountOperationRequest, recountFinishAcknowledgement, type RecountOperationIdentity } from './recountOperationRecovery.service.js';
+import { assertRecountClaimGeneration, recountRecoveryFailure, executeRecountOperation, recountOperationRequest, recountFinishAcknowledgement, type RecountOperationIdentity } from './recountOperationRecovery.service.js';
 import { lockLocationHierarchy } from '../inventory/locationHierarchy.service.js';
 import { assertRecountLocationsEligible } from '../inventory/locationLifecycleEligibility.service.js';
 import { Knex } from 'knex';
@@ -1237,6 +1237,13 @@ export interface OpeningInventorySupplement {
   supplements_task_id: string | null;
   location_code: string;
   replayed: boolean;
+  /**
+   * Authoritative ownership of the (new or replayed) open task, so a caller can
+   * surface a conflict instead of guessing. Replay never changes ownership.
+   */
+  status: string;
+  assigned_to: number | null;
+  claimed_by: number | null;
 }
 
 /**
@@ -1364,7 +1371,7 @@ export async function createOpeningInventorySupplement(
       scope_location_code: locationCode,
     })
     .forUpdate()
-    .select('recount_task_id', 'status', 'supplements_task_id');
+    .select('recount_task_id', 'status', 'supplements_task_id', 'assigned_to', 'claimed_by');
 
   const open = binTasks.find((task: any) => task.status !== 'committed');
   if (open) {
@@ -1373,6 +1380,9 @@ export async function createOpeningInventorySupplement(
       supplements_task_id: open.supplements_task_id ? String(open.supplements_task_id) : null,
       location_code: locationCode,
       replayed: true,
+      status: String(open.status),
+      assigned_to: open.assigned_to === null || open.assigned_to === undefined ? null : Number(open.assigned_to),
+      claimed_by: open.claimed_by === null || open.claimed_by === undefined ? null : Number(open.claimed_by),
     };
   }
 
@@ -1389,7 +1399,7 @@ export async function createOpeningInventorySupplement(
       .first('role');
     if (!assignee || !(await isActionAllowed(shopId, 'wms:recount:count', assignee.role))) {
       throw new OpeningSupplementRefusal(
-        OPENING_SUPPLEMENT_FORBIDDEN,
+        'OPENING_SUPPLEMENT_ASSIGNEE_INVALID',
         'The assignee cannot count inventory',
         422
       );
@@ -1442,6 +1452,9 @@ export async function createOpeningInventorySupplement(
     supplements_task_id: supplementsTaskId,
     location_code: locationCode,
     replayed: false,
+    status: 'dispatched',
+    assigned_to: params.assignedTo ?? null,
+    claimed_by: null,
   };
 }
 
@@ -1953,7 +1966,7 @@ export async function addOpeningInventoryRecountLine(
  */
 export async function removeOpeningInventoryRecountLine(
   trx: Knex.Transaction,
-  params: { shopId: number; recountTaskId: string; recountLineId: string; removedBy: number }
+  params: { shopId: number; recountTaskId: string; recountLineId: string; removedBy: number; claimGeneration: unknown }
 ): Promise<{ recount_line_id: string; removed: true }> {
   const { shopId, recountTaskId, recountLineId, removedBy } = params;
   const refuse = (reason: string): never => {
@@ -1963,7 +1976,7 @@ export async function removeOpeningInventoryRecountLine(
   await lockLocationHierarchy(trx, shopId);
   const task = await trx('inventory_recount_tasks')
     .where({ shop_id: shopId, recount_task_id: recountTaskId })
-    .select('purpose', 'status', 'claimed_by')
+    .select('purpose', 'status', 'claimed_by', 'claim_generation')
     .forUpdate()
     .first();
 
@@ -1971,6 +1984,7 @@ export async function removeOpeningInventoryRecountLine(
   if (task.purpose !== 'opening_inventory') refuse('Task is not an opening_inventory task');
   if (!['claimed', 'counting'].includes(task.status)) refuse(`Task not countable in status: ${task.status}`);
   if (task.claimed_by !== removedBy) refuse('Task owned by a different operator');
+  assertRecountClaimGeneration(task, params.claimGeneration);
 
   const scope = { shop_id: shopId, recount_task_id: recountTaskId };
   const line = await trx('inventory_recount_lines')
@@ -2008,6 +2022,12 @@ export interface CompleteOpeningInventoryBinResult {
   contested: number;
   findings: number;
   preexisting_canonical_signals: number;
+  /**
+   * Previously settled variants with no explicit observation (zero included).
+   * Present only when a supplemental correction was refused for omission;
+   * nothing is written and the task stays open so the merchant can resolve it.
+   */
+  omitted_variant_ids?: string[];
 }
 
 /**
@@ -2059,7 +2079,7 @@ async function proveSystemUnboundOpeningCohort(
   variantId: string,
   locationCode: string,
   onHand: number
-): Promise<{ cohort: OpeningCohortMember[] } | { refusal: string }> {
+): Promise<{ cohort: OpeningCohortMember[] } | { refusal: string; cohort?: OpeningCohortMember[] }> {
   const units = await trx('inventory_units')
     .where({
       shop_id: shopId,
@@ -2094,8 +2114,6 @@ async function proveSystemUnboundOpeningCohort(
       unit.recount_line_id === null ||
       unit.receive_job_line_id !== null ||
       unit.identity_unverified !== false ||
-      unit.label_printed_at !== null ||
-      Number(unit.reprint_count ?? 0) !== 0 ||
       unit.held_placed_at !== null ||
       unit.quarantined_from_location !== null ||
       unit.quarantined_from_status !== null
@@ -2141,10 +2159,6 @@ async function proveSystemUnboundOpeningCohort(
     }
   }
 
-  if (labelled) {
-    return { refusal: 'OPENING_SUPPLEMENT_COHORT_LABEL_ISSUED' };
-  }
-
   const individualLineage = await trx('inventory_movements')
     .where({ shop_id: shopId, reference_type: 'inventory_unit' })
     .whereIn('reference_id', unitIds)
@@ -2179,66 +2193,117 @@ async function proveSystemUnboundOpeningCohort(
     return { refusal: 'OPENING_SUPPLEMENT_COHORT_LEDGER_MISMATCH' };
   }
 
-  return {
-    cohort: units.map((unit: any) => ({
-      id: String(unit.id),
-      lasyncro_unit_id: String(unit.lasyncro_unit_id),
-      recount_line_id: String(unit.recount_line_id),
-    })),
-  };
+  const cohort = units.map((unit: any) => ({
+    id: String(unit.id),
+    lasyncro_unit_id: String(unit.lasyncro_unit_id),
+    recount_line_id: String(unit.recount_line_id),
+  }));
+
+  // Label verdict LAST: it is the only refusal a sealed scan can resolve, so
+  // every other proof must already have passed.
+  if (labelled || units.some((unit: any) =>
+    unit.label_printed_at !== null || Number(unit.reprint_count ?? 0) !== 0)) {
+    return { refusal: 'OPENING_SUPPLEMENT_COHORT_LABEL_ISSUED', cohort };
+  }
+
+  return { cohort };
 }
 
-export async function recordOpeningSupplementUnitScan(
+type OpeningCaptureActor = { shopId: number; recountLineId: string; claimGeneration: string };
+
+/**
+ * Identity capture is claimant work on an open correction line: same locks as
+ * settlement, then line, then task. A replaced line is never captured.
+ */
+async function lockOpeningCaptureLine(
   trx: Knex.Transaction,
-  params: { shopId: number; recountLineId: string; scannedValue: string; scannedBy: number }
-): Promise<{ scanned_units: number }> {
-  const { shopId, recountLineId, scannedValue, scannedBy } = params;
-
-  if (!String(scannedValue).startsWith('LSU-')) {
-    throw new Error('OPENING_SCAN_NOT_A_UNIT: scanned value is not a unit barcode');
-  }
-
-  const unit = await resolveUnitBarcode(trx, shopId, String(scannedValue));
-  if (!unit) {
-    throw new Error('OPENING_SCAN_UNRESOLVED: no unit for scanned barcode');
-  }
+  { shopId, recountLineId, claimGeneration }: OpeningCaptureActor,
+  actorId: number
+) {
+  const refuse = (code: string, message: string, status = 409): never => {
+    throw new OpeningSupplementRefusal(code, message, status);
+  };
 
   await lockLocationHierarchy(trx, shopId);
   await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), ?)', ['opening_inventory_cutover', shopId]);
 
   const line = await trx('inventory_recount_lines')
     .where({ shop_id: shopId, recount_line_id: recountLineId })
-    .select('recount_task_id', 'lasyncro_variant_id', 'location_code')
+    .select('recount_task_id', 'lasyncro_variant_id', 'location_code', 'counted_quantity')
     .forUpdate()
     .first();
-
-  if (!line) {
-    throw new Error('OPENING_SCAN_CAPTURE_REQUIRED: recount line not found');
-  }
+  if (!line) refuse('OPENING_SCAN_CAPTURE_REQUIRED', 'recount line not found', 404);
 
   const task = await trx('inventory_recount_tasks')
     .where({ shop_id: shopId, recount_task_id: line.recount_task_id })
-    .select('purpose', 'supplements_task_id')
+    .select('purpose', 'status', 'supplements_task_id', 'claimed_by', 'claim_generation')
     .forUpdate()
     .first();
-
-  if (!task || String(task.purpose) !== 'opening_inventory') {
-    throw new Error('OPENING_SCAN_CAPTURE_REQUIRED: task is not an opening inventory task');
+  if (!task || task.purpose !== 'opening_inventory' || !task.supplements_task_id) {
+    refuse('OPENING_SCAN_CAPTURE_REQUIRED', 'not an opening count correction');
+  }
+  if (!['claimed', 'counting'].includes(task.status)) {
+    refuse('OPENING_SCAN_TASK_CLOSED', 'this correction is not being counted');
+  }
+  if (task.claimed_by !== actorId) {
+    refuse('OPENING_SCAN_NOT_CLAIMANT', 'this count is owned by a different operator', 403);
+  }
+  if (String(task.claim_generation) !== String(claimGeneration)) {
+    refuse('OPENING_SCAN_STALE_CLAIM', 'count ownership changed');
+  }
+  if (await trx('inventory_recount_lines')
+    .where({ shop_id: shopId, recount_of_line_id: recountLineId }).first('recount_line_id')) {
+    refuse('OPENING_SCAN_LINE_REPLACED', 'this count was corrected');
   }
 
+  return { line, task };
+}
+
+async function openOpeningCapture(
+  trx: Knex.Transaction, shopId: number, recountLineId: string, actorId: number,
+  line: any, task: any
+): Promise<void> {
   await trx('opening_supplement_identity_captures')
     .insert({
       shop_id: shopId,
       recount_line_id: recountLineId,
       capture_id: uuidv5(`${shopId}:${recountLineId}:capture`, RECOUNT_NAMESPACE),
       recount_task_id: line.recount_task_id,
-      supplements_task_id: task.supplements_task_id ?? line.recount_task_id,
+      supplements_task_id: task.supplements_task_id,
       lasyncro_variant_id: line.lasyncro_variant_id,
       location_code: line.location_code,
-      opened_by: scannedBy,
+      opened_by: actorId,
     })
     .onConflict(['shop_id', 'recount_line_id'])
     .ignore();
+}
+
+export async function recordOpeningSupplementUnitScan(
+  trx: Knex.Transaction,
+  params: OpeningCaptureActor & { scannedValue: string; scannedBy: number }
+): Promise<{ scanned_units: number }> {
+  const { shopId, recountLineId, scannedValue, scannedBy } = params;
+
+  if (!String(scannedValue).startsWith('LSU-')) {
+    throw new OpeningSupplementRefusal('OPENING_SCAN_NOT_A_UNIT', 'scanned value is not a unit barcode', 422);
+  }
+
+  const { line, task } = await lockOpeningCaptureLine(trx, params, scannedBy);
+
+  const unit = await resolveUnitBarcode(trx, shopId, String(scannedValue));
+  if (!unit) {
+    throw new OpeningSupplementRefusal('OPENING_SCAN_UNRESOLVED', 'no unit for scanned barcode', 404);
+  }
+  if (String(unit.lasyncro_variant_id) !== String(line.lasyncro_variant_id)
+    || unit.current_location_code !== line.location_code) {
+    throw new OpeningSupplementRefusal('OPENING_SCAN_UNIT_NOT_AT_BIN', 'that unit is not this product at this bin');
+  }
+  if (await trx('opening_supplement_identity_captures')
+    .where({ shop_id: shopId, recount_line_id: recountLineId }).whereNotNull('sealed_at').first('recount_line_id')) {
+    throw new OpeningSupplementRefusal('OPENING_SCAN_CAPTURE_SEALED', 'scanning was already finished');
+  }
+
+  await openOpeningCapture(trx, shopId, recountLineId, scannedBy, line, task);
 
   await trx('opening_supplement_identity_scans')
     .insert({
@@ -2262,12 +2327,17 @@ export async function recordOpeningSupplementUnitScan(
 
 export async function sealOpeningSupplementIdentityCapture(
   trx: Knex.Transaction,
-  params: { shopId: number; recountLineId: string; declaredBy: number }
+  params: OpeningCaptureActor & { declaredBy: number }
 ): Promise<{ scanned_units: number }> {
   const { shopId, recountLineId, declaredBy } = params;
 
-  await lockLocationHierarchy(trx, shopId);
-  await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), ?)', ['opening_inventory_cutover', shopId]);
+  const { line, task } = await lockOpeningCaptureLine(trx, params, declaredBy);
+  const counted = line.counted_quantity === null ? null : Number(line.counted_quantity);
+
+  // A counted zero has nothing to scan: the declaration itself opens the capture.
+  if (counted === 0) {
+    await openOpeningCapture(trx, shopId, recountLineId, declaredBy, line, task);
+  }
 
   const capture = await trx('opening_supplement_identity_captures')
     .where({ shop_id: shopId, recount_line_id: recountLineId })
@@ -2275,22 +2345,21 @@ export async function sealOpeningSupplementIdentityCapture(
     .first();
 
   if (!capture) {
-    throw new Error('OPENING_SCAN_CAPTURE_REQUIRED: no identity capture for this line');
-  }
-
-  if (capture.sealed_at) {
-    const count = await trx('opening_supplement_identity_scans')
-      .where({ shop_id: shopId, recount_line_id: recountLineId })
-      .count<{ count: string }>('* as count')
-      .first();
-    return { scanned_units: Number(count?.count ?? 0) };
+    throw new OpeningSupplementRefusal('OPENING_SCAN_CAPTURE_REQUIRED', 'no identity capture for this line');
   }
 
   const scans = await trx('opening_supplement_identity_scans')
     .where({ shop_id: shopId, recount_line_id: recountLineId })
     .select('unit_id');
-
   const distinctScannedCount = new Set(scans.map((scan) => scan.unit_id)).size;
+
+  if (capture.sealed_at) return { scanned_units: distinctScannedCount };
+
+  // Refused before sealing, so a short or extra scan stays correctable.
+  if (distinctScannedCount !== counted) {
+    throw new OpeningSupplementRefusal(
+      'OPENING_SCAN_COUNT_MISMATCH', 'the units scanned do not match the counted quantity');
+  }
 
   // Freeze every physically present, custody-clean unit at this bin for this
   // variant — not merely the scanned ones. Label issuance is EXPECTED here
@@ -2316,25 +2385,28 @@ export async function sealOpeningSupplementIdentityCapture(
   const frozenUnitIds = eligibleUnits.map(String);
   const frozenFingerprint = uuidv5([...frozenUnitIds].sort().join('|'), RECOUNT_NAMESPACE);
 
-  // Origin line IDs include this supplemental line plus any lines on the
-  // original (preceding) task for this variant/bin. The DB retirement guard
-  // requires the retiring unit's recount_line_id to appear here, and units
-  // created during the initial settlement carry the original line's id.
-  const supplementalTask = await trx('inventory_recount_tasks')
-    .where({ shop_id: shopId, recount_task_id: capture.recount_task_id })
-    .first('supplements_task_id');
-  let originLineIds: string[] = [recountLineId];
-  if (supplementalTask?.supplements_task_id) {
-    const originalLines = await trx('inventory_recount_lines')
-      .where({
-        shop_id: shopId,
-        recount_task_id: supplementalTask.supplements_task_id,
-        lasyncro_variant_id: capture.lasyncro_variant_id,
-        location_code: capture.location_code,
-      })
-      .pluck('recount_line_id');
-    originLineIds = [...new Set([...originLineIds, ...originalLines.map(String)])];
-  }
+  // Origin line IDs are this line plus this variant/bin's lines on every task
+  // the correction supplements. The DB retirement guard requires the retiring
+  // unit's recount_line_id to appear here.
+  // The whole correction chain: a unit keeps the line that created it, which
+  // may be several corrections back.
+  const earlier = await trx.raw(
+    `WITH RECURSIVE chain AS (
+       SELECT supplements_task_id AS task_id FROM inventory_recount_tasks
+        WHERE shop_id = ? AND recount_task_id = ?
+       UNION
+       SELECT t.supplements_task_id FROM inventory_recount_tasks t
+         JOIN chain c ON t.recount_task_id = c.task_id
+        WHERE t.shop_id = ?
+     )
+     SELECT l.recount_line_id FROM inventory_recount_lines l
+       JOIN chain c ON l.recount_task_id = c.task_id
+      WHERE l.shop_id = ? AND l.lasyncro_variant_id = ? AND l.location_code = ?`,
+    [shopId, capture.recount_task_id, shopId, shopId, capture.lasyncro_variant_id, capture.location_code]
+  );
+  const originLineIds = [...new Set([
+    recountLineId, ...earlier.rows.map((row: any) => String(row.recount_line_id)),
+  ])];
 
   await trx('opening_supplement_identity_captures')
     .where({ shop_id: shopId, recount_line_id: recountLineId })
@@ -2359,6 +2431,45 @@ export async function sealOpeningSupplementIdentityCapture(
  * Uncounted variants are untouched. Originals stay immutable. Replay is exact:
  * every write is keyed by this supplemental line.
  */
+/** Variants with non-zero settled truth, or stowed units, at one bin. */
+async function readSettledBinVariantIds(
+  trx: Knex.Transaction,
+  shopId: number,
+  locationCode: string
+): Promise<string[]> {
+  const truth = await trx('inventory_truth')
+    .where({ shop_id: shopId, location_code: locationCode })
+    .whereNot('on_hand_quantity', 0)
+    .pluck('lasyncro_variant_id');
+  const units = await trx('inventory_units')
+    .where({ shop_id: shopId, current_location_code: locationCode, status: 'stowed' })
+    .distinct('lasyncro_variant_id')
+    .pluck('lasyncro_variant_id');
+  return [...new Set([...truth, ...units].map(String))].sort();
+}
+
+async function hasNonOpeningFootprint(
+  trx: Knex.Transaction, shopId: number, variantId: string
+): Promise<boolean> {
+  const scope = { shop_id: shopId, lasyncro_variant_id: variantId };
+  // Stock no opening unit accounts for (staging or other aggregate quantity).
+  const unaccounted = await trx('inventory_truth as t')
+    .where({ 't.shop_id': shopId, 't.lasyncro_variant_id': variantId })
+    .whereRaw(`t.on_hand_quantity > (
+      SELECT COUNT(*) FROM inventory_units u
+       WHERE u.shop_id = t.shop_id AND u.lasyncro_variant_id = t.lasyncro_variant_id
+         AND u.current_location_code = t.location_code
+         AND u.status = 'stowed' AND u.recount_line_id IS NOT NULL)`)
+    .first('t.location_code');
+  if (unaccounted) return true;
+  return Boolean(
+    await trx('receive_job_lines').where(scope).where('quantity_accepted', '>', 0).first('receive_job_line_id')
+    || await trx('inventory_units').where(scope).whereNull('recount_line_id').first('id')
+    || await trx('inventory_movements').where({ ...scope, reference_type: 'inventory_unit' })
+      .first('lasyncro_inventory_movement_id')
+  );
+}
+
 async function settleOpeningSupplement(
   trx: Knex.Transaction,
   input: SupplementSettlementInput
@@ -2409,6 +2520,34 @@ type Plan = {
 
   const plans: Plan[] = [];
 
+  // Every previously settled variant at this bin must carry an explicit
+  // observation (a quantity or an explicit zero). Settled quantities are
+  // reference values, never implicit observations, and an omitted variant is
+  // never silently kept or removed. Nothing is written; the task stays open.
+  const settledVariantIds = await readSettledBinVariantIds(trx, shopId, locationCode);
+  const observedVariantIds = new Set(
+    activeLines
+      .filter((line: any) => line.counted_quantity !== null)
+      .map((line: any) => String(line.lasyncro_variant_id))
+  );
+  const omittedVariantIds = settledVariantIds.filter((id) => !observedVariantIds.has(id));
+  if (omittedVariantIds.length > 0) {
+    console.info('[OPENING_SUPPLEMENT_OMITTED_VARIANTS]', {
+      shopId, recountTaskId, locationCode, omitted: omittedVariantIds.length,
+    });
+    return {
+      status: 'manual_review',
+      movements: 0,
+      units: 0,
+      unresolved: 0,
+      skipped: 0,
+      contested: 0,
+      findings: 0,
+      preexisting_canonical_signals: 0,
+      omitted_variant_ids: omittedVariantIds,
+    };
+  }
+
   // PROOF PASS — nothing is written until every line is proven. A single
   // unprovable line leaves the whole bin unchanged and under manual review.
   for (const line of activeLines) {
@@ -2436,11 +2575,16 @@ type Plan = {
 
     const evidence = await readRepresentationEvidence(trx, shopId, line, allLineIds);
     const representation = classifyRepresentation(evidence);
+    // A destination bin with no on-hand and no unit located here is certain
+    // regardless of where else this variant is labelled: a redistribution into
+    // a previously empty bin is a plain increase here (the other bin's own
+    // settlement carries its own cohort proof).
+    // An increase is only that certain while the variant's other footprint is
+    // opening-count lineage: received or staged stock could be these same items.
     const emptyAggregate =
-      representation.class === 'aggregate_unverified' &&
       evidence.onHand === 0 &&
       evidence.unitsHere.length === 0 &&
-      !evidence.labelledFootprint;
+      (delta === 0 || (delta > 0 && !(await hasNonOpeningFootprint(trx, shopId, variantId))));
 
     if (
       representation.code &&
@@ -2527,6 +2671,23 @@ type Plan = {
           return openingSupplementManualReview(trx, {
             shopId, recountTaskId, locationCode, supplementsTaskId, userId,
             reason: 'OPENING_SUPPLEMENT_SCAN_COUNT_MISMATCH',
+            investigation: {
+              recountLineId: String(line.recount_line_id),
+              variantId,
+              shortfall: onHand - counted,
+            },
+          });
+        }
+
+        // The sealed set must still BE the cohort at this bin, and the scan a
+        // subset of it, so exactly `onHand - counted` identities are absent.
+        const current = new Set((proof.cohort ?? []).map((member) => member.id));
+        if (current.size !== frozen.size
+          || [...frozen].some((id) => !current.has(id))
+          || [...scanned].some((id) => !current.has(id))) {
+          return openingSupplementManualReview(trx, {
+            shopId, recountTaskId, locationCode, supplementsTaskId, userId,
+            reason: 'OPENING_SUPPLEMENT_COHORT_CHANGED',
             investigation: {
               recountLineId: String(line.recount_line_id),
               variantId,
@@ -2741,6 +2902,21 @@ type Plan = {
       updated_at: settledAt,
     });
 
+  // GH-1372: every line is now proven, so the identity questions this
+  // correction raised are answered. Nothing else is touched: no stock, hold,
+  // or incident from another count or source.
+  await trx('problem_center_tasks')
+    .where({ shop_id: shopId, source: 'count', exception_type: 'opening_cohort_identity' })
+    .whereIn('source_exception_id', allLineIds)
+    .whereIn('status', ['open', 'investigating'])
+    .update({
+      status: 'resolved',
+      resolution_action: 'opening_correction_settled',
+      resolved_by: userId,
+      resolved_at: settledAt,
+      updated_at: settledAt,
+    });
+
   await writeAuditLog(trx, {
     shopId,
     operatorId: userId,
@@ -2896,7 +3072,8 @@ export async function completeOpeningInventoryBin(
   trx: Knex.Transaction,
   shopId: number,
   recountTaskId: string,
-  userId: number
+  userId: number,
+  claimGeneration: unknown
 ): Promise<CompleteOpeningInventoryBinResult> {
   await lockLocationHierarchy(trx, shopId);
   await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), ?)', ['opening_inventory_cutover', shopId]);
@@ -2910,7 +3087,8 @@ export async function completeOpeningInventoryBin(
       'status',
       'claimed_by',
       'scope_location_code',
-      'supplements_task_id'
+      'supplements_task_id',
+      'claim_generation'
     )
     .forUpdate()
     .first();
@@ -2932,6 +3110,7 @@ export async function completeOpeningInventoryBin(
       '[OPENING_RECOUNT_COMPLETE] Task owned by a different operator'
     );
   }
+  assertRecountClaimGeneration(task, claimGeneration);
 
   const allLines = await trx('inventory_recount_lines')
     .where({
@@ -3049,11 +3228,20 @@ export async function completeOpeningInventoryBin(
       Number(line.window_delta) !== 0
   ).length;
 
+  const acknowledged = task.supplements_task_id
+    ? (await trx('operator_audit_log')
+        .where({ shop_id: shopId, entity_type: 'recount_task', entity_id: recountTaskId,
+          action_type: 'opening_inventory_supplement' })
+        .pluck('metadata'))
+      .flatMap((m: any) => (typeof m === 'string' ? JSON.parse(m) : m)?.acknowledgedFindingIds ?? [])
+    : [];
+
   const findingCount = await trx('inventory_recount_findings')
     .where({
       shop_id: shopId,
       recount_task_id: recountTaskId,
     })
+    .whereNotIn('recount_finding_id', acknowledged)
     .count<{ count: string }>('* as count')
     .first();
 
@@ -3451,7 +3639,7 @@ export async function getOperatorLines(
 ): Promise<any[]> {
   const task = await trx('inventory_recount_tasks')
     .where({ shop_id: shopId, recount_task_id: recountTaskId })
-    .select('recount_task_id', 'purpose')
+    .select('recount_task_id', 'purpose', 'status', 'scope_location_code', 'supplements_task_id')
     .first();
   if (!task) throw new Error(`[RECOUNT_LINES] Task not found: ${recountTaskId}`);
 
@@ -3469,7 +3657,7 @@ export async function getOperatorLines(
    * Lexicographic location_code put A-10 before A-2 once a lane exceeded
    * nine bins.
    */
-  return trx('inventory_recount_lines as l')
+  const observed: any[] = await trx('inventory_recount_lines as l')
     .leftJoin('variants as v', 'v.lasyncro_variant_id', 'l.lasyncro_variant_id')
     .leftJoin('products as p', 'p.lasyncro_product_id', 'v.lasyncro_product_id')
     .leftJoin('warehouse_locations as wl', function () {
@@ -3495,6 +3683,11 @@ export async function getOperatorLines(
       'v.sku',
       'v.image_url',
       'p.title as product_title',
+      ...(task.purpose === 'opening_inventory' ? [trx.raw(`(? AND l.counted_at IS NULL AND l.counted_quantity IS NULL
+        AND l.skipped_at IS NULL AND l.skip_reason IS NULL AND l.recount_of_line_id IS NULL
+        AND l.expected_quantity = 0 AND NOT EXISTS (SELECT 1 FROM inventory_recount_findings f
+          WHERE f.shop_id = l.shop_id AND f.recount_task_id = l.recount_task_id
+            AND f.recount_line_id = l.recount_line_id)) AS removal_eligible`, [['claimed', 'counting'].includes(String(task.status))])] : []),
     )
     .orderByRaw(`
       COALESCE(lane.position_y, 9999) ASC,
@@ -3503,6 +3696,103 @@ export async function getOperatorLines(
       COALESCE(wl.position_y, 9999) ASC,
       l.location_code ASC
     `);
+
+  // Correction of a settled bin: expose the authoritative previously settled
+  // variant/bin quantities as REFERENCE values. A reference is never a stored
+  // or verified observation: no line is written, and completion still requires
+  // an explicit quantity (zero included) for every referenced variant.
+  const isOpenCorrection =
+    task.purpose === 'opening_inventory' &&
+    task.supplements_task_id &&
+    task.scope_location_code &&
+    ['dispatched', 'claimed', 'counting'].includes(String(task.status));
+  if (!isOpenCorrection) return observed;
+
+  const locationCode = String(task.scope_location_code);
+  const settled = await trx('inventory_truth as t')
+    .leftJoin('variants as v', 'v.lasyncro_variant_id', 't.lasyncro_variant_id')
+    .leftJoin('products as p', 'p.lasyncro_product_id', 'v.lasyncro_product_id')
+    .where({ 't.shop_id': shopId, 't.location_code': locationCode })
+    .whereNot('t.on_hand_quantity', 0)
+    .select(
+      't.lasyncro_variant_id',
+      't.on_hand_quantity',
+      'v.title as variant_title',
+      'v.sku',
+      'v.image_url',
+      'p.title as product_title'
+    );
+  const settledByVariant = new Map<string, any>(
+    settled.map((row: any) => [String(row.lasyncro_variant_id), row])
+  );
+  // A projection row is an authoritative current reference, including zero.
+  // An absent row is not a zero observation: an initial counted zero need not
+  // create a projection row, and old observations may no longer be current.
+  // Only inspect zero rows for already selected lines; do not populate the bin
+  // with every historical zero-stock variant.
+  const observedVariantIds = observed.map((line) => String(line.lasyncro_variant_id));
+  const zeroReferences = observedVariantIds.length
+    ? await trx('inventory_truth')
+        .where({ shop_id: shopId, location_code: locationCode, on_hand_quantity: 0 })
+        .whereIn('lasyncro_variant_id', observedVariantIds)
+        .pluck('lasyncro_variant_id')
+    : [];
+  const zeroReferenceVariants = new Set(zeroReferences.map(String));
+  // Identity step: which variants at this bin carry labels, and how far the
+  // capture of each saved line has got, so a reload resumes where it stopped.
+  const labelledVariants = new Set<string>((await trx('inventory_units as u')
+    .where({ 'u.shop_id': shopId, 'u.current_location_code': locationCode, 'u.status': 'stowed' })
+    .where((q) => q.whereNotNull('u.label_printed_at').orWhere('u.reprint_count', '>', 0)
+      .orWhereExists(function issued() {
+        this.select(trx.raw('1')).from('unit_label_issuances as i')
+          .whereRaw('i.shop_id = u.shop_id').whereRaw('i.unit_id = u.id');
+      }))
+    .distinct('u.lasyncro_variant_id')
+    .pluck('u.lasyncro_variant_id')).map(String));
+  const scannedByLine = new Map<string, number>((await trx('opening_supplement_identity_scans')
+    .where({ shop_id: shopId })
+    .whereIn('recount_line_id', observed.map((line) => line.recount_line_id))
+    .groupBy('recount_line_id')
+    .select('recount_line_id')
+    .count('* as count')).map((row: any) => [String(row.recount_line_id), Number(row.count)]));
+  const sealedLines = new Set<string>((await trx('opening_supplement_identity_captures')
+    .where({ shop_id: shopId })
+    .whereIn('recount_line_id', observed.map((line) => line.recount_line_id))
+    .whereNotNull('sealed_at')
+    .pluck('recount_line_id')).map(String));
+  const rows = observed.map((line) => ({
+    ...line,
+    capture_required: labelledVariants.has(String(line.lasyncro_variant_id)),
+    scanned_units: scannedByLine.get(String(line.recount_line_id)) ?? 0,
+    identity_sealed: sealedLines.has(String(line.recount_line_id)),
+    is_reference: false,
+    reference_quantity: settledByVariant.has(String(line.lasyncro_variant_id))
+      ? Number(settledByVariant.get(String(line.lasyncro_variant_id)).on_hand_quantity)
+      : zeroReferenceVariants.has(String(line.lasyncro_variant_id)) ? 0 : null,
+  }));
+  const observedVariants = new Set(observedVariantIds);
+  const references = [...settledByVariant.values()]
+    .filter((row) => !observedVariants.has(String(row.lasyncro_variant_id)))
+    .sort((a, b) => String(a.product_title ?? '').localeCompare(String(b.product_title ?? '')))
+    .map((row) => ({
+      recount_line_id: null,
+      lasyncro_variant_id: String(row.lasyncro_variant_id),
+      location_code: locationCode,
+      counted_quantity: Number(row.on_hand_quantity),
+      count_method: 'bin_quantity',
+      scan_count: null,
+      counted_at: null,
+      recount_of_line_id: null,
+      skip_reason: null,
+      skipped_at: null,
+      variant_title: row.variant_title,
+      sku: row.sku,
+      image_url: row.image_url,
+      product_title: row.product_title,
+      is_reference: true,
+      reference_quantity: Number(row.on_hand_quantity),
+    }));
+  return [...rows, ...references];
 }
 
 /**
@@ -3757,6 +4047,18 @@ async function skipLineMutation(
  * constraint_type of the same name. It must never feed queue_manual_review on
  * the orders operational snapshot.
  */
+/**
+ * GH-1372: an opening count correction settles only through
+ * completeOpeningInventoryBin. The ordinary close and commit write variances
+ * against expectation, so they would mark the bin done around those proofs.
+ */
+function refuseOpeningCorrection(task: { supplements_task_id?: unknown }): void {
+  if (task.supplements_task_id) {
+    throw new RecountRefusal('OPENING_CORRECTION_SETTLEMENT_REQUIRED',
+      'an opening count correction can only be completed from the counting session', []);
+  }
+}
+
 async function closeCountMutation(
   trx: Knex.Transaction,
   shopId: number,
@@ -3765,10 +4067,11 @@ async function closeCountMutation(
 ): Promise<{ status: 'committed' | 'manual_review'; unresolved: number; skipped: number; variances: number; contested: number }> {
   const task = await trx('inventory_recount_tasks')
     .where({ shop_id: shopId, recount_task_id: recountTaskId })
-    .select('status', 'claimed_by')
+    .select('status', 'claimed_by', 'supplements_task_id')
     .forUpdate()
     .first();
   if (!task) throw new Error(`[RECOUNT_CLOSE] Task not found: ${recountTaskId}`);
+  refuseOpeningCorrection(task);
   if (task.claimed_by !== userId) {
     throw new Error('[RECOUNT_CLOSE] Task owned by a different operator');
   }
@@ -3843,7 +4146,7 @@ export async function reviewLine(
   await lockLocationHierarchy(trx, shopId);
   const task = await trx('inventory_recount_tasks')
     .where({ shop_id: shopId, recount_task_id: recountTaskId })
-    .select('status')
+    .select('status', 'supplements_task_id')
     .forUpdate()
     .first();
   if (!task) throw new Error(`[RECOUNT_REVIEW] Task not found: ${recountTaskId}`);
@@ -3868,6 +4171,11 @@ export async function reviewLine(
   const sets = await taskLineSets(trx, shopId, recountTaskId);
   const facts = await lineFacts(trx, shopId, line, sets.superseded, sets.escalated);
 
+  // GH-1372: a correction line carries no expectation, so the variance rules do
+  // not describe it. Its one way out of review is to be counted again.
+  const correction = Boolean(task.supplements_task_id);
+  if (correction && decision !== 'recount') refuseOpeningCorrection(task);
+
   if (decision === 'escalate' && facts.escalated) {
     const existing = sets.escalations.find((e: any) => String(e.source_exception_id) === recountLineId);
     return { replayed: true, problem_task_id: String(existing.problem_task_id) };
@@ -3876,7 +4184,11 @@ export async function reviewLine(
     throw new Error('[RECOUNT_REVIEW] accept requires a varianceReason — an unexplained correction is not auditable');
   }
 
-  const decided = decideReview(facts, decision);
+  const decided = !correction
+    ? decideReview(facts, decision)
+    : facts.superseded
+      ? { ok: false as const, code: 'RECOUNT_LINE_SUPERSEDED' }
+      : { ok: true as const };
   if (!decided.ok) {
     throw new RecountRefusal(decided.code, `line ${recountLineId} cannot take decision ${decision}`,
       [{ recount_line_id: recountLineId, code: decided.code }]);
@@ -3920,9 +4232,29 @@ export async function reviewLine(
       lasyncro_variant_id: line.lasyncro_variant_id,
       location_code: line.location_code,
       expected_quantity: line.expected_quantity,
-      window_from: line.window_from ?? line.created_at,
+      // A correction settles against current stock, so its window opens now;
+      // inheriting it would keep a contested count contested forever.
+      window_from: correction ? null : line.window_from ?? line.created_at,
       recount_of_line_id: recountLineId,
     });
+    if (correction) {
+      // GH-1372: findings shown with this review are acknowledged, not resolved.
+      // The records stay; they only stop holding this physical confirmation.
+      await writeAuditLog(trx, {
+        shopId,
+        operatorId: reviewedBy,
+        actionType: 'opening_inventory_supplement',
+        entityType: 'recount_task',
+        entityId: recountTaskId,
+        metadata: {
+          reviewDecision: 'count_again',
+          recountLineId,
+          acknowledgedFindingIds: (await trx('inventory_recount_findings')
+            .where({ shop_id: shopId, recount_task_id: recountTaskId })
+            .pluck('recount_finding_id')).map(String),
+        },
+      });
+    }
     await trx('inventory_recount_tasks')
       .where({ shop_id: shopId, recount_task_id: recountTaskId })
       .update({
@@ -3979,10 +4311,11 @@ export async function getReviewLines(
   trx: Knex.Transaction,
   shopId: number,
   recountTaskId: string,
-): Promise<{ task: any; lines: any[] }> {
+): Promise<{ task: any; lines: any[]; findings?: any[] }> {
   const task = await trx('inventory_recount_tasks')
     .where({ shop_id: shopId, recount_task_id: recountTaskId })
-    .first('recount_task_id', 'status', 'purpose', 'scope', 'counted_at', 'committed_at', 'reviewed_by');
+    .first('recount_task_id', 'status', 'purpose', 'scope', 'counted_at', 'committed_at', 'reviewed_by',
+      'supplements_task_id');
   if (!task) throw new Error(`[RECOUNT_REVIEW_READ] Task not found: ${recountTaskId}`);
 
   const sets = await taskLineSets(trx, shopId, recountTaskId);
@@ -4034,7 +4367,22 @@ export async function getReviewLines(
       publication: sync ? { status: sync.status, hold_reason: sync.hold_reason } : null,
     });
   }
-  return { task, lines };
+  const { supplements_task_id: supplementsTaskId, ...summary } = task;
+  const findings = supplementsTaskId
+    ? await trx('inventory_recount_findings as f')
+      .leftJoin('variants as v', 'v.lasyncro_variant_id', 'f.lasyncro_variant_id')
+      .leftJoin('products as p', 'p.lasyncro_product_id', 'v.lasyncro_product_id')
+      .where({ 'f.shop_id': shopId, 'f.recount_task_id': recountTaskId })
+      .orderBy('f.reported_at').orderBy('f.recount_finding_id')
+      .select('f.recount_finding_id', 'f.finding_type', 'f.quantity', 'f.notes',
+        'p.title as product_title', 'v.title as variant_title', 'v.sku')
+    : undefined;
+
+  return {
+    task: { ...summary, opening_correction: Boolean(supplementsTaskId) },
+    lines,
+    ...(findings ? { findings } : {}),
+  };
 }
 
 /**
@@ -4065,7 +4413,7 @@ export async function commitRecount(
   await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), ?)', ['opening_inventory_cutover', shopId]);
   const task = await trx('inventory_recount_tasks')
     .where({ shop_id: shopId, recount_task_id: recountTaskId })
-    .select('status')
+    .select('status', 'supplements_task_id')
     .forUpdate()
     .first();
   if (!task) throw new Error(`[RECOUNT_COMMIT] Task not found: ${recountTaskId}`);
@@ -4081,6 +4429,7 @@ export async function commitRecount(
       replayed: true,
     };
   }
+  refuseOpeningCorrection(task);
   if (task.status !== 'manual_review') {
     throw new Error(`[RECOUNT_COMMIT] Task not committable in status: ${task.status}`);
   }
@@ -4698,6 +5047,13 @@ export async function recordCount(trx: Knex.Transaction, params: Parameters<type
     ...(params.correction ? { correction: true } : {}),
   });
   const outcome = await executeRecountOperation(trx, params.shopId, params.countedBy, req, async () => {
+    if (await trx('opening_supplement_identity_captures')
+      .where({ shop_id: params.shopId, recount_line_id: params.recountLineId })
+      .whereNotNull('sealed_at').first('recount_line_id')) {
+      throw new OpeningSupplementRefusal(
+        'OPENING_COUNT_SEALED', 'this count cannot change after its unit scan was finished');
+    }
+
     if (params.correction) {
       const scope = {
         shop_id: params.shopId,

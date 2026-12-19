@@ -7,6 +7,7 @@ export type ShopifyConnectionState =
   | 'NOT_INSTALLED'
   | 'UNINSTALLED'
   | 'CONNECTED'
+  | 'CONNECTION_UNCONFIRMED'
   | 'REFRESHING'
   | 'REAUTH_REQUIRED'
   | 'UNINSTALL_VERIFICATION_UNRESOLVED'
@@ -25,6 +26,7 @@ const PRESENTATION: Record<ShopifyConnectionState, ShopifyConnectionBadgePresent
   RECONNECT_IN_PROGRESS: { tone: 'reconnecting', label: 'Reconnecting' },
   NOT_INSTALLED: { tone: 'disconnected', label: 'Not installed' },
   UNINSTALLED: { tone: 'disconnected', label: 'Uninstalled' },
+  CONNECTION_UNCONFIRMED: { tone: 'disconnected', label: 'Connection unconfirmed' },
   REAUTH_REQUIRED: { tone: 'disconnected', label: 'Authorization required' },
   UNINSTALL_VERIFICATION_UNRESOLVED: { tone: 'disconnected', label: 'Status unresolved' },
 };

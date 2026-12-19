@@ -357,7 +357,7 @@ async function commitEmptyBin(
   await withTenant(
     fixture.shopId,
     (trx) =>
-      completeOpeningInventoryBin(
+      completeOpeningForTest(
         trx,
         fixture.shopId,
         recountTaskId,
@@ -462,7 +462,7 @@ async function makePositiveReview(
   await withTenant(
     fixture.shopId,
     (trx) =>
-      completeOpeningInventoryBin(
+      completeOpeningForTest(
         trx,
         fixture.shopId,
         first.recount_task_id,
@@ -3165,3 +3165,9 @@ describe('GH-1179 RED-A — opening inventory start / Shopify scope safety', () 
     expect(executorCalls).toHaveLength(0);
   });
 });
+
+// Existing settlement contracts exercise the current claim generation.
+async function completeOpeningForTest(trx: any, shopId: number, taskId: string, userId: number) {
+  const task = await trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: taskId }).first('claim_generation');
+  return completeOpeningInventoryBin(trx, shopId, taskId, userId, task?.claim_generation ?? '00000000-0000-4000-8000-000000000000');
+}

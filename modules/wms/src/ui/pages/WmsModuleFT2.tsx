@@ -697,6 +697,8 @@ export type WmsModuleFT2Props = {
   onRemoveOpeningLine?: CountingSessionPageProps['onRemoveOpeningLine'];
   /** #1164: opening_inventory bin settlement — never the generic close. */
   onCompleteOpening: CountingSessionPageProps['onCompleteOpening'];
+  onScanIdentity?: CountingSessionPageProps['onScanIdentity'];
+  onSealIdentity?: CountingSessionPageProps['onSealIdentity'];
 
   /** Authenticated user ID used to enforce recount claimant ownership in UI. */
   currentUserId?: number | null;
@@ -765,7 +767,13 @@ export type WmsModuleFT2Props = {
   onRefreshOpeningInventory?: () => void | Promise<void>;
   onApproveOpeningInventoryCutover?: (acceptPhysicalTruth: boolean, comparisonToken?: string) => Promise<void>;
   /** GH-1372: start a pre-sync correction count for one opening bin. */
-  onCorrectOpeningInventoryBin?: (locationCode: string) => Promise<void>;
+  onCorrectOpeningInventoryBin?: (selection: string | string[]) => Promise<void>;
+  /**
+   * GH-1372 consolidation: the bins of the correction the merchant started
+   * (from the URL, so it survives refresh). Execution walks only these bins and
+   * progress is shown for this scope; everything else is untouched.
+   */
+  correctionScopeLocations?: string[];
 };
 
 const STATUS_LABELS: Record<string, {
@@ -2603,6 +2611,8 @@ function WmsModuleFT2Inner({
   onRemoveOpeningLine,
   onSearchCountingProducts,
   onCompleteOpening,
+  onScanIdentity,
+  onSealIdentity,
   currentUserId,
   canReassignCount,
   canManageRecount = false,
@@ -2620,6 +2630,7 @@ function WmsModuleFT2Inner({
   renderCountSetup,
   onApproveOpeningInventoryCutover,
   onCorrectOpeningInventoryBin,
+  correctionScopeLocations,
   onRefreshOpeningInventory,
 }: WmsModuleFT2Props) {
   const [countDialogOpen, setCountDialogOpen] = useState(false);
@@ -3015,9 +3026,51 @@ function WmsModuleFT2Inner({
     if (exitedCountTaskIdRef.current === pendingCountTaskId) return;
 
     const task = findUsableCountTask(recountTasks, pendingCountTaskId, currentUserId);
+    const requested = openingInventory?.progress?.bins.find(bin => bin.recount_task_id === pendingCountTaskId);
+    if (!task && recountTasksSettled
+      && openingInventory?.progress?.bins
+      && (!requested || requested.status === 'committed')
+      && (correctionScopeLocations?.length ?? 0) > 0) {
+      const bins = openingInventory?.progress?.bins;
+      if (!bins) return;
+      const selected = correctionScopeLocations!;
+      const scoped = bins.filter(bin => selected.includes(bin.location_code));
+      if (selected.some(code => !scoped.some(bin => bin.location_code === code))) {
+        setSessionError('Some selected correction locations could not be resolved. Refresh and try again.');
+        failOpenCountFocus(pendingCountTaskId);
+        return;
+      }
+      const unfinished = scoped.filter(bin => bin.status !== 'committed');
+      if (!unfinished.length) {
+        exitedCountTaskIdRef.current = pendingCountTaskId;
+        onSessionExit?.();
+        return;
+      }
+      const next = unfinished.map(bin => findUsableCountTask(recountTasks, bin.recount_task_id, currentUserId)).find(Boolean);
+      if (!next) {
+        setSessionError('A selected correction location is unavailable or belongs to another operator. Resolve the assignment before continuing.');
+        failOpenCountFocus(pendingCountTaskId);
+        return;
+      }
+      exitedCountTaskIdRef.current = pendingCountTaskId;
+      onCountSessionEnter?.(next.recount_task_id);
+      setActiveSession({ type: 'count', task: next, autoClaim: next.status === 'dispatched' });
+      onCountSessionFocusChangeRef.current?.(next.recount_task_id, true);
+      return;
+    }
 
     if (task) {
-      setActiveSession({ type: 'count', task });
+      // A merchant-started correction claims through the same verified claim
+      // path on entry (the server re-checks assignment and ownership).
+      const correctionEntry = task.purpose === 'opening_inventory'
+        && (correctionScopeLocations?.length ?? 0) > 0
+        && task.status === 'dispatched';
+      setActiveSession((session) => ({
+        type: 'count', task,
+        autoClaim: correctionEntry || (session?.type === 'count'
+          && session.task.recount_task_id === task.recount_task_id
+          && session.autoClaim === true),
+      }));
       // #1164 — the module owns the positive focus handoff for a resolved
       // Opening Inventory session: protection begins at the Brief even when
       // the URL arrived without warehouseFocus=count (e.g. after a fail-open).
@@ -3030,7 +3083,7 @@ function WmsModuleFT2Inner({
     }
 
     failOpenCountFocus(pendingCountTaskId);
-  }, [pendingCountTaskId, recountTasks, currentUserId, recountLocked, recountTasksSettled, recountRecovery, recountRecoveryReadable]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pendingCountTaskId, recountTasks, currentUserId, recountLocked, recountTasksSettled, recountRecovery, recountRecoveryReadable, correctionScopeLocations, openingInventory]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (pendingPickBatchId) {
@@ -4039,15 +4092,18 @@ function WmsModuleFT2Inner({
         onSearchProducts={searchActiveCountingProducts}
         onCreateOpeningLine={onCreateOpeningLine}
         onRemoveOpeningLine={onRemoveOpeningLine}
-        onCompleteOpening={async (taskId) => {
-          await onCompleteOpening(taskId);
+        onScanIdentity={onScanIdentity}
+        onSealIdentity={onSealIdentity}
+        onCompleteOpening={async (taskId, claimGeneration) => {
+          const outcome = await onCompleteOpening(taskId, claimGeneration);
           // L2.8 OC-06 / UX-11: re-read authoritative progress before continuing,
           // so the completed bin is green and the next one current. A failed
           // refresh never undoes the completed bin.
           try { await onRefreshOpeningInventory?.(); } catch { /* progress re-reads on entry */ }
+          return outcome;
         }}
         openingInventoryProgress={activeSession.task.purpose === 'opening_inventory'
-          ? openingInventory?.progress ?? null
+          ? scopeOpeningProgress(openingInventory?.progress ?? null, correctionScopeLocations)
           : null}
         onContinueOpeningLocation={activeSession.task.purpose === 'opening_inventory'
           ? continueOpeningLocation
@@ -5513,6 +5569,23 @@ function WmsModuleFT2Inner({
       </Box>
     </Box>
   );
+}
+
+/**
+ * Selected-scope view of opening progress: only the bins the merchant chose to
+ * correct, so execution advances through and counts exactly that scope.
+ */
+function scopeOpeningProgress<
+  P extends { total_bins: number; complete_bins: number; bins: Array<{ location_code: string; status: string }> }
+>(progress: P | null, scope: string[] | undefined): P | null {
+  if (!progress || !scope || scope.length === 0) return progress;
+  const bins = progress.bins.filter((bin) => scope.includes(bin.location_code));
+  return {
+    ...progress,
+    total_bins: bins.length,
+    complete_bins: bins.filter((bin) => bin.status === 'committed').length,
+    bins,
+  };
 }
 
 export default function WmsModuleFT2(props: WmsModuleFT2Props) {

@@ -13,6 +13,7 @@ import knex, { type Knex } from 'knex';
 import { execSync } from 'child_process';
 import { resolveHistoricalConvergence } from './historicalMigrationConvergence.js';
 import { HISTORICAL_CONVERGENCE_PLANS } from './historicalMigrationPlans.js';
+import { assertReconnectCatalogTransition } from './reconnectCatalogEvolution.js';
 
 /**
  * MIGRATION RUNNER WITH CHECKSUM ENFORCEMENT
@@ -48,11 +49,13 @@ const RECONNECT_CORRECTION = '20261016150000_0215_harden_reconnect_and_priority_
 // GH-979 C (0220) adds the state-bound finalizer overload and recovery proof.
 // GH-1076 PRIVACY-FENCE-01 (0266) admits exactly one pinned domain_events
 // privacy trigger; every other 0220 reconnect check is unchanged.
+// CR-2 (0277) admits only rejection-health metadata on shopify_admin_credentials.
 const SECURITY_EVOLUTIONS = [
   '20261018120000_0216_durable_shopify_sync_dispatch.js',
   '20261019120000_0217_shopify_manual_recovery.js',
   '20261021130000_0220_add_state_bound_shopify_reconnect_proof.js',
   '20261222120000_0266_shopify_customer_redaction.js',
+  '20270101120000_0277_shopify_credential_rejection_health.js',
 ] as const;
 
 type SecurityAssertion = (connection: Knex) => Promise<void>;
@@ -354,19 +357,32 @@ async function reconnectCatalogSnapshot(connection: Knex): Promise<string> {
   const result = await connection.raw(`
     SELECT c.relname, c.relkind, c.relowner, c.relacl::text, c.reloptions,
       c.relrowsecurity, c.relforcerowsecurity,
-      (SELECT jsonb_agg(pg_catalog.to_jsonb(p) ORDER BY p.oid)
+      (SELECT COALESCE(jsonb_agg(pg_catalog.to_jsonb(p) ORDER BY p.oid), '[]'::jsonb)
        FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid) AS policies,
-      (SELECT jsonb_agg(jsonb_build_object(
-         'trigger', pg_catalog.to_jsonb(t), 'function', pg_catalog.pg_get_functiondef(t.tgfoid)
-       ) ORDER BY t.oid) FROM pg_catalog.pg_trigger t
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+         'trigger', pg_catalog.to_jsonb(t),
+         'function', pg_catalog.pg_get_functiondef(t.tgfoid),
+         'function_name', f.proname,
+         'function_body', f.prosrc,
+         'function_language', l.lanname,
+         'function_security_definer', f.prosecdef,
+         'function_config', f.proconfig,
+         'function_owner', pg_catalog.pg_get_userbyid(f.proowner),
+         'function_acl', f.proacl::text
+       ) ORDER BY t.oid), '[]'::jsonb) FROM pg_catalog.pg_trigger t
+       JOIN pg_catalog.pg_proc f ON f.oid = t.tgfoid
+       JOIN pg_catalog.pg_language l ON l.oid = f.prolang
        WHERE t.tgrelid = c.oid AND NOT t.tgisinternal) AS triggers,
-      (SELECT jsonb_agg(jsonb_build_object('column', pg_catalog.to_jsonb(a),
-                         'default', pg_catalog.pg_get_expr(d.adbin, d.adrelid))
-                       ORDER BY a.attnum)
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object('column', pg_catalog.to_jsonb(a),
+                         'default', pg_catalog.pg_get_expr(d.adbin, d.adrelid),
+                         'type', pg_catalog.format_type(a.atttypid, a.atttypmod))
+                       ORDER BY a.attnum), '[]'::jsonb)
        FROM pg_catalog.pg_attribute a LEFT JOIN pg_catalog.pg_attrdef d
          ON d.adrelid = a.attrelid AND d.adnum = a.attnum
        WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) AS columns,
-      (SELECT jsonb_agg(pg_catalog.pg_get_constraintdef(k.oid) ORDER BY k.oid)
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+         'name', k.conname, 'definition', pg_catalog.pg_get_constraintdef(k.oid)
+       ) ORDER BY k.conname), '[]'::jsonb)
        FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid) AS constraints
     FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public' AND c.relname IN (
@@ -429,7 +445,13 @@ async function migrateAfterCorrection(
         finally { trx.client.removeListener('query', guardQuery); }
         if (transactionViolation) throw transactionViolation;
         await securityFor([...completed, name])(trx);
-        if (await reconnectCatalogSnapshot(trx) !== authorityBefore) {
+        try {
+          assertReconnectCatalogTransition(
+            name,
+            authorityBefore,
+            await reconnectCatalogSnapshot(trx),
+          );
+        } catch {
           throw new Error(`[RECONNECT_SECURITY_BOUNDARY_CHANGED] ${name} requires contract review`);
         }
         const [{ max_batch: maxBatch }] = await trx('public.knex_migrations').max('batch as max_batch');

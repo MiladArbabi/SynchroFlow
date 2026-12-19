@@ -13,22 +13,30 @@ import fs from 'fs';
 import path from 'path';
 import vm from 'vm';
 import ts from 'typescript';
+import { assertReconnectCatalogTransition } from '../../apps/backend/src/scripts/reconnectCatalogEvolution';
 
 const ROOT = path.resolve(__dirname, '../..');
 const MIGRATIONS = path.join(ROOT, 'apps/backend/migrations');
 const M0217 = path.join(MIGRATIONS, '20261019120000_0217_shopify_manual_recovery.ts');
 const M0219 = path.join(MIGRATIONS, '20261021120000_0219_create_shopify_app_disconnect_attempts.ts');
 const M0220 = path.join(MIGRATIONS, '20261021130000_0220_add_state_bound_shopify_reconnect_proof.ts');
+const M0277 = path.join(MIGRATIONS, '20270101120000_0277_shopify_credential_rejection_health.ts');
 const RUNNER = path.join(ROOT, 'apps/backend/src/scripts/runMigrationsWithChecksum.ts');
 const REPOSITORY = path.join(ROOT, 'apps/backend/src/services/shopify/shopifyUninstallVerification.repository.ts');
 const read = (file: string) => fs.readFileSync(file, 'utf8');
 
 /** Evaluates a migration exactly as the deployment prerequisite tool does. */
-function load(file: string): Record<string, any> {
+function load(file: string, imports: Record<string, Record<string, unknown>> = {}): Record<string, any> {
   const output = ts.transpileModule(read(file), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const sandbox = { exports: {} as Record<string, any> };
+  const sandbox = {
+    exports: {} as Record<string, any>,
+    require: (specifier: string) => {
+      if (!Object.hasOwn(imports, specifier)) throw new Error(`UNEXPECTED_MIGRATION_IMPORT:${specifier}`);
+      return imports[specifier];
+    },
+  };
   vm.runInNewContext(output, sandbox, { filename: file, timeout: 1000 });
   return sandbox.exports;
 }
@@ -279,14 +287,180 @@ it('the state-bound wrapper validates roles and hash, delegates, then binds the 
   expect(wrapper).not.toMatch(/INSERT INTO public\.shopify_reconnect_recovery_proofs[^;]*token/);
 });
 
-it('the protected runner versions 0220 after 0217, then only the PRIVACY-FENCE-01 0266 evolution', () => {
+it('the protected runner versions each explicit reconnect security evolution in order', () => {
   const list = block(read(RUNNER), 'const SECURITY_EVOLUTIONS = [', '] as const;');
   expect(list.match(/'[^']+\.js'/g)).toEqual([
     "'20261018120000_0216_durable_shopify_sync_dispatch.js'",
     "'20261019120000_0217_shopify_manual_recovery.js'",
     "'20261021130000_0220_add_state_bound_shopify_reconnect_proof.js'",
     "'20261222120000_0266_shopify_customer_redaction.js'",
+    "'20270101120000_0277_shopify_credential_rejection_health.js'",
   ]);
+});
+
+it('0277 independently extends 0266 and pins the rejection constraint, trigger, and fencing rules', async () => {
+  const inherited = jest.fn(async () => undefined);
+  const migration = load(M0277, {
+    './20261222120000_0266_shopify_customer_redaction.js': {
+      assertSecurityPostconditions: inherited,
+    },
+  });
+  const statements: string[] = [];
+  const knex = { raw: async (sql: string) => { statements.push(sql); return { rows: [] }; } };
+  await migration.assertSecurityPostconditions(knex);
+  expect(inherited).toHaveBeenCalledWith(knex);
+  const postconditions = statements.join('\n');
+  for (const required of [
+    'SHOPIFY_REJECTION_COLUMN_INVALID',
+    'SHOPIFY_REJECTION_CONSTRAINT_INVALID',
+    'SHOPIFY_REJECTION_TRIGGER_INVALID',
+    'shopify_credential_rejected_generation_check',
+    'CHECKrejected_generationISNULLORrejected_generation=credential_generation',
+    'clear_shopify_credential_rejection_on_replacement',
+    'SHOPIFY_REJECTION_EVIDENCE_NOT_LEASE_OWNED',
+    'SHOPIFY_REJECTION_GENERATION_MISMATCH',
+    'NEW.credential_generation = OLD.credential_generation + 1',
+    'NEW.rotation_lease_token IS NOT NULL',
+    'NEW.rejected_generation := NULL',
+    'trigger_function.proacl IS NULL',
+    'pg_catalog.aclexplode(trigger_function.proacl)',
+    'a.grantee = trigger_function.proowner',
+    "a.privilege_type = 'EXECUTE' AND NOT a.is_grantable",
+  ]) expect(postconditions).toContain(required);
+});
+
+const catalogBaseline = () => [
+  { relname: 'integrations', relacl: null, columns: [], constraints: [], triggers: [] },
+  { relname: 'shopify_admin_credentials', relacl: null, columns: [], constraints: [], triggers: [] },
+  { relname: 'shopify_app_installations', relacl: null, columns: [], constraints: [], triggers: [] },
+  { relname: 'shops', relacl: null, columns: [], constraints: [], triggers: [] },
+];
+
+function rejectionHealthSnapshot(changes: {
+  column?: Record<string, unknown> | null;
+  constraint?: Record<string, unknown> | null;
+  trigger?: Record<string, unknown> | null;
+  extra?: Record<string, unknown>;
+} = {}) {
+  const tables = catalogBaseline();
+  const credentials = tables[1];
+  if (changes.column !== null) credentials.columns.push(changes.column ?? {
+    column: { attname: 'rejected_generation', attnotnull: false, atthasdef: false,
+      attidentity: '', attgenerated: '' }, default: null, type: 'bigint',
+  });
+  if (changes.constraint !== null) credentials.constraints.push(changes.constraint ?? {
+    name: 'shopify_credential_rejected_generation_check',
+    definition: 'CHECK (((rejected_generation IS NULL) OR (rejected_generation = credential_generation)))',
+  });
+  if (changes.trigger !== null) credentials.triggers.push(changes.trigger ?? {
+    trigger: { tgname: 'shopify_credential_rejection_integrity', tgenabled: 'O',
+      tgtype: 23, tgisinternal: false },
+    function: 'CREATE FUNCTION public.clear_shopify_credential_rejection_on_replacement()',
+    function_name: 'clear_shopify_credential_rejection_on_replacement',
+    function_body: `BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.rejected_generation IS NOT NULL THEN
+      RAISE EXCEPTION 'SHOPIFY_REJECTION_EVIDENCE_NOT_LEASE_OWNED';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF NEW.access_token_encrypted IS DISTINCT FROM OLD.access_token_encrypted
+     OR NEW.refresh_token_encrypted IS DISTINCT FROM OLD.refresh_token_encrypted THEN
+    NEW.rejected_generation := NULL;
+    RETURN NEW;
+  END IF;
+
+  IF NEW.credential_generation IS DISTINCT FROM OLD.credential_generation THEN
+    IF OLD.credential_state = 'ACTIVE'
+       AND NEW.credential_state = 'REAUTH_REQUIRED'
+       AND OLD.rejected_generation = OLD.credential_generation
+       AND NEW.rejected_generation = NEW.credential_generation
+       AND NEW.credential_generation = OLD.credential_generation + 1
+       AND NEW.rotation_lease_token IS NOT NULL
+       AND NEW.rotation_lease_expires_at IS NOT NULL
+       AND NEW.rotation_started_at IS NOT NULL THEN
+      RETURN NEW;
+    END IF;
+    NEW.rejected_generation := NULL;
+    RETURN NEW;
+  END IF;
+
+  IF NEW.rejected_generation IS NOT NULL
+     AND NEW.rejected_generation IS DISTINCT FROM NEW.credential_generation THEN
+    RAISE EXCEPTION 'SHOPIFY_REJECTION_GENERATION_MISMATCH';
+  END IF;
+
+  IF NEW.rejected_generation IS DISTINCT FROM OLD.rejected_generation
+     AND NEW.rejected_generation IS NOT NULL THEN
+    IF OLD.credential_state = 'ACTIVE'
+       AND NEW.credential_state = 'ACTIVE'
+       AND OLD.rotation_lease_token IS NOT NULL
+       AND NEW.rotation_lease_token IS NULL
+       AND NEW.rotation_lease_expires_at IS NULL
+       AND NEW.rotation_started_at IS NULL THEN
+      RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'SHOPIFY_REJECTION_EVIDENCE_NOT_LEASE_OWNED';
+  END IF;
+
+  RETURN NEW;
+END`,
+    function_language: 'plpgsql',
+    function_security_definer: false,
+    function_config: ['search_path=pg_catalog, pg_temp'],
+    function_owner: 'sf_user',
+    function_acl: '{sf_user=X/sf_user}',
+  });
+  if (changes.extra) Object.assign(credentials, changes.extra);
+  return JSON.stringify(tables);
+}
+
+const REJECTION_HEALTH_MIGRATION =
+  '20270101120000_0277_shopify_credential_rejection_health.js';
+
+it('admits only the pinned 0277 rejection-health catalog delta', () => {
+  expect(() => assertReconnectCatalogTransition(
+    REJECTION_HEALTH_MIGRATION,
+    JSON.stringify(catalogBaseline()),
+    rejectionHealthSnapshot(),
+  )).not.toThrow();
+});
+
+it.each([
+  ['a missing rejection constraint', { constraint: null }],
+  ['an altered rejection constraint', { constraint: { name: 'shopify_credential_rejected_generation_check',
+    definition: 'CHECK (rejected_generation >= 0)' } }],
+  ['a missing rejection trigger', { trigger: null }],
+  ['an altered rejection trigger function', { trigger: {
+    ...JSON.parse(rejectionHealthSnapshot()).find((table: any) =>
+      table.relname === 'shopify_admin_credentials').triggers[0],
+    function_body: 'BEGIN RETURN OLD; END',
+  } }],
+  ['an unexpected extra credential column', { extra: { relowner: 99 } }],
+])('%s is refused during 0277', (_description, changes) => {
+  expect(() => assertReconnectCatalogTransition(
+    REJECTION_HEALTH_MIGRATION,
+    JSON.stringify(catalogBaseline()),
+    rejectionHealthSnapshot(changes as Parameters<typeof rejectionHealthSnapshot>[0]),
+  )).toThrow('RECONNECT_SECURITY_BOUNDARY_CHANGED');
+});
+
+it('does not admit the 0277 delta for any other migration', () => {
+  expect(() => assertReconnectCatalogTransition(
+    '20270101130000_future_migration.js',
+    JSON.stringify(catalogBaseline()),
+    rejectionHealthSnapshot(),
+  )).toThrow('RECONNECT_SECURITY_BOUNDARY_CHANGED');
+});
+
+it('rejects a 0277 delta when the rejection metadata already existed in the pre-state', () => {
+  const approved = rejectionHealthSnapshot();
+  expect(() => assertReconnectCatalogTransition(
+    REJECTION_HEALTH_MIGRATION,
+    approved,
+    approved,
+  )).toThrow('RECONNECT_SECURITY_BOUNDARY_CHANGED');
 });
 
 it('discovery and tenant settlement share one byte-identical eligibility predicate', () => {

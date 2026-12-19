@@ -130,6 +130,28 @@ describe('CONTRACT-1164-UI-12 — count session entry route is purpose-aware', (
     expect(params.get('warehouseFocus')).toBeNull();
   });
 
+  // UI-09 — the page's focus adapter: focus adds warehouseFocus=count, unfocus
+  // keeps the task id only. A correction's bin scope survives focus changes.
+  it.each([
+    ['', {}],
+    ['&correctionBins=A-1,A-2', { correctionBins: 'A-1,A-2' }],
+  ])('count focus reports map onto the URL (%s)', (extra, scope) => {
+    mockModuleProps.current = null;
+    render(
+      <MemoryRouter initialEntries={[`/wms?countTaskId=oi-1${extra}`]}>
+        <WmsOperationsPage />
+        <LocationProbe />
+      </MemoryRouter>, { wrapper: alertsQueryWrapper() });
+    const report = (focused: boolean) => {
+      act(() => { mockModuleProps.current!.onCountSessionFocusChange('oi-1', focused); });
+      return Object.fromEntries(new URLSearchParams(search));
+    };
+
+    expect(report(true)).toEqual({ countTaskId: 'oi-1', warehouseFocus: 'count', ...scope });
+    expect(report(true)).toEqual({ countTaskId: 'oi-1', warehouseFocus: 'count', ...scope });
+    expect(report(false)).toEqual({ countTaskId: 'oi-1' });
+  });
+
   // GH-1188 — the module is router-free; the page hands it the URL's count
   // focus intent so the module can hold its ordinary body while resolving.
   it.each([
@@ -163,20 +185,6 @@ describe('CONTRACT-1164-UI-09 — Opening Inventory count focus adapter', () => 
 
     expect(moduleSource).toMatch(
       /activeSessionRef/
-    );
-  });
-
-  it('WmsOperationsPage maps count focus to warehouseFocus=count and unfocus to countTaskId only', () => {
-    expect(operationsSource).toMatch(
-      /onCountSessionFocusChange=\{\(taskId,\s*focused\)\s*=>/
-    );
-
-    expect(operationsSource).toMatch(
-      /\{ countTaskId: taskId,\s*warehouseFocus:\s*['"]count['"] \}/
-    );
-
-    expect(operationsSource).toMatch(
-      /:\s*\{ countTaskId: taskId \}/
     );
   });
 

@@ -21,6 +21,7 @@ export type ShopifyConnectionState =
   | 'NOT_INSTALLED'
   | 'UNINSTALLED'
   | 'CONNECTED'
+  | 'CONNECTION_UNCONFIRMED'
   | 'REFRESHING'
   | 'REAUTH_REQUIRED'
   | 'UNINSTALL_VERIFICATION_UNRESOLVED'
@@ -73,6 +74,7 @@ export async function classifyShopifyConnection(
   }
   const credentials = await trx.raw(`
     SELECT credential.credential_state,
+      (credential.rejected_generation = credential.credential_generation) AS rejection_current,
       (credential.access_token_encrypted IS NOT NULL
         AND credential.access_expires_at > pg_catalog.now()) AS access_usable,
       (credential.refresh_token_encrypted IS NOT NULL
@@ -88,6 +90,7 @@ export async function classifyShopifyConnection(
   const credential = credentials.rows[0];
 
   if (credential.credential_state === 'ACTIVE') {
+    if (credential.rejection_current === true) return connection('CONNECTION_UNCONFIRMED', installation);
     const ready: ShopifyConnectionState | null = credential.access_usable === true ? 'CONNECTED'
       : credential.lease_live === true ? 'REFRESHING'
         : credential.refresh_usable === true ? 'CONNECTED' : null;

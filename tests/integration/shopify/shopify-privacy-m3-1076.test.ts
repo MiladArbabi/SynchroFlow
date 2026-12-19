@@ -51,6 +51,59 @@ async function seed(s: Shop, tag: string) {
   });
 }
 
+const L2_TABLES = ['opening_cohort_supersession_receipts', 'opening_supplement_identity_captures',
+  'opening_supplement_identity_scans'] as const;
+
+/** One cohort receipt, one identity capture and one scan, written as the runtime role. */
+async function seedOpeningEvidence(s: Shop) {
+  const warehouseId = crypto.randomUUID();
+  const root = `WH-${s.shopId}-ROOT`;
+  const productId = crypto.randomUUID();
+  const variantId = crypto.randomUUID();
+  await withTenant(s.shopId, async trx => {
+    await trx('warehouses').insert({ warehouse_id: warehouseId, shop_id: s.shopId, name: 'L2 privacy warehouse',
+      root_location_code: root, is_default: true, active: true, external_location_id: `${s.shopId}0007` });
+    await trx('warehouse_locations').insert([
+      { shop_id: s.shopId, warehouse_id: warehouseId, location_code: root, type: 'warehouse',
+        parent_location_code: null, active: true, zone_type: null },
+      { shop_id: s.shopId, warehouse_id: warehouseId, location_code: 'P-1', type: 'bin',
+        parent_location_code: root, active: true, zone_type: 'pick' },
+    ]);
+    await trx('products').insert({ lasyncro_product_id: productId, shop_id: s.shopId, title: 'L2 privacy product',
+      status: 'active', product_type: 'physical' });
+    await trx('variants').insert({ lasyncro_variant_id: variantId, lasyncro_product_id: productId, shop_id: s.shopId,
+      sku: `L2P-${variantId.slice(0, 8)}`, title: 'L2 privacy variant', unit_cost: '1.00', status: 'active' });
+    const [task] = await trx('inventory_recount_tasks').insert({ shop_id: s.shopId, warehouse_id: warehouseId,
+      label: `CNT-${s.shopId}-P1`, scope: 'location', scope_location_code: 'P-1', purpose: 'opening_inventory',
+      status: 'committed', blind: true, created_by: s.ownerId, committed_at: new Date() }).returning('recount_task_id');
+    const [line] = await trx('inventory_recount_lines').insert({ shop_id: s.shopId, recount_task_id: task.recount_task_id,
+      lasyncro_variant_id: variantId, location_code: 'P-1', expected_quantity: 0, counted_quantity: 1 })
+      .returning('recount_line_id');
+    const [unit] = await trx('inventory_units').insert({ lasyncro_unit_id: `LSU-L2P-${s.shopId}`, shop_id: s.shopId,
+      lasyncro_variant_id: variantId, recount_line_id: line.recount_line_id, receive_job_line_id: null,
+      receive_sequence: 1, source: 'opening_inventory_reconcile', status: 'stowed', current_location_code: 'P-1',
+      reprint_count: 0, received_at: new Date() }).returning('id');
+    await trx('opening_cohort_supersession_receipts').insert({ shop_id: s.shopId, receipt_id: crypto.randomUUID(),
+      recount_line_id: line.recount_line_id, recount_task_id: task.recount_task_id,
+      supplements_task_id: task.recount_task_id, lasyncro_variant_id: variantId, location_code: 'P-1',
+      operator_id: s.ownerId, original_quantity: 2, counted_quantity: 0,
+      cohort_unit_ids: [crypto.randomUUID(), crypto.randomUUID()], origin_line_ids: [line.recount_line_id],
+      cohort_fingerprint: 'fingerprint', stock_version: new Date() });
+    await trx('opening_supplement_identity_captures').insert({ shop_id: s.shopId, recount_line_id: line.recount_line_id,
+      capture_id: crypto.randomUUID(), recount_task_id: task.recount_task_id, supplements_task_id: task.recount_task_id,
+      lasyncro_variant_id: variantId, location_code: 'P-1', opened_by: s.ownerId });
+    await trx('opening_supplement_identity_scans').insert({ shop_id: s.shopId, recount_line_id: line.recount_line_id,
+      unit_id: unit.id, lasyncro_unit_id: `LSU-L2P-${s.shopId}`, scanned_value: `LSU-L2P-${s.shopId}`,
+      scanned_by: s.ownerId });
+  });
+}
+
+const openingEvidenceCounts = async (shopId: number) => {
+  const out: Record<string, number> = {};
+  for (const t of L2_TABLES) out[t] = Number((await adminDb(t).where({ shop_id: shopId }).count('* as c').first())!.c);
+  return out;
+};
+
 async function uninstall(s: Shop) {
   await withTenant(s.shopId, trx => handleAppUninstalled(s.shopId, trx));
 }
@@ -154,6 +207,31 @@ describe('M3 shop/redact', () => {
     expect((await withTenant(a.shopId, trx => trx.raw('SELECT public.execute_shopify_shop_redaction(?::uuid) AS r', [receipt.id]))).rows[0].r)
       .toBe('DB_REDACTED_EXTERNAL_PENDING');
     expect(await adminDb('shopify_privacy_shop_erasures').where({ shop_id: a.shopId }).count('* as c').first()).toMatchObject({ c: '1' });
+  });
+
+  it('PRIV-L2 erases opening cohort and identity-capture evidence for the redacted shop only', async () => {
+    const a = await shop();
+    const b = await shop();
+    await seedOpeningEvidence(a);
+    await seedOpeningEvidence(b);
+    const one = Object.fromEntries(L2_TABLES.map(t => [t, 1]));
+    expect(await openingEvidenceCounts(a.shopId)).toEqual(one);
+
+    await uninstall(a);
+    expect((await shopRedact(a)).status).toBe(200);
+    const receipt = await receiptOf(a);
+    expect(receipt).toMatchObject({ status: 'ESCALATED', error_code: 'EXTERNAL_ERASURE_OUTSTANDING' });
+    expect(receipt.db_redacted_at).not.toBeNull();
+    expect(await residualTables(a.shopId)).toEqual([]);
+    expect(await openingEvidenceCounts(a.shopId)).toEqual(Object.fromEntries(L2_TABLES.map(t => [t, 0])));
+
+    // The other shop's evidence survives, and the runtime role still cannot delete it.
+    expect(await openingEvidenceCounts(b.shopId)).toEqual(one);
+    for (const table of L2_TABLES) {
+      await expect(withTenant(b.shopId, trx => trx(table).where({ shop_id: b.shopId }).del()))
+        .rejects.toThrow(/permission denied|IMMUTABLE/);
+    }
+    expect(await openingEvidenceCounts(b.shopId)).toEqual(one);
   });
 
   it('rolls back completely on interruption and recovers through the durable sweep', async () => {
