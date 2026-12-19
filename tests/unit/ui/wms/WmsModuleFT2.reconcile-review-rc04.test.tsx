@@ -7,7 +7,7 @@
 //   review entry (fail closed).
 // RC04-UI-M3: an open Ops Console suspends the counting session scanner.
 import React from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import WmsModuleFT2 from '../../../../modules/wms/src/ui/pages/WmsModuleFT2';
 
 const reviewTask = {
@@ -185,4 +185,76 @@ test('RC1330 preserves count draft during task-list failure', async () => {
       Object.defineProperty(navigator, 'onLine', descriptor);
     else Reflect.deleteProperty(navigator, 'onLine');
   }
+});
+
+test('correction refresh resumes an unfinished selected bin after the URL task committed', async () => {
+  const committed = { ...countingTask, recount_task_id: 'committed', status: 'committed', purpose: 'opening_inventory', scope_location_code: 'A-1' };
+  const next = { ...countingTask, recount_task_id: 'next', status: 'dispatched', purpose: 'opening_inventory', scope_location_code: 'A-2', claimed_by: null, assigned_to: 9 };
+  const p = props({ pendingCountTaskId: 'committed', recountTasks: [committed, next], correctionScopeLocations: ['A-1', 'A-2'],
+    onCountSessionEnter: jest.fn(), onCountSessionFocusChange: jest.fn(),
+    openingInventory: { progress: { bins: [
+      { recount_task_id: 'committed', location_code: 'A-1', status: 'committed' },
+      { recount_task_id: 'next', location_code: 'A-2', status: 'dispatched' },
+    ] } },
+  });
+  render(<WmsModuleFT2 {...p} />);
+  await waitFor(() => expect(p.onCountSessionEnter).toHaveBeenCalledWith('next'));
+});
+
+test('correction refresh exits when every selected bin is committed, ignoring unselected bins', async () => {
+  const committed = { ...countingTask, recount_task_id: 'committed', status: 'committed', purpose: 'opening_inventory', scope_location_code: 'A-1' };
+  const p = props({ pendingCountTaskId: 'committed', recountTasks: [committed], correctionScopeLocations: ['A-1'], onCountSessionEnter: jest.fn(),
+    openingInventory: { progress: { bins: [{ recount_task_id: 'committed', location_code: 'A-1', status: 'committed' }, { recount_task_id: 'other', location_code: 'A-2', status: 'dispatched' }] } },
+  });
+  render(<WmsModuleFT2 {...p} />);
+  await waitFor(() => expect(p.onSessionExit).toHaveBeenCalledTimes(1));
+  expect(p.onCountSessionEnter).not.toHaveBeenCalled();
+});
+
+test('correction refresh surfaces a selected bin owned by another operator', async () => {
+  const committed = { ...countingTask, recount_task_id: 'committed', status: 'committed', purpose: 'opening_inventory', scope_location_code: 'A-1' };
+  const other = { ...countingTask, recount_task_id: 'other', status: 'claimed', purpose: 'opening_inventory', scope_location_code: 'A-2', claimed_by: 10, assigned_to: 10 };
+  const p = props({ pendingCountTaskId: 'committed', recountTasks: [committed, other], correctionScopeLocations: ['A-1', 'A-2'], onCountSessionEnter: jest.fn(),
+    openingInventory: { progress: { bins: [{ recount_task_id: 'committed', location_code: 'A-1', status: 'committed' }, { recount_task_id: 'other', location_code: 'A-2', status: 'claimed' }] } },
+  });
+  render(<WmsModuleFT2 {...p} />);
+  expect(await screen.findByText(/belongs to another operator/)).toBeInTheDocument();
+  expect(p.onCountSessionEnter).not.toHaveBeenCalled();
+  expect(p.onClaimCountingTask).not.toHaveBeenCalled();
+});
+
+test('CC-06 refresh recovers a selected bin when the URL names a superseded committed task', async () => {
+  const tip = { ...countingTask, recount_task_id: 'tip', status: 'dispatched', purpose: 'opening_inventory', scope_location_code: 'A-1', claimed_by: null, assigned_to: 9 };
+  const p = props({ pendingCountTaskId: 'old', recountTasks: [tip], correctionScopeLocations: ['A-1'],
+    onCountSessionEnter: jest.fn(), onCountSessionFocusChange: jest.fn(),
+    openingInventory: { progress: { bins: [{ recount_task_id: 'tip', location_code: 'A-1', status: 'dispatched' }] } },
+  });
+  render(<WmsModuleFT2 {...p} />);
+  await waitFor(() => expect(p.onCountSessionEnter).toHaveBeenCalledWith('tip'));
+  expect(p.onSessionExit).not.toHaveBeenCalled();
+});
+
+test('UX11 continuous entry survives URL resolution while the next bin loads', async () => {
+  const first = { ...countingTask, recount_task_id: 'first', purpose: 'opening_inventory', scope_location_code: 'A-1', assigned_to: 9, claimed_by: 9 };
+  const next = { ...countingTask, recount_task_id: 'next', purpose: 'opening_inventory', scope_location_code: 'A-2', status: 'dispatched', assigned_to: 9, claimed_by: null, claim_generation: null };
+  let releaseNext!: (lines: never[]) => void;
+  const nextLines = new Promise<never[]>((resolve) => { releaseNext = resolve; });
+  const p = props({ recountTasks: [first, next], pendingCountTaskId: 'first', onCountSessionEnter: jest.fn(),
+    onFetchCountingLines: jest.fn((id: string) => id === 'next' ? nextLines : Promise.resolve([])),
+    onCompleteOpening: jest.fn().mockResolvedValue(undefined), onClaimCountingTask: jest.fn().mockResolvedValue(undefined),
+    openingInventory: { progress: { bins: [
+      { recount_task_id: 'first', location_code: 'A-1', status: 'claimed', assigned_to: 9, claimed_by: 9 },
+      { recount_task_id: 'next', location_code: 'A-2', status: 'dispatched', assigned_to: 9, claimed_by: null },
+    ] } },
+  });
+  const view = render(<WmsModuleFT2 {...p} />);
+  const bin = await screen.findByPlaceholderText('Scan bin barcode');
+  fireEvent.change(bin, { target: { value: 'A-1' } }); fireEvent.keyDown(bin, { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm bin is empty' }));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm empty bin' }));
+  await waitFor(() => expect(p.onCountSessionEnter).toHaveBeenCalledWith('next'));
+  view.rerender(<WmsModuleFT2 {...p} pendingCountTaskId="next" />);
+  releaseNext([]);
+  await waitFor(() => expect(p.onClaimCountingTask).toHaveBeenCalledWith('next'));
+  expect(screen.queryByRole('button', { name: /Claim & Start Count/ })).not.toBeInTheDocument();
 });

@@ -397,17 +397,21 @@ async function runLifecycle({ env = process.env, argv = process.argv.slice(2), d
     lifecycleError = err;
   } finally {
     let cleanupError = null;
+    let cleanupStage = 'initial';
     const cleanupStarted = Date.now();
 
     try {
       if (created) {
         // Re-validate immediately before any terminate/drop operation too.
+        cleanupStage = 'safety';
         assertSafeTestDatabase(safetyInput(testDatabase, env));
+        cleanupStage = 'context';
         await verifyContext(target, env);
 
         // Terminate any remaining backends for the validated test database
         // ONLY — parameter-bound, never string-interpolated, and never
         // targeting developmentDatabase/'postgres'/anything else.
+        cleanupStage = 'terminate';
         await maintenance.query(
           `SELECT pg_terminate_backend(pid)
              FROM pg_stat_activity
@@ -416,8 +420,10 @@ async function runLifecycle({ env = process.env, argv = process.argv.slice(2), d
           [testDatabase]
         );
 
+        cleanupStage = 'drop';
         await maintenance.query(`DROP DATABASE IF EXISTS ${quoteIdentifier(testDatabase)}`);
 
+        cleanupStage = 'absence';
         const stillThere = await maintenance.query(
           'SELECT 1 FROM pg_database WHERE datname = $1',
           [testDatabase]
@@ -427,15 +433,21 @@ async function runLifecycle({ env = process.env, argv = process.argv.slice(2), d
         }
 
         log(`TEST_DB_DROPPED=${testDatabase}`);
+        cleanupStage = 'inventory';
         const inventory = await maintenance.query(`SELECT datname FROM pg_catalog.pg_database
           WHERE datname LIKE 'synchroflow_test\\_%' ESCAPE '\\'`);
         if (inventory.rows.length !== 0) throw refused();
+        cleanupStage = 'baseline';
         const baseline = await maintenance.query('SELECT 1 FROM pg_catalog.pg_database WHERE datname=$1',[env.PGDATABASE]);
         if (baseline.rows.length !== 1) throw refused();
         log('TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved');
       }
     } catch (err) {
       cleanupError = err;
+      const code = typeof err?.code === 'string'
+        && /^[A-Z0-9]{5}$/.test(err.code)
+        ? err.code : 'UNAVAILABLE';
+      error(`CLEANUP_FAILURE_STAGE=${cleanupStage} SQLSTATE=${code}`);
     } finally {
       await maintenance.end();
       timing(`TEST_DB_TIMING cleanup_ms=${Date.now() - cleanupStarted}`);

@@ -184,7 +184,7 @@ import type { Knex } from 'knex';
 import { lockLocationHierarchy } from 'api-src/services/inventory/locationHierarchy.service';
 import { assertLocationLifecycleEligible } from 'api-src/services/inventory/locationLifecycleEligibility.service';
 const complete = (f: Fixture, id: string, user = f.operatorId) => withTenant(f.shopId,
-  trx => completeOpeningInventoryBin(trx, f.shopId, id, user));
+  trx => completeOpeningForTest(trx, f.shopId, id, user));
 async function prepared() {
   const f = await createFixture();
   const started = await withTenant(f.shopId, trx => startOpeningInventoryReconciliation(trx, {
@@ -250,7 +250,7 @@ describe('GH-1305 F3 committed opening replay lifecycle', () => {
     await unchanged(f, () => complete(f, id, f.ownerId), 'different operator');
     await unchanged(f, () => complete(f, id, -1), 'different operator');
     await unchanged(foreign, () => complete(foreign, id), 'Task not found');
-    await unchanged(f, () => withTenant(foreign.shopId, trx => completeOpeningInventoryBin(trx,
+    await unchanged(f, () => withTenant(foreign.shopId, trx => completeOpeningForTest(trx,
       f.shopId, id, f.operatorId)), 'LOCATION_TENANT_CONTEXT_INVALID');
   });
   it('rejects an unresolved line and an unclaimed task without writes', async () => {
@@ -265,7 +265,7 @@ describe('GH-1305 F3 committed opening replay lifecycle', () => {
   it('preserves caller rollback of first completion', async () => {
     const { f, id } = await prepared();
     await unchanged(f, () => withTenant(f.shopId, async trx => {
-      await completeOpeningInventoryBin(trx, f.shopId, id, f.operatorId);
+      await completeOpeningForTest(trx, f.shopId, id, f.operatorId);
       throw new Error('F3_CALLER_ROLLBACK');
     }), 'F3_CALLER_ROLLBACK');
     expect((await complete(f, id)).status).toBe('committed');
@@ -273,8 +273,8 @@ describe('GH-1305 F3 committed opening replay lifecycle', () => {
   it('serializes overlapping completion and replay to one durable outcome', async () => {
     const { f, id } = await prepared();
     const r = await overlap(f.shopId,
-      trx => completeOpeningInventoryBin(trx, f.shopId, id, f.operatorId),
-      trx => completeOpeningInventoryBin(trx, f.shopId, id, f.operatorId));
+      trx => completeOpeningForTest(trx, f.shopId, id, f.operatorId),
+      trx => completeOpeningForTest(trx, f.shopId, id, f.operatorId));
     expect(r.first.error).toBeNull(); expect(r.second.error).toBeNull();
     expect(r.second.value).toEqual(r.first.value);
     await deactivate(f);
@@ -330,4 +330,10 @@ async function overlap<A, B>(shopId: number,
     console.info('S4A_OVERLAP_PROVEN', { shopId, pid, advisoryWait: waiting, rollbackFirst });
   } finally { release.resolve(); }
   return { first: await first, second: await second };
+}
+
+// Existing settlement contracts exercise the current claim generation.
+async function completeOpeningForTest(trx: any, shopId: number, taskId: string, userId: number) {
+  const task = await trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: taskId }).first('claim_generation');
+  return completeOpeningInventoryBin(trx, shopId, taskId, userId, task?.claim_generation ?? '00000000-0000-4000-8000-000000000000');
 }

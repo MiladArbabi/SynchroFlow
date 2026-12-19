@@ -76,6 +76,10 @@ import { SHOPIFY_REQUIRED_SCOPES } from 'api-src/services/shopify/shopifyScopes'
 import { decrypt } from 'api-src/security/encryption.service';
 import { invalidatePermissionCache, isActionAllowed } from 'api-src/services/permissions/permissionCache.service';
 import { closeShopifyReconnectExecutor } from 'api-src/services/shopify/shopifyReconnectExecutor.db';
+import {
+  resolveShopifyAdminCredential,
+  settleShopifyAdminCredentialRotation,
+} from 'api-src/services/shopify/shopifyAdminCredentialLifecycle.service';
 import { EntitlementsService } from '@lasyncro/backend-core/services/entitlements.service.js';
 import { processShopifyUninstallVerificationOnce } from 'api-src/workers/shopifyUninstallVerification.worker';
 import 'api-src/api/shopify/shopify.webhook';
@@ -301,9 +305,28 @@ async function d07Authority(shopId: number) {
     credentials: await trx('shopify_admin_credentials').where({ shop_id: shopId })
       .select('id', 'installation_id', 'access_token_encrypted', 'refresh_token_encrypted',
         'access_expires_at', 'refresh_expires_at', 'granted_scopes', 'credential_state',
-        'credential_generation', 'rotation_lease_token', 'rotation_lease_expires_at')
+        'credential_generation', 'rejected_generation', 'rotation_lease_token',
+        'rotation_lease_expires_at', 'rotation_started_at')
       .orderBy('id'),
   }));
+}
+
+async function setCurrentCredentialRejection(fixture: Awaited<ReturnType<typeof d07Fixture>>) {
+  const now = new Date();
+  await withTenant(fixture.shopId, trx => trx('shopify_admin_credentials')
+    .where({ shop_id: fixture.shopId }).update({ access_expires_at: new Date(now.getTime() - 1_000) }));
+  const claim = await resolveShopifyAdminCredential({ shopId: fixture.shopId, now });
+  if (claim.kind !== 'ROTATION_CLAIMED') throw new Error('OAUTH_REJECTION_FIXTURE_CLAIM_FAILED');
+  await settleShopifyAdminCredentialRotation({ shopId: fixture.shopId,
+    installationId: claim.installationId, generation: claim.generation,
+    leaseToken: claim.leaseToken, now, outcome: { kind: 'PROVIDER_REJECTED' } });
+}
+
+async function oauthStateCount(shopDomain: string): Promise<number> {
+  const row = await systemQuery(db('integration_oauth_states')
+    .where({ platform: 'shopify', shop_domain: shopDomain })
+    .count('* as count').first());
+  return Number((row as { count?: string } | undefined)?.count ?? 0);
 }
 
 async function d07Fixture() {
@@ -923,6 +946,75 @@ describe('SHOP-REVIEW-OAUTH-REGRESSION-162 — OAuth callback (provider-mocked, 
     expect(intents.map(intent => intent.event_payload.source)).toEqual(['install', 'reconnect']);
     expect(intents[1]).toMatchObject({ published_at: null, processing_at: null });
     expect(axiosPost.mock.calls.filter(call => String(call[0]).includes(TOKEN_URL_FRAGMENT))).toHaveLength(1);
+  });
+
+  it('CONNECTION_UNCONFIRMED recovery admits its owner and refuses operator and cross-tenant initiation without effects', async () => {
+    const tenantA = await d07Fixture();
+    const tenantB = await d07Fixture();
+    for (const fixture of [tenantA, tenantB]) {
+      programAxios({ token: tokenOk(`unconfirmed-initial-${fixture.shopId}`, FULL_GRANT_STRING,
+        `unconfirmed-refresh-${fixture.shopId}`), graphql: graphqlOk(fixture.shopDomain) });
+      expect((await d07Callback(fixture.query)).status).toBe(302);
+      await setCurrentCredentialRejection(fixture);
+    }
+
+    const ownerToken = issueTestToken({ userId: tenantA.userId, shopId: tenantA.shopId, roles: ['owner'] });
+    const status = await request(app).get('/api/v1/integrations/sync-status')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(status.body.connectionState).toBe('CONNECTION_UNCONFIRMED');
+    const authorized = await request(app).get('/api/v1/integrations/oauth/initiate')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .query({ platform: 'shopify', shop: tenantA.shopDomain });
+    expect(authorized.status).toBe(200);
+    const state = await readOAuthState(tenantA.userId);
+    expect(await systemQuery(db('integration_oauth_states').where({ state })
+      .first('shop_domain', 'install_source'))).toMatchObject({
+      shop_domain: tenantA.shopDomain, install_source: 'reconnect',
+    });
+
+    const operatorId = await withTenant(tenantA.shopId, async trx => {
+      const [operator] = await trx('users').insert({
+        shop_id: tenantA.shopId,
+        email: `oauth-unconfirmed-operator-${crypto.randomUUID()}@test.invalid`,
+        password_hash: 'not_a_real_password_hash',
+        first_name: 'Synthetic Operator',
+        role: 'operator',
+      }).returning('id');
+      await trx('shop_memberships').insert({
+        shop_id: tenantA.shopId, user_id: operator.id, role: 'operator', revoked_at: null,
+      });
+      return Number(operator.id);
+    });
+    await invalidatePermissionCache(tenantA.shopId);
+    const snapshot = async (fixture: Awaited<ReturnType<typeof d07Fixture>>) => ({
+      authority: await d07Authority(fixture.shopId),
+      syncEvents: await syncRequestedEvents(fixture.shopId),
+      dispatchIntents: await syncDispatchIntents(fixture.shopId),
+      oauthStates: await oauthStateCount(fixture.shopDomain),
+    });
+    const beforeOperator = await snapshot(tenantA);
+    const operatorToken = issueTestToken({
+      userId: operatorId, shopId: tenantA.shopId, roles: ['operator'],
+    });
+    const operatorResponse = await request(app).get('/api/v1/integrations/oauth/initiate')
+      .set('Authorization', `Bearer ${operatorToken}`)
+      .query({ platform: 'shopify', shop: tenantA.shopDomain });
+    expect(operatorResponse.status).toBe(403);
+    expect(operatorResponse.body).toMatchObject({
+      error: 'ACTION_FORBIDDEN', action: 'integrations:write',
+    });
+    expect(await snapshot(tenantA)).toEqual(beforeOperator);
+
+    const beforeCrossTenant = {
+      tenantA: await snapshot(tenantA),
+      tenantB: await snapshot(tenantB),
+    };
+    const crossTenantResponse = await request(app).get('/api/v1/integrations/oauth/initiate')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .query({ platform: 'shopify', shop: tenantB.shopDomain });
+    expect(crossTenantResponse.status).toBe(403);
+    expect(await snapshot(tenantA)).toEqual(beforeCrossTenant.tenantA);
+    expect(await snapshot(tenantB)).toEqual(beforeCrossTenant.tenantB);
   });
 
   // GH-979 Reinstall RED Contract v1.0 T1: a provider-rejected prior refresh

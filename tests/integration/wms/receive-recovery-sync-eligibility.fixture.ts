@@ -155,7 +155,7 @@ async function establishBaseline(shopId: number, userId: number): Promise<string
   );
   for (const bin of started.bins) {
     await withTenant(shopId, (trx) => claimRecountTask(trx, shopId, bin.recount_task_id, userId));
-    await withTenant(shopId, (trx) => completeOpeningInventoryBin(trx, shopId, bin.recount_task_id, userId));
+    await withTenant(shopId, (trx) => completeOpeningForTest(trx, shopId, bin.recount_task_id, userId));
   }
 
   await createOpeningInventoryCutoverGeneration(
@@ -196,4 +196,10 @@ export async function withRecoverySyncFlag<T>(value: 'true' | 'false' | undefine
     if (previous === undefined) delete process.env[RECOVERY_SYNC_FLAG];
     else process.env[RECOVERY_SYNC_FLAG] = previous;
   }
+}
+
+// Existing settlement contracts exercise the current claim generation.
+async function completeOpeningForTest(trx: any, shopId: number, taskId: string, userId: number) {
+  const task = await trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: taskId }).first('claim_generation');
+  return completeOpeningInventoryBin(trx, shopId, taskId, userId, task?.claim_generation ?? '00000000-0000-4000-8000-000000000000');
 }

@@ -17,7 +17,7 @@ searchAliases:
   - "connection error"
   - "Shopify not connecting"
 order: 1
-lastReviewed: "2026-08-17"
+lastReviewed: "2026-12-19"
 relatedArticles:
   - "/help/getting-started/connect-your-shopify-store"
   - "/help/shopify/understand-shopify-sync-and-resync"
@@ -25,42 +25,31 @@ relatedArticles:
 
 ## Quick answer
 
-If Shopify authorization is canceled, rejected, or does not return you to a connected LaSyncro workspace, start the Shopify install again from the current **Connect store** step when that action is available.
+Open **Settings → Connections**. It shows the current connection state and offers the recovery action that applies: **Reconnect Shopify**, **Retry synchronization**, or installation from the Shopify App Store. See **Connect your Shopify store** for what each state means.
 
-If your store is connected but sync is not complete, check the **Catalog Sync** popover and use **Resync** if the option is available.
+## Messages during installation or reconnection
 
-## If authorization was canceled or rejected
+| Message | What to do |
+| --- | --- |
+| **Installation paused** or **Connection paused** | Authorization was not finished. Start it again from the offered action. |
+| **Start your installation again** | The installation attempt expired. Return to Shopify and finish connecting. |
+| **Check your connection** | LaSyncro could not confirm the result. Check the connection status before trying again. |
+| **Connection needs attention** | LaSyncro needs permission from Shopify. Approve the requested access, or contact support. |
+| **Installation unavailable** | Contact support. |
+| **Sign in again** | Open LaSyncro again from Shopify Admin. |
+| **Couldn't connect your store** | Try again. If it repeats, contact support. |
 
-Return to LaSyncro and open the **Connect store** step.
+## If the connection shows Connection unconfirmed
 
-If **Install LaSyncro from the Shopify App Store** is available, select it again and complete Shopify authorization for the intended store.
+Shopify operations are unavailable until the connection is confirmed again. Select **Reconnect Shopify** in **Settings → Connections** and approve the same store.
 
-If the install action is not available on the current screen, contact support. The current Connect store screen does not provide a manual store-address form.
+## If synchronization failed
 
-## If you return but connection does not complete
+When the store is connected and synchronization shows **Failed**, select **Retry synchronization** in **Settings → Connections**. The request is queued, and the status updates as it runs. If it fails again, contact support.
 
-After a successful Shopify authorization, LaSyncro should show the sync screen while your workspace is prepared.
+## If you don't see a recovery button
 
-If you return to LaSyncro but do not see the sync screen or a connected workspace, start the install again from **Connect store** if the Shopify App Store install action is available.
-
-If the same result repeats, contact support.
-
-## If the store is connected but sync is incomplete
-
-Open the sync pill in the top navigation.
-
-The **Catalog Sync** popover shows the current sync state. If **Resync** is available, select it to request a new sync for the connected Shopify integration.
-
-A resync request may not update the counts immediately. If sync remains incomplete after giving it time to finish, contact support.
-
-## If the connection still fails
-
-Contact support if:
-
-- Shopify authorization repeatedly returns you without completing the connection;
-- the install action is not available on the current Connect store screen;
-- the sync remains incomplete after using **Resync**;
-- Shopify shows an authorization or install error.
+You may not have permission to manage the connection. Ask the store owner.
 
 ## Still stuck?
 

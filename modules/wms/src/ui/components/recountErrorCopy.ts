@@ -29,6 +29,7 @@ export const RECOUNT_ERROR_COPY: Record<string, string> = {
   RECOUNT_REPRESENTATION_UNCERTAIN: 'Labelled and unlabelled stock may be mixed here. Send it to Problem Center.',
   RECOUNT_AGGREGATE_UNVERIFIED: 'This count can’t confirm unlabelled stock. Send it to Problem Center.',
   RECOUNT_REVIEW_INCOMPLETE: 'Decide every highlighted item before applying corrections.',
+  OPENING_CORRECTION_SETTLEMENT_REQUIRED: 'Opening count corrections are finished from the counting screen. Choose Count again.',
   RECOUNT_COMMIT_REFUSED: 'Some items can’t be corrected yet. Review the highlighted items.',
   RECOUNT_CUSTODY_ACTIVE_STOW: 'Put-away is still open for this product. Finish it, then apply.',
   RECOUNT_CUSTODY_ACTIVE_PICK: 'Orders are reserved from this bin. Finish picking, then apply.',

@@ -23,6 +23,8 @@ import {
   removeOpeningInventoryRecountLine,
   listOpeningInventoryCountCatalogue,
   completeOpeningInventoryBin,
+  recordOpeningSupplementUnitScan,
+  sealOpeningSupplementIdentityCapture,
   type RecountFindingType,
 } from '../../services/wms/inventoryRecount.service.js';
 import {
@@ -129,6 +131,12 @@ function respondRecountError(
 ) {
   if (error && typeof error === 'object' && 'errorCode' in error && 'statusCode' in error) {
     return res.status(Number(error.statusCode)).json({ error: error.errorCode, code: error.errorCode });
+  }
+  // GH-1372: opening correction refusals carry their own code and status.
+  if (error instanceof Error && error.name === 'OpeningSupplementRefusal') {
+    const { code, statusCode, message } = error as Error & { code: string; statusCode: number };
+    console.warn(`[RECOUNT_${operation}_REFUSED]`, { code });
+    return res.status(statusCode).json({ error: message.replace(`[${code}] `, ''), code });
   }
   // RC04-A: typed refusals carry their own code and per-line detail.
   if (error instanceof RecountRefusal) {
@@ -662,7 +670,7 @@ export const httpRemoveOpeningInventoryLine = async (req: Request, res: Response
   try {
     const result = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
-      return removeOpeningInventoryRecountLine(trx, { shopId, recountTaskId, recountLineId, removedBy: userId });
+      return removeOpeningInventoryRecountLine(trx, { shopId, recountTaskId, recountLineId, removedBy: userId, claimGeneration: req.body?.claim_generation });
     });
     return res.status(200).json(result);
   } catch (error) {
@@ -723,6 +731,51 @@ export const httpGetOpeningInventoryCatalogue = async (req: Request, res: Respon
 };
 
 /**
+ * GH-1372: identity capture for a labelled opening correction. Same count RBAC
+ * as opening-complete; claimant, claim generation and task status are enforced
+ * in the service under its locks.
+ */
+async function handleOpeningIdentity(req: Request, res: Response, step: 'scan' | 'seal') {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+
+  const recountTaskId = String(req.params.taskId ?? '');
+  const recountLineId = String(req.params.lineId ?? '');
+  const { claim_generation, scanned_value } = req.body ?? {};
+  if (!UUID_PATTERN.test(recountTaskId) || !UUID_PATTERN.test(recountLineId)
+    || typeof claim_generation !== 'string' || !UUID_PATTERN.test(claim_generation)) {
+    return res.status(400).json({ error: 'taskId, lineId and claim_generation must be valid UUIDs' });
+  }
+  if (step === 'scan' && (typeof scanned_value !== 'string' || !scanned_value || scanned_value.length > 255)) {
+    return res.status(400).json({ error: 'scanned_value is required' });
+  }
+
+  try {
+    const result = await db.transaction(async (trx) => {
+      await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+      const line = await trx('inventory_recount_lines')
+        .where({ shop_id: shopId, recount_line_id: recountLineId, recount_task_id: recountTaskId })
+        .first('recount_line_id');
+      if (!line) return null;
+      const actor = { shopId, recountLineId, claimGeneration: claim_generation };
+      return step === 'scan'
+        ? recordOpeningSupplementUnitScan(trx, { ...actor, scannedValue: scanned_value, scannedBy: userId })
+        : sealOpeningSupplementIdentityCapture(trx, { ...actor, declaredBy: userId });
+    });
+    if (!result) return res.status(404).json({ error: 'Recount line not found' });
+    return res.status(200).json(result);
+  } catch (error) {
+    return respondRecountError(res, 'OPENING_IDENTITY', error);
+  }
+}
+
+export const httpRecordOpeningIdentityScan = (req: Request, res: Response) =>
+  handleOpeningIdentity(req, res, 'scan');
+export const httpSealOpeningIdentityCapture = (req: Request, res: Response) =>
+  handleOpeningIdentity(req, res, 'seal');
+
+/**
  * #1164: opening_inventory bin settlement — the physical-truth boundary for
  * initial inventory. Generic /close and /commit are unchanged; settlement
  * and committed-bin replay live in completeOpeningInventoryBin.
@@ -741,7 +794,7 @@ export const httpCompleteOpeningInventoryBin = async (req: Request, res: Respons
     const result = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
 
-      return completeOpeningInventoryBin(trx, shopId, recountTaskId, userId);
+      return completeOpeningInventoryBin(trx, shopId, recountTaskId, userId, req.body?.claim_generation);
     });
 
     return res.status(200).json(result);

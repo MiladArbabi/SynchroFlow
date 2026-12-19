@@ -15,6 +15,7 @@ export type ShopifyConnectionState =
   | 'NOT_INSTALLED'
   | 'UNINSTALLED'
   | 'CONNECTED'
+  | 'CONNECTION_UNCONFIRMED'
   | 'REFRESHING'
   | 'REAUTH_REQUIRED'
   | 'UNINSTALL_VERIFICATION_UNRESOLVED'
@@ -35,6 +36,7 @@ const CONNECTION_COPY: Record<ShopifyConnectionState, { label: string; detail: s
   UNINSTALLED: { label: 'Uninstalled', detail: 'The Shopify app was removed. Reinstall it from the App Store to reconnect.', tone: 'warning' },
   CONNECTED: { label: 'Connected', detail: '', tone: 'success' },
   REFRESHING: { label: 'Refreshing', detail: 'Shopify access is being refreshed.', tone: 'default' },
+  CONNECTION_UNCONFIRMED: { label: 'Connection unconfirmed', detail: 'We could not confirm your Shopify connection. Shopify operations are unavailable; reconnect Shopify to restore access.', tone: 'warning' },
   REAUTH_REQUIRED: { label: 'Authorization required', detail: 'Shopify authorization must be renewed before synchronization can continue.', tone: 'warning' },
   UNINSTALL_VERIFICATION_UNRESOLVED: { label: 'Uninstall verification unresolved', detail: 'Shopify reported an uninstall, but LaSyncro cannot safely verify which authorization it affected. Shopify synchronization is paused; the store owner can reconnect to establish verified authority.', tone: 'warning' },
   RECONNECT_IN_PROGRESS: { label: 'Reconnecting', detail: 'Shopify authorization is already in progress.', tone: 'default' },
@@ -99,6 +101,7 @@ const refusalCopy: Record<string, string> = {
   SYNC_IN_PROGRESS: 'Synchronization is already running.',
   SHOPIFY_NOT_INSTALLED: 'Install LaSyncro from the Shopify App Store before retrying sync.',
   SHOPIFY_UNINSTALLED: 'Reinstall LaSyncro from the Shopify App Store before retrying sync.',
+  SHOPIFY_CONNECTION_UNCONFIRMED: 'Shopify connection could not be confirmed. Reconnect Shopify before retrying sync.',
   SHOPIFY_REAUTH_REQUIRED: 'Reconnect Shopify before retrying sync.',
   SHOPIFY_UNINSTALL_VERIFICATION_UNRESOLVED: 'The store owner must reconnect Shopify before retrying sync.',
   SHOPIFY_RECONNECT_IN_PROGRESS: 'Shopify is reconnecting. Wait before retrying sync.',
@@ -216,7 +219,7 @@ export default function ShopifyConnectionsSettings() {
   const [disconnectPending, setDisconnectPending] = useState(false);
   const canAct = permissionQuery.data === true && !permissionQuery.isError && !permissionQuery.isFetching;
   const installState = status?.connectionState === 'NOT_INSTALLED' || status?.connectionState === 'UNINSTALLED';
-  const reconnectState = !!status?.shopDomain && ['REAUTH_REQUIRED', 'UNINSTALL_VERIFICATION_UNRESOLVED'].includes(status.connectionState);
+  const reconnectState = !!status?.shopDomain && ['CONNECTION_UNCONFIRMED', 'REAUTH_REQUIRED', 'UNINSTALL_VERIFICATION_UNRESOLVED'].includes(status.connectionState);
   const canReconnect = reconnectState && canAct && (status?.connectionState !== 'UNINSTALL_VERIFICATION_UNRESOLVED'
     || capability?.canDisconnectShopify === true);
   const retryState = !!status && ['CONNECTED', 'REFRESHING'].includes(status.connectionState) &&

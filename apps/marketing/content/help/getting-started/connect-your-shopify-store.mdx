@@ -18,7 +18,7 @@ searchAliases:
   - "connect store step"
   - "Shopify App Store install"
 order: 5
-lastReviewed: "2026-08-17"
+lastReviewed: "2026-12-19"
 relatedArticles:
   - "/help/getting-started/create-your-account"
   - "/help/getting-started/verify-your-email"
@@ -70,6 +70,25 @@ The first sync prepares the data LaSyncro needs before normal warehouse work can
 
 When the sync and onboarding state are ready, LaSyncro opens the appropriate workspace for your shop.
 
-After that, you can check ongoing Shopify sync status from the sync pill in the top navigation.
+After that, you can check your Shopify connection from the **Shopify** status in the side navigation, or in **Settings → Connections**.
 
-Continue with **Understand Shopify sync and resync** for the current sync-status behavior.
+Continue with **Understand Shopify sync** for the current sync-status behavior.
+
+## Check or reconnect your connection
+
+**Settings → Connections** shows your store, the connection state, the synchronization state and the last successful sync.
+
+| Connection state | What to do |
+| --- | --- |
+| **Connected** | Nothing. |
+| **Refreshing** or **Reconnecting** | Wait; the status updates by itself. |
+| **Connection unconfirmed** | LaSyncro could not confirm your Shopify connection, and Shopify operations are unavailable. Select **Reconnect Shopify**. |
+| **Authorization required** | Select **Reconnect Shopify** to renew authorization. |
+| **Uninstall verification unresolved** | Synchronization is paused. The store owner reconnects Shopify. |
+| **Not installed** or **Uninstalled** | Install or reinstall LaSyncro from the Shopify App Store. |
+
+**Reconnect Shopify** opens Shopify authorization for the same store. It is available only if you have permission to manage the connection.
+
+## Who can open LaSyncro from Shopify Admin
+
+Only the verified Shopify store owner can open LaSyncro from Shopify Admin. Team members sign in with their LaSyncro email and password; ask your store owner for an invitation.

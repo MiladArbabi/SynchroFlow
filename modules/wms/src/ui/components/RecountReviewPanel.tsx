@@ -45,6 +45,16 @@ export type RecountReviewLine = {
   publication: { status: string; hold_reason: string | null } | null;
 };
 
+export type RecountReviewFinding = {
+  recount_finding_id: string;
+  finding_type: 'unexpected_item' | 'product_defect' | 'packaging_defect';
+  quantity: number;
+  notes: string | null;
+  product_title: string | null;
+  variant_title: string | null;
+  sku: string | null;
+};
+
 export type RecountReviewDecision = {
   decision: 'accept' | 'recount' | 'escalate';
   variance_reason?: string;
@@ -59,7 +69,11 @@ export type RecountCommitResult = {
 
 export type RecountReviewPanelProps = {
   taskId: string;
-  onFetchReview: (taskId: string) => Promise<{ task: { recount_task_id: string; status: string }; lines: RecountReviewLine[] }>;
+  onFetchReview: (taskId: string) => Promise<{
+    task: { recount_task_id: string; status: string; opening_correction?: boolean };
+    lines: RecountReviewLine[];
+    findings?: RecountReviewFinding[];
+  }>;
   onReviewLine: (taskId: string, lineId: string, body: RecountReviewDecision) => Promise<void>;
   onCommit: (taskId: string) => Promise<RecountCommitResult>;
   onDone: () => void;
@@ -75,6 +89,12 @@ const REASONS: Array<[string, string]> = [
   ['unrecorded_external_workflow', 'Unrecorded movement'],
   ['unknown', 'Unknown'],
 ];
+
+const FINDING_LABELS: Record<RecountReviewFinding['finding_type'], string> = {
+  unexpected_item: 'Unexpected item',
+  product_defect: 'Product defect',
+  packaging_defect: 'Packaging defect',
+};
 
 const SKIP_LABELS: Record<string, string> = {
   bin_inaccessible: 'Bin inaccessible',
@@ -112,6 +132,8 @@ function isUncertain(error: unknown): boolean {
 export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine, onCommit, onDone, floorZones }: RecountReviewPanelProps) {
   const [lines, setLines] = useState<RecountReviewLine[] | null>(null);
   const [taskStatus, setTaskStatus] = useState<string | null>(null);
+  const [correction, setCorrection] = useState(false);
+  const [findings, setFindings] = useState<RecountReviewFinding[]>([]);
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [lineErrors, setLineErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -133,6 +155,8 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
     const review = await onFetchReview(taskId);
     setLines(review.lines);
     setTaskStatus(review.task.status);
+    setCorrection(Boolean(review.task.opening_correction));
+    setFindings(review.findings ?? []);
     return review;
   }, [onFetchReview, taskId]);
 
@@ -230,7 +254,8 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
   return (
     <Box sx={{ display: 'grid', gap: 1.5, minWidth: 0, ...TOUCH_SX }}>
       <Typography sx={{ fontSize: 14, color: 'var(--ink-2)' }}>
-        {unresolved.length > 0
+        {correction && taskStatus === 'manual_review' ? 'This correction wasn’t applied. Count this bin again.'
+          : unresolved.length > 0
           ? `${plural(unresolved.length, 'item still needs', 'items still need')} counting.`
           : taskStatus === 'counting' ? 'Counting is still in progress.'
             : open > 0 ? `Decide ${plural(open, 'item', 'items')} before applying corrections.` : 'Every item is decided.'}
@@ -242,6 +267,18 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
           <Alert severity="info">Recount requested. Continue counting before reviewing corrections.</Alert>
           <ReceiveCta disabled={busy} onClick={onDone}>Continue counting</ReceiveCta>
         </>
+      )}
+
+      {findings.length > 0 && (
+        <Box sx={{ display: 'grid', gap: 0.5 }}>
+          <Typography sx={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>Reported during this count</Typography>
+          {findings.map((f) => (
+            <Typography key={f.recount_finding_id} sx={{ fontSize: 13, color: 'var(--ink-2)', overflowWrap: 'anywhere' }}>
+              {[`${FINDING_LABELS[f.finding_type]} × ${f.quantity}`,
+                [f.product_title, f.variant_title].filter(Boolean).join(' · ') || f.sku, f.notes].filter(Boolean).join(' — ')}
+            </Typography>
+          ))}
+        </Box>
       )}
 
       {visible.map((line) => {
@@ -268,27 +305,39 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
             </Box>
 
             <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', fontSize: 13 }}>
-              <Typography sx={{ fontSize: 13 }}>{`Expected ${line.expected_at_count ?? line.expected_quantity}`}</Typography>
+              {!correction && <Typography sx={{ fontSize: 13 }}>{`Expected ${line.expected_at_count ?? line.expected_quantity}`}</Typography>}
               {counted
                 ? <Typography sx={{ fontSize: 13 }}>{`Counted ${line.counted_quantity}`}</Typography>
                 : skipped
                   ? <Typography sx={{ fontSize: 13 }}>{`Skipped: ${SKIP_LABELS[line.skip_reason ?? ''] ?? 'Not counted'}`}</Typography>
                   : <Typography sx={{ fontSize: 13 }}>Count not yet recorded.</Typography>}
-              {counted && <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{`Difference ${signed(variance)}`}</Typography>}
+              {counted && !correction && <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{`Difference ${signed(variance)}`}</Typography>}
             </Box>
 
-            {line.contested && (
+            {line.contested && !correction && (
               <Typography sx={{ fontSize: 12, color: 'var(--accent-text)' }}>Stock moved during this count.</Typography>
             )}
 
-            {counted && line.variance === 0 && !line.requires_disposition && !decided && (
+            {correction && taskStatus === 'manual_review' && (counted || skipped) && (
+              <Button
+                variant="outlined"
+                color="inherit"
+                disabled={busy}
+                onClick={() => void decide(line, { decision: 'recount' })}
+                sx={{ textTransform: 'none', borderColor: 'var(--rule-2)', justifySelf: 'start' }}
+              >
+                Count again
+              </Button>
+            )}
+
+            {counted && !correction && line.variance === 0 && !line.requires_disposition && !decided && (
               <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>Matched.</Typography>
             )}
             {decided === 'accepted' && <Typography sx={{ fontSize: 13, color: 'var(--ink-2)' }}>Correction will be applied.</Typography>}
             {decided === 'acknowledged' && <Typography sx={{ fontSize: 13, color: 'var(--ink-2)' }}>Skip recorded.</Typography>}
             {decided === 'escalated' && <Typography sx={{ fontSize: 13, color: 'var(--ink-2)' }}>With Problem Center.</Typography>}
 
-            {(counted || skipped) && line.requires_disposition && decided !== 'escalated' && (
+            {!correction && (counted || skipped) && line.requires_disposition && decided !== 'escalated' && (
               <Box sx={{ display: 'grid', gap: 1 }}>
                 {!decided && (
                   <TextField
@@ -351,9 +400,11 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
         );
       })}
 
-      <ReceiveCta disabled={busy || !canCommit} onClick={() => void commit()}>
-        Apply corrections
-      </ReceiveCta>
+      {!correction && (
+        <ReceiveCta disabled={busy || !canCommit} onClick={() => void commit()}>
+          Apply corrections
+        </ReceiveCta>
+      )}
     </Box>
   );
 }

@@ -734,3 +734,180 @@ describe('GH-1372 migration 0274 — sealed scan-identity capture', () => {
       .where({ shop_id: f.shopId }))).toHaveLength(1);
   });
 });
+
+describe('SF-PRIVACY-AUTHORITY-SIGNATURE-001 — migration 0276', () => {
+  it('M0276-01 the three 0275 trigger functions use the text privacy authority exactly', async () => {
+    const textHelper = await systemTransaction((trx) => trx.raw(
+      `SELECT to_regprocedure('public.privacy_erasure_active(text)') AS oid`
+    ));
+    expect(textHelper.rows[0].oid).not.toBeNull();
+
+    const functions = await systemTransaction((trx) => trx.raw(
+      `SELECT p.proname, pg_get_functiondef(p.oid) AS definition
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public'
+          AND p.proname IN (
+            'opening_cohort_receipt_immutable',
+            'opening_identity_capture_seal_only',
+            'opening_identity_scan_append_only'
+          )
+        ORDER BY p.proname`
+    ));
+    expect(functions.rows).toHaveLength(3);
+    for (const row of functions.rows) {
+      expect(String(row.definition)).toContain('privacy_erasure_active(OLD.shop_id::text)');
+      expect(String(row.definition)).not.toContain('privacy_erasure_active(OLD.shop_id)');
+    }
+  });
+
+  it('M0276-02 integer text identity stays tenant-exact and does not grant another tenant authority', async () => {
+    const result = await systemTransaction((trx) => trx.raw(
+      `SELECT public.privacy_erasure_active('63') AS text_63,
+              public.privacy_erasure_active('64') AS text_other`
+    ));
+    expect(result.rows[0].text_63).toBe(false);
+    expect(result.rows[0].text_other).toBe(false);
+
+    await expect(systemTransaction((trx) => trx.raw(
+      `SELECT public.privacy_erasure_active(63)`
+    ))).rejects.toThrow(/function public\.privacy_erasure_active\(integer\) does not exist/);
+  });
+});
+
+/** A second labelled line (another variant, same bin) with its own open capture and units. */
+async function addSecondLine(first: CaptureFixture): Promise<CaptureFixture> {
+  const productId = crypto.randomUUID();
+  const variantId = crypto.randomUUID();
+  const built = await withTenant(first.shopId, async (trx) => {
+    await trx('products').insert({
+      lasyncro_product_id: productId, shop_id: first.shopId, title: 'M0278 product',
+      status: 'active', product_type: 'physical',
+    });
+    await trx('variants').insert({
+      lasyncro_variant_id: variantId, lasyncro_product_id: productId, shop_id: first.shopId,
+      sku: `M0278-${variantId.slice(0, 8)}`, title: 'M0278 variant',
+      unit_cost: '1.00', status: 'active',
+    });
+    const line = await trx('inventory_recount_lines').insert({
+      shop_id: first.shopId, recount_task_id: first.taskId, lasyncro_variant_id: variantId,
+      location_code: 'S-1', expected_quantity: 0, counted_quantity: 2,
+    }).returning('recount_line_id');
+    const lineId = String((line[0] as any).recount_line_id ?? line[0]);
+    const unitIds: string[] = [];
+    for (let i = 1; i <= 2; i += 1) {
+      const unit = await trx('inventory_units').insert({
+        lasyncro_unit_id: `LSU-M278-${first.shopId}-${i}`, shop_id: first.shopId,
+        lasyncro_variant_id: variantId, recount_line_id: lineId,
+        receive_job_line_id: null, receive_sequence: i,
+        source: 'opening_inventory_reconcile', status: 'stowed',
+        current_location_code: 'S-1', reprint_count: 0, received_at: new Date(),
+      }).returning('id');
+      unitIds.push(String((unit[0] as any).id ?? unit[0]));
+    }
+    return { lineId, unitIds };
+  });
+  return { ...first, variantId, ...built };
+}
+
+async function twoScannedCaptures(): Promise<[CaptureFixture, CaptureFixture]> {
+  const a = await captureFixture(2);
+  const b = await addSecondLine(a);
+  for (const f of [a, b]) {
+    await openCapture(f);
+    await scanUnit(f, f.unitIds[0], 1);
+  }
+  return [a, b];
+}
+
+/** Read the live seal function inside the given transaction or connection. */
+async function sealFunction(trx: Knex): Promise<{ lineScoped: boolean; textCall: boolean }> {
+  const { rows } = await trx.raw(
+    `SELECT pg_get_functiondef('public.opening_identity_capture_seal_only'::regproc) AS def`
+  );
+  const def = String(rows[0].def);
+  return {
+    lineScoped: def.includes('s.recount_line_id = OLD.recount_line_id'),
+    textCall: def.includes('privacy_erasure_active(OLD.shop_id::text)'),
+  };
+}
+
+describe('GH-1372 migration 0278 — line-scoped capture sealing', () => {
+  it.each(['first then second', 'second then first'])(
+    'M0278-01 two captures in one shop each seal against their own set (%s)', async (order) => {
+      const captures = await twoScannedCaptures();
+      if (order === 'second then first') captures.reverse();
+      for (const f of captures) await expect(sealCapture(f)).resolves.toBe(1);
+    });
+
+  it('M0278-02 a set omitting its own scan is still refused beside another line', async () => {
+    const [a, b] = await twoScannedCaptures();
+    await expect(sealCapture(a, [a.unitIds[1]])).rejects.toThrow(/OPENING_SCAN_FROZEN_SET_MISMATCH/);
+    // Another line's units never stand in for this line's scan.
+    await expect(sealCapture(a, b.unitIds)).rejects.toThrow(/OPENING_SCAN_FROZEN_SET_MISMATCH/);
+    await expect(sealCapture(a)).resolves.toBe(1);
+    await expect(sealCapture(a)).rejects.toThrow(/OPENING_SCAN_CAPTURE_SEALED/);
+  });
+
+  it('M0278-03 replaces the 0276 body and its rollback keeps the correction', async () => {
+    // Loaded here so a missing migration fails only this contract.
+    const m0276 = require('../../../apps/backend/migrations/20261231130000_0276_privacy_erasure_authority_signature');
+    const m0278 = require('../../../apps/backend/migrations/20270102120000_0278_opening_capture_seal_line_scope');
+    await expect(migrationDb.transaction(async (trx) => {
+      await m0276.up(trx);
+      expect(await sealFunction(trx)).toEqual({ lineScoped: false, textCall: true });
+      await m0278.up(trx);
+      expect(await sealFunction(trx)).toEqual({ lineScoped: true, textCall: true });
+      await m0278.down(trx);
+      expect(await sealFunction(trx)).toEqual({ lineScoped: true, textCall: true });
+      throw new Error('GH1372_ROLLBACK_PROBE_ROLLED_BACK');
+    })).rejects.toThrow(/GH1372_ROLLBACK_PROBE_ROLLED_BACK/);
+  });
+});
+
+describe('GH-1372 migration 0279 — retirement follows the current capture', () => {
+  async function sealedWithOneAbsent() {
+    const f = await captureFixture(2);
+    await openCapture(f);
+    await scanUnit(f, f.unitIds[0], 1);
+    await sealCapture(f);
+    return f;
+  }
+
+  it('M0279-01 a capture whose line was counted again no longer authorizes', async () => {
+    const f = await sealedWithOneAbsent();
+    await withTenant(f.shopId, (trx) => trx('inventory_recount_lines').insert({
+      shop_id: f.shopId, recount_task_id: f.taskId, lasyncro_variant_id: f.variantId,
+      location_code: 'S-1', expected_quantity: 0, recount_of_line_id: f.lineId,
+    }));
+    await expect(retire(f, f.unitIds[1])).rejects.toThrow(/OPENING_SCAN_CAPTURE_REQUIRED/);
+  });
+
+  it('M0279-02 a capture of a superseded correction no longer authorizes', async () => {
+    const f = await sealedWithOneAbsent();
+    await withTenant(f.shopId, async (trx) => {
+      const task = await trx('inventory_recount_tasks')
+        .where({ shop_id: f.shopId, recount_task_id: f.taskId }).first('warehouse_id');
+      await trx('inventory_recount_tasks').insert({
+        shop_id: f.shopId, warehouse_id: task.warehouse_id, label: `CNT-${f.shopId}-S2`,
+        scope: 'location', scope_location_code: 'S-1', purpose: 'opening_inventory',
+        status: 'dispatched', blind: true, created_by: f.ownerId, supplements_task_id: f.taskId,
+      });
+    });
+    await expect(retire(f, f.unitIds[1])).rejects.toThrow(/OPENING_SCAN_CAPTURE_REQUIRED/);
+  });
+
+  it('M0279-03 the current capture still retires only an unscanned unit, and rollback keeps it', async () => {
+    const f = await sealedWithOneAbsent();
+    await expect(retire(f, f.unitIds[0])).rejects.toThrow(/OPENING_SCAN_UNIT_PRESENT/);
+    await expect(retire(f, f.unitIds[1])).resolves.toBe(1);
+    const m0279 = require('../../../apps/backend/migrations/20270103120000_0279_opening_retirement_current_capture');
+    await expect(migrationDb.transaction(async (trx) => {
+      await m0279.up(trx);
+      await m0279.down(trx);
+      const { rows } = await trx.raw(
+        `SELECT pg_get_functiondef('public.opening_scan_retirement_guard'::regproc) AS def`);
+      expect(String(rows[0].def)).toContain('t.supplements_task_id = c.recount_task_id');
+      throw new Error('GH1372_ROLLBACK_PROBE_ROLLED_BACK');
+    })).rejects.toThrow(/GH1372_ROLLBACK_PROBE_ROLLED_BACK/);
+  });
+});

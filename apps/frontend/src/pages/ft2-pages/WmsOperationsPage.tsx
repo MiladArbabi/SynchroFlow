@@ -1,3 +1,4 @@
+import { startOpeningCorrections, describeCorrectionFailures } from './startOpeningCorrections';
 import { setWarehouseScannerBusy } from '../../utils/warehouseScannerOwnership';
 import { useFreeScanExecution } from '../../runtime/freeScan/freeScanExecutionContext';
 import CountSetupWithContext from '../wms/CountSetupWithContext';
@@ -539,44 +540,44 @@ export default function WmsOperationsPage() {
    * converged refusals, tenancy and replay all belong to the backend; this only
    * names the bin and surfaces the server's own refusal text.
    */
-  const handleCorrectOpeningInventoryBin = useCallback(async (locationCode: string) => {
-    const operatorOf = (bin: { assigned_to?: number | null } | undefined) =>
-      typeof bin?.assigned_to === 'number' && bin.assigned_to > 0 ? bin.assigned_to : null;
-    const bins: { location_code: string; assigned_to?: number | null }[] =
-      openingInventory?.progress?.bins ?? [];
-    const assignedTo =
-      operatorOf(bins.find((bin) => bin.location_code === locationCode))
-      ?? bins.map(operatorOf).find((id): id is number => id !== null)
-      ?? null;
-
-    if (!assignedTo) {
-      setOpeningCutoverError(
-        'No operator is assigned to the opening count. Assign one, then start the correction.'
-      );
-      return;
-    }
-
+  const handleCorrectOpeningInventoryBin = useCallback(async (selection: string | string[]) => {
+    const requested = Array.isArray(selection) ? selection : [selection];
     setOpeningCutoverSubmitting(true);
     setOpeningCutoverError(null);
     try {
-      await axiosInstance.post('/api/v1/wms/opening-inventory/supplements', {
-        location_code: locationCode,
-        assigned_to: assignedTo,
+      const outcome = await startOpeningCorrections({
+        locationCodes: requested,
+        currentUserId,
+        create: async (locationCode, assignedTo) => (
+          await axiosInstance.post('/api/v1/wms/opening-inventory/supplements', {
+            location_code: locationCode,
+            assigned_to: assignedTo,
+          })
+        ).data,
       });
-      refreshRecountTasks?.();
-    } catch (err) {
-      const message = (err as { response?: { data?: { error?: unknown } } })
-        ?.response?.data?.error;
-      setOpeningCutoverError(
-        typeof message === 'string' && message
-          ? message
-          : 'The opening count correction could not be started. Try again.'
+      if (!outcome.enter) {
+        // Every unavailable bin is named; nothing is silently dropped and the
+        // task assignments are never altered here.
+        setOpeningCutoverError(describeCorrectionFailures(outcome, new Set(requested).size));
+        return;
+      }
+      await Promise.resolve(refreshRecountTasks?.());
+      await fetchOpeningInventory();
+      // Scope is navigation context only; claim and ownership stay server-side.
+      setFinishedCountLabel(null);
+      setSearchParams(
+        {
+          countTaskId: outcome.enter.firstTaskId,
+          warehouseFocus: 'count',
+          correctionBins: outcome.enter.locationCodes.join(','),
+        },
+        { replace: true }
       );
     } finally {
       setOpeningCutoverSubmitting(false);
       await fetchOpeningInventory();
     }
-  }, [openingInventory, fetchOpeningInventory, refreshRecountTasks]);
+  }, [fetchOpeningInventory, refreshRecountTasks, currentUserId, setSearchParams]);
 
   const handleCountFinished = useCallback((label: string) => {
     setFinishedCountLabel(label);
@@ -1557,14 +1558,31 @@ export default function WmsOperationsPage() {
   }, []);
 
   // SF-L2.8 QTY-03: remove an unsaved opening selection.
-  const handleRemoveOpeningLine = useCallback(async (taskId: string, lineId: string) => {
-    await axiosInstance.delete(`/api/v1/wms/recount-tasks/${taskId}/opening-lines/${lineId}`);
+  const handleRemoveOpeningLine = useCallback(async (taskId: string, lineId: string, claimGeneration: string | null) => {
+    await axiosInstance.delete(`/api/v1/wms/recount-tasks/${taskId}/opening-lines/${lineId}`, { data: { claim_generation: claimGeneration } });
   }, []);
 
   // #1164: opening inventory bin settlement (physical-truth boundary).
-  const handleCompleteOpening = useCallback(async (taskId: string) => {
+  const handleCompleteOpening = useCallback(async (taskId: string, claimGeneration: string | null) => {
+    const res = await axiosInstance.post(
+      `/api/v1/wms/recount-tasks/${taskId}/opening-complete`, { claim_generation: claimGeneration }
+    );
+    return res?.data;
+  }, []);
+
+  // GH-1372: exact-unit identity step for a labelled opening correction.
+  const handleScanIdentity = useCallback(async (taskId: string, lineId: string, claimGeneration: string, value: string) => {
+    const res = await axiosInstance.post(
+      `/api/v1/wms/recount-tasks/${taskId}/lines/${lineId}/identity-scans`,
+      { claim_generation: claimGeneration, scanned_value: value }
+    );
+    return res.data as { scanned_units: number };
+  }, []);
+
+  const handleSealIdentity = useCallback(async (taskId: string, lineId: string, claimGeneration: string) => {
     await axiosInstance.post(
-      `/api/v1/wms/recount-tasks/${taskId}/opening-complete`
+      `/api/v1/wms/recount-tasks/${taskId}/lines/${lineId}/identity-seal`,
+      { claim_generation: claimGeneration }
     );
   }, []);
 
@@ -1757,11 +1775,14 @@ export default function WmsOperationsPage() {
       onCreateOpeningLine={handleCreateOpeningLine}
       onRemoveOpeningLine={handleRemoveOpeningLine}
       onCompleteOpening={handleCompleteOpening}
+      onScanIdentity={handleScanIdentity}
+      onSealIdentity={handleSealIdentity}
       onCountFinished={handleCountFinished}
       currentUserId={currentUserId}
       canReassignCount={canReassignRecount}
       canManageRecount={canManageRecount}
       pendingCountTaskId={searchParams.get('countTaskId')}
+      correctionScopeLocations={searchParams.get('correctionBins')?.split(',').filter(Boolean)}
       // GH-1188 — URL count-focus intent; the module holds its ordinary body
       // only while this task is still resolving.
       countFocusRequested={searchParams.get('warehouseFocus') === 'count'}
@@ -1777,9 +1798,14 @@ export default function WmsOperationsPage() {
           (task: { recount_task_id: string; purpose?: string | null }) =>
             task.recount_task_id === id
         );
+        const scopeParam = searchParams.get('correctionBins');
         setSearchParams(
           entered?.purpose === 'opening_inventory'
-            ? { countTaskId: id, warehouseFocus: 'count' }
+            ? {
+                countTaskId: id,
+                warehouseFocus: 'count',
+                ...(scopeParam ? { correctionBins: scopeParam } : {}),
+              }
             : { countTaskId: id },
           { replace: true }
         );
@@ -1793,9 +1819,14 @@ export default function WmsOperationsPage() {
         ) {
           return;
         }
+        const scopeParam = searchParams.get('correctionBins');
         setSearchParams(
           focused
-            ? { countTaskId: taskId, warehouseFocus: 'count' }
+            ? {
+                countTaskId: taskId,
+                warehouseFocus: 'count',
+                ...(scopeParam ? { correctionBins: scopeParam } : {}),
+              }
             : { countTaskId: taskId },
           { replace: true }
         );

@@ -159,6 +159,8 @@ import {
   httpAddOpeningInventoryLine,
   httpRemoveOpeningInventoryLine,
   httpCompleteOpeningInventoryBin,
+  httpRecordOpeningIdentityScan,
+  httpSealOpeningIdentityCapture,
   httpGetOpeningInventoryCatalogue,
 } from './inventoryRecount.controller.js';
 import {
@@ -1409,6 +1411,27 @@ router.get(
   requireCapability('warehouse.operations'),
   requireAction('wms:recount:count'),
   httpGetOpeningInventoryCatalogue
+);
+
+// GH-1372: identity capture for a labelled opening correction.
+router.post(
+  '/recount-tasks/:taskId/lines/:lineId/identity-scans',
+  authenticateToken,
+  requireFt2,
+  requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
+  requireAction('wms:recount:count'),
+  httpRecordOpeningIdentityScan
+);
+
+router.post(
+  '/recount-tasks/:taskId/lines/:lineId/identity-seal',
+  authenticateToken,
+  requireFt2,
+  requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
+  requireAction('wms:recount:count'),
+  httpSealOpeningIdentityCapture
 );
 
 router.post(

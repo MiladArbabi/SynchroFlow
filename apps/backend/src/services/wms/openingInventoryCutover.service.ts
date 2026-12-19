@@ -1130,6 +1130,11 @@ export function classifyOpeningInventoryCutoverError(
     };
   }
 
+  if (match?.[1] === 'OPENING_START_SHOPIFY_FAILED'
+    && /^SHOPIFY_CREDENTIAL_(?:REFRESH_IN_PROGRESS|RETRYABLE|PROVIDER_REJECTED|REAUTH_REQUIRED):/.test(match?.[2] ?? '')) {
+    return { code: 'OPENING_CUTOVER_SHOPIFY', message: FIXED_PUBLIC_CUTOVER_ERROR_MESSAGES.OPENING_CUTOVER_SHOPIFY };
+  }
+
   if (code === 'OPENING_CUTOVER_INVENTORY_SETUP') {
     return { code, message: OPENING_INVENTORY_SETUP_PUBLIC_MESSAGE };
   }

@@ -37,6 +37,7 @@ async function consumerResult(
       .andWhere('installation.id', current.installationId)
       .andWhere('credential.credential_generation', current.generation)
       .andWhere('credential.credential_state', 'ACTIVE')
+      .whereRaw('credential.rejected_generation IS DISTINCT FROM credential.credential_generation')
       .whereNull('installation.uninstalled_at')
       .first<{ id: number; shop_domain: string }>();
     // GH-979 C: no provider work while an owner disconnect is unresolved.

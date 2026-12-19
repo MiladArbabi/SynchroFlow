@@ -595,7 +595,7 @@ describe('opening inventory bin settlement', () => {
     );
 
     const result = await withTenant(fixture.shopId, (trx) =>
-      completeOpeningInventoryBin(
+      completeOpeningForTest(
         trx,
         fixture.shopId,
         task.recount_task_id,
@@ -693,7 +693,7 @@ describe('opening inventory bin settlement', () => {
     );
 
     await withTenant(fixture.shopId, (trx) =>
-      completeOpeningInventoryBin(
+      completeOpeningForTest(
         trx,
         fixture.shopId,
         task.recount_task_id,
@@ -702,7 +702,7 @@ describe('opening inventory bin settlement', () => {
     );
 
     const retry = await withTenant(fixture.shopId, (trx) =>
-      completeOpeningInventoryBin(
+      completeOpeningForTest(
         trx,
         fixture.shopId,
         task.recount_task_id,
@@ -779,7 +779,7 @@ describe('opening inventory bin settlement', () => {
     );
 
     const result = await withTenant(fixture.shopId, (trx) =>
-      completeOpeningInventoryBin(
+      completeOpeningForTest(
         trx,
         fixture.shopId,
         task.recount_task_id,
@@ -814,7 +814,7 @@ describe('opening inventory bin settlement', () => {
 
     await expect(
       withTenant(fixture.shopId, (trx) =>
-        completeOpeningInventoryBin(
+        completeOpeningForTest(
           trx,
           fixture.shopId,
           task.recount_task_id,
@@ -842,7 +842,7 @@ describe('opening inventory bin settlement', () => {
     );
 
     const result = await withTenant(fixture.shopId, (trx) =>
-      completeOpeningInventoryBin(
+      completeOpeningForTest(
         trx,
         fixture.shopId,
         task.recount_task_id,
@@ -893,7 +893,7 @@ describe('opening inventory bin settlement', () => {
     );
 
     const result = await withTenant(fixture.shopId, (trx) =>
-      completeOpeningInventoryBin(
+      completeOpeningForTest(
         trx,
         fixture.shopId,
         task.recount_task_id,
@@ -932,7 +932,7 @@ describe('opening inventory bin settlement', () => {
     );
 
     const result = await withTenant(fixture.shopId, (trx) =>
-      completeOpeningInventoryBin(
+      completeOpeningForTest(
         trx,
         fixture.shopId,
         task.recount_task_id,
@@ -968,7 +968,7 @@ describe('opening inventory bin settlement', () => {
 
     await expect(
       withTenant(fixture.shopId, (trx) =>
-        completeOpeningInventoryBin(
+        completeOpeningForTest(
           trx,
           fixture.shopId,
           recountTaskId,
@@ -1147,7 +1147,7 @@ async function commitOpeningBinEmpty(
   );
 
   await withTenant(fixture.shopId, (trx) =>
-    completeOpeningInventoryBin(
+    completeOpeningForTest(
       trx,
       fixture.shopId,
       recountTaskId,
@@ -1510,7 +1510,7 @@ describe('shop-wide opening inventory reconciliation', () => {
     );
 
     await withTenant(fixture.shopId, (trx) =>
-      completeOpeningInventoryBin(
+      completeOpeningForTest(
         trx,
         fixture.shopId,
         firstBin.recount_task_id,
@@ -1654,3 +1654,9 @@ describe('shop-wide opening inventory frozen cohort guard', () => {
     expect(lateTaskCount).toBe(0);
   });
 });
+
+// Existing settlement contracts exercise the current claim generation.
+async function completeOpeningForTest(trx: any, shopId: number, taskId: string, userId: number) {
+  const task = await trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: taskId }).first('claim_generation');
+  return completeOpeningInventoryBin(trx, shopId, taskId, userId, task?.claim_generation ?? '00000000-0000-4000-8000-000000000000');
+}

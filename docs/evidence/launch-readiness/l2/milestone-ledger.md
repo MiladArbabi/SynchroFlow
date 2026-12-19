@@ -2,7 +2,7 @@
 
 Date: 2026-12-16
 Branch: feat/launch-readiness-l2
-Status: Local verification; integrated release outstanding.
+Status: Engineering certified 2026-12-19; consolidated release and production acceptance outstanding.
 
 ## 2026-12-17 owner release waiver
 
@@ -29,16 +29,16 @@ until explicitly superseded by the owner.
 | Milestone | Status |
 |---|---|
 | L2.1 Lifecycle audit | Complete |
-| L2.2 Founder identity | Automated verification passed; live acceptance outstanding |
-| L2.3 Secure session handoff | Automated verification passed; live acceptance outstanding |
-| L2.4 Webhook reliability | Automated verification passed; live and release prerequisites outstanding |
-| L2.5 OAuth error recovery | Owner approved; live acceptance outstanding |
+| L2.2 Founder identity | Released 2026-12-17; automated verification passed; Help reconciled 2026-12-19; production acceptance outstanding |
+| L2.3 Secure session handoff | Released 2026-12-17; automated verification passed; Help reconciled 2026-12-19; production acceptance outstanding |
+| L2.4 Webhook reliability | Released 2026-12-17; automated verification passed; no Help change needed (no merchant-facing control); production webhook delivery reconciliation outstanding |
+| L2.5 OAuth error recovery | Released 2026-12-17; owner approved; Help reconciled 2026-12-19; production acceptance outstanding |
 | L2.6 Team consolidation | Automated verification passed; non-blocking UX refinements deferred |
 | L2.7 Environment isolation | Complete — runtime verified ready for merchant acceptance (2026-12-16) |
-| L2.8 Real merchant journeys | Active — Recount UX parity (UX-01–08) implemented, jsdom GREEN; owner browser acceptance pending |
-| L2.9 Billing and compliance | Pending |
-| L2.10 Integrated certification and release | Pending |
-| L2.11 Housekeeping, documentation and Help pages | Pending |
+| L2.8 Real merchant journeys | Issues A/B/C and consolidated automated lifecycle assurance certified (owner, 2026-12-19); browser and live journeys deferred to production, not passed |
+| L2.9 Billing and compliance | Pending — no verification recorded here; billing and CR-4 verification on production outstanding |
+| L2.10 Integrated certification and release | In progress — commit, exact-SHA certification, migrations, deployment and production verification outstanding |
+| L2.11 Housekeeping, documentation and Help pages | In progress — see administrative closure 2026-12-19; Help publication, issue closure, off-machine evidence backup and worktree retirement outstanding |
 
 ## L2.6 — SF-L2-TEAM-ACCESS-CONSOLIDATION-001
 
@@ -110,7 +110,7 @@ across logs, preview config, worktree diff and ledger: 0 occurrences).
 | Reconnect executor | `sf_shopify_reconnect_executor` via dedicated `SHOPIFY_RECONNECT_DATABASE_URL` |
 | RabbitMQ / Redis | `127.0.0.1:55672` (mgmt `15673`) / `127.0.0.1:56379` |
 | Shopify app | LaSyncro, client ID from authoritative `shopify.app.toml`; org Mabanu AB |
-| Preview store | `lasyncro-launch-acceptance.myshopify.com` |
+| Preview store | `ACCEPTANCE_STORE_1.myshopify.com` |
 
 Files in `~/.lasyncro/l2-acceptance/`:
 
@@ -157,7 +157,9 @@ untouched. The output directory is excluded locally via
 already current, so no rebuild was needed. The build contains all
 uncommitted L2.2–L2.6 sources (0 TypeScript errors).
 
-### Commands
+### Commands (historical preview; local workflow supersedes these for daily development)
+
+See `local-development-runtime.md` for the current local commands and acceptance evidence.
 
 ```sh
 ~/.lasyncro/l2-acceptance/l2ctl.sh start      # ngrok, backend, frontend, Shopify preview
@@ -220,7 +222,7 @@ Neither required a product change:
 
 1. `~/.lasyncro/l2-acceptance/l2ctl.sh stop`
 2. If the preview remains on the store:
-   `shopify app dev clean --path ~/.lasyncro/l2-acceptance/shopify-app --store lasyncro-launch-acceptance.myshopify.com`
+   `shopify app dev clean --path ~/.lasyncro/l2-acceptance/shopify-app --store ACCEPTANCE_STORE_1.myshopify.com`
 3. Optional local cleanup: remove `apps/backend/.l2-acceptance-dist/` and
    its `.git/info/exclude` entry.
 4. Infrastructure (only when retiring L2): `docker compose -p lasyncro-l2-acceptance -f ~/.lasyncro/l2-acceptance/compose.yml stop`.
@@ -233,7 +235,7 @@ Nothing needs restoring there.
 
 ### Attempt 1 — AUDIT (2026-12-16, read-only)
 
-Live install on `lasyncro-launch-acceptance.myshopify.com` (shop 1).
+Live install on `ACCEPTANCE_STORE_1.myshopify.com` (shop 1).
 Summary of verified evidence:
 
 - Install: shop, owner membership, a 14-day Growth trial (`trialing`,
@@ -1413,3 +1415,813 @@ missing = frozen set − scanned set with the Problem Center fallback intact.
 
 No commit, push, deployment, Shopify approval, acceptance fixture reset, browser
 acceptance or certification. Stopping for browser acceptance.
+
+#### GH-1372 owner decision — independent concurrent counting DEFERRED until after Shopify App Store launch (2026-12-18)
+
+Owner explicitly ratified deferring independent concurrent counting (the M1
+"stock-scope fence" / independent-observation mechanism) until after App Store
+launch, and approved archival with selective extraction. Browser acceptance of
+the Opening Count correction flow is **mandatory and NOT waived** by this
+decision.
+
+**Extracted from the launch worktree (HEAD `347ede235` unchanged; nothing staged
+or committed):**
+- Migration 0277 (`20261231140000_0277_stock_scope_fence.ts`) and
+  `stockScopeFence.service.ts`; the latest migration is again 0276.
+- Fence calls in `pickScan`, `stow`, `freeStow` and `rebuildInventoryProjection`
+  (each file's whole diff was fence-only and was restored from HEAD) and the four
+  fence hunks in `inventoryRecount.service.ts` `commitRecount` (reversed
+  selectively; the GH-1372 hunks remain).
+- 11 further untracked test files: the five `stock-scope-fence-*` suites and six
+  `m1-*` experiment files (13 deferred untracked files in all, with the two above).
+
+**Preserved (migration 0276 and the original Opening Count UX / GH-1372 work
+are untouched).**
+
+**Archive:** `~/.lasyncro/m1-archive/` (outside the repository) holds the full
+`git diff HEAD` patch, per-file patches, a fence-hunks-only patch, a tar of the
+13 deferred files, a tar of the three launch-owned untracked files, the
+pre-extraction ledger, and `MANIFEST-files.sha256` / `MANIFEST-archive.sha256`.
+The patch was verified to apply to a clean HEAD baseline and reproduce the
+pre-extraction tree byte-for-byte; the tar was verified against per-file hashes.
+
+**Verification evidence retained (not re-run):** provenance matrix and closure
+suite 7/7; real-service suite 11/11 (ordering 24/24 with 0 deadlocks; redaction);
+migration 0277 fresh / DOWN / UP 1/1; rebuild overhead (batch 50: off ~120 ms,
+detect ~385, enforce ~360); existing suites in detect mode identical to off.
+
+**Open obligations for the post-launch work:**
+1. The fence bumps on every movement type, including `reservation_hold`;
+   its classification must be aligned with `wherePhysicalMovement`
+   (`recountCorrectionEligibility.service.ts`) before the observation contract
+   can rely on it.
+2. Recount settlement must consume a captured fence version (version at
+   observation vs. at settlement); no observation persistence exists.
+3. Remaining writers are uncovered: receive/receiveHeld*, shopifyRecountCorrectionSync,
+   shopifyRecoveryInventorySync, openingInventoryCutover*, problemBin*,
+   cancellationUnwind, batch/pack settlement, returns, Shopify inventory-level
+   handlers, packReplacement, scanIdentification, seed/backfill scripts.
+4. Enforce mode must not become the default until every writer is covered.
+5. The held-scope GUC is forgeable by the runtime role (it weakens only the
+   buggy-writer assertion, not classification).
+6. Ratified contract items CC-01–CC-15: the text is not in this repository;
+   the owner-supplied source must be added to this ledger.
+
+**RC04-I1 bounded recount regression hygiene (2026-12-18):** Retired the
+obsolete `recount-integrity-rc04.test.ts` RC04-I1 fixture: the reservation,
+offsetting physical-movement and old-window C4 tests were removed together with
+their `movement`, `countingTask`, `count`, `close` and `reviewLines` helpers.
+Replacement coverage is now in `recount-operation-recovery-rc1330.test.ts` and
+uses the suite's authoritative `task`/`envelope`/`submit` operation identity
+and claim-generation helpers:
+- reservation activity does not contest a physical count;
+- offsetting physical movements net to zero yet contest the count.
+
+Executed only the two affected integration suites through
+`scripts/ci/local-integration.sh`: 2 suites passed, 66 tests passed, 0 failed.
+The runner dropped disposable database
+`synchroflow_test_102k_se42hux71_6b186e4bd364`; cleanup returned
+`TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`.
+
+**Launch baseline after extraction:** backend `tsc` 0 errors; absence of the
+fence identifiers verified by specific names (0 hits); affected integration
+suites 66 pass / 0 fail; affected UI suites 56 pass / 1 fail (CC-06, authored
+RED and not yet implemented).
+
+### Deferred concurrency — GitHub tracking (2026-12-18)
+
+- GH-1375: Independent concurrent inventory counting and
+  discrepancy reconciliation — deferred until after launch.
+- https://github.com/MiladArbabi/SynchroFlow/issues/1375
+- Reconstructed CC-01–CC-15 contract, ratified refinements,
+  preserved evidence and continuation obligations recorded
+  in GH-1375.
+- GH-1372 remains an active launch blocker and cross-references
+  GH-1375.
+- CC-06 and existing inventory integrity requirements remain
+  launch-required.
+- M1 bounded integration passed; full M1 certification remains
+  outstanding.
+- Durable private archive backup remains required before
+  final housekeeping.
+
+
+### SF-DEV-ENV-STABILITY-001 — local runtime acceptance (2026-12-18)
+
+Owner accepted DEV-01, DEV-02, DEV-04, DEV-05 and DEV-07–DEV-10 using prior evidence. DEV-03 passed the final launchd-backed stop, no-respawn observation and readiness restart; DEV-06 passed a new browser-mediated online launch and session handoff for shop 2, user 3, with installation, encrypted credentials and founder record preserved. Detailed evidence, commands and limitations are in `local-development-runtime.md`. Warm-infrastructure startup measured eight seconds; no cold Docker Desktop boot was measured. The historical fresh-install authentication failure remains an outstanding L2 acceptance obligation. Deferred concurrency and its archive obligation remain unchanged.
+
+### GH-1372 — UX-11 initial count browser observation (2026-12-18)
+
+Owner observed a repeated Brief and Claim & Start Count at each subsequent bin during the initial four-bin Opening Count, despite UX11-05 requiring continuous-entry automatic claim. Automatic progression, progress tracking, empty-bin confirmation and return to Operations were observed. This is an outstanding launch obligation. The possible loss of `autoClaim` during URL/task resolution is a source-backed hypothesis, not a proven runtime cause. No correction has been implemented. Independent concurrent counting remains deferred to GH-1375.
+
+### GH-1372 — correction quantity UX refinement (2026-12-18)
+
+Owner approved a proposed correction-count UX refinement: pre-fill quantity inputs from the latest settled quantities and remove the redundant “Keep N” action. Prefilled values remain unverified references until explicit physical confirmation; preserve explicit zero observations, interrupted draft recovery, and exact LSU identity and custody protections. Group implementation with the outstanding UX-11 continuous-claim regression after functional acceptance. This records the decision, not an implementation or certification. CNT-2-0005 backend settlement is owner-accepted; supplied screenshots establish single-bin scope, product population, unverified references, inline editing and completion review. Direct entry, location confirmation and final navigation still require owner confirmation.
+
+### GH-1372 — multi-bin correction acceptance checkpoint (2026-12-18)
+
+Owner accepted the actual selected scope PICK-01, PICK-03 and PICK-04. Read-only shop 2 verification: CNT-2-0006, -0007 and -0008 are committed once, one task per selected location; no uncommitted supplemental task remains. Explicit observations are PICK-01 Hydrogen 0 and Liquid 4, PICK-03 Oxygen 1, and PICK-04 Hydrogen 1. Original CNT-2-0001 through -0004 observations and prior CNT-2-0005 observations remain. Final truth: PICK-01 Liquid 4 and Hydrogen 0; PICK-02 Hydrogen 2; PICK-03 Oxygen 1; PICK-04 Hydrogen 1. Eight stowed LSUs have matching variant/line lineage. The only new movements are PICK-01 Hydrogen -1 and PICK-04 Hydrogen +1. A supersession receipt identifies the one-unit PICK-01 original cohort. Unchanged Liquid and Oxygen retain their prior originating LSUs; PICK-02 retains its original two LSUs and has no new task or movement. There are no cutovers, cutover executions or correction-sync intents, and the Shopify-synced marker is null.
+
+Owner-supplied browser evidence establishes selected-scope progression from PICK-01 to PICK-03, final PICK-04 completion, return to Operations and zero open tasks. Interruption and recovery remain unconfirmed until the owner explicitly confirms a successful refresh/resume. The observed generic “We couldn't load current Shopify quantities” warning remains an unresolved comparison blocker: the UI uses this wording for an absent or unrecognized comparison reason; inspected backend logs did not identify a causal comparison failure. The stored credential is ACTIVE with access and refresh expiries in the future, which does not establish a successful live provider read. The initial 26-line Shopify snapshot completed before the counts; no fresh comparison success was established. Do not execute Shopify synchronization. UX-11 and the approved prefilled-reference refinement remain outstanding; GH-1375 independent concurrency remains deferred.
+
+### GH-1372 — Shopify comparison audit checkpoint (2026-12-18)
+
+Owner reports the unavailable-comparison warning, disabled approval and disabled sync action, with Refresh Comparison available. Source trace: authenticated WMS GET `/opening-inventory/progress` invokes `getOpeningInventoryPublicationPreview`, which reserves a preview and calls the existing location evidence collector and `createOpeningInventoryLocationPageReader`; the reader invokes `resolveShopifyAdminCredentialForConsumer` then Shopify GraphQL `Location.inventoryLevels` and `on_hand`. The progress controller catches comparison errors and returns an unavailable comparison with a classified reason; the displayed generic warning also covers missing or unrecognized reasons. The actual HTTP response/classified reason and sanitized provider error were not captured; the root cause of the earlier warning is unproven.
+
+At 2026-12-18 16:12 UTC the isolated shop 2 credential was ACTIVE but its access expiry was 16:07:54 UTC; the refresh credential had a future expiry. The consumer calls lifecycle resolution, which may claim a rotation lease and refresh when the access token has less than five minutes remaining. Accordingly no reproduction request was made: a comparison could mutate credentials, expressly prohibited for this audit. The expired token is a current diagnostic prerequisite, not proof it caused the earlier warning while the token was still valid. No provider operation, credential refresh or synchronization was executed by this audit.
+
+Backend source requires authenticated capability/action checks, explicit physical-truth approval, and a fresh comparison token before a new cutover generation/execution. Existing comparison route and generation integration tests cover unavailable/stale comparison scenarios in source; no tests were rerun and this audit does not claim a new backend execution proof. Smallest next diagnostic: owner decision on allowing the normal credential lifecycle refresh, then capture the authenticated progress endpoint's HTTP status and classified comparison reason without executing sync; investigate its cause based on that result. No product regression or environment/transient classification is established. Interruption/recovery remains pending because owner did not refresh during PICK-03; verify after consolidated UX work. UX-11 auto-claim root cause remains a hypothesis; correction prefill/removal of Keep N is approved but unimplemented; historical fresh-install authentication remains outstanding; independent concurrent counting remains deferred to GH-1375.
+
+### GH-1372 / L2 — authorized credential refresh and comparison attempt (2026-12-18)
+
+Before the attempt, shop 2 credential generation was 0, state ACTIVE, access expired at 16:07:54 UTC, refresh expiry was in the future, and no rotation lease was present. Using the authenticated merchant UI, Operations loaded and Refresh Comparison was clicked; browser request diagnostics recorded authenticated GET requests to `/api/v1/wms/opening-inventory/progress`. The UI continued to show the generic unavailable-comparison warning, with approval and synchronization disabled. Afterward the credential was still generation 0 and ACTIVE, with the same expired access and no lease. Thus refresh/generation advancement was not observed, and live Shopify inventory-read success and a fresh comparison token are not established. The exact HTTP response status and classified comparison reason were not captured; generic UI copy alone cannot distinguish causes. Source shows readiness, approver, location, installation and identity preflight can fail before the credential consumer; no specific preceding failure is proven. Earlier warning remains unexplained.
+
+Read-only before/after aggregates matched: 29 truth rows with 8 on hand, 25 movements, 12 LSU records including 8 stowed, 10 count lines, zero cutover executions and zero correction-sync intents. These aggregates do not prove every row byte unchanged. No sync was executed. Next diagnostic requires capturing the authenticated progress response's status and classified reason through the existing browser/network diagnostics without revealing session or comparison tokens, then resolving the actual preflight failure before retrying lifecycle refresh. No production changes, inventory writes or manual credential edits were made.
+
+### GH-1372 — reproduced internal comparison failure (2026-12-18)
+
+Owner supplied HTTP 200 progress response with comparison `OPENING_CUTOVER_INTERNAL`. Scoped temporary shop-2 diagnostics in the isolated compiled backend reproduced the authenticated Refresh Comparison path. The preview reached `createOpeningInventoryLocationPageReader` and `resolveShopifyAdminCredentialForConsumer`; the canonical refresh provider attempted the Shopify OAuth access-token refresh and returned `PROVIDER_REJECTED`, HTTP 401, `ERR_BAD_REQUEST`. The reader threw `[OPENING_START_SHOPIFY_FAILED] SHOPIFY_CREDENTIAL_PROVIDER_REJECTED: Shopify Admin credential is not ready`. The progress controller catches this exception; `classifyOpeningInventoryCutoverError` recognizes only its own cutover prefixes and translates the unmatched `OPENING_START_SHOPIFY_FAILED` prefix into `OPENING_CUTOVER_INTERNAL`. No Shopify inventory GraphQL read was reached. The specific reason Shopify rejected refresh was not captured; HTTP 401 alone cannot establish whether the refresh token, client identity, app configuration, or another provider condition caused it. Nor does this prove the historical warning had the same cause.
+
+This establishes a genuine error-classification/merchant-guidance gap in addition to the current provider refresh rejection; propose narrowly mapping the existing sanitized credential failure to an actionable comparison/connection classification, preserving fail-closed behavior, after owner approval. Do not silently change credential lifecycle or reconnect. The minimum next diagnostic for the 401 is approved inspection of sanitized provider error classification and app/credential configuration, or owner-directed recovery via the existing sanctioned path; no manual credential edits. Temporary instrumentation was removed and both compiled files compared identical to their originals; the local backend was restarted and ready. Credential generation remains 0, state ACTIVE, no rotation lease; access remains expired. Read-only aggregate checks remained 29 truth rows/8 on hand, 25 movements, 12 LSU records/8 stowed, 10 observations, zero cutover executions and zero correction-sync intents. UX-11, prefill refinement, interruption recovery and historical fresh-install authentication remain open; GH-1375 concurrency remains deferred.
+
+### L2 — Shopify refresh rejection diagnosis (2026-12-18)
+
+Reused the captured 401 without another provider attempt. The canonical issuance code requests an expiring offline grant at the shop OAuth access-token endpoint, validates the access/refresh pair and expiries, and persists both encrypted with the shop's installation. The refresh provider uses the same shop endpoint and runtime client ID/secret with form-encoded `grant_type=refresh_token`; successful rotations replace the pair under the installation/generation/lease fence and increment generation. This shape matches Shopify's documented refresh flow. Development runtime client ID matches the development TOML, and both runtime client ID and secret match the pre-local configuration; this does not verify Shopify's currently accepted secret. Shop 2 credential remains bound to active installation 2 and shop 2, generation 0, with both encrypted fields present and no lease. Source reads the stored refresh token through the canonical decrypt path and reached the provider in the prior reproduction.
+
+The 401 was classified PROVIDER_REJECTED rather than REAUTH_REQUIRED; the classifier returns REAUTH_REQUIRED for status 401 only when the parsed provider error equals `invalid_request`. Therefore that exact recognized condition was not observed by the classifier in the captured attempt, but the provider response body/error code was not retained: malformed/non-JSON/other provider responses cannot be distinguished. Local `refresh_expires_at` in the future does not prove Shopify still accepts that token. Exact cause and environment-versus-lifecycle classification remain unresolved. Do not repeat refresh without new evidence. Next inspect the app's current client-secret rotation/status and provider-side error evidence without revealing secrets; if unavailable, request owner approval for one narrowly instrumented canonical refresh that logs only an allowlisted error category and content-type/status, not provider text or credentials. Reauthorization/reconnect is not yet justified, and requires separate owner approval. Its fenced implementation targets the existing shop/installation and credential authority, but actual preservation and downstream sync side effects must be checked before execution; do not claim a recovery has been performed.
+
+The confirmed comparison error-classification defect (the credential rejection masked as OPENING_CUTOVER_INTERNAL) remains a pending consolidated correction: preserve actionable credential guidance and fail-closed synchronization. The approved UX-11 and correction-quantity refinements also remain pending; independent concurrent counting is deferred to GH-1375.
+
+### L2 — controlled refresh rejection reproduction (2026-12-18)
+
+Existing local evidence did not include provider error details or authoritative app-secret rotation metadata. Owner authorized one canonical attempt. Temporary shop-2-scoped diagnostics recorded one refresh failure when the existing authenticated comparison resumed after backend startup: HTTP 401; no recognized allowlisted OAuth error category or description; response was not a parsed JSON object; Shopify request identifier `63f17010-ca1c-4c44-b504-543916f951d2-1797611681`. No raw response, credentials or provider description was logged. This is insufficient provider evidence to distinguish invalid client authentication from invalid/revoked refresh credential or another provider condition. Generation remains 0, credential state ACTIVE, access expired and no lease or rotation in progress. No successful live comparison or inventory read was established. Temporary instrumentation was removed and the compiled file verified byte-identical to its prior contents; backend restored and ready. One diagnostic attempt was recorded; no deliberate second attempt was initiated. The start controller initially reported a startup failure even though the backend later came online and handled the request; this runtime observation is not a new certification or root-cause determination.
+
+Stop without another refresh attempt. Minimum owner decision: review the provider request identifier with Shopify/app administration and, if provider evidence remains insufficient, approve a scoped sanctioned reconnection/reauthorization assessment and execution plan before any action. Preserve shop 2, its merchant identity, inventory and count history; evaluate existing reconnect side effects and prove post-state rather than assuming them. Comparison-error classification, UX-11 and prefill refinement remain pending; no inventory sync was executed by this diagnostic.
+
+### L2 — sanctioned Shopify reauthorization assessment (2026-12-18)
+
+NO-GO pending a concrete safe recovery decision. The existing merchant-facing path is Settings → Connections → Reconnect Shopify, when offered; it calls authenticated `/api/v1/integrations/oauth/initiate` for the existing shop, then Shopify authorization and the localhost callback. The initiation guard requires membership in the existing shop/domain, and the reconnect finalizer fences shop 2, installation 2, domain, generation and lease. Its direct writes replace credential authority, update the existing installation and shop currency/timezone, reset integration sync status and insert a durable `integration/sync_dispatch_requested` event; it does not directly delete the shop, founder identity, memberships, warehouse, count observations, movements or LSUs. These source-level facts are not a post-recovery preservation proof.
+
+The current state is ACTIVE with expired access but a locally unexpired refresh credential; `classifyShopifyConnection` treats this metadata as CONNECTED absent other blockers, while Settings only offers Reconnect for REAUTH_REQUIRED or unresolved uninstall verification. Thus the intended button may not be available despite provider rejection; no safe executable reconnect command has been demonstrated. Do not force state or use install as a workaround. A successful reconnect automatically queues sync: dispatcher/worker can import Shopify products and orders, collect inventory and rebuild local inventory projections. The local shop uses `reconcile_opening_expectation_v2`; its existing expectation rows cause the v2 seeder to return without reseeding, but the normal sync still rebuilds inventory_truth from movements and may update other local state. The OAuth callback also reconciles Shopify billing/entitlements and attempts Shopify webhook registration. The separately configured recovery inventory sync worker was previously observed disabled; other background workers remain active. Source inspected does not establish an unconditional guarantee that no provider inventory writeback or other downstream effect can occur across all queued/background paths. No Shopify sync, reauthorization, credential mutation or process change was executed in this assessment.
+
+Before approval, resolve merchant-facing reconnect availability and establish the exact scope/guarding of all automatic jobs, billing and webhook effects for this isolated environment without weakening production safeguards. Then capture read-only shop/installation and founder/membership identities, warehouse and cutover state, exact count/LSU/movement/truth fingerprints and sync/outbox status; after any approved browser reconnect, compare the same records, credential generation/lease, and inspect downstream jobs and review state before any writeback. Do not publish inventory. Fresh-install authentication, UX-11, prefilled-reference refinement and interruption recovery remain outstanding; GH-1375 independent concurrency remains deferred.
+
+### SF-L2-SHOPIFY-CREDENTIAL-401 — production interference established (2026-12-18)
+
+Read-only investigation; no refresh, authorization, restart, source change or Shopify write. Production was read as `sf_app` in `READ ONLY` transactions. All times UTC.
+
+- Production and acceptance use the same Shopify client ID (`[redacted client ID]`), read from both runtimes.
+- Local shop 2 received its offline grant at 15:07:54. Production tenant 63 (installation 83, same store) then completed an offline reconnect: credential expiry 16:10:20.536 places issuance at about 15:10:20, generation 0 -> 1, installation and credential updated 15:10:21.675, uninstall verification closed as `LATER_RECONNECT_VERIFIED`.
+- Shopify documents that a new offline acquisition through the authorization code grant immediately retires all other refresh tokens for that app and store, while retired access tokens last until expiry. This accounts for the successful 15:41 snapshot and the later refresh 401.
+- Root cause of the shop 2 401: established to high confidence as retirement by the production grant. Shopify did not state the reason for the rejection, so this rests on timing plus documented behavior. Which browser action started the production grant is not established. Retained production logs began at 16:41:16 and do not cover it.
+- The original comparison warning is probably the same failure: refresh starts five minutes before expiry (16:02:54) and the last correction committed at 16:03:56. The observation time was not recorded.
+- Online founder authorization retiring offline refresh tokens: no longer needed to explain shop 2, and documented retirement is scoped to offline acquisition. One general Shopify sentence omits that scope, so it remains uncertified, not disproven.
+
+Correction obligations (none implemented):
+
+| ID | Item | Status |
+|---|---|---|
+| CR-1 | Comparison classifier returns `OPENING_CUTOVER_INTERNAL` for `OPENING_START_SHOPIFY_FAILED` credential failures | Confirmed defect |
+| CR-2 | A 401 without parsed `invalid_request` leaves the credential ACTIVE; Settings offers no Reconnect and each consumer call retries refresh | Behavior confirmed in source and runtime; correct terminal handling needs the real response body |
+| CR-3 | Refresh rejection inside the five-minute window returns PROVIDER_REJECTED although the access token is still valid | Confirmed in source |
+| CR-4 | Partner billing settings absent from the acceptance runtime; offline callbacks fail after credentials commit, before webhook registration and founder authentication | Settings absence confirmed; causal link probable (exception masked) |
+| CR-5 | Refresh request sends no explicit `Accept: application/json`, unlike Shopify's example | Omission confirmed; effect on the non-JSON response unproven |
+| CR-6 | Acceptance and production share one Shopify app identity, so each can retire the other's credentials | Confirmed environment defect; caused this incident to high confidence |
+
+Shop 2 reauthorization remains NO-GO pending the shop 1 online-launch test and owner approval. Until then, do not open LaSyncro for the v03 store from Shopify admin: it routes to production.
+
+### SF-L2-SHOPIFY-CREDENTIAL-401 — shop 1 lifecycle certification, in progress (2026-12-18)
+
+- **Stage 1 control PASS.** One canonical refresh at 16:53:39 UTC: one provider call, HTTP 200, `application/json; charset=utf-8`, request ID `656271aa-9f22-40e0-ac8c-3a515926d539-1797612820`. Generation 5 -> 6, ACTIVE, lease cleared, access expiry 17:53:38.757 UTC. Across 354 per-shop table fingerprints, only shop 1's credential row changed.
+- **Stage 2 BLOCKED before any grant.** The local launch started at 16:53:52 UTC as an online launch; the owner reports Shopify rejected it with `invalid_request: The redirect_uri is not whitelisted`. No callback reached the backend. Afterwards every shop 1 and shop 2 fingerprint matched the post-control snapshot.
+- Probable cause: the earlier `shopify app dev` preview still overrides this store's redirect URLs with the tunnel address. It ran with automatic URL updates, its process is gone, and the same localhost redirect worked on v03, which never had the preview. Not confirmed with Shopify.
+- The documented rollback, `shopify app dev clean` for this store, changes Shopify-side state and needs owner approval. It has not been run. Online-launch behavior and Stage 3 remain uncertified.
+
+### SF-L2-SHOPIFY-CREDENTIAL-401 — Stage 2 PASS, Stage 3 pending (2026-12-18)
+
+- **Preview cleanup (owner-authorized).** `shopify app dev clean` at 16:59 UTC for `ACCEPTANCE_STORE_1.myshopify.com` only. The CLI reported the preview stopped and the app's active version restored. The release list was identical before and after (active: `smb-a74b4d04-orders-updated`); no deploy. The localhost redirect then worked, which supports the preview override as the cause of the earlier rejection.
+- **Stage 2 PASS.** One retried online launch: `shopify_founder_authenticated` for shop 1, user 1 (`online_launch`) at 16:59:35 UTC and session handoff at 16:59:37 UTC on the local runtime. Shop 1's credential row fingerprint was unchanged: generation 6, ACTIVE, expiry 17:53:38.757 UTC, no lease. Across 354 per-shop table fingerprints, only shop 1's `refresh_tokens` (application session) and `shopify_session_handoffs` changed. No domain event or sync was dispatched; all shop 2 fingerprints matched.
+- An unchanged local row does not show that Shopify still accepts the refresh token. Only Stage 3 tests that.
+- **Stage 3 pending.** One canonical refresh, eligible from 17:48:39 UTC, expected generation 6 -> 7. Rotation after online authorization remains uncertified until it passes.
+
+### L2 — consolidated credential correction contract refinement (2026-12-18)
+
+**Status: HIGH-risk contract, owner decisions incorporated; implementation and configuration execution await owner approval.** Stage 3 remains pending. Stage 2's unchanged offline credential fingerprint is not provider acceptance. No provider, runtime, credential, synchronization or merchant-state action is authorized by this entry.
+
+- **CR-1 (confirmed defect):** Map the sanitized `OPENING_START_SHOPIFY_FAILED` credential failure to an actionable comparison/connection reason, with approval and synchronization still fail-closed and existing authority unchanged. Reuse cutover controller and unavailable/stale-comparison coverage; add the actual wrapped credential failure case and confirm the unavailable response.
+- **CR-2 (confirmed behavior; terminal meaning unresolved):** Classify terminal failure only on sufficient provider evidence, never HTTP 401 alone. A proven terminal credential failure must surface reauthorization and offer the existing authorized, tenant-bound reconnect to an eligible merchant. An ambiguous persistent rejection must not be presented as healthy connectivity or as proof of revocation: show that Shopify connection cannot currently be confirmed, that affected operations are unavailable, and provide a clear sanctioned recovery route appropriate to the existing authorization and lifecycle guards. Do not silently force REAUTH_REQUIRED, assert reinstall is needed, or invent a new credential authority. Define persistence/detection and the exact recovery entry/guard with the owner before implementation; transient errors remain distinguishable and safely retryable. Recovery itself has normal downstream sync, billing and webhook effects and is not authorized for shop 2. Reuse provider, credential resolution and connection-state tests; add only evidence-supported terminal versus ambiguous cases and a behavioral assertion from persistent rejection to truthful guidance and authorized recovery availability, including authorization and fencing.
+- **CR-3 (confirmed current behavior):** No functional change for launch: proactive refresh rejection remains fail-closed even while local access expiry is in the future. No access-token fallback absent concrete evidence of need and safety and a separately approved policy. Existing lifecycle coverage remains authoritative; no new test is required solely for unchanged behavior.
+- **CR-4 (missing acceptance configuration confirmed; observed exception masked):** For App Store install and reconnect, after OAuth acquisition, credential/integration persistence and the durable sync-dispatch intent commit, the callback writes the separate sync-requested observability event, then executes commercial reconciliation in a separate tenant transaction. `applyShopifyBillingState` calls `fetchShopifyBillingState`, which requires `SHOPIFY_PARTNER_ORG_ID`, `SHOPIFY_PARTNER_API_ACCESS_TOKEN` and `SHOPIFY_APP_GID` before its Partner API request. Missing values throw `SHOPIFY_PARTNER_CONFIG_MISSING`; the billing transaction rolls back its provider transition and the outer catch masks the exception as failed finalization. Webhook registration and, for App Store install, the redirect to online founder authentication occur later and are not reached on this path. The already committed credential and durable dispatch intent are not rolled back; dispatch may proceed despite callback failure. This is the exact source failure boundary conditional on execution reaching reconciliation with missing settings, not proof the masked historical exception was that error. Correct acceptance configuration under separate owner authorization if confirmed; propose source changes only on evidence of an actual lifecycle defect. Reuse billing reconciliation and install-retry integration suites; add a missing-config callback boundary test only if existing assertions do not cover the demonstrated failure and committed post-state.
+- **CR-5 (confirmed omission):** Add `Accept: application/json` to refresh and bound structured error parsing to safe recognized fields; malformed, non-JSON and unknown responses stay conservative, and secrets/raw provider text must not cross logs or responses. Reuse refresh-provider request, error classification and secret-boundary tests; add header and relevant malformed/unknown response cases. JSON negotiation does not prove the reason for the past 401.
+- **CR-6 (confirmed environment defect):** Permanently separate acceptance and production Shopify app identities. Before any provider changes, owner selects or creates a distinct acceptance app and its owner-controlled lifecycle, records acceptance app identity and matching Partner organization/app GID and billing access, scopes, webhook endpoints, app URL and exact callback/redirect allowlist; production identity and settings remain production-owned. Prepare acceptance-only secrets and runtime configuration through approved secret handling, validate identity/config alignment without revealing secrets, then plan an explicitly authorized cutover. Existing acceptance credentials belong to the old app and cannot be assumed usable with the new identity: preserve tenant, shop/domain, founder/memberships, installation and warehouse/inventory history; assess the existing install/reconnect path, app-specific installation and billing/webhook implications and sync side effects before choosing migration or reauthorization. Capture exact pre/post identity, inventory/count/LSU/movement/truth fingerprints and sync/outbox status; separately authorize any provider action and recovery. No provider setup, credential replacement or recovery is authorized now.
+
+**Reconnect sync-dispatch:** Preserve existing durable intent and worker behavior. Existing `gh1068-t3b-durable-sync-dispatch` integration coverage exercises committed intent, rollback, replay, current-intent and tenant fencing, and temporary credential unavailability. Reuse relevant cases when a changed boundary requires them; do not add a dispatch modification absent a demonstrated integrity defect. Shop 2 recovery remains separately gated and needs an approved side-effect and post-state plan.
+
+**Order and remaining decisions:** (1) Preserve pending Stage 3; prepare CR-6 plan and establish CR-4 conditional source boundary without provider action. (2) With owner approval, implement CR-1 and CR-5 together and run their targeted existing coverage plus the necessary new cases. (3) Owner/lead resolves evidence threshold, persistence/detection and exact guarded merchant recovery path for CR-2; implement and verify the resulting narrowly bounded behavior, retaining CR-3 fail-closed. (4) Owner separately approves acceptance identity configuration/cutover and any tenant recovery; use appropriate targeted regression, risk-based review and HIGH-risk certification before release. CR-4 source changes require evidence of a defect, not merely absent configuration. No new tests were run for this contract.
+
+### SF-L2-SHOPIFY-CREDENTIAL-401 — Stage 3 PASS (owner-provided evidence, 2026-12-18)
+
+One canonical refresh after online founder authorization returned HTTP 200, JSON, request ID `1319d24f-90a7-440b-be27-1e30de9c4481-1797617354`; one provider call, result READY. Shop 1 credential advanced generation 6 → 7, remained ACTIVE, lease cleared; access expiry changed from 2026-12-18 17:53:38.757 UTC to 19:09:12.936 UTC. Protected data unchanged before and after. The tested online-founder/offline-rotation compatibility obligation is closed for this observed sequence; no broader claim is made. Experiment not repeated.
+
+### SF-L2-SHOPIFY-CREDENTIAL-401 — bounded implementation and CR-2 blocker (2026-12-18)
+
+Owner ratified the refined contract and authorized implementation. CR-1 maps the recognized wrapped credential failures to existing `OPENING_CUTOVER_SHOPIFY` guidance; comparison remains unavailable without a token and no generation is invoked. CR-5 sends `Accept: application/json` and reads only the allowlisted `invalid_request` category from a JSON object or a JSON string bounded to 4096 characters; unknown, malformed or oversized responses remain nonterminal, and provider text is not returned. Existing 401-plus-invalid_request semantics are retained; no new terminal interpretation is claimed. CR-3 remains unchanged.
+
+Targeted RED: the new wrapped-classification, Accept-header and JSON-string tests failed against the pre-correction behavior. A sandboxed full controller run could not bind its local test server (EPERM); the authorized escalated local test run succeeded. Final targeted verification: `npx --no-install jest --selectProjects backend-legacy --runInBand --runTestsByPath tests/unit/services/shopify/shopifyAdminCredentialRefreshProvider.red3b.test.ts tests/unit/backend/wms/openingInventoryCutover.controller.test.ts` — 2 suites, 89 tests passed. `npx --no-install tsc --noEmit -p apps/backend/tsconfig.json --incremental false` passed. No provider, database or production operations were executed. Existing unrelated dirty work was preserved.
+
+CR-2 is **BLOCKED, not implemented**: rotation settlement releases the lease without recording PROVIDER_REJECTED; the pure connection classifier derives CONNECTED from local credential metadata, and the worker exits on credential rejection before an authenticated sync cycle can record a status error. Other operation-specific failures do not reliably cover this path or identify the current installation/generation. Therefore there is no general durable, generation-fenced rejection fact available to produce persistent truthful connection guidance. Existing reconnect preparation supports ACTIVE credentials with its current fencing, but Settings does not offer that path in the current state; merely showing a button would not solve truthful persistent status. A solution needs an owner decision authorizing a bounded durable rejection signal with installation/generation binding, stale clearing and guarded recovery, or a materially different approved recovery/read-model mechanism. No arbitrary retry threshold, forced credential state, new authority, reconnect dispatch change or shop 2 recovery was introduced. HIGH-risk review readiness is partial only; CR-2 and its necessary behavioral verification remain open. No release certification or deployment.
+
+### SF-L2-SHOPIFY-CREDENTIAL-401 — CR-2 WIP stopped at protected migration boundary (2026-12-18)
+
+Owner authorized generation-fenced rejection persistence. WIP adds nullable `rejected_generation` to credential metadata, records `PROVIDER_REJECTED` through the existing owned-lease settlement, keeps it separate from `REAUTH_REQUIRED`, exposes `CONNECTION_UNCONFIRMED` and the existing permission-gated reconnect, and attempts to clear evidence on material replacement. A generation carry was added to the existing reconnect fence for no-issuance recovery. These changes are **incomplete and not certified**: the trigger, stale/concurrent behavior, replacement/erasure, actual authorization, synchronization and tenant boundaries have not passed disposable-DB verification. Preserve CR-1/CR-5 accepted 89/89 and backend typecheck evidence.
+
+Settings behavioral RED: both new unconfirmed-state tests failed before implementation. GREEN: `npx --no-install jest --selectProjects frontend --runInBand --runTestsByPath tests/unit/ui/settings/ShopifyConnectionsSettings.test.tsx` passed 29/29. Backend `npx --no-install tsc --noEmit -p apps/backend/tsconfig.json --incremental false` passed after CR-2 WIP. No provider or acceptance database action was performed.
+
+The repository-sanctioned `scripts/ci/local-integration.sh tests/integration/shopify/gh1101-connection-state.test.ts` created its disposable test DB and passed RLS scanning, but migration failed before any test with `RECONNECT_SECURITY_BOUNDARY_CHANGED` for 0277: `migrateAfterCorrection` snapshots protected reconnect catalog metadata and rejects any changes, including credential columns. This is a material security-authority conflict; the guard was not altered or bypassed. The runner also reported `CLEANUP_ERROR=DISPOSABLE_TEST_CLEANUP_FAILED` and did not report cleanup proof. A read-only Docker inventory confirmed the disposable database `synchroflow_test_10he_wjys2iv7e_4593c3e5dcc3` remains in the owned `sf-rc1-c6b17d4f7974-pg` test container. It was not manually dropped because the harness cleanup validation failed; owner/lead must determine and approve a safe harness recovery path. No inference about acceptance or production databases follows.
+
+STOP: owner/lead review is required for a narrowly authorized change to the protected migration authority (including exact migration identity, catalog delta, postconditions, privacy-erasure, rollback and concurrency proof) or another contract-compliant persistence design, and for disposable cleanup recovery. Review the WIP before resuming; it is not ready for independent HIGH-risk review, release certification or deployment. Required real-Postgres RED/GREEN and recovery/dispatch/erasure regression proofs remain outstanding.
+
+### CR2-SEC-01 — bounded protected security evolution (2026-12-18)
+
+Owner authorized the bounded 0277 evolution. The migration-runner conflict is
+resolved in source without weakening the reconnect guard: only
+`20270101120000_0277_shopify_credential_rejection_health.js` may add the
+nullable bigint `shopify_admin_credentials.rejected_generation` column, its
+validated equality CHECK, and the exact invoker-security INSERT/UPDATE trigger
+and function. The comparator strips only these pinned objects after checking
+their names and definitions, then requires the rest of the protected catalog
+to equal the pre-state. Every other migration still requires complete snapshot
+equality, and unexpected changes during 0277 are rejected. The migration's
+independently pinned postconditions extend 0266 and require the sole function
+ACL entry to be non-grantable EXECUTE for its owner.
+
+The trigger rejects stale evidence and unowned writes, clears evidence on
+credential material replacement and non-approved generation changes, and
+permits carry only across the existing fenced reconnect generation transition.
+Application settlement continues to use the existing lease owner query. The
+new field remains connection-health metadata; it does not grant credential,
+reconnect, tenant or provider authority. Existing 0266 privacy postconditions
+remain inherited. No historical migration or checksum was changed.
+
+CR-2 files in this bounded change:
+- `apps/backend/migrations/20270101120000_0277_shopify_credential_rejection_health.ts`
+- `apps/backend/src/scripts/reconnectCatalogEvolution.ts`
+- `apps/backend/src/scripts/runMigrationsWithChecksum.ts`
+- `apps/backend/src/services/shopify/shopifyAdminCredential.repository.ts`
+- `apps/backend/src/services/shopify/shopifyAdminCredentialConsumer.service.ts`
+- `apps/backend/src/services/shopify/shopifyAdminCredentialLifecycle.service.ts`
+- `apps/backend/src/services/shopify/shopifyConnectionState.service.ts`
+- `apps/backend/src/services/shopify/shopifyIntegrationStatus.service.ts`
+- `apps/frontend/src/components/ShopifyConnectionBadge/ShopifyConnectionBadge.tsx`
+- `apps/frontend/src/pages/ft2-pages/ShopifyConnectionsSettings.tsx`
+- `scripts/shopify-reconnect-prerequisites.js`
+- `tests/contract/gh979-0220-security-evolution.contract.test.ts`
+- `tests/contract/shopify-admin-active-legacy-reader-prohibition.contract.test.ts`
+- `tests/contract/shopify-reconnect-provisioning.contract.test.ts`
+- `tests/integration/shopify/gh1101-connection-state.test.ts`
+- `tests/unit/ui/settings/ShopifyConnectionsSettings.test.tsx`
+
+DB-free verification in the specified worktree: four targeted contract suites,
+95/95 passed; Shopify Settings, 29/29 passed; backend TypeScript, exit 0;
+`git diff --check`, exit 0. The contract coverage admits the exact 0277 delta,
+rejects unrelated/missing/altered catalog objects, checks the 0266 predecessor
+and evolved postconditions, and retains fail-closed consumer checks. These are
+GREEN results, not behavioral RED evidence. No real-Postgres migration,
+trigger/lifecycle, tenant/RLS, recovery-authorization, concurrency, privacy
+erasure or rollback test has run for this change.
+
+The target worktree is branch `feat/launch-readiness-l2`, HEAD `347ede235`, RC1 id
+`c6b17d4f7974`. Its disposable container is
+`sf-rc1-c6b17d4f7974-pg`, with matching `synchroflow.rc1` and
+`synchroflow.disposable-test=1` labels. Read-only inspection found the exact
+orphan `synchroflow_test_10he_wjys2iv7e_4593c3e5dcc3`, owner `sf_user`, zero
+active connections, and the `synchroflow_db` baseline still present; it is the
+only `synchroflow_test_*` database. The runner's retained error is generic
+`CLEANUP_ERROR`; the specific failed cleanup sub-step is not available, so no
+more specific cause is claimed. `databaseMaintenance(cleanup)` in
+`scripts/ci/test-network-isolation.js` requires the network-namespace harness
+and does not apply to this local Docker RC1 container. The existing
+`gh1372-verification-runbook.md` local recovery path is applicable. The
+following exact command is provided but has **not** been executed:
+
+```sh
+set -eu
+cd <LAUNCH_WORKTREE>
+id=$(printf '%s' "$PWD" | shasum -a 256 | cut -c1-12)
+test "$id" = "c6b17d4f7974"
+container="sf-rc1-$id-pg"
+target="synchroflow_test_10he_wjys2iv7e_4593c3e5dcc3"
+test "$(docker inspect -f '{{index .Config.Labels "synchroflow.rc1"}}' "$container")" = "$id"
+test "$(docker inspect -f '{{index .Config.Labels "synchroflow.disposable-test"}}' "$container")" = "1"
+test "$(docker exec "$container" psql -U sf_user -d synchroflow_db -Atc "SELECT pg_catalog.pg_get_userbyid(datdba) FROM pg_catalog.pg_database WHERE datname='$target'")" = "sf_user"
+test "$(docker exec "$container" psql -U sf_user -d synchroflow_db -Atc "SELECT pg_catalog.pg_get_userbyid(datdba) FROM pg_catalog.pg_database WHERE datname='synchroflow_db'")" = "sf_user"
+test "$(docker exec "$container" psql -U sf_user -d synchroflow_db -Atc "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname='$target'")" = "0"
+test "$(docker exec "$container" psql -U sf_user -d synchroflow_db -Atc "SELECT count(*) FROM pg_catalog.pg_database WHERE datname IN ('$target','synchroflow_db')")" = "2"
+test "$(docker exec "$container" psql -U sf_user -d synchroflow_db -Atc "SELECT count(*) FROM pg_catalog.pg_database WHERE datname ~ '^synchroflow_test_[A-Za-z0-9_]+$'")" = "1"
+docker exec "$container" psql -U sf_user -d synchroflow_db -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS "synchroflow_test_10he_wjys2iv7e_4593c3e5dcc3"'
+test "$(docker exec "$container" psql -U sf_user -d synchroflow_db -Atc "SELECT count(*) FROM pg_catalog.pg_database WHERE datname='synchroflow_db'")" = "1"
+test "$(docker exec "$container" psql -U sf_user -d synchroflow_db -Atc "SELECT count(*) FROM pg_catalog.pg_database WHERE datname='synchroflow_test_10he_wjys2iv7e_4593c3e5dcc3'")" = "0"
+test "$(docker exec "$container" psql -U sf_user -d synchroflow_db -Atc "SELECT count(*) FROM pg_catalog.pg_database WHERE datname ~ '^synchroflow_test_[A-Za-z0-9_]+$'")" = "0"
+```
+
+STOP: do not run integration verification until the owner resolves the orphan
+cleanup obligation. Once owner-confirmed cleanup is complete, run only the
+focused migration UP/DOWN and existing Shopify lifecycle, tenant/RLS,
+recovery-authorization, concurrency and privacy-erasure coverage. Preserve
+CR-1, CR-5 and Stage 3 evidence. No cleanup, integration execution, provider
+operation, acceptance or production change, commit, push or deployment was
+performed. Await owner review before resuming.
+
+### CR2-FINAL-01 — rollback and reconnect authorization regressions (2026-12-18)
+
+The previously recorded orphan cleanup obligation is superseded for the
+current RC1 environment: the sanctioned disposable integration runner completed
+both targeted runs and verified `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`.
+No manual database cleanup was performed.
+
+`scripts/ci/local-integration.sh tests/integration/shopify/gh1101-connection-state.test.ts`
+passed: 1 suite, 20/20 tests. PostgreSQL coverage confirms that DOWN refuses
+while current-generation rejection evidence exists and preserves the evidence
+and 0277 schema; clean DOWN preserves the 0266 postconditions before 0277 is
+reapplied. It also covers replacement clearing and an observed replacement /
+stale-settlement lock race. RLS scanning passed.
+
+`scripts/ci/local-integration.sh tests/integration/oauth-callback-provider-mocked.test.ts`
+passed: 1 suite, 49/49 tests. The added `CONNECTION_UNCONFIRMED` HTTP regression
+confirms the eligible owner enters canonical reconnect, an operator receives
+403, and an owner cannot initiate for another tenant; denied requests preserve
+credential authority, sync events, dispatch intents and OAuth state. Existing
+owner/revoked-admin coverage remains in this suite. RLS scanning passed.
+
+Both runners reported cleanup success with baseline preservation. These are
+targeted disposable-PostgreSQL results, not provider, acceptance or production
+evidence. The earlier rollback RED established the missing guard; the earlier
+concurrency assertion mismatch was corrected to preserve the established
+`REFRESHING` surface semantics. Final `git diff --check` passed. No source,
+migration or test changes were made during these verification runs; this entry
+records their results. Owner review remains required before certification or
+phase transition.
+
+### Owner decision — production acceptance strategy and launch path (2026-12-18)
+
+Owner ratified retaining the existing production footprint and stopping the
+infrastructure cost optimization assessment; no scaling is authorized by this
+checkpoint. Localhost live Shopify acceptance is discontinued. Outstanding live
+Shopify/provider journeys are to be performed on production after the consolidated,
+certified release, under their existing explicit provider and inventory-write
+boundaries. This changes acceptance location and timing; it does not mark any
+unexecuted journey PASS or waive authorization, privacy, tenant isolation,
+inventory integrity, exact-SHA certification or independent deployment gates.
+Production webhook delivery reconciliation remains outstanding.
+
+Preserve the shop 2 acceptance database and its count, inventory, credential
+rejection and private preflight evidence (`<PRIVATE_CR6_PREFLIGHT_EVIDENCE>`,
+including `post-uBSmTp`); this temporary path is not a permanent archive. No
+local Shopify reconnect or further provider mutation is authorized here.
+
+**Launch critical path:** GH-1372 remains open. The observed UX-11 repeated
+brief/claim across continuous opening locations and the owner-ratified correction
+quantity prefill/removal of redundant Keep N require bounded implementation and
+relevant verification; the prefilled quantity remains an unverified reference
+until explicit physical confirmation. Preserve zero versus unknown, claim and
+tenant authority, interruption recovery and inventory/LSU lineage. The cause of
+UX-11 is not yet proven. The labelled-cohort scan/seal/settlement service symbols
+now exist in the worktree, so the older migration-only checkpoint is historical;
+completion and evidence must be judged from the current WIP and existing tests,
+not assumed or reimplemented. GH-1375 independent concurrent counting remains
+owner-deferred until after launch.
+
+**Pre-release:** complete the ratified counting correction and affected targeted
+verification, reconcile remaining GH-1372 WIP and applicable security/inventory
+proof with retained evidence, conduct required review and owner HIGH-risk
+certification, and satisfy the exact-SHA release/CI and migration gates. The
+2026-12-17 L2.8 release waiver remains recorded: unexecuted browser and role
+journeys are outstanding, not passed. The separate GH-1375 deferral did not waive
+Opening Count correction browser acceptance; the present owner decision places
+outstanding live Shopify acceptance after the consolidated release and does not
+by itself claim fixture-based browser acceptance.
+
+**Production acceptance after release:** complete the outstanding applicable
+Shopify lifecycle/fresh-install, founder/session, billing, webhook delivery and
+recovery, live inventory comparison and owner-authorized synchronization and
+convergence journeys; verify interruption/resume and counting/role journeys at
+the appropriate supported layer, with protected post-state evidence. No provider
+write or opening inventory synchronization is authorized by this checkpoint.
+
+**Closure:** reconcile L2.2–L2.5 Help and affected counting Help, publish Help
+with its application release, preserve permanent evidence/archive, reconcile
+issues and documentation, complete L2.10/L2.11 and the applicable post-release
+certification before declaring the milestone complete. No authoritative L3
+launch milestone definition was found in the inspected launch-readiness ledger;
+resolve its mapping from the existing roadmap/issue authority, without inventing
+L3 scope or rerunning completed audits.
+
+**Next bounded engineering action:** correct UX-11 continuous-entry claim and
+the ratified correction-quantity prefill together, starting from the current
+WIP and focused behavioral evidence, then run only checks affected by those
+changes. Browser interruption/resume and live Shopify comparison/synchronization
+remain outstanding at their authorized acceptance boundary. No commit, push or
+deployment is authorized here.
+
+### GH-1372 — bounded counting UX correction (2026-12-18)
+
+**UX-11 root cause and repair:** `continueOpeningLocation` sets the next count
+session's `autoClaim`, then the `pendingCountTaskId` resolution effect can run
+for that same task and replace the session without the flag while its lines are
+loading. A focused parent-level test reproduced the actual continuation and URL
+handoff: the next task remained on Brief and `onClaimCountingTask` had zero calls.
+The resolution effect now retains `autoClaim` only for the same active task;
+new ordinary entries retain the normal Brief. The existing claim/readback,
+assignment/generation fencing, failed-claim fallback and bin-location check
+remain authoritative. This establishes the source/test cause, not a new live
+browser observation.
+
+**Correction references:** a valid previous quantity, including zero, is shown
+as an editable unverified reference; the redundant Keep action is removed. A
+new product without a reference and an explicitly cleared value remain unknown.
+The existing Review and Confirm boundary records displayed totals through the
+canonical bin-quantity operation; display alone records no observation or
+settlement. Explicit zero and Remove from bin remain available. Unresolved text
+drafts now persist in task-and-claim-generation-scoped session storage, so a
+cleared reference does not silently reappear after interruption. Existing
+labelled-unit scan/seal/settlement and LSU/inventory services were not changed.
+
+**RED/GREEN:** the targeted pre-change run had 3 failed regressions (continuation
+claim, prefill display and review of the reference), exit 1. After correction,
+the same 3 passed. A second targeted RED showed a cleared reference returning
+as 3 after remount; after scoped draft persistence, both cleared-reference and
+edited-draft interruption cases passed. Final affected frontend run: 8 suites,
+104 tests passed, exit 0. `npx --no-install tsc --noEmit --incremental false
+-p modules/wms/tsconfig.json` passed, exit 0. The repository frontend config
+`npx --no-install tsc --noEmit --incremental false -p apps/frontend/tsconfig.json`
+returned exit 2 with 17 errors, matching the previously recorded count; no
+errors named the two edited WMS files. The distinct stricter
+`apps/frontend/tsconfig.app.json` invocation also returned exit 2 with many
+alias/strictness errors; it is not asserted equivalent to the recorded baseline.
+No broader regression, provider call or production change occurred.
+
+Fixture tests do not establish owner browser acceptance, live Shopify comparison,
+webhook reconciliation or authorized synchronization/convergence; those remain
+outstanding under the owner-ratified production acceptance strategy. HIGH-risk
+review/certification, pre-release reconciliation and exact-SHA gates remain.
+
+### GH-1372 — migration 0278 line-scoped capture sealing (2026-12-19)
+
+Owner approved the regression contract. 0276 widened the seal's frozen-set check
+to every line in the shop. New forward migration
+`20270102120000_0278_opening_capture_seal_line_scope.ts` restores the line scope
+and keeps the text privacy signature; `down()` keeps the fix. 0272–0277 were not
+edited. Tests added: M0278-01–03 (migration suite), PRIV-L2 (privacy m3 suite).
+
+RED without 0278: 4 failed, 27 passed. M0278-01 (both orders) and M0278-02
+failed on the shop-wide check; M0278-03 on the missing migration. Deviation:
+M0278-02 was expected to pass before the fix, but its closing valid seal hits the
+same defect. PRIV-L2 passed before the fix. GREEN: 2 suites, 31/31, RLS check
+passed, `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`. Backend and
+migration typechecks exit 0.
+
+Acceptance history, read-only: 0276 applied 2026-12-18 14:56:36 UTC and
+credential 0277 at 20:08:18 UTC. 0278 is applied to no persistent database by
+this work. `0272–0277` remain unchanged; the 0278 diff adds only the forward
+line-scoped seal and non-reverting `down()` behavior. The preserved contract
+requires line-local frozen-set checks, the text privacy signature and no restore
+of known-broken behavior.
+
+**GH-1372 certification closure (2026-12-19):** the supplement suite was
+already owned by broad Jest discovery under `backend-integration`, so it is not
+a second broad-discovery entry. It is now explicitly selected once in the
+existing `ci-security` / `rls-security` isolated migration round-trip step,
+which owns 0272–0278 migration rollback and preserves the round-trip database
+boundary. CI ownership: `CI / RLS Security Boundary` →
+`rls-security` → `Run GH-1101, GH-1372 migration 0278 and GH-1262 S1 regression suites`.
+No other workflow names the suite, and it has no duplicate CI execution.
+Final evidence reuses the prior GREEN: 2 suites, 31/31, RLS check passed,
+`TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`; backend and migration
+typechecks both exited 0. The 31/31 GREEN and successful typechecks were not rerun
+for this closure-only CI/ledger update.
+
+**Certification recommendation:** recommend migration 0278 certification closure
+GREEN, subject to the normal exact-SHA CI run confirming the explicit one-time
+selection. No migration execution, staging, commit, push or deployment.
+
+### GH-1372 — labelled-unit execution closure (contract approved)
+
+Owner approved the LU-01..LU-10 contract, including narrowing the empty-bin
+increase exemption to opening-count lineage.
+
+Implemented: label verdict runs after unit-history, pick and ledger proofs, and
+acknowledged labels now reach the sealed-scan path; sealed cohort must equal the
+current cohort; scan/seal require the claimant, claim generation and an open
+correction; seal requires scanned = counted and allows a counted zero; a sealed
+count is frozen; `identity-scans` / `identity-seal` routes; capture state on the
+lines read; counting-session scan step; `manual_review` and omitted-variant
+completions no longer advance; typed refusals no longer return 500; Help.
+No migration added. SCAN-06 changed by contract: the mismatch is now refused at
+seal (LU-06) instead of at completion.
+
+Evidence: RED 8 failed / 36 passed. GREEN recovery 44/44 and opening HTTP 32/32
+(cleanup zero orphans); supplement migration, regeneration and rc1330 suites
+passed in the same earlier serial run. Contract suites 254/254, controller and
+identity UI 59/59, backend and wms typechecks exit 0, frontend typecheck at its
+17-error baseline. UI regression: 18 suites under parallel load had timeouts;
+the failed files rerun at lower concurrency gave 174/175.
+
+Open: CONTRACT-1164-UI-09 `countFocus` source-text assertion fails on the earlier
+uncommitted correction-scope change in `WmsOperationsPage.tsx` (passes pattern at
+HEAD). Browser acceptance, HIGH-risk review/certification and exact-SHA CI are
+outstanding. Partly labelled cohorts route to review by design. Whether the
+generic recount commit can act on an opening task in `manual_review` is still
+unverified. No commit, push or deployment.
+
+### GH-1372 — bounded correction and re-verification
+
+**CONTRACT-1164-UI-09.** Focus and navigation behaviour is intact; only the
+source-text match broke. Replaced that one assertion with a behavioural test of
+the page's focus adapter (with and without `correctionBins`). countFocus 29/29.
+
+**Settlement bypass — confirmed and closed.** RED: `commitRecount` on a
+correction in `manual_review`, and the ordinary close on a claimed correction,
+both succeeded without settlement (BYPASS-01/02). Both now refuse with
+`OPENING_CORRECTION_SETTLEMENT_REQUIRED` for tasks with `supplements_task_id`;
+committed replay is unchanged.
+
+**LU-10 gap — confirmed and closed.** RED LU-10b: an empty bin accepted an
+increase while unit-less stock existed elsewhere. Truth not accounted for by
+stowed opening units now counts as non-opening footprint.
+
+**LU coverage.** 01, 02 retirement; 03 movement history, 03b ledger mismatch
+(pick lineage shares the history refusal and is not exercised separately); 04
+changed cohort; 05/05b claimant, generation, closed task (tenant: SCAN-08);
+06/06b mismatch retryable, sealed count frozen; 07 replay (LU-01, SCAN-04/05);
+08 HTTP auth, tenant, count-permission denial, typed codes (entitlement
+capability denial not exercised separately); 09 read state and UI resume,
+investigation fallback and omitted variants do not advance; 10 received and 10b
+unit-less stock refuse, opening redistribution still passes
+(CONSOLIDATION/CLOSURE cases).
+
+**Evidence.** Serial disposable run of 7 suites (recovery, opening HTTP, recount
+review, operation recovery, quantity journey, physical target, bootstrap
+progress): 226/226, RLS passed, zero orphans. Contract and controller suites
+307/307, backend typecheck exit 0. Earlier GREEN reused for the supplement
+migration, regeneration, UI and frontend/wms typechecks (paths unchanged). No
+migration, staging, commit, push or deployment.
+
+**Known limits.** A correction in review with no discrepancy (for example a
+counted zero sent to review) now has no exit and blocks cutover: owner decision
+needed. One with a discrepancy can be sent back by the review "recount" decision
+(not exercised for corrections). Initial (non-correction) opening tasks share the
+close/commit paths; not probed or changed.
+
+**Remaining browser acceptance** (fixture shop, no Shopify sync): real label
+issue and acknowledge, reduced count, scan, complete; wrong-bin, duplicate and
+non-LSU scans; counted zero; refresh mid-scan; "I can't scan these units";
+owner review of that task (commit must be refused, with readable copy); keyboard
+wedge focus; mobile layout. HIGH-risk review and exact-SHA CI also outstanding.
+
+### GH-1372 — correction recovery contract (REC-01–13, LU-03c, LU-08b)
+
+Supersedes the "Known limits" of the previous entry: a discrepancy did not by
+itself make a review recoverable (investigation-routed, contested and
+finding-bearing corrections were also stuck), and count investigations cannot be
+closed by hand.
+
+**Implemented (no migration).** Corrections in review offer only "Count again"
+(any variance, including investigation-routed lines) with a fresh time window.
+Findings are listed; those shown at a "Count again" are recorded as acknowledged
+in the audit log and no longer hold completion; records unchanged. Settlement
+resolves only its own `opening_cohort_identity` tasks
+(`opening_correction_settled`). Initial opening and ordinary recounts unchanged.
+
+**RED.** 7 REC cases and REC-10 failed before the change. LU-03c, LU-08b and
+REC-04 passed already (coverage only). REC-08 also failed on a test fixture error.
+
+**GREEN.** Disposable PostgreSQL, 8 suites: 251/252, RLS passed, zero orphans.
+Contract/controller/UI 358/358 plus 3 review UI suites 31/31. Backend and wms
+typecheck exit 0; frontend 17 errors (baseline). Not committed or deployed.
+
+**OPEN — REC-03 fails; needs owner approval for a migration.** The 0274 guard
+`opening_scan_retirement_guard` picks any sealed capture containing the unit
+(`LIMIT 1`, unordered). An earlier sealed scan that saw the unit then rejects its
+retirement (`OPENING_SCAN_UNIT_PRESENT`); the transaction rolls back, completion
+errors and the task stays in counting. Proposed: choose the latest sealed capture
+(`ORDER BY c.sealed_at DESC`). Inferred, untested: the same would affect a later
+correction of a bin whose earlier sealed correction committed.
+
+**Principle observations (existing behaviour, unchanged).** An open Problem
+Center task from elsewhere still refuses settlement for that product, and held or
+mixed units still route to review rather than settle.
+
+**Outstanding.** Browser acceptance (add: review screen with findings, Count
+again, investigation task closed after settlement, its label in Problem Center);
+HIGH-risk review; exact-SHA CI; consolidated architecture and E2E audit of
+Opening Inventory, Opening Corrections and Reconciliation after Issues B and C.
+
+### GH-1372 — REC-03 bounded correction (migration 0279)
+
+Closes the open REC-03 item above.
+
+**RED.** REC-03 and REC-14 (second correction of one bin) both failed with
+`OPENING_SCAN_UNIT_PRESENT`. After 0279, REC-14 then failed with
+`OPENING_SCAN_ORIGIN_MISMATCH`: sealing took origin lineage from the immediate
+predecessor only.
+
+**Change.** `20270103120000_0279_opening_retirement_current_capture`: the guard
+accepts only a sealed capture whose line was not counted again and whose task no
+later correction supplements. Every other 0274 protection is unchanged; earlier
+captures remain. Sealing now takes origin lines from the whole supplements chain
+(service change, no migration). Migrations 0276–0278 verified byte-identical.
+Not run against any persistent database.
+
+**CI ownership.** `gh1372-opening-recovery` and `opening-inventory-http-1164` were
+in no CI step; added to the cutover job. The migration suite stays in the GH-1101
+step, whose registered name is restored (an earlier rename broke the registry
+contracts) and whose registry now lists the suite.
+
+**GREEN.** Disposable PostgreSQL: cutover step set 15 suites 369/369; GH-1101
+step set 21 suites 463/463; contract suites 439/439; backend typecheck exit 0;
+zero orphans. Earlier UI, wms and frontend evidence reused. One earlier run of
+the cutover set failed `GH-1179 B1-01/B1-02` (lease timing); it passed alone and
+on the full rerun, cause not investigated.
+
+**Deferred findings.** #1377 (Problem Center blocking across bins), #1378 (held
+or mixed units cannot settle). Neither is shown to block an essential workflow.
+
+**Outstanding.** HIGH-risk review, browser acceptance, exact-SHA CI, then the
+consolidated audit after Issues B and C.
+
+### GH-1372 — Issue B HIGH-risk evidence closure (2026-12-19)
+
+The earlier review finding that all three RC04-I1 regressions were missing was
+incorrect. The reservation and offsetting-movement tests were moved to
+`recount-operation-recovery-rc1330.test.ts` during the GH-1375 extraction. The
+replacement reservation test checks successful count and finish, zero variance,
+zero window delta and committed status. The replacement offsetting-legs test
+checks a -1/+1 physical window, manual review, zero delta, contested physical
+activity and two movements. These preserve the original outcomes using current
+operation identity and claim-generation requests. Reuse the recorded 66/66
+affected-suite GREEN and zero-orphan cleanup; no re-run was necessary.
+
+C4 was not replaced or shown obsolete: `assessWindow` still classifies a
+missing or mismatched historical window as contested, and the review path uses
+it. Restored the original review-state and disposition assertions, with an
+additional HTTP 200 assertion, in `recount-integrity-rc04.test.ts`. The affected
+suite passed 17/17 on disposable PostgreSQL; RLS passed and cleanup reported
+`TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`.
+
+Added entitlement-denial regressions for both identity-scan and identity-seal
+routes: Starter is denied `warehouse.operations` with the commercial denial
+reason. The affected `opening-inventory-http-1164.test.ts` suite passed 37/37
+on disposable PostgreSQL; RLS passed and cleanup reported zero orphans. Existing
+role-denial coverage remains. No production code was changed.
+
+**Review disposition:** No remaining code or regression-evidence blocker has
+been identified in the bounded Issue B HIGH-risk review. This is a review
+disposition, not owner certification or browser acceptance. Fixture browser
+acceptance remains outstanding; exact-SHA CI is a consolidated release
+obligation. The consolidated architecture/E2E audit follows Issues B and C.
+GH-1375, GH-1377 and GH-1378 remain deferred as previously recorded.
+
+### GH-1372 — Issue C draft and counting integrity correction (2026-12-19)
+
+**Authority.** `inventory_truth` is the current per-variant/location projection;
+row existence distinguishes a current zero reference from no projection row.
+An initial opening count of zero creates no movement and need not create a
+projection row, although its settled recount line records the observation.
+That historical observation alone does not establish current truth. The reader
+therefore does not invent a current zero from a missing row. A zero projection
+is exposed only for an already-selected line; it does not populate new rows.
+
+**RED.** The disposable `gh1372-opening-recovery` suite reproduced DP-01:
+a newly selected absent variant returned 0 instead of null (1 failed, 61
+passed); a nonzero reference remained correct. RLS passed and cleanup reported
+zero orphans. This backend result explains both the UI's review-as-zero and
+hidden removal paths; no separate browser reproduction is claimed.
+
+**Correction.** The correction lines read uses current projection values,
+including a real zero for selected variants, and returns null for no row. The
+existing frontend treats null as unknown, blocks review, and exposes eligible
+removal. Initial opening, ordinary counts, settlement, LSU, authorization and
+confirmation paths were not changed. No migration.
+
+**GREEN.** Disposable integration: recovery + opening HTTP 99/99, followed by
+recovery 63/63 after adding the actual-zero projection case; RLS passed and
+both runs cleaned up with zero orphans. Frontend quantity, correction and UX11
+suites 56/56; after adding DP-06 cleared-draft/new-generation coverage, correction
+suite 21/21. The first DP-06 attempt failed because the new claim had not
+reconfirmed the bin; correcting the test setup passed. New DP-04 checks typed
+zero survives remount and records as bin_quantity. Existing cleared-reference,
+unknown quantity, removal, ownership, race and settlement coverage is reused.
+Backend and WMS TypeScript no-emit checks passed; `git diff --check` passed.
+
+**CI ownership.** Recovery and opening HTTP suites are registered in the cutover
+job and DB regression registry. UI tests belong to the frontend project, with
+WMS group impact selection and comprehensive certification. Exact-SHA CI is
+still required. The previously recorded frontend application typecheck baseline
+was not rerun. No persistent database migration or browser acceptance was run;
+owner deferred browser acceptance to production. HIGH-risk review and owner
+certification remain outstanding, as do consolidated release gates and the
+consolidated architecture/E2E audit. GH-1375 through GH-1378 remain deferred.
+
+### GH-1372 — final Issue C and lifecycle boundary corrections (2026-12-19)
+
+**RED.** The focused frontend suite failed DP-03b (the remove control was
+missing for a genuine zero reference): 1 failed, 24 passed. The disposable
+opening HTTP suite reproduced DP-09 and DP-10: old-generation completion and
+removal after A → B → A both returned 200 rather than 409 (2 failed, 37 passed).
+RLS passed and disposable cleanup reported zero orphans.
+
+**Change.** Operator line reads expose a server-derived removal-eligibility
+boolean using the existing countable-task, unresolved, zero-expectation,
+lineage and finding guards; the endpoint retains its locked rechecks. The UI
+uses that boolean independently of reference quantity. Opening completion and
+removal carry claim_generation through the existing frontend callers and check
+it under the existing task transaction lock, using the existing recount UUID
+validation and RECOUNT_STALE_CLAIM_GENERATION semantics. Wrong-owner ordering,
+settlement, ordinary reconciliation and identity/custody guards remain.
+Existing service-test fixtures now supply their current generation; no
+migration was added.
+
+**GREEN.** Final disposable PostgreSQL: opening HTTP, GH-1372 recovery,
+recount operation recovery and opening replay lifecycle, 4 suites / 159 tests;
+RLS passed and cleanup was zero orphans with the baseline preserved. Includes
+real-zero eligible removal and physical post-state, ineligible lines, stale
+A → B → A, missing/invalid and current generations. Frontend: quantity,
+correction, identity and UX-11, 4 suites / 63 tests. Backend and WMS no-emit
+TypeScript passed. Frontend application no-emit returned the recorded 17-error
+baseline; no errors named the changed files. `git diff --check` passed.
+
+The initial wider 16-suite run used an earlier source snapshot: replay failed
+because the first implementation checked generation before the established
+wrong-owner refusal. That check was moved after ownership under the same lock;
+the replay suite passed in the final run. Four other cutover suites passed
+before the intentionally over-broad run was stopped; its disposable database
+was dropped with zero orphans. This interrupted run is not a full GREEN claim.
+
+**CI ownership.** The new regressions extend existing frontend-project and
+backend-integration suites. GH-1372 recovery and opening HTTP remain explicitly
+selected by the cutover job/registry; UI impact selection and comprehensive
+frontend certification remain applicable. Existing affected neighbouring suites
+retain their project ownership; exact-SHA CI is still required.
+
+**Issue C assurance verdict:** the two audited blocker boundaries are corrected
+and pass their targeted regressions; no remaining blocker was identified in
+this delta review. This is a review disposition, not owner HIGH-risk
+certification or production acceptance.
+
+**Consolidated lifecycle assurance verdict:** the two findings from the previous
+consolidated audit are corrected; unaffected Issue A/B evidence is reused, and
+no full lifecycle re-audit is claimed. Release composition remains subject to
+owner HIGH-risk certification, exact-SHA CI, migration and release gates.
+Browser and CR-4/CR-6 verification remain deferred to production as directed;
+GH-1375–GH-1378 remain deferred. No persistent migration, staging, commit, push
+or deployment was performed.
+
+### Administrative closure (2026-12-19)
+
+**Owner ratifications.**
+
+- The person who requests an opening count correction is its initial assignee,
+  subject to existing authorization and reassignment rules. This supersedes the
+  2026-12-17 inherited-assignee decision.
+- Multi-bin correction is retained.
+- Issues A, B and C and the consolidated automated lifecycle assurance are
+  certified. This is not browser or production acceptance.
+- The existing 17-error frontend typecheck baseline is non-blocking.
+- Browser acceptance and CR-4/CR-6 verification are deferred to production.
+- GH-1375, GH-1376, GH-1377 and GH-1378 remain deferred.
+
+**Help reconciliation (L2.2–L2.5 and counting).** Updated: getting started
+(correction selection, assignment, references; unavailable comparison), connect
+your store (connection states, reconnect, founder-only Shopify Admin entry),
+sign in (Shopify Admin entry and its messages), Shopify troubleshooting
+(recovery messages, Connection unconfirmed, retry) and Shopify sync (the retired
+top-bar pill and manual Resync replaced by the side-navigation status and Retry
+synchronization). Password reset needed no change. L2.4 webhook reliability has
+no merchant control and needed no change. Marketing build passed. Publication
+rides with the application release.
+
+**CI ownership.** `opening-inventory-replay-lifecycle-s4a`,
+`recount-integrity-rc04` and `recount-operation-recovery-rc1330` are registered
+once, in the warehouse execution integrity step and regression registry.
+
+**Migrations.** 0276 and 0277 are applied in the local development and
+acceptance databases; 0278 and 0279 are applied only in disposable databases.
+0276–0279 are pending in production, whose last successful migration run was for
+`c6e55ac5e` (through 0275). DOWN for 0276, 0278 and 0279 keeps the corrected
+functions; 0277 DOWN refuses while current rejection evidence exists. After
+migrating, application rollback means a previous image, not redeploying an old
+SHA, and has not been rehearsed.
+
+**Evidence preservation.** The GH-1375 archive passes its checksum manifest. A
+verified owner-only local copy of the CR-6 preflight evidence was made. Neither
+has an off-machine copy: no durable private destination is authorized or
+configured. This remains open before final housekeeping.
+
+**Local infrastructure.** Acceptance bridge, frontend and backend stopped.
+Containers, volumes, environment files and evidence retained. No OAuth or
+provider action. Worktree retirement is deferred until production acceptance.
+
+**Verification of the closure changes.** Warehouse execution integrity step with
+the three suites added: 8 suites, 150 tests, zero-orphan cleanup, disposable
+database. CI contract tests 169/169; test ownership `UNOWNED=0`,
+`MULTI_OWNED=0`. CR-6 is tracked in GH-1379.

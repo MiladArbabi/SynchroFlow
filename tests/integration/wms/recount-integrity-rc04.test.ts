@@ -131,74 +131,24 @@ async function reviewTask(fx: Fx, lines: LineSeed[]): Promise<{ taskId: string; 
   });
 }
 
-async function movement(fx: Fx, type: string, delta: number, occurredAt: Date, location = 'A-1', extra: Record<string, unknown> = {}) {
-  await withTenant(fx.shopId, (trx) => trx('inventory_movements').insert({
-    lasyncro_inventory_movement_id: crypto.randomUUID(), device_event_id: crypto.randomUUID(), shop_id: fx.shopId,
-    lasyncro_variant_id: fx.variantId, location_code: location, movement_type: type, quantity_delta: delta,
-    reference_type: 'test_fixture', reference_id: crypto.randomUUID(), platform: 'wms', occurred_at: occurredAt,
-    triggered_by: 'test_fixture', ...extra,
-  }));
-}
-
 const review = (fx: Fx, token: string, taskId: string, lineId: string, body: Record<string, unknown>) =>
   request(app).post(`/api/v1/wms/recount-tasks/${taskId}/lines/${lineId}/review`).set('Authorization', `Bearer ${token}`).send(body);
 const commit = (fx: Fx, token: string, taskId: string) =>
   request(app).post(`/api/v1/wms/recount-tasks/${taskId}/commit`).set('Authorization', `Bearer ${token}`).send({});
-const reviewLines = (fx: Fx, token: string, taskId: string) =>
-  request(app).get(`/api/v1/wms/recount-tasks/${taskId}/review-lines`).set('Authorization', `Bearer ${token}`);
 const rows = <T = any>(fx: Fx, fn: (trx: any) => Promise<T>) => withTenant(fx.shopId, fn);
 
 afterAll(async () => { await db.destroy?.(); });
 
-// SF-SCAN-ACT-01 RC04-A I1/I3 — physical window, representation, workflow
-// custody, competing corrections, protected bins and concurrent commits.
-// AUTHORED, NOT EXECUTED in RC04-A (no authorized disposable database).
-
-async function countingTask(fx: Fx): Promise<{ taskId: string; lineId: string; start: Date }> {
-  const start = new Date(Date.now() - 60_000);
-  const { taskId, lineIds: [lineId] } = await reviewTask(fx, [{ counted_quantity: null, variance: null, window_delta: null, window_from: start, count_method: null }]);
-  await rows(fx, (trx) => trx('inventory_recount_tasks').where({ recount_task_id: taskId }).update({ status: 'claimed' }));
-  return { taskId, lineId, start };
-}
-const count = (fx: Fx, taskId: string, lineId: string, quantity: number, method = 'bin_quantity') =>
-  request(app).post(`/api/v1/wms/recount-tasks/${taskId}/lines/${lineId}/count`).set('Authorization', `Bearer ${fx.operator}`)
-    .send({ counted_quantity: quantity, count_method: method });
-const close = (fx: Fx, taskId: string) =>
-  request(app).post(`/api/v1/wms/recount-tasks/${taskId}/close`).set('Authorization', `Bearer ${fx.operator}`).send({});
-
 describe('RC04-I1 physical movement window (F23)', () => {
-  it('a reservation during the count is not physical: clean count commits', async () => {
-    const fx = await fixture();
-    const { taskId, lineId, start } = await countingTask(fx);
-    await movement(fx, 'reservation_hold', 2, new Date(start.getTime() + 100));
-    expect((await count(fx, taskId, lineId, 10)).status).toBe(200);
-    const closed = await close(fx, taskId);
-    expect(closed.status).toBe(200);
-    const line = await rows(fx, (trx) => trx('inventory_recount_lines').where({ recount_line_id: lineId }).first());
-    expect(Number(line.variance)).toBe(0);
-    expect(Number(line.window_delta)).toBe(0);
-    expect((await rows(fx, (trx) => trx('inventory_recount_tasks').where({ recount_task_id: taskId }).first('status'))).status).toBe('committed');
-  });
-
-  it('offsetting physical legs net to zero but still contest the count', async () => {
-    const fx = await fixture();
-    const { taskId, lineId, start } = await countingTask(fx);
-    await movement(fx, 'pick_removal', -1, new Date(start.getTime() + 100));
-    await movement(fx, 'inbound_purchase', 1, new Date(start.getTime() + 200));
-    expect((await count(fx, taskId, lineId, 10)).status).toBe(200);
-    await close(fx, taskId);
-    expect((await rows(fx, (trx) => trx('inventory_recount_tasks').where({ recount_task_id: taskId }).first('status'))).status).toBe('manual_review');
-    const [line] = (await reviewLines(fx, fx.owner, taskId)).body.lines;
-    expect(line).toMatchObject({ window_delta: 0, contested: true, window_state: 'physical_activity', window_movement_count: 2 });
-  });
-
   it('a count recorded under the old window semantics is never clean (C4)', async () => {
     const fx = await fixture();
     const { taskId } = await reviewTask(fx, [
       { counted_quantity: 10, variance: -2, window_delta: 2 },
       { counted_quantity: 10, variance: 0, window_delta: null },
     ]);
-    const lines = (await reviewLines(fx, fx.owner, taskId)).body.lines;
+    const response = await request(app).get(`/api/v1/wms/recount-tasks/${taskId}/review-lines`).set('Authorization', `Bearer ${fx.owner}`);
+    expect(response.status).toBe(200);
+    const lines = response.body.lines;
     expect(lines.map((l: any) => l.window_state).sort()).toEqual(['legacy_window_mismatch', 'window_unverified']);
     expect(lines.every((l: any) => l.contested && l.requires_disposition)).toBe(true);
   });

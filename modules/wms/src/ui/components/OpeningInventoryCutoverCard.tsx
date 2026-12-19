@@ -139,7 +139,7 @@ export interface OpeningInventoryCutoverCardProps {
    * is not asked to choose one again; reassignment stays with the existing
    * recount reassignment path.
    */
-  onCorrectBin?: (locationCode: string) => void | Promise<void>;
+  onCorrectBin?: (selection: string | string[]) => void | Promise<void>;
 }
 
 export const OPENING_INVENTORY_ACCEPT_PHRASE = 'Update Shopify to match my physical count';
@@ -222,7 +222,8 @@ export function OpeningInventoryCutoverCard({
   // GH-1372: correcting a bin is a separate, pre-sync decision from approving
   // the sync, so it gets its own dialog and never shares the consent state.
   const [correctOpen, setCorrectOpen] = useState(false);
-  const [selectedBin, setSelectedBin] = useState<string | null>(null);
+  // Independent multi-selection: any bin may be added or removed on its own.
+  const [selectedBins, setSelectedBins] = useState<string[]>([]);
 
   if (!view || view.progress.state === 'not_required') return null;
 
@@ -243,6 +244,7 @@ export function OpeningInventoryCutoverCard({
     ...progress.bins.map((bin) => ({ code: bin.location_code, uncounted: false })),
     ...uncountedLocations.map((code) => ({ code, uncounted: true })),
   ];
+  const allSelected = correctableBins.length > 0 && selectedBins.length === correctableBins.length;
 
   const comparison = view.comparison;
   const comparisonKey = comparison?.token ?? (comparison?.resume ? 'resume-frozen' : null);
@@ -416,9 +418,9 @@ export function OpeningInventoryCutoverCard({
         <DialogTitle>Correct opening count</DialogTitle>
         <DialogContent>
           <Typography sx={{ fontSize: 14, mb: 1.5 }}>
-            Choose the bin to count again. The new count replaces that bin&apos;s
-            figures with what is physically there; the original count is kept.
-            Other bins are untouched.
+            Choose the bins to count again. The new count replaces each selected
+            bin&apos;s figures with what is physically there; the original count is
+            kept. Other bins are untouched.
           </Typography>
           {correctableBins.length === 0 ? (
             <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>
@@ -426,18 +428,40 @@ export function OpeningInventoryCutoverCard({
             </Typography>
           ) : (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-              {correctableBins.map((bin) => (
-                <Button
-                  key={bin.code}
-                  variant={selectedBin === bin.code ? 'contained' : 'text'}
-                  disabled={submitting}
-                  onClick={() => setSelectedBin(bin.code)}
-                  sx={{ justifyContent: 'flex-start', borderRadius: '6px' }}
-                >
-                  {bin.code}
-                  {bin.uncounted ? ' — never counted' : ''}
-                </Button>
-              ))}
+              <Button
+                disabled={submitting}
+                onClick={() => setSelectedBins(
+                  allSelected ? [] : correctableBins.map((bin) => bin.code)
+                )}
+                sx={{ justifyContent: 'flex-start', borderRadius: '6px', fontWeight: 600 }}
+              >
+                {allSelected ? 'Clear selection' : 'Select all bins'}
+              </Button>
+              {correctableBins.map((bin) => {
+                const selected = selectedBins.includes(bin.code);
+                return (
+                  <Button
+                    key={bin.code}
+                    variant={selected ? 'contained' : 'text'}
+                    aria-pressed={selected}
+                    disabled={submitting}
+                    onClick={() => setSelectedBins((current) => (
+                      current.includes(bin.code)
+                        ? current.filter((code) => code !== bin.code)
+                        : [...current, bin.code]
+                    ))}
+                    sx={{ justifyContent: 'flex-start', borderRadius: '6px' }}
+                  >
+                    {bin.code}
+                    {bin.uncounted ? ' — never counted' : ''}
+                  </Button>
+                );
+              })}
+              <Typography sx={{ fontSize: 13, color: 'var(--ink-3)', mt: 0.5 }}>
+                {selectedBins.length === 0
+                  ? 'No bins selected.'
+                  : `${selectedBins.length} of ${correctableBins.length} ${correctableBins.length === 1 ? 'bin' : 'bins'} selected.`}
+              </Typography>
             </Box>
           )}
         </DialogContent>
@@ -450,14 +474,22 @@ export function OpeningInventoryCutoverCard({
           </Button>
           <Button
             variant="contained"
-            disabled={submitting || !selectedBin}
+            disabled={submitting || selectedBins.length === 0}
             onClick={() => {
-              if (!selectedBin || !onCorrectBin) return;
+              if (selectedBins.length === 0 || !onCorrectBin) return;
+              // Selection order is the page's walk order; a lone bin keeps the
+              // single-bin contract.
+              const chosen = correctableBins
+                .map((bin) => bin.code)
+                .filter((code) => selectedBins.includes(code));
               setCorrectOpen(false);
-              void onCorrectBin(selectedBin);
+              setSelectedBins([]);
+              void onCorrectBin(chosen.length === 1 ? chosen[0] : chosen);
             }}
           >
-            Start correction count
+            {selectedBins.length > 1
+              ? `Start correction count for ${selectedBins.length} bins`
+              : 'Start correction count'}
           </Button>
         </DialogActions>
       </Dialog>

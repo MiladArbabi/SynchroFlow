@@ -127,8 +127,13 @@ async function lockTask(trx: Knex.Transaction, shopId: number, taskId: string, a
   if (!task || (task.purpose === 'opening_inventory' && action !== 'count')) recountRecoveryFailure('RECOUNT_RECOVERY_TASK_NOT_FOUND', 404);
   return task;
 }
+export function assertRecountClaimGeneration(task: { claim_generation: string | null }, generation: unknown): void {
+  if ((task.claim_generation ?? null) !== id(generation)) recountRecoveryFailure('RECOUNT_STALE_CLAIM_GENERATION');
+}
 function assertCurrent(task: any, actorId: number, req: RecountOperationRequest) {
-  if ((task.claim_generation ?? null) !== req.claim_generation) recountRecoveryFailure('RECOUNT_STALE_CLAIM_GENERATION');
+  if (req.action === 'claim' && req.claim_generation === null) {
+    if ((task.claim_generation ?? null) !== null) recountRecoveryFailure('RECOUNT_STALE_CLAIM_GENERATION');
+  } else assertRecountClaimGeneration(task, req.claim_generation);
   if (req.action === 'claim') {
     if (task.status !== 'dispatched' || task.claimed_by !== null || (task.assigned_to !== null && task.assigned_to !== actorId)) {
       recountRecoveryFailure('RECOUNT_TASK_NOT_CLAIMABLE');

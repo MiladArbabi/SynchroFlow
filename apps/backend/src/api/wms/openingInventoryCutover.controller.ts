@@ -252,6 +252,8 @@ export const httpStartOpeningInventoryReconciliation = async (req: Request, res:
 const OPENING_SUPPLEMENT_MESSAGES: Record<string, string> = {
   OPENING_SUPPLEMENT_FORBIDDEN:
     'Only an owner or admin can start an opening count correction.',
+  OPENING_SUPPLEMENT_ASSIGNEE_INVALID:
+    'The selected operator cannot count inventory. Choose someone who can.',
   OPENING_SUPPLEMENT_LOCATION:
     'That bin is not an active stock location in your warehouse.',
   OPENING_SUPPLEMENT_NOT_STARTED:

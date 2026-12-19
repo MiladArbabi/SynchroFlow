@@ -35,6 +35,11 @@ const EPOCHS = Object.freeze({
   '0266': Object.freeze({ migration: '20261222120000_0266_shopify_customer_redaction',
     security: '0266_PRIVACY_FENCE_VALIDATED', predecessor: '0220',
     ownedFunctions: Object.freeze([LEGACY_FINALIZER, STATE_BOUND_FINALIZER]) }),
+  // CR-2: 0277 carries 0266's privacy and reconnect contract plus the exact
+  // generation-fenced rejection-health metadata on shopify_admin_credentials.
+  '0277': Object.freeze({ migration: '20270101120000_0277_shopify_credential_rejection_health',
+    security: '0277_REJECTION_HEALTH_VALIDATED', predecessor: '0266',
+    ownedFunctions: Object.freeze([LEGACY_FINALIZER, STATE_BOUND_FINALIZER]) }),
 });
 const reject = () => new Error('SHOPIFY_RECONNECT_PREREQUISITES_REJECTED');
 
@@ -108,7 +113,8 @@ async function securityEpoch(client) {
   // An evolution is never valid without its predecessor.
   if (has('0220') && !has('0217')) throw reject();
   if (has('0266') && !has('0220')) throw reject();
-  return has('0266') ? '0266' : has('0220') ? '0220' : '0217';
+  if (has('0277') && !has('0266')) throw reject();
+  return has('0277') ? '0277' : has('0266') ? '0266' : has('0220') ? '0220' : '0217';
 }
 
 function configuration(input) {

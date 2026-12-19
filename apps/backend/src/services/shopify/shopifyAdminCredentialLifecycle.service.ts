@@ -52,9 +52,11 @@ function resolveCurrent(
   if (!credential || credential.credential_state === 'REAUTH_REQUIRED') {
     return { kind: 'REAUTH_REQUIRED' };
   }
+  const rejected = credential.rejected_generation != null
+    && String(credential.rejected_generation) === String(credential.credential_generation);
   const accessExpiry = credential.access_expires_at?.getTime() ?? -Infinity;
   const usableAccess = !!credential.access_token_encrypted && accessExpiry > now.getTime();
-  if (usableAccess && accessExpiry > now.getTime() + REFRESH_THRESHOLD_MS) return ready(credential);
+  if (!rejected && usableAccess && accessExpiry > now.getTime() + REFRESH_THRESHOLD_MS) return ready(credential);
 
   if (!credential.refresh_token_encrypted || !credential.refresh_expires_at
     || credential.refresh_expires_at.getTime() <= now.getTime()) {
@@ -62,7 +64,7 @@ function resolveCurrent(
   }
   if (credential.rotation_lease_token
     && (credential.rotation_lease_expires_at?.getTime() ?? -Infinity) > now.getTime()) {
-    return usableAccess ? ready(credential) : { kind: 'REFRESH_IN_PROGRESS' };
+    return usableAccess && !rejected ? ready(credential) : { kind: 'REFRESH_IN_PROGRESS' };
   }
   return undefined;
 }
@@ -143,6 +145,9 @@ async function staleRotationResult(
   let authority: CurrentAuthority;
   if (!current || current.credential_state === 'REAUTH_REQUIRED') {
     authority = { kind: 'REAUTH_REQUIRED' };
+  } else if (current.rejected_generation != null
+    && String(current.rejected_generation) === String(current.credential_generation)) {
+    authority = { kind: 'RETRYABLE' };
   } else if (current.access_token_encrypted
     && (current.access_expires_at?.getTime() ?? -Infinity) > now.getTime()) {
     authority = ready(current);
@@ -186,7 +191,7 @@ export async function settleShopifyAdminCredentialRotation(
     if (!['RETRYABLE', 'PROVIDER_REJECTED', 'AMBIGUOUS'].includes(input.outcome.kind)) {
       throw new Error('SHOPIFY_ROTATION_SETTLEMENT_KIND_INVALID');
     }
-    const generation = await releaseOwnedShopifyAdminCredentialLease(trx, credential, input);
+    const generation = await releaseOwnedShopifyAdminCredentialLease(trx, credential, input, input.outcome.kind === 'PROVIDER_REJECTED');
     if (generation === undefined) return staleRotationResult(trx, input);
     return { kind: 'LEASE_RELEASED' };
   });

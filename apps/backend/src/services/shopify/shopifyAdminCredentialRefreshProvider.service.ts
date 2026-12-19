@@ -22,6 +22,17 @@ function positiveDuration(value: unknown): number | null {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
 
+/** Read only a recognized OAuth category; never return provider text. */
+function isInvalidRequest(body: unknown): boolean {
+  if (typeof body === 'string') {
+    if (body.length > 4096) return false;
+    try { body = JSON.parse(body); } catch { return false; }
+  }
+  return body !== null && typeof body === 'object' && !Array.isArray(body)
+    && Object.prototype.hasOwnProperty.call(body, 'error')
+    && (body as Record<string, unknown>).error === 'invalid_request';
+}
+
 /** Never propagate provider messages, bodies, request/config objects or causes. */
 function classifyFailure(error: unknown): ShopifyAdminCredentialRefreshResult {
   if (!axios.isAxiosError(error)) return { kind: 'RETRYABLE' };
@@ -30,7 +41,7 @@ function classifyFailure(error: unknown): ShopifyAdminCredentialRefreshResult {
   const code = typeof error.code === 'string' && SAFE_TRANSPORT_CODES.has(error.code)
     ? error.code : undefined;
   const diagnostics = { status, code };
-  if (status === 401 && error.response?.data?.error === 'invalid_request') {
+  if (status === 401 && isInvalidRequest(error.response?.data)) {
     return { kind: 'REAUTH_REQUIRED', diagnostics };
   }
   if (status !== undefined && status >= 400 && status < 500 && status !== 429) {
@@ -63,7 +74,7 @@ export async function refreshShopifyAdminCredential(
       }).toString(),
       {
         timeout: 10_000,
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
       },
     );
     data = response.data;

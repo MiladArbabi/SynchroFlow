@@ -22,7 +22,7 @@ export async function persistShopifyAdminCredentials(
   await trx('shopify_admin_credentials')
     .insert({ installation_id: installationId, shop_id: shopId, ...material })
     .onConflict('installation_id')
-    .merge({ ...material, updated_at: trx.fn.now() });
+    .merge({ ...material, rejected_generation: null, updated_at: trx.fn.now() });
 }
 
 export interface ShopifyAdminCredentialRow {
@@ -35,6 +35,7 @@ export interface ShopifyAdminCredentialRow {
   refresh_expires_at: Date | null;
   credential_state: 'ACTIVE' | 'REAUTH_REQUIRED';
   credential_generation: string;
+  rejected_generation: string | null;
   rotation_lease_token: string | null;
   rotation_lease_expires_at: Date | null;
 }
@@ -137,6 +138,7 @@ export async function replaceOwnedShopifyAdminCredentials(
     refresh_expires_at: credentials.refreshExpiresAt,
     granted_scopes: credentials.grantedScopes,
     credential_generation: trx.raw('?? + 1', ['credential_generation']),
+    rejected_generation: null,
     ...CLEARED_ROTATION_LEASE,
   }).returning('credential_generation');
   const generation = updatedGeneration(rows);
@@ -149,9 +151,10 @@ export async function releaseOwnedShopifyAdminCredentialLease(
   trx: Knex.Transaction,
   credential: ShopifyAdminCredentialRow,
   owner: ShopifyAdminCredentialRotationOwner,
+  rejected: boolean = false,
 ): Promise<string | undefined> {
   const rows = await ownedCredentialQuery(trx, credential, owner)
-    .update(CLEARED_ROTATION_LEASE).returning('credential_generation');
+    .update({ ...CLEARED_ROTATION_LEASE, ...(rejected ? { rejected_generation: owner.generation } : {}) }).returning('credential_generation');
   return updatedGeneration(rows);
 }
 
@@ -164,6 +167,7 @@ export async function markOwnedShopifyAdminCredentialReauthRequired(
   const rows = await ownedCredentialQuery(trx, credential, owner).update({
     credential_state: 'REAUTH_REQUIRED',
     credential_generation: trx.raw('?? + 1', ['credential_generation']),
+    rejected_generation: null,
     ...CLEARED_ROTATION_LEASE,
   }).returning('credential_generation');
   return updatedGeneration(rows);
@@ -247,6 +251,7 @@ export async function fenceShopifyAdminCredentialReconnect(
   }).whereExists(reconnectInstallationQuery(trx, owner).select(trx.raw('1'))).update({
     credential_generation: trx.raw('?? + 1', ['credential_generation']),
     credential_state: 'REAUTH_REQUIRED',
+    rejected_generation: trx.raw('CASE WHEN rejected_generation = credential_generation THEN credential_generation + 1 ELSE NULL END'),
     rotation_lease_token: leaseToken,
     rotation_lease_expires_at: new Date(now.getTime() + 30_000),
     rotation_started_at: now,

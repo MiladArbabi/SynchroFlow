@@ -121,6 +121,31 @@ describe('GH-1372 correct opening count entry', () => {
     expect(onCorrectBin).toHaveBeenCalledWith('A-2');
   });
 
+  it('requires multi-bin selection and a single consolidated start action', () => {
+    const onCorrectBin = jest.fn();
+    renderCard({ view: view({ bins: [bin('A-1'), bin('A-2'), bin('A-3')] }), onCorrectBin });
+
+    fireEvent.click(screen.getByRole('button', { name: CORRECT_LABEL }));
+    fireEvent.click(screen.getByRole('button', { name: 'A-1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'A-2' }));
+
+    expect(screen.getByRole('button', { name: 'Start correction count for 2 bins' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Start correction count for 2 bins' }));
+    expect(onCorrectBin).toHaveBeenCalledWith(['A-1', 'A-2']);
+  });
+
+  it('allows a wrong bin choice to be removed before starting', () => {
+    const onCorrectBin = jest.fn();
+    renderCard({ view: view({ bins: [bin('A-1'), bin('A-2')] }), onCorrectBin });
+
+    fireEvent.click(screen.getByRole('button', { name: CORRECT_LABEL }));
+    fireEvent.click(screen.getByRole('button', { name: 'A-1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'A-1' }));
+
+    expect(screen.getByRole('button', { name: 'Start correction count' })).toBeDisabled();
+    expect(onCorrectBin).not.toHaveBeenCalled();
+  });
+
   it('cancelling corrects nothing', () => {
     const onCorrectBin = jest.fn();
     renderCard({ view: view(), onCorrectBin });
@@ -152,5 +177,22 @@ describe('GH-1372 correct opening count entry', () => {
       onCorrectBin: jest.fn(),
     });
     expect(screen.getByText(/2 bins have never been counted \(B-NEW, C-NEW\)/i)).toBeInTheDocument();
+  });
+});
+
+describe('GH1372-CONSOLIDATION selection scope', () => {
+  it('Select all bins starts one consolidated correction for every eligible bin, and clears again', () => {
+    const onCorrectBin = jest.fn();
+    renderCard({ view: view({ bins: [bin('A-1'), bin('A-2'), bin('A-3')] }), onCorrectBin });
+
+    fireEvent.click(screen.getByRole('button', { name: CORRECT_LABEL }));
+    fireEvent.click(screen.getByRole('button', { name: 'Select all bins' }));
+    expect(screen.getByText('3 of 3 bins selected.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+    expect(screen.getByText('No bins selected.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Select all bins' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start correction count for 3 bins' }));
+    expect(onCorrectBin).toHaveBeenCalledTimes(1);
+    expect(onCorrectBin).toHaveBeenCalledWith(['A-1', 'A-2', 'A-3']);
   });
 });

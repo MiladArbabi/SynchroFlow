@@ -36,6 +36,7 @@ import { WmsSessionBrief } from '../components/WmsSessionBrief.js';
 import { ScannerField, ScannerIconTile, ScannerStatusPill, scannerFrameSx } from '../components/ScannerField.js';
 import { ExecutionSessionShell, type ExecutionProgressTone } from '../components/ExecutionSessionShell.js';
 import { useScanSourceDetector } from '../hooks/useScanSourceDetector.js';
+import { OpeningIdentityScanStep } from '../components/OpeningIdentityScanStep.js';
 import { StowFloorMap, hasPlacedFloor } from './StowSessionPage.js';
 import { recountErrorCode, recountErrorMessage } from '../components/recountErrorCopy.js';
 import { WmsConnectionBadge } from '../components/WmsConnectionBadge.js';
@@ -137,7 +138,24 @@ export type CountingLine = {
   variant_title: string | null;
   sku: string | null;
   image_url: string | null;
+  /**
+   * Opening-count correction: the previously settled quantity of this variant
+   * at this bin. A REFERENCE only — it is never a verified observation, and the
+   * line stays unresolved until an explicit quantity (zero included) is saved.
+   */
+  reference_quantity?: number | null;
+  /** Server-derived eligibility; the removal endpoint rechecks under lock. */
+  removal_eligible?: boolean;
+  /** True for a server-supplied reference with no saved line yet. */
+  is_reference?: boolean;
+  /** Opening correction: the variant carries unit labels at this bin. */
+  capture_required?: boolean;
+  scanned_units?: number;
+  identity_sealed?: boolean;
 };
+
+/** What the server did with a completion; a refusal is not a completed bin. */
+export type OpeningCompletion = { status?: string; omitted_variant_ids?: string[] };
 
 /** #1164: the canonical line the server anchored to the opening task's bin. */
 export type CountingOpeningLine = Pick<
@@ -251,9 +269,12 @@ export type CountingSessionPageProps = {
     params: { lasyncro_variant_id: string }
   ) => Promise<CountingOpeningLine>;
   /** #1164: opening_inventory bin settlement; replaces onCloseTask for that purpose. */
-  onCompleteOpening: (taskId: string) => Promise<void>;
+  onCompleteOpening: (taskId: string, claimGeneration: string | null) => Promise<OpeningCompletion | void>;
+  /** GH-1372: exact-unit identity step for a labelled opening correction. */
+  onScanIdentity?: (taskId: string, lineId: string, claimGeneration: string, value: string) => Promise<{ scanned_units: number }>;
+  onSealIdentity?: (taskId: string, lineId: string, claimGeneration: string) => Promise<unknown>;
   /** SF-L2.8 QTY-03: remove an unsaved opening selection (server refuses recorded lines). */
-  onRemoveOpeningLine?: (taskId: string, lineId: string) => Promise<void>;
+  onRemoveOpeningLine?: (taskId: string, lineId: string, claimGeneration: string | null) => Promise<void>;
   /** L2.8 OC-06: authoritative warehouse-wide opening progress. */
   openingInventoryProgress?: OpeningSessionProgress | null;
   /**
@@ -420,16 +441,33 @@ function readManualTally(tallyKey: string, tally: Record<string, number>): Set<s
   }
 }
 
+function quantityDraftStorageKey(tallyKey: string): string {
+  return `${tallyKey}-drafts`;
+}
+
+function readQuantityDrafts(tallyKey: string, lines: CountingLine[]): Record<string, string> {
+  try {
+    const parsed: unknown = JSON.parse(sessionStorage.getItem(quantityDraftStorageKey(tallyKey)) ?? '{}');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const eligible = new Set(lines.filter((line) => !isResolved(line)).map((line) => line.recount_line_id));
+    return Object.fromEntries(Object.entries(parsed).filter(([id, value]) => eligible.has(id) && typeof value === 'string'));
+  } catch {
+    return {};
+  }
+}
+
 function clearTallyStorage(tallyKey: string): void {
   sessionStorage.removeItem(tallyKey);
   sessionStorage.removeItem(manualTallyStorageKey(tallyKey));
+  sessionStorage.removeItem(quantityDraftStorageKey(tallyKey));
 }
 
 function persistScanTally(storageKey: string, tally: Record<string, number>): void {
   const normalized = normalizeScanTally(tally);
 
   if (Object.keys(normalized).length === 0) {
-    clearTallyStorage(storageKey);
+    sessionStorage.removeItem(storageKey);
+    sessionStorage.removeItem(manualTallyStorageKey(storageKey));
     return;
   }
 
@@ -545,7 +583,7 @@ function errorMessage(error: unknown, fallback: string): string {
   // RECOUNT_OWNERSHIP_CHANGED is the one stable code the backend emits for
   // this case (inventoryRecount.controller.ts's recountErrorCode) — matched
   // on the code, not by pattern-matching the underlying English message.
-  if (response?.code === 'RECOUNT_OWNERSHIP_CHANGED') {
+  if (response?.code === 'RECOUNT_OWNERSHIP_CHANGED' || response?.code === 'RECOUNT_STALE_CLAIM_GENERATION') {
     return OWNERSHIP_CHANGED_MESSAGE;
   }
 
@@ -580,6 +618,8 @@ export default function CountingSessionPage({
   onCloseTask,
   onCreateOpeningLine,
   onRemoveOpeningLine,
+  onScanIdentity,
+  onSealIdentity,
   onCompleteOpening,
   openingInventoryProgress,
   onContinueOpeningLocation,
@@ -690,6 +730,9 @@ export default function CountingSessionPage({
       : 'location'
   );
   const [lines, setLines] = useState<CountingLine[]>([]);
+  const [identityLine, setIdentityLine] = useState<CountingLine | null>(null);
+  // Lines the operator said cannot be scanned: they go to review, unprompted.
+  const unscannableLines = useRef(new Set<string>());
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [localError, setError] = useState<string | null>(null);
@@ -742,7 +785,19 @@ export default function CountingSessionPage({
     });
   };
   // SF-L2.8 QTY-01/02: inline opening quantity text that is not (yet) a valid count.
-  const [quantityDrafts, setQuantityDrafts] = useState<Record<string, string>>({});
+  const [quantityDrafts, setQuantityDraftsState] = useState<Record<string, string>>({});
+  const quantityDraftKeyRef = useRef<string | null>(null);
+  const setQuantityDrafts = (update: (previous: Record<string, string>) => Record<string, string>) => {
+    setQuantityDraftsState((previous) => {
+      const next = update(previous);
+      if (quantityDraftKeyRef.current) {
+        const key = quantityDraftStorageKey(quantityDraftKeyRef.current);
+        if (Object.keys(next).length) sessionStorage.setItem(key, JSON.stringify(next));
+        else sessionStorage.removeItem(key);
+      }
+      return next;
+    });
+  };
   const clearQuantityDraft = (lineId: string) => setQuantityDrafts(previous => {
     if (!(lineId in previous)) return previous;
     const next = { ...previous }; delete next[lineId]; return next;
@@ -767,6 +822,7 @@ export default function CountingSessionPage({
     [task.recount_task_id, task.claim_generation]
   );
   manualTallyKeyRef.current = tallyStorageKey;
+  quantityDraftKeyRef.current = tallyStorageKey;
   const verifiedLocationKey = useMemo(
     () => verifiedLocationStorageKey(task.recount_task_id, task.claim_generation),
     [task.recount_task_id, task.claim_generation]
@@ -984,7 +1040,23 @@ export default function CountingSessionPage({
       }
 
       try {
-        const loaded = await onFetchLines(task.recount_task_id);
+        let loaded = await onFetchLines(task.recount_task_id);
+        // Correction of a settled bin: the server lists every previously settled
+        // variant as a reference. Give each a saved (unresolved, uncounted) line
+        // through the same idempotent create used for scans, so it can be
+        // confirmed, changed or removed explicitly. Nothing is counted here.
+        const references = (loaded as CountingLine[]).filter((line) => line.is_reference);
+        if (references.length > 0) {
+          if (isOpening && onCreateOpeningLine && (task.status === 'claimed' || task.status === 'counting')) {
+            for (const reference of references) {
+              await onCreateOpeningLine(task.recount_task_id, {
+                lasyncro_variant_id: reference.lasyncro_variant_id,
+              });
+            }
+            loaded = await onFetchLines(task.recount_task_id);
+          }
+          loaded = (loaded as CountingLine[]).filter((line) => !line.is_reference);
+        }
         const loadedFindings = await onFetchFindings(task.recount_task_id);
 
         if(cancelled)return;
@@ -999,6 +1071,7 @@ export default function CountingSessionPage({
         setScanTally(restoredTally);
         persistScanTally(tallyStorageKey, restoredTally);
         setManualTallyLines(readManualTally(tallyStorageKey, restoredTally));
+        setQuantityDraftsState(readQuantityDrafts(tallyStorageKey, loaded));
 
         // RECOUNT-RESUME-POSITION-72: reopening an in-progress count should
         // resume at its first unresolved bin instead of restarting at brief.
@@ -1424,6 +1497,7 @@ export default function CountingSessionPage({
     setScanTally(restored);
     persistScanTally(tallyKey,restored);
     setManualTallyLinesState(readManualTally(tallyKey,restored));
+    setQuantityDraftsState(readQuantityDrafts(tallyKey,freshLines));
 
     setError(null);
     setNotice(null);
@@ -2060,13 +2134,23 @@ export default function CountingSessionPage({
     await saveOutstandingLines();
   };
 
+  // A prior physical total is a display reference until the bin confirmation.
+  // New products have no reference, so an absent tally remains unknown.
+  const openingQuantity = (line: CountingLine): number | undefined => {
+    const tally = scanTally[line.recount_line_id];
+    if (tally !== undefined) return tally;
+    const reference = line.reference_quantity;
+    return typeof reference === 'number' && Number.isSafeInteger(reference) && reference >= 0
+      && reference <= 2147483647 ? reference : undefined;
+  };
+
   // SF-L2.8 QTY-02: never save an unresolved or invalid quantity as zero.
   const openingQuantityProblem = (): string | null => {
     const unresolved = (activeBin?.lines ?? []).filter((line) => !isResolved(line));
     if (unresolved.some((line) => line.recount_line_id in quantityDrafts)) {
       return 'Enter a whole number for each product, or remove it.';
     }
-    if (unresolved.some((line) => scanTally[line.recount_line_id] === undefined)) {
+    if (unresolved.some((line) => openingQuantity(line) === undefined)) {
       return 'Enter a quantity for each product, or remove it.';
     }
     return null;
@@ -2079,8 +2163,10 @@ export default function CountingSessionPage({
 
       const ok = await handleResolveLine(
         line,
-        scanTally[line.recount_line_id] ?? 0,
-        isOpening && manualTallyLines.has(line.recount_line_id) ? 'bin_quantity' : 'unit_scan'
+        isOpening ? openingQuantity(line)! : (scanTally[line.recount_line_id] ?? 0),
+        isOpening && (manualTallyLines.has(line.recount_line_id)
+          || (scanTally[line.recount_line_id] === undefined && openingQuantity(line) !== undefined))
+          ? 'bin_quantity' : 'unit_scan'
       );
 
       if (!ok) return false;
@@ -2094,7 +2180,7 @@ export default function CountingSessionPage({
   const handleInlineQuantity = (lineId: string, raw: string) => {
     const text = raw.trim();
     if (text === '') {
-      clearQuantityDraft(lineId);
+      setQuantityDrafts((previous) => ({ ...previous, [lineId]: raw }));
       updateScanTally((previous) => removeLineFromTally(previous, lineId));
       return;
     }
@@ -2108,12 +2194,32 @@ export default function CountingSessionPage({
     setManualTallyLines((previous) => new Set(previous).add(lineId));
   };
 
-  const stepInlineQuantity = (lineId: string, delta: 1 | -1) => {
+  // Explicit observation of a previously settled variant: keep its quantity or
+  // record an explicit zero ("Remove from bin"). Never an implicit removal.
+  const setInlineQuantityValue = (lineId: string, value: number) => {
+    clearQuantityDraft(lineId);
+    updateScanTally((previous) => ({ ...previous, [lineId]: value }));
+    setManualTallyLines((previous) => new Set(previous).add(lineId));
+  };
+
+  // Explicit empty-bin confirmation: every previously settled variant still
+  // awaiting an observation resolves to an explicit zero.
+  const handleConfirmCorrectionBinEmpty = () => {
+    for (const line of activeBin?.lines ?? []) {
+      if (!isResolved(line) && (line.reference_quantity ?? 0) > 0) {
+        setInlineQuantityValue(line.recount_line_id, 0);
+      }
+    }
+  };
+
+  const stepInlineQuantity = (line: CountingLine, delta: 1 | -1) => {
+    const lineId = line.recount_line_id;
     clearQuantityDraft(lineId);
     updateScanTally((previous) => ({
       ...previous,
-      [lineId]: Math.max(0, (previous[lineId] ?? 0) + delta),
+      [lineId]: Math.max(0, (previous[lineId] ?? openingQuantity(line) ?? 0) + delta),
     }));
+    setManualTallyLines((previous) => new Set(previous).add(lineId));
   };
 
   // SF-L2.8 QTY-03: the server removes only a never-recorded selection; the row
@@ -2123,7 +2229,7 @@ export default function CountingSessionPage({
     setSubmitting(true);
     setError(null);
     try {
-      await onRemoveOpeningLine(task.recount_task_id, line.recount_line_id);
+      await onRemoveOpeningLine(task.recount_task_id, line.recount_line_id, task.claim_generation);
       setLines((previous) => previous.filter((entry) => entry.recount_line_id !== line.recount_line_id));
       clearLineScanTally(line.recount_line_id);
       setTimeout(() => scanInputRef.current?.focus(), 50);
@@ -2351,7 +2457,28 @@ export default function CountingSessionPage({
     setError(null);
 
     try {
-      await onCompleteOpening(task.recount_task_id);
+      if (onScanIdentity && onSealIdentity && activeBin.lines.some((line) => line.reference_quantity != null)) {
+        const fresh = await onFetchLines(task.recount_task_id);
+        const replaced = new Set(fresh.map((line) => line.recount_of_line_id).filter(Boolean));
+        const pending = fresh.find((line) => line.capture_required && !line.identity_sealed
+          && !line.is_reference && !replaced.has(line.recount_line_id)
+          && !unscannableLines.current.has(line.recount_line_id)
+          && line.counted_quantity !== null && line.counted_quantity < (line.reference_quantity ?? 0));
+        if (pending) {
+          setLines((previous) => preserveLineOrder(previous, fresh));
+          setEmptyBinConfirmOpen(false);
+          setIdentityLine(pending);
+          return;
+        }
+      }
+      const outcome = (await onCompleteOpening(task.recount_task_id, task.claim_generation)) as OpeningCompletion | undefined;
+      if (outcome?.status === 'manual_review') {
+        setEmptyBinConfirmOpen(false);
+        setError(outcome.omitted_variant_ids?.length
+          ? 'Some products previously in this bin have no quantity. Enter each one, using 0 if none are there.'
+          : 'This count was sent for review. Bin stock was not changed.');
+        return;
+      }
       clearTallyStorage(tallyStorageKey);
       sessionStorage.removeItem(verifiedLocationKey);
       setScanTally({});
@@ -2602,6 +2729,16 @@ export default function CountingSessionPage({
           >
             {line.sku ?? 'No SKU'}
           </Typography>
+          {isOpening && line.reference_quantity != null && (
+            <Typography
+              data-testid="previous-quantity"
+              sx={{ fontSize: 11, lineHeight: 1.35, color: 'var(--ink-3)' }}
+            >
+              {resolved
+                ? `Previously ${line.reference_quantity}`
+                : `Previously ${line.reference_quantity} · not yet verified`}
+            </Typography>
+          )}
         </Box>
 
         {counted && (
@@ -2661,12 +2798,12 @@ export default function CountingSessionPage({
 
         {!resolved && isOpening && (() => {
           const name = line.product_title ?? line.sku ?? 'product';
-          const tally = scanTally[line.recount_line_id];
+          const tally = openingQuantity(line);
           const draft = quantityDrafts[line.recount_line_id];
           return (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0, whiteSpace: 'nowrap' }}>
-              <Button size="small" aria-label={`Decrease ${name}`} disabled={locked || !(tally > 0)}
-                onClick={() => stepInlineQuantity(line.recount_line_id, -1)} sx={{ minWidth: 28, px: 0.25 }}>
+              <Button size="small" aria-label={`Decrease ${name}`} disabled={locked || (tally ?? 0) <= 0}
+                onClick={() => stepInlineQuantity(line, -1)} sx={{ minWidth: 28, px: 0.25 }}>
                 <Minus size={13} />
               </Button>
               <TextField
@@ -2682,10 +2819,19 @@ export default function CountingSessionPage({
                   style: { textAlign: 'center', padding: '4px 6px', width: 44, fontSize: 14, fontWeight: 600 } }}
               />
               <Button size="small" aria-label={`Increase ${name}`} disabled={locked}
-                onClick={() => stepInlineQuantity(line.recount_line_id, 1)} sx={{ minWidth: 28, px: 0.25 }}>
+                onClick={() => stepInlineQuantity(line, 1)} sx={{ minWidth: 28, px: 0.25 }}>
                 <Plus size={13} />
               </Button>
-              {onRemoveOpeningLine && (
+              {(line.reference_quantity ?? 0) > 0 && (
+                <>
+                  <Button size="small" aria-label={`Remove ${name} from bin`} disabled={locked}
+                    onClick={() => setInlineQuantityValue(line.recount_line_id, 0)}
+                    sx={{ fontSize: 11, px: 0.75, minWidth: 'auto', color: 'var(--ink-3)' }}>
+                    Remove from bin
+                  </Button>
+                </>
+              )}
+              {onRemoveOpeningLine && line.removal_eligible === true && (
                 <Button size="small" aria-label={`Remove ${name}`} disabled={locked}
                   onClick={() => void handleRemoveOpeningLine(line)}
                   sx={{ minWidth: 28, px: 0.25, color: 'var(--ink-3)' }}>
@@ -3264,6 +3410,18 @@ export default function CountingSessionPage({
                 flexWrap: 'wrap',
                 gap: 1.5
               }}>
+              {isOpening && activeBin.lines.some(
+                (line) => !isResolved(line) && (line.reference_quantity ?? 0) > 0
+              ) && (
+                <Button
+                  variant="outlined"
+                  onClick={handleConfirmCorrectionBinEmpty}
+                  disabled={locked}
+                  sx={{ mt: 1.5, mr: 1 }}
+                >
+                  Confirm bin is empty
+                </Button>
+              )}
               {isOpening ? (
                 <Button
                   variant="contained"
@@ -3365,7 +3523,7 @@ export default function CountingSessionPage({
                 {activeBin.lines.map((line) => (
                   <Box component="li" key={line.recount_line_id} sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, py: 0.5, borderBottom: '1px solid var(--rule)' }}>
                     <span>{line.product_title ?? line.sku ?? 'Product'}</span>
-                    <strong>{isResolved(line) ? line.counted_quantity : scanTally[line.recount_line_id]}</strong>
+                    <strong>{isResolved(line) ? line.counted_quantity : openingQuantity(line)}</strong>
                   </Box>
                 ))}
               </Box>
@@ -3388,6 +3546,28 @@ export default function CountingSessionPage({
         isPending={submitting}
         confirmDisabled={suspended}
       />
+
+      {identityLine && !suspended && onScanIdentity && onSealIdentity && (
+        <OpeningIdentityScanStep
+          key={identityLine.recount_line_id}
+          productName={identityLine.product_title ?? identityLine.sku ?? 'this product'}
+          locationCode={identityLine.location_code}
+          counted={identityLine.counted_quantity ?? 0}
+          initialScanned={identityLine.scanned_units ?? 0}
+          onScan={(value) => onScanIdentity(task.recount_task_id, identityLine.recount_line_id, task.claim_generation ?? '', value)}
+          onFinish={async () => {
+            await onSealIdentity(task.recount_task_id, identityLine.recount_line_id, task.claim_generation ?? '');
+            setIdentityLine(null);
+            await handleCompleteOpening(true);
+          }}
+          onCannotScan={() => {
+            unscannableLines.current.add(identityLine.recount_line_id);
+            setIdentityLine(null);
+            void handleCompleteOpening(true);
+          }}
+          onClose={() => setIdentityLine(null)}
+        />
+      )}
 
       <Dialog
         open={findingDraft !== null && canConfirmAtLocation(findingDraft.location_code)}
