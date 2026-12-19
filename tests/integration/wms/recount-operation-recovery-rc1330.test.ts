@@ -177,6 +177,8 @@ async function directCount(trx: any, fx: Fx, b: RecountOperationRequest) {
 async function waiting(trx: any, blocker: number) {
   const deadline = Date.now() + 10000;
   for (;;) {
+    // Refresh transaction-local statistics so newly connected contenders are visible.
+    await trx.raw('SELECT pg_stat_clear_snapshot()');
     const result = await trx.raw('SELECT count(*)::int AS n FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid))', [blocker]);
     if (result.rows[0].n > 0) return;
     if (Date.now() > deadline) throw new Error('RECOUNT_REAL_OVERLAP_NOT_ESTABLISHED');
