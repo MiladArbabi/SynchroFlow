@@ -5,6 +5,8 @@ import { authEmailExists } from '@lasyncro/backend-core/services/pre-tenant.serv
 import bcrypt from 'bcrypt';
 import { sendOperatorInviteEmail } from '../../services/email/email.service.js';
 import { resolveSeatCapacity, type SeatCapacity } from '../../services/billing/seat-capacity.service.js';
+import { resolveCapabilityDecision } from '../../middleware/require-entitlement.middleware.js';
+import { isActionAllowed } from '../../services/permissions/permissionCache.service.js';
 import {
   mergeNotificationPreferences,
   normalizeNotificationPreferences,
@@ -46,13 +48,16 @@ export const listMembers = async (req: Request, res: Response) => {
     const { members, seatCapacity } = await withTenant(shopId!, async (trx) => {
       const members = await trx('shop_memberships as sm')
         .join('users as u', 'u.id', 'sm.user_id')
+        .leftJoin('shop_founder_identity as founder', function () {
+          this.on('founder.shop_id', '=', 'sm.shop_id').andOn('founder.founder_user_id', '=', 'u.id');
+        })
         .where('sm.shop_id', shopId)
         .whereNull('sm.revoked_at')
         .select(
           'u.id as user_id',
-          'u.email',
-          'u.first_name',
-          'u.last_name',
+          trx.raw("CASE WHEN founder.founder_user_id IS NOT NULL THEN COALESCE(founder.display_email, '') ELSE CASE WHEN u.email LIKE 'shopify-install+%@lasyncro.internal' THEN '' ELSE u.email END END AS email"),
+          trx.raw("CASE WHEN founder.founder_user_id IS NOT NULL THEN founder.display_first_name ELSE u.first_name END AS first_name"),
+          trx.raw("CASE WHEN founder.founder_user_id IS NOT NULL THEN founder.display_last_name ELSE u.last_name END AS last_name"),
           'sm.role',
           'sm.created_at as member_since',
         );
@@ -589,19 +594,51 @@ export const getMemberDetail = async (req: Request, res: Response) => {
   }
 
   try {
+    const capabilityIds = ['warehouse.operations', 'inventory.core', 'purchasing.core', 'returns.intake'] as const;
+    const capabilityResults = await Promise.all(capabilityIds.map(id => resolveCapabilityDecision(req, id)));
+    const capabilities = Object.fromEntries(capabilityIds.map((id, index) => [id, capabilityResults[index].decision.allowed]));
+    const actionPermissions: Record<string, string> = {
+      receive_inspect: 'receive-job:inspect', receive_reconcile_finalize: 'receive-job:close', receive_close: 'receive-job:close',
+      stow_claim: 'wms:stow:claim', stow_assign: 'wms:stow:assign', stow_exception: 'wms:exception:report',
+      stow_confirm: 'wms:stow:confirm', stow_reconcile: 'wms:stow:confirm',
+      pick_claim: 'wms:batch:claim', pick_scan: 'wms:pick:scan', pick_complete: 'wms:pick:scan',
+      pack_scan: 'wms:pack:scan', pack_complete: 'wms:pack:scan', ship_confirm: 'wms:ship:confirm',
+      exception_report: 'wms:exception:report', return_job_create: 'returns:job:create',
+      return_job_claim: 'returns:job:claim', return_line_process: 'returns:job:process',
+      return_job_complete: 'returns:job:complete', return_decision_set: 'returns:decision:write',
+      recount_create: 'wms:recount:create', recount_claim: 'wms:recount:claim',
+      recount_close: 'wms:recount:count', recount_line_review: 'wms:recount:review', recount_commit: 'wms:recount:commit',
+    };
+    const permissions = [...new Set([...Object.values(actionPermissions), 'wms:read'])];
+    const roles = req.user?.roles ?? [];
+    const allowedPairs = await Promise.all(permissions.map(async action => {
+      for (const role of roles) if (await isActionAllowed(shopId, action, role)) return [action, true] as const;
+      return [action, false] as const;
+    }));
+    const permitted = Object.fromEntries(allowedPairs);
+    const allowedActivityTypes = Object.keys(actionPermissions).filter(action => {
+      const capability = action.startsWith('receive_') ? 'purchasing.core'
+        : action.startsWith('return_') ? 'returns.intake' : 'warehouse.operations';
+      return capabilities[capability] && permitted[actionPermissions[action]] &&
+        (!action.startsWith('recount_') || capabilities['inventory.core']);
+    });
+    const canReadPickBatches = Boolean(capabilities['warehouse.operations'] && permitted['wms:read'] && permitted['wms:pick:scan']);
     const result = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
 
       const member = await trx('shop_memberships as sm')
         .join('users as u', 'u.id', 'sm.user_id')
+        .leftJoin('shop_founder_identity as founder', function () {
+          this.on('founder.shop_id', '=', 'sm.shop_id').andOn('founder.founder_user_id', '=', 'u.id');
+        })
         .where('sm.shop_id', shopId)
         .where('sm.user_id', targetUserId)
         .whereNull('sm.revoked_at')
         .select(
           'u.id as user_id',
-          'u.email',
-          'u.first_name',
-          'u.last_name',
+          trx.raw("CASE WHEN founder.founder_user_id IS NOT NULL THEN COALESCE(founder.display_email, '') ELSE CASE WHEN u.email LIKE 'shopify-install+%@lasyncro.internal' THEN '' ELSE u.email END END AS email"),
+          trx.raw("CASE WHEN founder.founder_user_id IS NOT NULL THEN founder.display_first_name ELSE u.first_name END AS first_name"),
+          trx.raw("CASE WHEN founder.founder_user_id IS NOT NULL THEN founder.display_last_name ELSE u.last_name END AS last_name"),
           'sm.role',
           'sm.created_at as member_since',
           'sm.updated_at as last_updated',
@@ -667,43 +704,98 @@ export const getMemberDetail = async (req: Request, res: Response) => {
         scanSourceMap[row.scan_source] = Number(row.count);
       }
 
-      // Recent 10 batches
-      const recentBatches = await trx('pick_batches')
-        .where('shop_id', shopId)
-        .where('picked_by', targetUserId)
-        .orderBy('pick_completed_at', 'desc')
-        .limit(10)
-        .select(
-          'pick_batch_id',
-          'pick_claimed_at',
-          'pick_completed_at',
-          'units_picked',
-          'total_units',
-          trx.raw(`EXTRACT(EPOCH FROM (pick_completed_at - pick_claimed_at))::int as duration_seconds`),
-        );
-
-      const exceptionCountsPerBatch = recentBatches.length > 0
-        ? await trx('pick_exceptions')
-          .where('shop_id', shopId)
-          .whereIn('pick_batch_id', recentBatches.map((b: any) => b.pick_batch_id))
-          .groupBy('pick_batch_id')
-          .select('pick_batch_id', trx.raw('COUNT(*) as exception_count'))
-        : [];
-
-      const exceptionMap: Record<string, number> = {};
-      for (const row of exceptionCountsPerBatch) {
-        exceptionMap[row.pick_batch_id] = Number(row.exception_count);
+      // Only attributed, allowlisted recorded actions; never return audit metadata.
+      const pageValue = Number(req.query.activity_page ?? 0);
+      if (!Number.isSafeInteger(pageValue) || pageValue < 0 || pageValue > 10000) {
+        throw Object.assign(new Error('INVALID_ACTIVITY_PAGE'), { statusCode: 400 });
       }
+      const categoryTypes: Record<string, string[]> = {
+        Receiving: ['receive_inspect', 'receive_reconcile_finalize', 'receive_close'],
+        Warehouse: ['stow_claim', 'stow_assign', 'stow_exception', 'stow_confirm', 'stow_reconcile',
+          'pick_claim', 'pick_scan', 'pick_complete', 'pack_scan', 'pack_complete', 'ship_confirm', 'exception_report'],
+        Returns: ['return_job_create', 'return_job_claim', 'return_line_process', 'return_job_complete', 'return_decision_set'],
+        Inventory: ['recount_create', 'recount_claim', 'recount_close', 'recount_line_review', 'recount_commit'],
+      };
+      const activityLabels: Record<string, string> = {
+        receive_inspect: 'inspected received items receiving', receive_reconcile_finalize: 'reconciled receiving',
+        receive_close: 'closed receiving', stow_claim: 'claimed putaway', stow_assign: 'assigned putaway',
+        stow_exception: 'reported putaway exception', stow_confirm: 'confirmed putaway', stow_reconcile: 'reconciled putaway',
+        pick_claim: 'claimed picking', pick_scan: 'scanned pick', pick_complete: 'completed picking',
+        pack_scan: 'scanned pack', pack_complete: 'completed packing', ship_confirm: 'confirmed shipment',
+        exception_report: 'reported exception', return_job_create: 'created return', return_job_claim: 'claimed return',
+        return_line_process: 'processed return', return_job_complete: 'completed return',
+        return_decision_set: 'made return decision', recount_create: 'created inventory count',
+        recount_claim: 'claimed inventory count', recount_close: 'closed inventory count',
+        recount_line_review: 'reviewed inventory count', recount_commit: 'committed inventory count',
+      };
+      const category = typeof req.query.activity_category === 'string' ? req.query.activity_category : '';
+      const search = typeof req.query.activity_search === 'string' ? req.query.activity_search.trim().toLowerCase() : '';
+      const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+      const from = typeof req.query.activity_from === 'string' ? req.query.activity_from : '';
+      const to = typeof req.query.activity_to === 'string' ? req.query.activity_to : '';
+      if ((from && !datePattern.test(from)) || (to && !datePattern.test(to))) {
+        throw Object.assign(new Error('INVALID_ACTIVITY_DATE'), { statusCode: 400 });
+      }
+      const categoryFilter = category && categoryTypes[category] ? new Set(categoryTypes[category]) : null;
+      const searchTerms = search.split(/\s+/).filter(Boolean);
+      const searchFilter = searchTerms.length
+        ? new Set(Object.entries(activityLabels)
+            .filter(([, label]) => searchTerms.every(term => label.includes(term) || term === ''))
+            .map(([action]) => action))
+        : null;
+      const intersects = (action: string) =>
+        (!categoryFilter || categoryFilter.has(action)) &&
+        (!searchFilter || searchFilter.has(action));
 
-      const activity = recentBatches.map((b: any) => ({
-        pick_batch_id: b.pick_batch_id,
-        pick_claimed_at: b.pick_claimed_at,
-        pick_completed_at: b.pick_completed_at,
-        units_picked: b.units_picked,
-        total_units: b.total_units,
-        duration_seconds: b.duration_seconds,
-        exception_count: exceptionMap[b.pick_batch_id] ?? 0,
-      }));
+      const dateFilters: string[] = [];
+      const dateParams: any[] = [];
+      if (from) { dateFilters.push(`occurred_at >= ?::timestamptz`); dateParams.push(`${from}T00:00:00.000Z`); }
+      if (to) { dateFilters.push(`occurred_at < ?::timestamptz`); dateParams.push(`${to}T23:59:59.999Z`); }
+      const pbDateFilters = dateFilters.map(filter => filter.replace('occurred_at', 'pb.pick_completed_at'));
+      const auditDateFilters = dateFilters.map(filter => filter.replace('occurred_at', 'a.occurred_at'));
+
+      const filteredAuditTypes = allowedActivityTypes.filter(intersects);
+      const includePickComplete = canReadPickBatches && intersects('pick_complete');
+      const pbWhere = [
+        '?::boolean',
+        'pb.shop_id = ?',
+        'pb.picked_by = ?',
+        'pb.pick_completed_at IS NOT NULL',
+        ...pbDateFilters,
+      ].join(' AND ');
+      const auditWhere = [
+        'a.shop_id = ?',
+        'a.operator_id = ?',
+        'a.action_type = ANY(?::text[])',
+        ...auditDateFilters,
+      ].join(' AND ');
+      const rows = await trx.raw(`
+        SELECT * FROM (
+          SELECT 'batch:' || pb.pick_batch_id::text AS activity_id, pb.pick_batch_id::text AS pick_batch_id,
+            pb.pick_completed_at AS occurred_at, pb.pick_claimed_at, pb.pick_completed_at,
+            pb.units_picked, pb.total_units,
+            EXTRACT(EPOCH FROM (pb.pick_completed_at - pb.pick_claimed_at))::int AS duration_seconds,
+            (SELECT count(*)::int FROM pick_exceptions e WHERE e.shop_id = pb.shop_id AND e.pick_batch_id = pb.pick_batch_id) AS exception_count,
+            'pick_complete'::text AS action
+          FROM pick_batches pb WHERE ${pbWhere}
+          UNION ALL
+          SELECT 'audit:' || a.id::text, NULL::text, a.occurred_at, NULL::timestamptz, NULL::timestamptz,
+            NULL::integer, NULL::integer, NULL::integer, NULL::integer, a.action_type::text
+          FROM operator_audit_log a WHERE ${auditWhere}
+        ) activity ORDER BY occurred_at DESC, activity_id DESC LIMIT 11 OFFSET ?
+      `, [
+        includePickComplete,
+        shopId,
+        targetUserId,
+        ...dateParams,
+        shopId,
+        targetUserId,
+        filteredAuditTypes,
+        ...dateParams,
+        pageValue * 10,
+      ]);
+      const activity = rows.rows.slice(0, 10);
+      const activityHasMore = rows.rows.length > 10;
 
       return {
         identity: {
@@ -728,12 +820,15 @@ export const getMemberDetail = async (req: Request, res: Response) => {
           scan_source_mix: scanSourceMap,
         },
         recent_activity: activity,
+        recent_activity_has_more: activityHasMore,
+        recent_activity_available: canReadPickBatches || allowedActivityTypes.length > 0,
       };
     });
 
     return res.json(result);
   } catch (err: any) {
     if (err.statusCode === 404) return res.status(404).json({ error: 'MEMBER_NOT_FOUND' });
+    if (err.statusCode === 400) return res.status(400).json({ error: 'INVALID_ACTIVITY_PAGE' });
     console.error('[MEMBERS] getMemberDetail failed:', err);
     return res.status(500).json({ error: 'Internal server error' });
   }

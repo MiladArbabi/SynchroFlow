@@ -151,6 +151,7 @@ export async function processSyncJob(msg: { content: Buffer } | null) {
       installationId: credential.installationId,
       shopDomain: credential.shopDomain,
       generation: credential.generation,
+      intentDomainEventId,
     };
 
     if (

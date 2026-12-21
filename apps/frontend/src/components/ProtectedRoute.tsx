@@ -71,12 +71,16 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
   /**
    * OPERATOR ROUTE GUARD (WM-31, GH-1222)
    * -------------------------------------
-   * Operators are admitted to warehouse execution surfaces only:
+   * Operators are admitted to warehouse execution surfaces:
    *   canonical Operations and Free Scan, plus legacy WMS compatibility links
    *   grant-authorized Problem Center; never canonical Analytics or Floor Planning
    * Everything else redirects to /warehouse. Role-route UX admission only — backend
    * requireAction remains the authority; no commercial inspection here.
    */
+  if (isWithin(location.pathname, '/settings/account') && user?.role !== 'owner') {
+    return <Navigate to={user?.role === 'operator' ? WAREHOUSE_BROWSER.root : '/overview'} replace />;
+  }
+
   if (user?.role === 'operator' && !isOperatorAdmitted(location.pathname)) {
     return <Navigate to={WAREHOUSE_BROWSER.root} replace />;
   }

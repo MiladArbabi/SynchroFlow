@@ -10,7 +10,7 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Skeleton, Chip, TextField, Alert,
-  Switch, FormControlLabel, Button,
+  Switch, FormControlLabel, Button, FormControl, InputLabel, Select, MenuItem,
 } from '@mui/material';
 import { useTheme, alpha } from '@mui/material/styles';
 import { ArrowLeft, Clock, Package, CheckCircle } from 'lucide-react';
@@ -18,21 +18,59 @@ import { useAppTheme } from '../../hooks/useAppTheme';
 import { useAuth } from 'contexts/AuthContext';
 import { useEntitlements } from '../../contexts/EntitlementsContext';
 import { useExchangeRates } from '../../hooks/useExchangeRates';
-import { formatCurrencyCompact } from '@lasyncro/shared/ui';
+import { formatCurrencyCompact, EntityDetailModal } from '@lasyncro/shared/ui';
+import { axiosInstance } from '../../api/axiosConfig';
+import { getSessionGeneration } from '../../utils/authStore';
 import {
   useMemberDetail,
   usePatchMemberDetail,
   useMemberSchedule,
   usePutMemberSchedule,
   type MemberRole,
+  type MemberDetailResponse,
 } from '../members/useMembers';
 
 // ─── HELPERS ──────────────────────────────────────────────────
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const ACTIVITY_LABELS: Record<string, string> = {
+  'receive_inspect': 'Inspected received items',
+  'receive_reconcile_finalize': 'Reconciled receiving',
+  'receive_close': 'Closed receiving',
+  'stow_claim': 'Claimed putaway',
+  'stow_assign': 'Assigned putaway',
+  'stow_exception': 'Reported putaway exception',
+  'stow_confirm': 'Confirmed putaway',
+  'stow_reconcile': 'Reconciled putaway',
+  'pick_claim': 'Claimed picking',
+  'pick_scan': 'Scanned pick',
+  'pick_complete': 'Completed picking',
+  'pack_scan': 'Scanned pack',
+  'pack_complete': 'Completed packing',
+  'ship_confirm': 'Confirmed shipment',
+  'exception_report': 'Reported exception',
+  'return_job_create': 'Created return',
+  'return_job_claim': 'Claimed return',
+  'return_line_process': 'Processed return',
+  'return_job_complete': 'Completed return',
+  'return_decision_set': 'Made return decision',
+  'recount_create': 'Created inventory count',
+  'recount_claim': 'Claimed inventory count',
+  'recount_close': 'Closed inventory count',
+  'recount_line_review': 'Reviewed inventory count',
+  'recount_commit': 'Committed inventory count',
+};
 
-function fmtName(first: string | null, last: string | null): string {
-  return [first, last].filter(Boolean).join(' ') || '—';
+function isSyntheticInternalEmail(email?: string | null): boolean {
+  return typeof email === 'string'
+    && /^shopify-install\+[^@]+@lasyncro\.internal$/i.test(email);
+}
+
+function fmtName(first: string | null, last: string | null, email?: string | null, role?: MemberRole): string {
+  const legitimateEmail = email && !isSyntheticInternalEmail(email) ? email : '';
+  return [first, last].filter(Boolean).join(' ').trim()
+    || legitimateEmail
+    || (role === 'owner' ? 'Store Owner' : 'Member');
 }
 
 function fmtDuration(seconds: number | null): string {
@@ -268,7 +306,46 @@ export default function MemberDetailPage() {
   const isSelf = user?.id === userId;
   const canWrite = requesterRole === 'owner' && !isSelf;
 
-  const { data, isLoading } = useMemberDetail(userId);
+  const { data, isLoading, isError } = useMemberDetail(userId);
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [activityPage, setActivityPage] = useState(0);
+  const [activitySearch, setActivitySearch] = useState('');
+  const [activityCategory, setActivityCategory] = useState('');
+  const [activityFrom, setActivityFrom] = useState('');
+  const [activityTo, setActivityTo] = useState('');
+  const [activityDirty, setActivityDirty] = useState(false);
+  const [pageData, setPageData] = useState<{ scope: string; value: MemberDetailResponse } | null>(null);
+  const [activityError, setActivityError] = useState(false);
+  const [activityLoading, setActivityLoading] = useState(false);
+  const activityScope = `${user?.shop_id}:${user?.id}:${getSessionGeneration()}:${userId}:${activityPage}:${activitySearch}:${activityCategory}:${activityFrom}:${activityTo}`;
+  const currentPageData = pageData?.scope === activityScope ? pageData.value : null;
+  useEffect(() => {
+    if (!activityOpen || !user?.id || !user?.shop_id) return;
+    if (activityPage === 0 && !activityDirty) return;
+    let active = true;
+    const generation = getSessionGeneration();
+    setPageData(null);
+    setActivityLoading(true); setActivityError(false);
+    const timer = window.setTimeout(() => {
+      axiosInstance.get(`/api/v1/members/${userId}`, {
+        params: {
+          activity_page: activityPage,
+          activity_search: activitySearch.trim() || undefined,
+          activity_category: activityCategory || undefined,
+          activity_from: activityFrom || undefined,
+          activity_to: activityTo || undefined,
+        },
+        _sessionGeneration: generation,
+      } as any)
+      .then(({ data: next }) => {
+        if (!Array.isArray(next?.recent_activity) || typeof next?.recent_activity_has_more !== 'boolean') throw new Error('Invalid activity response');
+        if (active && generation === getSessionGeneration()) setPageData({ scope: activityScope, value: next });
+      })
+      .catch(() => { if (active && generation === getSessionGeneration()) setActivityError(true); })
+      .finally(() => { if (active && generation === getSessionGeneration()) setActivityLoading(false); });
+    }, 150);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [activityOpen, activityPage, activitySearch, activityCategory, activityFrom, activityTo, userId, user?.id, user?.shop_id, activityScope]);
   const { mutate: patch, isPending: isPatching } = usePatchMemberDetail();
 
   const [hourlyCost, setHourlyCost] = useState<string>('');
@@ -300,11 +377,14 @@ export default function MemberDetailPage() {
   if (!data) {
     return (
       <Box sx={{ p: 3 }}>
-        <Typography sx={{ fontSize: 14, color: 'var(--ink-3)' }}>Member not found.</Typography>
+        <Typography sx={{ fontSize: 14, color: 'var(--ink-3)' }}>{isError ? 'Member activity unavailable. Please try again.' : 'Member not found.'}</Typography>
       </Box>
     );
   }
 
+  if (!Array.isArray(data.recent_activity)) {
+    return <Alert severity="error">Member activity unavailable. Please try again.</Alert>;
+  }
   const { identity, performance, recent_activity } = data;
 
   const uphTone = performance.uph_30d == null ? 'neutral'
@@ -332,13 +412,7 @@ export default function MemberDetailPage() {
     <Box sx={{ bgcolor: 'var(--bg)', minHeight: '100%', p: 2.5 }}>
 
       {/* BACK */}
-      <Box
-        onClick={() => navigate('/team')}
-        sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, mb: 2, cursor: 'pointer', color: 'var(--ink-3)', '&:hover': { color: 'var(--ink)' }, transition: 'color 0.1s' }}
-      >
-        <ArrowLeft size={14} />
-        <Typography sx={{ fontSize: 12, fontWeight: 500 }}>Team</Typography>
-      </Box>
+      <Button onClick={() => navigate('/team')} startIcon={<ArrowLeft size={14} />} size="small">Team</Button>
 
       {/* IDENTITY HEADER */}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2.5 }}>
@@ -348,28 +422,23 @@ export default function MemberDetailPage() {
           display: 'flex', alignItems: 'center', justifyContent: 'center',
         }}>
           <Typography sx={{ fontSize: 18, fontWeight: 700, color: theme.palette.primary.main }}>
-            {(identity.first_name?.[0] ?? identity.email[0]).toUpperCase()}
+            {(identity.first_name?.[0] ?? (!isSyntheticInternalEmail(identity.email) ? identity.email?.[0] : null) ?? 'U').toUpperCase()}
           </Typography>
         </Box>
         <Box>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <Typography sx={{ fontSize: 20, fontWeight: 600, color: 'var(--ink)', lineHeight: 1.2 }}>
-              {fmtName(identity.first_name, identity.last_name)}
+            <Typography sx={{ fontSize: 20, fontWeight: 400, color: 'var(--ink)', lineHeight: 1.2 }}>
+              {fmtName(identity.first_name, identity.last_name, identity.email, identity.role)}
             </Typography>
             <Chip label={identity.role} size="small" color={ROLE_COLORS[identity.role]} variant="outlined" />
           </Box>
           <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', mt: '2px' }}>
-            {identity.email} · Member since {fmtDate(identity.member_since)}
+            {isSyntheticInternalEmail(identity.email) ? '' : `${identity.email} · `}Member since {fmtDate(identity.member_since)}
           </Typography>
         </Box>
       </Box>
 
-      {/* TWO-COLUMN LAYOUT */}
-      <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2, alignItems: 'start' }}>
-
-        {/* LEFT — Performance + Recent Activity */}
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 2 }}>
           {/* PERFORMANCE */}
           <DetailCard>
             <SectionLabel>30-day Performance</SectionLabel>
@@ -411,64 +480,21 @@ export default function MemberDetailPage() {
             )}
           </DetailCard>
 
-          {/* RECENT ACTIVITY */}
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2, alignItems: 'stretch' }}>
+          {/* SCHEDULE */}
           <DetailCard>
-            <SectionLabel>Recent Batches</SectionLabel>
-            {recent_activity.length === 0 ? (
-              <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>No batch activity yet.</Typography>
-            ) : (
-              <Box>
-                <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 0.6fr 0.6fr 0.6fr', mb: 0.5 }}>
-                  {['Date', 'Units', 'Duration', 'Exceptions'].map(h => (
-                    <Typography key={h} sx={{ fontSize: 10, fontWeight: 600, color: 'var(--ink-3)', textTransform: 'uppercase' }}>
-                      {h}
-                    </Typography>
-                  ))}
-                </Box>
-                {recent_activity.map((b) => (
-                  <Box
-                    key={b.pick_batch_id}
-                    sx={{
-                      display: 'grid', gridTemplateColumns: '1fr 0.6fr 0.6fr 0.6fr',
-                      py: 0.6, borderBottom: `0.5px solid ${pal.rule}`,
-                      '&:last-child': { borderBottom: 'none' },
-                    }}
-                  >
-                    <Typography sx={{ fontSize: 12, color: 'var(--ink)' }}>
-                      {fmtDate(b.pick_claimed_at)}
-                    </Typography>
-                    <Typography sx={{ fontSize: 12, color: 'var(--ink)', fontVariantNumeric: 'tabular-nums' }}>
-                      {b.units_picked}/{b.total_units}
-                    </Typography>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.4 }}>
-                      <Clock size={10} color="var(--ink-3)" />
-                      <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', fontVariantNumeric: 'tabular-nums' }}>
-                        {fmtDuration(b.duration_seconds)}
-                      </Typography>
-                    </Box>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.4 }}>
-                      {b.exception_count === 0
-                        ? <CheckCircle size={11} color={theme.palette.success.main} />
-                        : <Package size={11} color={theme.palette.warning.main} />
-                      }
-                      <Typography sx={{ fontSize: 12, color: b.exception_count > 0 ? theme.palette.warning.main : 'var(--ink-3)' }}>
-                        {b.exception_count}
-                      </Typography>
-                    </Box>
-                  </Box>
-                ))}
-              </Box>
-            )}
+            <SectionLabel>Weekly Schedule</SectionLabel>
+            <Typography sx={{ fontSize: 11, color: 'var(--ink-3)', mb: 1.25 }}>
+              {canWrite ? 'Click a day to toggle. Times are in shop timezone.' : 'Your schedule this week.'}
+            </Typography>
+            <ScheduleGrid key={userId} userId={userId} canWrite={canWrite} />
           </DetailCard>
-        </Box>
 
-        {/* RIGHT — Cost & Shift + Schedule + Notes */}
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-
+          <DetailCard sx={{ height: '100%', boxSizing: 'border-box' }}>
           {/* COST & SHIFT — owner/admin only */}
           {isOwnerOrAdmin && data.cost_and_shift !== undefined && (
-            <DetailCard>
-              <SectionLabel>Cost & Shift</SectionLabel>
+            <>
+              <SectionLabel>Labour cost & private notes</SectionLabel>
               <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
                 <Box>
                   <Typography sx={{ fontSize: 11, color: 'var(--ink-3)', mb: 0.5 }}>
@@ -515,22 +541,13 @@ export default function MemberDetailPage() {
                   </Box>
                 )}
               </Box>
-            </DetailCard>
+            </>
           )}
-
-          {/* SCHEDULE */}
-          <DetailCard>
-            <SectionLabel>Weekly Schedule</SectionLabel>
-            <Typography sx={{ fontSize: 11, color: 'var(--ink-3)', mb: 1.25 }}>
-              {canWrite ? 'Click a day to toggle. Times are in shop timezone.' : 'Your schedule this week.'}
-            </Typography>
-            <ScheduleGrid key={userId} userId={userId} canWrite={canWrite} />
-          </DetailCard>
 
           {/* NOTES — owner/admin only, never shown to operator */}
           {isOwnerOrAdmin && (
-            <DetailCard>
-              <SectionLabel>Owner Notes</SectionLabel>
+            <>
+              <SectionLabel>Private notes</SectionLabel>
               <Typography sx={{ fontSize: 11, color: 'var(--ink-3)', mb: 1 }}>
                 Private — never visible to the operator.
               </Typography>
@@ -552,10 +569,76 @@ export default function MemberDetailPage() {
                   </Button>
                 </Box>
               )}
-            </DetailCard>
+            </>
           )}
+          </DetailCard>
         </Box>
+        <DetailCard>
+          <SectionLabel>Recent activity</SectionLabel>
+          <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
+            {data.recent_activity_available === false ? 'Activity is unavailable for your current access.' : 'Recorded actions for workflows you can access.'}
+          </Typography>
+          {data.recent_activity_available !== false && <Button size="small" onClick={() => { setActivityPage(0); setActivityDirty(false); setPageData(null); setActivityOpen(true); }}>View activity</Button>}
+        </DetailCard>
       </Box>
+      <EntityDetailModal entityId={activityOpen ? userId : null} onClose={() => { setActivityOpen(false); setActivityDirty(false); setActivityLoading(false); setActivityError(false); }} title="Recent activity"
+        subtitle="Recorded actions; history may be incomplete" errorMessage={activityError ? 'Activity unavailable. Please try again.' : null}
+        compact
+        maxWidth="md"
+        footerActions={<Box sx={{ display: 'flex', gap: 1 }}>
+          <Button disabled={activityPage === 0 || activityLoading} onClick={() => { setActivityDirty(true); setActivityPage(p => p - 1); }}>Previous page</Button>
+          <Button disabled={activityLoading || !(activityPage === 0 ? (currentPageData?.recent_activity_has_more ?? data.recent_activity_has_more) : currentPageData?.recent_activity_has_more)}
+            onClick={() => { setActivityDirty(true); setActivityPage(p => p + 1); }}>Next page</Button>
+        </Box>}>
+        <Box sx={{ display: 'flex', gap: 1, mb: 1.25, flexWrap: 'wrap' }}>
+          <TextField
+            type="search"
+            size="small"
+            inputProps={{ 'aria-label': 'Search activity' }}
+            label="Search activity"
+            value={activitySearch}
+            onChange={(event) => { setActivityPage(0); setActivityDirty(true); setActivitySearch(event.target.value); }}
+            sx={{ flex: '1 1 180px' }}
+          />
+          <FormControl size="small" sx={{ minWidth: 150 }}>
+            <InputLabel id="activity-category-label">Activity category</InputLabel>
+            <Select labelId="activity-category-label" label="Activity category" value={activityCategory}
+              inputProps={{ 'aria-label': 'Activity category' }}
+              onChange={(event) => { setActivityPage(0); setActivityDirty(true); setActivityCategory(event.target.value); }}>
+              <MenuItem value="">All workflows</MenuItem>
+              <MenuItem value="Receiving">Receiving</MenuItem>
+              <MenuItem value="Warehouse">Warehouse</MenuItem>
+              <MenuItem value="Returns">Returns</MenuItem>
+              <MenuItem value="Inventory">Inventory counts</MenuItem>
+            </Select>
+          </FormControl>
+          <TextField type="date" size="small" label="From date" InputLabelProps={{ shrink: true }} value={activityFrom}
+            onChange={(event) => { setActivityPage(0); setActivityDirty(true); setActivityFrom(event.target.value); }} inputProps={{ 'aria-label': 'From date' }} />
+          <TextField type="date" size="small" label="To date" InputLabelProps={{ shrink: true }} value={activityTo}
+            onChange={(event) => { setActivityPage(0); setActivityDirty(true); setActivityTo(event.target.value); }} inputProps={{ 'aria-label': 'To date' }} />
+        </Box>
+        {activityLoading ? (
+          <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>Loading activity…</Typography>
+        ) : (() => {
+          const records = currentPageData?.recent_activity ?? (activityPage === 0 ? recent_activity : []);
+          return records.length === 0
+            ? <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>No recorded activity yet.</Typography>
+            : records.map((entry, index: number) => (
+            <Box key={entry.activity_id ?? entry.pick_batch_id ?? index} sx={{ display: 'flex', alignItems: 'center', minHeight: 36, px: 0.5, borderBottom: `1px solid ${pal.rule}` }}>
+              <Typography sx={{ fontSize: 12, color: 'var(--ink)' }}>
+                {entry.pick_batch_id ? 'Completed picking' : (ACTIVITY_LABELS[entry.action ?? ''] ?? 'Recorded action')}
+              </Typography>
+              {entry.pick_batch_id && <Typography sx={{ fontSize: 12, ml: 1 }}>{entry.units_picked}/{entry.total_units}</Typography>}
+              {entry.pick_batch_id && entry.exception_count != null && (
+                <Typography sx={{ fontSize: 12, ml: 1, color: 'var(--ink-3)' }}>{entry.exception_count} exceptions</Typography>
+              )}
+              <Typography variant="caption" sx={{ ml: 'auto', textAlign: 'right', whiteSpace: 'nowrap', color: 'var(--ink-3)' }}>
+                {fmtDate(entry.occurred_at ?? entry.pick_claimed_at)}
+              </Typography>
+            </Box>
+          ));
+        })()}
+      </EntityDetailModal>
     </Box>
   );
 }

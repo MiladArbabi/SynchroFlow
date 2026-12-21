@@ -27,7 +27,8 @@ export async function seedShopifyOpeningBalances(
   accessToken: string,
   platformShopName: string,
   shopId: number,
-  injectedClient?: ShopifyGraphqlLike
+  injectedClient?: ShopifyGraphqlLike,
+  collectedProducts?: any[],
 ) {
   const client: ShopifyGraphqlLike =
     injectedClient ??
@@ -40,7 +41,7 @@ export async function seedShopifyOpeningBalances(
    * touched. A pagination or provider failure rejects with zero writes, so
    * neither path below can accept an incomplete snapshot.
    */
-  const productEdges = await collectShopifyCatalogProducts({
+  const productEdges = collectedProducts ?? await collectShopifyCatalogProducts({
     client,
     productsQuery: GET_OPENING_INVENTORY_PRODUCTS_QUERY,
     variantsQuery: GET_OPENING_INVENTORY_VARIANTS_QUERY,

@@ -28,6 +28,13 @@ import { requireAuthStrict } from '@lasyncro/backend-core/middleware/requireAuth
 
 import { EntitlementsService } from '@lasyncro/backend-core/services/entitlements.service.js';
 import { requireShopContextForUser } from '@lasyncro/backend-core/services/shop-resolution.service.js';
+import {
+  ensurePlaceholderUser,
+  ensurePostErasureBaseline,
+  isPostErasureUnclaimed,
+  resolvePlaceholderShop,
+  runPostErasureBaseline,
+} from '../../services/shopify/shopifyPostErasureReinstall.service.js';
 import { registerWebhooksForShop } from '../../services/shopify/shopifyWebhook.service.js';
 import {
   acquireShopifyOnlineIdentity,
@@ -51,8 +58,12 @@ import {
 } from '../../services/shopify/shopifyIntegrationStatus.service.js';
 import { readShopifyConnection } from '../../services/shopify/shopifyConnectionState.service.js';
 import { createTenantShop } from '@lasyncro/backend-core/services/pre-tenant.service.js';
-import { transitionShopSubscription } from '../../services/billing/subscriptionTransition.service.js';
-import { applyShopifyBillingState } from '../../services/shopify/applyShopifyBillingState.service.js';
+import { lockShopSubscriptionTransition, transitionShopSubscription } from '../../services/billing/subscriptionTransition.service.js';
+import {
+  applyShopifyBillingState,
+  observeShopifyBilling,
+  ShopifyBillingObservationStaleError,
+} from '../../services/shopify/applyShopifyBillingState.service.js';
 import {
   SHOPIFY_REQUIRED_SCOPE_STRING,
 } from '../../services/shopify/shopifyScopes.js';
@@ -61,7 +72,7 @@ import {
   ShopifyOAuthAcquisitionError,
   type ShopifyOAuthAcquisition,
 } from '../../services/shopify/shopifyOAuthAcquisition.service.js';
-import { persistShopifyAdminCredentials } from '../../services/shopify/shopifyAdminCredential.repository.js';
+import { lockShopifyAdminCredentialRotation, persistShopifyAdminCredentials } from '../../services/shopify/shopifyAdminCredential.repository.js';
 import { assertShopifyReconnectExecutorReady } from '../../services/shopify/shopifyReconnectExecutor.db.js';
 import {
   prepareShopifyAdminCredentialReconnect,
@@ -70,7 +81,9 @@ import {
   type ShopifyAdminCredentialReconnectPrepared,
 } from '../../services/shopify/shopifyAdminCredentialLifecycle.service.js';
 import {
+  hasOutstandingShopErasure,
   issueShopifyOAuthStateWithRecoveryBinding,
+  lockShopifyUninstallHoldGuard,
   settleShopifyUninstallRecovery,
 } from '../../services/shopify/shopifyUninstallVerification.repository.js';
 
@@ -298,6 +311,11 @@ function shopifyRecoveryResponse(
       ? res.status(status).send(body)
       : res.status(status).json(body);
 }
+
+/** C2.1: the previous period's erasure must finish before this shop can be activated again. */
+const shopifyErasureHoldResponse = (req: Request, res: Response, flow: ShopifyRecoveryFlow) =>
+  shopifyRecoveryResponse(req, res, 'erasure_in_progress', flow, 409,
+    { error: 'SHOPIFY_ERASURE_IN_PROGRESS', retryable: true });
 
 export const getHumanReadableError = (shopifyError: string, description: string): string => {
   const errorMap: Record<string, string> = {
@@ -662,20 +680,36 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
   let shopId: number;
   let reconnect: ShopifyAdminCredentialReconnectPrepared | undefined;
   try {
-    const shopContext = await requireShopContextForUser(oauthContext.userId);
-    shopId = shopContext.shopId;
+    let shopContext: Awaited<ReturnType<typeof requireShopContextForUser>> | null = null;
+    try {
+      shopContext = await requireShopContextForUser(oauthContext.userId);
+      shopId = shopContext.shopId;
+    } catch (err) {
+      // F1: after shop erasure the App Store state binds a placeholder with no membership.
+      const placeholderShopId = oauthContext.installSource === 'app_store'
+        ? await resolvePlaceholderShop(oauthContext.userId, oauthContext.shopDomain!)
+        : null;
+      if (!placeholderShopId) throw err;
+      shopId = placeholderShopId;
+    }
     // Reconnect intent does not preserve a permission revoked after initiation.
     // App Store completion has no pre-existing browser JWT and retains its flow.
     if (oauthContext.installSource === 'reconnect') {
+      const role = shopContext!.role;
       const allowed = await withTenant(shopId, () =>
-        isActionAllowed(shopId, 'integrations:write', shopContext.role, { freshDb: true }));
+        isActionAllowed(shopId, 'integrations:write', role, { freshDb: true }));
       if (!allowed) {
         return res.status(403).json({ error: 'ACTION_FORBIDDEN', action: 'integrations:write' });
       }
     }
     const preparation = await prepareShopifyAdminCredentialReconnect({
       shopId, shopDomain: oauthContext.shopDomain!, now: new Date(),
+      appStoreOffline: oauthContext.installSource === 'app_store',
     });
+    if (preparation.kind === 'APP_STORE_ACTIVE_INSTALLATION') {
+      return shopifyRecoveryResponse(req, res, 'relaunch', 'launch', 409, { error: 'SHOPIFY_LAUNCH_REQUIRES_IDENTITY' });
+    }
+    if (preparation.kind === 'ERASURE_OUTSTANDING') return shopifyErasureHoldResponse(req, res, recoveryFlow);
     if (preparation.kind === 'REFRESH_IN_PROGRESS' || preparation.kind === 'RETRYABLE') {
       return shopifyRecoveryResponse(req, res, 'connection_in_progress', recoveryFlow, 409, { error: 'SHOPIFY_RECONNECT_IN_PROGRESS', retryable: true });
     }
@@ -749,7 +783,6 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
   const shopBaseCurrency = acquisition.shopIdentity.currencyCode ?? 'USD';
   const shopTimezone = acquisition.shopIdentity.ianaTimezone;
   const shopRealName = acquisition.shopIdentity.name;
-  const shopContactEmail = acquisition.shopIdentity.contactEmail;
   const shopGid = acquisition.shopIdentity.gid;
   const shopifyGrantedScopes = acquisition.grantedScopes;
 
@@ -778,6 +811,12 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
     } else {
       // First install and legacy bootstrap preserve GREEN-2 persistence/generation zero.
       result = await withTenant(shopId, async trx => {
+        // C2.1: this path also clears uninstalled_at, so it serializes with erasure too.
+        await lockShopifyAdminCredentialRotation(trx, shopId);
+        await lockShopifyUninstallHoldGuard(trx, shopId);
+        if (await hasOutstandingShopErasure(trx, shopId, oauthContext.shopDomain!)) {
+          throw new Error('SHOPIFY_ERASURE_OUTSTANDING');
+        }
 
         // Persist shop base currency captured from Shopify at OAuth time.
         await trx('shops')
@@ -867,40 +906,22 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
       });
     }
 
+    // F1 S3: an erased shop gets its baseline as soon as the new period exists.
+    if (oauthContext.installSource === 'app_store') {
+      await runPostErasureBaseline({
+        shopId: result.shopId, shopDomain: oauthContext.shopDomain!, timezone: shopTimezone,
+      });
+    }
+
     // --- Post-commit side effects ---
     await EntitlementsService.grantDefaultFreeTierForShop(result.shopId);
-    /**
-     * GHOST IDENTITY BACKFILL (App Store installs only)
-     * ----------------------------------------------------
-     * Replaces the placeholder @lasyncro.internal email/empty name with
-     * real Shopify-provided data, fetched defensively above. Only touches
-     * users whose email still matches the ghost pattern — never overwrites
-     * a real direct-signup user's data on a reconnect through this same
-     * callback. Failure here is non-fatal; OAuth has already succeeded.
-     */
-    try {
-      const currentUser = await withTenant(result.shopId, (trx) =>
-        trx('users')
-          .where({ id: oauthContext.userId, shop_id: result.shopId })
-          .first('email')
-      );
-      const isGhostEmail = currentUser?.email?.startsWith('shopify-install+') && currentUser.email.endsWith('@lasyncro.internal');
-      if (isGhostEmail && shopContactEmail) {
-        await withTenant(result.shopId, (trx) =>
-          trx('users')
-            .where({ id: oauthContext.userId, shop_id: result.shopId })
-            .update({ email: shopContactEmail, updated_at: new Date() })
-        );
+    // Store name is presentation only; preserve the authentication email.
+    if (shopRealName) {
+      try {
+        await withTenant(result.shopId, trx => trx('shops').where({ id: result.shopId }).update({ name: shopRealName }));
+      } catch {
+        console.warn('[OAuth] Shopify store name update failed', { shopId: result.shopId });
       }
-      if (isGhostEmail && shopRealName) {
-        await withTenant(result.shopId, (trx) =>
-          trx('shops')
-            .where({ id: result.shopId })
-            .update({ name: shopRealName })
-        );
-      }
-    } catch (err) {
-      console.warn('[OAuth] Ghost identity backfill failed (non-fatal)', { shopId: result.shopId, err });
     }
 
     /**
@@ -992,7 +1013,23 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
       oauthContext.installSource === 'app_store' ||
       oauthContext.installSource === 'reconnect'
     ) {
+      /**
+       * F4 A2 LOCK ORDER: credential rotation -> tenant/uninstall-hold guard -> erasure interlock
+       * -> commercial transition lock. The provider observation is taken BEFORE any of them (no
+       * remote I/O under lifecycle locks), then revalidated against local authority under the
+       * locks; if local commercial state moved meanwhile the attempt rolls back (provider stamp
+       * included) and the observation is retaken.
+       */
+      const MAX_OBSERVATION_ATTEMPTS = 3;
+      for (let attempt = 1; shopifyBillingState === null; attempt += 1) {
+        const observed = await observeShopifyBilling(result.shopId);
+        try {
       shopifyBillingState = await withTenant(result.shopId, async (trx) => {
+        await lockShopifyAdminCredentialRotation(trx, result.shopId);
+        await lockShopifyUninstallHoldGuard(trx, result.shopId);
+        // Erasure interlock: an erasure holds the rotation lock for its duration, so the guards
+        // above already wait it out; restoration itself re-reads erasure state under them.
+        await lockShopSubscriptionTransition(trx, result.shopId);
         const existing = await trx('shop_subscriptions')
           .where({ shop_id: result.shopId })
           .first('shop_id');
@@ -1029,8 +1066,13 @@ export const handleOAuthCallback = async (req: Request, res: Response) => {
          * as first-provider creation, which is exactly right for a tenant whose
          * ownership this callback has just established.
          */
-        return applyShopifyBillingState(result.shopId, trx);
+        return applyShopifyBillingState(result.shopId, trx, { observed, lifecycleLocked: true });
       });
+        } catch (error) {
+          if (error instanceof ShopifyBillingObservationStaleError && attempt < MAX_OBSERVATION_ATTEMPTS) continue;
+          throw error;
+        }
+      }
     }
 
     // 🔒 Security invariants
@@ -1199,8 +1241,9 @@ export const handleShopifyInstall = async (req: Request, res: Response) => {
   const ghostEmail = `shopify-install+${shopDomain}@lasyncro.internal`;
   let userId: number;
   // SF-L2-SHOPIFY-LAUNCH-IDENTITY-001: an Admin launch on an installation with
-  // an ACTIVE offline credential needs only the online identity grant.
+  // a locally active installation needs only the online identity grant.
   let onlineLaunch = false;
+  let erasureOutstanding = false;
 
   try {
     userId = await systemTransaction(async (trx) => {
@@ -1222,6 +1265,28 @@ export const handleShopifyInstall = async (req: Request, res: Response) => {
       if (existing) {
         const shopId = Number(existing.shop_id);
         await setTenantContext(trx, shopId);
+
+        if (await hasOutstandingShopErasure(trx, shopId, shopDomain)) {
+          erasureOutstanding = true;
+          return 0; // Nothing is provisioned and no OAuth state is issued.
+        }
+
+        // F1 S1: an erased shop has no owner to resume. Bind the grant to an inert
+        // placeholder; ownership is created only after founder verification.
+        if (await isPostErasureUnclaimed(trx, shopId)) {
+          const placeholderId = await ensurePlaceholderUser(trx, shopId, shopDomain);
+          const active = await trx('shopify_app_installations')
+            .where({ shop_id: shopId, shop_domain: shopDomain })
+            .whereNull('uninstalled_at')
+            .first('id');
+          if (active) {
+            // The offline grant already completed: repair S3 and continue to identity.
+            await ensurePostErasureBaseline(trx, { shopId, shopDomain });
+            onlineLaunch = true;
+          }
+          return placeholderId;
+        }
+
         const owners = await trx('shop_memberships')
           .where({ shop_id: shopId, role: 'owner' })
           .select('user_id')
@@ -1241,17 +1306,8 @@ export const handleShopifyInstall = async (req: Request, res: Response) => {
           .ignore();
 
         const activeInstallation = await trx('shopify_app_installations as i')
-          .join('shopify_admin_credentials as c', function joinActiveCredential() {
-            this.on('c.installation_id', '=', 'i.id').andOn('c.shop_id', '=', 'i.shop_id');
-          })
           .where({ 'i.shop_id': shopId, 'i.shop_domain': shopDomain })
           .whereNull('i.uninstalled_at')
-          .andWhere('c.credential_state', 'ACTIVE')
-          // SF-L2-SHOPIFY-LAUNCH-IDENTITY-001: only a live offline credential is a
-          // launch; an expired one keeps the canonical GH-979 offline reinstall.
-          .andWhere(function liveAccess() {
-            this.whereNull('c.access_expires_at').orWhere('c.access_expires_at', '>', trx.raw('pg_catalog.now()'));
-          })
           .first('i.id');
         onlineLaunch = !!activeInstallation;
 
@@ -1478,6 +1534,8 @@ export const handleShopifyInstall = async (req: Request, res: Response) => {
       500, 'Installation error — please try again',
     );
   }
+
+  if (erasureOutstanding) return shopifyErasureHoldResponse(req, res, 'install');
 
   if (onlineLaunch) {
     try {

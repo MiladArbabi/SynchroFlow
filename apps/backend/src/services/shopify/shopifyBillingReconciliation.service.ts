@@ -279,3 +279,141 @@ export async function fetchShopifyBillingState(shopId: number): Promise<ShopifyB
 
   return normalizePartnerActiveSubscriptionToBillingState(activeSubscription);
 }
+
+const RELATIONSHIP_EVENTS = [
+  'RELATIONSHIP_INSTALLED',
+  'RELATIONSHIP_UNINSTALLED',
+] as const;
+
+const PARTNER_EVENT_RANGE_MS = 365 * 86_400_000;
+
+/**
+ * Read bounded Partner relationship history.
+ * Incomplete, conflicting or malformed evidence is non-authoritative.
+ */
+export async function fetchShopifyUninstallOccurredAt(input: {
+  shopGid: string; shopDomain: string; since: Date;
+}): Promise<Date | null> {
+  const orgId = requiredEnv('SHOPIFY_PARTNER_ORG_ID');
+  const token = requiredEnv('SHOPIFY_PARTNER_API_ACCESS_TOKEN');
+  const appId = requiredEnv('SHOPIFY_APP_GID');
+
+  if (!APP_GID_PATTERN.test(appId)
+    || !SHOP_GID_PATTERN.test(input.shopGid)) return null;
+
+  const until = new Date();
+  const untilMs = until.getTime();
+  // Partner API refuses ranges over 365 days. Narrowing an older period keeps its newest
+  // event, which alone decides; anything older than the window simply yields no evidence.
+  const sinceMs = Math.max(input.since.getTime(), untilMs - PARTNER_EVENT_RANGE_MS);
+
+  if (!Number.isFinite(sinceMs)
+    || sinceMs >= untilMs) return null;
+
+  let after: string | null = null;
+  const seen = new Set<string>();
+  const cursors = new Set<string>();
+  let latestAt = -Infinity;
+  let latestTypes: string[] = [];
+
+  for (let page = 0; page < 10; page++) {
+    const response = await fetch(
+      `https://partners.shopify.com/${orgId}/api/${PARTNER_API_VERSION}/graphql.json`,
+      {
+        method: 'POST',
+        headers: {
+          'X-Shopify-Access-Token': token,
+          'Content-Type': 'application/json',
+        },
+        signal: AbortSignal.timeout(10_000),
+        body: JSON.stringify({
+          query: `
+            query ShopifyPartnerRelationship(
+              $filter: EventFilterInput!, $after: String
+            ) {
+              events(
+                filter: $filter,
+                orderBy: OCCURRED_AT_DESC,
+                first: 100,
+                after: $after
+              ) {
+                pageInfo { hasNextPage endCursor }
+                edges {
+                  node {
+                    id
+                    eventType
+                    occurredAt
+                    shop { id }
+                    subject {
+                      ... on AppReference { id }
+                    }
+                  }
+                }
+              }
+            }
+          `,
+          variables: {
+            filter: {
+              subjectType: 'APP',
+              subjectId: appId,
+              shopId: input.shopGid,
+              eventTypes: RELATIONSHIP_EVENTS,
+              occurredAtMin: new Date(sinceMs).toISOString(),
+              occurredAtMax: until.toISOString(),
+            },
+            after,
+          },
+        }),
+      },
+    );
+
+    if (!response.ok) return null;
+    const json: any = await response.json();
+    const events = json?.data?.events;
+
+    if (json?.errors?.length
+      || !Array.isArray(events?.edges)
+      || typeof events?.pageInfo?.hasNextPage !== 'boolean') return null;
+
+    for (const edge of events.edges) {
+      const node = edge?.node;
+      const at = Date.parse(node?.occurredAt);
+
+      if (typeof node?.id !== 'string'
+        || !node.id
+        || seen.has(node.id)
+        || node.shop?.id !== input.shopGid
+        || node.subject?.id !== appId
+        || !RELATIONSHIP_EVENTS.includes(node.eventType)
+        || !Number.isFinite(at)
+        || at < sinceMs
+        || at > untilMs) return null;
+
+      seen.add(node.id);
+
+      if (at > latestAt) {
+        latestAt = at;
+        latestTypes = [node.eventType];
+      } else if (at === latestAt) {
+        latestTypes.push(node.eventType);
+      }
+    }
+
+    if (!events.pageInfo.hasNextPage) {
+      return latestTypes.length === 1
+        && latestTypes[0] === 'RELATIONSHIP_UNINSTALLED'
+        && latestAt > sinceMs
+        ? new Date(latestAt) : null;
+    }
+
+    const cursor = events.pageInfo.endCursor;
+    if (typeof cursor !== 'string'
+      || !cursor
+      || cursors.has(cursor)) return null;
+
+    cursors.add(cursor);
+    after = cursor;
+  }
+
+  return null;
+}

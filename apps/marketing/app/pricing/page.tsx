@@ -5,7 +5,7 @@ import PricingPlans from '@/components/pricing/PricingPlans'
 export const metadata: Metadata = {
   title: 'Pricing — LaSyncro',
   description:
-    'Pricing that scales with your warehouse. Start with the core warehouse workflow, then add capacity and intelligence as you grow.',
+    'Pricing that scales with your warehouse. Manage your stock and orders. Upgrade as your business grows.',
   alternates: { canonical: 'https://www.lasyncro.com/pricing' },
 }
 
@@ -82,8 +82,7 @@ export default function PricingPage() {
             maxWidth: 620,
           }}
         >
-          Start with the core warehouse workflow. Add capacity and intelligence
-          as you grow.
+          Manage your stock and orders. Upgrade as your business grows.
         </p>
 
         <p
@@ -97,9 +96,9 @@ export default function PricingPage() {
             maxWidth: 760,
           }}
         >
-          These are the published self-service plans. Shopify installation is not
-          publicly available yet; join the launch list for updates. The planned
-          Growth trial is 14 days, with no credit card required.
+          Try Growth free for 14 days. No paid commitment. Then keep using
+          Basic for free or upgrade through Shopify. Join the launch list
+          to hear when installation opens.
         </p>
       </header>
 

@@ -12,10 +12,13 @@ export function planShopifyOrderAmendment({
   snapshot,
   agreements,
   storedLines,
+  excludedLineIds = [],
 }: {
   snapshot: any;
   agreements: any[];
   storedLines: StoredOrderLine[];
+  /** Evidenced non-catalog lines: commercial only, never a planned warehouse change. */
+  excludedLineIds?: string[];
 }) {
   const fail = (reason: string): never => {
     throw new Error(`SHOPIFY_AMENDMENT_PLAN_INVALID:${reason}`);
@@ -176,7 +179,11 @@ export function planShopifyOrderAmendment({
     delta: number;
   }[] = [];
 
+  const excluded = new Set(excludedLineIds.map(lineId));
+
   for (const [id, quantity] of target) {
+    if (excluded.has(id)) continue;
+
     if (quantity < 0) fail('NEGATIVE_CONTRACT_QUANTITY');
 
     if (quantity > 0 && !sourceLines.has(id)) {

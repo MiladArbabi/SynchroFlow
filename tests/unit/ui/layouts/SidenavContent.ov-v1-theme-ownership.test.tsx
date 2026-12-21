@@ -55,7 +55,7 @@ jest.mock('pages/alerts/useAlerts', () => ({
 
 jest.mock('contexts/AuthContext', () => ({
   useAuth: () => ({
-    user: { first_name: 'Milad', last_name: '', email: 'contact@lasyncro.com' },
+    user: { first_name: 'Milad', last_name: '', email: 'contact@lasyncro.com', role: 'owner' },
     logout: jest.fn(),
   }),
 }));
@@ -207,4 +207,16 @@ describe('OV-V1-0 (G): Sidenav owns the colour-mode control and Settings', () =>
 
     expect(permanentSettingsBeforeMenu).toBeGreaterThan(0);
   });
+});
+
+
+test('profile Account shortcut opens the canonical destination above Log out', () => {
+  renderSidenav('EXPANDED');
+  fireEvent.click(screen.getByRole('button', { name: /Milad/i }));
+  const menu = screen.getByRole('menu', { name: 'Account menu' });
+  const items = within(menu).getAllByRole('menuitem');
+  const account = within(menu).getByRole('menuitem', { name: 'Account' });
+  expect(items.indexOf(account)).toBe(items.findIndex(item => item.textContent?.includes('Log out')) - 1);
+  fireEvent.click(account);
+  expect(mockNavigate).toHaveBeenCalledWith('/settings/account', expect.objectContaining({ state: expect.objectContaining({ backgroundLocation: expect.objectContaining({ pathname: '/overview' }) }) }));
 });

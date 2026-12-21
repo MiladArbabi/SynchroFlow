@@ -398,7 +398,12 @@ jobs:
           # Synthetic, CI-only executor credential; valid only inside this
           # job's disposable service cluster.
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
-        run: npm run test:integration -- --testPathPatterns 'gh1068-t3-reconnect-executor|gh1068-t3-reconnect-fresh-sync|gh1068-t3-reconnect-reset-auth-boundary|gh1068-t3b-durable-sync-dispatch|gh1068-t2-sync-status-races|gh979-shopify-disconnect|auth-tenant-01\.db'
+        # L2 release identity/team coverage; 0280 rollback guard gets its own database.
+        run: |
+          set -euo pipefail
+          npx --no-install jest --selectProjects backend-legacy --runInBand --watchman=false --testPathPatterns '(tests/unit/backend/permissions/permission\-labels\-1381\.test\.ts|tests/unit/backend/shopify/founder\-profile\-presentation\.test\.ts)$'
+          npm run test:integration -- --testPathPatterns 'gh1068-t3-reconnect-executor|gh1068-t3-reconnect-fresh-sync|gh1068-t3-reconnect-reset-auth-boundary|gh1068-t3b-durable-sync-dispatch|gh1068-t2-sync-status-races|gh979-shopify-disconnect|auth-tenant-01\.db|(tests/integration/auth/auth\-identity\-contract\.test\.ts|tests/integration/lifecycle/c1\-executor\-session\-scope\.test\.ts|tests/integration/members/founder\-analytics\.test\.ts|tests/integration/members/member\-activity\.test\.ts|tests/integration/members/member\-failure\-isolation\.test\.ts|tests/integration/members/member\-seat\-commercial\-enforcement\.test\.ts|tests/integration/shopify\-launch\-identity\-red\.test\.ts)$'
+          npm run test:integration -- --testPathPatterns '(tests/integration/founder\-profile\-http\.test\.ts)$'
 
       # GH-1262 S1 purchasing regressions share this disposable-DB lifecycle
       # (INFRASTRUCTURE-REUSE-FIRST): PO creation depends on GH-1101 connection
@@ -570,7 +575,7 @@ jobs:
         run: |
           set -euo pipefail
           npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns 'tests/unit/services/shopify/shopifyOrder(Agreements|AmendmentPlan|Snapshot)\.test\.ts$'
-          npm run test:integration -- --testPathPatterns '(wms/(pack-commercial-b1-order-metering|pack-recovery-certification|problem-bin-registration)|orders/inventory-outcome-attribution|overview/business-pulse-revenue-semantics|webhooks/webhook-redelivery-gh1224|shopify/order-update-receipt-recovery|shopify/order-updated-webhook-activation)\.test\.ts$'
+          npm run test:integration -- --testPathPatterns '(wms/(pack-commercial-b1-order-metering|pack-recovery-certification|problem-bin-registration)|orders/inventory-outcome-attribution|overview/business-pulse-revenue-semantics|webhooks/webhook-redelivery-gh1224|shopify/order-update-receipt-recovery|shopify/order-updated-webhook-activation)\.test\.ts$|(tests/integration/shopify/order\-amendment\-commercial\-reconciliation\.test\.ts|tests/integration/shopify/order\-amendment\-follow\-up\.test\.ts|tests/integration/wms/order\-amendment\-after\-shipment\.test\.ts)$'
 
       - name: Run location and spatial integrity regressions
         if: steps.live-rls.outcome == 'success' && !cancelled()
@@ -625,7 +630,7 @@ jobs:
       - name: Run Shopify privacy erased-worker regression
         if: steps.live-rls.outcome == 'success' && !cancelled()
         shell: *isolated-db-shell
-        run: npx --no-install jest --selectProjects backend-legacy --runInBand --watchman=false --testPathPatterns 'tests/unit/backend/workers/execution-privacy-erased-1076\.test\.ts$'
+        run: npx --no-install jest --selectProjects backend-legacy --runInBand --watchman=false --testPathPatterns 'tests/unit/backend/workers/execution-privacy-erased-1076\.test\.ts$|(tests/unit/backend/alerts/notification\-eligibility\-1147\.test\.ts)$'
 
       - name: Run Shopify privacy lifecycle and erasure integration
         if: steps.live-rls.outcome == 'success' && !cancelled()
@@ -636,7 +641,14 @@ jobs:
           PGMIGRATION_USER: sf_user
           PGMIGRATION_PASSWORD: sf_pass
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
-        run: npm run test:integration -- --testPathPatterns 'tests/integration/shopify/shopify-privacy-(m1|d03|m3|lifecycle|notification|completion)-1076\.test\.ts$'
+        # Separate harness calls isolate trial scans, 0281 round-trip and 0282 rollback evidence.
+        run: |
+          set -euo pipefail
+          npm run test:integration -- --testPathPatterns 'tests/integration/shopify/shopify-privacy-(m1|d03|m3|lifecycle|notification|completion)-1076\.test\.ts$'
+          npm run test:integration -- --testPathPatterns '(tests/integration/auth/personal\-account\-erasure\-gh979\.test\.ts|tests/integration/shopify/admin\-uninstall\-privacy\-authority\.test\.ts|tests/integration/shopify/billing\-reinstall\-contract\.test\.ts|tests/integration/shopify/c1\-correction\-regression\.test\.ts|tests/integration/shopify/c1\-shop\-row\-serialization\.test\.ts|tests/integration/shopify/c1\-uninstall\-hold\-regression\.test\.ts|tests/integration/shopify/post\-erasure\-reinstall\.test\.ts)$'
+          npm run test:integration -- --testPathPatterns '(tests/integration/billing/f4\-trial\-expiry\-authority\.test\.ts|tests/integration/billing/f4\-trial\-reminder\-behavior\.test\.ts|tests/integration/billing/f4\-trial\-reminder\-red\.test\.ts|tests/integration/shopify/f4\-milestone\-lifecycle\.test\.ts|tests/integration/shopify/f4\-trial\-reminder\-shopify\.test\.ts)$'
+          npm run test:integration -- --testPathPatterns '(tests/integration/shopify/c2\-erasure\-interlock\.test\.ts)$'
+          npm run test:integration -- --testPathPatterns '(tests/integration/billing/f4\-milestone\-schema\.test\.ts)$'
 
       - &restore-network
         name: Restore runner network

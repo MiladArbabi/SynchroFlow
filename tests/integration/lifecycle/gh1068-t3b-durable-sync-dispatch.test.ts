@@ -614,7 +614,8 @@ describe('GH-1068 T3-B — single-flight worker execution', () => {
       intentDomainEventId: Number(intent.id) })), 'post-refresh delivery');
     expect(mockSmartSync).toHaveBeenCalledTimes(1);
     expect(mockSmartSync.mock.calls[0][4]).toEqual({ installationId: f.installationId,
-      shopDomain: f.domain, generation: rotatedGeneration });
+      shopDomain: f.domain, generation: rotatedGeneration,
+      intentDomainEventId: Number(intent.id) });
     expect((await integration(f)).sync_status).toBe('SYNCING_PRODUCTS');
   });
 

@@ -135,7 +135,11 @@ export async function getPaceAndTeam(shopId: number, window: AnalyticsWindow, no
   const userIds = [...new Set([...picked.keys(), ...packed.keys()])];
   const [users, memberships] = userIds.length
     ? await Promise.all([
-      trx('users').where('shop_id', shopId).whereIn('id', userIds).select('id', 'first_name', 'last_name'),
+      trx('users as u').leftJoin('shop_founder_identity as founder', function () {
+        this.on('founder.shop_id', '=', 'u.shop_id').andOn('founder.founder_user_id', '=', 'u.id');
+      }).where('u.shop_id', shopId).whereIn('u.id', userIds).select('u.id',
+        trx.raw('CASE WHEN founder.founder_user_id IS NOT NULL THEN founder.display_first_name ELSE u.first_name END AS first_name'),
+        trx.raw('CASE WHEN founder.founder_user_id IS NOT NULL THEN founder.display_last_name ELSE u.last_name END AS last_name')),
       trx('shop_memberships').where('shop_id', shopId).whereIn('user_id', userIds).whereNull('revoked_at').select('user_id'),
     ])
     : [[], []];

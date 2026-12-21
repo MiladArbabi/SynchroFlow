@@ -137,14 +137,19 @@ export type MemberDetailResponse = {
     exception_count_30d: number;
     scan_source_mix: Record<string, number>;
   };
+  recent_activity_has_more?: boolean;
+  recent_activity_available?: boolean;
   recent_activity: {
-    pick_batch_id: string;
-    pick_claimed_at: string;
+    activity_id?: string;
+    action?: string;
+    occurred_at?: string;
+    pick_batch_id: string | null;
+    pick_claimed_at: string | null;
     pick_completed_at: string | null;
-    units_picked: number;
-    total_units: number;
+    units_picked: number | null;
+    total_units: number | null;
     duration_seconds: number | null;
-    exception_count: number;
+    exception_count: number | null;
   }[];
 };
 

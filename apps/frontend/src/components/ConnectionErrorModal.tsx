@@ -109,6 +109,16 @@ export function getShopifyRecovery(
         reconnect ? undefined : SHOPIFY_ADMIN,
       );
 
+    case 'erasure_in_progress':
+      return recovery(
+        'Your previous data is being deleted',
+        reconnect
+          ? "Shopify asked us to delete this store's previous LaSyncro data. You can reconnect as soon as that finishes. Check again in a few minutes, or contact support if this continues."
+          : "Shopify asked us to delete this store's previous LaSyncro data. You can install again as soon as that finishes. To check, open LaSyncro from Shopify in a few minutes, or contact support if this continues.",
+        reconnect ? 'Sign in' : 'Check again in Shopify',
+        reconnect ? undefined : SHOPIFY_ADMIN,
+      );
+
     case 'permissions_required':
       return recovery(
         'Connection needs attention',

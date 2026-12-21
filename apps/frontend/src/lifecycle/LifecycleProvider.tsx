@@ -9,8 +9,11 @@ import { useIntegration } from 'contexts/integration';
 import { useAuth } from 'contexts/AuthContext';
 import { axiosInstance } from 'api/axiosConfig';
 import { useLifecycleEffects } from './lifecycleEffects';
+import Loader from 'ui-component/loaders/Loader';
 import { deriveInitialLifecycleState } from './deriveInitialLifecycleState';
-import { getFt2Readiness } from 'api/lifecycle';
+
+const LIFECYCLE_POLL_INTERVAL_MS = 3000;
+const LIFECYCLE_REQUEST_TIMEOUT_MS = 10000;
 
 type LifecycleProviderProps = {
   children: React.ReactNode;
@@ -51,13 +54,11 @@ export function LifecycleProvider({
   );
 
   const [state, dispatch] = useReducer(lifecycleReducer, initialState);
-  const [isResolved, setIsResolved] = React.useState(false);
+  // Shop whose phase the backend has confirmed. Until it matches, lifecycle is unknown.
+  const [resolvedShopId, setResolvedShopId] = React.useState<number | null>(null);
 
   const integration = useIntegration();
   const [ft2RestoreResolved, setFt2RestoreResolved] = React.useState(false);
-  // 🔥 GLOBAL READINESS STATE (single source of truth)
-  const [readiness, setReadiness] = React.useState<null | { ready: boolean }>(null);
-
   const hasFT2Seal =
     shopId != null &&
     localStorage.getItem(`shop:${shopId}:ft2-seen`) === 'true';
@@ -117,67 +118,6 @@ export function LifecycleProvider({
 
   }, [authLoading, user?.shop_id]);
 
-    /**
-   * 🔥 IMMEDIATE LIFECYCLE SYNC (CRITICAL FIX)
-   * -----------------------------------------
-   * Ensures lifecycle is fetched immediately on mount,
-   * removing dependency on polling interval.
-   *
-   * This is SAFE because:
-   * - Does NOT replace polling
-   * - Does NOT create race (same endpoint, idempotent dispatch)
-   * - Only accelerates first detection
-   *
-   * Without this:
-   * - FT_MINUS_ONE → FT0 waits up to 3s+
-   */
-  useEffect(() => {
-    if (!shopId || authLoading) return;
-
-    /* console.info('[LIFECYCLE_IMMEDIATE_SYNC_TRIGGER]', {
-      shopId,
-      authLoading,
-      ts: performance.now(),
-    }); */
-
-    let cancelled = false;
-
-    async function immediateFetch() {
-      try {
-        const res = await axiosInstance.get('/api/v1/lifecycle');
-        const backendPhase = res?.data?.phase;
-
-        if (!cancelled) {
-          dispatch({
-            type: 'BACKEND_PHASE_SYNC',
-            phase: backendPhase,
-          });
-
-          /**
-           * 🔥 BOOT RESOLUTION (SOURCE OF TRUTH)
-           * -----------------------------------
-           * Any successful lifecycle sync MUST resolve boot.
-           * Prevents UI lock when polling is bypassed.
-           */
-          setIsResolved(true);
-
-          /* console.info('[LIFECYCLE_RESOLVE_ON_IMMEDIATE]', {
-            backendPhase,
-            ts: performance.now(),
-          }); */
-        }
-      } catch (err) {
-        console.error('[LIFECYCLE_IMMEDIATE_SYNC_FAILED]', err);
-      }
-    }
-
-    immediateFetch();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [shopId, authLoading]);
-
   /**
    * ❌ NO FRONTEND LIFECYCLE EVENTS
    * ------------------------------
@@ -188,168 +128,83 @@ export function LifecycleProvider({
   const isHydratedTerminal =
     state.phase === 'FT1_READY' || state.phase === 'FT2_READY';
 
-  useEffect(() => {
-    if (!shopId) return;
-
-    let cancelled = false;
-
-    async function loadReadiness() {
-      try {
-        const res = await getFt2Readiness();
-
-        /* console.info('[LIFECYCLE][READINESS_SYNC]', {
-          ready: res?.ready,
-          ts: performance.now(),
-        }); */
-
-        if (!cancelled) {
-          setReadiness(res);
-        }
-      } catch (err) {
-        console.error('[LIFECYCLE][READINESS_FAILED]', err);
-      }
-    }
-
-    loadReadiness();
-
-    // Stop polling once FT2 is confirmed — no further readiness checks needed
-    const i = isHydratedTerminal ? null : setInterval(loadReadiness, 3000);
-
-    return () => {
-      cancelled = true;
-      if (i) clearInterval(i);
-    };
-  }, [shopId]);
-
   /**
-   * 🔥 LIFECYCLE POLLING (SOURCE OF TRUTH)
-   * -------------------------------------
-   * Continuously sync lifecycle from backend.
+   * 🔥 LIFECYCLE SYNC (SOURCE OF TRUTH)
+   * -----------------------------------
+   * One loop per shop: hydrate immediately, then poll while nonterminal.
    *
-   * REQUIRED because:
-   * - lifecycle progresses asynchronously
-   * - frontend must stay reactive
-   *
-   * This replaces ALL readiness-based triggering.
+   * - The next poll is scheduled only after the previous request settles,
+   *   so requests never overlap.
+   * - A request is abandoned after LIFECYCLE_REQUEST_TIMEOUT_MS so a hung
+   *   connection cannot stall the loop.
+   * - FT2_READY is forward-only on the backend: polling stops.
+   * - Hidden tabs are not polled; returning to the tab syncs immediately.
+   * - Shop change, logout and unmount abort the request and discard replies.
    */
   useEffect(() => {
-    if (!shopId) return;
+    if (!shopId || authLoading) return;
 
-    /**
-     * ⚠️ DO NOT GATE LIFECYCLE POLLING
-     * --------------------------------
-     * Backend lifecycle must be polled regardless of integration state.
-     *
-     * Gating causes:
-     * - missed transitions (FT_MINUS_ONE → FT0 → FT1)
-     * - UI stuck until refresh
-     */
+    let disposed = false;
+    let terminal = false;
+    let inFlight: AbortController | null = null;
+    let nextPoll: ReturnType<typeof setTimeout> | undefined;
 
-    let cancelled = false;
+    async function syncLifecycle() {
+      clearTimeout(nextPoll);
+      if (disposed || terminal || inFlight) return;
 
-    async function pollLifecycle() {
+      const controller = new AbortController();
+      inFlight = controller;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+
       try {
-        const res = await axiosInstance.get('/api/v1/lifecycle');
+        const res = await Promise.race([
+          axiosInstance.get('/api/v1/lifecycle', { signal: controller.signal }),
+          new Promise<never>((_, reject) => {
+            deadline = setTimeout(() => {
+              controller.abort();
+              reject(new Error('LIFECYCLE_REQUEST_TIMEOUT'));
+            }, LIFECYCLE_REQUEST_TIMEOUT_MS);
+          }),
+        ]);
+
+        if (disposed) return;
+
         const backendPhase = res?.data?.phase;
-
-        if (!cancelled) {
-          dispatch({
-            type: 'BACKEND_PHASE_SYNC',
-            phase: backendPhase,
-          });
-
-          setIsResolved(true);
-
-          /* console.info('[LIFECYCLE_RESOLVE_ON_POLL]', {
-            backendPhase,
-            ts: performance.now(),
-          }); */
-        }
+        if (!backendPhase) throw new Error('LIFECYCLE_PHASE_MISSING');
+        terminal = backendPhase === 'FT2_READY';
+        dispatch({ type: 'BACKEND_PHASE_SYNC', phase: backendPhase });
+        setResolvedShopId(shopId);
       } catch (err) {
-        console.error('[LIFECYCLE_POLL_FAILED]', err);
+        if (!disposed) console.error('[LIFECYCLE_SYNC_FAILED]', err);
+      } finally {
+        clearTimeout(deadline);
+        inFlight = null;
+
+        if (!disposed && !terminal && document.visibilityState !== 'hidden') {
+          nextPoll = setTimeout(syncLifecycle, LIFECYCLE_POLL_INTERVAL_MS);
+        }
       }
     }
 
-    /**
-     * FIRST-PAINT FLASH FIX
-     * ---------------------
-     * Resolve boot only after first authoritative
-     * lifecycle snapshot returns from backend.
-     */
-    async function pollAndResolve() {
-      await pollLifecycle();
-      setIsResolved(true);
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'hidden') {
+        clearTimeout(nextPoll);
+        return;
+      }
+      void syncLifecycle();
     }
 
-    pollAndResolve();
-        /**
-     * 🔥 TRANSITION-TRIGGERED SYNC (CRITICAL)
-     * --------------------------------------
-     * If we are in FT_MINUS_ONE, aggressively re-check lifecycle
-     * to eliminate polling delay window.
-     *
-     * This creates a short-lived fast-sync loop ONLY during activation.
-     */
-    if (state.phase === 'FT_MINUS_ONE') {
-      console.warn('[LIFECYCLE_FAST_SYNC_ARMED]', {
-        phase: state.phase,
-      });
-
-      let cancelled = false;
-
-      /**
-       * 🔒 CONTROLLED FAST SYNC (SAFE)
-       * --------------------------------
-       * Replaces recursive loop with bounded interval.
-       *
-       * Guarantees:
-       * - No request storm
-       * - Deterministic cleanup
-       * - Observable behavior
-       */
-      const FAST_SYNC_INTERVAL_MS = 500; // short-lived aggressive polling
-
-      const fastInterval = setInterval(async () => {
-        if (cancelled) return;
-
-        try {
-          const res = await axiosInstance.get('/api/v1/lifecycle');
-          const backendPhase = res?.data?.phase;
-
-          if (backendPhase !== 'FT_MINUS_ONE') {
-            dispatch({
-              type: 'BACKEND_PHASE_SYNC',
-              phase: backendPhase,
-            });
-
-            setIsResolved(true);
-
-            console.info('[LIFECYCLE_FAST_SYNC_RESOLVED]', {
-              backendPhase,
-              ts: performance.now(),
-            });
-
-            clearInterval(fastInterval); // ✅ stop immediately on success
-          }
-        } catch (err) {
-          console.error('[LIFECYCLE_FAST_SYNC_FAILED]', err);
-        }
-      }, FAST_SYNC_INTERVAL_MS);
-
-      // cleanup hook
-      return () => {
-        cancelled = true;
-        clearInterval(fastInterval); // 🔒 prevent orphan interval
-      };
-    }
-
-    const interval = setInterval(pollLifecycle, 3000);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    void syncLifecycle();
 
     return () => {
-      cancelled = true;
-      clearInterval(interval);
+      disposed = true;
+      clearTimeout(nextPoll);
+      inFlight?.abort();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [shopId, state.integrationExists, isHydratedTerminal]);
+  }, [shopId, authLoading]);
 
   /* ---------------- FT2 restore ---------------- */
 
@@ -422,16 +277,17 @@ export function LifecycleProvider({
   /**
    * CRITICAL: HARD PRE-RENDER GUARD
    * --------------------------------
-   * Prevent ANY render (even logging) before lifecycle is resolved.
-   * This eliminates first-frame FT_MINUS_ONE leakage.
+   * Publish no lifecycle context until the backend has confirmed a phase for
+   * the current shop: unknown must never read as FT_MINUS_ONE. Later request
+   * failures keep the last confirmed phase.
    */
-  if (!isResolved) {
+  if (shopId == null || resolvedShopId !== shopId) {
     /* console.info('[LIFECYCLE_PROVIDER_BOOT_BLOCK]', {
       phase: state.phase,
       ts: performance.now(),
     }); */
 
-    return null;
+    return <Loader />;
   }
 
   const isBooting = false;
@@ -440,7 +296,8 @@ export function LifecycleProvider({
     <ShopLifecycleContext.Provider 
       value={{
         ...state,
-        readiness, // expose globally
+        // Not polled. Readiness is validated on demand at FT2 confirmation.
+        readiness: null,
         isBooting,
       }}
     >

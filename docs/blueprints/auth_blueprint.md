@@ -467,6 +467,7 @@ AuthPageChrome.tsx
 | Item | Resolution |
 |---|---|
 | Forgot password | ✅ `POST /api/v1/auth/forgot-password` — enumeration-safe, rate-limited, Resend delivery |
+| App Store ghost accounts | Forgot and reset refuse `shopify-install+…@lasyncro.internal` addresses; forgot returns the same response as any other address (F1, 2026-12-20) |
 | Password reset | ✅ `POST /api/v1/auth/reset-password` + `ResetPasswordPage` at `/reset-password?token=<hex>` |
 | Cross-tab verification (#982) | ✅ BroadcastChannel('lasyncro_auth') — VerifyEmailPage broadcasts, CheckInboxPage listens |
 | Email templates (#981) | ✅ Shared `emailHtml()` wrapper — logo-light.png, #FF6B2B accent, Plus Jakarta Sans |

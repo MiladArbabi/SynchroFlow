@@ -11,6 +11,12 @@ import {
   planShopifyAmendmentFinancials,
 }
   from './shopifyOrderAmendmentPlan.service.js';
+import {
+  hasNewCommercialEvidence,
+  nonCatalogLineIds,
+  onlyAddsRefundEvidence,
+  recordedAmendmentEvidence,
+} from './shopifyOrderAmendmentEvidence.service.js';
 
 type AmendmentPlan =
   ReturnType<typeof planShopifyOrderAmendment>;
@@ -34,7 +40,9 @@ export function amendmentFingerprint(
   const normalized = {
     ...header,
     lines: lineItems.edges.map((e: any) => e.node).sort(byId),
-    agreements: agreements.map(({ sales, ...agreement }) => ({
+    // `refund` (RefundAgreement identity) only proves a refund request's coverage; leaving it out keeps the
+    // fingerprint identical to revisions already recorded.
+    agreements: agreements.map(({ sales, refund: _refund, ...agreement }) => ({
       ...agreement,
       sales: sales.edges.map((e: any) => e.node).sort(byId),
     })).sort(byId),
@@ -148,65 +156,21 @@ export async function reconcileShopifyOrderAmendment({
     .where({ lasyncro_order_id: orderId })
     .first('status', 'packed_at', 'shipped_at');
 
-  if (
+  const fingerprint = amendmentFingerprint(snapshot, agreements);
+
+  const source: Source = {
+    trx, shopId, orderId, externalOrderId: match[1], revision, fingerprint, snapshot, agreements, order,
+  };
+
+  // Owner-ratified cutoff: once the first Pack scan commits (or the order is packed or shipped),
+  // amendments never change physical requirements; only the commercial record may follow.
+  const shipped = Boolean(
     warehouseState?.packed_at ||
     warehouseState?.shipped_at ||
     ['packed', 'shipped'].includes(warehouseState?.status ?? '')
-  ) {
-    return { status: 'completed' as const };
-  }
+  );
 
-  const fingerprint = amendmentFingerprint(snapshot, agreements);
-
-  const pending = order.shopify_amendment_pending;
-  if (pending) {
-    const incomingTime = Date.parse(revision);
-    const pendingTime = Date.parse(pending.revision);
-
-    if (incomingTime < pendingTime) {
-      return { status: 'stale' as const };
-    }
-
-    if (incomingTime === pendingTime &&
-        pending.fingerprint !== fingerprint) {
-      throw new Error('SHOPIFY_AMENDMENT_REVISION_CONFLICT');
-    }
-  }
-
-  if (order.revision_order === -1) {
-    return { status: 'stale' as const };
-  }
-
-  if (order.revision_order === 0) {
-    if (order.shopify_amendment_revision_hash === fingerprint) {
-      return { status: 'duplicate' as const };
-    }
-
-    throw new Error('SHOPIFY_AMENDMENT_REVISION_CONFLICT');
-  }
-
-  if (order.currency !== snapshot.currencyCode) {
-    throw new Error('AMENDMENT_ORDER_CURRENCY_CONFLICT');
-  }
-
-  const currentTotals = readCurrentOrderTotals(snapshot);
-
-  const stored = await trx('order_line_items')
-    .where({ lasyncro_order_id: orderId })
-    .select('external_line_item_id', 'quantity');
-
-  const plan = planShopifyOrderAmendment({
-    snapshot,
-    agreements,
-    storedLines: stored.map(line => ({
-      externalLineItemId: line.external_line_item_id,
-      quantity: Number(line.quantity),
-    })),
-  });
-
-  // Owner-ratified cutoff: once the first Pack scan commits,
-  // subsequent amendments must not change physical packing requirements.
-  const committedPackScan = await trx('pack_scan_log')
+  const committedPackScan = shipped ? null : await trx('pack_scan_log')
     .where({
       shop_id: shopId,
       lasyncro_order_id: orderId,
@@ -214,9 +178,20 @@ export async function reconcileShopifyOrderAmendment({
     })
     .first('scan_id');
 
-  if (committedPackScan) {
-    return { status: 'pack_started' as const, plan };
+  if (shipped || committedPackScan) {
+    return recordAfterCutoff(source, shipped ? 'completed' : 'pack_started');
   }
+
+  const settled = await checkRevision(source);
+  if (settled) return { status: settled };
+
+  if (order.currency !== snapshot.currencyCode) {
+    throw new Error('AMENDMENT_ORDER_CURRENCY_CONFLICT');
+  }
+
+  const currentTotals = readCurrentOrderTotals(snapshot);
+
+  const { stored, excluded, plan } = await planAmendment(source);
 
   const membership = await trx('pick_batch_orders')
     .where({ shop_id: shopId, lasyncro_order_id: orderId })
@@ -224,6 +199,21 @@ export async function reconcileShopifyOrderAmendment({
 
   let active = Boolean(membership ||
     (warehouseState && warehouseState.status !== 'awaiting_pick'));
+
+  // Where today's physical application is impossible (allocated or fulfilled), an unchanged set of catalog
+  // quantities is a commercial matter only. A changed address with units still to ship is not.
+  const pending = order.shopify_amendment_pending;
+  if (plan.changes.length === 0 && (!pending || pending.task_ids)) {
+    const fulfilled = await hasFulfillmentEvidence(trx, shopId, orderId);
+    const restricted = active || fulfilled || excluded.size > 0;
+    if (restricted && !(await addressChangeNeedsShipping(source))) {
+      if (!(await isNewEvidence(source))) return { status: 'no_amendment' as const, plan };
+      if (active || fulfilled) {
+        await recordCommercial(source, plan, excluded);
+        return { status: 'recorded' as const, plan };
+      }
+    }
+  }
 
   if (membership && plan.changes.some(c => c.delta < 0)) {
     const released = await releaseUnpickedAmendedOrder(
@@ -265,10 +255,246 @@ export async function reconcileShopifyOrderAmendment({
     snapshot,
     agreements,
     plan,
-    financials,
+    financials: financials.filter(f => !excluded.has(f.externalLineItemId)),
     firstRevision: order.revision_order === null,
     pickedRecovery: recoveryTaskIds !== null,
   });
+
+  await recordRevision(source, {
+    plan,
+    financials,
+    excluded,
+    currentTotals,
+    pendingPatch: {
+      shopify_amendment_pending: recoveryTaskIds?.length
+        ? JSON.stringify({
+          revision, fingerprint, kind: 'cancelled_items',
+          task_ids: recoveryTaskIds, changes: plan.changes,
+        })
+        : null,
+    },
+    materialize: stored,
+  });
+
+  return { status: 'applied' as const, plan };
+}
+
+type Source = {
+  trx: Knex.Transaction;
+  shopId: number;
+  orderId: string;
+  externalOrderId: string;
+  revision: string;
+  fingerprint: string;
+  snapshot: any;
+  agreements: any[];
+  order: any;
+};
+
+const recordedFor = (source: Source) => recordedAmendmentEvidence(
+  source.trx, source.shopId, source.order.shopify_amendment_revision_hash
+);
+
+/** Stale, duplicate and conflicting-revision fences; returns undefined when this source may proceed. */
+async function checkRevision(source: Source): Promise<'stale' | 'duplicate' | undefined> {
+  const { order, revision, fingerprint, snapshot, agreements } = source;
+  const additive = async () =>
+    onlyAddsRefundEvidence(await recordedFor(source), snapshot, agreements);
+
+  const pending = order.shopify_amendment_pending;
+  if (pending) {
+    const incomingTime = Date.parse(revision);
+    const pendingTime = Date.parse(pending.revision);
+
+    if (incomingTime < pendingTime) return 'stale';
+
+    if (incomingTime === pendingTime &&
+        pending.fingerprint !== fingerprint &&
+        !(pending.task_ids && await additive())) {
+      throw new Error('SHOPIFY_AMENDMENT_REVISION_CONFLICT');
+    }
+  }
+
+  if (order.revision_order === -1) return 'stale';
+
+  if (order.revision_order === 0) {
+    if (order.shopify_amendment_revision_hash === fingerprint) return 'duplicate';
+    if (!(await additive())) throw new Error('SHOPIFY_AMENDMENT_REVISION_CONFLICT');
+  }
+
+  return undefined;
+}
+
+async function planAmendment(source: Source) {
+  const { trx, shopId, orderId, externalOrderId, snapshot, agreements } = source;
+
+  const stored: { external_line_item_id: string; quantity: number }[] =
+    await trx('order_line_items')
+      .where({ lasyncro_order_id: orderId })
+      .select('external_line_item_id', 'quantity');
+
+  const excluded = await nonCatalogLineIds(trx, {
+    shopId, externalOrderId, snapshot, agreements,
+    storedIds: new Set(stored.map(line => line.external_line_item_id)),
+  });
+
+  const plan = planShopifyOrderAmendment({
+    snapshot,
+    agreements,
+    excludedLineIds: [...excluded],
+    storedLines: stored.map(line => ({
+      externalLineItemId: line.external_line_item_id,
+      quantity: Number(line.quantity),
+    })),
+  });
+
+  return { stored, excluded, plan };
+}
+
+const isNewEvidence = async (source: Source) => hasNewCommercialEvidence({
+  stamped: Boolean(source.order.shopify_amendment_revision_hash),
+  recorded: await recordedFor(source),
+  snapshot: source.snapshot,
+  agreements: source.agreements,
+});
+
+async function hasFulfillmentEvidence(
+  trx: Knex.Transaction, shopId: number, orderId: string
+): Promise<boolean> {
+  const status = await trx('order_fulfillment_status')
+    .where({ lasyncro_order_id: orderId })
+    .first('status');
+
+  if (['fulfilled', 'partially_fulfilled', 'cancelled'].includes(status?.status)) return true;
+
+  const fulfilled = await trx('order_revenue_units')
+    .where({ lasyncro_order_id: orderId })
+    .where('fulfilled_quantity', '>', 0)
+    .first('lasyncro_revenue_unit_id');
+
+  if (fulfilled) return true;
+
+  return Boolean(await trx('order_line_shopify_fulfillments')
+    .where({ shop_id: shopId, lasyncro_order_id: orderId })
+    .first('id'));
+}
+
+/**
+ * Recording a first revision moves demand from revenue units to line commitments minus fulfillment ledger.
+ * The two must agree exactly, per variant, or nothing is recorded.
+ */
+async function demandUnchangedByStamping(source: Source): Promise<boolean> {
+  if (source.order.shopify_amendment_revision_hash) return true;
+
+  const result = await source.trx.raw(`
+    WITH committed AS (
+      SELECT l.lasyncro_variant_id AS variant_id,
+             SUM(GREATEST(l.quantity - COALESCE((
+               SELECT SUM(f.quantity) FROM order_line_shopify_fulfillments f
+               WHERE f.lasyncro_line_item_id = l.lasyncro_line_item_id
+                 AND f.lasyncro_order_id = l.lasyncro_order_id
+                 AND f.fulfillment_status = 'success'
+             ), 0), 0)) AS demand
+      FROM order_line_items l
+      WHERE l.lasyncro_order_id = ?
+      GROUP BY l.lasyncro_variant_id
+    ), units AS (
+      SELECT lasyncro_variant_id AS variant_id,
+             SUM(GREATEST(quantity - fulfilled_quantity, 0)) AS demand
+      FROM order_revenue_units
+      WHERE lasyncro_order_id = ?
+      GROUP BY lasyncro_variant_id
+    )
+    SELECT 1 FROM committed FULL JOIN units USING (variant_id)
+    WHERE COALESCE(committed.demand, 0) <> COALESCE(units.demand, 0)
+    LIMIT 1
+  `, [source.orderId, source.orderId]);
+
+  return result.rows.length === 0;
+}
+
+/**
+ * Commercial record only: revision, immutable evidence and reconciliation intent. Lines, address, pending
+ * amendment, batch, reservations, custody and inventory are never written here.
+ */
+async function recordCommercial(source: Source, plan: AmendmentPlan, excluded: Set<string>) {
+  if (!(await demandUnchangedByStamping(source))) {
+    throw new Error('AMENDMENT_FULFILLMENT_RECONCILIATION_REQUIRED');
+  }
+  if (source.order.currency !== source.snapshot.currencyCode) {
+    throw new Error('AMENDMENT_ORDER_CURRENCY_CONFLICT');
+  }
+
+  await recordRevision(source, {
+    plan,
+    excluded,
+    financials: planShopifyAmendmentFinancials({
+      currency: source.snapshot.currencyCode,
+      agreements: source.agreements,
+    }),
+    currentTotals: readCurrentOrderTotals(source.snapshot),
+    pendingPatch: {},
+    materialize: null,
+  });
+}
+
+/**
+ * After the cutoff the physical outcome is already decided. The commercial record runs in a savepoint, so a
+ * failure can never fail the delivery or hold Pack; the caller receives it as `commercial: 'failed'`.
+ */
+async function recordAfterCutoff(source: Source, status: 'completed' | 'pack_started') {
+  let increase = false;
+  let error: string | null = null;
+  let commercial: 'recorded' | 'current' | 'deferred' = 'current';
+
+  try {
+    await source.trx.transaction(async savepoint => {
+      const scoped = { ...source, trx: savepoint };
+      const pending = scoped.order.shopify_amendment_pending;
+      if (pending && !pending.task_ids) { commercial = 'deferred'; return; }
+
+      const settled = await checkRevision(scoped);
+      if (settled) { commercial = settled === 'duplicate' ? 'current' : 'deferred'; return; }
+
+      const { plan, excluded } = await planAmendment(scoped);
+      if (plan.changes.some(c => c.delta > 0)) { increase = true; commercial = 'deferred'; return; }
+
+      if (!(await isNewEvidence(scoped))) return;
+      await recordCommercial(scoped, plan, excluded);
+      commercial = 'recorded';
+    });
+  } catch (cause) {
+    error = cause instanceof Error ? cause.message : 'unknown';
+    commercial = 'deferred';
+  }
+
+  return {
+    status,
+    commercial: commercial as 'recorded' | 'current' | 'deferred',
+    orderId: source.orderId,
+    externalOrderId: source.externalOrderId,
+    revision: source.revision,
+    increase,
+    error,
+  };
+}
+
+/** Commit one applied revision: order stamp, reconciliation intent and immutable evidence. */
+async function recordRevision(
+  source: Source,
+  {
+    plan, financials, excluded, currentTotals, pendingPatch, materialize,
+  }: {
+    plan: AmendmentPlan;
+    financials: ReturnType<typeof planShopifyAmendmentFinancials>;
+    excluded: Set<string>;
+    currentTotals: ReturnType<typeof readCurrentOrderTotals>;
+    pendingPatch: { shopify_amendment_pending?: string | null };
+    /** Lines stored before a physical application; null for a commercial record. */
+    materialize: { external_line_item_id: string }[] | null;
+  }
+): Promise<void> {
+  const { trx, shopId, orderId, externalOrderId, revision, fingerprint, snapshot, agreements } = source;
 
   const [updated] = await trx('orders')
     .where({ shop_id: shopId, lasyncro_order_id: orderId })
@@ -279,12 +505,7 @@ export async function reconcileShopifyOrderAmendment({
         [revision]
       ),
       shopify_amendment_revision_at: revision,
-      shopify_amendment_pending: recoveryTaskIds?.length
-        ? JSON.stringify({
-          revision, fingerprint, kind: 'cancelled_items',
-          task_ids: recoveryTaskIds, changes: plan.changes,
-        })
-        : null,
+      ...pendingPatch,
       shopify_amendment_revision_hash: fingerprint,
     })
     .returning('aggregate_version');
@@ -304,32 +525,34 @@ export async function reconcileShopifyOrderAmendment({
     created_at: revision,
   });
 
-  const previousLineIds = new Set(
-    stored.map(line => line.external_line_item_id)
-  );
+  if (materialize) {
+    const previousLineIds = new Set(
+      materialize.map(line => line.external_line_item_id)
+    );
 
-  const placementLineIds = new Set<string>(
-    agreements
-      .filter(a => a.reason === 'ORDER')
-      .flatMap(a => a.sales.edges)
-      .map(e => e.node.lineItem?.id)
-      .filter(Boolean)
-  );
+    const placementLineIds = new Set<string>(
+      agreements
+        .filter(a => a.reason === 'ORDER')
+        .flatMap(a => a.sales.edges)
+        .map(e => e.node.lineItem?.id)
+        .filter(Boolean)
+    );
 
-  await materializeAmendmentRevenueVariants(trx, {
-    shopId,
-    orderId,
-    revision,
-    newLineIds: new Set(
-      plan.changes
-        .filter(change =>
-          change.targetQuantity > 0 &&
-          !previousLineIds.has(change.externalLineItemId) &&
-          !placementLineIds.has(change.externalLineItemId)
-        )
-        .map(change => change.externalLineItemId)
-    ),
-  });
+    await materializeAmendmentRevenueVariants(trx, {
+      shopId,
+      orderId,
+      revision,
+      newLineIds: new Set(
+        plan.changes
+          .filter(change =>
+            change.targetQuantity > 0 &&
+            !previousLineIds.has(change.externalLineItemId) &&
+            !placementLineIds.has(change.externalLineItemId)
+          )
+          .map(change => change.externalLineItemId)
+      ),
+    });
+  }
 
   // Resolve the successfully applied lines to canonical variants.
   // Never publish financial evidence without its canonical identity.
@@ -359,6 +582,8 @@ export async function reconcileShopifyOrderAmendment({
   }>();
 
   for (const financial of financials) {
+    if (excluded.has(financial.externalLineItemId)) continue;
+
     const line = canonicalById.get(financial.externalLineItemId);
     const source = sourceLines.get(financial.externalLineItemId);
 
@@ -429,7 +654,7 @@ export async function reconcileShopifyOrderAmendment({
     event_time: revision,
     external_event_id: `system:shopify:${fingerprint}:amendment`,
     event_payload: {
-      id: match[1],
+      id: externalOrderId,
       source_updated_at: revision,
       revision_hash: fingerprint,
       current_totals: currentTotals,
@@ -457,8 +682,6 @@ export async function reconcileShopifyOrderAmendment({
       })),
     },
   });
-
-  return { status: 'applied' as const, plan };
 }
 
 /**
@@ -750,12 +973,7 @@ function readCurrentOrderTotals(snapshot: any) {
 }
 
 
-async function reconcileUnallocatedShippingAddress(
-  trx: Knex.Transaction,
-  shopId: number,
-  orderId: string,
-  snapshot: any
-): Promise<void> {
+function readShippingAddress(snapshot: any): Record<string, string | null> {
   const fields = {
     shipping_name: 'name',
     shipping_address1: 'address1',
@@ -785,27 +1003,62 @@ async function reconcileUnallocatedShippingAddress(
     attributes[column] = value;
   }
 
+  return attributes;
+}
+
+/** A Shopify address that differs, unless the merchant's own correction is authoritative. */
+async function addressDiffers(
+  trx: Knex.Transaction, order: any, attributes: Record<string, string | null>
+): Promise<boolean> {
+  const changed = Object.entries(attributes).some(
+    ([column, value]) => order[column] !== value
+  );
+
+  if (!changed) return false;
+
+  // Preserve the existing merchant correction authority.
+  const correction = await trx('order_fulfillment_history')
+    .where({
+      lasyncro_order_id: order.lasyncro_order_id,
+      status: 'address_corrected',
+    })
+    .first('status');
+
+  return !correction;
+}
+
+/** A changed address on an order that still has units to ship may not be treated as commercial only. */
+async function addressChangeNeedsShipping(source: Source): Promise<boolean> {
+  const { trx, shopId, orderId, snapshot } = source;
+  const order = await trx('orders')
+    .where({ shop_id: shopId, lasyncro_order_id: orderId })
+    .first();
+
+  if (!(await addressDiffers(trx, order, readShippingAddress(snapshot)))) return false;
+
+  const fulfillment = await trx('order_fulfillment_status')
+    .where({ lasyncro_order_id: orderId })
+    .first('status');
+
+  return !['fulfilled', 'cancelled'].includes(fulfillment?.status);
+}
+
+
+async function reconcileUnallocatedShippingAddress(
+  trx: Knex.Transaction,
+  shopId: number,
+  orderId: string,
+  snapshot: any
+): Promise<void> {
+  const attributes = readShippingAddress(snapshot);
+
   const order = await trx('orders')
     .where({ shop_id: shopId, lasyncro_order_id: orderId })
     .first();
 
   if (!order) throw new Error('AMENDMENT_ORDER_UNRESOLVED');
 
-  const changed = Object.entries(attributes).some(
-    ([column, value]) => order[column] !== value
-  );
-
-  if (!changed) return;
-
-  // Preserve the existing merchant correction authority.
-  const correction = await trx('order_fulfillment_history')
-    .where({
-      lasyncro_order_id: orderId,
-      status: 'address_corrected',
-    })
-    .first('status');
-
-  if (correction) return;
+  if (!(await addressDiffers(trx, order, attributes))) return;
 
   // Never silently invalidate existing shipping preparation.
   const tracking = await trx('order_shipment_tracking')

@@ -96,6 +96,7 @@ async function loadPreferences(
 export async function planNotificationDeliveriesInTransaction(
   trx: Knex.Transaction,
   notificationEvent: NotificationOccurrence,
+  options?: { verifiedEmailAvailable?: boolean },
 ): Promise<PlanNotificationDeliveriesResult> {
   const persistedEvent = await trx('notification_events')
     .where({ id: notificationEvent.id })
@@ -172,7 +173,7 @@ export async function planNotificationDeliveriesInTransaction(
         conditionKey: notificationEvent.conditionKey,
         channel: 'email',
       }) &&
-      await hasUsableEmail(trx, notificationEvent.shopId, notificationEvent.userId)
+      (options?.verifiedEmailAvailable === true || await hasUsableEmail(trx, notificationEvent.shopId, notificationEvent.userId))
     ) {
       deliveries.push({
         notification_event_id: notificationEvent.id,

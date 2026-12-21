@@ -19,7 +19,7 @@ searchAliases:
   - "release orders"
   - "fulfillment flow"
 order: 1
-lastReviewed: "2026-08-17"
+lastReviewed: "2026-12-20"
 relatedArticles:
   - "/help/orders/release-orders-into-batches"
   - "/help/picking/pick-a-released-batch"
@@ -87,6 +87,18 @@ Packing verifies the order contents before shipment.
 After packing, the shipping workflow confirms shipment and handles the carrier handoff from the warehouse side.
 
 Shipment is the final outbound step after the order has passed through release, pick, and pack.
+
+## Changes made in Shopify after an order arrives
+
+Orders can be edited, refunded, or fulfilled in Shopify after they appear in LaSyncro.
+
+While a change is still being applied, LaSyncro can hold the order from Pick and Pack. If it cannot apply the change, it keeps retrying and raises the alert **Shopify order change not yet applied**.
+
+Once the first item has been scanned at Pack, the order's packing requirements no longer change. Reductions and refunds are still recorded in the order's financials. If Shopify added items, LaSyncro raises the alert **Shopify added items after packing began** so you can review the order in Shopify.
+
+The alert **Shopify order financials not yet recorded** means a refund or change is still waiting to be recorded. It does not hold packing, and LaSyncro keeps retrying.
+
+If one of these alerts persists, check the store connection in **Settings → Connections**.
 
 ## Who uses Order Flow
 

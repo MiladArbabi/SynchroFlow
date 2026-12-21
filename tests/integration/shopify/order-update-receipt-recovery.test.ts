@@ -22,7 +22,7 @@
 import crypto from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import db, { systemTransaction, withTenant } from '@lasyncro/backend-core/db.js';
+import db, { systemQuery, systemTransaction, withTenant } from '@lasyncro/backend-core/db.js';
 import { createTenantShop } from '@lasyncro/backend-core/services/pre-tenant.service.js';
 import { WebhookLedgerService } from '@lasyncro/backend-core/services/webhook-ledger.service.js';
 import { persistShopifyAdminCredentials } from 'api-src/services/shopify/shopifyAdminCredential.repository';
@@ -265,8 +265,14 @@ describe('Shopify orders/updated failed-receipt recovery', () => {
     const o = await order(s, T(10));
     const r = await receipt(o, T(10), OLD);
     const p = provider(o, () => T(10));
-    const out = await runShopifyOrderUpdateRecoveryCycle({ now: NOW, attribute: p.attribute });
-    expect(out.resolved).toBeGreaterThanOrEqual(1);
+    // One cycle serves a bounded, rotating window of billed tenants; the database may hold more than one
+    // window, so this tenant is owed a pass within ceil(billed / window) cycles.
+    const billed = (await systemQuery(db.raw('SELECT shop_id FROM public.list_shopify_billed_tenants()'))).rows.length;
+    let resolved = 0;
+    for (let i = 0; i < Math.ceil(billed / SHOPIFY_ORDER_UPDATE_RECOVERY.shopsPerCycle); i++) {
+      resolved += (await runShopifyOrderUpdateRecoveryCycle({ now: NOW, attribute: p.attribute })).resolved;
+    }
+    expect(resolved).toBeGreaterThanOrEqual(1);
     expect(await statusOf(o, r)).toBe('processed');
 
     const bootstrap = readFileSync(join(__dirname, '../../../apps/backend/src/bootstrap/workers.ts'), 'utf8');

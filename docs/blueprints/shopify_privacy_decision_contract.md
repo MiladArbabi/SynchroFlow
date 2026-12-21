@@ -1,6 +1,6 @@
 # Shopify privacy decision contract — #1076
 
-Status: owner-ratified D01–D07; regression contract at RED. Baseline: `6ac2a63b7`. Risk: HIGH. Review route: `SAME_SESSION_VERIFY`.
+Historical baseline: owner-ratified D01–D07 and RED at `6ac2a63b7`. Subsequent implementation, verification and outstanding obligations are recorded below; the source baseline describes the earlier state, not current behavior. Risk: HIGH. Review route: `SAME_SESSION_VERIFY`.
 
 ## Source baseline
 
@@ -332,3 +332,52 @@ This procedure requires a trained founder with restricted read access and case s
 ## Attempt 29 customer carrier-reference closure
 
 For `customers/redact`, `carrier_label_purchase_attempts.provider_object_id` is retained after database redaction solely to identify provider-held data for the manual carrier erasure procedure. The founder must verify the carrier response or verified absence, historical logs and applicable backup evidence in the external case file before submitting the exact evidence objects to the restricted completion command. A provider ticket submission alone is insufficient. The command records the audit evidence first, then clears only provider object IDs on redacted order links matching the request's shop, customer hash, installation ID and epoch in the same transaction. The carrier attempt row and nonpersonal commercial state remain. The purchase-attempt immutability guard allows this one-column change only for the function owner, during that request's audited escalated transaction; runtime and privacy-executor roles cannot call completion. Any failure rolls back the audit, reference removal and status change together. Repeated completion is a no-op. Unrelated customers, shops and newer-installation links are outside the update scope.
+
+## Reinstall after shop erasure (SF-L2-CONNECTION-PRIVACY-UX-001 F1, engineering certified 2026-12-20)
+
+- **Before erasure**, an eligible reinstall resumes the existing workspace and owner and retains only the original remaining trial time; the deadline is not extended.
+- **After erasure**, a signed App Store entry provisions a fresh workspace on the retained shop and installation rows. Nothing erased is restored, and no new trial is granted. The free Basic/Starter tier applies without an eligible paid subscription. See the ratified A2/F4 entries in the L2 milestone ledger.
+- **Order of authority:** inert placeholder user (no membership) → offline grant and reconnect finalizer, which starts a new installation period and thereby lifts the erasure fence → non-personal baseline → owner membership and founder binding, only for a verified, non-collaborator account owner.
+- **Before founder verification** there is no membership, binding or session. Ghost addresses are refused by password forgot and reset.
+- **Synchronization** is not claimed until the baseline exists; the intent stays pending for the dispatcher.
+- **Webhooks** of an erased period are still dropped. After the new period starts they are processed normally.
+- **Unchanged:** fences, functions, triggers and the destructive-authority gate. Authorization does not rest on unsigned headers or elapsed time.
+
+### Open obligations (release blockers; not certified)
+- **C1.** An uninstall from Shopify admin does not currently reach `handleAppUninstalled`: the webhook only records a verification. shop/redact then ends `SHOP_AUTHORITY_NOT_FENCED` and erases nothing. The earlier statement that all uninstalls pass through that handler is not true of the current code.
+- **C2.** A later shop/redact with the same signed body as an earlier period's is escalated as ambiguous and has no completion path.
+
+## C1/C2 closure: repeated erasure and activation hold (migration 0281)
+
+Status: implemented and tested locally; **the repeated-digest rule needs owner ratification**,
+because it narrows the unconditional 0266 replay refusal for `shop/redact`.
+
+- **Why.** The signed `shop/redact` body contains only `shop_id` and `shop_domain`, so every genuine
+  request for a shop has the same digest. Under 0266 a second installation period could never be erased.
+- **Rule.** A digest seen in an earlier period is accepted only for `shop/redact`, and only when a
+  verified uninstall marker of the current period exists, predates receipt of the request, and is at
+  least 48 hours old (Shopify's published `shop/redact` delay). All other 0266 checks, including fenced
+  credentials, still apply. `customers/redact` keeps the unconditional refusal.
+- **Residual.** A replay of a genuine signed body, sent after a verified uninstall and executed 48 hours
+  later, cannot be told apart from Shopify's own request. It can only erase an uninstalled, fenced shop
+  that is already due for erasure.
+- **Arrival just before the 48-hour mark.** Between 47 and 48 hours the request waits as `PENDING` /
+  `PRIVACY_REDACTION_WINDOW_PENDING`. Earlier copies, and copies received before the uninstall was
+  verified, go to the operator as `PRIVACY_INSTALLATION_EPOCH_AMBIGUOUS` with nothing erased.
+- **Activation hold.** Install, reconnect and OAuth completion are refused
+  (`SHOPIFY_ERASURE_IN_PROGRESS`) while the uninstalled period has an unfinished database erasure:
+  `PENDING`, `PROCESSING`, `FAILED`, or `ESCALATED` with `SHOP_ERASURE_RESIDUAL`,
+  `PRIVACY_RETRY_EXHAUSTED` or `PRIVACY_DEADLINE_EXCEEDED`. The hold ends when the recorded state
+  changes, never by elapsed time. Outstanding external erasure does not hold a fresh installation.
+- **Lock order.** Credential-rotation lock, `shops` row, exclusive shop-erasure lock, request row. The
+  executor re-reads its authority after these locks are held.
+- **Operator duty.** An escalated erasure listed above keeps the merchant from reinstalling until the
+  operator resolves it. There is no in-app retry for it.
+
+## GH-979 individual account erasure
+
+The [personal account deletion runbook](../playbooks/account_deletion_support.md) governs verified support requests. The operator binds separate identity and explicit deletion confirmation evidence to the exact user and case. The founder-restricted command `scripts/privacy/erase-personal-account.cjs` calls migration 0283's `erase_personal_account` function. It uses no Shopify redaction authority. The ordinary runtime and Shopify privacy roles have no execution grant.
+
+Active memberships resolve workspace authority across the subject's account. A sole owner, unresolved Shopify founder binding, registration-derived personal workspace name or outstanding operational assignment holds execution before data changes. Existing workspace authority and handoff processes govern resolution. The transaction removes membership and account-owned session, authentication, onboarding and notification data, clears personal profile fields and retains a non-authenticating historical actor without a home workspace. Existing operational references stay intact. The durable case receipt records an opaque case, actor key, operator and evidence references. A retry of that case revalidates the database postconditions.
+
+Database completion is one step in support fulfillment. The restricted case held outside snapshots must account for verified personal residues, provider/support/log records and applicable backup evidence. Add individual cases to the founder-controlled restoration release gate above. Keep any restore quarantined until the independent register establishes complete coverage and each later erasure is verified or successfully reapplied. Evidence from a disposable database establishes database behavior. Retention and external closure require their own attributable case evidence.

@@ -13,7 +13,7 @@ import {
   ButtonBase,
 } from '@mui/material';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { ArrowUp, ChevronDown, ChevronRight, Settings, LogOut, CircleArrowUp, CircleHelp, Bell } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronRight, Settings, LogOut, CircleArrowUp, CircleHelp, Bell, UserRound } from 'lucide-react';
 import { UpgradePrompt } from '../../components/UpgradePrompt';
 import { getCapabilityPresentation } from '../../commercial/capabilityPresentation';
 import SimpleBar from '../../ui-component/third-party/SimpleBar';
@@ -66,30 +66,106 @@ const SidenavContent: React.FC<SidenavProps> = ({ sidenavState, isFt2Ready }) =>
   const {
     subscriptionStatus,
     billingProvider,
+    trialEndsAt,
+    isLoading: isEntitlementsLoading,
     hasResolved: hasEntitlementsResolved,
     error: entitlementsError,
   } = useEntitlements();
 
-  // Billing setup is complete only for an active paid subscription with a
-  // resolved provider. Trialing, Starter, past-due, unpaid and canceled states
-  // remain actionable. While truth is unresolved/erroring, render nothing.
+  // F4-R02: reuse the existing commercial card for canonical plan state.
+  const isOwner = user?.role === 'owner';
+  const currentTier = commercialContext.tier;
   const isPaidTier =
-    commercialContext.tier === 'core' ||
-    commercialContext.tier === 'growth' ||
-    commercialContext.tier === 'scale';
-  const isBillingComplete =
-    isCommercialResolved &&
-    hasEntitlementsResolved &&
-    !entitlementsError &&
+    currentTier === 'core' ||
+    currentTier === 'growth' ||
+    currentTier === 'scale';
+
+  const hasBillingProvider =
+    billingProvider === 'stripe' || billingProvider === 'shopify';
+
+  const remainingMs = Date.parse(trialEndsAt ?? '') - Date.now();
+  const isGrowthTrial =
+    currentTier === 'growth' &&
+    subscriptionStatus === 'trialing' &&
+    Number.isFinite(remainingMs) &&
+    remainingMs > 0;
+
+  const trialDaysRemaining = isGrowthTrial
+    ? Math.ceil(remainingMs / 86400000)
+    : null;
+
+  const trialUrgency =
+    trialDaysRemaining === null || trialDaysRemaining > 7
+      ? 'neutral'
+      : trialDaysRemaining > 3
+        ? 'awareness'
+        : trialDaysRemaining > 1
+          ? 'warning'
+          : 'urgent';
+
+  const trialCountdownColor = {
+    neutral: 'var(--ink-3)',
+    awareness: theme.palette.success.main,
+    warning: theme.palette.warning.main,
+    urgent: theme.palette.error.main,
+  }[trialUrgency];
+
+  const isBasic =
+    currentTier === 'starter' && subscriptionStatus === 'active';
+
+  const isPaidActive =
     isPaidTier &&
     subscriptionStatus === 'active' &&
-    (billingProvider === 'stripe' || billingProvider === 'shopify');
+    hasBillingProvider;
+
+  const planName = {
+    starter: 'Basic',
+    core: 'Core',
+    growth: 'Growth',
+    scale: 'Scale',
+  }[currentTier];
+
+  const billingCardState = isGrowthTrial
+    ? 'trial'
+    : isBasic
+      ? 'basic'
+      : isPaidActive
+        ? 'paid'
+        : 'recovery';
+
+  const billingCardTitle = isGrowthTrial
+    ? 'Growth trial'
+    : isBasic || isPaidActive
+      ? `${planName} plan`
+      : 'Your plan';
+
+  const billingCardDescription = isGrowthTrial
+    ? `${trialDaysRemaining} ${trialDaysRemaining === 1 ? 'day' : 'days'} left`
+    : isBasic
+      ? 'Free plan'
+      : isPaidActive
+        ? 'Active'
+        : 'Review billing';
+
+  const billingCardAction = !isOwner
+    ? 'Owner manages billing'
+    : isGrowthTrial
+      ? 'View plans'
+      : isBasic
+        ? 'Upgrade'
+        : isPaidActive
+          ? 'Manage plan'
+          : 'Review';
+
   const showBillingSetup =
     isExpanded &&
     isCommercialResolved &&
     hasEntitlementsResolved &&
     !entitlementsError &&
-    !isBillingComplete;
+    !isEntitlementsLoading &&
+    !!subscriptionStatus &&
+    (subscriptionStatus !== 'trialing' || isGrowthTrial) &&
+    (isOwner || user?.role === 'admin');
 
   // Unread alert count for badge
   const { data: alertsData } = useAlerts();
@@ -174,10 +250,8 @@ const SidenavContent: React.FC<SidenavProps> = ({ sidenavState, isFt2Ready }) =>
     navigate('/login');
   };
 
-  const initial = (user?.first_name?.[0] ?? user?.email?.[0] ?? 'U').toUpperCase();
-  const displayName = user?.first_name
-    ? `${user.first_name}${user.last_name ? ' ' + user.last_name : ''}`
-    : user?.email ?? 'Account';
+  const displayName = [user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.email || 'Account';
+  const initial = (displayName[0] ?? 'U').toUpperCase();
 
   const planLabel = isCommercialResolved
     ? `${commercialContext.tier.charAt(0).toUpperCase()}${commercialContext.tier.slice(1)} plan`
@@ -435,25 +509,27 @@ const SidenavContent: React.FC<SidenavProps> = ({ sidenavState, isFt2Ready }) =>
         {groups.map(g => renderGroup(g))}
       </SimpleBar>
 
-      {/* BILLING SETUP — ratified 3b inline treatment.
-          Expanded sidenav only. Persistent while canonical billing remains
-          incomplete; no dismiss state, motion, warning styling, or compact
-          rail invention. */}
+      {/* F4: existing expanded-sidenav commercial card. */}
       {showBillingSetup && (
         <Box sx={{ px: 1, pb: 1.75, flexShrink: 0 }}>
-          <ButtonBase
-            disableRipple
-            onClick={() =>
+          <Box
+            component={isOwner ? ButtonBase : 'div'}
+            data-testid="sidenav-billing-card"
+            data-billing-state={billingCardState}
+            role={isOwner ? undefined : 'group'}
+            {...(isOwner ? { disableRipple: true } : {})}
+            onClick={isOwner ? () =>
               navigate('/settings/billing', {
                 state: { backgroundLocation: location },
-              })
+              }) : undefined
             }
             sx={{
               width: '100%',
               minWidth: 0,
               display: 'flex',
-              alignItems: 'center',
-              gap: 1,
+              alignItems: 'stretch',
+              flexDirection: 'column',
+              gap: 0.5,
               px: 1.5,
               py: 1.25,
               borderRadius: '8px',
@@ -462,22 +538,15 @@ const SidenavContent: React.FC<SidenavProps> = ({ sidenavState, isFt2Ready }) =>
               textAlign: 'left',
               color: 'var(--ink)',
               transition: 'border-color 150ms ease, background 150ms ease',
-              '&:hover': {
-                bgcolor: 'var(--bg-2)',
-                borderColor: 'var(--accent-border)',
-              },
+              ...(isOwner ? {
+                '&:hover': {
+                  bgcolor: 'var(--bg-2)',
+                  borderColor: 'var(--accent-border)',
+                },
+              } : {}),
             }}
           >
-            <Box
-              sx={{
-                flex: 1,
-                minWidth: 0,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 0.375,
-              }}
-            >
-              <Typography
+            <Typography
                 sx={{
                   fontSize: 13,
                   fontWeight: 500,
@@ -485,19 +554,28 @@ const SidenavContent: React.FC<SidenavProps> = ({ sidenavState, isFt2Ready }) =>
                   color: 'var(--ink)',
                 }}
               >
-                Billing setup
-              </Typography>
+                {billingCardTitle}
+            </Typography>
+            <Box sx={{
+              display: 'flex',
+              flexDirection: isOwner ? 'row' : 'column',
+              alignItems: isOwner ? 'center' : 'stretch',
+              justifyContent: 'space-between',
+              gap: 0.5,
+              minWidth: 0,
+            }}>
               <Typography
+                data-testid="sidenav-billing-description"
+                data-trial-urgency={isGrowthTrial ? trialUrgency : undefined}
                 sx={{
                   fontSize: 11,
-                  fontWeight: 300,
+                  fontWeight: isGrowthTrial && trialUrgency !== 'neutral' ? 500 : 300,
                   lineHeight: 1.35,
-                  color: 'var(--ink-3)',
+                  color: isGrowthTrial ? trialCountdownColor : 'var(--ink-3)',
                 }}
               >
-                Complete your plan setup
+                {billingCardDescription}
               </Typography>
-            </Box>
 
             <Box
               component="span"
@@ -505,7 +583,9 @@ const SidenavContent: React.FC<SidenavProps> = ({ sidenavState, isFt2Ready }) =>
                 display: 'flex',
                 alignItems: 'center',
                 gap: 0.25,
-                flexShrink: 0,
+                flexShrink: isOwner ? 0 : 1,
+                minWidth: 0,
+                overflowWrap: 'anywhere',
                 fontSize: 11,
                 fontWeight: 500,
                 color: 'var(--ink-3)',
@@ -514,10 +594,11 @@ const SidenavContent: React.FC<SidenavProps> = ({ sidenavState, isFt2Ready }) =>
                 },
               }}
             >
-              Set up
-              <ChevronRight size={12} strokeWidth={1.8} />
+              {billingCardAction}
+              {isOwner && <ChevronRight size={12} strokeWidth={1.8} />}
             </Box>
-          </ButtonBase>
+            </Box>
+          </Box>
         </Box>
       )}
 
@@ -818,6 +899,21 @@ const SidenavContent: React.FC<SidenavProps> = ({ sidenavState, isFt2Ready }) =>
                   <Divider sx={{ mx: 1.5, borderColor: 'var(--rule)' }} />
 
                   <Box sx={{ py: 0.5 }}>
+                    {isOwner && (
+                    <ListItemButton
+                      role="menuitem"
+                      onClick={() => {
+                        setProfileAnchorEl(null);
+                        const background = (location.state as { backgroundLocation?: typeof location } | null)?.backgroundLocation;
+                        const inSettings = location.pathname === '/settings' || location.pathname.startsWith('/settings/') || location.pathname.startsWith('/team');
+                        navigate('/settings/account', { state: { backgroundLocation: inSettings ? background : location } });
+                      }}
+                      sx={profileMenuItemSx}
+                    >
+                      <UserRound size={18} strokeWidth={1.75} />
+                      <Typography sx={{ fontSize: 14, color: 'inherit' }}>Account</Typography>
+                    </ListItemButton>
+                    )}
                     <ListItemButton
                       role="menuitem"
                       onClick={handleLogout}

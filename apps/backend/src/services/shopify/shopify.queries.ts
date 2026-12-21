@@ -371,6 +371,9 @@ query getOrderAgreementPage(
           id
           reason
           happenedAt
+          ... on RefundAgreement {
+            refund { id }
+          }
           sales(first: 100, after: $salesCursor) {
             edges {
               node {

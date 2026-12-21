@@ -22,13 +22,47 @@ export function SettingsCard({
   title,
   description,
   children,
+  onHeaderClick,
+  headerActionLabel,
+  attentionLabel,
 }: {
   icon: React.ReactNode;
   title: string;
   description: string;
   children: React.ReactNode;
+  onHeaderClick?: () => void;
+  headerActionLabel?: string;
+  attentionLabel?: string;
 }) {
   const pal = useAppTheme();
+  const headerContent = (
+    <>
+      <Box sx={{ color: 'var(--ink-3)', flexShrink: 0 }}>{icon}</Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+          <Typography sx={{ fontSize: 14, fontWeight: 600, color: 'var(--ink)', lineHeight: 1.3 }}>
+            {title}
+          </Typography>
+          {attentionLabel && (
+            <Box
+              role="status"
+              aria-label={attentionLabel}
+              sx={{
+                width: 8,
+                height: 8,
+                flexShrink: 0,
+                borderRadius: '50%',
+                bgcolor: 'var(--critical, #c33)',
+              }}
+            />
+          )}
+        </Box>
+        <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', mt: '1px' }}>
+          {description}
+        </Typography>
+      </Box>
+    </>
+  );
   return (
     <Box sx={{
       background: pal.surface,
@@ -36,21 +70,40 @@ export function SettingsCard({
       borderRadius: '8px',
       overflow: 'hidden',
     }}>
-      <Box sx={{
+      {onHeaderClick ? (
+        <Box
+          component="button"
+          type="button"
+          aria-label={headerActionLabel ?? `Open ${title}`}
+          onClick={onHeaderClick}
+          sx={{
         px: 2.5, py: 1.75,
         borderBottom: `0.5px solid ${pal.rule}`,
         display: 'flex', alignItems: 'center', gap: 1.25,
-      }}>
-        <Box sx={{ color: 'var(--ink-3)', flexShrink: 0 }}>{icon}</Box>
-        <Box>
-          <Typography sx={{ fontSize: 14, fontWeight: 600, color: 'var(--ink)', lineHeight: 1.3 }}>
-            {title}
-          </Typography>
-          <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', mt: '1px' }}>
-            {description}
-          </Typography>
+            width: '100%',
+            textAlign: 'left',
+            border: 0,
+            borderTop: 0,
+            borderLeft: 0,
+            borderRight: 0,
+            bgcolor: 'transparent',
+            font: 'inherit',
+            cursor: 'pointer',
+            '&:hover': { bgcolor: 'var(--bg-2)' },
+            '&:focus-visible': { outline: '2px solid var(--ink)', outlineOffset: -3 },
+          }}
+        >
+          {headerContent}
         </Box>
-      </Box>
+      ) : (
+        <Box sx={{
+          px: 2.5, py: 1.75,
+          borderBottom: `0.5px solid ${pal.rule}`,
+          display: 'flex', alignItems: 'center', gap: 1.25,
+        }}>
+          {headerContent}
+        </Box>
+      )}
       <Box sx={{ px: 2.5, py: 2 }}>
         {children}
       </Box>
@@ -132,3 +185,10 @@ function InlineConfirm({
 }
 
 export { InlineConfirm };
+
+
+export const destructiveOutlineSx = {
+  borderRadius: '6px', fontSize: 12, fontWeight: 600, textTransform: 'none', minHeight: 40,
+  width: { xs: '100%', sm: 'auto' }, color: 'error.main', borderColor: 'error.main',
+  '&:focus-visible': { outline: '2px solid var(--ink)', outlineOffset: 3 },
+};

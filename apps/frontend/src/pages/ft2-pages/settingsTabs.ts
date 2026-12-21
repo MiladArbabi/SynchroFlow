@@ -9,6 +9,7 @@
 // (/settings/alerts) — the same component the Alerts module shows at
 // /alerts/settings, so there is one preferences implementation.
 export const SETTINGS_TABS = [
+  { id: 'account',       label: 'Account',       path: '/settings/account' },
   { id: 'general',       label: 'General',       path: '/settings'      },
   { id: 'connections',   label: 'Connections',    path: '/settings/connections'   },
   { id: 'carriers',      label: 'Carriers',       path: '/settings/carriers'      },

@@ -1,7 +1,8 @@
 export type NotificationConditionKey =
   | 'orders_cannot_be_fulfilled'
   | 'not_enough_stock_to_fulfill_orders'
-  | 'privacy_review_required';
+  | 'privacy_review_required'
+  | 'trial_reminder';
 
 export type NotificationConditionUrgency =
   | 'critical'
@@ -22,6 +23,18 @@ export type NotificationConditionDefinition = Readonly<{
 }>;
 
 const DEFINITIONS = Object.freeze({
+  trial_reminder: Object.freeze({
+    key: 'trial_reminder',
+    area: 'settings',
+    merchantLabel: 'Growth trial reminder',
+    urgency: 'important',
+    defaultEnabled: true,
+    criticalInAppProtection: false,
+    action: Object.freeze({
+      route: '/settings/billing',
+      label: 'View plans',
+    }),
+  } satisfies NotificationConditionDefinition),
   orders_cannot_be_fulfilled: Object.freeze({
     key: 'orders_cannot_be_fulfilled',
     area: 'fulfillment',
@@ -41,7 +54,10 @@ const DEFINITIONS = Object.freeze({
     urgency: 'critical',
     defaultEnabled: true,
     criticalInAppProtection: true,
-    action: Object.freeze({ route: '/account/settings', label: 'Review privacy request' }),
+    action: Object.freeze({
+      route: '/settings/connections?connection=shopify&tab=privacy',
+      label: 'Review privacy request',
+    }),
   } satisfies NotificationConditionDefinition),
   not_enough_stock_to_fulfill_orders: Object.freeze({
     key: 'not_enough_stock_to_fulfill_orders',

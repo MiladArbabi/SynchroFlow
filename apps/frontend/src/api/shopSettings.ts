@@ -79,3 +79,38 @@ export async function updateWarehouseShopifyLocation(
 
   return data;
 }
+
+export type ShopifyPrivacyRequest = {
+  id: string;
+  topic: string;
+  status: 'PENDING' | 'PROCESSING' | 'REVIEW_REQUIRED' | 'FAILED' | 'ESCALATED' | 'COMPLETED' | string;
+  attempt_count: number;
+  error_code: string | null;
+  review_available_until: string | null;
+  review_downloaded_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export async function getShopifyPrivacyRequests(): Promise<ShopifyPrivacyRequest[]> {
+  const { data } = await axiosInstance.get('/api/v1/settings/shop/privacy-requests');
+  return Array.isArray(data?.requests) ? data.requests : [];
+}
+
+export async function retryShopifyPrivacyExport(requestId: string): Promise<{ status: string; errorCode: string | null }> {
+  const { data } = await axiosInstance.post(
+    `/api/v1/settings/shop/privacy-requests/${encodeURIComponent(requestId)}/retry`,
+  );
+  return data;
+}
+
+export async function downloadShopifyPrivacyReviewExport(
+  requestId: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const { data } = await axiosInstance.get(
+    `/api/v1/settings/shop/privacy-requests/${encodeURIComponent(requestId)}/review-export`,
+    { responseType: 'blob', signal },
+  );
+  return data instanceof Blob ? data : new Blob([data], { type: 'application/json' });
+}

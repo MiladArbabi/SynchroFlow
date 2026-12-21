@@ -353,6 +353,9 @@ export const httpGetBatches = async (req: Request, res: Response) => {
         .leftJoin('users as upick', 'upick.id', 'pb.picked_by')
         .leftJoin('users as upack', 'upack.id', 'pb.packed_by')
         .leftJoin('users as uassign', 'uassign.id', 'pb.assigned_operator_id')
+        .leftJoin('shop_founder_identity as fpick', function () { this.on('fpick.shop_id', '=', 'pb.shop_id').andOn('fpick.founder_user_id', '=', 'upick.id'); })
+        .leftJoin('shop_founder_identity as fpack', function () { this.on('fpack.shop_id', '=', 'pb.shop_id').andOn('fpack.founder_user_id', '=', 'upack.id'); })
+        .leftJoin('shop_founder_identity as fassign', function () { this.on('fassign.shop_id', '=', 'pb.shop_id').andOn('fassign.founder_user_id', '=', 'uassign.id'); })
         .orderBy('pb.released_at', 'desc')
         .select(
           'pb.pick_batch_id',
@@ -371,14 +374,14 @@ export const httpGetBatches = async (req: Request, res: Response) => {
           'pb.released_at',
           'pb.assigned_operator_id',
           'pb.assigned_packer_id',
-          trx.raw(`COALESCE(upick.first_name || ' ' || COALESCE(upick.last_name, ''), upick.email) as picker_name`),
-          trx.raw(`COALESCE(upack.first_name || ' ' || COALESCE(upack.last_name, ''), upack.email) as packer_name`),
+          trx.raw(`CASE WHEN fpick.founder_user_id IS NOT NULL THEN COALESCE(NULLIF(TRIM(CONCAT_WS(' ', fpick.display_first_name, fpick.display_last_name)), ''), NULLIF(fpick.display_email, ''), 'Account') ELSE COALESCE(upick.first_name || ' ' || COALESCE(upick.last_name, ''), upick.email) END as picker_name`),
+          trx.raw(`CASE WHEN fpack.founder_user_id IS NOT NULL THEN COALESCE(NULLIF(TRIM(CONCAT_WS(' ', fpack.display_first_name, fpack.display_last_name)), ''), NULLIF(fpack.display_email, ''), 'Account') ELSE COALESCE(upack.first_name || ' ' || COALESCE(upack.last_name, ''), upack.email) END as packer_name`),
           // SF-PICK-ASSIGN-01 — assignment and recovery state for the board.
           'pb.pick_assigned_at',
           'pb.pick_last_activity_at',
           'pb.pick_custody_ack_required',
           'pb.pick_claim_generation',
-          trx.raw(`COALESCE(uassign.first_name || ' ' || COALESCE(uassign.last_name, ''), uassign.email) as assigned_operator_name`),
+          trx.raw(`CASE WHEN fassign.founder_user_id IS NOT NULL THEN COALESCE(NULLIF(TRIM(CONCAT_WS(' ', fassign.display_first_name, fassign.display_last_name)), ''), NULLIF(fassign.display_email, ''), 'Account') ELSE COALESCE(uassign.first_name || ' ' || COALESCE(uassign.last_name, ''), uassign.email) END as assigned_operator_name`),
           trx.raw(`${pickRecoveryThresholdSql('pb')} AS recovery_threshold_minutes`),
           trx.raw(`FLOOR(EXTRACT(EPOCH FROM (now() - COALESCE(pb.pick_last_activity_at, pb.pick_claimed_at))) / 60.0)::int AS idle_minutes`),
         )) as Array<Record<string, any>>;
@@ -3325,6 +3328,7 @@ export const httpGetStowTasks = async (req: Request, res: Response) => {
         .leftJoin('variants as v', 'v.lasyncro_variant_id', 'st.lasyncro_variant_id')
         .leftJoin('products as p', 'p.lasyncro_product_id', 'v.lasyncro_product_id')
         .leftJoin('users as au', 'au.id', 'st.assigned_operator_id')
+        .leftJoin('shop_founder_identity as fassign', function () { this.on('fassign.shop_id', '=', 'st.shop_id').andOn('fassign.founder_user_id', '=', 'au.id'); })
         .where('st.shop_id', shopId)
         .whereIn('st.status', ['pending', 'in_progress'])
         // STOW-LEGACY-LINEAGE-01 — the canonical rule is
@@ -3364,7 +3368,7 @@ export const httpGetStowTasks = async (req: Request, res: Response) => {
           'st.claimed_by',
           'st.claimed_at',
           'st.created_at',
-          trx.raw(`COALESCE(au.first_name || ' ' || COALESCE(au.last_name, ''), au.email) as assigned_operator_name`),
+          trx.raw(`CASE WHEN fassign.founder_user_id IS NOT NULL THEN COALESCE(NULLIF(TRIM(CONCAT_WS(' ', fassign.display_first_name, fassign.display_last_name)), ''), NULLIF(fassign.display_email, ''), 'Account') ELSE COALESCE(au.first_name || ' ' || COALESCE(au.last_name, ''), au.email) END as assigned_operator_name`),
           'v.title as variant_title',
           'v.sku',
           'v.image_url',

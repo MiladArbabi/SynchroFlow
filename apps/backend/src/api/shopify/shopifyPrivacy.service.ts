@@ -4,6 +4,10 @@ import db, { systemQuery, withTenant } from '@lasyncro/backend-core/db.js';
 import { ShopifyWebhookAdapter } from '../webhooks/adapters/shopify.adapter.js';
 import { createNotificationOccurrenceInTransaction } from '../../services/notifications/notificationOccurrence.service.js';
 import { createNotificationDeliveryTransport } from '../../services/notifications/notificationDeliveryTransport.service.js';
+import { lockShopifyAdminCredentialRotation } from '../../services/shopify/shopifyAdminCredential.repository.js';
+import {
+  lockShopifyUninstallHoldGuard, rearmExhaustedShopifyUninstallVerification,
+} from '../../services/shopify/shopifyUninstallVerification.repository.js';
 import type { DeliveryTransport } from '../../services/notifications/notificationDeliveryExecution.service.js';
 
 const TOPICS = new Set(['customers/data_request', 'customers/redact', 'shop/redact']);
@@ -169,6 +173,10 @@ export async function prepareCustomerReviewExport(shopId: number, receiptId: str
           title: 'Privacy request needs review',
           message: 'A Shopify customer data request needs your review in Settings.',
           context: { requestId: receiptId },
+          actionOverride: {
+            route: `/settings/connections?connection=shopify&tab=privacy&request=${encodeURIComponent(receiptId)}`,
+            label: 'Review privacy request',
+          },
         });
         if (notice.status === 'created') {
           const deliveredAt = new Date();
@@ -222,16 +230,74 @@ export async function executeCustomerRedaction(shopId: number, receiptId: string
 }
 
 /**
+ * C2.2: an identical shop/redact from an earlier period needs a 48-hour-old verified uninstall
+ * (migration 0281). Local settlement trails Shopify by minutes, so a genuine request can arrive
+ * just before that; wait for it. An earlier copy is not deferred: the gate escalates it.
+ */
+async function deferRepeatedShopRedaction(shopId: number, receiptId: string): Promise<boolean> {
+  return withTenant(shopId, async trx => {
+    const result = await trx.raw(`
+      UPDATE shopify_privacy_requests r
+      SET status = 'PENDING', error_code = 'PRIVACY_REDACTION_WINDOW_PENDING',
+          next_attempt_at = ending.uninstalled_at + interval '48 hours', updated_at = now()
+      FROM (SELECT installation_id, max(uninstalled_at) AS uninstalled_at
+            FROM shopify_privacy_installation_markers WHERE shop_id = :shopId GROUP BY installation_id) ending
+      WHERE r.id = :receiptId AND r.shop_id = :shopId AND r.topic = 'shop/redact'
+        AND r.status IN ('PENDING', 'FAILED') AND ending.installation_id = r.installation_id
+        AND r.installation_epoch = public.privacy_installation_epoch(r.shop_id, r.installation_id)
+        AND EXISTS (SELECT 1 FROM shopify_app_installations i
+          WHERE i.id = r.installation_id AND i.shop_id = r.shop_id AND i.uninstalled_at IS NOT NULL)
+        AND ending.uninstalled_at < r.created_at
+        AND ending.uninstalled_at > now() - interval '48 hours'
+        AND ending.uninstalled_at <= now() - interval '47 hours'
+        AND EXISTS (SELECT 1 FROM shopify_privacy_requests o
+          WHERE o.shop_id = r.shop_id AND o.topic = r.topic AND o.payload_sha256 = r.payload_sha256
+            AND o.installation_epoch < r.installation_epoch)
+      RETURNING r.id`, { shopId, receiptId });
+    return result.rows.length > 0;
+  });
+}
+
+const ERASURE_LOCK_ATTEMPTS = 5;
+
+/**
+ * Serialize an erasure with every installation transition before the executor re-reads
+ * authority: T2, then the tenant row (the canonical order), then the exclusive erasure lock.
+ * lock_timeout stays below PostgreSQL's 1s deadlock_timeout, so this transaction always yields,
+ * holding nothing, to a writer that is already inside the tenant.
+ */
+async function eraseShopSerialized(shopId: number, receiptId: string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await withTenant(shopId, async trx => {
+        await trx.raw("SET LOCAL lock_timeout = '750ms'");
+        await lockShopifyAdminCredentialRotation(trx, shopId);
+        await lockShopifyUninstallHoldGuard(trx, shopId);
+        await trx.raw("SELECT pg_advisory_xact_lock(hashtextextended('privacy_shop_erasure:' || ?::text, 1076))", [shopId]);
+        await trx.raw('SET LOCAL lock_timeout = DEFAULT');
+        const result = await trx.raw('SELECT public.execute_shopify_shop_redaction(?::uuid) AS outcome', [receiptId]);
+        if (result.rows?.[0]?.outcome === 'ESCALATED_NOT_FENCED') {
+          await rearmExhaustedShopifyUninstallVerification(trx, shopId);
+        }
+      });
+      return;
+    } catch (error) {
+      if ((error as { code?: string })?.code !== '55P03' || attempt >= ERASURE_LOCK_ATTEMPTS) throw error;
+    }
+  }
+}
+
+/**
  * D04 shop erasure. The bounded executor checks shop identity, the request's installation
  * period and fenced authority before any deletion; success stays non-final (ESCALATED /
  * EXTERNAL_ERASURE_OUTSTANDING) while external obligations remain.
  */
 export async function executeShopRedaction(shopId: number, receiptId: string): Promise<void> {
+  if (await deferRepeatedShopRedaction(shopId, receiptId)) return;
   const claimed = await claimRequest(shopId, receiptId, 'shop/redact');
   if (!claimed) return;
   try {
-    await withTenant(shopId, trx => trx.raw(
-      'SELECT public.execute_shopify_shop_redaction(?::uuid) AS outcome', [receiptId]));
+    await eraseShopSerialized(shopId, receiptId);
   } catch (error) {
     await recordAttemptFailure(shopId, receiptId, claimed, 'SHOP_ERASURE_FAILED');
     throw error;
@@ -240,7 +306,7 @@ export async function executeShopRedaction(shopId: number, receiptId: string): P
 
 /** Durable operator notice, independent of merchant users erased by shop/redact.
  * Resend receives only a request UUID, topic and non-identifying status code.
- * Its stable delivery ID is also its provider idempotency key on retry.
+ * Its delivery ID, stable per request and outcome, is also its provider idempotency key on retry.
  */
 export async function sendPrivacyEscalation(shopId: number, receiptId: string,
   transport: DeliveryTransport = createNotificationDeliveryTransport(),
@@ -269,7 +335,7 @@ export async function sendPrivacyEscalation(shopId: number, receiptId: string,
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
-      outcome = await transport({ deliveryId: receiptId, notificationEventId: receiptId,
+      outcome = await transport({ deliveryId: `${receiptId}:${claim.code}`, notificationEventId: receiptId,
         shopId, userId: 0, channel: 'email', recipient,
         title: 'LaSyncro privacy request escalated',
         body: `Privacy request ${receiptId}; topic ${claim.topic}; code ${claim.code}. Review the restricted privacy case record.`,

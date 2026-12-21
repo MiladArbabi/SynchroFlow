@@ -123,6 +123,13 @@ describe('AUTH-LOGOUT-HANG-01 — LoginPage keeps the auth form on the stable re
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
   });
 
+  it('C2.1: an install held by a running erasure explains the hold and how to check again', () => {
+    renderLoginAt('/login?connect=error&flow=install&reason=erasure_in_progress');
+    expect(screen.getByRole('dialog')).toHaveTextContent(/previous data is being deleted/i);
+    expect(screen.getByRole('link', { name: 'Check again in Shopify' }))
+      .toHaveAttribute('href', 'https://admin.shopify.com/');
+  });
+
   it('OR-05: never renders arbitrary provider descriptions', () => {
     renderLoginAt(
       '/login?connect=error&reason=unknown&message=SENSITIVE_PROVIDER_DESCRIPTION'

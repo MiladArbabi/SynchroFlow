@@ -45,6 +45,7 @@ interface EntitlementsResponse {
   /** Subscription tier from backend entitlements snapshot (MON-03) */
   tier: Tier;
 
+  trialExpiry?: { transitionId: string; expiredAt: string } | null;
   trialEndsAt: string | null; // ISO timestamp, null if not on trial
   /** Canonical shop_subscriptions.status; null until/no subscription truth. */
   subscriptionStatus: string | null;
@@ -71,6 +72,7 @@ interface EntitlementsContextValue {
    * Defaults to 'starter' until resolved.
    */
   tier: Tier;
+  trialExpiry?: { transitionId: string; expiredAt: string } | null;
   trialEndsAt: string | null;
   subscriptionStatus: string | null;
 
@@ -148,6 +150,7 @@ export const EntitlementsProvider: React.FC<EntitlementsProviderProps> = ({
   const [locale, setLocale] = useState<string>('en-US');
   const [billingCurrency, setBillingCurrency] = useState<string>('USD');
   const [billingProvider, setBillingProvider] = useState<'stripe' | 'shopify' | null>(null);
+  const [trialExpiry, setTrialExpiry] = useState<{ transitionId: string; expiredAt: string } | null>(null);
   const [trialEndsAt, setTrialEndsAt] = useState<string | null>(null);
   const [subscriptionStatus, setSubscriptionStatus] = useState<string | null>(null);
 
@@ -157,6 +160,8 @@ export const EntitlementsProvider: React.FC<EntitlementsProviderProps> = ({
   // --- Preserve last known good entitlement snapshot (for auth refresh churn) ---
   const lastGoodSnapshotRef = React.useRef<{
     session: number;
+    trialExpiry: { transitionId: string; expiredAt: string } | null;
+    trialEndsAt: string | null;
     shopId: number | null;
     modules: string[];
     flags: string[];
@@ -185,6 +190,7 @@ export const EntitlementsProvider: React.FC<EntitlementsProviderProps> = ({
       setTier('starter');
       setBillingProvider(null);
       setTrialEndsAt(null);
+      setTrialExpiry(null);
       setSubscriptionStatus(null);
       setError(null);
       setIsLoading(false);
@@ -276,6 +282,18 @@ export const EntitlementsProvider: React.FC<EntitlementsProviderProps> = ({
         setModules(nextModules);
         setFlags(nextFlags);
         setTier(nextTier);
+        const expiry = payload.trialExpiry;
+        const nextTrialExpiry =
+          nextTier === 'starter' &&
+          payload.subscriptionStatus === 'active' &&
+          typeof expiry?.transitionId === 'string' &&
+          expiry.transitionId.length > 0 &&
+          typeof expiry.expiredAt === 'string' &&
+          Number.isFinite(Date.parse(expiry.expiredAt))
+            ? expiry
+            : null;
+
+        setTrialExpiry(nextTrialExpiry);
         setTrialEndsAt(payload.trialEndsAt ?? null);
         setSubscriptionStatus(payload.subscriptionStatus ?? null);
         setDisplayCurrency(payload.displayCurrency ?? 'USD');
@@ -288,6 +306,8 @@ export const EntitlementsProvider: React.FC<EntitlementsProviderProps> = ({
         // --- Persist last known good snapshot ---
         lastGoodSnapshotRef.current = {
           session,
+          trialExpiry: nextTrialExpiry,
+          trialEndsAt: payload.trialEndsAt ?? null,
           shopId: nextShopId,
           modules: nextModules,
           flags: nextFlags,
@@ -326,6 +346,9 @@ export const EntitlementsProvider: React.FC<EntitlementsProviderProps> = ({
         setModules(snap.modules);
         setFlags(snap.flags);
         setTier(snap.tier);
+        // Expiry feedback requires fresh authoritative evidence.
+        setTrialExpiry(null);
+        setTrialEndsAt(snap.trialEndsAt);
         setSubscriptionStatus(snap.subscriptionStatus);
         setDisplayCurrency(snap.displayCurrency ?? 'USD');
         setLocale(snap.locale ?? 'en-US');
@@ -346,6 +369,7 @@ export const EntitlementsProvider: React.FC<EntitlementsProviderProps> = ({
       setBillingProvider(null);
       setSubscriptionStatus(null);
       setTrialEndsAt(null);
+      setTrialExpiry(null);
       setError(err?.message || 'Failed to load entitlements');
       setHasResolved(true);
       setCommittedSession(session);
@@ -403,6 +427,7 @@ export const EntitlementsProvider: React.FC<EntitlementsProviderProps> = ({
 
     tier: bound ? tier : 'starter',
     trialEndsAt: bound ? trialEndsAt : null,
+    trialExpiry: bound ? trialExpiry : null,
     subscriptionStatus: bound ? subscriptionStatus : null,
 
     displayCurrency: bound ? displayCurrency : 'USD',

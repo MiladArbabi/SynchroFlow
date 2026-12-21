@@ -3,13 +3,21 @@ import {
   ConnectionErrorModal,
   getShopifyRecovery,
 } from 'components/ConnectionErrorModal';
-import { useEffect, useRef, useState } from 'react';
-import { Alert, Box, Button, Chip, CircularProgress, Typography } from '@mui/material';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { Alert, Box, Button, Chip, CircularProgress, Pagination, Typography } from '@mui/material';
 import { ExternalLink, RefreshCw, Store, Unplug } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { axiosInstance } from 'api/axiosConfig';
+import {
+  downloadShopifyPrivacyReviewExport,
+  getShopifyPrivacyRequests,
+  retryShopifyPrivacyExport,
+  type ShopifyPrivacyRequest,
+} from 'api/shopSettings';
+import { AuthContext } from '../../contexts/AuthContext';
+import { getSessionGeneration } from '../../utils/authStore';
 import { SHOPIFY_APP_STORE_URL } from '../../lib/appStoreUrl';
-import { SettingsCard, SettingsPageWrapper } from './ShopSettingsShared';
+import { SettingsCard, SettingsPageWrapper, destructiveOutlineSx } from './ShopSettingsShared';
 
 export type ShopifyConnectionState =
   | 'NOT_INSTALLED'
@@ -95,6 +103,13 @@ const primarySx = {
   '&:hover': { bgcolor: 'var(--accent-hover)' },
   '&:focus-visible': { outline: '2px solid var(--ink)', outlineOffset: 3 },
 };
+// Secondary treatment matches the existing outlined action buttons.
+const secondarySx = {
+  borderRadius: '6px', fontSize: 12, fontWeight: 600, textTransform: 'none', minHeight: 40,
+  width: { xs: '100%', sm: 'auto' }, color: 'var(--ink-2)', borderColor: 'var(--rule-2)',
+  bgcolor: 'transparent', '&:hover': { bgcolor: 'var(--tile-hover)' },
+  '&:focus-visible': { outline: '2px solid var(--ink)', outlineOffset: 3 },
+};
 const refusalCopy: Record<string, string> = {
   SYNC_ALREADY_COMPLETED: 'Synchronization is already complete. No recovery was started.',
   SYNC_ALREADY_REQUESTED: 'Sync recovery has already been requested. Waiting to start.',
@@ -153,17 +168,20 @@ function unresolvedCopy(disconnect: UnresolvedDisconnect): string {
   }
   return `LaSyncro asked Shopify to uninstall the app from ${disconnect.shopDomain}, but the result couldn’t be confirmed. Shopify synchronization is paused until it is. ${RECOVERY_COPY[disconnect.recovery ?? 'CHECK_LATER']}`;
 }
-const destructiveOutlineSx = {
-  borderRadius: '6px', fontSize: 12, fontWeight: 600, textTransform: 'none', minHeight: 40,
-  width: { xs: '100%', sm: 'auto' }, color: 'error.main', borderColor: 'error.main',
-  '&:focus-visible': { outline: '2px solid var(--ink)', outlineOffset: 3 },
-};
+
 const destructiveSx = {
   ...destructiveOutlineSx, bgcolor: 'error.main', color: 'white', '&:hover': { bgcolor: 'error.dark' },
 };
 
 export default function ShopifyConnectionsSettings() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const auth = useContext(AuthContext);
+  const privacyIdentity = `${auth?.user?.shop_id ?? 'unknown'}:${auth?.user?.id ?? 'unknown'}:${auth?.accessToken ?? 'unknown'}`;
+  const privacyGeneration = useRef(0);
+  const downloadController = useRef<AbortController | null>(null);
+  const [privacyDownloadPending, setPrivacyDownloadPending] = useState(false);
+  const [privacyActionError, setPrivacyActionError] = useState<{ requestId: string; message: string } | null>(null);
+  const [privacyPage, setPrivacyPage] = useState(1);
   const submitting = useRef(false);
   const [requestedId, setRequestedId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -180,6 +198,28 @@ export default function ShopifyConnectionsSettings() {
         !['FAILED', 'COMPLETED', 'NOT_FOUND'].includes(value.status)) ? 5000 : false;
     },
   });
+  const ownerRole = auth?.user?.role
+    ?? (Array.isArray((auth?.user as unknown as { roles?: unknown })?.roles)
+      ? (auth?.user as unknown as { roles: string[] }).roles
+      : null);
+  const verifiedOwner = auth?.user
+    ? (typeof ownerRole === 'string' ? ownerRole === 'owner' : Array.isArray(ownerRole) && ownerRole.includes('owner'))
+    : true;
+  const privacyQuery = useQuery<ShopifyPrivacyRequest[]>({
+    queryKey: ['shopify-privacy-requests', privacyIdentity],
+    queryFn: getShopifyPrivacyRequests,
+    enabled: verifiedOwner,
+    retry: false,
+  });
+  useEffect(() => {
+    setPrivacyDownloadPending(false);
+    setPrivacyActionError(null);
+    return () => {
+      privacyGeneration.current += 1;
+      downloadController.current?.abort();
+      downloadController.current = null;
+    };
+  }, [privacyIdentity, verifiedOwner]);
   const permissionQuery = useQuery<boolean>({
     queryKey: ['integration-capabilities'],
     queryFn: async () => {
@@ -219,7 +259,7 @@ export default function ShopifyConnectionsSettings() {
   const [disconnectPending, setDisconnectPending] = useState(false);
   const canAct = permissionQuery.data === true && !permissionQuery.isError && !permissionQuery.isFetching;
   const installState = status?.connectionState === 'NOT_INSTALLED' || status?.connectionState === 'UNINSTALLED';
-  const reconnectState = !!status?.shopDomain && ['CONNECTION_UNCONFIRMED', 'REAUTH_REQUIRED', 'UNINSTALL_VERIFICATION_UNRESOLVED'].includes(status.connectionState);
+  const reconnectState = !!status?.shopDomain && ['CONNECTED', 'CONNECTION_UNCONFIRMED', 'REAUTH_REQUIRED', 'UNINSTALL_VERIFICATION_UNRESOLVED'].includes(status.connectionState);
   const canReconnect = reconnectState && canAct && (status?.connectionState !== 'UNINSTALL_VERIFICATION_UNRESOLVED'
     || capability?.canDisconnectShopify === true);
   const retryState = !!status && ['CONNECTED', 'REFRESHING'].includes(status.connectionState) &&
@@ -282,7 +322,7 @@ export default function ShopifyConnectionsSettings() {
 
   const presentDisconnectResponse = (response: { status: number; data?: any }, shopDomain: string) => {
     if (response.status === 200 && response.data?.status === 'SHOPIFY_DISCONNECTED') {
-      setFeedback(`LaSyncro was uninstalled from ${shopDomain}. Your LaSyncro workspace and history are kept. Reinstall from the Shopify App Store to reconnect.`);
+      setFeedback(`LaSyncro was uninstalled from ${shopDomain} and Shopify synchronization has stopped. Shopify normally requests store data deletion after 48 hours.`);
     } else if (response.status === 202 && response.data?.status === 'SHOPIFY_DISCONNECT_PENDING_CONFIRMATION') {
       setFeedback(response.data?.reason === 'AUTHORITY_CHANGED'
         ? 'Shopify confirmed the uninstall, but the Shopify connection has changed since. The status above is current.'
@@ -324,6 +364,101 @@ export default function ShopifyConnectionsSettings() {
   };
 
   const connection = status ? CONNECTION_COPY[status.connectionState] : null;
+  const connectionDetailsOpen = searchParams.get('connection') === 'shopify';
+  const privacyTabOpen = connectionDetailsOpen && searchParams.get('tab') === 'privacy';
+  const privacyRequests = privacyQuery.data ?? [];
+  const privacyPageSize = 2;
+  const privacyPageCount = Math.max(1, Math.ceil(privacyRequests.length / privacyPageSize));
+  const selectedPrivacyId = searchParams.get('request');
+  const selectedPrivacyIndex = privacyRequests.findIndex(request => request.id === selectedPrivacyId);
+  useEffect(() => {
+    if (selectedPrivacyIndex >= 0) setPrivacyPage(Math.floor(selectedPrivacyIndex / privacyPageSize) + 1);
+  }, [selectedPrivacyId, selectedPrivacyIndex]);
+  const currentPrivacyPage = Math.min(privacyPage, privacyPageCount);
+  const visiblePrivacyRequests = privacyRequests.slice((currentPrivacyPage - 1) * privacyPageSize, currentPrivacyPage * privacyPageSize);
+  const outstandingPrivacyRequests = privacyRequests.filter(request =>
+    ['PENDING', 'PROCESSING', 'REVIEW_REQUIRED', 'FAILED', 'ESCALATED'].includes(request.status));
+  const attentionLabel = outstandingPrivacyRequests.length
+    ? `${outstandingPrivacyRequests.length} privacy request${outstandingPrivacyRequests.length === 1 ? ' needs' : 's need'} attention`
+    : undefined;
+
+  const openConnectionDetails = () => {
+    const next = new URLSearchParams(searchParams);
+    next.set('connection', 'shopify');
+    next.delete('tab');
+    next.delete('request');
+    setSearchParams(next);
+  };
+  const setPrivacyTab = (privacy: boolean) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('connection', 'shopify');
+    if (privacy) next.set('tab', 'privacy');
+    else {
+      next.delete('tab');
+      next.delete('request');
+    }
+    setSearchParams(next);
+  };
+  const regeneratePrivacyExport = async (requestId: string) => {
+    if (privacyDownloadPending) return;
+    setPrivacyActionError(null);
+    const generation = privacyGeneration.current;
+    const sessionGeneration = getSessionGeneration();
+    const isCurrent = () => privacyGeneration.current === generation
+      && getSessionGeneration() === sessionGeneration;
+    try {
+      await retryShopifyPrivacyExport(requestId);
+      if (!isCurrent()) return;
+      await privacyQuery.refetch();
+    } catch (error: unknown) {
+      if (!isCurrent()) return;
+      const response = (error as { response?: { status?: number } })?.response;
+      setPrivacyActionError({
+        requestId,
+        message: response?.status === 410
+          ? 'Download expired. Contact support for help.'
+          : 'Could not confirm your request. Check its status.',
+      });
+    }
+  };
+  const downloadPrivacyExport = async (request: ShopifyPrivacyRequest) => {
+    if (privacyDownloadPending) return;
+    setPrivacyActionError(null);
+    const controller = new AbortController();
+    downloadController.current = controller;
+    const generation = privacyGeneration.current;
+    const sessionGeneration = getSessionGeneration();
+    const isCurrent = () => privacyGeneration.current === generation
+      && getSessionGeneration() === sessionGeneration && !controller.signal.aborted;
+    setPrivacyDownloadPending(true);
+    try {
+      const blob = await downloadShopifyPrivacyReviewExport(request.id, controller.signal);
+      if (!isCurrent()) return;
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `privacy-review-${request.id}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      await privacyQuery.refetch();
+    } catch (error: unknown) {
+      if (!isCurrent()) return;
+      const statusCode = (error as { response?: { status?: number } })?.response?.status;
+      setPrivacyActionError({
+        requestId: request.id,
+        message: statusCode === 410
+          ? 'Download expired.'
+          : 'Could not download. Please try again.',
+      });
+    } finally {
+      if (isCurrent()) {
+        downloadController.current = null;
+        setPrivacyDownloadPending(false);
+      }
+    }
+  };
 
   const recovery = searchParams.get('flow') === 'reconnect'
     ? getShopifyRecovery(searchParams)
@@ -365,8 +500,37 @@ export default function ShopifyConnectionsSettings() {
       <Box>
         <Typography component="h2" sx={{ m: 0, fontSize: 16, fontWeight: 600, color: 'var(--ink)' }}>Connections</Typography>
       </Box>
-      <SettingsCard icon={<Store size={18} aria-hidden="true" />} title="Shopify" description="Store connection">
+      <SettingsCard
+        icon={<Store size={18} aria-hidden="true" />}
+        title="Shopify"
+        description="Store connection"
+        onHeaderClick={openConnectionDetails}
+        headerActionLabel="Open Shopify connection details"
+        attentionLabel={attentionLabel}
+      >
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {connectionDetailsOpen && (
+            <Box role="tablist" aria-label="Shopify connection details" sx={{ display: 'flex', gap: 0.5, borderBottom: '0.5px solid var(--rule)' }}>
+              <Button
+                role="tab"
+                aria-selected={!privacyTabOpen}
+                onClick={() => setPrivacyTab(false)}
+                sx={{ borderRadius: '6px 6px 0 0', textTransform: 'none', fontSize: 12, color: !privacyTabOpen ? 'var(--ink)' : 'var(--ink-3)', borderBottom: !privacyTabOpen ? '2px solid var(--accent)' : '2px solid transparent', minHeight: 36 }}
+              >
+                Overview
+              </Button>
+              <Button
+                role="tab"
+                aria-selected={privacyTabOpen}
+                onClick={() => setPrivacyTab(true)}
+                sx={{ borderRadius: '6px 6px 0 0', textTransform: 'none', fontSize: 12, color: privacyTabOpen ? 'var(--ink)' : 'var(--ink-3)', borderBottom: privacyTabOpen ? '2px solid var(--accent)' : '2px solid transparent', minHeight: 36 }}
+              >
+                Privacy &amp; Data
+              </Button>
+            </Box>
+          )}
+          {!privacyTabOpen && (
+            <>
           {statusQuery.isLoading ? <Box role="status" sx={{ display: 'flex', gap: 1, alignItems: 'center' }}><CircularProgress size={18} aria-hidden="true" />Loading Shopify connection…</Box>
             : !status || !connection ? <Alert severity="error" action={<Button color="inherit" onClick={() => statusQuery.refetch()}>Retry</Button>}>Shopify connection details could not be loaded.</Alert>
             : <>
@@ -376,12 +540,12 @@ export default function ShopifyConnectionsSettings() {
               {connection.detail && <Typography sx={{ mt: 0.5, fontSize: 12, fontWeight: 300, color: 'var(--ink-3)', maxWidth: 480 }}>{connection.detail}</Typography>}
             </Box>
             <Chip size="small" label={connection.label} sx={{ height: 'auto', py: 0.5, maxWidth: '100%', '& .MuiChip-label': { whiteSpace: 'normal' },
-              bgcolor: connection.tone === 'default' ? 'var(--bg-3)' : connection.tone === 'success' ? 'var(--good-ghost)' : 'var(--warning-ghost)',
-              color: connection.tone === 'default' ? 'var(--ink-2)' : connection.tone === 'success' ? 'var(--good-ink)' : 'var(--ink-2)' }} />
+              bgcolor: status.connectionState === 'UNINSTALLED' ? 'var(--warning-ghost)' : connection.tone === 'default' ? 'var(--bg-3)' : connection.tone === 'success' ? 'var(--good-ghost)' : 'var(--warning-ghost)',
+              color: status.connectionState === 'UNINSTALLED' ? 'var(--warning-text)' : connection.tone === 'default' ? 'var(--ink-2)' : connection.tone === 'success' ? 'var(--good-ink)' : 'var(--ink-2)' }} />
           </Box>
 
           <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>
-            <Box><Typography component="dt" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>Synchronization</Typography><Typography component="dd" sx={{ m: 0, mt: 0.5, fontSize: 13, color: 'var(--ink)' }}>{SYNC_LABELS[status.status]}</Typography></Box>
+            <Box><Typography component="dt" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>{status.connectionState === 'CONNECTED' ? 'Synchronization' : 'Last sync status'}</Typography><Typography component="dd" sx={{ m: 0, mt: 0.5, fontSize: 13, color: 'var(--ink)' }}>{SYNC_LABELS[status.status]}</Typography></Box>
             <Box><Typography component="dt" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>Last successful sync</Typography><Typography component="dd" sx={{ m: 0, mt: 0.5, fontSize: 13, color: 'var(--ink)', overflowWrap: 'anywhere' }}>{formatLastSync(status.lastSyncedAt)}</Typography></Box>
           </Box>
 
@@ -402,7 +566,7 @@ export default function ShopifyConnectionsSettings() {
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
             {installState && canAct && SHOPIFY_APP_STORE_URL && <Button component="a" href={SHOPIFY_APP_STORE_URL} target="_blank" rel="noopener noreferrer" variant="contained" sx={primarySx} endIcon={<ExternalLink size={14} aria-hidden="true" />}>{status.connectionState === 'UNINSTALLED' ? 'Reinstall from App Store' : 'Install from App Store'}</Button>}
             {installState && !SHOPIFY_APP_STORE_URL && <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', fontStyle: 'italic' }}>Shopify App Store installation is not available yet.</Typography>}
-            {reconnectState && canReconnect && <Button variant="contained" sx={primarySx} disabled={actionPending} onClick={reconnect} startIcon={<RefreshCw size={14} aria-hidden="true" />}>Reconnect Shopify</Button>}
+            {reconnectState && canReconnect && <Button variant={status.connectionState === 'CONNECTED' ? 'outlined' : 'contained'} sx={status.connectionState === 'CONNECTED' ? secondarySx : primarySx} disabled={actionPending} onClick={reconnect} startIcon={<RefreshCw size={14} aria-hidden="true" />}>Reconnect Shopify</Button>}
             {retryState && canAct && !requested && <Button variant="contained" sx={primarySx} disabled={actionPending} onClick={retrySync} startIcon={<RefreshCw size={14} aria-hidden="true" />}>{actionPending ? 'Requesting…' : 'Retry synchronization'}</Button>}
             {canDisconnect && !confirmingDisconnect && <Button variant="outlined" sx={destructiveOutlineSx} disabled={actionPending || disconnectPending} onClick={() => { setActionError(null); setConfirmingDisconnect(true); }} startIcon={<Unplug size={14} aria-hidden="true" />}>Disconnect Shopify</Button>}
           </Box>
@@ -413,9 +577,9 @@ export default function ShopifyConnectionsSettings() {
                 Uninstall LaSyncro from {status.shopDomain}?
               </Typography>
               <Box component="ul" sx={{ m: 0, pl: 2.25, display: 'flex', flexDirection: 'column', gap: 0.5, fontSize: 12, color: 'var(--ink-2)' }}>
-                <li>Shopify removes LaSyncro from this store and revokes its access. This can’t be undone from LaSyncro.</li>
-                <li>Shopify synchronization stops: new orders, product and inventory updates no longer arrive, and LaSyncro stops updating Shopify.</li>
-                <li>Your LaSyncro workspace, users, orders, inventory and history are kept.</li>
+                <li>Shopify removes LaSyncro and revokes its store access.</li>
+                <li>Shopify synchronization stops in both directions.</li>
+                <li>Shopify normally requests deletion of store data after 48 hours.</li>
                 <li>To reconnect, reinstall LaSyncro from the Shopify App Store.</li>
               </Box>
               <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
@@ -429,6 +593,115 @@ export default function ShopifyConnectionsSettings() {
             </Box>
           )}
           </>}
+          </>
+          )}
+          {privacyTabOpen && (
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+              {!verifiedOwner && (
+                <Alert severity="warning">Only the store owner can manage requests.</Alert>
+              )}
+              {verifiedOwner && privacyQuery.isLoading && (
+                <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                  <CircularProgress size={16} aria-hidden="true" />
+                  Loading requests…
+                </Box>
+              )}
+              {verifiedOwner && privacyQuery.isError && (
+                <Alert severity="error" action={<Button color="inherit" onClick={() => privacyQuery.refetch()}>Retry</Button>}>
+                  Couldn't load requests.
+                </Alert>
+              )}
+              {verifiedOwner && !privacyQuery.isLoading && !privacyQuery.isError && privacyRequests.length === 0 && (
+                <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>No privacy requests</Typography>
+              )}
+              {verifiedOwner && visiblePrivacyRequests.map(request => {
+                const selected = searchParams.get('request') === request.id;
+                const expired = request.status === 'REVIEW_REQUIRED' &&
+                  (!!request.review_available_until
+                    ? new Date(request.review_available_until).getTime() <= Date.now()
+                    : request.error_code === 'REVIEW_WINDOW_EXPIRED');
+                const available = request.status === 'REVIEW_REQUIRED' && !expired;
+                const processing = request.status === 'PENDING' || request.status === 'PROCESSING';
+                const failure = request.status === 'FAILED';
+                const escalated = request.status === 'ESCALATED';
+                const completed = request.status === 'COMPLETED';
+                const stateLabel = completed ? 'Completed'
+                  : escalated ? 'Support needed'
+                  : failure ? 'Failed'
+                  : processing ? 'Processing'
+                  : expired ? 'Expired'
+                  : available ? 'Ready for review' : 'Processing';
+                return (
+                  <Box
+                    key={request.id}
+                    role="group"
+                    aria-label={`Privacy request ${request.id}`}
+                    sx={{ p: 1.5, border: '0.5px solid var(--rule)', borderRadius: '6px', bgcolor: selected ? 'var(--bg-2)' : 'var(--surface)', display: 'flex', flexDirection: 'column', gap: 1 }}
+                  >
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
+                      <Box>
+                        <Typography sx={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>
+                          {request.topic === 'customers/data_request' ? 'Data request'
+                            : request.topic === 'customers/redact' ? 'Customer deletion'
+                            : request.topic === 'shop/redact' ? 'Store deletion'
+                            : 'Privacy request'}
+                        </Typography>
+                        <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', mt: 0.25 }}>
+                          {new Date(request.created_at).toLocaleDateString(undefined, {
+                            year: 'numeric', month: 'short', day: 'numeric',
+                          })}
+                        </Typography>
+                      </Box>
+                      <Chip size="small" label={stateLabel} sx={{ height: 'auto', py: 0.5, bgcolor: 'var(--bg-3)', color: 'var(--ink-2)' }} />
+                    </Box>
+                    {available && (
+                      <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
+                        Review copy only. Contact support before sharing.
+                        Expires {new Date(request.review_available_until!).toLocaleString()}.
+                      </Typography>
+                    )}
+                    {expired && <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>Download expired.</Typography>}
+                    {processing && <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>Request in progress.</Typography>}
+                    {failure && <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>Request could not be completed.</Typography>}
+                    {escalated && <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>Contact support for help.</Typography>}
+                    {privacyActionError?.requestId === request.id && <Alert severity="error">{privacyActionError.message}</Alert>}
+                    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                      {available && (
+                        <Button
+                          variant="contained"
+                          sx={primarySx}
+                          disabled={privacyDownloadPending}
+                          onClick={() => void downloadPrivacyExport(request)}
+                        >
+                          {privacyDownloadPending ? 'Preparing download…' : 'Download for review'}
+                        </Button>
+                      )}
+                      {expired && (
+                        <Button
+                          variant="outlined"
+                          sx={primarySx}
+                          onClick={() => void regeneratePrivacyExport(request.id)}
+                        >
+                          Request help
+                        </Button>
+                      )}
+                      <Button
+                        variant="text"
+                        sx={{ textTransform: 'none', fontSize: 12, color: 'var(--ink-3)', minHeight: 40 }}
+                        onClick={() => privacyQuery.refetch()}
+                      >
+                        Refresh
+                      </Button>
+                    </Box>
+                  </Box>
+                );
+              })}
+              {verifiedOwner && privacyPageCount > 1 && (
+                <Pagination count={privacyPageCount} page={currentPrivacyPage} onChange={(_, page) => setPrivacyPage(page)}
+                  size="small" aria-label="Privacy request pages" />
+              )}
+            </Box>
+          )}
           <Box role={feedback ? 'status' : undefined} aria-live="polite">{feedback}</Box>
           {actionError && <Alert severity="error">{actionError}</Alert>}
         </Box>

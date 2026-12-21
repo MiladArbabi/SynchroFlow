@@ -52,9 +52,51 @@ export const getMyEntitlements = async (req: Request, res: Response) => {
 
     // Trial expiry — sourced from shop_subscriptions.trial_ends_at
     // Null if shop has an active paid subscription or no subscription row.
-    const subscription = await db('shop_subscriptions')
-      .where({ shop_id: entitlements.shopId })
-      .first('trial_ends_at', 'status', 'billing_currency', 'billing_provider');
+    const subscription = await db('shop_subscriptions as s')
+      .where('s.shop_id', entitlements.shopId)
+      .select(
+        's.trial_ends_at',
+        's.tier',
+        's.status',
+        's.billing_currency',
+        's.billing_provider',
+        db.raw(`(
+          SELECT row_to_json(t)
+          FROM (
+            SELECT id::text AS id, source, from_tier, from_status,
+                   to_tier, to_status, to_billing_provider, occurred_at
+            FROM shop_subscription_transitions
+            WHERE shop_id = s.shop_id
+            ORDER BY id DESC
+            LIMIT 1
+          ) AS t
+        ) AS latest_transition`)
+      )
+      .first();
+
+    const transition = subscription?.latest_transition;
+    const expiryTime = transition
+      ? new Date(transition.occurred_at).getTime()
+      : NaN;
+    const expiryAge = Date.now() - expiryTime;
+
+    const trialExpiry =
+      tier === 'starter' &&
+      subscription?.tier === 'starter' &&
+      subscription.status === 'active' &&
+      transition?.source === 'trial_expiry_worker' &&
+      transition.from_tier === 'growth' &&
+      transition.from_status === 'trialing' &&
+      transition.to_tier === 'starter' &&
+      transition.to_status === 'active' &&
+      transition.to_billing_provider === subscription.billing_provider &&
+      expiryAge >= 0 &&
+      expiryAge < 7 * 86400000
+        ? {
+            transitionId: String(transition.id),
+            expiredAt: new Date(expiryTime).toISOString(),
+          }
+        : null;
     const trialEndsAt =
       subscription?.status === 'trialing' && subscription?.trial_ends_at
         ? new Date(subscription.trial_ends_at).toISOString()
@@ -65,6 +107,7 @@ export const getMyEntitlements = async (req: Request, res: Response) => {
       flags: Array.isArray(entitlements.flags) ? entitlements.flags : [],
       tier,
       trialEndsAt,
+      trialExpiry,
       // Billing setup truth: raw canonical shop_subscriptions lifecycle state.
       // Do not derive this from trialEndsAt or tier on the frontend.
       subscriptionStatus: subscription?.status ?? null,

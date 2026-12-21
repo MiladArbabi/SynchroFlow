@@ -18,14 +18,73 @@ import { modulesForTier, flagsForTier } from '@lasyncro/commercial-policy';
 import { EntitlementsService } from '@lasyncro/backend-core/services/entitlements.service.js';
 import { EntitlementRevocationService } from '../entitlement-revocation.service.js';
 import { fetchShopifyBillingState, ShopifyBillingState } from './shopifyBillingReconciliation.service.js';
-import { transitionShopSubscription } from '../billing/subscriptionTransition.service.js';
+import { lockShopSubscriptionTransition, transitionShopSubscription } from '../billing/subscriptionTransition.service.js';
 import { rotateShopifyPaidUsagePeriod } from '../../api/billing/usagePeriod.service.js';
+import { withTenant } from '@lasyncro/backend-core/db.js';
+import { lockShopifyAdminCredentialRotation } from './shopifyAdminCredential.repository.js';
+import { lockShopifyUninstallHoldGuard } from './shopifyUninstallVerification.repository.js';
+import { evaluateTrialRestoration, hasTrialRestorationCandidate } from './shopifyTrialInterruption.service.js';
+
+/** Local commercial facts read BEFORE a provider observation, revalidated under lock afterwards. */
+export interface LocalCommercialSnapshot {
+  tier: string;
+  status: string;
+  trialEndsAt: number | null;
+  currentPeriodStart: number | null;
+  currentPeriodEnd: number | null;
+}
+
+/** A provider observation taken outside any lifecycle lock, with the local state it was taken against. */
+export interface ObservedShopifyBilling {
+  state: ShopifyBillingState;
+  local: LocalCommercialSnapshot | null;
+}
+
+/** Local authority moved after the provider observation: the observation must be retaken. */
+export class ShopifyBillingObservationStaleError extends Error {
+  constructor(readonly shopId: number) {
+    super('SHOPIFY_BILLING_OBSERVATION_STALE');
+    this.name = 'ShopifyBillingObservationStaleError';
+  }
+}
+
+export interface ApplyShopifyBillingStateOptions {
+  /** Observation taken before the lifecycle locks (remote I/O stays outside them). */
+  observed?: ObservedShopifyBilling;
+  /**
+   * The caller already holds, in this transaction and in this order: credential rotation, then the
+   * tenant/uninstall-hold guard, then the commercial transition lock.
+   */
+  lifecycleLocked?: boolean;
+}
+
+const ms = (value: Date | string | null | undefined): number | null =>
+  value == null ? null : new Date(value).getTime();
+
+function snapshotOf(row: Record<string, any> | undefined): LocalCommercialSnapshot | null {
+  return row ? {
+    tier: row.tier, status: row.status, trialEndsAt: ms(row.trial_ends_at),
+    currentPeriodStart: ms(row.current_period_start), currentPeriodEnd: ms(row.current_period_end),
+  } : null;
+}
+
+/**
+ * Take the provider observation OUTSIDE any lifecycle lock, after recording the local state it is
+ * being taken against. A provider failure throws; it is never converted into a no-plan observation.
+ */
+export async function observeShopifyBilling(shopId: number): Promise<ObservedShopifyBilling> {
+  const local = await withTenant(shopId, async (trx) => snapshotOf(await trx('shop_subscriptions')
+    .where({ shop_id: shopId })
+    .first('tier', 'status', 'trial_ends_at', 'current_period_start', 'current_period_end')));
+  return { state: await fetchShopifyBillingState(shopId), local };
+}
 
 export async function applyShopifyBillingState(
   shopId: number,
-  trx: Knex.Transaction
+  trx: Knex.Transaction,
+  options: ApplyShopifyBillingStateOptions = {}
 ): Promise<ShopifyBillingState> {
-  const billingState = await fetchShopifyBillingState(shopId);
+  const billingState = options.observed?.state ?? await fetchShopifyBillingState(shopId);
 
   // Prior state for downgrade-diff revocation (mirrors ISS-C19) AND for the
   // GH-1132 local-trial-preservation check below.
@@ -40,6 +99,69 @@ export async function applyShopifyBillingState(
       'current_period_end'
     );
   const priorTier = priorRow?.tier as Tier | undefined;
+
+  // A provider observation taken before the locks is only usable if no relevant local commercial
+  // fact moved since. The caller holds the commercial lock here, so this reread is authoritative.
+  if (options.observed) {
+    const was = options.observed.local;
+    const now = snapshotOf(priorRow);
+    if (JSON.stringify(was) !== JSON.stringify(now)) throw new ShopifyBillingObservationStaleError(shopId);
+  }
+
+  // F4 A2 — restore an interrupted Growth trial (never restart/extend it). Only an affirmative
+  // "no paid subscription" observation qualifies; a provider failure already threw above.
+  // Lifecycle locks precede the commercial lock; ordinary reconciliations never take them.
+  const restorationCandidateNow = new Date();
+  if (
+    billingState.planHandle == null && !billingState.isEntitled &&
+    await hasTrialRestorationCandidate(trx, shopId, restorationCandidateNow)
+  ) {
+    if (!options.lifecycleLocked) {
+      await lockShopifyAdminCredentialRotation(trx, shopId);
+      await lockShopifyUninstallHoldGuard(trx, shopId);
+    }
+    // The application timestamp is captured only after every lifecycle lock
+    // and the authoritative commercial lock are held.
+    await lockShopSubscriptionTransition(trx, shopId);
+    const restorationApplicationNow = new Date();
+    // Erasure interlock + hold + epoch + provenance are read under the locks held here; the
+    // commercial transition below re-checks tier/status/provider/deadline under its own lock.
+    const decision = await evaluateTrialRestoration(trx, shopId, restorationApplicationNow);
+    if (decision.eligible) {
+      const restored = await transitionShopSubscription(
+        {
+          shopId,
+          to: { tier: 'growth', status: 'trialing', billingProvider: 'shopify' },
+          expectedCurrent: {
+            tier: 'starter', status: 'canceled', billingProvider: 'shopify', trialEndsAt: decision.deadline,
+          },
+          source: 'shopify_billing_reconciliation',
+          reason: 'shopify_trial_interruption_restored',
+          actorType: 'shopify',
+          actingProvider: 'shopify',
+          metadata: { trial_restoration: { source_transition_id: decision.sourceTransitionId } },
+        },
+        trx
+      );
+      if (restored.applied) {
+        const rows = [
+          ...[...modulesForTier('growth')].map((moduleKey) => ({
+            shop_id: shopId, module_key: moduleKey, flag_key: null as string | null,
+            source: 'shopify_trial_restoration:growth',
+          })),
+          ...[...flagsForTier('growth')].map((flagKey) => ({
+            shop_id: shopId, module_key: flagKey.split('.')[0], flag_key: flagKey,
+            source: 'shopify_trial_restoration:growth',
+          })),
+        ];
+        await EntitlementsService.applyFromCommercialGrant(trx, rows);
+        console.log('[shopify][billing_state_applied] restored interrupted Growth trial', {
+          shopId, trialEndsAt: decision.deadline,
+        });
+      }
+      return billingState;
+    }
+  }
 
   // GH-1132 — a null Partner commercial plan must not revoke a still-valid
   // local, app-granted Shopify Growth onboarding trial. Provider fact

@@ -53,7 +53,7 @@ export async function handleAppUninstalled(
   const transitioning = (await trx('shopify_app_installations')
     .where({ shop_id: shopId }).whereNull('uninstalled_at')
     .modify(q => { if (pin) q.where({ id: pin.installationId, shop_domain: pin.shopDomain }); })
-    .select('id')).map(row => Number(row.id));
+    .select('id')).map((row: { id: number | string }) => Number(row.id));
 
   // 1. Join the webhook transaction/savepoint; do not open an independent transaction.
   if (pin) {
@@ -105,7 +105,9 @@ export async function handleAppUninstalled(
         currentPeriodEnd: periodEnd,
       });
     } else {
-      await forceDowngradeShopToStarter(shopId, trx, 'app_uninstalled_no_grace_remaining');
+      // F4 A2: this verified uninstall fence is the only producer of the trial-interruption binding.
+      await forceDowngradeShopToStarter(shopId, trx, 'app_uninstalled_no_grace_remaining',
+        { trialInterruption: { installationIds: transitioning } });
     }
   }
 

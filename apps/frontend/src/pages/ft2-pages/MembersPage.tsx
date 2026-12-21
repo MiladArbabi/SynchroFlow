@@ -1,6 +1,6 @@
 // apps/frontend/src/pages/ft2-pages/MembersPage.tsx
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from 'contexts/AuthContext';
 // ISS-051: Team lives outside ShopSettingsPage's <Routes> subtree (route
 // owned by LifecycleRouteHost.tsx at /team, not /settings/team — see
@@ -12,16 +12,15 @@ import {
   Select, MenuItem, Chip, Button,
   Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, FormControl, InputLabel,
-  Stack, Tabs, Tab, Checkbox,
+  Stack, Tabs, Tab, Checkbox, IconButton, Tooltip,
 } from '@mui/material';
-import { UserPlus } from 'lucide-react';
-import { useMembers, useUpdateMemberRole, useCreateMember, useRevokeMember, type MemberRole, type SeatCapacity } from '../members/useMembers';
+import { ChevronRight, UserPlus, RefreshCw } from 'lucide-react';
+import { useMembers, useUpdateMemberRole, useCreateMember, useRevokeMember, type Member, type MemberRole, type SeatCapacity } from '../members/useMembers';
 import { useUiEvents } from '../../analytics/useUiEvents';
 import { useEntitlements } from '../../contexts/EntitlementsContext';
 import { UpgradePrompt } from '../../components/UpgradePrompt';
 import { AddSeatsModal } from '../../components/AddSeatsModal';
 import { LinearProgress } from '@mui/material';
-import { SettingsShellHeader } from './SettingsShellHeader';
 import PermissionsSettings from '../account-settings/PermissionsSettings';
 import { useTeamProblemCenterAccess } from '../members/useTeamProblemCenterAccess';
 import { getSessionGeneration } from '../../utils/authStore';
@@ -61,6 +60,20 @@ const EMPTY_FORM: CreateMemberForm = {
   last_name: '',
   role: '',
 };
+
+function memberDisplayName(member: Pick<Member, 'first_name' | 'last_name' | 'email' | 'role'>): string {
+  const syntheticEmail = typeof member.email === 'string'
+    && /^shopify-install\+[^@]+@lasyncro\.internal$/i.test(member.email);
+  const legitimateEmail = member.email && !syntheticEmail ? member.email : '';
+  return [member.first_name, member.last_name].filter(Boolean).join(' ').trim()
+    || legitimateEmail
+    || (member.role === 'owner' ? 'Store Owner' : 'Member');
+}
+
+function isSyntheticInternalEmail(email: string | null | undefined): boolean {
+  return typeof email === 'string'
+    && /^shopify-install\+[^@]+@lasyncro\.internal$/i.test(email);
+}
 
 function resolveUpgradeTier(seatCapacity: SeatCapacity | undefined): 'core' | 'growth' | 'scale' {
   if (seatCapacity?.tier === 'core') return 'growth';
@@ -190,17 +203,13 @@ function TeamContent() {
 
   return (
   <>
-    <SettingsShellHeader />
       <Box sx={{ p: 3 }}>
 
       {/* HEADER */}
       <Box sx={{ mb: 3, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <Box>
-          <Typography sx={{ fontSize: 22, fontWeight: 500, color: 'var(--ink)', lineHeight: 1.2, py: 2 }}>
+          <Typography sx={{ fontSize: 22, fontWeight: 500, color: 'var(--ink)', lineHeight: 1.2, py: 1 }}>
             Team
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-            Manage your team and their access to your workspace.
           </Typography>
         </Box>
         {canWrite && (
@@ -364,11 +373,29 @@ function TeamContent() {
                 sx={{ cursor: 'pointer', '&:hover': { bgcolor: 'var(--bg-2)' } }}
               >
                 <TableCell>
-                  {member.first_name || member.last_name
-                    ? `${member.first_name ?? ''} ${member.last_name ?? ''}`.trim()
-                    : '—'}
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+                    <Link
+                      to={`/team/${member.user_id}`}
+                      aria-label={`View ${memberDisplayName(member)} details`}
+                      onClick={event => event.stopPropagation()}
+                      style={{ color: 'var(--ink)', textDecoration: 'none', fontWeight: 400 }}
+                    >
+                      {memberDisplayName(member)}
+                    </Link>
+                    <IconButton
+                      aria-label={`View ${memberDisplayName(member)} details`}
+                      size="small"
+                      onClick={event => {
+                        event.stopPropagation();
+                        navigate(`/team/${member.user_id}`);
+                      }}
+                      sx={{ ml: 0.25, color: 'var(--ink-3)', width: 28, height: 28 }}
+                    >
+                      <ChevronRight size={16} aria-hidden="true" />
+                    </IconButton>
+                  </Box>
                 </TableCell>
-                <TableCell>{member.email}</TableCell>
+                <TableCell>{isSyntheticInternalEmail(member.email) ? '—' : member.email}</TableCell>
                 <TableCell>
                   {new Date(member.member_since).toLocaleDateString()}
                 </TableCell>
@@ -455,10 +482,12 @@ function TeamContent() {
           {access.error && <MuiAlert severity="error">{access.error}</MuiAlert>}
           {access.success && <MuiAlert severity="success">{access.success}</MuiAlert>}
           {access.busy && <Typography role="status">Updating access…</Typography>}
-          <Button size="small" disabled={access.busy}
-            onClick={() => void access.refresh()}>
-            Refresh access
-          </Button>
+          <Tooltip title="Refresh access"><span>
+            <IconButton size="small" aria-label="Refresh access" disabled={access.busy}
+              onClick={() => void access.refresh()}>
+              <RefreshCw size={16} aria-hidden="true" />
+            </IconButton>
+          </span></Tooltip>
         </Box>
       )}
 

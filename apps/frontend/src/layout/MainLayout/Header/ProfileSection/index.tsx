@@ -38,10 +38,8 @@ const ProfileSection: React.FC = () => {
     setOpen(false);
   };
 
-  const initial = (user?.email?.[0] ?? 'U').toUpperCase();
-  const displayName = user?.first_name
-    ? `${user.first_name}${user.first_name ? ' ' + user.last_name : ''}`
-    : user?.email ?? 'Account';
+  const displayName = [user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.email || 'Account';
+  const initial = (displayName[0] ?? 'U').toUpperCase();
 
   return (
     <>

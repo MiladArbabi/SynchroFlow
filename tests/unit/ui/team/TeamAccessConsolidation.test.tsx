@@ -42,6 +42,10 @@ jest.mock('api/permissions', () => ({
 let mockRole = 'owner';
 let mockShopId = 7;
 let mockSchedule: any;
+let mockActivity: any[] = [];
+let mockActivityHasMore = false;
+let mockDetailUnavailable = false;
+let mockMembers: any[] | null = null;
 
 const mockUpdateRole = jest.fn();
 const mockRevokeMember = jest.fn();
@@ -89,7 +93,7 @@ jest.mock('components/AddSeatsModal', () => ({
 jest.mock('pages/members/useMembers', () => ({
   useMembers: () => ({
     data: {
-      members: [
+      members: mockMembers ?? [
         {
           user_id: 1, first_name: 'Shop Owner',
           email: 'owner@example.test', role: 'owner',
@@ -114,7 +118,8 @@ jest.mock('pages/members/useMembers', () => ({
     mutate: mockCreateMember, reset: jest.fn(),
   }),
   useMemberDetail: () => ({
-    data: {
+    isError: mockDetailUnavailable,
+    data: mockDetailUnavailable ? undefined : {
       identity: {
         user_id: 9, first_name: 'Alex', last_name: null,
         email: 'alex@example.test', role: 'operator',
@@ -124,7 +129,10 @@ jest.mock('pages/members/useMembers', () => ({
         uph_30d: null, accuracy_30d_pct: null,
         exception_count_30d: 0, scan_source_mix: {},
       },
-      recent_activity: [],
+      recent_activity: mockActivity,
+      recent_activity_has_more: mockActivityHasMore,
+      cost_and_shift: { hourly_cost: 14.5, display_hidden: false },
+      notes: null,
     },
   }),
   usePatchMemberDetail: () => ({ mutate: jest.fn() }),
@@ -148,6 +156,10 @@ beforeEach(() => {
   mockRole = 'owner';
   mockShopId = 7;
   mockOperationsAllowed = true;
+  mockActivity = [];
+  mockActivityHasMore = false;
+  mockDetailUnavailable = false;
+  mockMembers = null;
   mockGetAccess.mockReset();
   mockSetAccess.mockReset();
   mockGetPermissions.mockReset();
@@ -366,12 +378,13 @@ describe('Consolidated Team access management', () => {
       name: /role permissions/i,
     }));
 
+    fireEvent.click(await screen.findByRole('button', { name: /warehouse/i }));
     await screen.findByText('Scan picks');
 
+    expect(screen.getByLabelText('Scan picks: Owner Granted')).toBeInTheDocument();
     const switches = screen.getAllByRole('switch');
-    expect(switches[0]).toBeDisabled();
-
-    fireEvent.click(switches[2]);
+    expect(switches).toHaveLength(2);
+    fireEvent.click(switches[1]);
 
     fireEvent.click(screen.getByRole('button', {
       name: /save 1 change/i,
@@ -394,11 +407,13 @@ describe('Consolidated Team access management', () => {
       name: /role permissions/i,
     }));
 
+    fireEvent.click(await screen.findByRole('button', { name: /warehouse/i }));
     await screen.findByText('Scan picks');
 
-    for (const control of screen.getAllByRole('switch')) {
-      expect(control).toBeDisabled();
-    }
+    expect(screen.queryAllByRole('switch')).toHaveLength(0);
+    expect(screen.getByLabelText('Scan picks: Owner Granted')).toBeInTheDocument();
+    expect(screen.getByLabelText('Scan picks: Admin Granted')).toBeInTheDocument();
+    expect(screen.getByLabelText('Scan picks: Operator Granted')).toBeInTheDocument();
 
     expect(mockUpdatePermissions).not.toHaveBeenCalled();
   });
@@ -470,10 +485,11 @@ describe('Final Team mutation contracts', () => {
       name: /role permissions/i,
     }));
 
+    fireEvent.click(await screen.findByRole('button', { name: /warehouse/i }));
     await screen.findByText('Scan picks');
 
+    fireEvent.click(screen.getAllByRole('switch')[0]);
     fireEvent.click(screen.getAllByRole('switch')[1]);
-    fireEvent.click(screen.getAllByRole('switch')[2]);
 
     mockUpdatePermissions.mockResolvedValueOnce({
       applied: 1,
@@ -510,9 +526,9 @@ describe('Final Team mutation contracts', () => {
 
     const switches = screen.getAllByRole('switch');
 
-    expect(switches[1]).not.toBeChecked();
-    expect(switches[2]).toBeChecked();
-    expect(switches[2]).toBeDisabled();
+    expect(switches).toHaveLength(1);
+    expect(switches[0]).not.toBeChecked();
+    expect(screen.getByLabelText('Scan picks: Operator Granted')).toBeInTheDocument();
 
     expect(screen.queryByRole('button', {
       name: /save 2 changes/i,
@@ -598,5 +614,237 @@ describe('TM-08: session isolation', () => {
     expect(screen.getByRole('checkbox', {
       name: 'Problem Center access for Alex',
     })).not.toBeChecked();
+  });
+});
+
+
+describe('GH-1381 Team identity and UX regression contract', () => {
+  it('C15: Team journey removes redundant shell and descriptive headings', () => {
+    show();
+    expect(screen.queryByText('Shop Settings')).not.toBeInTheDocument();
+    expect(screen.queryByText(/manage your team and their access/i)).not.toBeInTheDocument();
+  });
+
+  it('B1: synthetic Shopify authentication emails are never names or visible contact details', () => {
+    mockMembers = [
+      { user_id: 9, first_name: null, last_name: null, email: 'shopify-install+123@lasyncro.internal', role: 'owner', member_since: '2026-01-01' },
+    ];
+    show();
+    expect(screen.queryByText('shopify-install+123@lasyncro.internal')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /view.*store owner.*details/i })).toBeInTheDocument();
+  });
+
+  it('TM-D01: member details are discoverable through a keyboard-accessible link', () => {
+    show();
+    expect(screen.getByRole('link', { name: /view.*alex|alex.*details/i })).toHaveAttribute('href', '/team/9');
+  });
+
+  it('C01/C02: missing names fall back consistently and detail navigation has an explicit chevron', () => {
+    mockMembers = [
+      { user_id: 9, first_name: null, last_name: null, email: 'alex@example.test', role: 'operator', member_since: '2026-01-01' },
+    ];
+    show();
+    expect(screen.getByRole('link', { name: /view.*alex@example\.test.*details/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /view.*alex@example\.test.*details/i })).toBeInTheDocument();
+  });
+
+  it('TM-D01: detail retains hourly cost within Labour cost & private notes', () => {
+    show('/team/9');
+    expect(screen.getByText('Labour cost & private notes')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('14.5')).toBeInTheDocument();
+  });
+
+  it('TM-D01: activity is presented as expandable recorded activity', () => {
+    show('/team/9');
+    expect(screen.getByText('Recent activity')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /view.*activity|activity.*details/i })).toBeInTheDocument();
+  });
+
+  it('TM-D02: access refresh is a labelled icon-only control', async () => {
+    show();
+    const refresh = await screen.findByRole('button', { name: /refresh access/i });
+    expect(refresh).toHaveAttribute('aria-label', expect.stringMatching(/refresh access/i));
+    expect(refresh.textContent?.trim()).toBe('');
+  });
+
+  it('C15/C16: permission tab has no redundant section copy and role headings are persistent', async () => {
+    show();
+    fireEvent.click(screen.getByRole('tab', { name: /role permissions/i }));
+    expect(await screen.findByRole('button', { name: /warehouse/i })).toBeInTheDocument();
+    expect(screen.queryByText(/configure which actions each role can perform/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId('permission-role-headings')).toHaveStyle({ position: 'sticky' });
+  });
+
+  it('TM-D05: permission workflow groups are collapsed initially', async () => {
+    show();
+    fireEvent.click(screen.getByRole('tab', { name: /role permissions/i }));
+    expect(await screen.findByRole('button', { name: /warehouse/i })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('switch', { name: /scan picks/i })).not.toBeInTheDocument();
+  });
+});
+
+
+describe('GH-1381 RED completion behavioral regressions', () => {
+  it('discloses actual recorded batch activity and preserves its data', async () => {
+    mockActivity = [{ pick_batch_id: 'test-batch-1', pick_claimed_at: '2026-04-14T09:00:00Z',
+      pick_completed_at: '2026-04-14T09:10:00Z', units_picked: 7, total_units: 9,
+      duration_seconds: 600, exception_count: 2 }];
+    show('/team/9');
+    const inspect = screen.getByRole('button', { name: /view.*activity|activity.*details/i });
+    fireEvent.click(inspect);
+    expect(await screen.findByText('7/9')).toBeInTheDocument();
+    expect(screen.getByText(/2 exceptions/i)).toBeInTheDocument();
+    expect(screen.queryByText('test-batch-1')).not.toBeInTheDocument();
+  });
+
+  it('distinguishes unavailable member activity from a successful empty result', () => {
+    mockDetailUnavailable = true;
+    show('/team/9');
+    expect(screen.getByText(/activity.*unavailable|unable to load.*activity/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no (recorded )?(batch )?activity yet/i)).not.toBeInTheDocument();
+  });
+
+  it('shows immutable effective grants as read-only rather than disabled switches', async () => {
+    show();
+    fireEvent.click(screen.getByRole('tab', { name: /role permissions/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /warehouse/i }));
+    const row = (await screen.findByText('Scan picks')).parentElement!.parentElement!;
+    expect(within(row).queryByRole('switch', { name: /owner/i })).not.toBeInTheDocument();
+    expect(within(row).getByText(/granted|allowed/i)).toBeInTheDocument();
+  });
+
+  it('reconciles an explicit access refresh with the authoritative result', async () => {
+    show();
+    const toggle = await screen.findByRole('checkbox', { name: 'Problem Center access for Alex' });
+    expect(toggle).not.toBeChecked();
+    mockGetAccess.mockResolvedValueOnce({ data: { members: [{ user_id: 9, grant_id: 'grant' }] } });
+    fireEvent.click(screen.getByRole('button', { name: /refresh access/i }));
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(mockSetAccess).not.toHaveBeenCalled();
+  });
+
+  it('keeps access writes disabled after refresh failure until a successful reconciliation', async () => {
+    show();
+    const toggle = await screen.findByRole('checkbox', { name: 'Problem Center access for Alex' });
+    mockGetAccess.mockRejectedValueOnce(new Error('synthetic unavailable'));
+    fireEvent.click(screen.getByRole('button', { name: /refresh access/i }));
+    expect(await screen.findByText(/unable to read problem center access/i)).toBeInTheDocument();
+    expect(toggle).toBeDisabled();
+    fireEvent.click(toggle);
+    expect(mockSetAccess).not.toHaveBeenCalled();
+  });
+});
+
+describe('GH-1381 recorded activity completeness', () => {
+  it('B2: changing filters clears stale rows while authoritative results load', async () => {
+    mockActivity = [{ pick_batch_id: 'old-batch', pick_claimed_at: '2026-04-14T09:00:00Z',
+      pick_completed_at: '2026-04-14T09:10:00Z', units_picked: 7, total_units: 9,
+      duration_seconds: 600, exception_count: 2 }];
+    show('/team/9');
+    fireEvent.click(screen.getByRole('button', { name: /view.*activity/i }));
+    expect(await screen.findByText('7/9')).toBeInTheDocument();
+    let release!: (value: any) => void;
+    mockGetAccess.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    fireEvent.change(await screen.findByRole('searchbox', { name: /search activity/i }), { target: { value: 'stow' } });
+    await waitFor(() => expect(mockGetAccess).toHaveBeenCalled());
+    expect(screen.queryByText('7/9')).not.toBeInTheDocument();
+    await act(async () => release({ data: { recent_activity: [], recent_activity_has_more: false } }));
+  });
+
+  it('C07-C09: searches, filters and paginates the full authorized activity history', async () => {
+    mockActivity = [];
+    mockActivityHasMore = false;
+    show('/team/9');
+    fireEvent.click(screen.getByRole('button', { name: /view.*activity/i }));
+    fireEvent.change(await screen.findByRole('searchbox', { name: /search activity/i }), { target: { value: 'stow' } });
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /activity category/i }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Warehouse' }));
+    fireEvent.change(screen.getByLabelText(/from date/i), { target: { value: '2026-04-01' } });
+    fireEvent.change(screen.getByLabelText(/to date/i), { target: { value: '2026-04-30' } });
+    await waitFor(() => expect(mockGetAccess).toHaveBeenCalledWith(
+      '/api/v1/members/9',
+      expect.objectContaining({
+        params: expect.objectContaining({
+          activity_search: 'stow',
+          activity_category: 'Warehouse',
+          activity_from: '2026-04-01',
+          activity_to: '2026-04-30',
+          activity_page: 0,
+        }),
+      }),
+    ));
+  });
+
+  it('distinguishes a successful empty activity history from an unavailable result', async () => {
+    mockActivity = [];
+    show('/team/9');
+    fireEvent.click(screen.getByRole('button', { name: /view.*activity|activity.*details/i }));
+    expect(await screen.findByText(/no (recorded )?(batch )?activity yet/i)).toBeInTheDocument();
+    expect(screen.queryByText(/activity.*unavailable|unable to load.*activity/i)).not.toBeInTheDocument();
+  });
+
+  it('allows inspection of recorded activity beyond the initial ten entries', async () => {
+    mockActivity = Array.from({ length: 12 }, (_, index) => ({
+      pick_batch_id: `batch-${index}`, pick_claimed_at: '2026-04-14T09:00:00Z',
+      pick_completed_at: '2026-04-14T09:10:00Z', units_picked: 100 + index,
+      total_units: 200, duration_seconds: 600, exception_count: 0,
+    }));
+    const allActivity = mockActivity;
+    mockActivity = allActivity.slice(0, 10);
+    mockActivityHasMore = true;
+    mockGetAccess.mockResolvedValueOnce({ data: { recent_activity: allActivity.slice(10), recent_activity_has_more: false } });
+    show('/team/9');
+    fireEvent.click(screen.getByRole('button', { name: /view.*activity|activity.*details/i }));
+    const seen = new Set<string>();
+    for (let page = 0; page < 3; page++) {
+      for (const value of ['100/200', '111/200']) {
+        if (screen.queryByText(value)) seen.add(value);
+      }
+      if (seen.size === 2) break;
+      const next = screen.queryByRole('button', { name: /next page|next/i });
+      if (!next || next.hasAttribute('disabled')) break;
+      fireEvent.click(next);
+      await waitFor(() => expect(screen.getByText('111/200')).toBeInTheDocument());
+    }
+    expect([...seen].sort()).toEqual(['100/200', '111/200']);
+  });
+});
+
+describe('GH-1381 recorded activity session isolation', () => {
+  it('does not expose a late activity page after changing shops', async () => {
+    mockActivity = [{ pick_batch_id: 'first', pick_claimed_at: '2026-04-14T09:00:00Z',
+      pick_completed_at: '2026-04-14T09:10:00Z', units_picked: 1, total_units: 1,
+      duration_seconds: 600, exception_count: 0 }];
+    mockActivityHasMore = true;
+    let release!: (value: any) => void;
+    mockGetAccess.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    mockGetAccess.mockResolvedValue({ data: { recent_activity: [], recent_activity_has_more: false } });
+    const view = show('/team/9');
+    fireEvent.click(screen.getByRole('button', { name: /view.*activity/i }));
+    fireEvent.click(screen.getByRole('button', { name: /next page/i }));
+    await waitFor(() => expect(mockGetAccess).toHaveBeenCalled());
+    mockShopId = 99;
+    view.rerender(<MemoryRouter initialEntries={['/team/9']}><Routes>
+      <Route path="/team/:userId" element={<MemberDetailPage />} />
+    </Routes></MemoryRouter>);
+    await act(async () => release({ data: { recent_activity: [{ pick_batch_id: 'stale',
+      pick_claimed_at: '2026-04-14T09:00:00Z', units_picked: 987, total_units: 999,
+      duration_seconds: 1, exception_count: 0 }], recent_activity_has_more: false } }));
+    expect(screen.queryByText('987/999')).not.toBeInTheDocument();
+  });
+});
+
+describe('GH-1381 activity page errors', () => {
+  it('reports an invalid later page as unavailable instead of an empty history', async () => {
+    mockActivity = [{ pick_batch_id: 'first', pick_claimed_at: '2026-04-14T09:00:00Z',
+      pick_completed_at: '2026-04-14T09:10:00Z', units_picked: 1, total_units: 1,
+      duration_seconds: 600, exception_count: 0 }];
+    mockActivityHasMore = true;
+    mockGetAccess.mockResolvedValueOnce({ data: {} });
+    show('/team/9');
+    fireEvent.click(screen.getByRole('button', { name: /view.*activity/i }));
+    fireEvent.click(screen.getByRole('button', { name: /next page/i }));
+    expect(await screen.findByText(/activity unavailable/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no recorded activity yet/i)).not.toBeInTheDocument();
   });
 });

@@ -80,15 +80,22 @@ Continue with **Understand Shopify sync** for the current sync-status behavior.
 
 | Connection state | What to do |
 | --- | --- |
-| **Connected** | Nothing. |
+| **Connected** | No action is normally needed. If you need to restore the connection, select **Reconnect Shopify**. |
 | **Refreshing** or **Reconnecting** | Wait; the status updates by itself. |
 | **Connection unconfirmed** | LaSyncro could not confirm your Shopify connection, and Shopify operations are unavailable. Select **Reconnect Shopify**. |
 | **Authorization required** | Select **Reconnect Shopify** to renew authorization. |
 | **Uninstall verification unresolved** | Synchronization is paused. The store owner reconnects Shopify. |
 | **Not installed** or **Uninstalled** | Install or reinstall LaSyncro from the Shopify App Store. |
 
-**Reconnect Shopify** opens Shopify authorization for the same store. It is available only if you have permission to manage the connection.
+**Reconnect Shopify** opens Shopify authorization for the same store, including when the status shows **Connected**. It is available only if you have permission to manage the connection. Reconnecting starts a fresh synchronization after authorization.
 
 ## Who can open LaSyncro from Shopify Admin
 
 Only the verified Shopify store owner can open LaSyncro from Shopify Admin. Team members sign in with their LaSyncro email and password; ask your store owner for an invitation.
+
+
+## Disconnect or reinstall
+
+The store owner can select **Disconnect Shopify** in **Settings → Connections** and confirm the store. Uninstalling stops synchronization. Shopify normally requests deletion of store data after 48 hours; this is not a deletion completion deadline. If the result cannot be confirmed, check the connection status and follow the recovery instructions before trying again.
+
+Reinstall from the Shopify App Store. Before store data is erased, the existing workspace can be resumed. After erasure, erased data is not restored and a new workspace is created. If you need help, contact [LaSyncro support](mailto:contact@lasyncro.com).

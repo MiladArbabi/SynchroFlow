@@ -32,6 +32,9 @@ jest.mock('lifecycle/useOnboardingReadiness', () => ({
 jest.mock('api/axiosConfig', () => ({
   axiosInstance: {
     get: jest.fn((url: string) => {
+      if (url === '/api/v1/lifecycle') {
+        return Promise.resolve({ data: { phase: 'FT_MINUS_ONE' } });
+      }
       if (url.includes('/lifecycle/ft2/evaluate')) {
         return Promise.resolve({
           data: { eligible: true },

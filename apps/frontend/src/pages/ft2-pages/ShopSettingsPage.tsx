@@ -32,6 +32,7 @@ import AlertsSettingsPanel          from '../alerts/AlertsSettingsPanel';
 import { SettingsPageWrapper }      from './ShopSettingsShared';
 import { SettingsShellHeader } from './SettingsShellHeader';
 import ShopifyConnectionsSettings from './ShopifyConnectionsSettings';
+import PersonalAccountSettings from './PersonalAccountSettings';
 
 export default function ShopSettingsPage() {
   return (
@@ -40,6 +41,7 @@ export default function ShopSettingsPage() {
 
       <Routes>
         <Route path="/"              element={<ShopSettingsGeneralPage />}   />
+        <Route path="/account"       element={<PersonalAccountSettings />} />
         <Route path="/carriers"      element={<ShopSettingsCarriersPage />}  />
         <Route path="/warehouse"     element={<ShopSettingsWarehousePage />} />
         <Route path="/finance"       element={<ShopSettingsFinancePage />}   />

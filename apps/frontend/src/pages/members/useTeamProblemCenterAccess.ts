@@ -27,6 +27,7 @@ export function useTeamProblemCenterAccess(
   const [grants, setGrants] = useState<Map<number, boolean>>(new Map());
   const [fresh, setFresh] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -46,6 +47,7 @@ export function useTeamProblemCenterAccess(
     if (!current()) return false;
     const token = ++sequence.current;
     setFresh(false);
+    setRefreshing(true);
 
     try {
       const { data } = await axiosInstance.get(
@@ -74,6 +76,8 @@ export function useTeamProblemCenterAccess(
         setError('Unable to read Problem Center access. Refresh access before making changes.');
       }
       return false;
+    } finally {
+      if (current() && token === sequence.current) setRefreshing(false);
     }
   }, [current, generation]);
 
@@ -126,5 +130,5 @@ export function useTeamProblemCenterAccess(
     }
   };
 
-  return { visible, enabled, grants, fresh, busy, error, success, refresh, change };
+  return { visible, enabled, grants, fresh, busy: busy || refreshing, error, success, refresh, change };
 }

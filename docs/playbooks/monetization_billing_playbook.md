@@ -5469,6 +5469,44 @@ on a later grant; masked by effective tier-floor access).
 
 ---
 
+### 37.9 Narrow metadata authority exception — interrupted Shopify trial (F4 A2 / F4-D01)
+
+**State:** IMPLEMENTED + LOCALLY VERIFIED. Not production-certified.
+
+Ledger `metadata` is diagnostic-only everywhere EXCEPT one versioned key on one transition shape:
+
+```json
+{ "trial_interruption": { "version": 1, "installation_id": 0, "installation_epoch": 0, "trial_ends_at": "ISO-8601" } }
+```
+
+**Producer (sole).** `handleAppUninstalled` (the verified backend uninstall fence) passes the
+uninstalled installation id to `forceDowngradeShopToStarter`, which — under the per-shop
+transition lock and an authoritative reread — records the binding on the actual
+`growth/trialing/shopify -> starter/canceled/shopify` transition
+(`source=shopify_force_downgrade`, `reason=app_uninstalled_no_grace_remaining`). No binding when the
+locked state does not qualify, the deadline is not future, or the installation is ambiguous. No
+caller-supplied binding is accepted; the grace-sweep downgrade never produces one.
+
+**Consumer (sole).** `applyShopifyBillingState` restores Growth/trialing through
+`transitionShopSubscription` only when ALL hold under lock: affirmative no-paid-plan provider
+observation (provider failure throws and is never a no-plan observation); current state
+`starter/canceled/shopify`; the binding sits on the LATEST ledger transition for the shop and
+parses strictly; retained `trial_ends_at` equals the bound deadline exactly and is still future;
+the bound installation is active and its epoch is bound epoch + 1; no unresolved uninstall hold, no
+outstanding erasure, no recorded shop erasure. The deadline is never restarted, extended or
+reconstructed (restoration writes no `trial_ends_at`). Paid authority wins; anything missing,
+malformed, stale, expired or ambiguous fails closed.
+
+**Safeguards.** The binding is supporting evidence, never a grant. Erasure deletes the ledger
+rows carrying it; post-erasure trial eligibility stays "none" pending owner policy (L2.9). No
+schema change.
+
+**Lock order.** credential rotation -> tenant/uninstall-hold guard -> erasure interlock -> commercial
+transition lock (91002). The OAuth callback takes the provider observation BEFORE any lock, then
+revalidates local tier/status/deadline/period under the locks; a moved local state rolls the attempt
+back (provider stamp included) and re-observes (max 3). The database does not make the external
+Shopify observation fresh.
+
 ## 38. Provider Plan / Price Mapping Integrity — `BILL-ENTITLEMENT-01` / `P0-B3` (implemented + locally verified 2026-09-08)
 
 §37 proved that every authoritative write goes through one service and leaves
@@ -6000,3 +6038,18 @@ Production recertification still requires:
 
 **Parent.** `BILL-ENTITLEMENT-01` / `P0-B` Commercial State Integrity remains
 **OPEN**.
+
+### F4 delivery authority decisions D08–D11 (owner ratified)
+
+- **D08:** Reuse existing notification occurrence persistence and commercial locking if evidence lifetime is sufficient. Otherwise propose the smallest justified evolution of existing persistence for owner approval.
+- **D09:** Guarantee reminder eligibility at final delivery preflight. Accept the in-flight provider race; never perform external provider I/O under commercial locks.
+- **D10:** Emit reminder analytics on a best-effort basis after durable accepted-delivery finalization. Do not introduce exactly-once analytics infrastructure.
+- **D11:** Respect existing notification preferences, channel gates and quiet hours. Expiry feedback remains available through the existing billing UI.
+
+### F4-D12 — reminder milestone persistence contract (owner ratified)
+
+A database-enforced identity must be unique per shop, original trial deadline and reminder milestone. Its evidence survives user and membership deletion and eligible uninstall/reinstall restoring the original trial, and is removed by authoritative shop privacy erasure. Recipient-specific occurrences and existing delivery execution remain authoritative for dispatch. Recorded, pending, cancelled, failed and accepted outcomes must be distinguishable. Preserve tenant isolation, RLS, existing foreign keys and notification contracts, D08–D11 and frozen A2. The exact schema and regression contract require review before migration or implementation; no historical backfill is authorized.
+
+### F4-D12 — approved schema and planning semantics
+
+Owner approved the proposed `notification_trial_milestones` schema, composite tenant foreign key, partial unique index, RLS requirements and guarded rollback. A recorded milestone with no previously planned delivery remains eligible for planning within its original reminder window. Once delivery has been planned, no automatic reissue to another recipient is permitted, including after recipient deletion. Recipient deletion must deterministically cancel a pending milestone without overwriting an accepted outcome. Accepted outcomes are immutable. Schema-only migration and disposable verification are authorized; no historical backfill or production service implementation is authorized at this stage.

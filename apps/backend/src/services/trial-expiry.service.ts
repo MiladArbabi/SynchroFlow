@@ -24,7 +24,9 @@ import { getTierConfig } from '@lasyncro/backend-core/config/tiers.js';
 import { modulesForTier, flagsForTier } from '@lasyncro/commercial-policy';
 import { EntitlementRevocationService } from './entitlement-revocation.service.js';
 import { EntitlementsService } from '@lasyncro/backend-core/services/entitlements.service.js';
-import { sendTrialExpiryEmail, sendTrialReminderEmail } from './email/email.service.js';
+import { lockTrialAuthority, planTrialReminder, resolveTrialOwner, trialLifecycleEligible } from './trialReminder.service.js';
+import { createNotificationOccurrenceInTransaction } from './notifications/notificationOccurrence.service.js';
+import { planNotificationDeliveriesInTransaction } from './notifications/notificationDeliveryPlanner.service.js';
 import { captureEvent } from '../utils/analytics.js';
 import { transitionShopSubscription } from './billing/subscriptionTransition.service.js';
 
@@ -109,7 +111,7 @@ async function downgradeTrialShop(shopId: number, trialEndsAt: Date): Promise<bo
     }));
 
     await EntitlementsService.applyFromCommercialGrant(trx, starterRows);
-    return true;
+    return transition.transitionId;
   });
 
   if (!applied) return false;
@@ -128,78 +130,39 @@ console.log('[trial-expiry] shop downgraded to starter', { shopId });
     },
   });
 
-  // 4. Send expiry email — non-fatal
+  // Persist the expiry notice through the normal preference-aware delivery path.
   try {
-    const user = await withTenant(shopId, (trx) =>
-      trx('users')
-        .where({ shop_id: shopId })
-        .orderBy('created_at', 'asc')
-        .first('email', 'first_name')
-    );
-
-    if (user) {
-      await sendTrialExpiryEmail({ toEmail: user.email, firstName: user.first_name ?? 'there' });
-    }
+    await withTenant(shopId, async (trx) => {
+      await lockTrialAuthority(trx, shopId);
+      if (!await trialLifecycleEligible(trx, shopId)) return;
+      const subscription = await trx('shop_subscriptions').where({ shop_id: shopId }).first('tier', 'status');
+      if (subscription?.tier !== 'starter' || subscription?.status !== 'active') return;
+      const owner = await resolveTrialOwner(trx, shopId);
+      if (!owner) return;
+      const occurrence = await createNotificationOccurrenceInTransaction(trx, {
+        shopId, userId: owner.userId, conditionKey: 'trial_reminder', sourceType: 'trial_expiry', sourceId: applied,
+        occurrenceKey: `trial-expired:${trialEndsAt.toISOString()}`, sourceFingerprint: trialEndsAt.toISOString(),
+        title: 'Your Growth trial has ended', message: 'Your shop is now on the free Basic plan.',
+        context: { trial_ends_at: trialEndsAt.toISOString() },
+      });
+      if (occurrence.status === 'created') await planNotificationDeliveriesInTransaction(trx, occurrence.notification, { verifiedEmailAvailable: true });
+    });
   } catch (err) {
-    console.error('[trial-expiry] expiry email failed (non-fatal)', { shopId, err });
+    console.error('[trial-expiry] expiry notification failed (non-fatal)', { shopId, err });
   }
 
   return true;
 }
 
-/**
- * Send D-3 and D-1 reminder emails to shops approaching trial expiry.
- */
+/** Plan each eligible opportunity atomically under lifecycle and commercial authority. */
 async function sendTrialReminders(): Promise<void> {
-  const now = new Date();
-  const tenantResult = await systemQuery(
-    db.raw('SELECT * FROM public.list_trialing_tenants()')
-  );
-  const trialingTenants: Array<{ shop_id: number; trial_ends_at: Date }> =
-    tenantResult.rows;
-
-  for (const daysLeft of [3, 1]) {
-    const windowStart = new Date(now.getTime() + (daysLeft - 1) * 24 * 60 * 60 * 1000);
-    const windowEnd = new Date(now.getTime() + daysLeft * 24 * 60 * 60 * 1000);
-
-    const shops = trialingTenants.filter((row) => {
-      const endsAt = new Date(row.trial_ends_at);
-      return endsAt >= windowStart && endsAt <= windowEnd;
-    });
-
-    for (const row of shops) {
-      try {
-        const user = await withTenant(row.shop_id, (trx) =>
-          trx('users')
-            .where({ shop_id: row.shop_id })
-            .orderBy('created_at', 'asc')
-            .first('email', 'first_name')
-        );
-
-        if (user) {
-          await sendTrialReminderEmail({
-            toEmail: user.email,
-            firstName: user.first_name ?? 'there',
-            daysLeft,
-            trialEndsAt: row.trial_ends_at,
-          });
-          console.log('[trial-expiry] reminder sent', { shopId: row.shop_id, daysLeft });
-
-          /**
-           * PH-03: trial_reminder_sent — fires per shop per reminder window.
-           * Tells PostHog which shops received reminders vs converted.
-           */
-          captureEvent({
-            shopId: row.shop_id,
-            event: 'trial_reminder_sent',
-            properties: {
-              days_left: daysLeft,
-            },
-          });
-        }
-      } catch (err) {
-        console.error('[trial-expiry] reminder email failed (non-fatal)', { shopId: row.shop_id, daysLeft, err });
-      }
+  const tenantResult = await systemQuery(db.raw('SELECT * FROM public.list_trialing_tenants()'));
+  for (const row of tenantResult.rows as Array<{ shop_id: number; trial_ends_at: Date }>) {
+    try {
+      await runWithTenantContext(row.shop_id, () => withTenant(row.shop_id, trx =>
+        planTrialReminder(trx, row.shop_id, new Date(row.trial_ends_at))));
+    } catch (err) {
+      console.error('[trial-expiry] reminder planning failed (isolated)', { shopId: row.shop_id, err });
     }
   }
 }

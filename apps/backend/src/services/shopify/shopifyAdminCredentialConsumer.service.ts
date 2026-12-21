@@ -11,6 +11,7 @@ import { lockShopifyAdminCredentialRotation, readShopifyAdminCredential } from '
 import { hasUnresolvedShopifyDisconnect, SHOPIFY_DISCONNECT_ATTEMPTS } from './shopifyDisconnectAttempt.repository.js';
 import {
   hasUnresolvedShopifyUninstallVerification,
+  lockShopifyUninstallHoldGuard,
   SHOPIFY_UNINSTALL_VERIFICATIONS,
 } from './shopifyUninstallVerification.repository.js';
 
@@ -27,6 +28,8 @@ async function consumerResult(
 ): Promise<ShopifyAdminCredentialConsumerResult> {
   if (current.kind !== 'READY') return { kind: current.kind };
   const installation = await withTenant(shopId, async trx => {
+    await lockShopifyAdminCredentialRotation(trx, shopId);
+    await lockShopifyUninstallHoldGuard(trx, shopId);
     const row = await trx('shopify_app_installations as installation')
       .join('shopify_admin_credentials as credential', function () {
         this.on('credential.installation_id', '=', 'installation.id')
@@ -120,9 +123,8 @@ export async function resolveShopifyAdminCredentialForConsumer(
     });
     if (completion.kind === 'STALE_RESULT') return consumerResult(input.shopId, completion.current);
     if (completion.kind !== 'ROTATED') return { kind: 'REAUTH_REQUIRED' };
-    return { kind: 'READY', accessToken: provider.credentials.accessToken,
-      installationId: resolution.installationId, shopDomain: resolution.shopDomain,
-      generation: String(completion.generation) };
+    return consumerResult(input.shopId, { kind: 'READY', accessToken: provider.credentials.accessToken,
+      installationId: resolution.installationId, generation: String(completion.generation) });
   }
 
   const completion = await settleShopifyAdminCredentialRotation({

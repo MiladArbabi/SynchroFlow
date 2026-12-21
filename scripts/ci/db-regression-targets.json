@@ -356,24 +356,53 @@
       "step": "Run GH-1068 reconnect executor regressions with real principals",
       "commands": [
         [
+          "npx",
+          "--no-install",
+          "jest",
+          "--selectProjects",
+          "backend-legacy",
+          "--runInBand",
+          "--watchman=false",
+          "--testPathPatterns",
+          "(tests/unit/backend/permissions/permission\\-labels\\-1381\\.test\\.ts|tests/unit/backend/shopify/founder\\-profile\\-presentation\\.test\\.ts)$"
+        ],
+        [
           "npm",
           "run",
           "test:integration",
           "--",
           "--testPathPatterns",
-          "gh1068-t3-reconnect-executor|gh1068-t3-reconnect-fresh-sync|gh1068-t3-reconnect-reset-auth-boundary|gh1068-t3b-durable-sync-dispatch|gh1068-t2-sync-status-races|gh979-shopify-disconnect|auth-tenant-01\\.db"
+          "gh1068-t3-reconnect-executor|gh1068-t3-reconnect-fresh-sync|gh1068-t3-reconnect-reset-auth-boundary|gh1068-t3b-durable-sync-dispatch|gh1068-t2-sync-status-races|gh979-shopify-disconnect|auth-tenant-01\\.db|(tests/integration/auth/auth\\-identity\\-contract\\.test\\.ts|tests/integration/lifecycle/c1\\-executor\\-session\\-scope\\.test\\.ts|tests/integration/members/founder\\-analytics\\.test\\.ts|tests/integration/members/member\\-activity\\.test\\.ts|tests/integration/members/member\\-failure\\-isolation\\.test\\.ts|tests/integration/members/member\\-seat\\-commercial\\-enforcement\\.test\\.ts|tests/integration/shopify\\-launch\\-identity\\-red\\.test\\.ts)$"
+        ],
+        [
+          "npm",
+          "run",
+          "test:integration",
+          "--",
+          "--testPathPatterns",
+          "(tests/integration/founder\\-profile\\-http\\.test\\.ts)$"
         ]
       ],
       "domain": "shopify-connection",
       "layer": "L4",
       "sources": [
+        "tests/integration/auth/auth-identity-contract.test.ts",
         "tests/integration/auth/auth-tenant-01.db.test.ts",
+        "tests/integration/founder-profile-http.test.ts",
+        "tests/integration/lifecycle/c1-executor-session-scope.test.ts",
         "tests/integration/lifecycle/gh1068-t2-sync-status-races.test.ts",
         "tests/integration/lifecycle/gh1068-t3-reconnect-executor.test.ts",
         "tests/integration/lifecycle/gh1068-t3-reconnect-fresh-sync.test.ts",
         "tests/integration/lifecycle/gh1068-t3-reconnect-reset-auth-boundary.test.ts",
         "tests/integration/lifecycle/gh1068-t3b-durable-sync-dispatch.test.ts",
-        "tests/integration/shopify/gh979-shopify-disconnect.test.ts"
+        "tests/integration/members/founder-analytics.test.ts",
+        "tests/integration/members/member-activity.test.ts",
+        "tests/integration/members/member-failure-isolation.test.ts",
+        "tests/integration/members/member-seat-commercial-enforcement.test.ts",
+        "tests/integration/shopify-launch-identity-red.test.ts",
+        "tests/integration/shopify/gh979-shopify-disconnect.test.ts",
+        "tests/unit/backend/permissions/permission-labels-1381.test.ts",
+        "tests/unit/backend/shopify/founder-profile-presentation.test.ts"
       ],
       "consumers": [],
       "consumerEvidence": {},
@@ -607,7 +636,7 @@
           "test:integration",
           "--",
           "--testPathPatterns",
-          "(wms/(pack-commercial-b1-order-metering|pack-recovery-certification|problem-bin-registration)|orders/inventory-outcome-attribution|overview/business-pulse-revenue-semantics|webhooks/webhook-redelivery-gh1224|shopify/order-update-receipt-recovery|shopify/order-updated-webhook-activation)\\.test\\.ts$"
+          "(wms/(pack-commercial-b1-order-metering|pack-recovery-certification|problem-bin-registration)|orders/inventory-outcome-attribution|overview/business-pulse-revenue-semantics|webhooks/webhook-redelivery-gh1224|shopify/order-update-receipt-recovery|shopify/order-updated-webhook-activation)\\.test\\.ts$|(tests/integration/shopify/order\\-amendment\\-commercial\\-reconciliation\\.test\\.ts|tests/integration/shopify/order\\-amendment\\-follow\\-up\\.test\\.ts|tests/integration/wms/order\\-amendment\\-after\\-shipment\\.test\\.ts)$"
         ]
       ],
       "domain": "cross-domain",
@@ -615,9 +644,12 @@
       "sources": [
         "tests/integration/orders/inventory-outcome-attribution.test.ts",
         "tests/integration/overview/business-pulse-revenue-semantics.test.ts",
+        "tests/integration/shopify/order-amendment-commercial-reconciliation.test.ts",
+        "tests/integration/shopify/order-amendment-follow-up.test.ts",
         "tests/integration/shopify/order-update-receipt-recovery.test.ts",
         "tests/integration/shopify/order-updated-webhook-activation.test.ts",
         "tests/integration/webhooks/webhook-redelivery-gh1224.test.ts",
+        "tests/integration/wms/order-amendment-after-shipment.test.ts",
         "tests/integration/wms/pack-commercial-b1-order-metering.test.ts",
         "tests/integration/wms/pack-recovery-certification.test.ts",
         "tests/integration/wms/problem-bin-registration.test.ts",
@@ -632,7 +664,9 @@
       "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
       "fixtureDependencies": [
         "../wms/pick-assign-sf-01.fixture",
-        "./pick-assign-sf-01.fixture"
+        "./pick-assign-sf-01.fixture",
+        "./order-amendment.fixture",
+        "../shopify/order-amendment.fixture"
       ]
     },
     "opening-inventory-cutover": {
@@ -1006,16 +1040,40 @@
     "Run GH-1068 reconnect executor regressions with real principals": [
       {
         "projects": [
+          "backend-legacy"
+        ],
+        "tests": [
+          "tests/unit/backend/permissions/permission-labels-1381.test.ts",
+          "tests/unit/backend/shopify/founder-profile-presentation.test.ts"
+        ]
+      },
+      {
+        "projects": [
           "backend-integration"
         ],
         "tests": [
+          "tests/integration/auth/auth-identity-contract.test.ts",
           "tests/integration/auth/auth-tenant-01.db.test.ts",
+          "tests/integration/lifecycle/c1-executor-session-scope.test.ts",
           "tests/integration/lifecycle/gh1068-t2-sync-status-races.test.ts",
           "tests/integration/lifecycle/gh1068-t3-reconnect-executor.test.ts",
           "tests/integration/lifecycle/gh1068-t3-reconnect-fresh-sync.test.ts",
           "tests/integration/lifecycle/gh1068-t3-reconnect-reset-auth-boundary.test.ts",
           "tests/integration/lifecycle/gh1068-t3b-durable-sync-dispatch.test.ts",
+          "tests/integration/members/founder-analytics.test.ts",
+          "tests/integration/members/member-activity.test.ts",
+          "tests/integration/members/member-failure-isolation.test.ts",
+          "tests/integration/members/member-seat-commercial-enforcement.test.ts",
+          "tests/integration/shopify-launch-identity-red.test.ts",
           "tests/integration/shopify/gh979-shopify-disconnect.test.ts"
+        ]
+      },
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/founder-profile-http.test.ts"
         ]
       }
     ],
@@ -1180,9 +1238,12 @@
         "tests": [
           "tests/integration/orders/inventory-outcome-attribution.test.ts",
           "tests/integration/overview/business-pulse-revenue-semantics.test.ts",
+          "tests/integration/shopify/order-amendment-commercial-reconciliation.test.ts",
+          "tests/integration/shopify/order-amendment-follow-up.test.ts",
           "tests/integration/shopify/order-update-receipt-recovery.test.ts",
           "tests/integration/shopify/order-updated-webhook-activation.test.ts",
           "tests/integration/webhooks/webhook-redelivery-gh1224.test.ts",
+          "tests/integration/wms/order-amendment-after-shipment.test.ts",
           "tests/integration/wms/pack-commercial-b1-order-metering.test.ts",
           "tests/integration/wms/pack-recovery-certification.test.ts",
           "tests/integration/wms/problem-bin-registration.test.ts"
@@ -1208,7 +1269,8 @@
           "backend-legacy"
         ],
         "tests": [
-          "tests/unit/backend/workers/execution-privacy-erased-1076.test.ts"
+          "tests/unit/backend/workers/execution-privacy-erased-1076.test.ts",
+          "tests/unit/backend/alerts/notification-eligibility-1147.test.ts"
         ]
       }
     ],
@@ -1224,6 +1286,48 @@
           "tests/integration/shopify/shopify-privacy-lifecycle-1076.test.ts",
           "tests/integration/shopify/shopify-privacy-notification-1076.test.ts",
           "tests/integration/shopify/shopify-privacy-completion-1076.test.ts"
+        ]
+      },
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/auth/personal-account-erasure-gh979.test.ts",
+          "tests/integration/shopify/admin-uninstall-privacy-authority.test.ts",
+          "tests/integration/shopify/billing-reinstall-contract.test.ts",
+          "tests/integration/shopify/c1-correction-regression.test.ts",
+          "tests/integration/shopify/c1-shop-row-serialization.test.ts",
+          "tests/integration/shopify/c1-uninstall-hold-regression.test.ts",
+          "tests/integration/shopify/post-erasure-reinstall.test.ts"
+        ]
+      },
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/billing/f4-trial-expiry-authority.test.ts",
+          "tests/integration/billing/f4-trial-reminder-behavior.test.ts",
+          "tests/integration/billing/f4-trial-reminder-red.test.ts",
+          "tests/integration/shopify/f4-milestone-lifecycle.test.ts",
+          "tests/integration/shopify/f4-trial-reminder-shopify.test.ts"
+        ]
+      },
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/shopify/c2-erasure-interlock.test.ts"
+        ]
+      },
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/billing/f4-milestone-schema.test.ts"
         ]
       }
     ],
@@ -1392,7 +1496,7 @@
     "Run GH-1068 reconnect executor regressions with real principals": {
       "domain": "shopify-connection",
       "layer": "L4",
-      "protectedContract": "reconnect principal boundary",
+      "protectedContract": "reconnect principal boundary; launch identity, founder presentation and team authorization",
       "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
       "fixtureDependencies": [
         "./shopify-sync-authority.fixture"
@@ -1484,7 +1588,9 @@
       "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
       "fixtureDependencies": [
         "../wms/pick-assign-sf-01.fixture",
-        "./pick-assign-sf-01.fixture"
+        "./pick-assign-sf-01.fixture",
+        "./order-amendment.fixture",
+        "../shopify/order-amendment.fixture"
       ],
       "releaseApplicable": true
     },
@@ -1499,17 +1605,19 @@
     "Run Shopify privacy erased-worker regression": {
       "domain": "shopify-privacy",
       "layer": "L1",
-      "protectedContract": "erased-shop execution ACK without retry",
+      "protectedContract": "erased-shop execution ACK without retry; trial notification eligibility",
       "requiredEnvironment": "node",
       "fixtureDependencies": [],
       "releaseApplicable": true
     },
     "Run Shopify privacy lifecycle and erasure integration": {
       "domain": "shopify-privacy",
-      "layer": "L2",
-      "protectedContract": "tenant-bound receipts, redaction, erasure and epoch fences",
-      "requiredEnvironment": "postgres",
-      "fixtureDependencies": [],
+      "layer": "L4",
+      "protectedContract": "tenant-bound receipts, redaction, erasure, reinstall interlocks, personal erasure and trial authority",
+      "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
+      "fixtureDependencies": [
+        "./reinstall-harness"
+      ],
       "releaseApplicable": true
     },
     "Run location and spatial integrity regressions": {

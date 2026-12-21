@@ -2,6 +2,7 @@ import axios from 'axios';
 import type { Knex } from 'knex';
 import { setTenantContext, systemTransaction } from '@lasyncro/backend-core/db.js';
 import { ShopifyOAuthAcquisitionError } from './shopifyOAuthAcquisition.service.js';
+import { claimPostErasureOwnership } from './shopifyPostErasureReinstall.service.js';
 
 /**
  * SF-L2-SHOPIFY-LAUNCH-IDENTITY-001 — online founder authentication.
@@ -9,8 +10,8 @@ import { ShopifyOAuthAcquisitionError } from './shopifyOAuthAcquisition.service.
  * The online (per-user) grant proves WHO authorized a Shopify launch. It never
  * replaces, refreshes or touches the shop's offline background credential.
  * The online access token is discarded here; only the verified identity and
- * its validity window leave this module. Nothing here creates or changes a
- * user, membership, role or permission.
+ * its validity window leave this module. The only account or membership this
+ * creates is the owner of an erased shop, for an already verified founder (F1).
  */
 
 export interface ShopifyAssociatedUser {
@@ -18,6 +19,9 @@ export interface ShopifyAssociatedUser {
   accountOwner: boolean;
   collaborator: boolean;
   emailVerified: boolean;
+  firstName?: string | null;
+  lastName?: string | null;
+  email?: string | null;
 }
 
 export interface ShopifyOnlineIdentity {
@@ -56,8 +60,12 @@ export async function acquireShopifyOnlineIdentity(
     throw new ShopifyOAuthAcquisitionError('TOKEN_EXCHANGE_FAILURE',
       { message: 'Shopify online grant omitted a verifiable associated user' }, 'DEFINITIVE_NO_ISSUANCE');
   }
+  const value = (input: unknown) => typeof input === 'string' && input.trim() && input.trim().length <= 255 ? input.trim() : null;
+  const email = value(u.email);
   return {
-    user: { id: u.id, accountOwner: u.account_owner, collaborator: u.collaborator, emailVerified: u.email_verified },
+    user: { id: u.id, accountOwner: u.account_owner, collaborator: u.collaborator, emailVerified: u.email_verified,
+      firstName: value(u.first_name), lastName: value(u.last_name),
+      email: u.email_verified && email && /^[^\s@]+@[^\s@]+$/.test(email) ? email : null },
     verifiedUntil: new Date(Date.now() + expiresIn * 1000),
   };
 }
@@ -105,6 +113,18 @@ export async function authenticateShopifyFounder(input: {
       return { kind: 'DENIED', reason: 'NOT_VERIFIED_ACCOUNT_OWNER', shopId };
     }
 
+    // F1 S4: membership and binding commit together, or neither does.
+    await claimPostErasureOwnership(trx, shopId, shopDomain);
+
+    const updatePresentation = async (founderId: number) => {
+      const updates: Record<string, string> = {};
+      if (user.firstName) updates.display_first_name = user.firstName;
+      if (user.lastName) updates.display_last_name = user.lastName;
+      if (user.email) updates.display_email = user.email;
+      if (Object.keys(updates).length) await trx('shop_founder_identity')
+        .where({ shop_id: shopId, founder_user_id: founderId, shopify_user_id: user.id }).update(updates);
+    };
+
     const existing = await trx('shop_founder_identity').where({ shop_id: shopId }).forUpdate().first();
     if (existing) {
       if (String(existing.shopify_user_id) !== String(user.id)) {
@@ -113,9 +133,9 @@ export async function authenticateShopifyFounder(input: {
       const active = await trx('shop_memberships')
         .where({ shop_id: shopId, user_id: existing.founder_user_id, role: 'owner' })
         .whereNull('revoked_at').first('id');
-      return active
-        ? { kind: 'AUTHENTICATED', shopId, userId: Number(existing.founder_user_id) }
-        : { kind: 'DENIED', reason: 'FOUNDER_MEMBERSHIP_INACTIVE', shopId };
+      if (!active) return { kind: 'DENIED', reason: 'FOUNDER_MEMBERSHIP_INACTIVE', shopId };
+      await updatePresentation(Number(existing.founder_user_id));
+      return { kind: 'AUTHENTICATED', shopId, userId: Number(existing.founder_user_id) };
     }
 
     // First binding: exactly one active owner, and only the App Store founding
@@ -146,6 +166,7 @@ export async function authenticateShopifyFounder(input: {
       || String(bound.shopify_user_id) !== String(user.id)) {
       return { kind: 'DENIED', reason: 'FOUNDER_MISMATCH', shopId };
     }
+    await updatePresentation(founderUserId);
     return { kind: 'AUTHENTICATED', shopId, userId: founderUserId };
   });
 }

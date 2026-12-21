@@ -5,6 +5,7 @@ import { decrypt } from '../../security/encryption.service.js';
 import { normalizeAndValidateShopifyGrantedScopes } from './shopifyScopes.js';
 import type { ShopifyOAuthAcquisition } from './shopifyOAuthAcquisition.service.js';
 import { executeShopifyReconnectFinalizer } from './shopifyReconnectExecutor.db.js';
+import { hasOutstandingShopErasure, hasUnresolvedShopifyUninstallVerification, lockShopifyUninstallHoldGuard } from './shopifyUninstallVerification.repository.js';
 import { hasUnresolvedShopifyDisconnect } from './shopifyDisconnectAttempt.repository.js';
 import {
   readShopifyAdminCredential,
@@ -73,8 +74,15 @@ function resolveCurrent(
 export async function resolveShopifyAdminCredential(
   input: Input,
 ): Promise<ShopifyAdminCredentialResolution> {
-  const current = await withTenant(input.shopId, async trx =>
-    resolveCurrent(await readShopifyAdminCredential(trx, input.shopId), input.now));
+  const current = await withTenant(input.shopId, async trx => {
+    await lockShopifyAdminCredentialRotation(trx, input.shopId);
+    await lockShopifyUninstallHoldGuard(trx, input.shopId);
+    const credential = await readShopifyAdminCredential(trx, input.shopId);
+    if (credential && await hasUnresolvedShopifyUninstallVerification(trx, input.shopId, credential.installation_id)) {
+      return { kind: 'REAUTH_REQUIRED' } as const;
+    }
+    return resolveCurrent(credential, input.now);
+  });
   return current ?? claimShopifyAdminCredentialRotation(input);
 }
 
@@ -84,6 +92,7 @@ export async function claimShopifyAdminCredentialRotation(
 ): Promise<ShopifyAdminCredentialResolution> {
   return withTenant(shopId, async trx => {
     await lockShopifyAdminCredentialRotation(trx, shopId);
+    await lockShopifyUninstallHoldGuard(trx, shopId);
     const credential = await trx('shopify_admin_credentials as credential')
       .join('shopify_app_installations as installation', function () {
         this.on('installation.id', '=', 'credential.installation_id')
@@ -92,6 +101,9 @@ export async function claimShopifyAdminCredentialRotation(
       .select('credential.*', 'installation.shop_domain')
       .where('credential.shop_id', shopId).whereNull('installation.uninstalled_at')
       .first<ShopifyAdminCredentialRow & { shop_domain: string }>();
+    if (credential && await hasUnresolvedShopifyUninstallVerification(trx, shopId, credential.installation_id)) {
+      return { kind: 'REAUTH_REQUIRED' };
+    }
     const current = resolveCurrent(credential, now);
     if (current) return current;
     // GH-979 C: under this lock, an unresolved disconnect intent forbids any
@@ -143,7 +155,8 @@ async function staleRotationResult(
 ): Promise<Extract<ShopifyAdminCredentialCompletion, { kind: 'STALE_RESULT' }>> {
   const current = await readShopifyAdminCredential(trx, shopId);
   let authority: CurrentAuthority;
-  if (!current || current.credential_state === 'REAUTH_REQUIRED') {
+  if (!current || current.credential_state === 'REAUTH_REQUIRED'
+    || await hasUnresolvedShopifyUninstallVerification(trx, shopId, current.installation_id)) {
     authority = { kind: 'REAUTH_REQUIRED' };
   } else if (current.rejected_generation != null
     && String(current.rejected_generation) === String(current.credential_generation)) {
@@ -165,12 +178,16 @@ export async function finalizeShopifyAdminCredentialRotation(
 ): Promise<ShopifyAdminCredentialCompletion> {
   return withTenant(input.shopId, async trx => {
     await lockShopifyAdminCredentialRotation(trx, input.shopId);
+    await lockShopifyUninstallHoldGuard(trx, input.shopId);
     const credential = await readShopifyAdminCredential(trx, input.shopId, input.installationId);
     if (!ownsRotation(credential, input)) return staleRotationResult(trx, input);
     const credentials = { ...input.credentials,
       grantedScopes: normalizeAndValidateShopifyGrantedScopes(input.credentials.grantedScopes) };
     const generation = await replaceOwnedShopifyAdminCredentials(trx, credential, input, credentials);
     if (generation === undefined) return staleRotationResult(trx, input);
+    if (await hasUnresolvedShopifyUninstallVerification(trx, input.shopId, input.installationId)) {
+      return { kind: 'REAUTH_REQUIRED', generation };
+    }
     return { kind: 'ROTATED', generation };
   });
 }
@@ -181,6 +198,7 @@ export async function settleShopifyAdminCredentialRotation(
 ): Promise<ShopifyAdminCredentialCompletion> {
   return withTenant(input.shopId, async trx => {
     await lockShopifyAdminCredentialRotation(trx, input.shopId);
+    await lockShopifyUninstallHoldGuard(trx, input.shopId);
     const credential = await readShopifyAdminCredential(trx, input.shopId, input.installationId);
     if (!ownsRotation(credential, input)) return staleRotationResult(trx, input);
     if (input.outcome.kind === 'REAUTH_REQUIRED') {
@@ -208,7 +226,7 @@ export type ShopifyAdminCredentialReconnectPreparation =
   | ShopifyAdminCredentialReconnectPrepared
   | { kind: 'FIRST_INSTALL' }
   | { kind: 'LEGACY_BOOTSTRAP_EXISTING_INSTALLATION'; installationId: number }
-  | { kind: 'REFRESH_IN_PROGRESS' | 'RETRYABLE' };
+  | { kind: 'REFRESH_IN_PROGRESS' | 'RETRYABLE' | 'APP_STORE_ACTIVE_INSTALLATION' | 'ERASURE_OUTSTANDING' };
 
 type ReconnectInput = ShopifyAdminCredentialReconnectOwner & { now: Date };
 
@@ -219,13 +237,17 @@ function liveProviderLease(credential: ShopifyAdminCredentialRow, now: Date): bo
 
 /** One locked classification/fence. Provider HTTP is never executed here. */
 async function prepareReconnectTransaction(
-  input: { shopId: number; shopDomain: string; now: Date },
+  input: { shopId: number; shopDomain: string; now: Date; appStoreOffline?: boolean },
 ): Promise<ShopifyAdminCredentialReconnectPreparation> {
   return withTenant(input.shopId, async trx => {
+    // C2.1: answer at once during a running erasure, which holds T2, then decide under T2.
+    if (await hasOutstandingShopErasure(trx, input.shopId, input.shopDomain)) return { kind: 'ERASURE_OUTSTANDING' };
     await lockShopifyAdminCredentialRotation(trx, input.shopId);
+    if (await hasOutstandingShopErasure(trx, input.shopId, input.shopDomain)) return { kind: 'ERASURE_OUTSTANDING' };
     const { installation, credential } = await readShopifyAdminReconnectAuthority(
       trx, input.shopId, input.shopDomain);
     if (!installation) return { kind: 'FIRST_INSTALL' };
+    if (input.appStoreOffline && installation.uninstalled_at === null) return { kind: 'APP_STORE_ACTIVE_INSTALLATION' };
     if (!credential) return {
       kind: 'LEGACY_BOOTSTRAP_EXISTING_INSTALLATION', installationId: installation.id,
     };
@@ -251,7 +273,7 @@ async function prepareReconnectTransaction(
 
 /** The committed fence precedes acquisition; no prior-credential refresh is attempted. */
 export async function prepareShopifyAdminCredentialReconnect(
-  input: { shopId: number; shopDomain: string; now: Date },
+  input: { shopId: number; shopDomain: string; now: Date; appStoreOffline?: boolean },
 ): Promise<ShopifyAdminCredentialReconnectPreparation> {
   return prepareReconnectTransaction(input);
 }

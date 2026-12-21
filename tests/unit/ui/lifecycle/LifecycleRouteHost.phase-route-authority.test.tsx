@@ -31,6 +31,9 @@ jest.mock('pages/problem-center/useProblemCenterAccess', () => ({useProblemCente
 jest.mock('pages/ft2-pages/ProblemCenterPage', () => ({__esModule: true, default: () => <div data-testid="problem-page" />}));
 jest.mock('pages/ft2-pages/ProductsFT2Page', () => ({__esModule: true, default: () => <div data-testid="inventory-page" />}));
 
+jest.mock('pages/ft2-pages/ShopSettingsPage', () => ({ __esModule: true, default: () => <div data-testid="settings-page" /> }));
+jest.mock('pages/ft2-pages/SettingsModalShell', () => ({ __esModule: true, default: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
+
 function WarehouseLocationProbe() {
   const { pathname, search, hash, state } = useLocation();
   return <output data-testid="warehouse-location">{JSON.stringify({pathname, search, hash, state})}</output>;
@@ -102,4 +105,11 @@ describe('Warehouse canonical route host', () => {
     render(<MemoryRouter initialEntries={[{pathname: from, search: '?task=1', hash: '#focus', state: {source: 'external'}}]}><LifecycleRouteHost /><WarehouseLocationProbe /></MemoryRouter>);
     await waitFor(() => expect(screen.getByTestId('warehouse-location')).toHaveTextContent(JSON.stringify({pathname, search: '?task=1', hash: '#focus', state: {source: 'external'}})));
   });
+});
+
+
+test.each(['FT_MINUS_ONE', 'FT0', 'FT1_READY', 'FT2_READY'])('personal account remains reachable during %s', async phase => {
+  mockPhase = phase;
+  renderOrders('/settings/account');
+  expect(await screen.findByTestId('settings-page')).toBeInTheDocument();
 });

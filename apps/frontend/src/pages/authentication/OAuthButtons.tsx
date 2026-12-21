@@ -1,13 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 // apps/frontend/src/pages/authentication/OAuthButtons.tsx
 //
-// AUTH-001/002: email/password entry divider.
-//
-// COMPLIANCE NOTE (Shopify 2.3.1):
-// Shopify CTA removed — App Store install is the only path that connects
-// a store while the listing is unpublished. See ConnectStorePage.tsx and
-// WelcomePage.tsx for the interim "install from App Store" messaging.
-// Restore once VITE_SHOPIFY_APP_STORE_URL points at the approved listing.
+// Login continuation and registration email divider.
 //
 import React from 'react';
 import Button from '@mui/material/Button';
@@ -45,7 +39,21 @@ function GoogleIcon() {
 }
 
 export default function OAuthButtons({ mode }: OAuthButtonsProps) {
-  if (mode === 'login') return null;
+  if (mode === 'login') {
+    return (
+      <Button
+        component="a"
+        href="https://admin.shopify.com/apps/lasyncro"
+        fullWidth
+        size="large"
+        variant="outlined"
+        startIcon={<ShopifyIcon />}
+        sx={{ color: 'var(--ink)', borderColor: 'var(--rule)', fontWeight: 700 }}
+      >
+        Continue with Shopify
+      </Button>
+    );
+  }
   return (
     <Stack spacing={1.5} width="100%">
       <Stack direction="row" alignItems="center" spacing={1.5} sx={{ py: 0.5 }}>

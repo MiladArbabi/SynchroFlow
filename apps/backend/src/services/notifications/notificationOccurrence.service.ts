@@ -59,11 +59,13 @@ export type CreateNotificationOccurrenceInput = {
   conditionKey: string;
   sourceType: string;
   sourceId?: string | null;
+  trialMilestoneId?: string;
   occurrenceKey: string;
   sourceFingerprint: string;
   title: string;
   message: string;
   context?: Record<string, unknown>;
+  actionOverride?: { route: string; label: string };
 };
 
 function assertNonEmpty(value: unknown, field: string): string {
@@ -174,13 +176,16 @@ export async function createNotificationOccurrenceInTransaction(
       condition_key: eligibility.condition.key,
       source_type: sourceType,
       source_id: input.sourceId ?? null,
+      ...(input.trialMilestoneId
+        ? { trial_milestone_id: input.trialMilestoneId }
+        : {}),
       occurrence_key: occurrenceKey,
       source_fingerprint: sourceFingerprint,
       urgency: eligibility.condition.urgency,
       title,
       message,
       context_json: JSON.stringify(input.context ?? {}),
-      action_json: JSON.stringify(eligibility.condition.action),
+      action_json: JSON.stringify(input.actionOverride ?? eligibility.condition.action),
       read_at: null,
       clicked_at: null,
     })

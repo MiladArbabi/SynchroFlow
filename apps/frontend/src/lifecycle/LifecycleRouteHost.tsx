@@ -144,6 +144,18 @@ export function LifecycleRouteHost() {
     ts: performance.now(),
   }); */
 
+  // Personal Account is independent of shop lifecycle and commercial access.
+  // Only this route is admitted here; shop settings retain their phase gates.
+  if (!isBooting && phase !== 'FT2_READY' && location.pathname === '/settings/account') {
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <Routes>
+          <Route path="/settings/*" element={<SettingsModalShell returnLocation={backgroundLocation}><ShopSettingsPage /></SettingsModalShell>} />
+        </Routes>
+      </Suspense>
+    );
+  }
+
   // FT0 must be checked BEFORE FT_MINUS_ONE.
   // After OAuth, phase briefly stays FT_MINUS_ONE on the client
   // until polling catches up. Checking FT0 first ensures SyncAnimationPage

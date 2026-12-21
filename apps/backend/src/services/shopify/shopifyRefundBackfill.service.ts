@@ -20,6 +20,9 @@
  */
 
 import { withTenant } from '@lasyncro/backend-core/db.js';
+import { lockShopifyAdminCredentialRotation } from './shopifyAdminCredential.repository.js';
+import { lockShopifyUninstallHoldGuard } from './shopifyUninstallVerification.repository.js';
+import { assertActiveExecutionAuthority } from './shopifyIntegrationStatus.service.js';
 import { resolveShopifyAdminCredentialForConsumer } from './shopifyAdminCredentialConsumer.service.js';
 import { createShopifyGraphQLClient } from './shopifyClient.service.js';
 
@@ -113,8 +116,11 @@ export async function backfillShopifyRefunds(shopId: number): Promise<{
         );
 
         try {
-          await withTenant(shopId, (trx) =>
-            trx('domain_events').insert({
+          await withTenant(shopId, async trx => {
+            await lockShopifyAdminCredentialRotation(trx, shopId);
+            await lockShopifyUninstallHoldGuard(trx, shopId);
+            await assertActiveExecutionAuthority(trx, shopId, credential);
+            await trx('domain_events').insert({
               shop_id: shopId,
               event_type: 'refunds/create',
               event_payload: {
@@ -126,8 +132,8 @@ export async function backfillShopifyRefunds(shopId: number): Promise<{
               event_time: new Date(refund.createdAt),
               event_version: 1,
               external_event_id: externalEventId,
-            })
-          );
+            });
+          });
 
           processed++;
 
@@ -146,6 +152,7 @@ export async function backfillShopifyRefunds(shopId: number): Promise<{
         }
       }
     } catch (err) {
+      if (err instanceof Error && ['SHOPIFY_UNINSTALL_VERIFICATION_UNRESOLVED', 'SHOPIFY_SYNC_STALE_AUTHORITY'].includes(err.message)) throw err;
       console.error('[REFUND_BACKFILL_ORDER_FAILED]', {
         shopId,
         external_order_id,

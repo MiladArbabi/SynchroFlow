@@ -33,7 +33,13 @@ const OPERATOR_IDENTITY = {
 // RED-E: entitlement + health inputs are configurable so the commercial and
 // health banner conditions can be exercised. Defaults keep every banner off,
 // exactly as the original cases in this file were written.
-type MockEntitlements = { trialEndsAt: string | null; tier: string };
+type MockEntitlements = {
+  trialEndsAt: string | null;
+  tier: string;
+  shopId?: number;
+  subscriptionStatus?: string;
+  trialExpiry?: { transitionId: string; expiredAt: string };
+};
 let mockEntitlements: MockEntitlements = { trialEndsAt: null, tier: 'growth' };
 let mockSystemHealthData: { status: string; snapshot?: { lag_seconds: number } } | null = null;
 
@@ -107,7 +113,16 @@ const DAY = 24 * 60 * 60 * 1000;
 /** Existing trial-banner eligibility: an active trial end date. */
 const ACTIVE_TRIAL: MockEntitlements = { trialEndsAt: new Date(Date.now() + 5 * DAY).toISOString(), tier: 'growth' };
 /** Existing post-trial eligibility: starter, trial ended within the last 7 days. */
-const POST_TRIAL: MockEntitlements = { trialEndsAt: new Date(Date.now() - 2 * DAY).toISOString(), tier: 'starter' };
+const POST_TRIAL: MockEntitlements = {
+  trialEndsAt: null,
+  tier: 'starter',
+  shopId: 1,
+  subscriptionStatus: 'active',
+  trialExpiry: {
+    transitionId: '101',
+    expiredAt: new Date(Date.now() - 2 * DAY).toISOString(),
+  },
+};
 
 function renderAt(path: string) {
   return render(
@@ -335,4 +350,44 @@ describe('GH-1222 A4 — OWNER / ADMIN shell is unchanged on Warehouse routes', 
     expect(screen.getByTestId('sidenav-stub')).toBeInTheDocument();
     expect(screen.getByTestId('page-content')).toBeInTheDocument();
   });
+});
+
+
+describe('F4 — authoritative expiry eligibility', () => {
+  beforeEach(() => {
+    mockRole = 'owner';
+  });
+
+  it.each([
+    ['never-trialed Basic', { trialExpiry: undefined }],
+    ['paid activation', { tier: 'core' }],
+    ['cancellation', { subscriptionStatus: 'canceled' }],
+    ['missing workspace', { shopId: undefined }],
+    ['expired visibility window', {
+      trialExpiry: {
+        transitionId: '101',
+        expiredAt: new Date(Date.now() - 8 * DAY).toISOString(),
+      },
+    }],
+    ['future expiry', {
+      trialExpiry: {
+        transitionId: '101',
+        expiredAt: new Date(Date.now() + DAY).toISOString(),
+      },
+    }],
+  ] as const)('suppresses feedback for %s', (_label, overrides) => {
+    mockEntitlements = { ...POST_TRIAL, ...overrides };
+    renderAt('/inventory');
+
+    expect(screen.queryByTestId('post-trial-stub')).toBeNull();
+    expect(screen.getByTestId('page-content')).toBeInTheDocument();
+  });
+});
+
+
+test('operator session control does not expose Account', () => {
+  mockRole = 'operator';
+  render(<MemoryRouter initialEntries={['/warehouse/operations']}><AppLayout><div /></AppLayout></MemoryRouter>);
+  expect(screen.queryByRole('button', { name: 'Account' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Log out' })).toBeInTheDocument();
 });

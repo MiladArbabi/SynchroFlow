@@ -1020,7 +1020,7 @@ describe('SHOP-REVIEW-OAUTH-REGRESSION-162 — OAuth callback (provider-mocked, 
   // GH-979 Reinstall RED Contract v1.0 T1: a provider-rejected prior refresh
   // token must not block a fresh, signed, owner-authorized OAuth grant.
   it.each([
-    ['signed App Store reinstall', 'app_store'],
+    ['identity-first App Store launch then explicit reconnect', 'app_store'],
     ['owner-initiated reconnect', 'reconnect'],
   ] as const)('GH-979 T1: %s with expired access and a rejected prior refresh completes through canonical fencing',
     async (_label, entry) => {
@@ -1053,15 +1053,18 @@ describe('SHOP-REVIEW-OAUTH-REGRESSION-162 — OAuth callback (provider-mocked, 
         expect(install.status).toBe(302);
         const row = await systemQuery(db('integration_oauth_states')
           .where({ platform: 'shopify', shop_domain: fixture.shopDomain }).orderBy('id', 'desc').first());
-        expect(row).toMatchObject({ user_id: fixture.userId, install_source: 'app_store' });
-        state = row.state;
-      } else {
-        const token = issueTestToken({ userId: fixture.userId, shopId: fixture.shopId, roles: ['owner'] });
-        const initiated = await request(app).get('/api/v1/integrations/oauth/initiate')
-          .set('Authorization', `Bearer ${token}`).query({ platform: 'shopify', shop: fixture.shopDomain });
-        expect(initiated.status).toBe(200);
-        state = await readOAuthState(fixture.userId);
+        expect(new URL(String(install.headers.location)).searchParams.getAll('grant_options[]')).toEqual(['per-user']);
+        expect(row).toMatchObject({ user_id: null, purpose: 'online_launch', install_source: 'app_store' });
+        expect(await d07Authority(fixture.shopId)).toEqual(before);
+        expect(await syncDispatchIntents(fixture.shopId)).toEqual(intentsBefore);
       }
+      // Founder identity/session handoff is covered by the launch identity suite.
+      // Exercise the existing authenticated owner reconnect and its full postconditions.
+      const token = issueTestToken({ userId: fixture.userId, shopId: fixture.shopId, roles: ['owner'] });
+      const initiated = await request(app).get('/api/v1/integrations/oauth/initiate')
+        .set('Authorization', `Bearer ${token}`).query({ platform: 'shopify', shop: fixture.shopDomain });
+      expect(initiated.status).toBe(200);
+      state = await readOAuthState(fixture.userId);
 
       const grants = programGh979Grants(fixture.shopDomain, 'gh979-t1-new-access', 'gh979-t1-new-refresh');
 
@@ -1116,7 +1119,7 @@ describe('SHOP-REVIEW-OAUTH-REGRESSION-162 — OAuth callback (provider-mocked, 
   // GH-979 approved regression (#6397441487): the production uninstall/reinstall
   // shape. An UNRESOLVED / AUTHORITY_UNAVAILABLE uninstall receipt is not an
   // owner-disconnect attempt and must not block a fresh signed reinstall.
-  it('GH-979 R55: unresolved uninstall receipt with expired access does not block a signed App Store reinstall', async () => {
+  it('GH-979 R55: unresolved uninstall requires identity-first launch and authorized reconnect', async () => {
     const fixture = await d07Fixture();
     programAxios({ token: tokenOk('gh979-r55-initial-access', FULL_GRANT_STRING, 'gh979-r55-initial-refresh'),
       graphql: graphqlOk(fixture.shopDomain) });
@@ -1148,14 +1151,22 @@ describe('SHOP-REVIEW-OAUTH-REGRESSION-162 — OAuth callback (provider-mocked, 
     expect(install.status).toBe(302);
     const row = await systemQuery(db('integration_oauth_states')
       .where({ platform: 'shopify', shop_domain: fixture.shopDomain }).orderBy('id', 'desc').first());
-    expect(row).toMatchObject({ user_id: fixture.userId, install_source: 'app_store' });
+    expect(new URL(String(install.headers.location)).searchParams.getAll('grant_options[]')).toEqual(['per-user']);
+    expect(row).toMatchObject({ user_id: null, purpose: 'online_launch', install_source: 'app_store' });
+    expect(await d07Authority(fixture.shopId)).toEqual(before);
+    expect(await syncDispatchIntents(fixture.shopId)).toEqual(intentsBefore);
+    const token = issueTestToken({ userId: fixture.userId, shopId: fixture.shopId, roles: ['owner'] });
+    const initiated = await request(app).get('/api/v1/integrations/oauth/initiate')
+      .set('Authorization', `Bearer ${token}`).query({ platform: 'shopify', shop: fixture.shopDomain });
+    expect(initiated.status).toBe(200);
+    const reconnectState = await readOAuthState(fixture.userId);
 
     const grants = programGh979Grants(fixture.shopDomain, 'gh979-r55-new-access', 'gh979-r55-new-refresh');
-    const res = await d07Callback(d07SignedQuery({ code: 'gh979-r55-code', state: row.state,
+    const res = await d07Callback(d07SignedQuery({ code: 'gh979-r55-code', state: reconnectState,
       shop: fixture.shopDomain, timestamp: String(Math.floor(Date.now() / 1000)) }));
     expect(res.status).toBe(302);
     expect(grants).toEqual(['authorization_code']);
-    expect(await oauthStateRows(row.state)).toBe(0);
+    expect(await oauthStateRows(reconnectState)).toBe(0);
     const exposed = JSON.stringify(res.headers) + (res.text ?? '');
     for (const secret of ['gh979-r55-new-access', 'gh979-r55-new-refresh',
       'gh979-r55-initial-access', 'gh979-r55-initial-refresh']) expect(exposed).not.toContain(secret);

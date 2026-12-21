@@ -58,6 +58,7 @@ export default function Login() {
           'authorization_cancelled',
           'connection_failed',
           'connection_in_progress',
+          'erasure_in_progress',
           'outcome_unconfirmed',
           'permissions_required',
         ];

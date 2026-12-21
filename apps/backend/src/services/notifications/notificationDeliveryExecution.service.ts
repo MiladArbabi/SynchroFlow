@@ -7,6 +7,9 @@ import {
   type NotificationPreferences,
 } from './notificationPreferences.js';
 import { resolveQuietHoursDecision } from './notificationQuietHours.service.js';
+import { evaluateNotificationEligibility } from './notificationEligibility.service.js';
+import { lockTrialAuthority, resolveTrialOwner, trialLifecycleEligible, trialWindow } from '../trialReminder.service.js';
+import { captureEvent } from '../../utils/analytics.js';
 
 export const NOTIFICATION_DELIVERY_BATCH_SIZE = 25;
 export const NOTIFICATION_DELIVERY_LEASE_SECONDS = 60;
@@ -98,6 +101,9 @@ type DeliveryContext = {
   title: string;
   message: string;
   action_json: { route: string; label: string } | null;
+  source_type: string;
+  source_id: string | null;
+  trial_milestone_id: string | null;
 };
 
 function conditionSetting(
@@ -199,6 +205,9 @@ async function fetchContext(
       'e.shop_id',
       'e.user_id',
       'e.condition_key',
+      'e.source_type',
+      'e.source_id',
+      'e.trial_milestone_id',
       'e.urgency',
       'e.read_at',
       'e.clicked_at',
@@ -244,7 +253,16 @@ async function cancelDelivery(
     claim_token: null,
     claim_expires_at: null,
   });
+  if (ok) await finalizeTrialMilestone(trx, locator, 'cancelled');
   return ok ? { status: 'cancelled', reason } : { status: 'stale_claim' };
+}
+
+async function finalizeTrialMilestone(trx: Knex.Transaction, locator: NotificationDeliveryLocator, outcome: 'accepted' | 'failed' | 'cancelled'): Promise<void> {
+  const event = await trx('notification_deliveries as d').join('notification_events as e', 'e.id', 'd.notification_event_id')
+    .where({ 'd.id': locator.delivery_id, 'd.channel': 'email', 'e.shop_id': locator.shop_id }).first('e.trial_milestone_id');
+  if (event?.trial_milestone_id) await trx('notification_trial_milestones')
+    .where({ shop_id: locator.shop_id, id: event.trial_milestone_id, outcome: 'pending' })
+    .update({ outcome, updated_at: trx.fn.now() });
 }
 
 async function requeueForLeaseBudget(
@@ -303,6 +321,9 @@ export async function executeClaimedNotificationDelivery(params: {
       previousAttempt: Pick<DeliveryContext, 'attempt_count' | 'last_attempt_at'>;
     }
   > => {
+    const identity = await trx('notification_deliveries as d').join('notification_events as e', 'e.id', 'd.notification_event_id')
+      .where({ 'd.id': params.locator.delivery_id, 'e.shop_id': params.locator.shop_id }).first('e.source_type');
+    if (identity?.source_type === 'trial' || identity?.source_type === 'trial_expiry') await lockTrialAuthority(trx, params.locator.shop_id);
     const context = await fetchContext(trx, params.locator);
     if (!context) return { status: 'not_found' } satisfies ExecuteDeliveryResult;
     if (context.membership_user_id == null || context.revoked_at) {
@@ -312,9 +333,26 @@ export async function executeClaimedNotificationDelivery(params: {
       return cancelDelivery(trx, params.locator, 'channel_disabled');
     }
 
+    if (context.source_type === 'trial' || context.source_type === 'trial_expiry') {
+      const owner = await resolveTrialOwner(trx, context.shop_id);
+      if (!owner || owner.userId !== Number(context.user_id) || !await trialLifecycleEligible(trx, context.shop_id))
+        return cancelDelivery(trx, params.locator, 'trial_authority_changed');
+      const subscription = await trx('shop_subscriptions').where({ shop_id: context.shop_id }).first('tier', 'status', 'trial_ends_at');
+      if (context.source_type === 'trial') {
+        const milestone = await trx('notification_trial_milestones').where({ shop_id: context.shop_id, id: context.trial_milestone_id }).first('trial_deadline', 'milestone_days', 'outcome');
+        const deadline = milestone && new Date(milestone.trial_deadline);
+        if (!milestone || (context.channel === 'email' && milestone.outcome !== 'pending') || !deadline || subscription?.tier !== 'growth' || subscription?.status !== 'trialing' || !subscription.trial_ends_at || new Date(subscription.trial_ends_at).getTime() !== deadline.getTime() || trialWindow(deadline, params.now ?? new Date()) !== Number(milestone.milestone_days))
+          return cancelDelivery(trx, params.locator, 'trial_no_longer_eligible');
+      } else {
+        const latest = await trx('shop_subscription_transitions').where({ shop_id: context.shop_id }).orderBy('id', 'desc').first('id', 'source');
+        if (subscription?.tier !== 'starter' || subscription?.status !== 'active' || !latest || String(latest.id) !== context.source_id || latest.source !== 'trial_expiry_worker')
+          return cancelDelivery(trx, params.locator, 'trial_no_longer_eligible');
+      }
+      context.email = owner.email;
+    }
     const preferences = normalizeNotificationPreferences(context.notification_preferences);
     const condition = getNotificationCondition(context.condition_key);
-    if (!condition) return cancelDelivery(trx, params.locator, 'condition_disabled');
+    if (!condition || ((context.source_type === 'trial' || context.source_type === 'trial_expiry') && !evaluateNotificationEligibility({ conditionKey: context.condition_key, preferences }).eligible)) return cancelDelivery(trx, params.locator, 'condition_disabled');
     if (!channelEnabled(preferences, context.condition_key, context.channel)) {
       return cancelDelivery(trx, params.locator, 'channel_disabled');
     }
@@ -341,7 +379,7 @@ export async function executeClaimedNotificationDelivery(params: {
       timezone: context.timezone,
       preferences,
       urgency: context.urgency,
-      now,
+      now: context.source_type === 'trial' || context.source_type === 'trial_expiry' ? params.now ?? new Date() : now,
     });
     if (!quiet.executable) {
       const ok = await fencedUpdate(trx, params.locator, {
@@ -365,6 +403,7 @@ export async function executeClaimedNotificationDelivery(params: {
         next_attempt_at: null,
       });
 
+      if (ok) await finalizeTrialMilestone(trx, params.locator, 'failed');
       return ok
         ? { status: 'failed', reason: 'retry_exhausted' } satisfies ExecuteDeliveryResult
         : { status: 'stale_claim' } satisfies ExecuteDeliveryResult;
@@ -478,7 +517,7 @@ export async function executeClaimedNotificationDelivery(params: {
     }
   }
 
-  return withTenant(params.locator.shop_id, async (trx) => {
+  const finalized = await withTenant(params.locator.shop_id, async (trx): Promise<ExecuteDeliveryResult> => {
     if (transportResult.kind === 'accepted') {
       const ok = await fencedUpdate(trx, params.locator, {
         status: 'sent',
@@ -489,6 +528,7 @@ export async function executeClaimedNotificationDelivery(params: {
         last_error: null,
         next_attempt_at: null,
       });
+      if (ok) await finalizeTrialMilestone(trx, params.locator, 'accepted');
       return ok ? { status: 'sent' } : { status: 'stale_claim' };
     }
 
@@ -501,6 +541,7 @@ export async function executeClaimedNotificationDelivery(params: {
         claim_token: null,
         claim_expires_at: null,
       });
+      if (ok) await finalizeTrialMilestone(trx, params.locator, 'failed');
       return ok
         ? { status: 'failed', reason: transportResult.terminalReason }
         : { status: 'stale_claim' };
@@ -515,6 +556,7 @@ export async function executeClaimedNotificationDelivery(params: {
         claim_token: null,
         claim_expires_at: null,
       });
+      if (ok) await finalizeTrialMilestone(trx, params.locator, 'failed');
       return ok
         ? { status: 'failed', reason: 'retry_exhausted' }
         : { status: 'stale_claim' };
@@ -531,4 +573,11 @@ export async function executeClaimedNotificationDelivery(params: {
       ? { status: 'queued', reason: 'retryable_failure' }
       : { status: 'stale_claim' };
   });
+  if (finalized.status === 'sent' && context.channel === 'email' && context.trial_milestone_id) {
+    try {
+      const milestone = await withTenant(context.shop_id, trx => trx('notification_trial_milestones').where({ shop_id: context.shop_id, id: context.trial_milestone_id }).first('milestone_days', 'outcome'));
+      if (milestone?.outcome === 'accepted') captureEvent({ shopId: context.shop_id, event: 'trial_reminder_sent', properties: { days_left: Number(milestone.milestone_days) } });
+    } catch (err) { console.error('[trial-reminder] analytics failed', { shopId: context.shop_id, err }); }
+  }
+  return finalized;
 }

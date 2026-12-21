@@ -451,3 +451,34 @@ describe('MON-REM-01B-3 — member seat commercial enforcement', () => {
     expect(await activeNonOwnerSeats(fixture.shopId)).toBe(3);
   });
 });
+
+describe('GH-1381 Team member shop-scoped lifecycle contract', () => {
+  it.each([
+    ['FT_MINUS_ONE', 'FT_MINUS_ONE'],
+    ['FT1', 'FT1'],
+    ['FT2', 'FT2_READY'],
+  ] as const)('new member inherits %s without changing founder identity', async (storedPhase, expectedPhase) => {
+    const fixture = await createFixture({ tier: 'growth' });
+    if (storedPhase !== 'FT_MINUS_ONE') {
+      await withTenant(fixture.shopId, trx => trx('user_lifecycle_snapshot').insert({
+        shop_id: fixture.shopId, user_id: fixture.ownerId, phase: storedPhase,
+        since: new Date(), last_event_id: crypto.randomUUID(),
+      }));
+    }
+    const email = `lifecycle-${crypto.randomUUID()}@test.example`;
+    const created = await invite(fixture.token, email);
+    expect(created.status).toBe(201);
+    const userId = Number(created.body.user_id);
+    const memberToken = issueTestToken({ userId, shopId: fixture.shopId, roles: ['operator'], tier: 'growth' });
+    const response = await request(app).get('/api/v1/lifecycle').set('Authorization', `Bearer ${memberToken}`);
+    expect(response.status).toBe(200);
+    expect(response.body.phase).toBe(expectedPhase);
+    const state = await withTenant(fixture.shopId, async trx => ({
+      member: await trx('shop_memberships').where({ shop_id: fixture.shopId, user_id: userId }).first('role'),
+      snapshot: await trx('user_lifecycle_snapshot').where({ shop_id: fixture.shopId }).first('user_id', 'phase'),
+    }));
+    expect(state.member?.role).toBe('operator');
+    if (storedPhase === 'FT_MINUS_ONE') expect(state.snapshot).toBeUndefined();
+    else expect(state.snapshot).toMatchObject({ user_id: fixture.ownerId, phase: storedPhase });
+  });
+});
