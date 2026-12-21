@@ -84,9 +84,12 @@ describe('GH-1068 T2 — sync worker generation fence', () => {
     generation: '4',
   };
 
+  const intentDomainEventId = 37;
+  const executionAuthority = { ...authority, intentDomainEventId };
+
   // GH-1068 T3-B: every sync_jobs message names its exact durable intent.
   const delivery = () => ({
-    content: Buffer.from(JSON.stringify({ integrationId, intentDomainEventId: 37 })),
+    content: Buffer.from(JSON.stringify({ integrationId, intentDomainEventId })),
   });
 
   beforeAll(async () => {
@@ -128,7 +131,7 @@ describe('GH-1068 T2 — sync worker generation fence', () => {
       shopDomain,
       shopId,
       integrationId,
-      authority,
+      executionAuthority,
     );
 
     expect(mockChannel.ack).toHaveBeenCalledTimes(1);
@@ -174,7 +177,7 @@ describe('GH-1068 T2 — sync worker generation fence', () => {
       shopId,
       status: 'FAILED',
       error: 'provider failure',
-      executionAuthority: authority,
+      executionAuthority,
     });
 
     expect(mockChannel.nack).toHaveBeenCalledTimes(1);

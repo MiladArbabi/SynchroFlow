@@ -91,6 +91,7 @@ describe('GH-1068 T3-B — sync worker intent gate', () => {
   const intentDomainEventId = 31;
   const shopDomain = 't3b-worker.myshopify.com';
   const authority = { installationId: 5, shopDomain, generation: '8' };
+  const executionAuthority = { ...authority, intentDomainEventId };
   const delivery = (message: Record<string, unknown> = { integrationId, intentDomainEventId }) =>
     ({ content: Buffer.from(JSON.stringify(message)) });
 
@@ -133,8 +134,8 @@ describe('GH-1068 T3-B — sync worker intent gate', () => {
   it('claims the exact intent under the current authority before launching sync', async () => {
     await processSyncJob(delivery());
     expect(mockClaimCycle).toHaveBeenCalledWith({ integrationId, shopId, intentDomainEventId,
-      executionAuthority: authority });
-    expect(mockSmartSync).toHaveBeenCalledWith('test-token', shopDomain, shopId, integrationId, authority);
+      executionAuthority });
+    expect(mockSmartSync).toHaveBeenCalledWith('test-token', shopDomain, shopId, integrationId, executionAuthority);
     expect(mockClaimCycle.mock.invocationCallOrder[0])
       .toBeLessThan(mockSmartSync.mock.invocationCallOrder[0]);
     expect(mockChannel.ack).toHaveBeenCalledTimes(1);
