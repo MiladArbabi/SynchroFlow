@@ -42,7 +42,8 @@ jest.mock('api-src/services/shopify-sync-orchestrator.service', () => ({
 
 import crypto from 'crypto';
 import request from 'supertest';
-import { withTenant } from '@lasyncro/backend-core/db.js';
+import { setTenantContext, systemTransaction, withTenant } from '@lasyncro/backend-core/db.js';
+import { ensurePostErasureBaseline } from 'api-src/services/shopify/shopifyPostErasureReinstall.service';
 import { transitionShopSubscription } from 'api-src/services/billing/subscriptionTransition.service';
 import {
   admin, app, authorizeState, activeOwners, callback, collaborator, cookieHeader, count, erase,
@@ -462,5 +463,64 @@ describe('G — webhooks arriving between the offline grant and the baseline', (
     expect((await journey(w.domain, w.who)).session).not.toBeNull();
     await expectOneFreshWorkspace(w, w.who);
     expect(await tombstones()).toBe(1);
+  });
+});
+
+describe('H — bootstrap boundary: only the one initial warehouse, only for an eligible erased shop', () => {
+  const NONE = { warehouses: 0, locations: 0, wms: 0, operational: 0, usage: 0, subscriptions: 0 };
+  // Inserted as the fixture role inside the shop's tenant context, so the erased-period fence
+  // sees the new installation period (it refuses the write only while the shop is still erased).
+  const strayWarehouse = (shopId: number, isDefault: boolean) => admin.transaction(async trx => {
+    await trx.raw("SELECT set_config('app.current_tenant', ?, true)", [String(shopId)]);
+    await trx('warehouses').insert({ shop_id: shopId, name: `Stray ${isDefault ? 'default' : 'extra'}`,
+      root_location_code: `WH-${shopId}-${isDefault ? 'ROOT' : 'STRAY'}`, is_default: isDefault, active: true });
+  });
+  const bootstrap = (shopId: number, domain: string) => systemTransaction(async trx => {
+    await setTenantContext(trx, shopId);
+    await ensurePostErasureBaseline(trx, { shopId, shopDomain: domain });
+  });
+
+  /** Erased shop, new installation period active (fence lifted), baseline not yet built, plus one stray warehouse. */
+  const erasedWithStray = async (isDefault: boolean) => {
+    const w = await installedWorkspace();
+    await erase(w);
+    await failingInsert('shop_wms_settings', w.shopId, () => offlineGrantOnly(w));
+    expect(await baselineRows(w.shopId)).toEqual(NONE);
+    await strayWarehouse(w.shopId, isDefault);
+    return w;
+  };
+
+  it('H1 RED: a retained non-default warehouse is never joined by a second, quota-bypassing one', async () => {
+    const w = await erasedWithStray(false);
+    await journey(w.domain, w.who).catch(() => undefined);
+    expect(await baselineRows(w.shopId)).toMatchObject({ warehouses: 1, locations: 0, wms: 0, subscriptions: 0 });
+    expect(await count('warehouses', { shop_id: w.shopId, is_default: true })).toBe(0);
+    await expectOnlyInertPlaceholder(w);
+  });
+
+  it('H2 GUARD: a default warehouse without the rest of the baseline fails closed, adding nothing', async () => {
+    const w = await erasedWithStray(true);
+    await journey(w.domain, w.who).catch(() => undefined);
+    expect(await baselineRows(w.shopId)).toMatchObject({ warehouses: 1, locations: 0, wms: 0, subscriptions: 0 });
+    await expectOnlyInertPlaceholder(w);
+  });
+
+  it('H3 RED: the bootstrap refuses a shop that is not an erased, unclaimed shop', async () => {
+    const w = await installedWorkspace();
+    const before = await baselineRows(w.shopId);
+    await expect(bootstrap(w.shopId, w.domain)).rejects.toThrow('POST_ERASURE_BASELINE_NOT_ELIGIBLE');
+    expect(await baselineRows(w.shopId)).toEqual(before);
+  });
+
+  it('H4 GUARD: an eligible erased shop gets exactly one default warehouse; repeats change nothing', async () => {
+    const w = await installedWorkspace();
+    await erase(w);
+    expect(await baselineRows(w.shopId)).toMatchObject({ warehouses: 0 });
+    await offlineGrantOnly(w);
+    expect(await baselineRows(w.shopId)).toEqual(ONE_BASELINE);
+    await bootstrap(w.shopId, w.domain);
+    await Promise.all([bootstrap(w.shopId, w.domain), bootstrap(w.shopId, w.domain)]);
+    expect(await baselineRows(w.shopId)).toEqual(ONE_BASELINE);
+    expect(await count('warehouses', { shop_id: w.shopId, is_default: true })).toBe(1);
   });
 });

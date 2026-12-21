@@ -3561,3 +3561,21 @@ CI file fingerprints (SHA-256, supersede the registration entry above):
 - `scripts/ci/db-regression-targets.json` — `16060ba4eeb026c818b0e6c3784a6cb10381730fed1cf123a8cbd68a94b63699` (unchanged)
 
 Not verified here: a fresh GitHub Actions run (nothing committed or pushed).
+
+## L2.10 — Release A: commercial contract reconciliation (2026-12-21)
+
+Base HEAD `1b00a6e83911453b70479bb0b152997b1308ad44`; uncommitted. Run `50843505036` (RLS, opening cutover, development) already passed; `50843504923` (UI modules) failed on the two contracts below.
+
+**A — surface parity.** Root cause: the contract still pinned the pre-F4 public copy. Public Basic is the internal `starter` identifier (unchanged); marketing allowance wording changed; the post-trial dialog is no longer a plan comparison. Pricing is now asserted against canonical `PLAN_LIMITS`, `PLAN_PRICING_CENTS` and `PLAN_PROCESSED_ORDER_OVERAGE_CENTS` (price, finite allowance, overage, seats, locations, history, owner-only Basic). The post-trial plan-comparison assertions were replaced by the existing behavioral suite `tests/unit/ui/layouts/PostTrialInterstitial.test.tsx` (7/7); only the no-unlimited / no-priority-support negatives remain.
+
+**B — warehouse bootstrap boundary.** Audit: all three callers of `ensurePostErasureBaseline` (`runPostErasureBaseline`, the install controller repair path, `claimPostErasureOwnership` via `authenticateShopifyFounder`) run under the per-domain `pg_advisory_xact_lock` at READ COMMITTED; the DB already enforces `warehouses_one_default_per_shop_idx`, `(shop_id,name)` and `(shop_id,root_location_code)` uniqueness and the erased-period write fence (`PRIVACY_SHOP_ERASED`); F1 E2/E3/B4 already prove atomicity, repair and concurrent idempotency. Genuinely missing: (1) the function did not itself enforce erased+unclaimed eligibility; (2) a pre-existing non-default warehouse or location was not refused, so a second warehouse could exceed the starter limit of 1. Both added to the service (no new quota mechanism). The contract exception lists the service only while its guards are present (single insert, eligibility, inconsistency, active-installation, default-only); a mutation removing `POST_ERASURE_BASELINE_INCONSISTENT` made the contract fail.
+
+**RED/GREEN.** `post-erasure-reinstall.test.ts` H1 (stray warehouse became a second warehouse: 2 warehouses) and H3 (non-eligible shop resolved) failed before the change; H2 and H4 are guards passing before and after. After: 27/27. Contracts: parity 19/19, seat-location 6/6, all `tests/contract/commercial-*` 16 suites / 487 tests. Backend `tsc --noEmit` 0 errors. Disposable-DB run of 7 shopify reinstall/erasure suites: 92/92, `TEST_DB_CLEANUP_OK`. `git diff --check` clean.
+
+Fingerprints (SHA-256):
+- `apps/backend/src/services/shopify/shopifyPostErasureReinstall.service.ts` — `4d89ccc88c1b76d3ca631b315af28a411ea87cd1e439a0916b6ce2375162f21b` (supersedes the F1 entry)
+- `tests/contract/commercial-surface-parity.contract.test.ts` — `b386b4ec56ccfa5bdbb3afdc2527f0182f2eb21e5e3a08e40be29a0a059a3790`
+- `tests/contract/commercial-seat-location-boundary.contract.test.ts` — `ad8cfadc03e538a59e94c3d07ed37b3744298ea5640f121958a5fd7bb7bea3c7`
+- `tests/integration/shopify/post-erasure-reinstall.test.ts` — `fb76fe99e53fff64d7073c8300bfec68a1037f7833dd6165c7e6867e7726e5d7`
+
+Not verified: a fresh GitHub Actions run (nothing committed or pushed); frontend typecheck not rerun (no frontend source changed).

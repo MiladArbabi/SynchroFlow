@@ -100,10 +100,22 @@ export async function ensurePostErasureBaseline(
   input: { shopId: number; shopDomain: string; timezone?: string | null },
 ): Promise<void> {
   const { shopId, shopDomain, timezone } = input;
-  if ((await flags(trx, shopId))?.has_baseline) return;
+  // Self-enforced eligibility: only an erased shop that nobody has been attached to since.
+  const state = await flags(trx, shopId);
+  if (state?.erased !== true || state.has_members) throw new Error('POST_ERASURE_BASELINE_NOT_ELIGIBLE');
+  if (state.has_baseline) return;
   const installation = await trx('shopify_app_installations')
     .where({ shop_id: shopId, shop_domain: shopDomain }).whereNull('uninstalled_at').first('id');
   if (!installation) throw new Error('SHOPIFY_REPROVISION_REQUIRES_ACTIVE_INSTALLATION');
+
+  // This bootstrap creates the one initial warehouse and nothing else. Any warehouse or
+  // location already present is partial or foreign state: fail closed rather than add a
+  // second warehouse beyond the starter location limit (the starter plan allows one location).
+  const existing = async (table: 'warehouses' | 'warehouse_locations') =>
+    Number((await trx(table).where({ shop_id: shopId }).count({ n: '*' }).first())?.n ?? 0);
+  const warehouseCount = await existing('warehouses');
+  const locationCount = await existing('warehouse_locations');
+  if (warehouseCount > 0 || locationCount > 0) throw new Error('POST_ERASURE_BASELINE_INCONSISTENT');
 
   // Retained shop row: drop the previous merchant's presentation choices.
   await trx('shops').where({ id: shopId }).update({
