@@ -28,11 +28,14 @@ import {
   Settings,
   Truck,
   Users,
+  UserRound,
   Warehouse,
   X,
   type LucideIcon,
 } from 'lucide-react';
 import { SETTINGS_TABS } from './settingsTabs';
+import { useAuth } from 'contexts/AuthContext';
+import { isOperatorAdmitted } from '../../components/ProtectedRoute';
 import { useActivationChecklist } from '../../hooks/useActivationChecklist';
 import {
   SHOPIFY_LOCATION_JOURNEY,
@@ -54,6 +57,7 @@ interface SettingsModalShellProps {
 }
 
 const SETTINGS_ICONS: Record<string, LucideIcon> = {
+  account: UserRound,
   general: Settings,
   carriers: Truck,
   warehouse: Warehouse,
@@ -106,16 +110,20 @@ function SettingsModalSurface({
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [query, setQuery] = useState('');
+  const { user } = useAuth();
 
   const filteredItems = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
+    const admittedItems = user?.role === 'operator'
+      ? SETTINGS_TABS.filter((item) => isOperatorAdmitted(item.path))
+      : SETTINGS_TABS.filter((item) => item.id !== 'account' || user?.role === 'owner');
 
-    if (!normalizedQuery) return SETTINGS_TABS;
+    if (!normalizedQuery) return admittedItems;
 
-    return SETTINGS_TABS.filter((item) =>
+    return admittedItems.filter((item) =>
       item.label.toLowerCase().includes(normalizedQuery)
     );
-  }, [query]);
+  }, [query, user?.role]);
 
   const handleClose = () => {
     if (returnLocation) {
@@ -271,21 +279,6 @@ function SettingsModalSurface({
             </Box>
           </Box>
 
-          <Typography
-            sx={{
-              display: { xs: 'none', sm: 'block' },
-              px: 2,
-              pb: 0.75,
-              fontSize: 10,
-              fontWeight: 600,
-              color: 'var(--ink-4)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.08em',
-            }}
-          >
-            Shop settings
-          </Typography>
-
           <Box
             component="nav"
             aria-label="Settings sections"
@@ -302,8 +295,13 @@ function SettingsModalSurface({
               const active = isActive(item.path);
 
               return (
+                <Box key={item.id}>
+                {(item.id === 'account' || (item.id === filteredItems.find((entry) => entry.id !== 'account')?.id)) && (
+                  <Typography sx={{ display: { xs: 'none', sm: 'block' }, px: 1, pt: item.id === 'account' ? 0 : 1.5, pb: 0.75, fontSize: 10, fontWeight: 600, color: 'var(--ink-4)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                    {item.id === 'account' ? 'Account' : 'Shop settings'}
+                  </Typography>
+                )}
                 <Box
-                  key={item.id}
                   component="button"
                   type="button"
                   title={item.label}
@@ -348,6 +346,7 @@ function SettingsModalSurface({
                   >
                     {item.label}
                   </Typography>
+                </Box>
                 </Box>
               );
             })}

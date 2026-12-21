@@ -19,8 +19,9 @@ import {
   Divider,
   Button,
   Snackbar,
+  Collapse,
 } from '@mui/material';
-import { Lock } from 'lucide-react';
+import { ChevronDown, ChevronRight, Lock } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import {
   getPermissions,
@@ -62,32 +63,32 @@ function DomainGroup({
   onToggle: (action: string, role: Role, granted: boolean) => void;
   isOwner: boolean;
 }) {
+  const [expanded, setExpanded] = useState(false);
   return (
-    <Box sx={{ mb: 3 }}>
-      <Typography
-        variant="caption"
-        fontWeight={700}
-        color="text.secondary"
-        sx={{ textTransform: 'uppercase', letterSpacing: '0.07em', display: 'block', mb: 1 }}
+    <Box sx={{ mb: 1 }}>
+      <Button
+        aria-expanded={expanded}
+        aria-label={`${domain} permissions`}
+        onClick={() => setExpanded(!expanded)}
+        size="small"
+        startIcon={expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+        sx={{
+          width: '100%',
+          justifyContent: 'flex-start',
+          px: 1,
+          py: 0.75,
+          color: 'text.secondary',
+          textTransform: 'none',
+          borderBottom: '1px solid',
+          borderColor: 'divider',
+          borderRadius: 0,
+        }}
       >
-        {domain}
-      </Typography>
-
-      {/* Header row */}
-      <Box sx={{ display: 'flex', alignItems: 'center', mb: 0.5, px: 1 }}>
-        <Box sx={{ flex: 1 }} />
-        {ROLES.map((role) => (
-          <Box key={role} sx={{ width: 80, textAlign: 'center' }}>
-            <Chip
-              label={ROLE_LABELS[role]}
-              size="small"
-              color={ROLE_COLORS[role]}
-              variant="outlined"
-              sx={{ fontSize: 10, height: 20 }}
-            />
-          </Box>
-        ))}
-      </Box>
+        <Typography variant="caption" fontWeight={700} sx={{ letterSpacing: '0.07em' }}>
+          {domain}
+        </Typography>
+      </Button>
+      <Collapse in={expanded} timeout={160} unmountOnExit>
 
       {actions.map((item, idx) => (
         <Box
@@ -106,10 +107,14 @@ function DomainGroup({
             <Typography variant="body2" fontSize={12}>
               {item.label}
             </Typography>
-            {item.permissions.owner.locked && (
-              <Tooltip title="This permission cannot be changed">
-                <Lock size={11} style={{ opacity: 0.4 }} />
+            {item.permissions.owner.locked ? (
+              <Tooltip title="Protected permission: granted or denied by backend authority and cannot be changed here">
+                <Chip icon={<Lock size={10} />} label="Protected" size="small" variant="outlined"
+                  sx={{ height: 18, fontSize: 9, '& .MuiChip-icon': { ml: 0.5 } }} />
               </Tooltip>
+            ) : (
+              <Chip label="Configurable" size="small" variant="outlined"
+                sx={{ height: 18, fontSize: 9, color: 'text.secondary' }} />
             )}
           </Box>
 
@@ -126,36 +131,21 @@ function DomainGroup({
 
             return (
               <Box key={role} sx={{ width: 80, display: 'flex', justifyContent: 'center' }}>
-                <Tooltip
-                  title={
-                    role === 'owner'
-                      ? 'Owner always has full access'
-                      : perm.locked
-                      ? 'This permission is locked'
-                      : !isOwner
-                      ? 'Only owners can change permissions'
-                      : ''
-                  }
-                >
-                  <span>
-                    <Switch
-                      size="small"
-                      checked={currentValue}
-                      inputProps={{
-                        role: 'switch',
-                        'aria-label': `${item.label}: ${ROLE_LABELS[role]}`,
-                      }}
-                      disabled={!canEdit}
-                      onChange={(e) => onToggle(item.action, role, e.target.checked)}
-                      sx={{ opacity: isLocked ? 0.4 : 1 }}
-                    />
-                  </span>
-                </Tooltip>
+                {!canEdit ? (
+                  <Typography variant="caption" aria-label={`${item.label}: ${ROLE_LABELS[role]} ${currentValue ? 'Granted' : 'Denied'}`}>
+                    {currentValue ? 'Granted' : 'Denied'}
+                  </Typography>
+                ) : (
+                  <Switch size="small" checked={currentValue}
+                    inputProps={{ role: 'switch', 'aria-label': `${item.label}: ${ROLE_LABELS[role]}` }}
+                    onChange={(e) => onToggle(item.action, role, e.target.checked)} />
+                )}
               </Box>
             );
           })}
         </Box>
       ))}
+      </Collapse>
     </Box>
   );
 }
@@ -260,21 +250,41 @@ const PermissionsSettings: React.FC = () => {
 
   return (
     <Box>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 3 }}>
-        <Box>
-          <Typography variant="h6" fontWeight={600}>
-            Role Permissions
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-            Configure which actions each role can perform in your warehouse.
-            {!isOwner && (
-              <Typography component="span" color="warning.main" fontWeight={500}>
-                {' '}View only — only owners can change permissions.
-              </Typography>
-            )}
-          </Typography>
-        </Box>
-
+      {!isOwner && (
+        <Typography variant="body2" color="warning.main" fontWeight={500} sx={{ mb: 1 }}>
+          View only — only owners can change permissions.
+        </Typography>
+      )}
+      <Box
+        data-testid="permission-role-headings"
+        sx={{
+          position: 'sticky',
+          top: 8,
+          zIndex: 2,
+          display: 'flex',
+          alignItems: 'center',
+          minHeight: 36,
+          mb: 0.5,
+          px: 1,
+          bgcolor: 'var(--surface)',
+          borderBottom: '1px solid',
+          borderColor: 'divider',
+        }}
+      >
+        <Box sx={{ flex: 1 }} />
+        {ROLES.map((role) => (
+          <Box key={role} sx={{ width: 80, textAlign: 'center' }}>
+            <Chip
+              label={ROLE_LABELS[role]}
+              size="small"
+              color={ROLE_COLORS[role]}
+              variant="outlined"
+              sx={{ fontSize: 10, height: 20 }}
+            />
+          </Box>
+        ))}
+      </Box>
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 1 }}>
         {isOwner && pendingChanges.size > 0 && (
           <Box sx={{ display: 'flex', gap: 1 }}>
             <Button size="small" onClick={handleDiscard} disabled={saving}>

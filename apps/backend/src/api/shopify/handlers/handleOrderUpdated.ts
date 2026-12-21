@@ -1,3 +1,4 @@
+import { hasUnresolvedShopifyUninstallVerification, lockShopifyUninstallHoldGuard } from '../../../services/shopify/shopifyUninstallVerification.repository.js';
 import type { Knex } from 'knex';
 import type { WebhookEnvelope } from '../../webhooks/types.js';
 
@@ -26,6 +27,9 @@ import {
   reconcileShopifyOrderAmendment,
   applyUnallocatedAmendmentLines,
 } from '../../../services/shopify/shopifyOrderAmendment.service.js';
+import {
+  recordAfterCutoffFollowUp,
+} from '../../../services/shopify/shopifyOrderFollowUp.service.js';
 
 export async function prepareOrderUpdate(
   envelope: WebhookEnvelope,
@@ -126,6 +130,15 @@ export async function handleOrderUpdated(
   trx: Knex.Transaction,
   attribution?: unknown
 ): Promise<void> {
+  await applyOrderUpdate(envelope, trx, attribution);
+}
+
+/** The orders/updated application with its reconcile outcome, for recovery to settle follow-ups by. */
+export async function applyOrderUpdate(
+  envelope: WebhookEnvelope,
+  trx: Knex.Transaction,
+  attribution?: unknown
+) {
   const shopId = envelope.shopId;
 
   const source = attribution as
@@ -136,6 +149,10 @@ export async function handleOrderUpdated(
   }
 
   await lockShopifyAdminCredentialRotation(trx, shopId);
+  await lockShopifyUninstallHoldGuard(trx, shopId);
+  if (await hasUnresolvedShopifyUninstallVerification(trx, shopId, source.installationId)) {
+    throw new Error('SHOPIFY_UNINSTALL_VERIFICATION_UNRESOLVED');
+  }
 
   const installation = await trx('shopify_app_installations as i')
     .join('shopify_admin_credentials as c', function () {
@@ -155,7 +172,7 @@ export async function handleOrderUpdated(
     throw new Error('SHOPIFY_ORDER_UPDATE_AUTHORITY_LOST');
   }
 
-  await reconcileShopifyOrderAmendment({
+  const outcome = await reconcileShopifyOrderAmendment({
     trx,
     shopId,
     snapshot: source.snapshot,
@@ -164,6 +181,9 @@ export async function handleOrderUpdated(
   });
   // S3-1: the authoritative snapshot also maintains the customer-selected delivery commitment (fenced by
   // the snapshot's updatedAt; a snapshot that did not carry the fields records nothing).
+  if ('commercial' in outcome) {
+    await recordAfterCutoffFollowUp(trx, shopId, outcome);
+  }
   const match = /^gid:\/\/shopify\/Order\/([1-9]\d*)$/.exec(String(source.snapshot?.id ?? ''));
   const identity = match ? await trx('external_order_identity_map')
     .where({ shop_id: shopId, platform: 'shopify', external_order_id: match[1] })
@@ -174,4 +194,5 @@ export async function handleOrderUpdated(
       sourceKind: 'graphql_snapshot', sourceUpdatedAt: source.snapshot.updatedAt,
     });
   }
+  return outcome;
 }

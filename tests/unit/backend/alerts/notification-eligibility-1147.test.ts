@@ -8,13 +8,14 @@ import {
 } from 'api-src/services/notifications/notificationEligibility.service';
 
 describe('GH-1147 notification condition registry and eligibility', () => {
-  it('registers the approved alert and privacy condition definitions', () => {
+  it('registers the approved notification condition definitions', () => {
     const conditions = listNotificationConditions();
 
     expect(conditions.map((condition) => condition.key).sort()).toEqual([
       'not_enough_stock_to_fulfill_orders',
       'orders_cannot_be_fulfilled',
       'privacy_review_required',
+      'trial_reminder',
     ]);
 
     expect(getNotificationCondition('orders_cannot_be_fulfilled')).toEqual({
@@ -37,7 +38,10 @@ describe('GH-1147 notification condition registry and eligibility', () => {
       urgency: 'critical',
       defaultEnabled: true,
       criticalInAppProtection: true,
-      action: { route: '/account/settings', label: 'Review privacy request' },
+      action: {
+        route: '/settings/connections?connection=shopify&tab=privacy',
+        label: 'Review privacy request',
+      },
     });
 
     expect(getNotificationCondition('not_enough_stock_to_fulfill_orders')).toEqual({
@@ -52,6 +56,47 @@ describe('GH-1147 notification condition registry and eligibility', () => {
         label: 'Resolve stockouts',
       },
     });
+  });
+
+  it('registers trial reminders with the approved billing and eligibility contract', () => {
+    expect(getNotificationCondition('trial_reminder')).toEqual(
+      expect.objectContaining({
+        key: 'trial_reminder',
+        area: 'settings',
+        urgency: 'important',
+        defaultEnabled: true,
+        criticalInAppProtection: false,
+        action: expect.objectContaining({
+          route: '/settings/billing',
+        }),
+      }),
+    );
+
+    expect(evaluateNotificationEligibility({
+      conditionKey: 'trial_reminder',
+    })).toEqual(expect.objectContaining({
+      eligible: true,
+    }));
+
+    expect(evaluateNotificationEligibility({
+      conditionKey: 'trial_reminder',
+      preferences: { urgency: 'critical_only' },
+    })).toEqual(expect.objectContaining({
+      eligible: false,
+      reason: 'urgency_filtered',
+    }));
+
+    expect(evaluateNotificationEligibility({
+      conditionKey: 'trial_reminder',
+      preferences: {
+        conditions: {
+          trial_reminder: { enabled: false },
+        },
+      },
+    })).toEqual(expect.objectContaining({
+      eligible: false,
+      reason: 'condition_disabled',
+    }));
   });
 
   it('fails closed for unknown condition keys', () => {

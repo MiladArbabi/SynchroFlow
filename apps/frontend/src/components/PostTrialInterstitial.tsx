@@ -1,50 +1,12 @@
-// apps/frontend/src/components/PostTrialInterstitial.tsx
-//
-// POST-TRIAL INTERSTITIAL (UX-07)
-// ---------------------------------
-// Shown once after Growth trial expires and user lands on Starter.
-// One-time dismissal stored in localStorage (persists across sessions).
-// Shows what was lost on the left, upgrade paths on the right.
-//
-// Trigger: tier === 'starter' AND trial_ends_at was set within last 7 days.
+// POST-TRIAL INTERSTITIAL (UX-07 / F4)
+// Authoritative expiry evidence is supplied by AppLayout.
+// Dismissal is scoped to the shop and commercial transition.
 
 import { useState } from 'react';
-import { Dialog, Box, Typography, useTheme, alpha } from '@mui/material';
-import { Lock, ChevronRight } from 'lucide-react';
-import { PEGGED_DISPLAY_PRICES, formatDisplayPrice } from '../config/pricingDisplay';
-
-const DISMISSED_KEY = 'post_trial_interstitial_dismissed';
-
-function isDismissed(): boolean {
-  try {
-    return localStorage.getItem(DISMISSED_KEY) === 'true';
-  } catch {
-    return false;
-  }
-}
-
-function setDismissed(): void {
-  try {
-    localStorage.setItem(DISMISSED_KEY, 'true');
-  } catch {
-    // ignore
-  }
-}
-
-// Dark panel uses its own fixed palette — identical in both light and dark themes.
-const SPACE_BG = '#151D29';
-const ON_SPACE = '#F0EEE8';
-const ON_SPACE_2 = '#C8C4BB';
-const ON_SPACE_3 = '#8B8F9A';
-const ON_SPACE_RULE = 'rgba(255,255,255,0.10)';
-
-const LOST_FEATURES = [
-  'WMS — pick / pack / stow',
-  'Cash flow & runway',
-  'Demand forecasting',
-  'Customer LTV',
-  'Supplier scorecards',
-];
+import { Dialog, Box, Typography, Button, useTheme } from '@mui/material';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { useAuth } from '../contexts/AuthContext';
+import { useEntitlements } from '../contexts/EntitlementsContext';
 
 interface PostTrialInterstitialProps {
   show: boolean;
@@ -52,204 +14,117 @@ interface PostTrialInterstitialProps {
 
 export function PostTrialInterstitial({ show }: PostTrialInterstitialProps) {
   const theme = useTheme();
-  const [open, setOpen] = useState(() => show && !isDismissed());
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { user } = useAuth();
+  const { shopId, trialExpiry } = useEntitlements();
+  const [dismissedKeys, setDismissedKeys] = useState<Set<string>>(
+    () => new Set()
+  );
 
+  const key = shopId != null && trialExpiry?.transitionId
+    ? `post_trial_interstitial_dismissed:${shopId}:${trialExpiry.transitionId}`
+    : null;
 
-  if (!show || !open) return null;
+  if (!show || !key || dismissedKeys.has(key)) return null;
 
-  const growthPrice = formatDisplayPrice(PEGGED_DISPLAY_PRICES.growth.USD.monthly, 'USD');
-  const scalePrice = formatDisplayPrice(PEGGED_DISPLAY_PRICES.scale.USD.monthly, 'USD');
+  try {
+    if (localStorage.getItem(key) === 'true') return null;
+  } catch {
+    // In-memory dismissal remains available.
+  }
+
+  const isOwner = user?.role === 'owner';
 
   const handleDismiss = () => {
-    setDismissed();
-    setOpen(false);
+    setDismissedKeys(previous => new Set(previous).add(key));
+    try {
+      localStorage.setItem(key, 'true');
+    } catch {
+      // Storage unavailable.
+    }
   };
 
-  const handleUpgradeGrowth = () => {
-    setDismissed();
-    setOpen(false);
-    window.location.href = '/settings/billing';
-  };
-
-  const handleUpgradeScale = () => {
-    setDismissed();
-    setOpen(false);
-    window.location.href = '/settings/billing';
+  const handleViewPlans = () => {
+    handleDismiss();
+    navigate('/settings/billing', {
+      state: { backgroundLocation: location },
+    });
   };
 
   return (
     <Dialog
-      open={open}
+      open
       onClose={handleDismiss}
+      aria-labelledby="post-trial-title"
       maxWidth={false}
       PaperProps={{
         sx: {
-          width: 840,
+          width: 720,
           maxWidth: '100%',
           m: 2,
           borderRadius: '16px',
           border: `1px solid ${theme.palette.divider}`,
-          overflow: 'hidden',
           display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
+          gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' },
         },
       }}
     >
-      {/* Left — dark panel */}
-      <Box sx={{ background: SPACE_BG, p: '34px 32px' }}>
-        <Typography sx={{
-          fontSize: 11, fontWeight: 600, letterSpacing: '0.12em',
-          textTransform: 'uppercase', color: theme.palette.primary.main,
-        }}>
-          Trial ended
-        </Typography>
-        <Typography sx={{
-          fontSize: 28, lineHeight: 1.15, letterSpacing: '-0.01em',
-          color: ON_SPACE, mt: '14px',
+      <Box sx={{
+        background: '#151D29',
+        color: '#F0EEE8',
+        p: { xs: 3, sm: 4 },
+      }}>
+        <Typography id="post-trial-title" sx={{
+          fontSize: 26,
+          lineHeight: 1.2,
+          mt: 2,
         }}>
           Your Growth trial has ended
         </Typography>
         <Typography sx={{
-          fontSize: 13.5, fontWeight: 300, lineHeight: 1.6,
-          color: ON_SPACE_2, mt: '10px',
+          fontSize: 13.5,
+          lineHeight: 1.6,
+          color: '#C8C4BB',
+          mt: 2,
         }}>
-          You've been moved to Starter. These are the tools you were using that are now switched off:
+          You're now on the free Basic plan.
+          Paid features are no longer available.
         </Typography>
-        <Box sx={{ height: '1px', background: ON_SPACE_RULE, my: '20px' }} />
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: '13px' }}>
-          {LOST_FEATURES.map(f => (
-            <Box key={f} sx={{ display: 'flex', alignItems: 'flex-start', gap: '11px' }}>
-              <Lock
-                size={17}
-                color={ON_SPACE_3}
-                strokeWidth={1.7}
-                style={{ flexShrink: 0, marginTop: 1 }}
-              />
-              <Typography sx={{ fontSize: 13, fontWeight: 300, lineHeight: 1.4, color: ON_SPACE_2 }}>
-                {f}
-              </Typography>
-            </Box>
-          ))}
-        </Box>
       </Box>
 
-      {/* Right — upgrade panel */}
       <Box sx={{
-        p: '30px 30px 24px',
-        display: 'flex', flexDirection: 'column',
-        background: theme.palette.background.paper,
+        p: { xs: 3, sm: 4 },
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'center',
+        gap: 2,
       }}>
-        {/* Header: title + billing toggle */}
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Typography sx={{
-            fontSize: 20, color: 'text.primary',
-          }}>
-            Keep your momentum
+        {!isOwner && (
+          <Typography variant="body2" color="text.secondary">
+            Your workspace owner manages billing.
           </Typography>
-        </Box>
+        )}
 
-        {/* Growth — primary recommended card */}
-        <Box sx={{
-          mt: '16px',
-          background: alpha(theme.palette.primary.main, 0.07),
-          border: `1px solid ${alpha(theme.palette.primary.main, 0.22)}`,
-          borderRadius: '12px',
-          p: '18px',
-        }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
-              <Typography sx={{ fontSize: 15, fontWeight: 600, color: 'text.primary' }}>
-                Growth
-              </Typography>
-              <Box sx={{
-                fontSize: 9, fontWeight: 600, letterSpacing: '0.07em',
-                textTransform: 'uppercase',
-                color: 'var(--accent-ink)', background: theme.palette.primary.main,
-                px: '8px', py: '3px', borderRadius: '100px',
-                whiteSpace: 'nowrap',
-              }}>
-                Recommended
-              </Box>
-            </Box>
-            <Box sx={{ textAlign: 'right' }}>
-              <Box component="span" sx={{
-                fontSize: 24, color: 'text.primary',
-              }}>
-                {growthPrice}
-              </Box>
-              <Box component="span" sx={{ fontSize: 11, fontWeight: 500, color: 'text.secondary' }}>
-                /mo
-              </Box>
-            </Box>
-          </Box>
-          <Typography sx={{ fontSize: 12.5, fontWeight: 300, lineHeight: 1.45, color: 'text.secondary', mt: '8px' }}>
-            7,500 processed orders · 10 seats for non-owner team members · 3 locations · 365-day history.
-          </Typography>
-          <Box
-            onClick={handleUpgradeGrowth}
-            sx={{
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              height: 44, mt: '14px',
-              background: theme.palette.primary.main,
-              color: 'var(--accent-ink)',
-              borderRadius: '6px',
-              fontSize: 13.5, fontWeight: 600,
-              cursor: 'pointer',
-              '&:hover': { background: alpha(theme.palette.primary.main, 0.85) },
-            }}
+        {isOwner && (
+          <Button
+            variant="contained"
+            fullWidth
+            data-testid="post-trial-view-plans"
+            onClick={handleViewPlans}
           >
-            Continue on Growth
-          </Box>
-        </Box>
+            View plans
+          </Button>
+        )}
 
-        {/* Scale — secondary card */}
-        <Box
-          onClick={handleUpgradeScale}
-          sx={{
-            mt: '12px',
-            border: `1px solid ${theme.palette.divider}`,
-            borderRadius: '12px',
-            px: '18px', py: '15px',
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-            cursor: 'pointer',
-            '&:hover': { borderColor: theme.palette.text.secondary },
-          }}
+        <Button
+          variant="text"
+          fullWidth
+          data-testid="post-trial-dismiss"
+          onClick={handleDismiss}
         >
-          <Box>
-            <Typography sx={{ fontSize: 14, fontWeight: 600, color: 'text.primary' }}>
-              Scale
-            </Typography>
-            <Typography sx={{ fontSize: 11.5, fontWeight: 300, color: 'text.secondary', mt: '2px' }}>
-              20,000 processed orders · 25 seats · 10 locations · 730-day history
-            </Typography>
-          </Box>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <Box sx={{ textAlign: 'right' }}>
-              <Box component="span" sx={{
-                fontSize: 18, color: 'text.primary',
-              }}>
-                {scalePrice}
-              </Box>
-              <Box component="span" sx={{ fontSize: 10, fontWeight: 500, color: 'text.secondary' }}>
-                /mo
-              </Box>
-            </Box>
-            <ChevronRight size={16} color={theme.palette.text.disabled} />
-          </Box>
-        </Box>
-
-        <Box sx={{ flex: 1 }} />
-
-        {/* Continue on Starter */}
-        <Box sx={{ textAlign: 'center', mt: '18px' }}>
-          <Box
-            component="span"
-            onClick={handleDismiss}
-            sx={{ fontSize: 12.5, fontWeight: 500, color: 'text.disabled', cursor: 'pointer' }}
-          >
-            Continue on Starter (free)
-          </Box>
-        </Box>
+          Keep using Basic
+        </Button>
       </Box>
     </Dialog>
   );

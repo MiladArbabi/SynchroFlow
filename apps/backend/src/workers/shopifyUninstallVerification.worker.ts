@@ -2,12 +2,17 @@ import {
   claimShopifyUninstallVerification,
   nextShopifyUninstallRecoveryShop,
   readOwnedShopifyUninstallVerification,
+  readShopifyInstallationPeriod,
   settleShopifyUninstallRecovery,
   settleShopifyUninstallVerification,
+  type ShopifyUninstallVerificationAuthority,
 } from '../services/shopify/shopifyUninstallVerification.repository.js';
+import { fetchShopifyUninstallOccurredAt } from '../services/shopify/shopifyBillingReconciliation.service.js';
+import { withTenant } from '@lasyncro/backend-core/db.js';
 import { resolveShopifyAdminCredentialForUninstallVerification } from '../services/shopify/shopifyAdminCredentialConsumer.service.js';
 import {
   graphqlClient,
+  httpStatus,
   providerRequest,
   SHOPIFY_DISCONNECT_PRECHECK_QUERY,
 } from '../services/shopify/shopifyAppDisconnect.service.js';
@@ -19,6 +24,31 @@ let cycle: Promise<void> | null = null;
 let stopping: Promise<void> | null = null;
 
 const normalizeDomain = (value: string) => value.trim().toLowerCase();
+
+/**
+ * The installation's own token cannot prove it is gone, so a check that did not
+ * verify it live consults Partner relationship history. Without positive
+ * evidence the hold is retained with the original outcome.
+ */
+async function settleNotLive(authority: ShopifyUninstallVerificationAuthority, outcomeCode: string): Promise<void> {
+  let uninstalledAt: Date | null = null;
+  try {
+    const period = await withTenant(authority.shopId, trx =>
+      readShopifyInstallationPeriod(trx, authority.shopId, authority.installationId));
+    if (period) {
+      uninstalledAt = await fetchShopifyUninstallOccurredAt({
+        shopGid: period.shopGid, shopDomain: authority.shopDomain, since: period.startedAt,
+      });
+    }
+  } catch {
+    // Partner configuration, transport and provider failures are not evidence.
+  }
+  if (uninstalledAt) {
+    await settleShopifyUninstallVerification(authority, 'ALREADY_UNINSTALLED', 'PARTNER_UNINSTALL_CONFIRMED', uninstalledAt);
+  } else {
+    await settleShopifyUninstallVerification(authority, 'UNRESOLVED', outcomeCode);
+  }
+}
 
 export async function processShopifyUninstallVerificationOnce(): Promise<'IDLE' | 'SETTLED'> {
   // Recovery precedes provider probing and also covers exhausted rows. The
@@ -45,7 +75,7 @@ export async function processShopifyUninstallVerificationOnce(): Promise<'IDLE' 
     return 'SETTLED';
   }
   if (credential.kind !== 'READY') {
-    await settleShopifyUninstallVerification(authority, 'UNRESOLVED', 'AUTHORITY_UNAVAILABLE');
+    await settleNotLive(authority, 'AUTHORITY_UNAVAILABLE');
     return 'SETTLED';
   }
 
@@ -59,12 +89,18 @@ export async function processShopifyUninstallVerificationOnce(): Promise<'IDLE' 
       && typeof installationGid === 'string' && installationGid.length > 0) {
       await settleShopifyUninstallVerification(authority, 'CURRENT_AUTHORITY_VERIFIED', 'CURRENT_AUTHORITY_LIVE');
     } else {
-      await settleShopifyUninstallVerification(authority, 'UNRESOLVED', 'PROVIDER_EVIDENCE_MALFORMED');
+      await settleShopifyUninstallVerification(
+        authority, 'UNRESOLVED', 'PROVIDER_EVIDENCE_MALFORMED');
     }
-  } catch {
-    // 401, timeouts, transport errors and provider errors are equally
-    // non-authoritative for uninstall identity.
-    await settleShopifyUninstallVerification(authority, 'UNRESOLVED', 'PROVIDER_UNVERIFIED');
+  } catch (error) {
+    const status = httpStatus(error);
+
+    if (status === 401 || status === 403) {
+      await settleNotLive(authority, 'PROVIDER_UNVERIFIED');
+    } else {
+      await settleShopifyUninstallVerification(
+        authority, 'UNRESOLVED', 'PROVIDER_UNVERIFIED');
+    }
   }
   return 'SETTLED';
 }

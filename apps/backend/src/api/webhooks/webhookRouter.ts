@@ -1,3 +1,5 @@
+import { lockShopifyAdminCredentialRotation } from '../../services/shopify/shopifyAdminCredential.repository.js';
+import { lockShopifyUninstallHoldGuard, readUnresolvedShopifyUninstallVerification } from '../../services/shopify/shopifyUninstallVerification.repository.js';
 // apps/backend/src/api/webhooks/webhookRouter.ts
 //
 // Phase 2 – Webhook Router & Dispatcher
@@ -21,6 +23,7 @@ import { WebhookLedgerService } from '@lasyncro/backend-core/services/webhook-le
 import { getWebhookDispatchMode } from './dispatchMode.js';
 import { enqueueWebhookEnvelope } from './dispatchQueue.js';
 import { buildExternalEventId } from './buildExternalEventId.js';
+import { isRecoveryOwnedEvent } from '../../services/shopify/shopifyOrderFollowUp.service.js';
 
 // ISS-RLS2: handlers now receive the router's tenant-scoped transaction
 // instead of importing the bare `db` singleton internally. Every handler
@@ -86,6 +89,14 @@ export class WebhookRouter {
       : envelope.eventType;
     // Canonicalize envelope for downstream consumers (queued or sync)
     envelope.eventType = normalizedEventType;
+    // Dispatching a recovery-owned row would mark it ignored for want of a route and lose the request.
+    if (isRecoveryOwnedEvent(envelope.integration, normalizedEventType)) {
+      console.warn('[WEBHOOK_RECOVERY_OWNED_NOT_DISPATCHED]', {
+        eventId: envelope.eventId,
+        eventType: normalizedEventType,
+      });
+      return;
+    }
     /**
      * Refund payload narrowing
      * ------------------------
@@ -256,6 +267,14 @@ export class WebhookRouter {
 
       await db.transaction(async (trx) => {
         await trx.raw(`SET LOCAL app.current_tenant = '${resolvedShopId}'`);
+        // Shopify order reconciliation takes T2/tenant guard before the
+        // receipt row, matching the recovery worker and sync apply paths.
+        const productHoldGuard = envelope.integration === 'shopify'
+          && ['products/create', 'products/update', 'products/delete'].includes(normalizedEventType);
+        if (productHoldGuard || (envelope.integration === 'shopify' && normalizedEventType === 'orders/updated')) {
+          await lockShopifyAdminCredentialRotation(trx, resolvedShopId!);
+          await lockShopifyUninstallHoldGuard(trx, resolvedShopId!);
+        }
 
         const claimedForProcessing = attributedRoute?.prepare
           ? await trx('integration_webhook_events')
@@ -289,6 +308,16 @@ export class WebhookRouter {
             eventId: envelope.eventId,
             integration: envelope.integration,
           });
+          return;
+        }
+
+        // Persist a retryable receipt before reporting the hold to Shopify.
+        // This happens before queue dispatch as well as synchronous handlers.
+        if (productHoldGuard && await readUnresolvedShopifyUninstallVerification(trx, resolvedShopId!)) {
+          const error = 'SHOPIFY_UNINSTALL_VERIFICATION_UNRESOLVED';
+          await WebhookLedgerService.markFailed(
+            { shopId: resolvedShopId!, integration: envelope.integration, externalEventId: envelope.eventId }, error, trx);
+          capturedError = new Error(error);
           return;
         }
 

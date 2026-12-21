@@ -244,6 +244,10 @@ Both formats confirmed accepted by Shopify. Inconsistency is cosmetic only; bill
 
 A full subscription cycle was tested against dev store `development-store-15820042357` through the real hosted pricing page: Core → Early-access → Core. The `shop_subscriptions` row and `[shopify][app_subscription_update] complete` logs confirmed each transition, including revocation of 8 modules and 5 flags during downgrade. Shopify can deliver a transition as two events with different `eventId` values; the idempotent subscription upsert handles both safely.
 
+### Current installation and trial policy (L2 A2/F4)
+
+The first Shopify installation receives a complimentary 14-day Growth trial. An eligible reinstall before shop erasure preserves only the time remaining on the original deadline. A reinstall after erasure receives no new trial; the free Basic (internal Starter) tier is the fallback absent an eligible paid subscription. Uninstall stops synchronization; Shopify normally requests shop data deletion after 48 hours, which is not a completion deadline. For personal LaSyncro account deletion, direct the requester to `contact@lasyncro.com`. The privacy operator uses the [personal account deletion runbook](account_deletion_support.md) to verify identity and confirmation, check workspace authority, run the restricted executor and verify external and backup evidence before closing the case. Shopify app uninstall and privacy webhooks follow their own receipt workflows.
+
 ### Shopify App Events usage billing — SHB-05-C/D/E/F
 
 > **HISTORICAL / SUPERSEDED by MON-REM-01B.** This subsection records the
@@ -869,13 +873,18 @@ installation and canonical credential metadata. The persisted
 compatibility and is not connection authority; public compatibility responses
 derive its value from the canonical state.
 
-A verified `app/uninstalled` receipt is persisted idempotently before
-processing. When its installation epoch is current, the canonical credential
-lock fences that authority: `uninstalled_at` is set, credential generation
-advances, credential state becomes `REAUTH_REQUIRED`, and access, refresh and
-lease material is cleared. Ambiguous or out-of-order receipts remain
-fail-closed as `UNINSTALL_VERIFICATION_UNRESOLVED`; they do not fence a newer
-reinstall authority.
+A verified `app/uninstalled` receipt is persisted idempotently and records a
+verification. It does not by itself fence authority: only LaSyncro Disconnect
+currently applies the fence (`uninstalled_at` set, credential generation
+advanced, `REAUTH_REQUIRED`, access, refresh and lease material cleared).
+Ambiguous or out-of-order receipts remain fail-closed as
+`UNINSTALL_VERIFICATION_UNRESOLVED` and do not fence a newer reinstall
+authority. Open release blocker (C1): after an uninstall from Shopify admin,
+`shop/redact` erases nothing.
+
+Reinstall after shop erasure creates no owner until Shopify verifies the account
+owner; see "Reinstall after shop erasure" in
+`docs/blueprints/shopify_privacy_decision_contract.md`.
 
 Connection lifecycle and synchronization history are separate. The connection
 projection exposes `NOT_INSTALLED`, `UNINSTALLED`, `CONNECTED`, `REFRESHING`,

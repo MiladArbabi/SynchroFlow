@@ -1,5 +1,10 @@
 import fs from 'fs';
 import path from 'path';
+import {
+  PLAN_LIMITS,
+  PLAN_PRICING_CENTS,
+  PLAN_PROCESSED_ORDER_OVERAGE_CENTS,
+} from '@lasyncro/commercial-policy';
 
 const ROOT = process.cwd();
 const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
@@ -22,39 +27,42 @@ describe('MON-REM-01B-4 — commercial surface parity', () => {
   const billingRoutes = read('apps/backend/src/api/billing/billing.routes.ts');
   const help = read('apps/marketing/content/help/billing/manage-plan-usage-and-payments.mdx');
 
-  it('public pricing matches the ratified monthly USD PLG model', () => {
-    const starter = planBlock(marketing, 'Starter', 'Core');
-    const core = planBlock(marketing, 'Core', 'Growth');
-    const growth = planBlock(marketing, 'Growth', 'Scale');
-    const scale = planBlock(marketing, 'Scale');
+  it('public pricing matches the canonical commercial policy (finite allowances, no wording pins)', () => {
+    // Public tier names differ from the unchanged internal identifiers: Basic = `starter`.
+    const blocks = {
+      starter: planBlock(marketing, 'Basic', 'Core'),
+      core: planBlock(marketing, 'Core', 'Growth'),
+      growth: planBlock(marketing, 'Growth', 'Scale'),
+      scale: planBlock(marketing, 'Scale'),
+    } as const;
+    const us = (n: number) => n.toLocaleString('en-US');
 
-    expect(starter).toMatch(/monthly:\s*0/);
-    expect(starter).toMatch(/owner only/i);
-    expect(starter).toMatch(/1 location/i);
-    expect(starter).toMatch(/30[- ]day history/i);
-    expect(starter).not.toMatch(/50 warehouse-processed orders/i);
+    for (const tier of ['starter', 'core', 'growth', 'scale'] as const) {
+      const block = blocks[tier];
+      const limits = PLAN_LIMITS[tier];
+      const dollars = PLAN_PRICING_CENTS[tier] / 100;
 
-    expect(core).toMatch(/monthly:\s*99/);
-    expect(core).toMatch(/2,000 warehouse-processed orders/i);
-    expect(core).toMatch(/\$0\.08 per additional processed order/i);
-    expect(core).toMatch(/3 non-owner seats/i);
-    expect(core).toMatch(/1 location/i);
-    expect(core).toMatch(/90[- ]day history/i);
+      // Canonical price, finite location and history horizon.
+      expect(block).toMatch(new RegExp(`monthly:\\s*${dollars}\\b`));
+      expect(block).toMatch(new RegExp(`\\b${limits.locationLimit} locations?\\b`, 'i'));
+      expect(block).toMatch(new RegExp(`\\b${limits.historyDays}[- ]day\\b`, 'i'));
 
-    expect(growth).toMatch(/monthly:\s*249/);
-    expect(growth).toMatch(/7,500 warehouse-processed orders/i);
-    expect(growth).toMatch(/\$0\.06 per additional processed order/i);
-    expect(growth).toMatch(/10 non-owner seats/i);
-    expect(growth).toMatch(/3 locations/i);
-    expect(growth).toMatch(/365[- ]day history/i);
+      if (tier === 'starter') {
+        // No seats and no warehouse-processing allowance or overage on the free tier.
+        expect(limits.seatLimit).toBe(0);
+        expect(limits.shippedOrderCap).toBe(0);
+        expect(PLAN_PROCESSED_ORDER_OVERAGE_CENTS.starter).toBeNull();
+        expect(block).toMatch(/owner only/i);
+        expect(block).not.toMatch(/\bprocessed\b/i);
+        continue;
+      }
 
-    expect(scale).toMatch(/monthly:\s*599/);
-    expect(scale).toMatch(/20,000 warehouse-processed orders/i);
-    expect(scale).toMatch(/\$0\.04 per additional processed order/i);
-    expect(scale).toMatch(/25 non-owner seats/i);
-    expect(scale).toMatch(/10 locations/i);
-    expect(scale).toMatch(/730[- ]day history/i);
-    expect(scale).not.toMatch(/priority support/i);
+      const overage = PLAN_PROCESSED_ORDER_OVERAGE_CENTS[tier] as number;
+      expect(block).toMatch(new RegExp(`\\b${us(limits.shippedOrderCap)}\\b[^'\\n]*\\bprocessed\\b`, 'i'));
+      expect(block).toMatch(new RegExp(`\\$${(overage / 100).toFixed(2)}\\b[^'\\n]*\\bprocessed order`, 'i'));
+      expect(block).toMatch(new RegExp(`\\b${limits.seatLimit}\\b[^'\\n]*\\b(?:seats|team members)\\b`, 'i'));
+    }
+    expect(blocks.scale).not.toMatch(/priority support/i);
   });
 
   it('public pricing is monthly-only and never markets unlimited capacity', () => {
@@ -93,14 +101,13 @@ describe('MON-REM-01B-4 — commercial surface parity', () => {
     );
   });
 
-  it('post-trial PLG surface uses Growth 10 seats and finite Scale positioning', () => {
+  it('post-trial surface makes no unlimited or priority-support commercial claim', () => {
+    // The F4 post-trial experience is no longer a plan comparison. Its behavior
+    // (authoritative expiry, shop+transition-scoped dismissal, owner-only billing
+    // navigation, admin feedback) is covered by
+    // tests/unit/ui/layouts/PostTrialInterstitial.test.tsx. Finite allowances and
+    // canonical pricing stay asserted on the surfaces above; no UI wording is pinned here.
     expect(postTrial).not.toMatch(/\bunlimited\b/i);
-    expect(postTrial).not.toMatch(/\b5 seats\b/i);
-    expect(postTrial).toMatch(/\b10 seats\b/i);
-    expect(postTrial).toMatch(/20,000 processed orders/i);
-    expect(postTrial).toMatch(/25 seats/i);
-    expect(postTrial).toMatch(/10 locations/i);
-    expect(postTrial).toMatch(/730[- ]day history/i);
     expect(postTrial).not.toMatch(/priority support/i);
   });
 

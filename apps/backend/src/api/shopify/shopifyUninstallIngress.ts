@@ -2,6 +2,7 @@ import knex from 'knex';
 import dbConfig from '@lasyncro/backend-core/config/database.config.js';
 import { WebhookLedgerService } from '@lasyncro/backend-core/services/webhook-ledger.service.js';
 import type { WebhookEnvelope } from '../webhooks/types.js';
+import { lockShopifyUninstallHoldGuard } from '../../services/shopify/shopifyUninstallVerification.repository.js';
 import { onShopifyAppUninstalled } from './handlers/appUninstalled.handler.js';
 
 const ACQUIRE_TIMEOUT_MS = 750;
@@ -39,12 +40,17 @@ export async function dispatchShopifyUninstallIngress(envelope: WebhookEnvelope)
       if (!Number.isSafeInteger(shopId) || shopId <= 0) throw new Error('SHOPIFY_UNINSTALL_SHOP_NOT_FOUND');
       envelope.shopId = shopId;
       await trx.raw("SELECT set_config('app.current_tenant', ?, true)", [String(shopId)]);
+      // T2 is always attempted before the guard; a failed try is never retried
+      // while holding the row. This preserves ORDER_UNPROVEN without inversion.
+      const rotation = await trx.raw('SELECT pg_try_advisory_xact_lock(hashtext(?), ?) AS acquired',
+        ['shopify_admin_credential_rotation', shopId]);
+      await lockShopifyUninstallHoldGuard(trx, shopId);
       const claimed = await WebhookLedgerService.recordReceived({
         shopId, integration: 'shopify', externalEventId: envelope.eventId,
         eventType: 'app/uninstalled', payload: envelope.rawPayload,
         idempotencyKey: `shopify:${envelope.eventId}`,
       }, trx);
-      if (claimed) await onShopifyAppUninstalled(envelope, trx);
+      if (claimed) await onShopifyAppUninstalled(envelope, trx, rotation.rows?.[0]?.acquired === true);
     });
   } catch (error) {
     metrics.failures += 1;

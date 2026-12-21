@@ -60,6 +60,8 @@ export interface EntityDetailModalProps {
   footerActions?: ReactNode;
   /** Default 'lg' — override only with a specific reason */
   maxWidth?: 'md' | 'lg' | 'xl';
+  /** Compact framing for short contextual history surfaces. */
+  compact?: boolean;
   /**
    * PARENT NAVIGATION (BATCH-DETAIL-HANDOFF-01)
    * --------------------------------------------
@@ -87,6 +89,7 @@ export function EntityDetailModal({
   children,
   footerActions,
   maxWidth = 'lg',
+  compact = false,
   parentNavigation,
 }: EntityDetailModalProps) {
   const titleId = useId();
@@ -105,6 +108,7 @@ export function EntityDetailModal({
           border: '1px solid var(--rule)',
           borderRadius: '14px',
           backgroundImage: 'none',
+          maxHeight: compact ? '72vh' : undefined,
         },
       }}
     >
@@ -123,9 +127,9 @@ export function EntityDetailModal({
           display: 'flex',
           alignItems: 'flex-start',
           justifyContent: 'space-between',
-          px: 3,
-          pt: 2.5,
-          pb: 2,
+          px: compact ? 2 : 3,
+          pt: compact ? 1.5 : 2.5,
+          pb: compact ? 1 : 2,
           bgcolor: 'var(--bg-3)',
           borderBottom: '1px solid var(--rule)',
         }}
@@ -188,7 +192,7 @@ export function EntityDetailModal({
       </Box>
 
       {/* BODY */}
-      <DialogContent sx={{ p: 3 }}>
+      <DialogContent sx={{ p: compact ? 2 : 3 }}>
         {isLoading && (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
             <CircularProgress size={28} sx={{ color: 'var(--accent-text)' }} />
@@ -225,8 +229,8 @@ export function EntityDetailModal({
       {footerActions && (
         <Box
           sx={{
-            px: 3,
-            py: 2,
+            px: compact ? 2 : 3,
+            py: compact ? 1 : 2,
             bgcolor: 'var(--bg-3)',
             borderTop: '1px solid var(--rule)',
           }}

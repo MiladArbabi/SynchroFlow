@@ -20,9 +20,9 @@ const W = { maxWidth: '1200px', margin: '0 auto', padding: '0 5vw' } as const
 // Usage allowances mirror packages/backend-core/src/config/tiers.ts.
 const plans: Plan[] = [
   {
-    tier: 'Starter',
+    tier: 'Basic',
     monthly: 0,
-    desc: 'Inventory visibility for shops getting operational control.',
+    desc: 'See what you have in stock.',
     features: [
       'Real-time inventory sync',
       'Real-time stock alerts',
@@ -32,35 +32,35 @@ const plans: Plan[] = [
     ],
     featured: false,
     badge: null,
-    cta: 'Start free',
+    cta: 'Get started',
   },
   {
     tier: 'Core',
     monthly: 99,
-    desc: 'Run structured warehouse execution with barcode workflows.',
+    desc: 'Manage stock and orders with barcode scanning.',
     features: [
-      'Everything in Starter',
-      '2,000 warehouse-processed orders / month included',
+      'Everything in Basic',
+      '2,000 orders processed per month',
       '$0.08 per additional processed order',
-      '3 non-owner seats included',
+      '3 additional team members included',
       '1 location',
       '90-day history',
-      'Receive / stow / pick / pack / ship',
+      'Receive, store, pick, pack and ship',
       'Barcode scanning',
     ],
     featured: false,
     badge: null,
-    cta: 'Start free trial',
+    cta: 'Get started',
   },
   {
     tier: 'Growth',
     monthly: 249,
-    desc: 'More capacity and operational intelligence for growing teams.',
+    desc: 'Plan ahead and handle more orders.',
     features: [
       'Everything in Core',
-      '7,500 warehouse-processed orders / month included',
+      '7,500 orders processed per month',
       '$0.06 per additional processed order',
-      '10 non-owner seats included',
+      '10 additional team members included',
       '3 locations',
       '365-day history',
       'Demand forecasting',
@@ -68,23 +68,23 @@ const plans: Plan[] = [
     ],
     featured: true,
     badge: 'Recommended',
-    cta: 'Start free trial',
+    cta: 'Get started',
   },
   {
     tier: 'Scale',
     monthly: 599,
-    desc: 'High-capacity warehouse operations for higher-volume teams.',
+    desc: 'Manage more orders, locations and team members.',
     features: [
       'Everything in Growth',
-      '20,000 warehouse-processed orders / month included',
+      '20,000 orders processed per month',
       '$0.04 per additional processed order',
-      '25 non-owner seats included',
+      '25 additional team members included',
       '10 locations',
       '730-day history',
     ],
     featured: false,
     badge: null,
-    cta: 'Choose Scale',
+    cta: 'Get started',
   },
 ]
 
@@ -298,11 +298,9 @@ export default function PricingPlans() {
         }}
       >
         <strong style={{ color: 'var(--ink-2)' }}>How usage is counted:</strong>{' '}
-        Shopify orders always continue syncing into LaSyncro and are not a
-        commercial allowance. A processed order is counted when warehouse
-        execution reaches Pack complete. Core, Growth, and Scale continue above
-        their included monthly volume automatically at the per-order rate shown
-        for each plan.
+        Shopify orders sync without counting toward your plan. Orders count
+        when packing is complete. Paid plans charge for extra orders at the
+        rates shown above.
       </div>
 
       <div

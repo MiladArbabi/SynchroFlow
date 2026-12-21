@@ -6,6 +6,8 @@ import {
   GET_PRODUCT_VARIANTS_QUERY,
   GET_ORDERS_QUERY,
   GET_ORDER_DELIVERY_QUERY,
+  GET_OPENING_INVENTORY_PRODUCTS_QUERY,
+  GET_OPENING_INVENTORY_VARIANTS_QUERY,
 } from './shopify/shopify.queries.js';
 import { collectShopifyCatalogProducts } from './shopify/shopifyCatalogPagination.service.js';
 import { paginateShopify } from './shopify/shopifyPagination.service.js';
@@ -13,9 +15,12 @@ import { registerWebhooksForShop } from './shopify/shopifyWebhook.service.js';
 import { syncShopifyProducts } from './shopify/shopifyProductSync.service.js';
 import {
   updateIntegrationStatus,
+  assertActiveExecutionAuthority,
   type ShopifySyncExecutionAuthority,
 } from './shopify/shopifyIntegrationStatus.service.js';
 
+import { lockShopifyAdminCredentialRotation } from './shopify/shopifyAdminCredential.repository.js';
+import { lockShopifyUninstallHoldGuard } from './shopify/shopifyUninstallVerification.repository.js';
 import { syncShopifyOrders } from './shopify/shopifyOrderSync.service.js';
 
 /**
@@ -143,6 +148,9 @@ export const performInitialSync = async (
      */
     await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL app.current_tenant = '${shopId}'`);
+      await lockShopifyAdminCredentialRotation(trx, shopId);
+      await lockShopifyUninstallHoldGuard(trx, shopId);
+      await assertActiveExecutionAuthority(trx, shopId, executionAuthority);
       await syncShopifyProducts({
         trx,
         shopId,
@@ -161,8 +169,15 @@ export const performInitialSync = async (
      * - guarantee visibility of committed mappings
      * - avoid rollback coupling with product ingestion
      */
+    const openingProducts = await collectShopifyCatalogProducts({
+      client, productsQuery: GET_OPENING_INVENTORY_PRODUCTS_QUERY,
+      variantsQuery: GET_OPENING_INVENTORY_VARIANTS_QUERY, shopId,
+    });
     await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL app.current_tenant = '${shopId}'`);
+      await lockShopifyAdminCredentialRotation(trx, shopId);
+      await lockShopifyUninstallHoldGuard(trx, shopId);
+      await assertActiveExecutionAuthority(trx, shopId, executionAuthority);
       const { seedShopifyOpeningBalances } = await import(
         './inventory/seedShopifyOpeningBalances.js'
       );
@@ -171,7 +186,8 @@ export const performInitialSync = async (
         accessToken,
         platformShopName,
         shopId,
-        deps?.shopifyClient
+        deps?.shopifyClient,
+        openingProducts
       );
 
       /**
@@ -228,44 +244,23 @@ export const performInitialSync = async (
      * ---------------------------------
      * Prevents product sync failures from affecting order ingestion.
      */
-    await db.transaction(async (trx) => {
+    const orderPages: any[][] = [];
+    await paginateShopify({
+      shopId,
+      fetchPage: async cursor => (await client.request(ordersQuery, { variables: cursor ? { cursor } : {} })).data,
+      handlePage: async page => { orderPages.push(page.orders.edges); },
+    });
+    await db.transaction(async trx => {
       await trx.raw(`SET LOCAL app.current_tenant = '${shopId}'`);
+      await lockShopifyAdminCredentialRotation(trx, shopId);
+      await lockShopifyUninstallHoldGuard(trx, shopId);
+      await assertActiveExecutionAuthority(trx, shopId, executionAuthority);
       let totalOrdersIngested = 0;
-
-      await paginateShopify({
-        shopId,
-        fetchPage: async (cursor) => {
-          const variables = cursor ? { cursor } : {};
-          const response = await client.request(ordersQuery, { variables });
-          return response.data;
-        },
-        handlePage: async (page) => {
-          const orderEdges = page.orders.edges;
-          totalOrdersIngested += orderEdges.length;
-
-          await syncShopifyOrders({
-            trx,
-            shopId,
-            orderEdges,
-          });
-
-          const dbOrderCount = await trx('orders')
-            .where({ shop_id: shopId })
-            .count('* as count')
-            .first();
-
-          console.info('[SHOPIFY_ORDER_COUNT_VERIFICATION]', {
-            shopId,
-            ingested: totalOrdersIngested,
-            dbCount: dbOrderCount?.count,
-          });
-        },
-      });
-
-      console.info('[SHOPIFY_ORDER_SYNC_TOTAL]', {
-        shopId,
-        totalOrdersIngested,
-      });
+      for (const orderEdges of orderPages) {
+        totalOrdersIngested += orderEdges.length;
+        await syncShopifyOrders({ trx, shopId, orderEdges });
+      }
+      console.info('[SHOPIFY_ORDER_SYNC_TOTAL]', { shopId, totalOrdersIngested });
     });
 
     /**
@@ -280,7 +275,12 @@ export const performInitialSync = async (
         shopId,
         fetchPage: async (cursor) => (await client.request(GET_ORDER_DELIVERY_QUERY, { variables: cursor ? { cursor } : {} })).data,
         handlePage: async (page) => {
-          const r = await withTenant(shopId, (trx) => recordDeliveryCommitmentsFromOrderPage(trx, shopId, page.orders.edges));
+          const r = await withTenant(shopId, async trx => {
+            await lockShopifyAdminCredentialRotation(trx, shopId);
+            await lockShopifyUninstallHoldGuard(trx, shopId);
+            await assertActiveExecutionAuthority(trx, shopId, executionAuthority);
+            return recordDeliveryCommitmentsFromOrderPage(trx, shopId, page.orders.edges);
+          });
           totals.recorded += r.recorded; totals.stale += r.stale; totals.skipped += r.skipped;
         },
       });

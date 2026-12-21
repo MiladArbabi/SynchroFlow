@@ -16,6 +16,7 @@ import {
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import jwt, { JwtPayload } from 'jsonwebtoken';
+import { isShopifyGhostEmail } from '../../services/shopify/shopifyPostErasureReinstall.service.js';
 import { issueAuthTokens, lockAuthUser } from './token.service.js';
 import { EntitlementsService } from '@lasyncro/backend-core/services/entitlements.service.js';
 import { TIERS } from '@lasyncro/backend-core/config/tiers.js';
@@ -709,7 +710,8 @@ export const forgotPassword = async (req: Request, res: Response) => {
 
   // Always return 200 — never reveal whether email exists
   try {
-    const user = await resolveAuthUserByEmail(email);
+    // Placeholder/App Store ghost accounts are never recoverable by password.
+    const user = isShopifyGhostEmail(email) ? null : await resolveAuthUserByEmail(email);
 
     if (user) {
       const resetToken = crypto.randomBytes(32).toString('hex');
@@ -774,8 +776,9 @@ export const resetPassword = async (req: Request, res: Response) => {
     await lockAuthUser(trx, user.shop_id, user.id);
     const current = await trx('users')
       .where({ id: user.id, shop_id: user.shop_id })
-      .first('password_reset_token');
+      .first('password_reset_token', 'email');
     if (current?.password_reset_token !== token) return 'invalid' as const;
+    if (isShopifyGhostEmail(current.email)) return 'invalid' as const;
 
     const consumed = await trx('users')
       .where({ id: user.id, shop_id: user.shop_id, password_reset_token: token })

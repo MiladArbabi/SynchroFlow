@@ -18,11 +18,25 @@ import { getTierConfig, Tier } from '@lasyncro/backend-core/config/tiers.js';
 import { modulesForTier, flagsForTier } from '@lasyncro/commercial-policy';
 import { EntitlementRevocationService } from '../entitlement-revocation.service.js';
 import { transitionShopSubscription } from '../billing/subscriptionTransition.service.js';
+import {
+  captureTrialInterruptionBinding,
+  TRIAL_INTERRUPTION_REASON,
+} from './shopifyTrialInterruption.service.js';
+
+export interface ForceDowngradeOptions {
+  /**
+   * F4 A2: supplied ONLY by the verified backend uninstall path (handleAppUninstalled) with the
+   * installation ids that transitioned to uninstalled in this fence. Binding capture happens
+   * here, under the commercial lock, from authoritative state — never from caller-supplied facts.
+   */
+  trialInterruption?: { installationIds: number[] };
+}
 
 export async function forceDowngradeShopToStarter(
   shopId: number,
   trx: Knex.Transaction,
-  reason: string
+  reason: string,
+  options: ForceDowngradeOptions = {}
 ): Promise<void> {
   const priorRow = await trx('shop_subscriptions')
     .where({ shop_id: shopId })
@@ -43,10 +57,15 @@ export async function forceDowngradeShopToStarter(
   // exists, so this can never become an unintended creation. `reason` is the
   // caller-supplied cause ('app_uninstalled_no_grace_remaining' or
   // 'shopify_grace_period_expired') and is recorded as-is.
+  const binding = options.trialInterruption && reason === TRIAL_INTERRUPTION_REASON
+    ? await captureTrialInterruptionBinding(trx, shopId, options.trialInterruption.installationIds, new Date())
+    : null;
+
   const transition = await transitionShopSubscription(
     {
       shopId,
       to: { tier: 'starter', status: 'canceled' },
+      ...(binding ? { metadata: { trial_interruption: binding } } : {}),
       source: 'shopify_force_downgrade',
       reason,
       actorType: 'system',

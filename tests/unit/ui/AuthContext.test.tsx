@@ -406,3 +406,40 @@ describe('AuthContext — handoff correction (SF-L2-SHOPIFY-SESSION-HANDOFF-001)
     expect(window.location.pathname).not.toBe('/login');
   });
 });
+
+describe('GH-1381 founder presentation projection', () => {
+  const wrapper = ({ children }: { children: React.ReactNode }) => <AuthProvider>{children}</AuthProvider>;
+  beforeEach(() => {
+    clearToken();
+    localStorage.clear();
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('projects verified display identity on handoff and refresh without exposing the internal email', async () => {
+    const internal = 'shopify-install+sample@lasyncro.internal';
+    const claims = { user_id: 42, shop_id: 77, shop_roles: ['owner'], email: internal,
+      display_first_name: 'Sample', display_last_name: 'Founder', display_email: 'founder@example.test' };
+    const token = fakeJwt(claims);
+    post.mockImplementation(async (url: string) =>
+      String(url).includes('/auth/shopify/handoff') ? { data: { accessToken: token } } : { data: {} });
+    window.history.replaceState({}, '', `/?connect=app_store&handoff=${HID}`);
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoggedIn).toBe(true));
+    expect(result.current.user).toMatchObject({ first_name: 'Sample', last_name: 'Founder', email: 'founder@example.test' });
+    expect(JSON.stringify(result.current.user)).not.toContain(internal);
+    act(() => notifyTokenRefreshed(fakeJwt({ ...claims, display_first_name: 'Updated', display_email: 'updated@example.test' })));
+    await waitFor(() => expect(result.current.user).toMatchObject({ first_name: 'Updated', email: 'updated@example.test' }));
+    expect(JSON.stringify(result.current.user)).not.toContain(internal);
+  });
+
+  it('keeps the display email empty rather than falling back to internal identity', async () => {
+    const token = fakeJwt({ user_id: 42, shop_id: 77, shop_roles: ['owner'], email: 'shopify-install+sample@lasyncro.internal',
+      display_first_name: null, display_last_name: null, display_email: '' });
+    post.mockImplementation(async (url: string) =>
+      String(url).includes('/auth/shopify/handoff') ? { data: { accessToken: token } } : { data: {} });
+    window.history.replaceState({}, '', `/?connect=app_store&handoff=${HID}`);
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoggedIn).toBe(true));
+    expect(result.current.user?.email).toBe('');
+  });
+});

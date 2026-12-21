@@ -54,6 +54,10 @@ function tokenShop(token: string | null): number | null {
 
 // ── Fake backend: the truth for whichever shop the presented token belongs to.
 let tiers: Record<number, Tier>;
+let expiries: Record<number, {
+  transitionId: string;
+  expiredAt: string;
+}>;
 type Plan = 'resolve' | 'reject' | 'defer' | { respondAsShop: number };
 let plans: Record<string, Plan>;
 const deferred: Record<string, Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void; shop: number | null }>> = {};
@@ -63,6 +67,7 @@ function entitlementsBody(shop: number) {
   return {
     data: {
       shopId: shop, tier: tiers[shop], modules: [], flags: [], trialEndsAt: null,
+      trialExpiry: expiries[shop] ?? null,
       subscriptionStatus: 'active', displayCurrency: 'USD', locale: 'en-US',
       billingCurrency: 'USD', billingProvider: 'stripe',
     },
@@ -75,6 +80,7 @@ beforeEach(() => {
   for (const k of Object.keys(deferred)) delete deferred[k];
   tiers = { 11: 'growth', 22: 'core', 33: 'growth' };
   plans = {};
+  expiries = {};
   mockAuth = { isLoggedIn: false, accessToken: null };
   mockGet.mockImplementation((url: string) => {
     const token = mockAuth.accessToken;
@@ -402,4 +408,124 @@ describe('GH-1247 — entitlement state never crosses authenticated shop boundar
     expectNoCrossShopExposure(r.frames);
     expectNoUnauthorizedReceiveReads();
   });
+});
+
+
+describe('F4 — expiry evidence follows authenticated workspace authority', () => {
+  const expiry = {
+    transitionId: '101',
+    expiredAt: new Date(Date.now() - 86400000).toISOString(),
+  };
+
+  it('transports genuine expiry and clears it on workspace switch and logout', async () => {
+    tiers[11] = 'starter';
+    expiries[11] = expiry;
+
+    const A = jwt(11), B = jwt(22);
+    plans[B] = 'defer';
+    const r = render(A);
+
+    await waitFor(() => expect(r.result.current.ent.trialExpiry).toEqual(expiry));
+
+    r.switchTo(B);
+    expect(r.result.current.ent.trialExpiry).toBeNull();
+
+    await waitFor(() => expect(deferred[B]?.length).toBe(1));
+    await settleDeferred(B, 'resolve');
+    await waitFor(() => expect(r.result.current.ent.shopId).toBe(22));
+    expect(r.result.current.ent.trialExpiry).toBeNull();
+
+    r.switchTo(A);
+    await waitFor(() => expect(r.result.current.ent.trialExpiry).toEqual(expiry));
+
+    r.switchTo(null);
+    expect(r.result.current.ent.trialExpiry).toBeNull();
+  });
+
+  it('rejects late expiry evidence from a previous workspace', async () => {
+    tiers[11] = 'starter';
+    expiries[11] = expiry;
+
+    const A = jwt(11), B = jwt(22);
+    plans[A] = 'defer';
+
+    const r = render(A);
+    await waitFor(() => expect(deferred[A]?.length).toBe(1));
+
+    r.switchTo(B);
+    await waitFor(() => expect(r.result.current.ent.shopId).toBe(22));
+
+    await settleDeferred(A, 'resolve');
+
+    expect(r.result.current.ent.shopId).toBe(22);
+    expect(r.result.current.ent.trialExpiry).toBeNull();
+  });
+
+  it('withdraws expiry evidence following paid activation', async () => {
+    tiers[11] = 'starter';
+    expiries[11] = expiry;
+
+    const r = render(jwt(11, 1));
+    await waitFor(() => expect(r.result.current.ent.trialExpiry).toEqual(expiry));
+
+    tiers[11] = 'core';
+    delete expiries[11];
+
+    r.switchTo(jwt(11, 2));
+    await waitFor(() => expect(r.result.current.ent.tier).toBe('core'));
+
+    expect(r.result.current.ent.trialExpiry).toBeNull();
+  });
+
+  it('cannot restore expiry after logout and failed same-shop login', async () => {
+    tiers[11] = 'starter';
+    expiries[11] = expiry;
+
+    const A1 = jwt(11, 1), A2 = jwt(11, 2);
+    plans[A2] = 'reject';
+
+    const r = render(A1);
+    await waitFor(() => expect(r.result.current.ent.trialExpiry).toEqual(expiry));
+
+    r.switchTo(null);
+    await waitFor(() => expect(r.result.current.ent.shopId).toBeNull());
+
+    r.switchTo(A2);
+    await waitFor(() => expect(r.result.current.ent.error).toBe('entitlements unavailable'));
+
+    expect(r.result.current.ent.trialExpiry).toBeNull();
+  });
+});
+
+
+it('F4: same-session fallback preserves entitlements without stale expiry feedback', async () => {
+  const expiry = {
+    transitionId: '101',
+    expiredAt: new Date(Date.now() - 86400000).toISOString(),
+  };
+
+  tiers[11] = 'starter';
+  expiries[11] = expiry;
+
+  const A1 = jwt(11, 1), A2 = jwt(11, 2), A3 = jwt(11, 3);
+  const r = render(A1);
+
+  await waitFor(() =>
+    expect(r.result.current.ent.trialExpiry).toEqual(expiry));
+
+  plans[A2] = 'reject';
+  r.switchTo(A2);
+
+  await waitFor(() => {
+    expect(r.result.current.ent.isLoading).toBe(false);
+    expect(r.result.current.ent.shopId).toBe(11);
+    expect(r.result.current.ent.tier).toBe('starter');
+    expect(r.result.current.ent.error).toBeNull();
+    expect(r.result.current.ent.trialExpiry).toBeNull();
+  });
+
+  r.switchTo(A3);
+
+  await waitFor(() =>
+    expect(r.result.current.ent.trialExpiry).toEqual(expiry));
 });

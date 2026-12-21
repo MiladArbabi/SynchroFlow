@@ -5,6 +5,9 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 type Tier = 'starter' | 'core' | 'growth' | 'scale';
 
 let mockTier: Tier = 'growth';
+let mockRole: 'owner' | 'admin' | 'operator' = 'owner';
+let mockTrialEndsAt: string | null = null;
+let mockEntitlementsLoading = false;
 let mockCommercialResolved = true;
 let mockSubscriptionStatus: string | null = 'trialing';
 let mockBillingProvider: 'stripe' | 'shopify' | null = 'shopify';
@@ -26,7 +29,7 @@ jest.mock('pages/alerts/useAlerts', () => ({
 jest.mock('contexts/AuthContext', () => ({
   useAuth: () => ({
     user: {
-      role: 'owner',
+      role: mockRole,
       first_name: 'Milad',
       last_name: '',
       email: 'contact@lasyncro.com',
@@ -50,6 +53,8 @@ jest.mock('runtime/commercialContext', () => ({
 jest.mock('contexts/EntitlementsContext', () => ({
   useEntitlements: () => ({
     subscriptionStatus: mockSubscriptionStatus,
+    trialEndsAt: mockTrialEndsAt,
+    isLoading: mockEntitlementsLoading,
     billingProvider: mockBillingProvider,
     hasResolved: mockEntitlementsResolved,
     error: mockEntitlementsError,
@@ -114,102 +119,165 @@ function renderSidenav(
 }
 
 function billingCard(): HTMLElement {
-  const title = screen.getByText('Billing setup');
-  const clickable = title.closest('button,[role="button"]');
+  return screen.getByTestId('sidenav-billing-card');
+}
 
-  expect(clickable).not.toBeNull();
+function locationState() {
+  return JSON.parse(
+    screen.getByTestId('location-probe').textContent ?? '{}',
+  );
+}
 
-  return clickable as HTMLElement;
+function setRemainingDays(days: number) {
+  mockTrialEndsAt = new Date(Date.now() + days * 86400000).toISOString();
 }
 
 beforeEach(() => {
   mockTier = 'growth';
+  mockRole = 'owner';
   mockCommercialResolved = true;
   mockSubscriptionStatus = 'trialing';
   mockBillingProvider = 'shopify';
   mockEntitlementsResolved = true;
   mockEntitlementsError = null;
+  mockEntitlementsLoading = false;
+  setRemainingDays(10);
 });
 
-describe('Billing setup card — ratified sidenav 3b', () => {
-  it('shows for an unresolved Growth trial and preserves the ratified compact copy', () => {
+describe('F4-R02 state-aware commercial card', () => {
+  it.each([
+    [14, 'neutral'],
+    [8, 'neutral'],
+    [7, 'awareness'],
+    [4, 'awareness'],
+    [3, 'warning'],
+    [2, 'warning'],
+    [1, 'urgent'],
+    [0.25, 'urgent'],
+  ])('classifies %s remaining days as %s', (days, urgency) => {
+    setRemainingDays(days);
     renderSidenav();
 
-    expect(screen.getByText('Billing setup')).toBeInTheDocument();
-    expect(screen.getByText('Complete your plan setup')).toBeInTheDocument();
-    expect(screen.getByText('Set up')).toBeInTheDocument();
+    expect(billingCard()).toHaveAttribute('data-billing-state', 'trial');
+    expect(screen.getByTestId('sidenav-billing-description'))
+      .toHaveAttribute('data-trial-urgency', urgency);
   });
 
-  it('remains visible for Starter active because Starter does not mean billing is configured', () => {
+  it.each([null, 'invalid', '2000-01-01T00:00:00Z'])(
+    'does not present a valid countdown for deadline %s',
+    (deadline) => {
+      mockTrialEndsAt = deadline;
+      renderSidenav();
+
+      expect(screen.queryByTestId('sidenav-billing-card')).toBeNull();
+    },
+  );
+
+  it('distinguishes Basic from billing recovery', () => {
     mockTier = 'starter';
     mockSubscriptionStatus = 'active';
-
     renderSidenav();
 
-    expect(screen.getByText('Billing setup')).toBeInTheDocument();
+    expect(billingCard()).toHaveAttribute('data-billing-state', 'basic');
   });
 
   it.each([
     ['core', 'stripe'],
     ['growth', 'shopify'],
     ['scale', 'shopify'],
-  ] as const)(
-    'is absent for paid %s + active + resolved %s billing',
-    (tier, provider) => {
-      mockTier = tier;
-      mockSubscriptionStatus = 'active';
-      mockBillingProvider = provider;
+  ] as const)('recognizes active paid %s through %s', (tier, provider) => {
+    mockTier = tier;
+    mockSubscriptionStatus = 'active';
+    mockBillingProvider = provider;
+    renderSidenav();
 
+    expect(billingCard()).toHaveAttribute('data-billing-state', 'paid');
+  });
+
+  it('distinguishes unresolved paid provider from active paid billing', () => {
+    mockSubscriptionStatus = 'active';
+    mockBillingProvider = null;
+    renderSidenav();
+
+    expect(billingCard()).toHaveAttribute('data-billing-state', 'recovery');
+  });
+
+  it.each(['past_due', 'unpaid', 'canceled'])(
+    'recognizes paid subscription recovery for %s',
+    (status) => {
+      mockTier = 'core';
+      mockSubscriptionStatus = status;
       renderSidenav();
 
-      expect(screen.queryByText('Billing setup')).not.toBeInTheDocument();
+      expect(billingCard()).toHaveAttribute('data-billing-state', 'recovery');
     },
   );
 
-  it('remains visible for paid + active when the billing provider is unresolved', () => {
-    mockTier = 'growth';
-    mockSubscriptionStatus = 'active';
-    mockBillingProvider = null;
+  it.each(['trial', 'basic', 'paid', 'recovery'])(
+    'preserves owner billing navigation for %s',
+    (state) => {
+      if (state !== 'trial') mockSubscriptionStatus = 'active';
+      if (state === 'basic') mockTier = 'starter';
+      if (state === 'recovery') mockSubscriptionStatus = 'past_due';
 
+      renderSidenav();
+      expect(billingCard()).toHaveAttribute('data-billing-state', state);
+      fireEvent.click(billingCard());
+
+      expect(locationState()).toEqual({
+        pathname: '/settings/billing',
+        backgroundPathname: '/overview',
+      });
+    },
+  );
+
+  it('shows Admin trial information without billing navigation', () => {
+    mockRole = 'admin';
+    setRemainingDays(3);
     renderSidenav();
 
-    expect(screen.getByText('Billing setup')).toBeInTheDocument();
+    const card = billingCard();
+    expect(card).toHaveAttribute('role', 'group');
+    expect(card).not.toHaveAttribute('tabindex');
+    expect(card.tagName).toBe('DIV');
+    expect(card).not.toHaveClass('MuiButtonBase-root');
+    expect(screen.getByTestId('sidenav-billing-description'))
+      .toHaveAttribute('data-trial-urgency', 'warning');
+
+    fireEvent.click(card);
+    fireEvent.keyDown(card, { key: 'Enter' });
+    fireEvent.keyUp(card, { key: 'Enter' });
+
+    expect(locationState().pathname).toBe('/overview');
   });
 
-  it('remains visible for a paid tier whose subscription is no longer active', () => {
-    mockTier = 'core';
-    mockSubscriptionStatus = 'past_due';
-    mockBillingProvider = 'stripe';
-
+  it('does not expose the commercial card to operators', () => {
+    mockRole = 'operator';
     renderSidenav();
 
-    expect(screen.getByText('Billing setup')).toBeInTheDocument();
+    expect(screen.queryByTestId('sidenav-billing-card')).not.toBeInTheDocument();
   });
 
-  it('fails closed while billing/commercial truth is unresolved or errored', () => {
-    mockEntitlementsResolved = false;
-    const first = renderSidenav();
+  it.each([
+    'commercial-unresolved',
+    'entitlements-unresolved',
+    'error',
+    'loading',
+    'missing-status',
+    'compact',
+  ])('suppresses the card for %s', (condition) => {
+    if (condition === 'commercial-unresolved') mockCommercialResolved = false;
+    if (condition === 'entitlements-unresolved') mockEntitlementsResolved = false;
+    if (condition === 'error') mockEntitlementsError = 'unavailable';
+    if (condition === 'loading') mockEntitlementsLoading = true;
+    if (condition === 'missing-status') mockSubscriptionStatus = null;
 
-    expect(screen.queryByText('Billing setup')).not.toBeInTheDocument();
+    renderSidenav(condition === 'compact' ? 'COMPACT' : 'EXPANDED');
 
-    first.unmount();
-
-    mockEntitlementsResolved = true;
-    mockEntitlementsError = 'billing truth unavailable';
-
-    renderSidenav();
-
-    expect(screen.queryByText('Billing setup')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sidenav-billing-card')).not.toBeInTheDocument();
   });
 
-  it('does not invent a compact-rail billing treatment', () => {
-    renderSidenav('COMPACT');
-
-    expect(screen.queryByText('Billing setup')).not.toBeInTheDocument();
-    expect(screen.queryByText('Complete your plan setup')).not.toBeInTheDocument();
-  });
-
-  it('is outside the module scroller, immediately before footer controls, and has no dismiss action', () => {
+  it('preserves placement outside module scrolling and before footer controls', () => {
     renderSidenav();
 
     const card = billingCard();
@@ -217,30 +285,8 @@ describe('Billing setup card — ratified sidenav 3b', () => {
     const theme = screen.getByTestId('theme-toggle');
 
     expect(scroll).not.toContainElement(card);
-    expect(
-      Boolean(
-        card.compareDocumentPosition(theme) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ),
-    ).toBe(true);
-
-    expect(
-      screen.queryByRole('button', { name: /dismiss|close/i }),
-    ).not.toBeInTheDocument();
-  });
-
-  it('uses the whole card as the action and preserves Settings modal background-location semantics', () => {
-    renderSidenav();
-
-    fireEvent.click(billingCard());
-
-    const location = JSON.parse(
-      screen.getByTestId('location-probe').textContent ?? '{}',
-    );
-
-    expect(location).toEqual({
-      pathname: '/settings/billing',
-      backgroundPathname: '/overview',
-    });
+    expect(Boolean(
+      card.compareDocumentPosition(theme) & Node.DOCUMENT_POSITION_FOLLOWING,
+    )).toBe(true);
   });
 });

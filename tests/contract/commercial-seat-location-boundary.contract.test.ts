@@ -2,6 +2,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { PLAN_LIMITS } from '@lasyncro/commercial-policy';
 
 const ROOT = process.cwd();
 const MEMBERS_CONTROLLER = path.join(
@@ -128,6 +129,24 @@ describe('MON-REM-01B-3 — seat/location commercial boundaries', () => {
       'apps/backend/src/api/auth/auth.controller.ts',
       'apps/backend/src/api/integrations/integration.controller.ts',
     ]);
+
+    // Narrow, evidence-backed exception: the post-erasure reinstall bootstrap creates the
+    // single initial default warehouse (within the starter locationLimit of 1) for an
+    // erased, unclaimed shop. Its guarantees are asserted below rather than assumed.
+    const postErasureBootstrap =
+      'apps/backend/src/services/shopify/shopifyPostErasureReinstall.service.ts';
+    const bootstrapSrc = read(postErasureBootstrap);
+    const insertCount = (bootstrapSrc.match(/trx\(['"]warehouses['"]\)\s*\.insert\(/g) ?? []).length;
+    const body = bootstrapSrc.slice(bootstrapSrc.indexOf('export async function ensurePostErasureBaseline'));
+    const bootstrapGuarded =
+      insertCount === 1 &&
+      body.indexOf('POST_ERASURE_BASELINE_NOT_ELIGIBLE') >= 0 &&
+      body.indexOf('POST_ERASURE_BASELINE_INCONSISTENT') > body.indexOf('POST_ERASURE_BASELINE_NOT_ELIGIBLE') &&
+      body.indexOf('SHOPIFY_REPROVISION_REQUIRES_ACTIVE_INSTALLATION') >= 0 &&
+      body.indexOf("trx('warehouses')\n    .insert") > body.indexOf('POST_ERASURE_BASELINE_INCONSISTENT') &&
+      /is_default:\s*true/.test(body) &&
+      PLAN_LIMITS.starter.locationLimit === 1;
+    if (bootstrapGuarded) allowedBootstrapOwners.add(postErasureBootstrap);
 
     const violations: string[] = [];
 

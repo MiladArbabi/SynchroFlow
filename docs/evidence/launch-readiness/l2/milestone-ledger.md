@@ -36,8 +36,8 @@ until explicitly superseded by the owner.
 | L2.6 Team consolidation | Automated verification passed; non-blocking UX refinements deferred |
 | L2.7 Environment isolation | Complete — runtime verified ready for merchant acceptance (2026-12-16) |
 | L2.8 Real merchant journeys | Issues A/B/C and consolidated automated lifecycle assurance certified (owner, 2026-12-19); browser and live journeys deferred to production, not passed |
-| L2.9 Billing and compliance | Pending — no verification recorded here; billing and CR-4 verification on production outstanding |
-| L2.10 Integrated certification and release | In progress — commit, exact-SHA certification, migrations, deployment and production verification outstanding |
+| L2.9 Billing and compliance | Local engineering certified/frozen 2026-12-21 (F4); live billing, Partner configuration and production CR-4 acceptance outstanding |
+| L2.10 Integrated certification and release | CI coverage reconciliation complete 2026-12-21; owner integration, exact-SHA certification, migrations, deployment and production verification outstanding |
 | L2.11 Housekeeping, documentation and Help pages | In progress — see administrative closure 2026-12-19; Help publication, issue closure, off-machine evidence backup and worktree retirement outstanding |
 
 ## L2.6 — SF-L2-TEAM-ACCESS-CONSOLIDATION-001
@@ -85,8 +85,177 @@ to those references.
 Help changes must publish in coordination with the corresponding
 application release, not advertise unreleased behavior.
 
-Earlier L2.2–L2.5 Shopify/authentication Help reconciliation remains
-to be confirmed before integrated release.
+L2.2–L2.5 Shopify/authentication Help was reconciled in the administrative
+closure recorded below; publication remains coordinated with the release.
+
+## GH-1381 — SF-L2-TEAM-IDENTITY-UX-001 regression contract
+
+Owner ratified the consolidated audit, TM-D01–D08, unified regression contract
+and supplementary UX constraints. This section supersedes this ledger’s earlier
+post-submission deferral of GH-1257 and GH-1258. Risk tier: HIGH. The production
+baseline is 8b9cc8edc0c018d484483422debc50251638e6d4.
+
+- Founder presentation uses verified Shopify identity and store name while
+  retaining synthetic authentication identity, founder binding, authorization,
+  tenant isolation and privacy erasure. Preserve registered/invited users.
+- TM-D01: discoverable accessible member details; compact full-width
+  performance, equal responsive schedule and Labour cost & private notes
+  cards; preserve hourly cost and Analytics integration. Recorded activity
+  uses existing authorized sources, truthful limits and progressive disclosure.
+- TM-D02–D08: accessible refresh, meaningful collapsed workflow groups and
+  read-only effective locked states; preserve locked authority, entitlements,
+  isolation and authoritative mutation reconciliation. Retire no unproven
+  permission and add no activity collection.
+- Preserve Owner manages/Admin reads/Operator excluded, owner protection, seats,
+  Problem Center authority and existing schedule safeguards. Prove shop-scoped
+  FT_MINUS_ONE/FT1/FT2 inheritance, founder and rollback; do not mechanically
+  project lifecycle. Reconcile pending/rejected entitlement and cross-shop
+  stale requests against retained isolation evidence.
+- Reuse canonical components, styles, assets and layout primitives; no new
+  standalone UX components, stylesheets or patterns. Default desktop layouts
+  are symmetrical, compact, scroll-free and clutter-free; preserve responsive
+  behavior, accessibility and truthful states. Use existing modals for detail.
+- Reuse L2.6 60/60 and certified founder, handoff, locked authority and shop
+  isolation evidence where applicable. Add missing focused tests and real
+  restricted-role disposable-DB proof where required; preserve inventory truth.
+  L2.8 live role journeys, exact-SHA certification and production UX remain
+  outstanding. No production mutation or deployment is authorized here.
+
+### GH-1381 RED evidence
+
+- Team UI suite: 18 existing cases passed and 5 new cases failed for the
+  expected missing detail link, labour-cost heading, activity disclosure,
+  icon-only refresh and collapsed permission groups.
+- Provider-mocked founder acquisition: 1 expected failure; associated-user
+  display values do not leave acquisition. This does not prove persistence or
+  downstream projections.
+- Existing shop-isolation frontend suite: 8/8 passed.
+- Disposable-DB member seat/lifecycle suite: 17/17 passed, including three
+  new shop lifecycle phase/founder-snapshot cases; test DB removed and
+  zero-orphan cleanup/baseline preservation reported. Membership-write failure
+  rollback and other-shop post-state remain unproved by these new cases.
+- Visual viewport fit, the remaining founder persistence/presentation contract,
+  activity authorization and pagination, full permission relevance, live role
+  journeys and exact-SHA certification remain outstanding. RED is not GREEN or
+  release authorization. No production implementation was changed.
+
+### GH-1381 RED completion — contract-to-evidence map
+
+- Founder acquisition: retained 1 expected RED at online-associated-user boundary.
+- Founder HTTP (fresh/returning, internal identity, missing values, store name,
+  tenant separation and erasure): `tests/integration/founder-profile-http.test.ts`.
+  Final result: 6 RED / 2 PASS. Store-name acquisition and cross-tenant member
+  isolation passed; fresh display, internal-email preservation, refresh and
+  fallback failed. The erasure case fails at its display precondition. Its
+  post-state asserts no erasable tenant tables survive and the other tenant
+  remains unchanged; execution after the verified-display precondition is
+  implementation-dependent until the profile exists. Shared-user profile
+  sanitization and reinstall-epoch erasure remain mandatory follow-up coverage.
+- Member rollback and tenant isolation: `tests/integration/members/member-failure-isolation.test.ts`
+  injects failure at the membership write after the user insert on the real
+  transaction; 1/1 passed with restricted runtime, RLS gate and zero-orphan cleanup.
+  Existing lifecycle phase/founder tests 17/17 and frontend isolation 8/8 remain
+  retained; they were not repeated.
+- Recorded actions: `tests/integration/members/member-activity.test.ts` verified
+  Operator and cross-tenant denial, same-tenant actor exclusion and no raw private
+  audit metadata, then failed as expected
+  because an attributable recorded stow action was absent. UI behavior cases
+  exercise disclosure, actual batch values, empty versus unavailable, and access
+  beyond ten entries. Expanded interaction is currently blocked by the missing
+  disclosure control (2 additional RED cases); backend cursor/ordering pagination and complete action-type
+  authorization remain implementation-dependent proof, not a passing claim.
+- Permissions: 3 new behavioral UI cases produced the expected activity and
+  immutable-state RED; two manual-refresh authoritative reconciliation/failure
+  guards passed. Existing partial-rejection and GH-1242 locked authority evidence
+  remains retained. Human-readable mappings and granted/denied read-only states
+  still need complete final-implementation verification.
+- The six previously recorded RED failures remain retained. DOM/layout tests do
+  not prove visual symmetry or viewport fit: final browser acceptance must check
+  desktop fit, equal cards, spacing/alignment, responsive reflow, touch, keyboard,
+  modal focus/return, zoom and truthful error/empty states.
+- No production implementation, permissions, source event collection, production
+  data, inventory truth, staging, commit, push or deployment was changed.
+
+
+### GH-1381 per-action permission classification
+
+70 actions: 16 protected, 51 configurable with a direct source reference, and 3 configurable with no direct reference. Classification is bounded to current source references, not a claim of live usage. Protected actions derive authority from LOCKED_ACTIONS even without a direct action reference. Configurable actions with no direct reference are UNCLEAR and retained; a literal reference is evidence of use, not proof every advertised workflow is correctly enforced. No action or security test is proven deprecated.
+
+| Action | Classification | Source reference (first match) | Label |
+|---|---|---|---|
+| `suppliers:read` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/middleware/require-action.middleware.ts` | present |
+| `suppliers:write` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/suppliers/suppliers.routes.ts` | present |
+| `po:read` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/suppliers/suppliers.routes.ts` | present |
+| `po:write` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/suppliers/suppliers.routes.ts` | present |
+| `po:receive` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/suppliers/suppliers.routes.ts` | present |
+| `po:status` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/suppliers/suppliers.routes.ts` | present |
+| `receive-job:create` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/suppliers/suppliers.routes.ts` | present |
+| `receive-job:assign` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/suppliers/suppliers.routes.ts` | missing |
+| `receive-job:read` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/suppliers/suppliers.routes.ts` | present |
+| `receive-job:inspect` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `receive-job:close` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/suppliers/suppliers.routes.ts` | present |
+| `receive-job:exception` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/suppliers/suppliers.routes.ts` | present |
+| `wms:read` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:batch:release` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/middleware/require-action.middleware.ts` | present |
+| `wms:batch:claim` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:pick:assign` | PROTECTED | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:pick:scan` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:pack:scan` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:pack:assign` | PROTECTED | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:label:reconcile` | PROTECTED | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:writeback:resolve` | PROTECTED | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:returns:scan` | CONFIGURABLE / UNCLEAR | No direct source reference outside policy/matrix | missing |
+| `wms:stow:claim` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:stow:confirm` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:stow:assign` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/wms.routes.ts` | missing |
+| `wms:stow:location` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:exception:report` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:ship:confirm` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:settings:write` | PROTECTED | `apps/backend/src/api/settings/shopSettings.routes.ts` | present |
+| `wms:analytics:read` | PROTECTED | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:analytics:display:write` | PROTECTED | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:problem:resolve` | PROTECTED | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:recount:create` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:recount:read` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:recount:claim` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:recount:count` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:recount:review` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/inventoryRecount.controller.ts` | present |
+| `wms:recount:commit` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/wms.routes.ts` | present |
+| `wms:recount:reassign` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/wms/inventoryRecount.controller.ts` | missing |
+| `returns:read` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/returns/returns.routes.ts` | missing |
+| `returns:job:create` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/returns/returns.routes.ts` | missing |
+| `returns:job:claim` | CONFIGURABLE / UNCLEAR | No direct source reference outside policy/matrix | missing |
+| `returns:job:process` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/returns/returns.routes.ts` | missing |
+| `returns:job:complete` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/returns/returns.routes.ts` | missing |
+| `returns:decision:write` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/returns/returns.routes.ts` | missing |
+| `floor-planning:read` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/search/search.controller.ts` | present |
+| `floor-planning:write` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/floor-planning/floor-planning.routes.ts` | present |
+| `alerts:read` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/alerts/alerts.routes.ts` | missing |
+| `alerts:acknowledge` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/alerts/alerts.routes.ts` | missing |
+| `alerts:snooze` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/alerts/alerts.routes.ts` | missing |
+| `alerts:resolve` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/alerts/alerts.routes.ts` | missing |
+| `alerts:rules:read` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/alerts/alerts.routes.ts` | missing |
+| `alerts:rules:write` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/alerts/alerts.routes.ts` | missing |
+| `orders:prioritise` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/order-nexus/orderNexus.routes.ts` | missing |
+| `orders:execute` | PROTECTED | `apps/backend/src/api/orders/orders.routes.ts` | present |
+| `orders:shipping-address:write` | PROTECTED | `apps/backend/src/api/orders/orders.routes.ts` | present |
+| `customers:read` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/customers/customers.routes.ts` | missing |
+| `overview:read` | CONFIGURABLE / UNCLEAR | No direct source reference outside policy/matrix | present |
+| `morning-brief:read` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/overview/overview.ft2.routes.ts` | present |
+| `members:read` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/operators/operators.routes.ts` | present |
+| `members:write` | PROTECTED | `apps/backend/src/api/members/members.routes.ts` | present |
+| `members:remove` | PROTECTED | No direct source reference outside policy/matrix | present |
+| `exports:read` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/exports/exports.routes.ts` | missing |
+| `billing:read` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/billing/billing.routes.ts` | present |
+| `billing:write` | PROTECTED | `apps/backend/src/api/billing/billing.routes.ts` | present |
+| `integrations:write` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/bootstrap/express.ts` | missing |
+| `shopify-billing:read` | CONFIGURABLE / REFERENCE PRESENT | `apps/backend/src/api/shopify/shopify.billing.routes.ts` | present |
+| `shopify-billing:write` | PROTECTED | No direct source reference outside policy/matrix | present |
+| `finances:sensitive:read` | PROTECTED | `apps/backend/src/api/wms/wms.controller.ts` | missing |
+| `products:cost:write` | PROTECTED | `apps/backend/src/api/products/products.ft2.routes.ts` | missing |
+
+All entries remain in scope for human-readable grouping; absence of a label or direct action reference is not authorization to remove a permission.
+
 
 ## L2.7 — SF-L2-ENVIRONMENT-ISOLATION-001
 
@@ -2225,3 +2394,1188 @@ provider action. Worktree retirement is deferred until production acceptance.
 the three suites added: 8 suites, 150 tests, zero-orphan cleanup, disposable
 database. CI contract tests 169/169; test ownership `UNOWNED=0`,
 `MULTI_OWNED=0`. CR-6 is tracked in GH-1379.
+
+## GH-1381 — IMPLEMENT / VERIFY results (2026-12-19, uncommitted)
+
+Resumed from the interrupted session. Stopped here for owner review: nothing
+staged, committed, pushed or deployed; no production or persistent-database
+mutation. Review route: SAME_SESSION_VERIFY.
+
+### Implementation changes
+
+- Founder presentation: verified Shopify first name, last name and email are
+  held on `shop_founder_identity` (migration 0280) and projected into tokens,
+  Team, rosters, Analytics and WMS operator names. Authentication email,
+  binding and authorization are unchanged. The install path no longer
+  overwrites the login email; it still sets the store name.
+- Member detail: full-width performance, equal schedule and labour-cost/notes
+  cards, discoverable detail links, paged "Recent activity" modal. Activity
+  comes from existing pick batches and operator audit rows, filtered by the
+  viewer's workflow permission and commercial capability; no raw audit
+  metadata and no new collection.
+- Permissions and access: collapsed labelled workflow groups for all 70
+  actions, read-only Granted/Denied for non-editable states, icon refresh.
+- Correction in this session: the 0280 trigger was renamed to
+  `founder_presentation_erasure_fence`. Its `privacy_` prefix broke the
+  unchanged 0266 round-trip assertion, which enumerates `privacy_%` triggers.
+
+### RED to GREEN
+
+RED evidence is recorded above. Final results, all on disposable databases
+with `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`:
+
+| Selection | Result |
+|---|---|
+| Founder: founder-profile-http, founder-analytics, member-activity, member-failure-isolation, member-seat-commercial-enforcement | 5/5 suites, 35/35 |
+| Six Shopify privacy suites + founder-profile-http, after the rename | 7/7 suites, 90/90 (0266 round-trip failed 1 test before the rename) |
+| Founder authentication, OAuth callback, session lifecycle, locked action, owner authority (from the 12-suite neighbour run) | passed |
+| Pick/stow/roster: receive-dispatch-1109, opening-inventory-1164, stow-placements, stow-assignment-claim, both pick-assignment suites | passed |
+| Analytics V1 (GH-1231) | 42/42 |
+| Frontend: Team (2), AuthContext, authenticated shop isolation | 4/4 suites, 68/68 |
+| 70-action matrix + founder acquisition unit (exact files) | 2/2 |
+| Frontend `tsc -p apps/frontend/tsconfig.json` | 17 errors (baseline), 0 in changed files |
+| Backend `tsc --noEmit` | 0 errors |
+| 0280 up, down, up (disposable DB) | columns, trigger, function and migration record as expected |
+
+Not green, judged pre-existing from source; not run against HEAD:
+
+- `recount-reassignment.test.ts`: 3 tests fail. Stale-claimant cases receive
+  `RECOUNT_OPERATION_IDENTITY_REQUIRED` / 409 and no blocked waiter appears.
+  The test and recount sources are untouched by this diff.
+- `auth-identity-contract.test.ts`: does not load; it mocks
+  `middleware/auth.middleware`, which does not exist. It therefore gives no
+  coverage of the `token.service.ts` change.
+
+Runner note: the sanitized integration sync omits `apps/frontend` sources, so
+the Analytics suite needed `analyticsAvailability.ts` copied into the runner
+volume for that run (removed afterwards).
+
+### Remaining browser obligations
+
+Desktop viewport fit and scroll; equal cards, spacing and alignment;
+responsive reflow and touch; keyboard order; modal focus and return; zoom;
+activity empty, unavailable, error and paging states; collapsed groups and
+locked states per role; founder name and email after a real Shopify sign-in.
+L2.8 live role journeys and exact-SHA certification remain outstanding.
+
+### Residual risks and limits
+
+- Founders bound before 0280 have no stored presentation: name and email show
+  empty ("Account" in rosters) until their next verified Shopify sign-in.
+- `sf_app` already holds table-wide UPDATE on `shop_founder_identity` through
+  the 0105 default privileges, so the 0280 column grant narrows nothing.
+  Pre-existing; needs an owner decision on a separate hardening change.
+- 0280 rollback refuses while any presentation value is stored.
+- If any persistent database applied the earlier 0280 text, the rename will
+  show as a checksum divergence there; this session applied it only to
+  disposable databases.
+- Three configurable actions remain UNCLEAR and retained.
+- Activity history is limited to recorded sources and may be incomplete.
+
+### GH-1381 browser acceptance setup (2026-12-19, owner-approved)
+
+Acceptance DB only: backup
+`~/.lasyncro/l2-acceptance/pre-0278-20261219-193624.dump`, then 0278–0280
+applied by the checksum runner (279 recorded, RLS release gate passed).
+Previous backend build kept at
+`~/.lasyncro/l2-acceptance/dist-pre-gh1381-20261219-193649`; backend rebuilt and
+`start local` healthy. 0280 down refuses once presentation values are stored;
+restore the backup instead. Browser acceptance itself has not been performed.
+
+### GH-1381 targeted pre-browser closure (2026-12-20)
+
+Review route: SAME_SESSION_VERIFY. No production implementation changed in
+this closure. The old feedback identity test mocked obsolete middleware and DB
+paths; both now target the modules used by the route, without removing its
+assertion. The founder HTTP test additionally verifies the signed token's
+shop/user/provider, synthetic authentication email and verified display claims.
+
+**Snapshot.** HEAD `f0377f2f63a6d949039be87fcd0c350b11ffb5ed` and production
+baseline `8b9cc8edc0c018d484483422debc50251638e6d4` share tree
+`279a8ad17b4dc88c8091039f4c1d68b405df6fd0`. Previous GREEN logs did not contain
+an attributable content manifest, so affected focused suites were rerun. The
+29 modified/untracked backend, frontend and test files have manifest SHA-256
+`e89dc72d6ad86db8346d75661e97b9a0c2ffbdd28def487d1d9589903195f873`.
+The manifest was unchanged across the final targeted verification. Reproduce
+from the worktree root (documentation and this ledger are intentionally
+excluded; the base tree identifies unchanged files):
+
+```sh
+python3 - <<'PY'
+import hashlib, subprocess
+from pathlib import Path
+paths = subprocess.check_output(['git', 'ls-files', '--modified', '--others', '--exclude-standard', '-z']).decode().split('\0')
+paths = sorted(p for p in paths if p.startswith(('apps/backend/', 'apps/frontend/', 'tests/')) and Path(p).is_file())
+manifest = ''.join(f'{hashlib.sha256(Path(p).read_bytes()).hexdigest()}  {p}\n' for p in paths)
+print(len(paths), hashlib.sha256(manifest.encode()).hexdigest())
+PY
+```
+
+**Targeted verification.** Disposable integration: repaired identity plus
+founder, founder Analytics, activity, failure isolation and seat enforcement,
+6 suites / 36 tests; founder including the new signed-claims assertion, privacy
+M3 and locked/owner permission authority, 4 / 30; 0266 privacy D03 including
+round-trip and reinstall fencing, 1 / 42. RLS passed and each run reported
+`TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`. The 36-test run preceded
+the added founder-token assertion; the founder suite was rerun in the 30-test
+selection. Frontend Team and AuthContext passed 57 tests; Team isolation,
+authenticated shop isolation and sidenav passed 3 suites / 16 tests. The first
+frontend invocation included an incorrect isolation test path, producing an
+ENOENT for that path; the corrected invocation passed. Permission-label and
+founder-acquisition units passed 2 / 2. Marketing production build and
+`git diff --check` passed. Prior unchanged certified evidence remains reusable.
+
+**Baseline recount attribution.** An isolated checkout of production baseline
+ran the unchanged `recount-reassignment.test.ts` with the ownership-checked
+disposable runner: 18 passed / 3 failed with the same old-claimant identity,
+new-claimant 409 and blocked-waiter failures previously observed. An afterAll
+pool-cleanup hook also timed out. RLS passed and the database was dropped with
+zero-orphan cleanup. This establishes these failures on the unchanged baseline;
+it does not establish that the recount behavior or test is harmless. No recount
+source or assertions were changed.
+
+**Help.** Team member and roles articles now describe recorded activity and its
+limits, grouped permissions and read-only effective states. The permission
+troubleshooting and sign-in articles remain applicable without changes; the
+founder presentation changes do not introduce a new merchant procedure. The
+earlier L2.2–L2.5 Help statement is reconciled with the administrative closure.
+Publication remains tied to the corresponding release. Browser acceptance,
+L2.8 live role journeys, exact-release-SHA certification and production UX
+remain outstanding; none is claimed by this checkpoint.
+
+
+## D05 — Shopify credential lifecycle: local engineering certification and freeze (2026-12-20)
+
+**Scope and verdict.** HIGH-risk component, same-session review route. Owner requested certification and freeze. Local engineering evidence is accepted for the bounded D05 implementation; freeze this component at the content fingerprints below. This is not live-provider acceptance, release certification, exact-SHA certification or permission to deploy. Reopen for material changes or a finding that invalidates the evidence.
+
+A locally active installation routes ordinary Admin launch to browser-bound online founder identity irrespective of offline credential health. An explicit, permission-gated reconnect is available as a secondary action when Connected. Under the existing rotation lock, an App Store offline callback against a currently active installation is rejected before offline credential acquisition. Fresh installation, confirmed reinstall, authorized reconnect and refresh retain their existing paths and safeguards. GH-979 T1/R55 now require identity-first routing for ambiguous authority and retain the original authorized reconnect credential and unresolved-receipt settlement assertions.
+
+**Evidence reused.** RED: identity integration 42 passed / 4 intended failures; Connections UI 1 passed / 2 intended failures; GH-979 callback suite 47 passed / 2 intended failures. GREEN: disposable launch identity, mocked OAuth/GH-979 and reconnect finalizer suites 3 / 105; subsequent launch-identity suite 1 / 47 including the verified founder handoff followed by authorized reconnect; Connections UI 1 / 32. Backend typecheck and `git diff --check` passed. Both disposable GREEN runs reported `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`. The founder/reconnect test checks founder identity, memberships, installation identity and subscription rows; it does not prove a live Shopify journey. No tests were rerun for this certification checkpoint.
+
+**Mandatory live acceptance outstanding.** Verify (1) identity-only Admin launch across credential states, with offline authority unchanged; (2) missed-uninstall recovery through verified founder authentication and explicit reconnect; (3) confirmed reinstall; and (4) authorized reconnect, including identity, workspace and trial preservation and the applicable downstream sync, billing and webhook effects. No live-provider acceptance is claimed. Exact-SHA CI, release review and deployment authority remain applicable.
+
+**Separate pre-existing acquisition concurrency risks.** A provider request can outlive the 30-second credential lease, and first-install/legacy-bootstrap acquisition lacks an equivalent credential lease across provider HTTP. D05 does not resolve or certify exclusivity for those cases. Their launch disposition is unresolved: this checkpoint neither declares them harmless nor approves deferral beyond launch.
+
+**Help disposition.** The Shopify connection and getting-started articles now describe optional reconnect while Connected and the resulting fresh synchronization. Publication remains tied to the authorized release.
+
+**Preservation.** Before implementation, 56 existing worktree entries were content-fingerprinted; after implementation 54 remained byte-identical, with only the intended integration controller and D05 identity test changed. At this checkpoint, 28 selected GH-1381 and webhook-related entries matched those pre-implementation SHA-256 fingerprints. No GH-1381 or webhook changes were modified.
+
+**D05 changed-file fingerprints.** SHA-256 over file bytes at this checkpoint, excluding this self-referential ledger entry:
+
+- `apps/backend/src/api/integrations/integration.controller.ts` — SHA-256 `0942a0362a7158fe747df5be24ddc0a0f1f35a97e5a9a06aaa221be216531a17`
+- `apps/backend/src/services/shopify/shopifyAdminCredentialLifecycle.service.ts` — SHA-256 `1ac8ccd39c112655042684d515d6d17a0ba0bdc3af5d480c9732e8f4b05fffbf`
+- `apps/frontend/src/pages/ft2-pages/ShopifyConnectionsSettings.tsx` — SHA-256 `3e7eb323c62e33561c5231d9ef405291552ab87638e4d669e469968d2e861206`
+- `tests/integration/shopify-launch-identity-red.test.ts` — SHA-256 `9ae41fa1fbdfc8a264a8ea5034eeadab09eb654f8503c41d68c35e064ce6774b`
+- `tests/integration/oauth-callback-provider-mocked.test.ts` — SHA-256 `fe8e6bdc0da2024e3ca07edc056045ff07b93174da52b0a24ff7a86c9eee31d6`
+- `tests/unit/ui/settings/ShopifyConnectionsSettings.test.tsx` — SHA-256 `f36b9b3450865d75ff7df1187d425c8733bd349217d5061ce3e355c4c571c17d`
+- `apps/marketing/content/help/getting-started/connect-your-shopify-store.mdx` — SHA-256 `daaaaf7d1db09df2d6a85e4e5e161995f908acba0372ff2566b06c861e44db39`
+- `apps/marketing/content/help/shopify/shopify-connection.mdx` — SHA-256 `a75082d53a061ad7ba01634f00f2a3d95e6648cc7182cfe3d1173c9b185289e9`
+
+The ledger itself is additionally changed by this checkpoint; its final content fingerprint is reported in the handoff, rather than embedded recursively. No migration, production mutation, staging, commit, push or deployment was performed.
+
+
+## SF-PERF — Lifecycle and readiness polling: local engineering certification and freeze (2026-12-20)
+
+**Scope and verdict.** Frontend component certification, same-session review route (`SAME_SESSION_VERIFY`, not independent). Owner requested certification and freeze on branch `feat/launch-readiness-l2`, base HEAD `f0377f2f63a6d949039be87fcd0c350b11ffb5ed`; the certified change is uncommitted. Freeze at the content fingerprints below. This is not release, exact-SHA or production certification and grants no deployment authority. Reopen for material changes or a finding that invalidates the evidence.
+
+**Certified behavior.** `LifecycleProvider` runs one lifecycle loop per shop with no overlapping requests, a 10-second request timeout and automatic retry. Recurring FT2 readiness polling and the mount readiness request are removed; readiness is still validated on demand at FT2 confirmation. Polling stops at `FT2_READY` and while the tab is hidden, and nonterminal phases poll 3 seconds after each settled request. Until the backend confirms a phase for the current shop, no lifecycle context is published and the existing `Loader` is shown; later failures keep the last confirmed phase. No backend change: authorization and session enforcement are unchanged.
+
+**Request reductions per visible tab, derived from source and not measured.**
+
+| Phase | Before | After |
+|---|---|---|
+| FT2 | 40/min | none after hydration |
+| FT1, FT0 | 40/min | about 20/min |
+| FT_MINUS_ONE | 140/min | about 20/min |
+| Hidden tab | polling continued | no recurring requests |
+
+**Evidence reused; no tests were rerun for this checkpoint.** RED: 13 intended failures, 11 passing contracts. GREEN: polling contracts 39/39. Lifecycle folder 137/137 in aggregate: 135 in the folder run; the FT2 restore mock (which served no lifecycle reply; assertion unchanged) and a `TopnavbarContent.billing-usage` 5-second timeout under load passed on rerun. Authenticated shop isolation plus `AhaMomentPage`: 19/19 in each of 16 repeated runs of the two-file command; isolation cases also 8/8 alone and as a whole file. Frontend `tsc`: 17 errors, identical to the pre-change baseline, so no new errors. ESLint on the two source files and `git diff --check` passed.
+
+**Local browser acceptance (owner-attested, 2026-12-20).** Zero lifecycle-related requests after more than 30 seconds; DevTools showed 0 of 51 requests matching; Overview and sidenav navigation were operational. This covers that local journey only. It does not prove the nonterminal phases, hidden-tab behavior, Shopify connection or production.
+
+**Unresolved: intermittent Jest hang.** One run of `App.authenticated-shop-isolation-gh1247-gh1246.test.tsx` spun CPU-bound for about 6.5 minutes in a Jest worker while other heavy checks ran; only that worker was terminated (SIGTERM, no `forceExit`). It did not reproduce in the reruns above. Root cause is not established and a product cause is not ruled out: the suite changes shop identity, where this change now shows the loader instead of the previous screen. Watch this suite in CI with a job timeout; treat a recurrence as a finding that reopens this certification.
+
+**Mandatory post-deployment polling verification (CERT-02).** On the released SHA, in production: an FT2 Overview left open at least 60 seconds sends no recurring `/api/v1/lifecycle` or `/api/v1/lifecycle/ft2/readiness` requests; hiding and returning to the tab starts none; no lifecycle error loop appears.
+
+**Live acceptance outstanding.** (1) FT_MINUS_ONE and FT0/FT1 tabs poll about every 3 seconds and stop while hidden; (2) Shopify connection advances through the sync screen to the next phase; (3) FT1 confirmation reaches FT2 and polling then stops.
+
+**Known limits.** First-transition detection may take up to 3 seconds. If the backend is unreachable at first load, only the progress bar is shown, without a message, while retries continue. A tab left hidden long enough may require sign-in again.
+
+**Help impact assessment.** No Help change. A keyword search of the Help content found no article describing lifecycle or readiness polling. The connection, sync-screen and sign-in guidance concerns flows whose steps are unchanged (connection status has its own refresh). This rests on source and search, not on the outstanding live connection acceptance; reassess if that finds different behavior.
+
+**SF-PERF file fingerprints (SHA-256 of file bytes).**
+
+- `apps/frontend/src/lifecycle/LifecycleProvider.tsx` — `a1eef81cb62fab9b7fa5320cc95fa3fd841d6a27cdbf81fbb76ae1eb0a758f25`
+- `apps/frontend/src/lifecycle/ShopLifecycleContext.ts` — `0d1700b3ed93a454ca88149070844f832dc312a43ce471d60cffcbe68097c4da`
+- `tests/unit/ui/lifecycle/LifecycleProvider.polling-contract.test.tsx` — `5532d802b9b0b77e5f215d03f02e399f8ce0a070d0498b844e07ce7c8598eed8`
+- `tests/unit/ui/lifecycle/LifecycleProvider.ft2-restore.test.tsx` — `0f73043b00ea33b6a0b1b8d46775e431a41226ddb0d99e72db28a8f4475f6b49`
+
+No staging, commit, push, migration, production mutation or deployment was performed.
+
+
+## Continue with Shopify — local engineering certification and freeze (2026-12-20)
+
+**Scope and verdict.** Owner requested local engineering certification and freeze on `feat/launch-readiness-l2`, base HEAD `f0377f2f63a6d949039be87fcd0c350b11ffb5ed`. The uncommitted login action is certified locally at the file fingerprints below. This is not exact-SHA certification, production acceptance, a waiver of submission requirements, or deployment authorization. Reopen for material changes or evidence invalidating this checkpoint.
+
+**Behavior and evidence reused.** The login page offers an accessible, deliberately activated Continue with Shopify link to `https://admin.shopify.com/apps/lasyncro` in the same tab, using the existing login slot and Shopify icon. Credential sign-in and existing session routing remain in place; no automatic Shopify redirect or custom OAuth flow was added. Targeted contracts passed 2/2; neighboring contracts passed 22/22; component ESLint and `git diff --check` passed. The frontend typecheck reported the 17-error baseline, with no error in the changed component. No tests were rerun for this checkpoint.
+
+**Owner-attested local observations.** Desktop visual layout and scroll-free presentation, same-tab Shopify navigation, fresh Shopify authentication, and founder profile presentation passed. The observed Shopify route required no separate LaSyncro credentials. The resulting new local workspace was explained by Shopify selecting a different store from the established acceptance fixture; the audit did not establish a duplicate-workspace regression. These observations do not establish multiple-store selection, installation consent, or production preservation.
+
+**Owner-verified Shopify configuration.** Active version `smb-a74b4d04-orders-updated`; application URL points to production; production and localhost callback URLs are allowlisted; webhook destinations point to production. Reconcile removal of the localhost callback and any development preview override before live acceptance. Retain GH-1379: acceptance and production have shared Shopify app identity and credential authority, with a demonstrated historical cross-environment credential risk. Discontinue localhost live Shopify OAuth testing.
+
+**Mandatory release obligations.** Verify production credential health; verify existing workspace, founder, subscription, onboarding and offline credential preservation; verify selection among multiple eligible stores; verify explicit installation consent for uninstalled stores; and verify the 14-day Growth trial and Shopify billing reconciliation, including expiry to the approved Basic tier. The owner approves production-dependent acceptance after consolidated deployment and routing reconciliation, subject to existing provider, inventory-write, release, exact-SHA and submission boundaries. This does not mark those obligations passed or waive submission requirements.
+
+**Help impact.** The sign-in article now documents the login-page Continue with Shopify action, Shopify authentication when prompted, and the existing owner/team sign-in distinction. Help publication remains tied to the authorized release.
+
+**Frozen file fingerprints (SHA-256).**
+
+- `apps/frontend/src/pages/authentication/OAuthButtons.tsx` — `985d4ac0cab559572fa279a5ed989791b4eb7e8be1cfea2fd6567ddb8c840b99`
+- `tests/unit/ui/auth/ShopifyContinue.contract.test.tsx` — `848c4f2ab9a4370ac5020255281d67ec7fd2719675f62259bf1b173e6d113202`
+- `apps/marketing/content/help/getting-started/sign-in.mdx` — `944e27e4b7360b79674e70b7e990137ad0f82cc2678dc076f66b7ed970191eb2`
+
+The ledger is append-only at this checkpoint; its final fingerprint is reported separately to avoid self-reference. No product implementation, provider change, staging, commit, push or deployment was performed during this checkpoint.
+
+
+## SF-L2-CONNECTION-PRIVACY-UX-001 F1 — Post-erasure reinstall integrity: engineering certification and freeze (2026-12-20)
+
+**Scope and verdict.** HIGH-risk component (authentication, tenant authority, privacy fences), review route `SAME_SESSION_VERIFY`, not independent. Owner accepted IMPLEMENT & VERIFY and CORRECTION & RE-VERIFY and requested certification and freeze on `feat/launch-readiness-l2`, base HEAD `f0377f2f63a6d949039be87fcd0c350b11ffb5ed`; the certified change is uncommitted. **This certifies F1 engineering only. It is not privacy-compliance certification, release readiness, exact-SHA certification, live-provider acceptance or deployment authority.** Reopen for material changes or a finding that invalidates the evidence.
+
+**Certified behavior.** After a shop erasure, a signed App Store entry rebuilds a fresh workspace in stages: (S1) an inert placeholder user with no membership, only to bind OAuth state; (S2) the offline callback accepts it only for that exact state, then runs the existing reconnect finalizer, which starts a new installation period; (S3) the non-personal baseline in one transaction, with no trial (`starter`/`canceled`) and the retained shop name and timezone reset; (S4) owner membership and founder binding in one transaction, only after Shopify verifies a non-collaborator account owner with a verified email. Password forgot and reset refuse every ghost address. No migration, fence, function or trigger changed. No erased row is restored.
+
+**Binding conditions.**
+
+| Condition | Evidence |
+|---|---|
+| BC1 — synchronization readiness and retryability | The sync claim is refused while the baseline is missing (`BASELINE_PENDING`); the intent stays `PENDING` and unconsumed. F1 drives the existing dispatcher: the same intent is republished and one sync cycle starts after provisioning. Only the backoff clock was advanced. |
+| BC2 — no merchant authority before founder verification | No membership or founder binding exists before S4 (B3, D1, E1–E4). The placeholder cannot log in or recover a password. Staff and collaborators get no membership, binding or session. |
+| BC3 — no destructive authority from unsigned webhook headers or elapsed time alone | F1 adds no destructive path and no use of webhook headers. The existing shop/redact gate is unchanged (B7). C2 remains open. |
+
+**Evidence reused; no tests were run for this checkpoint.** Disposable PostgreSQL, mocked Shopify.
+- RED before implementation: 10 failed / 3 passed (13); after adding recovery, ghost and sync cases, 16 failed / 3 passed (19).
+- F1 contract: 19 of 20 pass. A2 fails intentionally (L2.9).
+- Final targeted run, seven suites together: 160 passed, 2 failed (A2 and C1, both intentional), covering F1, C1, GH-979 disconnect, connection state, reconnect executor, durable sync dispatch and order-update recovery.
+- Earlier 38-file neighbor run, taken before the correction round's test-only changes: 484 passed, 6 failed, plus 3 files that did not load. Failures are A2, C1, the baseline failures below, and three order-dependent cases that pass in isolation.
+- Sync-worker unit suites: 29/29 under plain Jest with a mocked database.
+- Backend TypeScript (application and migrations configs, no emit) and `git diff --check` on tracked files passed. There is no backend lint script or ESLint configuration, so no lint ran.
+- A C1-suite contamination of GH-979 (a retained pending uninstall check) was reproduced and fixed in the F1 harness teardown.
+
+**Effect on the D05 freeze.** F1 changes `integration.controller.ts`, one of D05's fingerprinted files, so D05's fingerprint for that file is superseded by the one below. The launch-identity and mocked OAuth callback suites passed in the 38-file run. D05's other fingerprinted credential lifecycle service and its two named test files were not changed by F1.
+
+**Retained obligations — none is closed by this certification.**
+- **C1 — Admin uninstall privacy authority (release blocker).** An uninstall from Shopify admin does not fence the shop, so shop/redact ends `SHOP_AUTHORITY_NOT_FENCED` and erases nothing. RED: `tests/integration/shopify/admin-uninstall-privacy-authority.test.ts`.
+- **C2 — Subsequent erasure authority (release blocker).** A shop/redact body identical to an earlier period's is held as `PRIVACY_INSTALLATION_EPOCH_AMBIGUOUS` with no completion path. F1 makes a second erasure reachable. Source-derived, not tested.
+- **L2.9.** A2 (remaining trial across reinstall before erasure); post-erasure trial eligibility; billing reconciliation after provisioning recovery (if the callback fails at S3, its reconciliation is skipped and the shop starts `starter`/`canceled`; the later path is unverified).
+- **Existing baseline failures, also without F1:** `shopify-install-retry-d08` R6; `auth-shop-membership.invariants`, `login-membership-invariants` and `login-resets-stale-session` do not load (`server.ts` `import.meta`). Separately, GH-979 C, CR-2 and T3-A have failed only in large shared-database runs.
+- **Mandatory live Shopify acceptance:** online grant roles; staff completion of the offline grant; shop/redact timing; reinstall after erasure end to end; per-shop webhook re-registration after an S3 failure.
+- **Mock limitations:** provider responses are doubled; in the webhook-window test the provider read fails first, so the unknown-order refusal is from source; redelivery timing (about 5 minutes) was not observed.
+- **Residual risks:** a retained shared account at a shop's ghost address makes provisioning fail closed and needs support; a staff install can reactivate the installation and start a sync into a shop with no owner; a shop repaired after an S3 failure shows its domain as its name until a later reconnect.
+
+**Help disposition.** No Help article changed here. Merchant-facing updates for F1 are assigned to the already ratified consolidated F7 closure and publish with the authorized release.
+
+**F1 file fingerprints (SHA-256 of file bytes).** `integration.controller.ts` and `shopifyFounderAuthentication.service.ts` also carry earlier uncommitted work.
+
+- `apps/backend/src/services/shopify/shopifyPostErasureReinstall.service.ts` — `2413634a8673f5a51ea32f0de5e92b6606e4001ac203579c992e8d4cdc28d002`
+- `apps/backend/src/api/integrations/integration.controller.ts` — `d2fdf09f035bb67f11717ebb422174f525d4793cf6808b3671cba95a76a3f59a`
+- `apps/backend/src/services/shopify/shopifyFounderAuthentication.service.ts` — `8e8829249413e234faccd3f7c8c1eb9f7ffb3d920412706c59fd851d9a65d5b4`
+- `apps/backend/src/services/shopify/shopifyIntegrationStatus.service.ts` — `7479a85f3d1bfbd1167bcf3747e2aef4ae2231ed07ea3ebbf3ee6bfb7786e225`
+- `apps/backend/src/api/auth/auth.controller.ts` — `e4213f7acc225e6b0261c57537bc01ed3919aa4892dc277353e397354a78b378`
+- `tests/integration/shopify/post-erasure-reinstall.test.ts` — `ac6c637e91d0ecdbf4d16616fb29c3c48ef1d3eecf896fa699bf2cc92cc8bbac`
+- `tests/integration/shopify/reinstall-harness.ts` — `31cc988cade862108f20bdbbb3746a0f43b8372baf4dd44c66f69d56b7f435c3`
+- `tests/integration/shopify/admin-uninstall-privacy-authority.test.ts` — `9321e409464004c02e243cc25ac5232ae1ad537291b60f7616c31b32389807d1`
+
+
+## C1 — Reversible hold: engineering certification and freeze (2026-12-20)
+
+**Scope and verdict.** HIGH-risk component.
+Engineering certification only, based on existing
+implementation and correction evidence; not independent
+certification, production acceptance or release authority.
+Freeze the reversible hold at the fingerprints below.
+
+**Certified behavior.** Durable uninstall holds serialize
+against guarded synchronization claims, applies, credential
+refresh and settlement. Product webhook redelivery remains
+retryable and idempotent. Valid live-authority settlement
+recovers interrupted synchronization and fences stale intents.
+GH-979 ORDER_UNPROVEN recovery is preserved.
+
+**Evidence reused.** Seven accepted RED failures resolved;
+122/122 implementation checks, 11/11 serialization checks,
+74/74 GH-979 checks, 5/5 focused correction checks and
+171/171 neighboring checks passed. F1/D05 targeted
+re-verification passed 149/150, with the existing L2.9
+trial-policy RED retained. Backend TypeScript, diff integrity
+and disposable database cleanup passed.
+Counts overlap and are not additive.
+
+**Retained obligations and limitations.**
+- C1 Admin-uninstall/privacy authority remains release-blocking.
+- Manual product replay remains uncertified.
+- C2 subsequent erasure authority remains open.
+- L2.9 trial-policy RED remains open.
+- Earlier executor session-count failure did not recur;
+  its original cause remains unestablished.
+- Production memory headroom, starvation and live-provider
+  acceptance remain unverified.
+- Existing credential acquisition concurrency risks remain open.
+- F1/D05 affected fingerprints are superseded by this checkpoint;
+  unchanged evidence remains reusable.
+- Merchant-facing Help reconciliation remains assigned to F7.
+
+**Evidence references.**
+
+- `docs/evidence/launch-readiness/l2/c1-hold-implementation-blocker.md` — `66784674c7ae4d08a04ce61a2131eac00da15d7e17887b5afbb61ac31d761692`
+- `docs/evidence/launch-readiness/l2/c1-serialization-regression-red.md` — `c9b5ca42d1979cece4c1a851695f9f7af049876817a641d410d2e623730be08a`
+- `docs/evidence/launch-readiness/l2/c1-hold-implement-verify.md` — `e0ba5c7c37f55d536148431f3195b697cfa8d9f35883875600c2005d01798eb9`
+- `docs/evidence/launch-readiness/l2/c1-hold-correction-reverify.md` — `9f3f04caba0fccca2d79e16094da7066df84f5fa17845a4c8fd7869747e36063`
+
+**Final content fingerprints (SHA-256).**
+
+- `apps/backend/src/api/shopify/handlers/appUninstalled.handler.ts` — `345086708414f861f6e6e73e9ba48021d7ecd28dad9cee27a68e7e728dea133a`
+- `apps/backend/src/api/shopify/handlers/handleOrderUpdated.ts` — `b38fae7f76edf80d245a1c29171e404ec3a6c0eb6a4bea6228f14a81796ddb4d`
+- `apps/backend/src/api/shopify/shopifyUninstallIngress.ts` — `0e9f0a1ea67ba655cf0e2ced491ed0e194b7ef08f3e8a2cd514a6b08dc75c7fb`
+- `apps/backend/src/api/webhooks/webhookRouter.ts` — `90c5845b03c34ef64616eb515698a1e3996b3dcce7db58bceb5c00f00854da77`
+- `apps/backend/src/services/inventory/seedShopifyOpeningBalances.ts` — `75dd9ca2dd2c009eb35918db3f0b7107bd10ef3a46a0805d8836f97b8b7e55dd`
+- `apps/backend/src/services/shopify.service.ts` — `71d6ba142d0c93164fcab5432423adc490b7f89174e40424ed8a7966e8699797`
+- `apps/backend/src/services/shopify/orderUpdateReceipt.service.ts` — `c9fec480ce62492813c8c74a0550888bf14e25902360175ab34c6e54c8785ebb`
+- `apps/backend/src/services/shopify/shopifyAdminCredentialConsumer.service.ts` — `905c9640a8a92f1c1f981c2aacb3b6d90888c4502e58cf91d5d9a117737093fa`
+- `apps/backend/src/services/shopify/shopifyAdminCredentialLifecycle.service.ts` — `02b61b50718b9df356de4f770956115638ee4a9e9e682666a4c4dea3790ddac5`
+- `apps/backend/src/services/shopify/shopifyAppDisconnect.service.ts` — `6c02ece794b65404321dec7998f9b68dfe16790dea869e0f9dbcaeb869cc7993`
+- `apps/backend/src/services/shopify/shopifyIntegrationStatus.service.ts` — `dbcf965b5a48c6cdb2bcbbf16a217f0ae96acffb051a85dff9ef06bf560d04e1`
+- `apps/backend/src/services/shopify/shopifyProductReconciliation.service.ts` — `ac5322c1b78a734f8071b040d45786041f49f9eb3d86db1c9a7b98004176a8ec`
+- `apps/backend/src/services/shopify/shopifyRefundBackfill.service.ts` — `5826b8637a8ae3a9b1ce65ae7c9bd26f71857141b503f60e8c1324d39c11a9e2`
+- `apps/backend/src/services/shopify/shopifyUninstallVerification.repository.ts` — `632d7d7c00fa1d0fad53fa5537dba63413f4f1d60e7c627898c4c9086ea88a32`
+- `apps/backend/src/sync.worker.ts` — `38e24a878a5091743f3a612a2388f9d5fc24b5afeb2ef27aaa7600f9192edaeb`
+- `tests/integration/lifecycle/c1-executor-session-scope.test.ts` — `7f068c4db4bfb8320dc14a6a4a161df60beaf04b93e2a1998ca1393c783a41ba`
+- `tests/integration/shopify/c1-correction-regression.test.ts` — `ab89ef24fcce4dc74bed677b9187d9c6fac7616bba0a4d47e3781eb7b596fbd3`
+- `tests/integration/shopify/c1-shop-row-serialization.test.ts` — `625824892bd449ee310217ff1c95ed486e4fef1283c201a1b39f557d21287fd2`
+- `tests/integration/shopify/c1-uninstall-hold-regression.test.ts` — `dd1b0f6e9caff219b5ece0d574be69fb8286b28db49cdbf736b848a207c1e81b`
+- `tests/integration/shopify/gh979-shopify-disconnect.test.ts` — `8c15fb9e14f2ef1d706e3924e9565436920c9c7ae6e92ed5719cffb17d295f09`
+
+No tests rerun for certification. No product changes, migration, staging, commit, push or deployment.
+
+## C1/C2 — Uninstall authority and erasure interlock: implementation evidence, certification pending owner decision (2026-12-20)
+
+**Status:** implemented and locally verified on `f0377f2f6` plus the uncommitted worktree. Not certified:
+the migration 0281 repeated-digest rule awaits owner ratification, and no live Shopify call was made.
+
+**Corrected.** (C1.1) The Partner events query named the nonexistent type `EventFilter!`; it is now
+`EventFilterInput!`, per Shopify's published 2026-07 schema. History older than 365 days is clamped to
+Shopify's maximum range instead of yielding no evidence. (C1.2) Privacy requests escalated before
+settlement are requeued with receipt, epoch and deadline preserved; an exhausted uninstall check is
+re-armed. (C2.1) Erasure and activation are serialized, and activation is held during an unfinished
+erasure. (C2.2) Repeated `shop/redact` rule: see the privacy decision contract.
+
+**RED** (two suites, before implementation): 19 failed, 10 passed of 29. One of the 19 was a fixture
+ordering fault, not a product defect. Most serious: a reinstall committed during an erasure lost the live workspace.
+
+**GREEN.**
+- 22 neighboring integration suites in one shared database: 429 of 432 passed. The three failures:
+  - A2 (L2.9 trial policy): known RED, still open.
+  - CR-2 0277 rollback in `gh1101-connection-state`: it counts rejected credentials across the whole
+    database, so other suites' rows trip it. Run alone: 20/20.
+  - T3-B in `gh1068-t3b-durable-sync-dispatch`: stale assertion predating the C1 `sync.worker.ts` intent
+    fence. It now requires the exact intent id. Run alone: 29/29.
+- Contracts 257/257; mocked backend units 70/70; UI suites 49/49.
+- Backend and migration TypeScript 0 errors; frontend 17 (existing baseline), none in changed files.
+- `git diff --check` clean; index empty; every database run reported `zero_orphans_baseline_preserved`.
+
+**Open.**
+- Owner ratification of the 0281 rule.
+- Live Partner API call, including the "Manage apps" permission, event delay and retention.
+- Live Shopify uninstall, redact and reinstall acceptance.
+- A later-period redact received before local settlement goes to the operator.
+- A redact escalated during an owner Disconnect that stays unresolved past 48 hours is not requeued automatically.
+- Escalated residual or exhausted erasures hold reinstall until an operator acts; there is no in-app retry.
+- L2.9 trial-policy RED.
+
+These files supersede any earlier fingerprints for the same paths.
+
+**Content fingerprints (SHA-256).**
+
+- `apps/backend/migrations/20270105120000_0281_repeated_shop_erasure_authority.ts` — `fe6f8368442b674d47bb4ba440d816f6ba07344aec7468d92d8f9f333d91cb68`
+- `apps/backend/src/api/integrations/integration.controller.ts` — `803bb0a387909a5c3aac746da018e027d18158d41748050eb24a65be636ed2d0`
+- `apps/backend/src/api/shopify/shopifyPrivacy.service.ts` — `9dfa788cc337f68b4ac26901ca09ce0228b058208f34536af46aacb5e45c4f08`
+- `apps/backend/src/services/shopify/shopifyAdminCredentialLifecycle.service.ts` — `361815758a1330178ef4d0aa306f3876a5fd4794cff2ff64a179dff5e6d30220`
+- `apps/backend/src/services/shopify/shopifyBillingReconciliation.service.ts` — `40bc2118e6f04bd8a8fd077430fe16e46989e7993ff96c6eff42d86b462af19d`
+- `apps/backend/src/services/shopify/shopifyUninstallVerification.repository.ts` — `2f6dcf9be52b8d12d2bfdd5f04a6427bc9ffcc702b7907462a573a0610bc5d80`
+- `apps/frontend/src/components/ConnectionErrorModal.tsx` — `636faa84abbdb3b9d7888817c22ed4ab5560e6ff1ad6e3587eb65871f1cb5d96`
+- `apps/frontend/src/pages/authentication/LoginPage.tsx` — `97caef63497441c073da150dfe3731a4968ff788f9f9425a4429df3ef3259a57`
+- `docs/blueprints/shopify_privacy_decision_contract.md` — `562dce7cb2ed47ea5e4346aeb732eb2c854792d932533d264f9d0b3a834ce6d2`
+- `tests/integration/lifecycle/gh1068-t3b-durable-sync-dispatch.test.ts` — `ff5795cce10411574b244eea51e1725b76c981d99788797655d1a97f65e2c836`
+- `tests/integration/shopify/admin-uninstall-privacy-authority.test.ts` — `5203d36b464512777ec33ba7d0bc489758c84b2a187f621579102699008c5781`
+- `tests/integration/shopify/c2-erasure-interlock.test.ts` — `3727a541abeaae118675bdc3b8426ed84b0631a83300989f865aaa7c2e37b8f9`
+- `tests/unit/ui/auth/LoginPage.test.tsx` — `b8a9f806a7e7c58218b4ab5be7732114e517710f2611d6e2a5b4ecf3a78fc825`
+- `tests/unit/ui/settings/ShopifyConnectionsSettings.test.tsx` — `3023ea697f0748b25931618d91f657482fac15064c0cf6867b154bcac7fed731`
+
+
+## C1/C2 — Engineering certification and freeze (2026-12-20)
+
+**Verdict:** CERTIFIED AND FROZEN for local engineering.
+HIGH-risk component; SAME_SESSION_VERIFY, not independent.
+Owner explicitly ratified migration 0281 and the reviewed risk
+disposition. This is not exact-SHA certification, live Shopify
+acceptance, compliance certification or deployment authority.
+
+**Ratified authority contract.**
+Repeated shop/redact may proceed only with independently
+established current-period uninstall authority, fenced credentials,
+the trusted uninstall-based 48-hour boundary and serialized
+authority revalidation before deletion. Unsigned headers or
+elapsed time alone confer no destructive authority.
+Active or newly authorized workspaces remain protected.
+Bounded replay ambiguity is accepted only within these conditions.
+Conflicting or indistinguishable authority remains fail-closed
+and recoverable through the operator workflow.
+
+**Certified scope.**
+C1.1 uninstall authority and documented Partner query compatibility;
+C1.2 early-redact recovery; C2.1 reinstall/erasure interlock and
+merchant-facing activation hold; C2.2 repeated erasure under the
+ratified authority rule.
+
+**Evidence reused; no tests rerun.**
+- Integration: 429/432, not a fully GREEN combined run.
+- A2 trial-policy RED remains assigned to L2.9.
+- Migration 0277 rollback: isolated 20/20.
+- Corrected T3-B intent assertion: isolated 29/29.
+- Contracts: 257/257.
+- Mocked backend units: 70/70.
+- UI: 49/49.
+- Backend and migration TypeScript: zero errors.
+- Frontend TypeScript: 17 existing baseline errors.
+- Disposable database cleanup and diff integrity: PASS.
+
+Owner accepted the isolated evidence without requiring another
+combined integration run.
+
+**Fingerprint reconciliation.**
+All 14 implementation fingerprints immediately above were verified
+against current file bytes before certification. They supersede
+earlier fingerprints for the same paths, including affected
+F1, D05 and C1 evidence. Unchanged certified evidence remains
+reusable.
+
+**Mandatory outstanding obligations.**
+- Live Partner query, permission and provider-history acceptance.
+- Live uninstall, redact and reinstall lifecycle acceptance.
+- Documented operator recovery for later-period early redact,
+  unresolved Disconnect, residual erasure, exhausted retries
+  and deadline escalation. Mandatory privacy obligations remain.
+- External erasure completion and operator notification.
+- L2.9 trial preservation and billing/compliance.
+- Previously retained manual replay, credential acquisition
+  concurrency, capacity and release obligations remain open.
+- Merchant-facing Help reconciliation under F7.
+- Exact-SHA integrated release certification, production
+  acceptance and administrative closure before submission.
+
+**Scope disposition.**
+Rare ambiguous cases may require operator intervention.
+Advanced automatic recovery is deferred; safe recovery and
+mandatory privacy fulfillment are not waived.
+
+Reopen only for material changes, invalidated evidence or
+live acceptance findings.
+
+**Next milestone:** F3 — Privacy request UI.
+
+No product changes, migration execution, staging, commit,
+push or deployment performed during certification.
+
+## F3 — Shopify connection privacy request management
+
+### F3 implementation evidence
+
+Baseline HEAD: `f0377f2f63a6d949039be87fcd0c350b11ffb5ed`.
+
+Targeted RED before implementation:
+- `tests/unit/ui/settings/ShopifyConnectionsSettings.test.tsx`
+- The initial RED run reported the missing accessible Shopify header, privacy tab,
+  attention, and expired-request behavior.
+- After implementation, the same suite is GREEN: 36/36 passed.
+
+Contract map:
+- F3-01: Shopify SettingsCard header is now an accessible button and opens
+  `?connection=shopify`.
+- F3-02: Overview and Privacy & Data are URL-addressable tabs with refresh and
+  browser-navigation-compatible query changes.
+- F3-03: The existing merchant owner-only backend endpoints remain authoritative;
+  the UI independently presents no write/download action to non-owner sessions.
+- F3-04: Privacy request loading is independent of connection actions and does
+  not require an active Shopify connection or subscription entitlement.
+- F3-05: The contextual dot uses the authoritative privacy request list and is
+  shown only for pending, processing, review-required, failed or escalated requests.
+- F3-06: Privacy notifications now deep-link to the exact privacy request in
+  Settings; notification actions use the existing in-app notification mechanism.
+- F3-07: Downloads remain explicitly labeled preliminary review JSON, preserve
+  `complete=false`, and do not mark the request completed.
+- F3-08: Expired exports are not regenerated in the UI as success; the retry
+  endpoint remains authoritative and may return escalation, failure or retry state.
+- F3-09: Loading, empty, processing, available, expired, completed, escalated
+  and failure states are represented in the existing Settings card.
+- F3-10: Privacy query state is identity-keyed; download responses are generation-
+  guarded and abort on identity changes, and logout/shop/permission changes cannot
+  publish a late download response in the current UI context.
+- F3-11: Existing connection, synchronization, OAuth recovery, reconnect and
+  disconnect behavior and URLs remain retained.
+- F3-12: Existing SettingsModalShell, SettingsCard, theme tokens, buttons,
+  responsive layout and return-location behavior remain reused.
+
+Implementation fingerprints:
+- `apps/frontend/src/pages/ft2-pages/ShopifyConnectionsSettings.tsx` —
+  `bb63d85ddaa4f929e710d88934e7a390ee7bf2a5c338617da28807d383908ada`
+- `apps/frontend/src/pages/ft2-pages/ShopSettingsShared.tsx` —
+  `da807ef43b1916aeb51ddf683fd61ecc251bf39ec00216d605b148030fab2e24`
+- `apps/frontend/src/api/shopSettings.ts` —
+  `b842b9894ef4b3cc2fac65f4683dead3dc7f47a0e6042ba8042a9b4519cb1ad6`
+- `apps/frontend/src/pages/ft2-pages/AlertsPage.tsx` —
+  `1c7aa37aedde6bc081f8e1cbb04390ecaf43646b8dd4a8ebcf9bbb2c0d20598c`
+- `apps/backend/src/services/notifications/notificationConditionRegistry.ts` —
+  `86188eaeeb269cfb0940748d0ecd8ecffa2219f4e8d485b3206ff94164cc53c6`
+- `apps/backend/src/services/notifications/notificationOccurrence.service.ts` —
+  `3a4fb7f2c244af6b1fd71ce8d4b233ec8c4fe507b51126431bad4273f0a04661`
+- `apps/backend/src/api/shopify/shopifyPrivacy.service.ts` —
+  `06d2edc6896e5f1552297d819417fa6978b33f88abe4854b2c4b06af58489413`
+- `tests/unit/ui/settings/ShopifyConnectionsSettings.test.tsx` —
+  `35fb32d71ef2a3e67cb7fcd72bc87ad7216578cc5875e5843ea424f5d6339afb`
+
+Browser acceptance remains mandatory; no F3 self-certification or F4/L2.9 work
+is recorded here.
+
+Browser acceptance status: NOT RUN — `http://localhost:5173` returned
+`ERR_CONNECTION_REFUSED`; no local UI session was available. The disposable
+database integration command was also rejected before execution by
+`DISPOSABLE_TEST_CONTEXT_REJECTED`, so no database mutation or cleanup was performed.
+
+
+## F3 — Engineering certification and freeze (2026-12-20)
+
+**Verdict:** CERTIFIED AND FROZEN for local engineering.
+HIGH-risk component; SAME_SESSION_VERIFY, not independent.
+Not exact-SHA certification, live Shopify acceptance,
+compliance certification or deployment authority.
+
+**Certified scope:** F3-01 through F3-12, including
+request-scoped error feedback, bounded pagination,
+notification deep links, preliminary export semantics,
+and identity/session-generation isolation for download
+and retry responses.
+
+**Evidence reused.**
+- Final frontend regressions: 53/53.
+- Backend privacy and notification integration: 44/44.
+- Connection regressions: 19/19.
+- Notification registry: 7/7.
+- Prior corrected browser acceptance: PASS.
+- Semantic browser acceptance: 9/9.
+- Final wording and responsive acceptance: 3/3.
+- Owner visual acceptance: PASS.
+- Backend TypeScript: PASS at implementation checkpoint.
+- Frontend TypeScript: 17 existing baseline diagnostics
+  at implementation checkpoint.
+- Disposable database cleanup and diff integrity: PASS.
+
+**Final corrections.**
+- Ordinary download failure: RED 12/13; corrected.
+- Obsolete stale-error assertion repaired with positive controls.
+- Invalidated retry failure: RED 14/15; corrected.
+- Successful stale retry responses cannot initiate a refetch.
+- Final combined frontend verification: 53/53.
+
+**Ratified decisions.**
+- D1: preliminary review copy requires support before sharing;
+  expired-request action is labeled Request help.
+- D2: server request-admission authority remains binding.
+  Observed identity/session invalidation suppresses stale
+  client publication. Already-authorized server operations
+  are not retroactively cancelled.
+- Connection-card discoverability polish deferred to GH-1383.
+
+**Evidence limitations.**
+Browser acceptance used intercepted synthetic API responses,
+not live Shopify or production data. Browser evidence predates
+the final error-feedback and retry-isolation corrections,
+which were verified by targeted automated regressions.
+TypeScript evidence predates those final corrections.
+
+Local browser artifacts:
+- /private/tmp/f3-browser-evidence/
+- /private/tmp/f3-semantic-evidence/
+- /private/tmp/f3-final-evidence/
+
+**Mandatory retained obligations.**
+- Integrated production acceptance of owner authorization,
+  privacy requests, downloads, retry and identity transitions.
+- Secure final privacy-export delivery and operator workflow.
+- External erasure and mandatory privacy fulfillment.
+- Merchant-facing Help reconciliation under F7.
+- Previously retained C1/C2, acquisition concurrency,
+  manual replay, capacity and live-provider obligations.
+- Exact-SHA release certification and administrative closure.
+
+**Final content fingerprints (SHA-256).**
+These supersede earlier fingerprints for the same paths,
+including overlapping C1/C2 evidence.
+
+- `apps/frontend/src/pages/ft2-pages/ShopifyConnectionsSettings.tsx` — `ed1e6488c19fdc25deb9ccfdef9ef12d227165d5ab84d2bae29f6d8933190f8c`
+- `apps/frontend/src/pages/ft2-pages/ShopSettingsShared.tsx` — `da807ef43b1916aeb51ddf683fd61ecc251bf39ec00216d605b148030fab2e24`
+- `apps/frontend/src/api/shopSettings.ts` — `b842b9894ef4b3cc2fac65f4683dead3dc7f47a0e6042ba8042a9b4519cb1ad6`
+- `apps/frontend/src/pages/ft2-pages/AlertsPage.tsx` — `1c7aa37aedde6bc081f8e1cbb04390ecaf43646b8dd4a8ebcf9bbb2c0d20598c`
+- `apps/backend/src/services/notifications/notificationConditionRegistry.ts` — `86188eaeeb269cfb0940748d0ecd8ecffa2219f4e8d485b3206ff94164cc53c6`
+- `apps/backend/src/services/notifications/notificationOccurrence.service.ts` — `3a4fb7f2c244af6b1fd71ce8d4b233ec8c4fe507b51126431bad4273f0a04661`
+- `apps/backend/src/api/shopify/shopifyPrivacy.service.ts` — `06d2edc6896e5f1552297d819417fa6978b33f88abe4854b2c4b06af58489413`
+- `tests/unit/ui/settings/ShopifyConnectionsSettings.test.tsx` — `75a529f563650ab6c7a911f972ff7ca1ba5876f54098f2c6d933bd13dbe12cab`
+- `tests/unit/ui/settings/ShopifyPrivacyCorrection.test.tsx` — `dd7178c63a7558fa7bd79e9eee06636d6292cb13d7bfc387c555f2bffc7d1bd8`
+
+Reopen only for material changes, invalidated evidence
+or integrated acceptance findings.
+
+**Next milestone:** F4/L2.9 — Billing and compliance.
+
+No product changes, migration execution, staging, commit,
+push or deployment performed during certification.
+
+## F4-A2 — Engineering certification and freeze (2026-12-21)
+
+**Verdict:** CERTIFIED AND FROZEN for local engineering.
+HIGH-risk commercial lifecycle component.
+Cross-agent audit, owner-approved certification and terminal
+source inspection. Final strengthened RED/GREEN evidence
+is agent-reported, not independently re-executed.
+
+**Baseline:** feat/launch-readiness-l2
+HEAD: f0377f2f63a6d949039be87fcd0c350b11ffb5ed
+
+**Certified scope.**
+- Versioned trial-interruption binding in commercial ledger.
+- Verified uninstall and legitimate successor installation.
+- Original immutable trial deadline.
+- Atomic commercial restoration and effective entitlements.
+- Paid subscription precedence and fail-closed eligibility.
+- Erasure removes interruption evidence.
+- F4-D01 deadline evaluation after authoritative lock acquisition.
+
+**Evidence.**
+- Original integration verification: 225/225 PASS.
+- Commercial architecture contracts: 33/33 PASS.
+- Final billing/reinstall suite: 15/15 PASS.
+- Strengthened F4-D01 RED: 1 intended failure, 14 PASS.
+- Strengthened F4-D01 GREEN: 15/15 PASS.
+- RED demonstrated incorrect Growth restoration after expiry.
+- GREEN demonstrated Starter/canceled, cleared deadline,
+  no WMS access and retained Overview access.
+- Backend TypeScript, RLS, diff integrity and disposable
+  database zero-orphan cleanup: PASS.
+- No redundant full regression rerun.
+
+**Ratified commercial policy.**
+- Complimentary 14-day Growth trial on first installation only.
+- Original deadline continues running during uninstall.
+- Eligible pre-erasure reinstall restores remaining time only.
+- No trial restart, extension or post-erasure new trial.
+- Expiry returns merchant to the free Basic/Starter tier.
+- Paid upgrades require explicit merchant approval through Shopify.
+- No new retention mechanism or historical trial reconstruction.
+
+**Compliance and release disposition.**
+- Direct Shopify communication deferred to post-launch.
+- Assess published official requirements before submission.
+- Document unresolved compliance ambiguity without claiming
+  confirmed compliance.
+- Retain mandatory live provider, billing, privacy, role,
+  credential lifecycle and production acceptance obligations.
+- Preserve all earlier release and housekeeping obligations.
+- Not exact-SHA certification or deployment authorization.
+
+**Final content fingerprints (SHA-256).**
+c7645a04748c452b7ec63fce91f35e0b48b9d8cebfd379021919383adf95f703  apps/backend/src/services/shopify/shopifyTrialInterruption.service.ts
+4d6a91bca84a5df5671ba6c8ce63afa362597fa30e6405420fbc755d7c2f0bcf  apps/backend/src/services/shopify/applyShopifyBillingState.service.ts
+b47b6f7e633f5c885266c54e76f314586eadb0812b8c6fe292a8a3ea63015b6e  apps/backend/src/services/shopify/forceDowngradeToStarter.service.ts
+3c1860ec38cf078b3ec6ed2467cd87119cdfed85e897cf8924bda8d0f6cd7365  apps/backend/src/services/billing/subscriptionTransition.service.ts
+c8c142fa44a9db71c5e37557d8408113943451abcebf92d46946ff8a57101778  apps/backend/src/api/shopify/handlers/handleAppUninstalled.ts
+a52c998d2f31fa598fc600641682221e1b2bf6513cc5e4fc35ace2595607c317  apps/backend/src/api/integrations/integration.controller.ts
+ce25945623c80b39193b12c4402f32b21ae5f9d79a4c9cdf7fd9754146a77bd0  tests/integration/shopify/billing-reinstall-contract.test.ts
+1dcfc9420c3c7d06fd5d75d1f55522fb3a88c5cf77007008f80c8025e6fc3719  docs/playbooks/monetization_billing_playbook.md
+
+These fingerprints supersede earlier fingerprints for
+overlapping paths.
+
+Reopen A2 only for material changes, invalidated evidence
+or demonstrated integrated acceptance defects.
+
+**Next:** F4/L2.9 final bounded pricing consistency,
+subscription-selection UX and published Shopify compliance audit.
+Reuse existing evidence and components. Correct only demonstrated
+gaps following owner ratification.
+
+No product changes, migration execution, staging, commit,
+push or deployment performed during certification.
+
+## F4 delivery authority decisions D08–D11 — owner ratified
+
+D08 reuses existing notification occurrence persistence and commercial locking if evidence lifetime is sufficient; otherwise the smallest justified persistence evolution requires owner approval. D09 guarantees eligibility at final delivery preflight, accepts the in-flight provider race, and prohibits external provider I/O under commercial locks. D10 specifies best-effort reminder analytics following durable accepted-delivery finalization, without exactly-once infrastructure. D11 respects existing notification preferences, channel gates and quiet hours; expiry feedback remains available through the existing billing UI. These decisions do not certify implementation or RED completion.
+
+## F4-D12 — reminder milestone persistence contract (owner ratified)
+
+Require database-enforced uniqueness per shop, original trial deadline and milestone; retain evidence across user or membership deletion and eligible uninstall/reinstall; erase it during authoritative shop privacy erasure. Existing recipient-specific occurrences and delivery execution remain authoritative. Distinguish recorded, pending, cancelled, failed and accepted outcomes; preserve tenant isolation, RLS, foreign keys, notification contracts, D08–D11 and frozen A2. Schema proposal and behavioral contracts remain subject to review before any migration or implementation. No historical backfill is authorized.
+
+## F4-D12 — approved schema and planning semantics
+
+Owner approved the proposed `notification_trial_milestones` schema, composite tenant foreign key, partial unique index, RLS requirements and guarded rollback. A recorded milestone without a previously planned delivery remains eligible for planning within its original reminder window. Once delivery has been planned, no automatic reissue to another recipient is permitted, including after recipient deletion. Recipient deletion deterministically cancels a pending milestone without overwriting an accepted outcome; accepted outcomes are immutable. The schema-only migration and disposable verification are authorized, without historical backfill or production service implementation.
+
+## F4 disposable runner recovery deviation — owner verified
+
+The owner completed the documented recovery of orphan `synchroflow_test_abg_1t07qj3oh4_b64c34a363e0`: worktree ownership `c6b17d4f7974` and disposable container labels were verified, active connections were zero, DROP DATABASE succeeded, and the post-cleanup inventory returned zero rows. The owner also verified whitespace checks for the untracked migration and regression test. This records owner-reported recovery evidence; it does not certify migration 0282 or consolidated RED.
+
+## F4 backend implementation and disposable verification (2026-12-21)
+
+Implemented deadline-bound D-7/D-3/D-1 notification planning, verified owner
+resolution, lifecycle/commercial delivery preflight, claim-fenced milestone
+finalization and preference-aware expiry notifications. Reused migration 0282
+and existing delivery execution; no historical backfill was performed.
+
+Disposable integration verification: seven suites 75/75 passed; after the
+channel-gating correction, four affected suites 66/66 passed; the final F4
+behavior suite including observed lock contention and window boundaries passed
+21/21. Each run dropped its disposable database and reported
+`zero_orphans_baseline_preserved`. Backend no-emit typecheck and whitespace
+checks passed. Provider delivery was mocked. This is implementation and local
+verification evidence, not certification or release authorization.
+
+
+## F4/L2.9 — Engineering certification and freeze (2026-12-21)
+
+**Verdict:** CERTIFIED AND FROZEN for local engineering.
+SAME_SESSION_VERIFY; not production or exact-SHA certification.
+
+**Baseline:** feat/launch-readiness-l2
+HEAD: f0377f2f63a6d949039be87fcd0c350b11ffb5ed
+
+**Certified scope:** Ratified F4 commercial disclosure, trial
+reminder persistence and delivery authority, authoritative expiry,
+role-aware billing UX, pricing consistency and D02-D12.
+
+**Evidence:**
+- Integrated commercial and notification regression: 110/110.
+- Neighboring privacy regression: 26/26.
+- Notification eligibility contract: 8/8.
+- Frontend functional regression: 106 distinct passing tests.
+- Final focused frontend rerun: 39/39, overlapping prior evidence.
+- Final mocked browser acceptance: 17/17; owner visual approval.
+- Earlier F4 reminder, milestone schema, lifecycle and expiry
+  authority evidence retained without redundant reruns.
+- Backend TypeScript, migration execution, RLS 179 tables,
+  disposable database cleanup and diff integrity: PASS.
+- Frontend TypeScript: previously accepted 17 baseline errors.
+- Existing Jest force-exit warning retained as runner concern.
+
+**Reconciliation:**
+- All seven frozen A2 implementation/test fingerprints match.
+- A2 playbook fingerprint superseded by attributed D08-D12 additions.
+- Notification registry regression extended without weakening
+  existing behavioral assertions.
+- Existing agreement-query evidence script whitespace corrected.
+
+**D12 clarification:** At most one delivery per milestone per
+channel. Previously unplanned channels may be enabled within the
+original window for the same recipient. No replacement recipient
+or terminal delivery reissue. Email milestone outcomes remain
+independent of other channel deliveries.
+
+**Outstanding obligations:**
+- Shopify Partner Dashboard pricing and configuration verification.
+- Live provider billing and lifecycle acceptance after release.
+- Published Shopify compliance ambiguity remains documented;
+  no claim of confirmed compliance.
+- Preserve all earlier privacy, credential acquisition concurrency,
+  release and housekeeping obligations.
+
+**Final content fingerprints (SHA-256):**
+
+98e1de8b15bd8905205a1be6b648bedaa8232188eb1b0d1c758b98b865e11ff5  apps/backend/src/services/trialReminder.service.ts
+340349dc96efd3f99ee1a7ee887b202ef0952c89522227b87334043fd3e0f29d  apps/backend/src/services/trial-expiry.service.ts
+b011985ac2543d834b4abc596922f1d77881f8f986a9dd7d54edc6a0168001a3  apps/backend/src/services/notifications/notificationConditionRegistry.ts
+2b592d7f9bc2d54a41a205b535b9bc953d09ca28c28c96735487b7b5194978ab  apps/backend/src/services/notifications/notificationOccurrence.service.ts
+76cd96b2306da1b1575f9d4fe7f948e4de94c91545cd1f0de81b35fdd3c18bfb  apps/backend/src/services/notifications/notificationDeliveryPlanner.service.ts
+66e467dcf9dd782a606e2ce0e1ce7c8f49bd6a55b3b7caa43646a553ba514345  apps/backend/src/services/notifications/notificationDeliveryExecution.service.ts
+cc179a500ea9ae7477634de512a17e985bff98fe787091911c104468b60f923a  apps/backend/src/api/entitlements/entitlements.controller.ts
+d117f26829b3f823f5b54e821ea8b05d5b35f54e200fff915081a6eb86281d35  apps/backend/migrations/20270106120000_0282_notification_trial_milestones.ts
+f9e9378500faeff5c7beef54bdb4632ee43d99796efe9bff55b89ddaae2b8fa4  apps/frontend/src/components/PostTrialInterstitial.tsx
+6d05475577308b80589cbb36e8319827e816c2a09f72e3109e97f21d8836dbc4  apps/frontend/src/contexts/EntitlementsContext.tsx
+5395077b9d7cc11abba9d53a24e13463590ec33acfc1ac53d7d1ba7486c76698  apps/frontend/src/layouts/AppLayout/index.tsx
+648442f66181d6ff02eff2e129ee927959b9aee1a2889019985e9a2c758b7a76  apps/frontend/src/layouts/AppLayout/SidenavContent.tsx
+7f2a8d314338ff24b0121b7451f93a77e4ae7563a9e4d5674d5119ae3d06e684  apps/marketing/app/pricing/page.tsx
+6921dc9b84b06a1031ca671727f30007bd6ccef94bb23f8c5b0eafa5478d75d6  apps/marketing/components/pricing/PricingPlans.tsx
+d2fbaf76dd8e7d81e73b631955cebfa8ccd4f1b5d949289beb3636e52559430d  tests/unit/backend/alerts/notification-eligibility-1147.test.ts
+026e6883af2ceadff71cc126d7aeef1e30c7add9e13abc32f90e054fbb8e7dff  docs/playbooks/monetization_billing_playbook.md
+0f3f11a3beeb391d4a27cc80938b0e6382fdab125a28e609145f5caf2b248bf9  tests/integration/billing/f4-milestone-schema.test.ts
+d3cd14ab548bae0e20afe9935193e00c32919b7ef21c2f4c2b98dce569692332  tests/integration/billing/f4-trial-expiry-authority.test.ts
+235289e8b7f4b4b4c011035f439b4cdd78cf6bb029b23ee5ea7119212b7da191  tests/integration/billing/f4-trial-reminder-behavior.test.ts
+bab7e3e1f8b3a1d5b3473a73c27a7ba0beb4ab2fda153205f4f7e14adbf10497  tests/integration/billing/f4-trial-reminder-red.test.ts
+c957bbdf492dee69dc1c4e8259c1515d62f91919768a3fa1a7f123fd1d58b6e8  tests/integration/shopify/f4-milestone-lifecycle.test.ts
+8594c5438ab79b40374b1b3340599ecf5c247b4363259749e3554724eb8d45fd  tests/integration/shopify/f4-trial-reminder-shopify.test.ts
+
+Reopen only for material changes, invalidated evidence or
+demonstrated integrated acceptance defects.
+
+**Next:** F2/F5/F6/F7 consolidated closure.
+
+No staging, commit, push or deployment performed.
+
+## F6 owner-only Account — partial execution, 2026-12-21
+
+**Status: PARTIAL; F6 is not certified or launch-ready.** The owner-only
+Account route and navigation change is implemented locally. The personal
+account erasure executor and its required security, data-integrity, retry and
+external-obligation evidence remain unimplemented. Support intake remains
+open; do not claim fulfillment is available.
+
+The new role/tier Account tests first failed for the six non-owner route
+cases and two navigation cases. After implementation, seven affected frontend
+suites passed (178 tests). The adapted synthetic browser fixture passed 20/20
+scenarios against local Vite with provider calls mocked. Its [fixture](f6-owner-account/acceptance.cjs)
+and [results](f6-owner-account/results.json) are retained here; this is not
+live provider acceptance. The initial local integration run of
+`auth-shop-membership.invariants.test.ts` failed during existing server import
+(`Cannot access '_filename' before initialization`) before tests ran; the
+disposable database was dropped and cleanup proved. No conclusion about
+personal erasure follows from either frontend or browser evidence.
+
+Review route: SAME_SESSION_VERIFY, preliminary implementation evidence only;
+no independent review or owner certification is asserted. No production data,
+commit, push or deployment was changed.
+
+Follow-up disposable integration run: `scripts/ci/local-integration.sh
+ tests/integration/auth/auth-admission-01.db.test.ts` passed 12/12 tests.
+It verified existing request-time membership revocation, tenant mismatch and
+multi-membership fail-closed behavior; it did not test individual erasure.
+The migration RLS gate reported `sf_app` as non-superuser without BYPASSRLS,
+and the generated test database was dropped with zero orphan databases.
+
+## F6 personal account erasure — implementation and verification, 2026-12-21
+
+**Status: COMPLETE for the scoped local implementation and verification.** This
+closes the fulfillment gap recorded in the historical F6 owner-only Account
+entry. Existing 178-case frontend, 20-case provider-mocked browser and 12-case
+auth admission evidence was reused.
+
+The support-operated executor in migration 0283 verifies case-bound evidence,
+guards workspace ownership and live assignments, removes personal-account
+data and sessions, and preserves operational FKs through a non-authenticating
+historical actor. Individual account erasure is independent of Shopify shop
+redaction. The support runbook governs external closure and backup quarantine.
+
+The bounded RED reached the missing executor in five cases. The final
+disposable run passed 44/44 tests across four suites and proved database
+cleanup. The older membership suite reproduced its server-import failure
+before execution and remains independently red. See the executable commands,
+scope and results in [F6 personal erasure evidence](f6-personal-erasure.md).
+
+Review route `SAME_SESSION_VERIFY`. Production activation and per-case
+external or backup fulfillment remain owner-operated. No commit, push or
+deployment occurred.
+
+### F6 — Final local certification and freeze
+
+- Status: CERTIFIED / FROZEN — owner approved 2026-12-21.
+- Review authority: SAME_SESSION_VERIFY.
+- Owner-only Account: 178/178 automated, 20/20 browser PASS.
+- Authentication admission: 12/12 PASS.
+- Personal erasure: 44/44 integration PASS, including seven F6 regressions.
+- Backend/migration TypeScript, RLS, whitespace and disposable database cleanup: PASS.
+- All three personal-erasure implementation fingerprints independently matched recorded evidence.
+- Evidence: f6-personal-erasure.md and f6-owner-account/.
+- Legacy membership suite independently failing before test execution; excluded from certification evidence.
+- Production execution, external fulfillment and backup restoration remain unverified.
+- No independent source-code security audit, exact-SHA release certification or deployment claimed.
+- Self-service account deletion remains post-launch under GH-979.
+- Reopen only upon material defect, implementation change or evidence invalidation.
+
+### Credential acquisition concurrency — launch risk disposition (2026-12-21)
+
+- Owner-approved residual risk acceptance and post-launch deferral.
+- Retained risks: provider requests outliving credential leases, concurrent first-install/legacy-bootstrap acquisition, and stale acquisition intent across lifecycle boundaries.
+- Existing D05 identity-first routing, credential fencing, request timeouts and authorized reconnect recovery remain intact.
+- Provider-side acquisition exclusivity is not certified.
+- Mandatory live lifecycle acceptance remains unchanged.
+- Track comprehensive hardening in the existing GitHub backlog.
+- Reopen before launch only upon demonstrated material security, data integrity, critical merchant workflow or Shopify compliance failure.
+- L2 engineering scope closed; proceed to consolidated release certification.
+
+
+## L2.10 — Consolidated release CI coverage reconciliation (2026-12-21)
+
+**Status: COMPLETE for this non-release CI-registration scope.** Integrated
+release certification and production release remain outstanding. Risk: MEDIUM
+(mandatory CI selection/registry maintenance; no product or migration changes).
+Review: `SAME_SESSION_VERIFY`; production acceptance level for this delta:
+`CI_ONLY`. `WORKFLOW_DOC_UPDATE_REQUIRED: NO` — existing policy and architecture
+are unchanged.
+
+**Attribution and preservation.** Branch `feat/launch-readiness-l2`, observed
+HEAD `8b9cc8edc0c018d484483422debc50251638e6d4`, with the inherited
+106 modified and 52 untracked files. The initial 158 file fingerprints matched
+before CI edits. All inherited files other than this intentionally updated
+ledger remain byte-identical. No staging, commits, pushes, deployment, builds,
+database provisioning or product integration suite execution was performed.
+The results below describe the uncommitted release composition, not a
+certification of HEAD or a future release SHA.
+
+### Mandatory coverage before and after
+
+| Changed/new suites | Before | After | Execution owner |
+|---|---:|---:|---|
+| Backend integration | 5/30 | 30/30 | Existing `rls-security` selections via `test:integration` |
+| Backend legacy/unit | 1/4 | 4/4 | Existing reconnect, privacy worker and SMB selections |
+| Frontend | 17/17 | 17/17 | `release-ui`, complete `frontend` Jest project |
+| Total | 23/51 | 51/51 | Required by `release-certification` on the exact release SHA |
+
+`tests/integration/shopify/order-amendment.fixture.ts` and
+`tests/integration/shopify/reinstall-harness.ts` are imported helpers, not Jest
+suites. Their dependencies are recorded in the existing registry; neither is
+selected as an executable suite. New suites ending in `-red.test.ts` remain
+active regression suites, not excluded RED artifacts.
+
+Only four existing step bodies changed. The two existing targeted groups
+(reconnect and SMB) have synchronized command/source entries. Privacy remains
+full-certification-only. Certification inventory and metadata match the live
+workflow selections; no new job, selector, target ID or release gate was added.
+
+### Newly mandatory selections (28 suites)
+
+**Reconnect — identity, executor and Team integration:**
+
+- `tests/integration/auth/auth-identity-contract.test.ts`
+- `tests/integration/lifecycle/c1-executor-session-scope.test.ts`
+- `tests/integration/members/founder-analytics.test.ts`
+- `tests/integration/members/member-activity.test.ts`
+- `tests/integration/members/member-failure-isolation.test.ts`
+- `tests/integration/members/member-seat-commercial-enforcement.test.ts`
+- `tests/integration/shopify-launch-identity-red.test.ts`
+
+**Reconnect — DB-free permission/founder regressions:**
+
+- `tests/unit/backend/permissions/permission-labels-1381.test.ts`
+- `tests/unit/backend/shopify/founder-profile-presentation.test.ts`
+
+**Reconnect — isolated founder/0280 regression:**
+
+- `tests/integration/founder-profile-http.test.ts`
+
+**SMB — commercial amendments and post-shipment custody:**
+
+- `tests/integration/shopify/order-amendment-commercial-reconciliation.test.ts`
+- `tests/integration/shopify/order-amendment-follow-up.test.ts`
+- `tests/integration/wms/order-amendment-after-shipment.test.ts`
+
+**Privacy — uninstall, reinstall and personal erasure:**
+
+- `tests/integration/auth/personal-account-erasure-gh979.test.ts`
+- `tests/integration/shopify/admin-uninstall-privacy-authority.test.ts`
+- `tests/integration/shopify/billing-reinstall-contract.test.ts`
+- `tests/integration/shopify/c1-correction-regression.test.ts`
+- `tests/integration/shopify/c1-shop-row-serialization.test.ts`
+- `tests/integration/shopify/c1-uninstall-hold-regression.test.ts`
+- `tests/integration/shopify/post-erasure-reinstall.test.ts`
+
+**Privacy — trial authority/reminder runtime:**
+
+- `tests/integration/billing/f4-trial-expiry-authority.test.ts`
+- `tests/integration/billing/f4-trial-reminder-behavior.test.ts`
+- `tests/integration/billing/f4-trial-reminder-red.test.ts`
+- `tests/integration/shopify/f4-milestone-lifecycle.test.ts`
+- `tests/integration/shopify/f4-trial-reminder-shopify.test.ts`
+
+**Privacy — isolated 0281 erasure interlock:**
+
+- `tests/integration/shopify/c2-erasure-interlock.test.ts`
+
+**Privacy — isolated 0282 milestone schema:**
+
+- `tests/integration/billing/f4-milestone-schema.test.ts`
+
+**Privacy worker — DB-free notification eligibility:**
+
+- `tests/unit/backend/alerts/notification-eligibility-1147.test.ts`
+
+The six already registered changed backend suites remain selected once:
+`oauth-callback-provider-mocked`, `gh1068-t3b-durable-sync-dispatch`,
+`gh979-shopify-disconnect`, `order-update-receipt-recovery`,
+`order-updated-webhook-activation` and `shopifyOrderAmendmentPlan`. The 17 changed
+frontend suites remain covered by full-project certification, without new
+per-suite commands.
+
+### Isolation and preserved gates
+
+- Founder HTTP/0280, C2/0281 and F4 schema/0282 each have a separate harness
+  invocation and database. Trial runtime scans have a separate database from
+  the uninstall/personal-erasure group and from the pre-existing privacy group.
+  The existing privacy invocation is retained unchanged, including isolation
+  from suites that recreate earlier privacy functions.
+- Migration 0283 remains in the normal empty-database migration chain; its
+  restricted support-erasure regression is now mandatory. Existing local
+  migration/security evidence is inherited; registration is not new migration
+  certification or an assertion of an unexecuted 0283 DOWN round-trip.
+- Each integration invocation still uses `with-test-db.js`, restricted `sf_app`,
+  separate migration credentials, blocked egress and disposable cleanup.
+  Existing cutover, migration round-trip and held-unit database boundaries
+  remain unchanged. No normal development database was used.
+- All job definitions and step properties outside the four command bodies are
+  unchanged. Static/live RLS, OAuth isolation, fresh-install, independent
+  cutover, full UI/contracts and exact-SHA release enforcement remain required.
+  There are zero duplicate executions among the 51 changed/new suites.
+  Independently required existing security contracts are retained even where
+  comprehensive contract verification also includes them.
+
+### Verification observed
+
+- `npm run test:config`: PASS; `UNOWNED=0`, `MULTI_OWNED=0`,
+  `ROOT_MOBILE_CLAIMS=0`, `MOBILE_OUTSIDE_CLAIMS=0`,
+  `TRACKED_WORKSPACE_DIST=0`. Root discovery: 363 integration, 210 legacy,
+  115 contract and 481 frontend suites; isolated mobile discovery: 22.
+- Seven applicable contract suites: **238/238 tests PASS**, 86.244 seconds:
+  `ci-efficiency-1347`, `ci-efficiency-1360`, `ci-impact-selection-rc2`,
+  `ci-release-rc3`, `release-gate-1347`, `test-db-safety` and
+  `test-network-isolation` (all `.contract.test.ts` under `tests/contract/`).
+  Their executable assertions verify exact Jest discovery against every
+  certification/targeted registry selection, conservative fallback, fixture
+  consumers, isolation and rejection of partial/targeted/wrong-SHA evidence.
+- Independent discovery of the four root projects and evaluation of the actual
+  workflow patterns: **51/51** changed/new suites covered, **0** gaps,
+  **0** changed-suite duplicates, **0** helpers treated as suites. Single-suite
+  database selections for 0280/0281/0282 and unchanged gates were also checked.
+- `git diff --check`: PASS. Existing applicable CI contracts were sufficient;
+  no test assertions or product implementation changed. Already-certified
+  integration suites were not rerun merely for registration.
+
+### Certification attribution and retained obligations
+
+Earlier `f0377f2f...` references identify the historical component worktree base;
+those local results do not certify the synchronized HEAD or a final release SHA.
+Inherit the final D05, polling, Continue with Shopify, F1, C1/C2, F3, F4 and F6
+local freezes and the owner's launch-risk dispositions. Later checkpoints
+supersede historical pending/blocker statements only within their approved scope:
+C1/C2 closed the earlier uninstall/erasure gaps, F4 closed local L2.9 engineering,
+and final F6 closed the earlier partial personal-erasure implementation.
+
+F4's final recorded fingerprints match **20/22** current files. Its two shell
+fingerprints (`AppLayout/index.tsx`, `AppLayout/SidenavContent.tsx`) predate the
+later F6 Account-navigation changes: attribute the current shells to the final
+F6 freeze and retained 178-case/20-browser-case evidence, not to F4's older bytes.
+This is inherited owner/ledger attribution, not an independent rerun or new
+exact-hash F4 shell certification. F6 personal-erasure's three final file hashes
+match **3/3**. No previously certified product behavior is reopened by this CI
+registration change. The known independently failing legacy membership suite
+is still excluded from F6 evidence; this creates no waiver of required red CI.
+
+**Remaining release/closure obligations (not registration blockers):**
+
+- Owner integrates the preserved composition, establishes the final release
+  SHA and requests `ci-security.yml` with `suite=certify` on that SHA on `main`.
+  The integrated mandatory run must be fully green; no current CI certification
+  or authorization to deploy is claimed here.
+- Retain live Shopify identity/credential, uninstall/redact/reinstall, billing,
+  role and production acceptance obligations, including CR-4/CR-6. Preserve
+  the accepted acquisition-concurrency deferral; provider exclusivity is not
+  certified. See the latest component freezes for the accepted boundaries.
+- Retain [order-amendment provider acceptance](shopify-order-amendment-certification.md),
+  including served-version agreements-query acceptance and refund/custom-line
+  evidence. Query incompatibility remains a release blocker; no live query was
+  executed here. Partner Dashboard pricing/configuration and documented Shopify
+  compliance ambiguity also remain outstanding.
+- F7/L2.11 still needs final merchant Help reconciliation for the later
+  reinstall/privacy, trial and Account changes, followed by coordinated Help
+  publication (or an evidence-backed no-change disposition per affected page).
+  Existing edited Help and support playbooks are preserved; publication is not
+  established by local content edits. This CI delta itself adds no merchant
+  behavior or Help requirement.
+- Preserve secure privacy-export delivery, support-operated external/backup
+  erasure fulfillment, production migrations/runtime acceptance and explicit
+  owner deployment authority. Final housekeeping includes issue disposition,
+  off-machine evidence preservation and safe worktree retirement. Earlier
+  owner-waived browser journeys remain residual risk, not invented PASSes.
+
+**Release-composition result:** CI registration is complete and ready for owner
+integration and mandatory exact-SHA certification. The release is not yet
+production/submission ready. There are no outstanding blockers within this
+bounded registration task.
+
+CI file fingerprints at verification (SHA-256):
+
+- `.github/workflows/ci-security.yml` — `5c31d9933821618974287fd006faca20feec3daf7b94445ea633c5a189ecf912`
+- `scripts/ci/db-regression-targets.json` — `16060ba4eeb026c818b0e6c3784a6cb10381730fed1cf123a8cbd68a94b63699`
+
+## L2.10 — CI correction and fail-fast enforcement (2026-12-21)
+
+**Status: COMPLETE for this CI/test-isolation correction.** Risk: LOW–MEDIUM
+(test isolation and workflow conditions only; no production source, migration
+or database-guard change). Policy recorded as `CI-FAILFAST-01` in
+`docs/agent_directives/engineering_workflow.md`. PR #1386, base HEAD `5f0bf5d3a`.
+
+**Evidence (CI run 50832423693).** The GH-1068 reconnect executor step failed in
+its first command: `founder-profile-presentation.test.ts` imported
+database-bound modules unmocked, and backend-core refused the non-disposable
+`PGDATABASE=synchroflow_db` (`REFUSING_BACKEND_CORE_NON_DISPOSABLE_TEST_DB`).
+The step's integration commands never ran. RLS execution then continued about
+31 minutes because 22 steps used `steps.live-rls.outcome == 'success' &&
+!cancelled()`.
+
+**Corrections.**
+- `tests/unit/backend/shopify/founder-profile-presentation.test.ts`: mocks the
+  persistence boundary (`@lasyncro/backend-core/db.js`, the post-erasure
+  persistence service). Real `acquireShopifyOnlineIdentity` acquisition and the
+  presentation assertions are unchanged; the DB guard is not bypassed.
+- `.github/workflows/ci-security.yml`: the 22 steps now use
+  `success() && steps.live-rls.outcome == 'success'`. Restore-network
+  (`always()`), measurement and the fail-closed gate/certification jobs are
+  untouched.
+- `tests/contract/ci-efficiency-1347.contract.test.ts`: the inventory assertion
+  uses the new condition; a new contract asserts exactly 22 fail-fast steps, no
+  other conditional step after `live-rls` except `Restore runner network`
+  (`always()`), no `continue-on-error`, no `outcome … && !cancelled()` in any
+  workflow, unconditional measurement, and fail-closed gate/certification.
+
+**Workflow audit.** `ci-ui-modules.yml`, `fly-deploy.yml` and
+`migration-principal-diagnostic.yml` contain no `!cancelled()`, `always()`,
+`continue-on-error` or outcome-continuation conditions; the cutover and
+targeted jobs in `ci-security.yml` use default `success()`. No other workflow
+modified.
+
+**Verification.**
+- Founder unit step under CI env (`PGDATABASE=synchroflow_db`): RED before
+  (suite failed with the refusal), GREEN after (2 suites, 2 tests, ~0.8 s).
+- Contract `ci-efficiency-1347`: RED against the original workflow (2 failed),
+  GREEN after (8 tests). With 1360, rc3, network-isolation, select-db-targets
+  and impact-selection contracts: 6 suites, 225 tests passed.
+- Previously unexecuted GH-1068 integration command via the existing disposable
+  runner (`scripts/ci/local-integration.sh`): 14 suites, 215 tests passed,
+  95 s total (migration 21.6 s, tests 58.1 s, cleanup 0.26 s).
+- `founder-profile-http.test.ts`: 12 tests passed, 29 s total.
+- Disposable databases dropped (`TEST_DB_DROPPED`); no `synchroflow_test_*`
+  database remained on the disposable cluster.
+
+CI file fingerprints (SHA-256, supersede the registration entry above):
+
+- `.github/workflows/ci-security.yml` — `8a7a3fa1433eaf9f25c122b5b20b428a95ebdf47677db0d270c181a8398c4f40`
+- `scripts/ci/db-regression-targets.json` — `16060ba4eeb026c818b0e6c3784a6cb10381730fed1cf123a8cbd68a94b63699` (unchanged)
+
+Not verified here: a fresh GitHub Actions run (nothing committed or pushed).
+
+## L2.10 — Release A: commercial contract reconciliation (2026-12-21)
+
+Base HEAD `1b00a6e83911453b70479bb0b152997b1308ad44`; uncommitted. Run `50843505036` (RLS, opening cutover, development) already passed; `50843504923` (UI modules) failed on the two contracts below.
+
+**A — surface parity.** Root cause: the contract still pinned the pre-F4 public copy. Public Basic is the internal `starter` identifier (unchanged); marketing allowance wording changed; the post-trial dialog is no longer a plan comparison. Pricing is now asserted against canonical `PLAN_LIMITS`, `PLAN_PRICING_CENTS` and `PLAN_PROCESSED_ORDER_OVERAGE_CENTS` (price, finite allowance, overage, seats, locations, history, owner-only Basic). The post-trial plan-comparison assertions were replaced by the existing behavioral suite `tests/unit/ui/layouts/PostTrialInterstitial.test.tsx` (7/7); only the no-unlimited / no-priority-support negatives remain.
+
+**B — warehouse bootstrap boundary.** Audit: all three callers of `ensurePostErasureBaseline` (`runPostErasureBaseline`, the install controller repair path, `claimPostErasureOwnership` via `authenticateShopifyFounder`) run under the per-domain `pg_advisory_xact_lock` at READ COMMITTED; the DB already enforces `warehouses_one_default_per_shop_idx`, `(shop_id,name)` and `(shop_id,root_location_code)` uniqueness and the erased-period write fence (`PRIVACY_SHOP_ERASED`); F1 E2/E3/B4 already prove atomicity, repair and concurrent idempotency. Genuinely missing: (1) the function did not itself enforce erased+unclaimed eligibility; (2) a pre-existing non-default warehouse or location was not refused, so a second warehouse could exceed the starter limit of 1. Both added to the service (no new quota mechanism). The contract exception lists the service only while its guards are present (single insert, eligibility, inconsistency, active-installation, default-only); a mutation removing `POST_ERASURE_BASELINE_INCONSISTENT` made the contract fail.
+
+**RED/GREEN.** `post-erasure-reinstall.test.ts` H1 (stray warehouse became a second warehouse: 2 warehouses) and H3 (non-eligible shop resolved) failed before the change; H2 and H4 are guards passing before and after. After: 27/27. Contracts: parity 19/19, seat-location 6/6, all `tests/contract/commercial-*` 16 suites / 487 tests. Backend `tsc --noEmit` 0 errors. Disposable-DB run of 7 shopify reinstall/erasure suites: 92/92, `TEST_DB_CLEANUP_OK`. `git diff --check` clean.
+
+Fingerprints (SHA-256):
+- `apps/backend/src/services/shopify/shopifyPostErasureReinstall.service.ts` — `4d89ccc88c1b76d3ca631b315af28a411ea87cd1e439a0916b6ce2375162f21b` (supersedes the F1 entry)
+- `tests/contract/commercial-surface-parity.contract.test.ts` — `b386b4ec56ccfa5bdbb3afdc2527f0182f2eb21e5e3a08e40be29a0a059a3790`
+- `tests/contract/commercial-seat-location-boundary.contract.test.ts` — `ad8cfadc03e538a59e94c3d07ed37b3744298ea5640f121958a5fd7bb7bea3c7`
+- `tests/integration/shopify/post-erasure-reinstall.test.ts` — `fb76fe99e53fff64d7073c8300bfec68a1037f7833dd6165c7e6867e7726e5d7`
+
+Not verified: a fresh GitHub Actions run (nothing committed or pushed); frontend typecheck not rerun (no frontend source changed).

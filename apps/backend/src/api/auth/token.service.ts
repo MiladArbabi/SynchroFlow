@@ -212,6 +212,13 @@ export async function issueAuthTokens(
   const accessTtl = remainingSeconds === null ? ACCESS_TTL_SECONDS : Math.min(ACCESS_TTL_SECONDS, remainingSeconds);
   const refreshTtl = remainingSeconds === null ? REFRESH_TTL_SECONDS : Math.min(REFRESH_TTL_SECONDS, remainingSeconds);
 
+  const readFounderPresentation = (trx: Knex.Transaction) => trx('shop_founder_identity')
+    .where({ shop_id: shopId, founder_user_id: userId })
+    .first('display_first_name', 'display_last_name', 'display_email');
+  const founderPresentation = authProvider === 'shopify'
+    ? (params.transaction ? await readFounderPresentation(params.transaction) : await withTenant(shopId, readFounderPresentation))
+    : null;
+
   // Resolve subscription tier for JWT claim (MON-03)
   // Falls back to 'starter' — never blocks token issuance
   const tier = await resolveTierForShop(shopId, params.transaction);
@@ -232,6 +239,9 @@ export async function issueAuthTokens(
 
       email: userExists.email,
       first_name: userExists.first_name ?? null,
+      ...(founderPresentation ? { display_first_name: founderPresentation.display_first_name ?? null,
+        display_last_name: founderPresentation.display_last_name ?? null,
+        display_email: founderPresentation.display_email ?? '' } : {}),
 
       shop_roles: shopRoles,
       tier,

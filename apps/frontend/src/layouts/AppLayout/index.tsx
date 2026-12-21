@@ -65,11 +65,19 @@ const AppLayout = (props: AppLayoutProps) => {
   // The system-health surface is never hidden by focus.
   const hideCommercialChrome = focusedSession === 'pick';
   const [isConnected, setIsConnected] = useState(false);
-  const { trialEndsAt, tier } = useEntitlements();
-  // Post-trial: trial ended within last 7 days and user is now on starter
-  const isPostTrial = tier === 'starter' && trialEndsAt !== null &&
-    new Date(trialEndsAt) < new Date() &&
-    (Date.now() - new Date(trialEndsAt).getTime()) < 7 * 24 * 60 * 60 * 1000;
+  const {
+    shopId, trialExpiry, tier, subscriptionStatus,
+    hasResolved, error, isLoading,
+  } = useEntitlements();
+  const expiryAge = Date.now() - Date.parse(trialExpiry?.expiredAt ?? '');
+  const isPostTrial =
+    hasResolved && !error && !isLoading &&
+    shopId != null &&
+    tier === 'starter' &&
+    subscriptionStatus === 'active' &&
+    !!trialExpiry &&
+    expiryAge >= 0 &&
+    expiryAge < 7 * 86400000;
   const [sidenavState, setSidenavState] = useState<SidenavState>(() => {
     const saved = localStorage.getItem('sidenavState') as SidenavState | null;
     // Migrate legacy 'CLOSED' value from pre-refactor storage
@@ -88,9 +96,7 @@ const AppLayout = (props: AppLayoutProps) => {
   // GH-1222: operators have no topnav/sidenav, so the shell owns their only
   // session control. Same contract as ProfileSection: the logout request is
   // non-fatal; the local session is always cleared and the user lands on /login.
-  const operatorIdentity = user?.first_name
-    ? `${user.first_name}${user.last_name ? ' ' + user.last_name : ''}`
-    : user?.email ?? 'Signed in';
+  const operatorIdentity = [user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.email || 'Signed in';
   const handleOperatorLogout = async () => {
     await logout();
     navigate('/login');
@@ -352,10 +358,10 @@ const AppLayout = (props: AppLayoutProps) => {
               />
             )}
 
-            {/* OPERATOR SESSION CONTROL (GH-1222) — identity + Log out only.
+            {/* OPERATOR SESSION CONTROL — identity and Log out.
                 Role-driven and independent of execution focus, so it stays
                 available during focused warehouse sessions. Deliberately not
-                a topnav: no navigation, settings, billing or theme. */}
+                a topnav: no shop settings, billing or theme. */}
             {isOperator && (
               <Box
                 data-testid="operator-session-control"

@@ -1,0 +1,1875 @@
+{
+  "results": [
+    {
+      "name": "reconnect-CONNECTED",
+      "status": "PASS",
+      "details": {
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(209, 207, 200)",
+        "classes": "MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedPrimary MuiButton-sizeMedium MuiButton-outlinedSizeMedium MuiButton-colorPrimary css-s56pc9-MuiButtonBase-root-MuiButton-root"
+      }
+    },
+    {
+      "name": "reconnect-REAUTH_REQUIRED",
+      "status": "PASS",
+      "details": {
+        "background": "rgb(255, 107, 43)",
+        "border": "rgb(16, 21, 30)",
+        "classes": "MuiButtonBase-root MuiButton-root MuiButton-contained MuiButton-containedPrimary MuiButton-sizeMedium MuiButton-containedSizeMedium MuiButton-colorPrimary css-q2ljdq-MuiButtonBase-root-MuiButton-root"
+      }
+    },
+    {
+      "name": "disconnect-cancel",
+      "status": "PASS"
+    },
+    {
+      "name": "disconnect-success",
+      "status": "PASS"
+    },
+    {
+      "name": "disconnect-unknown",
+      "status": "PASS"
+    },
+    {
+      "name": "account-owner-starter",
+      "status": "PASS",
+      "details": {
+        "href": "mailto:contact@lasyncro.com?subject=Account%20deletion%20request"
+      }
+    },
+    {
+      "name": "account-owner-growth",
+      "status": "PASS",
+      "details": {
+        "href": "mailto:contact@lasyncro.com?subject=Account%20deletion%20request"
+      }
+    },
+    {
+      "name": "account-admin-starter",
+      "status": "PASS"
+    },
+    {
+      "name": "account-admin-growth",
+      "status": "PASS"
+    },
+    {
+      "name": "account-operator-starter",
+      "status": "PASS"
+    },
+    {
+      "name": "account-operator-growth",
+      "status": "PASS"
+    },
+    {
+      "name": "account-settings-navigation",
+      "status": "PASS"
+    },
+    {
+      "name": "account-profile-shortcut",
+      "status": "PASS"
+    },
+    {
+      "name": "account-mobile",
+      "status": "PASS",
+      "details": {
+        "viewport": 390,
+        "document": 390
+      }
+    },
+    {
+      "name": "settings-search-owner",
+      "status": "PASS",
+      "details": {
+        "originalDestinations": 11,
+        "destination": "http://127.0.0.1:5175/settings/connections"
+      }
+    },
+    {
+      "name": "settings-search-admin",
+      "status": "PASS",
+      "details": {
+        "originalDestinations": 10,
+        "destination": "http://127.0.0.1:5175/settings/connections"
+      }
+    },
+    {
+      "name": "operator-account-shortcut-absent",
+      "status": "PASS"
+    },
+    {
+      "name": "uninstalled-status-presentation",
+      "status": "PASS",
+      "details": {
+        "background": "rgb(254, 249, 231)",
+        "foreground": "rgb(138, 90, 0)",
+        "expectedBackground": "rgb(254, 249, 231)",
+        "expectedForeground": "rgb(138, 90, 0)"
+      }
+    },
+    {
+      "name": "account-deletion-action",
+      "status": "PASS",
+      "details": {
+        "href": "mailto:contact@lasyncro.com?subject=Account%20deletion%20request",
+        "color": "rgb(196, 38, 43)",
+        "border": "rgb(196, 38, 43)",
+        "background": "rgba(0, 0, 0, 0)"
+      }
+    },
+    {
+      "name": "account-dark-mode",
+      "status": "PASS",
+      "details": {
+        "background": "rgb(28, 39, 64)",
+        "color": "rgb(240, 238, 232)",
+        "themeBackground": "#151D29"
+      }
+    }
+  ],
+  "requests": [
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/settings/shop/privacy-requests",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/capabilities",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/shopify/disconnect/capability",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/settings/shop/privacy-requests",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/capabilities",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/shopify/disconnect/capability",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/settings/shop/privacy-requests",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/capabilities",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/shopify/disconnect/capability",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/settings/shop/privacy-requests",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/capabilities",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/shopify/disconnect/capability",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/shopify/disconnect",
+      "method": "POST"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/shopify/disconnect/capability",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/settings/shop/privacy-requests",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/capabilities",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/shopify/disconnect/capability",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/shopify/disconnect",
+      "method": "POST"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/shopify/disconnect/capability",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/overview/modules-ft2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/trust/ft2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/overview/morning-brief",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/overview/modules-ft2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/trust/ft2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/overview/morning-brief",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/floor-planning/layout",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/wms/order-pool",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/wms/live-activity",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/wms/problem-center/access",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/settings/shop/privacy-requests",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/capabilities",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/shopify/disconnect/capability",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/notifications/recent",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/settings/shop/privacy-requests",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/capabilities",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/shopify/disconnect/capability",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/capabilities",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/shopify/disconnect/capability",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/wms/problem-center/access",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/settings/shop/privacy-requests",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/capabilities",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/notifications/recent",
+      "method": "GET"
+    },
+    {
+      "path": "/css2",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/lifecycle",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/entitlements/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/integrations/sync-status",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/layouts/dashboard",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/modules/products/items",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/onboarding/readiness",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/activation-events",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/user-state/onboarding-flags",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/alerts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/billing/usage",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/orders/constrained",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/system/health",
+      "method": "GET"
+    }
+  ]
+}

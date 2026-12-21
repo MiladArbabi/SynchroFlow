@@ -2,12 +2,16 @@ import crypto from 'crypto';
 import type { Knex } from 'knex';
 import { withTenant } from '@lasyncro/backend-core/db.js';
 import { lockShopifyAdminCredentialRotation } from './shopifyAdminCredential.repository.js';
+import { isPostErasureBaselinePending } from './shopifyPostErasureReinstall.service.js';
+import { hasUnresolvedShopifyUninstallVerification, lockShopifyUninstallHoldGuard } from './shopifyUninstallVerification.repository.js';
 import { classifyShopifyConnection } from './shopifyConnectionState.service.js';
 
 export interface ShopifySyncExecutionAuthority {
   installationId: number;
   shopDomain: string;
   generation: string;
+  /** Durable sync intent identity; present for worker-owned cycles. */
+  intentDomainEventId?: number;
 }
 
 /**
@@ -20,7 +24,7 @@ export type ShopifySyncCycleClaim =
   | { kind: 'CLAIMED' }
   | {
       kind: 'REJECTED';
-      reason: 'INTENT_NOT_FOUND' | 'INTENT_NOT_CURRENT' | 'INTENT_CONSUMED' | 'NOT_ELIGIBLE';
+      reason: 'INTENT_NOT_FOUND' | 'INTENT_NOT_CURRENT' | 'INTENT_CONSUMED' | 'NOT_ELIGIBLE' | 'BASELINE_PENDING' | 'UNINSTALL_VERIFICATION_UNRESOLVED';
     };
 
 /**
@@ -184,7 +188,7 @@ function requireExecutionAuthority(
 }
 
 /** Caller holds the canonical T2 lock: the generation cannot advance before commit. */
-async function assertActiveExecutionAuthority(
+export async function assertActiveExecutionAuthority(
   trx: Knex.Transaction,
   shopId: number,
   executionAuthority: ShopifySyncExecutionAuthority,
@@ -206,6 +210,19 @@ async function assertActiveExecutionAuthority(
 
   if (!authority) {
     throw new Error('SHOPIFY_SYNC_STALE_AUTHORITY');
+  }
+  if (await hasUnresolvedShopifyUninstallVerification(trx, shopId, executionAuthority.installationId)) {
+    throw new Error('SHOPIFY_UNINSTALL_VERIFICATION_UNRESOLVED');
+  }
+  if (executionAuthority.intentDomainEventId !== undefined) {
+    const intent = await trx('domain_events').where({ shop_id: shopId,
+      id: executionAuthority.intentDomainEventId, event_type: SHOPIFY_SYNC_DISPATCH_EVENT }).first('id', 'event_payload');
+    const newer = intent && await trx('domain_events').where({ shop_id: shopId, event_type: SHOPIFY_SYNC_DISPATCH_EVENT })
+      .whereRaw("event_payload->>'integration_id' = ?", [String(intent.event_payload?.integration_id)])
+      .where('id', '>', executionAuthority.intentDomainEventId).first('id');
+    if (!intent || Number(intent.event_payload?.installation_id) !== executionAuthority.installationId || newer) {
+      throw new Error('SHOPIFY_SYNC_STALE_AUTHORITY');
+    }
   }
 }
 
@@ -261,6 +278,10 @@ export const claimShopifySyncCycle = async ({
 
   return withTenant(shopId, async (trx) => {
     await lockShopifyAdminCredentialRotation(trx, shopId);
+    await lockShopifyUninstallHoldGuard(trx, shopId);
+    if (await hasUnresolvedShopifyUninstallVerification(trx, shopId, executionAuthority.installationId)) {
+      return { kind: 'REJECTED', reason: 'UNINSTALL_VERIFICATION_UNRESOLVED' } as const;
+    }
     await assertActiveExecutionAuthority(trx, shopId, executionAuthority);
 
     const intent = await trx('domain_events')
@@ -288,6 +309,12 @@ export const claimShopifySyncCycle = async ({
       .first('id');
     if (started) {
       return { kind: 'REJECTED', reason: 'INTENT_CONSUMED' } as const;
+    }
+
+    // F1: an erased shop being reprovisioned has nowhere to write yet. Claim nothing:
+    // the intent stays unconsumed and PENDING, so the outbox dispatcher redelivers it.
+    if (await isPostErasureBaselinePending(trx, shopId)) {
+      return { kind: 'REJECTED', reason: 'BASELINE_PENDING' } as const;
     }
 
     const eligibleStatuses = FAILED_RECOVERABLE_SOURCES.has(intent.event_payload?.source)
@@ -382,6 +409,7 @@ export const updateIntegrationStatus = async ({
       // Same transaction-level lock used by uninstall, refresh and reconnect.
       // No generation can advance between this check and the status/event commit.
       await lockShopifyAdminCredentialRotation(trx, shopId);
+      await lockShopifyUninstallHoldGuard(trx, shopId);
       await assertActiveExecutionAuthority(trx, shopId, executionAuthority);
 
       const updated = await trx('integrations')

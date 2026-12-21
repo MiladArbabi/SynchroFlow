@@ -1,17 +1,16 @@
 import request from 'supertest';
 import express from 'express';
-import { authenticateToken } from 'api-src/middleware/auth.middleware';
 import feedbackRouter from 'api-src/routes/feedback';
 
 // 🔴 Mock auth to inject canonical identity ONLY
-jest.mock('api-src/middleware/auth.middleware', () => ({
+jest.mock('@lasyncro/backend-core/middleware/auth.middleware.js', () => ({
   authenticateToken: (req: any, _res: any, next: any) => {
     req.user = { userId: 1 }; // canonical shape
     next();
   },
 }));
 
-jest.mock('api-src/db', () => {
+jest.mock('@lasyncro/backend-core/db.js', () => {
   return () => ({
     insert: () => ({
       returning: async () => [{

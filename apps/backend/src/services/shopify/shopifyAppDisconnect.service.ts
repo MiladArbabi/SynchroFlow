@@ -413,6 +413,7 @@ async function recordLateOutcome(shopId: number, owner: Owner, outcome: Mutation
  */
 function applyLocalFence(shopId: number, attemptId: string): Promise<ShopifyAppDisconnectResult> {
   return withTenant(shopId, async trx => {
+    await lockShopifyAdminCredentialRotation(trx, shopId);
     const attempt = await attempts(trx).where({ id: attemptId, shop_id: shopId, status: 'PROVIDER_CONFIRMED' })
       .forUpdate().first('installation_id', 'shop_domain', 'credential_generation');
     if (!attempt) {

@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { WebhookRouter } from './webhookRouter.js';
 import db from '@lasyncro/backend-core/db.js';
+import { isRecoveryOwnedEvent } from '../../services/shopify/shopifyOrderFollowUp.service.js';
 
 export async function replayWebhook(
   req: Request,
@@ -14,6 +15,11 @@ export async function replayWebhook(
 
   if (!record) {
     return res.status(404).json({ error: 'Webhook not found' });
+  }
+
+  // Follow-up requests have no webhook route; the recovery pass retries them until they resolve.
+  if (isRecoveryOwnedEvent(record.integration, record.event_type)) {
+    return res.json({ status: 'owned_by_recovery' });
   }
 
   // Reconstruct minimal envelope

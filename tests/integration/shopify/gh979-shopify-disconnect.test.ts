@@ -1729,3 +1729,40 @@ describe('GH-979 C — state-bound OAuth recovery of ORDER_UNPROVEN receipts (02
       .toEqual(subscription);
   });
 });
+
+describe('C1 Disconnect lock ordering', () => {
+  it('does not hold the attempt row while waiting for the canonical T2 lock', async () => {
+    const f = await fixture('c1-lock-order');
+    let markStarted!: () => void;
+    let releaseProvider!: () => void;
+    const started = new Promise<void>(resolve => { markStarted = resolve; });
+    const providerGate = new Promise<void>(resolve => { releaseProvider = resolve; });
+    mockPrecheck.mockResolvedValue(precheckOk(f));
+    mockUninstall.mockImplementation(async () => { markStarted(); await providerGate; return uninstallOk; });
+    const response = disconnect(f).then(value => value);
+    await started;
+    try {
+      await secondDb.transaction(async trx => {
+        await setTenantContext(trx, f.shopId);
+        await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), ?)', ['shopify_admin_credential_rotation', f.shopId]);
+        const pid = Number((await trx.raw('SELECT pg_backend_pid() AS pid')).rows[0].pid);
+        releaseProvider();
+        let blocked = false;
+        for (let i = 0; i < 2000 && !blocked; i++) {
+          const result = await trx.raw(`SELECT EXISTS (
+            SELECT 1 FROM pg_catalog.pg_stat_activity
+            WHERE datname = current_database() AND ? = ANY(pg_catalog.pg_blocking_pids(pid))
+          ) AS blocked`, [pid]);
+          blocked = result.rows[0].blocked === true;
+        }
+        expect(blocked).toBe(true);
+        const row = await trx('shopify_app_disconnect_attempts').where({ shop_id: f.shopId })
+          .forUpdate().noWait().first('status');
+        expect(row).toEqual({ status: 'PROVIDER_CONFIRMED' });
+      });
+      expect((await response).body).toMatchObject({ status: 'SHOPIFY_DISCONNECTED', connectionState: 'UNINSTALLED' });
+    } finally {
+      releaseProvider();
+    }
+  });
+});

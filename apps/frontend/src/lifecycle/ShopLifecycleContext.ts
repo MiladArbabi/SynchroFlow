@@ -7,13 +7,9 @@ export interface ShopLifecycleContextValue {
   /**
    * GLOBAL READINESS (FT2 eligibility)
    * -----------------------------------
-   * Source: LifecycleProvider
-   * Contract:
-   * - null → not yet resolved
-   * - { ready: false } → FT1 NOT READY
-   * - { ready: true } → FT1 READY
-   *
-   * MUST NOT be re-fetched outside lifecycle layer.
+   * LifecycleProvider does not poll readiness and always supplies null.
+   * Surfaces that promote to FT2 validate readiness on demand through
+   * getFt2Readiness() at the moment of confirmation.
    */
   readiness: null | { ready: boolean };
 

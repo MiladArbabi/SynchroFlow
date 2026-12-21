@@ -263,6 +263,58 @@ const VERIFIED_OWNER = (id: number): AssociatedUser =>
 // ───────────────────────── A. Shopify-originated identity ─────────────────────────
 
 describe('A — Shopify launch identity (SF-L2-SHOPIFY-LAUNCH-IDENTITY-001)', () => {
+
+  it.each(['healthy', 'expired', 'rejected', 'reauth', 'missing'] as const)(
+    'D05-R1: %s offline credential does not select offline OAuth', async condition => {
+      const shop = await installedShop();
+      if (condition === 'missing') {
+        await privileged(k => k.transaction(async trx => {
+          await trx.raw("SELECT set_config('app.current_tenant', ?, true)", [String(shop.shopId)]);
+          await trx('shopify_admin_credentials').where({ shop_id: shop.shopId }).delete();
+        }));
+      } else if (condition !== 'healthy') {
+        await withTenant(shop.shopId, async trx => {
+          const credentials = () => trx('shopify_admin_credentials').where({ shop_id: shop.shopId });
+          if (condition === 'expired') await credentials().update({ access_expires_at: new Date(Date.now() - 60_000) });
+          else if (condition === 'reauth') await credentials().update({ credential_state: 'REAUTH_REQUIRED' });
+          else {
+            await credentials().update({ rotation_lease_token: crypto.randomUUID(), rotation_lease_expires_at: new Date(Date.now() + 30_000), rotation_started_at: new Date() });
+            await credentials().update({ rejected_generation: trx.ref('credential_generation'), rotation_lease_token: null, rotation_lease_expires_at: null, rotation_started_at: null });
+          }
+        });
+      }
+      const intentsBefore = await withTenant(shop.shopId, trx => trx('domain_events').where({ shop_id: shop.shopId, event_type: 'integration/sync_dispatch_requested' }).select('id', 'event_payload').orderBy('id'));
+      const before = await withTenant(shop.shopId, trx => trx('shopify_admin_credentials').where({ shop_id: shop.shopId }).first());
+      axiosPost.mockReset();
+      const { location, state } = await launch(shop.shopDomain);
+      expect(location.searchParams.getAll('grant_options[]')).toEqual(['per-user']);
+      const intent = await systemQuery(db('integration_oauth_states').where({ state }).first('purpose', 'user_id'));
+      expect(intent).toMatchObject({ purpose: 'online_launch', user_id: null });
+      expect(axiosPost).not.toHaveBeenCalled();
+      const after = await withTenant(shop.shopId, trx => trx('shopify_admin_credentials').where({ shop_id: shop.shopId }).first());
+      expect(after).toEqual(before);
+      expect(await withTenant(shop.shopId, trx => trx('domain_events').where({ shop_id: shop.shopId, event_type: 'integration/sync_dispatch_requested' }).select('id', 'event_payload').orderBy('id'))).toEqual(intentsBefore);
+    },
+  );
+
+  it('D05-R3: stale App Store offline state cannot acquire credentials for an active installation', async () => {
+    const shop = await installedShop();
+    const state = `d05-stale-${crypto.randomBytes(12).toString('hex')}`;
+    await systemQuery(db('integration_oauth_states').insert({
+      user_id: shop.userId, platform: 'shopify', state, shop_domain: shop.shopDomain,
+      install_source: 'app_store', purpose: 'offline', expires_at: new Date(Date.now() + 600_000),
+    }));
+    const before = await withTenant(shop.shopId, trx => trx('shopify_admin_credentials').where({ shop_id: shop.shopId }).first());
+    const intentsBefore = await withTenant(shop.shopId, trx => trx('domain_events').where({ shop_id: shop.shopId, event_type: 'integration/sync_dispatch_requested' }).select('id', 'event_payload').orderBy('id'));
+    programProvider(shop.shopDomain);
+    axiosPost.mockClear();
+    const response = await oauthCallback(shop.shopDomain, state);
+    expect(response.status).not.toBe(200);
+    expect(axiosPost).not.toHaveBeenCalled();
+    const after = await withTenant(shop.shopId, trx => trx('shopify_admin_credentials').where({ shop_id: shop.shopId }).first());
+    expect(after).toEqual(before);
+    expect(await withTenant(shop.shopId, trx => trx('domain_events').where({ shop_id: shop.shopId, event_type: 'integration/sync_dispatch_requested' }).select('id', 'event_payload').orderBy('id'))).toEqual(intentsBefore);
+  });
   it('T-02: first-install offline callback issues no session and continues to the per-user grant', async () => {
     const shopDomain = `identity-red-${crypto.randomBytes(6).toString('hex')}.myshopify.com`;
     const { state } = await launch(shopDomain);
@@ -391,6 +443,29 @@ async function launchAs(shopDomain: string, user: AssociatedUser) {
 }
 
 describe('A2 — founder binding completion (SF-L2-SHOPIFY-LAUNCH-IDENTITY-001)', () => {
+
+  it('D05: verified founder handoff authorizes reconnect without duplicating identity, workspace or trial', async () => {
+    const shop = await installedShop();
+    const session = await founderSessionFrom(await launchAs(shop.shopDomain, VERIFIED_OWNER(99001)));
+    expect(session.token).toBeTruthy();
+    const snapshot = () => withTenant(shop.shopId, async trx => ({
+      identities: await trx('shop_founder_identity').where({ shop_id: shop.shopId }).select('shop_id', 'founder_user_id', 'shopify_user_id'),
+      memberships: await trx('shop_memberships').where({ shop_id: shop.shopId }).select('id', 'user_id', 'role').orderBy('id'),
+      installations: await trx('shopify_app_installations').where({ shop_id: shop.shopId }).select('id', 'shop_id').orderBy('id'),
+      subscriptions: await trx('shop_subscriptions').where({ shop_id: shop.shopId }).select('*').orderBy('id'),
+    }));
+    const before = await snapshot();
+    const initiated = await request(app).get('/api/v1/integrations/oauth/initiate')
+      .set('Authorization', `Bearer ${session.token}`)
+      .query({ platform: 'shopify', shop: shop.shopDomain });
+    expect(initiated.status).toBe(200);
+    const state = new URL(initiated.body.authorizationUrl).searchParams.get('state');
+    expect(state).toBeTruthy();
+    programProvider(shop.shopDomain);
+    const result = await oauthCallback(shop.shopDomain, state!);
+    expect(result.status).toBe(302);
+    expect(await snapshot()).toEqual(before);
+  });
   it('T-05 install: the verified account owner completing a first install is bound as founder (claim_source install)', async () => {
     const f = await firstInstall(VERIFIED_OWNER(9101));
     const session = await founderSessionFrom(f.online);

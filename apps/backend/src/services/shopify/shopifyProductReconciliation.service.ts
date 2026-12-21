@@ -48,6 +48,7 @@ import {
   type ShopifyAdminCredentialConsumerResult,
 } from './shopifyAdminCredentialConsumer.service.js';
 import { createShopifyGraphQLClient } from './shopifyClient.service.js';
+import { hasUnresolvedShopifyUninstallVerification, lockShopifyUninstallHoldGuard } from './shopifyUninstallVerification.repository.js';
 import { lockShopifyAdminCredentialRotation } from './shopifyAdminCredential.repository.js';
 
 export const PRODUCT_RECONCILIATION_LEASE_MS = 300_000;
@@ -489,6 +490,11 @@ export async function processProductReconciliationClaim(
     outcome = await withTenant(claim.shopId, async (trx) => {
       // Lock order: T2 rotation lock BEFORE the product lock taken in syncProducts.
       await lockShopifyAdminCredentialRotation(trx, claim.shopId);
+      await lockShopifyUninstallHoldGuard(trx, claim.shopId);
+      if (await hasUnresolvedShopifyUninstallVerification(trx, claim.shopId, fetchAuthority.installationId)) {
+        await releaseClaim(trx, claim);
+        return { kind: 'AUTHORITY_LOST' as const };
+      }
       if (!(await installationAuthorityHolds(trx, claim.shopId, fetchAuthority))) {
         await releaseClaim(trx, claim);
         return { kind: 'AUTHORITY_LOST' as const };

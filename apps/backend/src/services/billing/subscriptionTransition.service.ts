@@ -267,6 +267,21 @@ function preconditionMatches(
 }
 
 /**
+ * The per-shop commercial transition lock (re-entrant within one transaction).
+ * Exported so a caller that must decide on locked authoritative state before
+ * composing a transition (F4 A2 trial-interruption capture/restoration) takes
+ * the SAME lock the transition itself takes. Lifecycle ordering: this lock is
+ * always the LAST one acquired — after credential rotation, the tenant /
+ * uninstall-hold guard and the erasure interlock.
+ */
+export async function lockShopSubscriptionTransition(trx: Knex, shopId: number): Promise<void> {
+  await trx.raw('SELECT pg_advisory_xact_lock(?, ?)', [
+    SUBSCRIPTION_TRANSITION_LOCK_NAMESPACE,
+    shopId,
+  ]);
+}
+
+/**
  * Applies an entitlement-authoritative subscription change and records its
  * provenance, atomically, inside the caller's transaction.
  *
@@ -292,10 +307,7 @@ export async function transitionShopSubscription(
    * or rollback. This is what makes the competing-transition history a serial
    * chain instead of two writers both acting on the same stale state.
    */
-  await trx.raw('SELECT pg_advisory_xact_lock(?, ?)', [
-    SUBSCRIPTION_TRANSITION_LOCK_NAMESPACE,
-    shopId,
-  ]);
+  await lockShopSubscriptionTransition(trx, shopId);
 
   const current = (await trx(SUBSCRIPTION_TABLE)
     .where({ shop_id: shopId })

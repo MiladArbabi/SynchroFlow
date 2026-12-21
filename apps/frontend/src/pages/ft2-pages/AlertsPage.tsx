@@ -376,7 +376,17 @@ function RecentPanel() {
                 try {
                   await markClicked.mutateAsync(selected.id);
                 } finally {
-                  navigate(canonicalWarehouseBrowserDestination(selected.action.route));
+                  const context = selected.context && typeof selected.context === 'object'
+                    ? selected.context as { requestId?: unknown }
+                    : {};
+                  const requestId = typeof context.requestId === 'string'
+                    && /^[0-9a-f-]{36}$/i.test(context.requestId)
+                    ? context.requestId
+                    : null;
+                  const route = selected.condition_key === 'privacy_review_required'
+                    ? `/settings/connections?connection=shopify&tab=privacy${requestId ? `&request=${encodeURIComponent(requestId)}` : ''}`
+                    : canonicalWarehouseBrowserDestination(selected.action.route);
+                  navigate(route);
                 }
               }}
             />

@@ -72,8 +72,9 @@ function projectRefreshedUser(user: PublicUser | null, token: string): PublicUse
       ? claims.shop_roles[0] : undefined,
     plan: typeof claims.tier === 'string' ? claims.tier : undefined,
     shop_id: Number.isSafeInteger(claims.shop_id) ? claims.shop_id : undefined,
-    email: typeof claims.email === 'string' ? claims.email : undefined,
-    first_name: typeof claims.first_name === 'string' ? claims.first_name : null,
+    email: typeof claims.display_email === 'string' ? claims.display_email : typeof claims.email === 'string' ? claims.email : undefined,
+    first_name: Object.prototype.hasOwnProperty.call(claims, 'display_first_name') ? claims.display_first_name ?? null : typeof claims.first_name === 'string' ? claims.first_name : null,
+    ...(Object.prototype.hasOwnProperty.call(claims, 'display_last_name') ? { last_name: claims.display_last_name ?? null } : {}),
   } as PublicUser;
 }
 
@@ -162,8 +163,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
             created_at: payload.created_at ?? null,
             role: Array.isArray(payload.shop_roles) && typeof payload.shop_roles[0] === 'string'
               ? payload.shop_roles[0] : undefined,
-            email: payload.email ?? null,
-            first_name: payload.first_name ?? null,
+            email: typeof payload.display_email === 'string' ? payload.display_email : payload.email ?? null,
+            first_name: Object.prototype.hasOwnProperty.call(payload, 'display_first_name') ? payload.display_first_name ?? null : payload.first_name ?? null,
+            last_name: payload.display_last_name ?? null,
           } as unknown as PublicUser) : null;
           // Persist so a hard reload rehydrates this identity, not a stale one.
           if (handedOffUser) localStorage.setItem('user', JSON.stringify(handedOffUser));

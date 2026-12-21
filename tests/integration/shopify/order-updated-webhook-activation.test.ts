@@ -413,7 +413,13 @@ describe('Shopify orders/updated activation', () => {
 
     expect((await deliver(o, at)).status).toBe(200);
     expect(await receipts(o)).toEqual(['processed']);
-    expect(await commercial(o)).toEqual(before);         // lines, revision and holds untouched
+    // Physical requirements and holds are untouched; the reduction is recorded commercially, exactly once.
+    const after = await commercial(o);
+    expect(after.lines).toEqual(before.lines);
+    expect(after.order.shopify_amendment_pending).toEqual(before.order.shopify_amendment_pending);
+    expect(after.order.aggregate_version).toBe(before.order.aggregate_version + 1);
+    expect(new Date(after.order.shopify_amendment_revision_at).toISOString()).toBe(at);
+    expect(after.applied).toBe(before.applied + 1);
     expect(await withTenant(o.shopId, (trx) => trx('problem_center_tasks')
       .where({ shop_id: o.shopId, exception_type: 'order_amended' }).first())).toBeUndefined();
     expect(await physical(o.shopId)).toEqual(physicalBefore);

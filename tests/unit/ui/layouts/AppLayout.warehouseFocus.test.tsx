@@ -205,8 +205,14 @@ describe('WAREHOUSE-SESSION-FOCUS-02A — AppLayout focused Pick session', () =>
   // Starter shop whose trial ended two days ago: both commercial surfaces
   // render on an ordinary /wms route (proven by the control case below).
   const POST_TRIAL_ENTITLEMENTS = {
-    trialEndsAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+    trialEndsAt: null,
     tier: 'starter',
+    shopId: 1,
+    subscriptionStatus: 'active',
+    trialExpiry: {
+      transitionId: '101',
+      expiredAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+    },
   };
 
   afterEach(() => {

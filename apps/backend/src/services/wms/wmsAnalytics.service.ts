@@ -197,9 +197,14 @@ export async function getOperatorPerformance(shopId: number, windowDays: number,
 
     const members = await trx('shop_memberships as sm')
       .join('users as u', 'u.id', 'sm.user_id')
+      .leftJoin('shop_founder_identity as founder', function () {
+        this.on('founder.shop_id', '=', 'sm.shop_id').andOn('founder.founder_user_id', '=', 'u.id');
+      })
       .where('sm.shop_id', shopId)
       .whereNull('sm.revoked_at')
-      .select('u.id as user_id', 'u.first_name', 'u.last_name', 'sm.role');
+      .select('u.id as user_id', 'sm.role',
+        trx.raw('CASE WHEN founder.founder_user_id IS NOT NULL THEN founder.display_first_name ELSE u.first_name END AS first_name'),
+        trx.raw('CASE WHEN founder.founder_user_id IS NOT NULL THEN founder.display_last_name ELSE u.last_name END AS last_name'));
 
     const [pickStats, packStats, scanStats, excStats, sourceStats] = await Promise.all([
       trx('pick_batches')
@@ -395,7 +400,11 @@ export async function getExceptionIntelligence(shopId: number, windowDays: numbe
 
     if (operatorIds.length > 0) {
       const [operatorNames, excGrid, confirmedGrid] = await Promise.all([
-        trx('users').whereIn('id', operatorIds).select('id', 'first_name', 'last_name'),
+        trx('users as u').leftJoin('shop_founder_identity as founder', function () {
+          this.on('founder.shop_id', '=', 'u.shop_id').andOn('founder.founder_user_id', '=', 'u.id');
+        }).whereIn('u.id', operatorIds).select('u.id',
+          trx.raw('CASE WHEN founder.founder_user_id IS NOT NULL THEN founder.display_first_name ELSE u.first_name END AS first_name'),
+          trx.raw('CASE WHEN founder.founder_user_id IS NOT NULL THEN founder.display_last_name ELSE u.last_name END AS last_name')),
         trx('pick_exceptions')
           .where('shop_id', shopId)
           .where('raised_at', '>=', since)

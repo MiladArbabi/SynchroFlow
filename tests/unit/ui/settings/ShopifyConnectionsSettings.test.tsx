@@ -1,5 +1,5 @@
 import React from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ShopifyConnectionsSettings, {
@@ -44,6 +44,11 @@ function renderPage(path = '/settings/connections') {
   );
 }
 
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="location">{`${location.pathname}${location.search}`}</output>;
+}
+
 beforeEach(() => {
   mockGet.mockReset();
   mockPost.mockReset();
@@ -52,6 +57,41 @@ beforeEach(() => {
 });
 
 describe('Settings → Connections', () => {
+
+  it('D05-R2: an authorized connected shop offers explicit reconnect', async () => {
+    mockGet.mockResolvedValue({ data: status('CONNECTED') });
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Reconnect Shopify' })).toBeInTheDocument();
+  });
+
+  it.each([['CONNECTED', 'MuiButton-outlined'], ['REAUTH_REQUIRED', 'MuiButton-contained']] as const)(
+    'uses the appropriate reconnect hierarchy for %s', async (state, variant) => {
+      mockGet.mockResolvedValue({ data: status(state) });
+      renderPage();
+      const button = await screen.findByRole('button', { name: 'Reconnect Shopify' });
+      expect(button).toHaveClass(variant);
+      if (state === 'CONNECTED') expect(button).not.toHaveStyle({ backgroundColor: 'var(--accent)' });
+    }
+  );
+
+  it('D05-R2: connected reconnect requires permission', async () => {
+    mockGet.mockResolvedValue({ data: status('CONNECTED') });
+    mockGetPermissions.mockResolvedValue({ data: { canManageConnection: false } });
+    renderPage();
+    await screen.findByText('Connected');
+    await waitFor(() => expect(mockGetPermissions).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Reconnect Shopify' })).not.toBeInTheDocument();
+  });
+
+  it('D05-R2: connected reconnect is disabled while authorization is pending', async () => {
+    mockGet.mockImplementation((url: string) => url === '/api/v1/integrations/oauth/initiate'
+      ? new Promise(() => {}) : Promise.resolve({ data: status('CONNECTED') }));
+    renderPage();
+    const button = await screen.findByRole('button', { name: 'Reconnect Shopify' });
+    fireEvent.click(button);
+    expect(await screen.findByText('Opening Shopify authorization…')).toBeInTheDocument();
+    expect(button).toBeDisabled();
+  });
 
   // SF-L2-OAUTH-RECOVERY-001
   it('OR-08: dismisses recovery without changing connection state', async () => {
@@ -118,6 +158,17 @@ describe('Settings → Connections', () => {
       ([url]) => url === '/api/v1/integrations/oauth/initiate'
     )).toBe(false);
     expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it('C2.1: a reconnect held by a running erasure offers only a status check', async () => {
+    mockGet.mockResolvedValue({ data: status('UNINSTALLED') });
+    renderPage('/settings/connections?connect=error&flow=reconnect&reason=erasure_in_progress');
+    expect(await screen.findByText('Your previous data is being deleted')).toBeInTheDocument();
+    const reads = () => mockGet.mock.calls.filter(([url]) => url === '/api/v1/integrations/sync-status').length;
+    const before = reads();
+    fireEvent.click(screen.getByRole('button', { name: 'Check status' }));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    expect(mockGet.mock.calls.some(([url]) => url === '/api/v1/integrations/oauth/initiate')).toBe(false);
   });
 
   it('OR-06: recovery does not bypass connection permissions', async () => {
@@ -265,7 +316,6 @@ describe('Settings → Connections', () => {
 
   it('registers Connections as an ordinary Settings destination', () => {
     expect(SETTINGS_TABS).toContainEqual({ id: 'connections', label: 'Connections', path: '/settings/connections' });
-    expect(SETTINGS_TABS[1].id).toBe('connections');
   });
 
   it('shows unconfirmed connectivity and permits authorized reconnect', async () => {
@@ -339,6 +389,88 @@ describe('Settings → Connections', () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Retry synchronization' }));
     expect(await screen.findByText('Synchronization is already complete. No recovery was started.')).toBeInTheDocument();
+  });
+
+  it('F3-01/F3-02: Shopify header opens details and privacy supports URL tab navigation', async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/api/v1/settings/shop/privacy-requests') {
+        return Promise.resolve({ data: { requests: [] } });
+      }
+      return Promise.resolve({ data: status('NOT_INSTALLED', { integrationId: null, status: 'NOT_FOUND' }) });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/settings/connections']}>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <ShopifyConnectionsSettings />
+          <LocationProbe />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Shopify connection details' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/settings/connections?connection=shopify');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Privacy & Data' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/settings/connections?connection=shopify&tab=privacy');
+    expect(await screen.findByText('No privacy requests')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/settings/connections?connection=shopify');
+  });
+
+  it('F3-04/F3-05: privacy remains available without manage permission or active connection and shows attention', async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/api/v1/settings/shop/privacy-requests') {
+        return Promise.resolve({ data: { requests: [{
+          id: '11111111-1111-4111-8111-111111111111',
+          topic: 'customers/data_request',
+          status: 'REVIEW_REQUIRED',
+          attempt_count: 1,
+          error_code: null,
+          review_available_until: new Date(Date.now() + 60_000).toISOString(),
+          review_downloaded_at: null,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }] } });
+      }
+      return Promise.resolve({ data: status('UNINSTALLED') });
+    });
+    mockGetPermissions.mockResolvedValue({ data: { canManageConnection: false } });
+
+    renderPage('/settings/connections?connection=shopify&tab=privacy');
+
+    expect(await screen.findByRole('status', { name: '1 privacy request needs attention' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download for review' })).toBeInTheDocument();
+  });
+
+  it('F3-08: expired export exposes only authoritative regeneration', async () => {
+    const requestId = '22222222-2222-4222-8222-222222222222';
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/api/v1/settings/shop/privacy-requests') {
+        return Promise.resolve({ data: { requests: [{
+          id: requestId,
+          topic: 'customers/data_request',
+          status: 'REVIEW_REQUIRED',
+          attempt_count: 1,
+          error_code: 'REVIEW_WINDOW_EXPIRED',
+          review_available_until: new Date(Date.now() - 60_000).toISOString(),
+          review_downloaded_at: null,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }] } });
+      }
+      return Promise.resolve({ data: status('CONNECTED') });
+    });
+    mockPost.mockResolvedValue({ status: 202, data: { status: 'ESCALATED', errorCode: 'REVIEW_WINDOW_EXPIRED' } });
+
+    renderPage(`/settings/connections?connection=shopify&tab=privacy&request=${requestId}`);
+
+    expect(await screen.findByText('Download expired.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Request help' }));
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith(
+      `/api/v1/settings/shop/privacy-requests/${requestId}/retry`,
+    ));
   });
 });
 

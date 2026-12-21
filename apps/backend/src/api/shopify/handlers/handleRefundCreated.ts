@@ -11,6 +11,7 @@
 import type { Knex } from 'knex';
 import db from '@lasyncro/backend-core/db.js';
 import { WebhookEnvelope } from '../../../api/webhooks/types.js';
+import { requestRefundReconciliation } from '../../../services/shopify/shopifyOrderFollowUp.service.js';
 import {
   LEGACY_OPENING_BALANCE_V1,
   resolveBootstrapModel,
@@ -150,6 +151,15 @@ export async function handleRefundCreated(
     }
     throw error;
   }
+
+  // Durable request to reconcile the order's commercial record with Shopify. Same transaction as the
+  // refund evidence and ahead of the physical gate, so no refund is left without it.
+  await requestRefundReconciliation(trx, shopId, {
+    refundId: String(refundId),
+    externalOrderId: String(platformOrderId),
+    createdAt: refundCreatedAt,
+    lines: refundPayload.refund_line_items ?? [],
+  });
 
   /**
    * INVENTORY RETURN MOVEMENT (RT-04)

@@ -207,3 +207,29 @@ describe('Amendment financial reconciliation', () => {
     })).toThrow('AMENDMENT_FINANCIAL_AMOUNT_INVALID');
   });
 });
+
+describe('Non-catalog line exclusion', () => {
+  const custom = id(9);
+  const withCustom = {
+    lineItems: { edges: [1, 9].map(n => ({ node: { id: id(n) } })), pageInfo: { hasNextPage: false } },
+  };
+  const placedWithCustom = agreement('A1', 'ORDER', [
+    sale('S1', 1, 'ORDER', 3),
+    sale('S9', 9, 'ORDER', 1),
+  ]);
+
+  it('does not report an excluded line as a change', () => {
+    expect((planShopifyOrderAmendment as any)({
+      snapshot: withCustom,
+      agreements: [placedWithCustom],
+      storedLines,
+      excludedLineIds: [custom],
+    }).changes).toEqual([]);
+  });
+
+  it('still reports a non-stored line that was not excluded', () => {
+    expect(planShopifyOrderAmendment({
+      snapshot: withCustom, agreements: [placedWithCustom], storedLines,
+    }).changes.map(c => c.externalLineItemId)).toEqual([custom]);
+  });
+});
