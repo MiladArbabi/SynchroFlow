@@ -14,6 +14,11 @@ const metadata = JSON.parse(fs.readFileSync(path.join(root, 'scripts/ci/db-regre
 const targeted = security.jobs['targeted-regression'];
 const step = (job: any, name: string) => job.steps.find((s: any) => s.name === name);
 
+// L2.10 fail-fast policy: after live RLS, a step runs only while every earlier
+// step succeeded (success()) AND the live-RLS prerequisite passed. Never
+// `!cancelled()`, which keeps executing the remaining regressions after a failure.
+const FAIL_FAST_IF = "success() && steps.live-rls.outcome == 'success'";
+
 const mandatory = [
   'Run static RLS gates',
   'Run reconnect provisioning contracts',
@@ -54,7 +59,7 @@ describe('full regression inventory and isolation', () => {
       expect(found[0].run).toBeTruthy();
       expect(found[0]['continue-on-error']).toBeUndefined();
       if (mandatory.indexOf(name) > mandatory.indexOf('Run live RLS and endpoint regressions')) {
-        expect(found[0].if).toBe("steps.live-rls.outcome == 'success' && !cancelled()");
+        expect(found[0].if).toBe(FAIL_FAST_IF);
       } else expect(found[0].if).toBeUndefined();
     }
     const releaseA = step(full, 'Run Release A LSU compatibility regressions').run;
@@ -103,6 +108,37 @@ describe('full regression inventory and isolation', () => {
         }
       }
     }
+  });
+
+  it('fails fast after the first failed regression while preserving cleanup, measurement and certification', () => {
+    const liveIndex = full.steps.findIndex((s: any) => s.id === 'live-rls');
+    expect(liveIndex).toBeGreaterThan(-1);
+    expect(full.steps[liveIndex]['continue-on-error']).toBeUndefined();
+    const after = full.steps.slice(liveIndex + 1);
+    const gated = after.filter((s: any) => s.if === FAIL_FAST_IF);
+    expect(gated).toHaveLength(22);
+    for (const s of after) {
+      if (s.if === FAIL_FAST_IF) continue;
+      // The only unconditional step after live RLS is network restoration.
+      expect([s.name, s.if]).toEqual(['Restore runner network', 'always()']);
+    }
+    for (const s of full.steps) expect(s['continue-on-error']).toBeUndefined();
+    // No workflow may continue regression execution after a failure.
+    const dir = path.join(root, '.github/workflows');
+    for (const file of fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))) {
+      const text = fs.readFileSync(path.join(dir, file), 'utf8');
+      expect(text).not.toMatch(/\.outcome\s*==\s*'success'\s*&&\s*!cancelled\(\)/);
+    }
+    // Measurement stays unconditional; certification stays fail-closed.
+    for (const [job, name] of [['development-gate', 'Measure CI execution'], ['release-certification', 'Measure CI execution']] as const) {
+      expect(step(security.jobs[job], name).if).toBe('always()');
+    }
+    expect(security.jobs['release-certification'].if).toContain('always()');
+    expect(security.jobs['sweep-measurement'].if).toContain('always()');
+    expect(String(step(security.jobs['sweep-measurement'], 'Measure CI execution').run)).toContain('measure-run.js');
+    const gate = security.jobs['development-gate'];
+    expect(gate.if).toContain('always()');
+    expect(String(step(gate, 'Require every selected result').run)).toContain('"$FULL_RESULT" != success');
   });
 
   it('keeps disposable PostgreSQL, restricted roles, network isolation and cleanup', () => {

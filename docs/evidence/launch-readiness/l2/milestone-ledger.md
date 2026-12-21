@@ -3505,3 +3505,59 @@ CI file fingerprints at verification (SHA-256):
 
 - `.github/workflows/ci-security.yml` — `5c31d9933821618974287fd006faca20feec3daf7b94445ea633c5a189ecf912`
 - `scripts/ci/db-regression-targets.json` — `16060ba4eeb026c818b0e6c3784a6cb10381730fed1cf123a8cbd68a94b63699`
+
+## L2.10 — CI correction and fail-fast enforcement (2026-12-21)
+
+**Status: COMPLETE for this CI/test-isolation correction.** Risk: LOW–MEDIUM
+(test isolation and workflow conditions only; no production source, migration
+or database-guard change). Policy recorded as `CI-FAILFAST-01` in
+`docs/agent_directives/engineering_workflow.md`. PR #1386, base HEAD `5f0bf5d3a`.
+
+**Evidence (CI run 50832423693).** The GH-1068 reconnect executor step failed in
+its first command: `founder-profile-presentation.test.ts` imported
+database-bound modules unmocked, and backend-core refused the non-disposable
+`PGDATABASE=synchroflow_db` (`REFUSING_BACKEND_CORE_NON_DISPOSABLE_TEST_DB`).
+The step's integration commands never ran. RLS execution then continued about
+31 minutes because 22 steps used `steps.live-rls.outcome == 'success' &&
+!cancelled()`.
+
+**Corrections.**
+- `tests/unit/backend/shopify/founder-profile-presentation.test.ts`: mocks the
+  persistence boundary (`@lasyncro/backend-core/db.js`, the post-erasure
+  persistence service). Real `acquireShopifyOnlineIdentity` acquisition and the
+  presentation assertions are unchanged; the DB guard is not bypassed.
+- `.github/workflows/ci-security.yml`: the 22 steps now use
+  `success() && steps.live-rls.outcome == 'success'`. Restore-network
+  (`always()`), measurement and the fail-closed gate/certification jobs are
+  untouched.
+- `tests/contract/ci-efficiency-1347.contract.test.ts`: the inventory assertion
+  uses the new condition; a new contract asserts exactly 22 fail-fast steps, no
+  other conditional step after `live-rls` except `Restore runner network`
+  (`always()`), no `continue-on-error`, no `outcome … && !cancelled()` in any
+  workflow, unconditional measurement, and fail-closed gate/certification.
+
+**Workflow audit.** `ci-ui-modules.yml`, `fly-deploy.yml` and
+`migration-principal-diagnostic.yml` contain no `!cancelled()`, `always()`,
+`continue-on-error` or outcome-continuation conditions; the cutover and
+targeted jobs in `ci-security.yml` use default `success()`. No other workflow
+modified.
+
+**Verification.**
+- Founder unit step under CI env (`PGDATABASE=synchroflow_db`): RED before
+  (suite failed with the refusal), GREEN after (2 suites, 2 tests, ~0.8 s).
+- Contract `ci-efficiency-1347`: RED against the original workflow (2 failed),
+  GREEN after (8 tests). With 1360, rc3, network-isolation, select-db-targets
+  and impact-selection contracts: 6 suites, 225 tests passed.
+- Previously unexecuted GH-1068 integration command via the existing disposable
+  runner (`scripts/ci/local-integration.sh`): 14 suites, 215 tests passed,
+  95 s total (migration 21.6 s, tests 58.1 s, cleanup 0.26 s).
+- `founder-profile-http.test.ts`: 12 tests passed, 29 s total.
+- Disposable databases dropped (`TEST_DB_DROPPED`); no `synchroflow_test_*`
+  database remained on the disposable cluster.
+
+CI file fingerprints (SHA-256, supersede the registration entry above):
+
+- `.github/workflows/ci-security.yml` — `8a7a3fa1433eaf9f25c122b5b20b428a95ebdf47677db0d270c181a8398c4f40`
+- `scripts/ci/db-regression-targets.json` — `16060ba4eeb026c818b0e6c3784a6cb10381730fed1cf123a8cbd68a94b63699` (unchanged)
+
+Not verified here: a fresh GitHub Actions run (nothing committed or pushed).

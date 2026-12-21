@@ -264,7 +264,7 @@ jobs:
       # bin-rich tenant rebuild runs — the root-only fresh-install fixture stays
       # owned by tests/integration/fresh-install-release-path.test.ts.
       - name: Run fresh-install release path
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         env:
           PGUSER: sf_app
@@ -279,7 +279,7 @@ jobs:
       # STOCK-SUPPLY-01: expected assertion RED until the approved F1/F2 fix.
       # Reuse the existing service, isolation policy, roles and scratch-DB lifecycle.
       - name: Run STOCK-SUPPLY-01 targeted purchasing regressions
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         env:
           PGUSER: sf_app
@@ -293,7 +293,7 @@ jobs:
           --testNamePattern 'STOCK-SUPPLY-01'
 
       - name: Run GH-1242 locked-action runtime regression
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         env:
           PGUSER: sf_app
@@ -306,7 +306,7 @@ jobs:
         run: npm run test:integration -- --testPathPatterns locked-action-runtime-gh1242.test.ts
 
       - name: Run OAuth callback regression with external egress blocked
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -375,7 +375,7 @@ jobs:
           npm run test:integration -- --testPathPatterns oauth-callback-provider-mocked.test.ts
 
       - name: Run GH-1046 credential lifecycle regressions
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -387,7 +387,7 @@ jobs:
         run: npm run test:integration -- --testPathPatterns 'shopify-admin-credential-(lifecycle-state-red3|resolution-red3b|final-architecture)'
 
       - name: Run GH-1068 reconnect executor regressions with real principals
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -413,7 +413,7 @@ jobs:
       # with ZERO Slice-E evidence, so they never share a database with the
       # behavioural cutover suites that commit executions and verifications.
       - name: Run GH-1101 connection truth, manual recovery and GH-1262 S1 purchasing regressions
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -441,7 +441,7 @@ jobs:
       # S4-5 I4 discovery commits the same recovery evidence through the real
       # Receive flow (plus 0228 sync rows), so it runs here too.
       - name: Run S4-2 held-unit safety regressions
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -456,7 +456,7 @@ jobs:
 
       # GH-1305: isolated hierarchy, identity and migration verification.
       - name: Run GH-1305 hierarchy and identity integration
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -468,7 +468,7 @@ jobs:
         run: npm run test:integration -- --testPathPatterns '(floor-planning/(location-hierarchy(-migration)?-1305|barcode-print)|wms/location-identity-1305)\.test\.ts$'
 
       - name: Run Floor Planning S2A geometry integration
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -481,7 +481,7 @@ jobs:
 
       # SF-STOW-UX-REFINEMENT-01: Stow task barcode projection contract.
       - name: Run Stow barcode projection contract
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -495,7 +495,7 @@ jobs:
       # SF-STOW-SAD-PATH-01 S1: opt-in hard Stow capacity and migration 0230.
       # SF-PROBLEM-BIN Phase B S2: resolution, problem-solver authority, migration 0232.
       - name: Run Stow location capacity S1 and Problem Bin integration
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -509,7 +509,7 @@ jobs:
       # Release A: focused LSU issuance and mixed-stock custody regressions.
       # The canonical harness owns one disposable database and cleanup.
       - name: Run Release A LSU compatibility regressions
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 30
         env:
@@ -533,7 +533,7 @@ jobs:
       # back). Its own disposable database: runtime S1 suites commit parcel
       # evidence and must never share a database with the round-trip.
       - name: Run Ship Operations S1 migration 0254 round-trip
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 20
         env:
@@ -548,7 +548,7 @@ jobs:
       # generic re-verification decision (exact file; backend-legacy is not run
       # broadly). Pack recovery certification and metering stay in the SMB step.
       - name: Run Ship Operations S1 parcel runtime
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 30
         env:
@@ -563,7 +563,7 @@ jobs:
           npm run test:integration -- --testPathPatterns 'wms/(pack-parcel-s1|pack-lock-order-p1-dl)\.test\.ts$'
 
       - name: Run SMB merchant stress regressions
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 30
         env:
@@ -578,7 +578,7 @@ jobs:
           npm run test:integration -- --testPathPatterns '(wms/(pack-commercial-b1-order-metering|pack-recovery-certification|problem-bin-registration)|orders/inventory-outcome-attribution|overview/business-pulse-revenue-semantics|webhooks/webhook-redelivery-gh1224|shopify/order-update-receipt-recovery|shopify/order-updated-webhook-activation)\.test\.ts$|(tests/integration/shopify/order\-amendment\-commercial\-reconciliation\.test\.ts|tests/integration/shopify/order\-amendment\-follow\-up\.test\.ts|tests/integration/wms/order\-amendment\-after\-shipment\.test\.ts)$'
 
       - name: Run location and spatial integrity regressions
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 30
         env:
@@ -593,7 +593,7 @@ jobs:
           npm run test:integration -- --testPathPatterns '(tests/integration/floor-planning/bin-occupancy-inventory-inspection\.test\.ts|tests/integration/floor-planning/location-address-labels-mi-d24\.test\.ts|tests/integration/floor-planning/rack-level-positions-mi-d13\.test\.ts)$'
 
       - name: Run Global Search integrity regressions
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 30
         env:
@@ -608,7 +608,7 @@ jobs:
           npm run test:integration -- --testPathPatterns '(tests/integration/search/global-search-categories-mi-d27\.test\.ts)$'
 
       - name: Run warehouse execution integrity regressions
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 30
         env:
@@ -623,17 +623,17 @@ jobs:
           npm run test:integration -- --testPathPatterns '(tests/integration/wms/free-stow\.rc02\.test\.ts|tests/integration/wms/pack-ui-integration-001\.test\.ts|tests/integration/wms/recount-multi-location\.test\.ts|tests/integration/wms/shopify-recount-correction-dispatch-rc04\.test\.ts|tests/integration/wms/warehouse-role-boundaries-gh1222\.test\.ts|tests/integration/wms/opening-inventory-replay-lifecycle-s4a\.test\.ts|tests/integration/wms/recount-integrity-rc04\.test\.ts|tests/integration/wms/recount-operation-recovery-rc1330\.test\.ts)$'
 
       - name: Run Shopify privacy security contracts
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         run: npx --no-install jest --selectProjects contract --runInBand --watchman=false --testPathPatterns 'tests/contract/(shopify-privacy-(ingress-1076|completion-command)|gh979-0220-security-evolution|shopify-reconnect-provisioning)\.contract\.test\.ts$'
 
       - name: Run Shopify privacy erased-worker regression
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         run: npx --no-install jest --selectProjects backend-legacy --runInBand --watchman=false --testPathPatterns 'tests/unit/backend/workers/execution-privacy-erased-1076\.test\.ts$|(tests/unit/backend/alerts/notification\-eligibility\-1147\.test\.ts)$'
 
       - name: Run Shopify privacy lifecycle and erasure integration
-        if: steps.live-rls.outcome == 'success' && !cancelled()
+        if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         env:
           PGUSER: sf_app

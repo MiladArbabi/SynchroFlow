@@ -720,6 +720,14 @@ The delegation never covers production deployment, production migrations, secret
 - Never ship a multi-slice feature in a state that leaves an enabled live journey uncompletable; release dependent slices together or keep a safe gate or compatible path.
 - Fast CI prioritises TypeScript, unit/contract, architecture, critical API/DB integration, migration smoke and commercial/security invariants. Deep suites run on main, nightly or release according to cost. New coverage joins an existing job and DB lifecycle where practical.
 
+### CI-FAILFAST-01 — Fail-fast regression execution
+
+- Within a CI job, every regression step after a prerequisite step uses `if: success() && steps.<prerequisite>.outcome == 'success'` (the RLS job: prerequisite `live-rls`). `!cancelled()` must never be combined with a prerequisite outcome: it keeps running the remaining regressions after a failure, wasting runner time (the 2026-12-21 RLS run continued ~31 minutes after the GH-1068 executor step failed) and obscuring the first failure.
+- The prerequisite check is preserved explicitly; `success()` alone does not replace it.
+- Unconditional execution (`always()`) is reserved for network restoration/cleanup, CI measurement, and the fail-closed certification/gate jobs that must report on failed upstream jobs. Regression steps never use it and never use `continue-on-error`.
+- Unit tests that import database-bound modules must mock the persistence boundary (`@lasyncro/backend-core/db.js` and persistence services), never the identity/presentation logic under test. A DB-free unit step must pass with `PGDATABASE=synchroflow_db` set, as in CI; the backend-core non-disposable-DB refusal is never bypassed.
+- `tests/contract/ci-efficiency-1347.contract.test.ts` enforces this policy; extend it, rather than adding a parallel contract, when a step is added.
+
 ### SHIP-07 — Production SQL
 
 Inspect read-only first; scope narrowly by tenant and predicate; never guess schema; mutate only when evidence proves the repair; fail closed; verify the exact post-state. Owner authorization is required.
