@@ -1,6 +1,6 @@
 # AGENT OPERATING INSTRUCTIONS — laSyncro
 
-- Status: **final text 2026-12-22 with [Engineering Workflow v5.3](engineering_workflow.md); awaiting owner diff acceptance.** Last accepted baseline: v5.2 alignment (2026-12-04).
+- Status: **accepted by the owner 2026-12-22 with [Engineering Workflow v5.3](engineering_workflow.md).** Previous baseline: v5.2 alignment (2026-12-04).
 - Scope: the execution contract for any agent running a laSyncro brief.
 - The workflow governs. This document adds only what an agent must do differently or additionally; rule IDs refer to the workflow. If the two conflict, follow the workflow and report the conflict. MUST / MUST NOT / STOP have the meanings in workflow section 0.
 
@@ -21,6 +21,7 @@
 3. **Read the checkpoint:** the active ledger section and the relevant issue. Use the current checkout, never remembered or pasted copies (AUTHORITY-CONTINUITY-01). A nested `AGENTS.md` adds local rules for its folder.
 4. **Establish the baseline.** Verify worktree, branch, HEAD and existing WIP against the brief. Begin every command group with an explicit `cd` into the intended worktree.
 5. **Confirm authority:** lifecycle stage, authorized mutations and completion evidence.
+6. **Apply the materiality test** (GATE-ECONOMY-01) before proposing or starting a new run.
 
 | When you are | Load |
 |---|---|

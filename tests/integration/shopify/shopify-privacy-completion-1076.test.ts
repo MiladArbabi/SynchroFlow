@@ -156,7 +156,8 @@ it('rejects runtime and cross-tenant completion; requires evidence; audits once 
   const [request] = await withTenant(shopId, trx => trx('shopify_privacy_requests').insert({
     shop_id: shopId, shop_domain: 'erased.test.invalid', event_id: crypto.randomUUID(),
     topic: 'shop/redact', status: 'ESCALATED', error_code: 'EXTERNAL_ERASURE_OUTSTANDING',
-    db_redacted_at: new Date(), installation_id: 1, installation_epoch: 0,
+    // Backup evidence must postdate the erasure (A.1 R11), so the erasure precedes the proof.
+    db_redacted_at: new Date('2026-12-12T00:00:00Z'), installation_id: 1, installation_epoch: 0,
   }).returning('id'));
   const id = String(request.id);
   await admin('shopify_privacy_shop_erasures').insert({ shop_id: shopId, installation_id: 1,

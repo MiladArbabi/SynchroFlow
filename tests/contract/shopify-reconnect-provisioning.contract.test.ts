@@ -29,7 +29,7 @@ function harness(initialRoles = [role(E), role(O)]) {
   const options: any[] = [];
   const state = { wrongDatabase: false, wrongCluster: false, wrongPrincipal: false,
     superuser: true, publicWrite: false, publicCreate: false, privateSchema: false,
-    failOwnerCreate: false, failCommit: false, failPostcheck: false, failRejectionHealth: false,
+    failOwnerCreate: false, failCommit: false, failPostcheck: false, failRejectionHealth: false, failHistorical: false,
     failRollback: false, connections: 0, closed: 0, postchecks: 0,
     // Applied migration ledger: null = no knex_migrations table.
     ledger: null as string[] | null };
@@ -83,6 +83,10 @@ function harness(initialRoles = [role(E), role(O)]) {
         }
         if (sql.includes('DO $rejection_health$')) {
           if (state.failRejectionHealth) throw Error('SHOPIFY_REJECTION_TRIGGER_INVALID ' + SECRET);
+          return { rows: [] };
+        }
+        if (sql.includes('DO $historical$')) {
+          if (state.failHistorical) throw Error('SHOPIFY_REJECTION_TRIGGER_INVALID ' + SECRET);
           return { rows: [] };
         }
         if (sql.includes('pg_advisory_xact_lock(1068, 215)')) return { rows: [] };
@@ -308,6 +312,7 @@ const M0217 = '20261019120000_0217_shopify_manual_recovery.js';
 const M0220 = '20261021130000_0220_add_state_bound_shopify_reconnect_proof.js';
 const M0266 = '20261222120000_0266_shopify_customer_redaction.js';
 const M0277 = '20270101120000_0277_shopify_credential_rejection_health.js';
+const M0284 = '20270108120000_0284_historical_shop_erasure.js';
 const OVERLOAD = 'shopify_reconnect_private.finalize_reconnect(integer,integer,text,text,bigint,uuid,text,text,timestamptz,timestamptz,text,text,text,text,text)';
 
 function ownedAllowlist(h: ReturnType<typeof harness>) {
@@ -413,6 +418,31 @@ it('an applied 0277 without its 0266 predecessor is refused', async () => {
   await refused({ ...config(), phase: 'POST' }, h);
   expect(ownedAllowlist(h)).toEqual([]);
   expect(h.state.postchecks).toBe(0);
+});
+
+it('after 0284 is applied, every earlier contract stays pinned with the historical-erasure authority', async () => {
+  const h = harness(); h.state.ledger = [M0217, M0220, M0266, M0277, M0284];
+  expect((await run({ ...config(), phase: 'POST' }, h)).security).toBe('0284_HISTORICAL_ERASURE_VALIDATED');
+  expect(ownedAllowlist(h)).toEqual([[expect.stringContaining('text,text,text,text)'), OVERLOAD]]);
+  const all = h.calls.map(c => c.sql).join('\n');
+  for (const guard of ['PRIVACY_FENCE_TRIGGER_INVALID', 'PRIVACY_EXECUTOR_GRANTS_INVALID',
+    'SHOPIFY_REJECTION_TRIGGER_INVALID', 'PRIVACY_IDENTITY_HELPER_INVALID',
+    'PRIVACY_HISTORICAL_AUTHORIZATION_INVALID']) expect(all).toContain(guard);
+  expect(writes(h)).toEqual([]);
+});
+
+it('an applied 0284 without its 0277 predecessor is refused', async () => {
+  const h = harness(); h.state.ledger = [M0217, M0220, M0266, M0284];
+  await refused({ ...config(), phase: 'POST' }, h);
+  expect(ownedAllowlist(h)).toEqual([]);
+  expect(h.state.postchecks).toBe(0);
+});
+
+it('the 0284 epoch refuses historical-erasure postcondition drift', async () => {
+  const h = harness(); h.state.ledger = [M0217, M0220, M0266, M0277, M0284];
+  h.state.failHistorical = true;
+  await refused({ ...config(), phase: 'POST' }, h);
+  expect(writes(h)).toEqual([]);
 });
 
 it('the 0277 epoch refuses rejection-health postcondition drift', async () => {

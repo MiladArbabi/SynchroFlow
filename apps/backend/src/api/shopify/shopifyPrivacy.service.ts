@@ -308,6 +308,10 @@ export async function executeShopRedaction(shopId: number, receiptId: string): P
  * Resend receives only a request UUID, topic and non-identifying status code.
  * Its delivery ID, stable per request and outcome, is also its provider idempotency key on retry.
  */
+export function isPrivacyEscalationRecipient(recipient: string | undefined): recipient is string {
+  return !!recipient && /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(recipient);
+}
+
 export async function sendPrivacyEscalation(shopId: number, receiptId: string,
   transport: DeliveryTransport = createNotificationDeliveryTransport(),
   recipient: string | undefined = process.env.PRIVACY_ESCALATION_EMAIL): Promise<'sent' | 'failed' | 'skipped'> {
@@ -329,7 +333,7 @@ export async function sendPrivacyEscalation(shopId: number, receiptId: string,
   });
   if (!claim) return 'skipped';
   let outcome: Awaited<ReturnType<DeliveryTransport>>;
-  if (!recipient || !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(recipient)) {
+  if (!isPrivacyEscalationRecipient(recipient)) {
     outcome = { kind: 'terminal_failure', error: 'PRIVACY_ESCALATION_RECIPIENT_MISSING', terminalReason: 'configuration' };
   } else {
     const controller = new AbortController();

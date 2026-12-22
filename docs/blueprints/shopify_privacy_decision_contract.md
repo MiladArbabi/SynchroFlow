@@ -118,7 +118,7 @@ The owner selected **hold for manual resolution** when a pending `shop/redact` r
 - The definer helper exceptions (`privacy_installation_epoch`, `privacy_shop_credentials_fenced`, `privacy_user_has_other_authority`, `privacy_erasure_active`) need owner ratification.
 
 ## PRIVACY-HELPERS-01 (owner-ratified, Attempt 18)
-Only four SECURITY DEFINER helpers are authorized for privacy work. Each one is read-only, written in SQL and STABLE, with search_path `pg_catalog, public`. Each returns a scalar: an integer epoch or a boolean, never an identifier or a token.
+Only five SECURITY DEFINER helpers are authorized for privacy work, all with search_path `pg_catalog, public`. The first four are read-only, written in SQL and STABLE. The fifth (owner-approved 2026-12-22, migration 0284) is the only one that writes. Each returns a scalar: an integer epoch or a boolean, never an identifier or a token.
 
 | Helper | EXECUTE | Binding |
 |---|---|---|
@@ -126,6 +126,9 @@ Only four SECURITY DEFINER helpers are authorized for privacy work. Each one is 
 | `privacy_shop_credentials_fenced(integer)` → boolean | sf_privacy_executor | Returns false unless the tenant matches. Reports only whether tokens are null, never their values. |
 | `privacy_user_has_other_authority(integer)` → boolean | sf_privacy_executor | Returns NULL for a user not linked to the current tenant. Never returns another shop's id. |
 | `privacy_erasure_active(text)` → boolean | PUBLIC (the only grant) | True only for a session row bound to the caller's own `txid_current()`. Only the executor can create session rows, and only after its checks pass. |
+| `privacy_reset_erased_identity(integer,integer,bigint)` → boolean | sf_privacy_executor | Writes three columns of one shop: sets `shops.name` to the shop domain and clears `integrations.sync_notify_email` and `sync_last_error`. Returns false and writes nothing unless the tenant matches and that exact installation period is erased, current, uninstalled and credential-fenced. |
+
+The protected 0284 assertion pins the fifth helper (`PRIVACY_IDENTITY_HELPER_INVALID`) with the same facts as the 0266 pins listed below.
 
 - **Pinned by the protected 0266 assertion** (`PRIVACY_DEFINER_HELPER_INVALID`). Any drift fails migration and every later security evolution. The pin covers:
   - exact body;
@@ -349,8 +352,8 @@ For `customers/redact`, `carrier_label_purchase_attempts.provider_object_id` is 
 
 ## C1/C2 closure: repeated erasure and activation hold (migration 0281)
 
-Status: implemented and tested locally; **the repeated-digest rule needs owner ratification**,
-because it narrows the unconditional 0266 replay refusal for `shop/redact`.
+Status: implemented. **The owner ratified the repeated-digest rule and its bounded replay risk
+(reconfirmed 2026-12-22).** It narrows the unconditional 0266 replay refusal for `shop/redact`.
 
 - **Why.** The signed `shop/redact` body contains only `shop_id` and `shop_domain`, so every genuine
   request for a shop has the same digest. Under 0266 a second installation period could never be erased.
@@ -372,7 +375,227 @@ because it narrows the unconditional 0266 replay refusal for `shop/redact`.
 - **Lock order.** Credential-rotation lock, `shops` row, exclusive shop-erasure lock, request row. The
   executor re-reads its authority after these locks are held.
 - **Operator duty.** An escalated erasure listed above keeps the merchant from reinstalling until the
-  operator resolves it. There is no in-app retry for it.
+  operator resolves it. There is no in-app retry for it. For an operator-authorized historical case,
+  use the re-authorization path in the next section. A genuine Shopify request in that state has no
+  supported re-queue command: treat it as an incident that needs its own owner-authorized change.
+
+## Release A.1: historical erasure, late requests and retained identity (migration 0284)
+
+Status: design and rules R1-R12 owner-approved with amendments 2026-12-22; implemented and tested
+locally, corrected after an independent review found seven defects, then passed independent delta review
+and owner certification (2026-12-22). Merge, exact-SHA certification and deployment are outstanding. **No historical erasure is authorized by
+this document.** Each execution needs its own owner authorization.
+
+### Ratified regression contract (R1-R12)
+
+Owner-ratified 2026-12-22. This is the only authoritative copy.
+
+| Rule | Contract |
+|---|---|
+| R1 | App and worker roles cannot create or alter a historical case. Must fail first. |
+| R2 | Each eligibility condition has a refusing case that writes nothing. One case per uninstall period. |
+| R3 | Missing, malformed, mismatched or reused evidence is refused. |
+| R4 | Only the target store is erased; other stores and shared accounts are intact. |
+| R5 | A reinstall before execution erases nothing, and the store returns to the normal path. |
+| R6 | Repeats and concurrent runs give one erasure and one audit row. |
+| R7 | A later genuine request, before or after completion, deletes nothing, does not fail and does not block reinstall. Must fail first. |
+| R8 | A later genuine request after a reinstall erases nothing. |
+| R9 | No name, email or error text remains after genuine or historical erasure, including stores erased before A.1. Reinstall still builds one fresh workspace. Must fail first. |
+| R10 | A missing alert address is reported; adding it sends each waiting notice once. |
+| R11 | Completion needs all four evidence items and closes duplicates of the period together. |
+| R12 | Existing protections pass and every new privileged function is pinned. Migration runs up/down/up; down refuses once an audit row exists. A dry run writes nothing. |
+
+Existing privacy suites must still pass; expectations change only for R7 to R9.
+
+**Owner amendments (same ratification):**
+
+1. Historical authority covers only shops 14, 15 and 24 (installations 8, 13 and 25). Every destructive
+   execution needs its own owner authorization.
+2. The cutoff is 2026-12-13T00:00:00Z, supported by the deployment evidence below.
+3. Reuse the existing retry and escalation. Separate transient failure from permanent ineligibility, with a
+   secure operator resolution and no parallel architecture.
+4. The fifth privileged helper is approved (PRIVACY-HELPERS-01). Identity cleanup must verify the
+   installation period, erased state, uninstalled state and credential fencing, and never affect a
+   reinstalled workspace. A read-only candidate inventory runs before deployment.
+5. Completion needs demonstrated expiry or verified absence, not elapsed retention time. Encrypted
+   off-machine evidence and a minimal external erasure register must exist before any historical execution.
+6. The migration 0281 rule and its replay risk are ratified.
+
+### Historical shop erasure
+
+Three shops uninstalled before the privacy pipeline existed, when compliance webhooks were acknowledged
+but not recorded. Their erasure is openly operator-authorized. It never claims to come from Shopify: the
+row has event ID `historical:<case>`, no Shopify trigger time and no payload digest.
+
+- **Who.** Only the founder, with migration credentials, through
+  `scripts/privacy/authorize-historical-erasure.cjs`. `sf_app` and `sf_privacy_executor` cannot
+  authorize a case, set or change its case field, retarget it, extend its deadline, reset its attempts,
+  restart it or mark it finished. They can only move a running case forward: claim the next attempt
+  (exactly one more, at most five), record a failure, or stop it. Only the executor can settle a case, and
+  only against an erasure recorded for exactly that period. A stopped or completed case is final for them.
+- **Which shops.** The database allows only shops 14, 15 and 24. Changing that needs a new migration.
+- **Conditions, all rechecked by the database.** The installation belongs to the shop; every
+  installation is uninstalled; no usable credential; no recorded `shop/redact` from Shopify; no earlier
+  erasure; the current uninstall marker is before the cutoff; the Partner uninstall time is within five
+  minutes of the marker; Partner history shows no later install.
+- **Cutoff: 2026-12-13T00:00:00Z.** Deployment evidence: Fly Deploy run 49111925140 applied 0265-0267 at
+  13:38:10-13:44:16 UTC that day and began replacing the runtime at 13:44:17 UTC, so the pipeline cannot
+  have been live earlier. That run is marked failed only because its final check found both machines
+  auto-stopped; the next successful runtime deployment was 2026-12-14 08:49:20 UTC. A shop uninstalled
+  within 48 hours before the cutoff could still have had its request recorded. The allowlist and the
+  "no recorded request" condition cover that case.
+- **What it does.** It records one pending request and one immutable authorization row
+  (`historical_shop_erasure_authorizations`). The existing worker, gate and bounded executor then erase
+  the shop. A reinstall that happens first wins: nothing is erased.
+
+**Before the first execution**, all of these must be true and recorded in the restricted case folder:
+
+1. **Alerts reach a person.** `PRIVACY_ESCALATION_EMAIL` is set in production, the recorded send
+   succeeded, and the owner confirmed that the email arrived. A stopped case is otherwise invisible.
+2. **The genuine path works first.** Shop 59's Shopify-requested erasure has completed in the production
+   database and the owner has accepted the result: one erasure for that period, no retained name, address
+   or error text, and no residual rows. If it has not happened, no historical case may run.
+
+**Before each execution**, per shop:
+
+1. A case folder of its own with its own manifest. One shared manifest for several shops is not usable:
+   the database binds a manifest to one case for ever, also under concurrent authorization, and refuses a
+   case ID or owner authorization used before. The same case may cite its own manifest again.
+2. An encrypted copy of that folder off the machine, with the key kept separately and a test restore
+   that matches the manifest.
+3. The read-only inventory shows no open `customers/data_request` for the shop. Deliver any first.
+4. An entry in the external erasure register, kept outside every database and Fly snapshot. Minimum
+   fields: register reference, internal shop and installation ID, installation period, request ID,
+   authorization reference, erased-at time, and later the completion time. No names, domains or
+   customer data. This is the register the restoration release gate above requires.
+5. The owner's authorization for this shop only.
+
+**Order: shop 24, then 14, then 15.** Verify each result before asking for the next authorization. An
+authorization never carries over to another shop.
+
+The case file (mode 0600) contains exactly these keys, with nonpersonal references only: `case_id`,
+`owner_authorization_ref`, `partner_uninstalled_at` (UTC), `partner_history_ref`,
+`partner_no_later_install` (`true`), `scope_review_ref`, `offsite_evidence_ref`,
+`erasure_register_ref`, `manifest_sha256`.
+
+```sh
+# Dry run (default): PostgreSQL READ ONLY transaction, reports ELIGIBLE or the refusal code.
+node scripts/privacy/authorize-historical-erasure.cjs --shop-id ID --installation-id ID \
+  --operator founder-id --case-file /restricted/case.json
+# Only after separate owner authorization for this shop, add:
+#   --execute yes --confirm-shop-id ID
+```
+
+### Failed historical cases
+
+The existing retry, deadline and escalation handling applies unchanged.
+
+| State | Class | Operator action |
+|---|---|---|
+| `PENDING`, `PROCESSING`, `FAILED` | Automatic retry (5 attempts, 48 hours, both enforced by the database) | None. Authorization is refused (`CASE_ACTIVE`). |
+| `ESCALATED` with `PRIVACY_RETRY_EXHAUSTED`, `PRIVACY_DEADLINE_EXCEEDED` or `SHOP_ERASURE_RESIDUAL` | Transient; holds reinstall | Find and fix the cause. Then run the same command with the same `case_id` and a **new** owner authorization. All conditions are rechecked and the same case is re-queued (`REAUTHORIZED`), with another audit row. |
+| `ESCALATED` with any other code before erasure, such as `PRIVACY_INSTALLATION_EPOCH_AMBIGUOUS` or `SHOP_AUTHORITY_NOT_FENCED` | Permanent; does not hold reinstall | Do not retry; the database refuses. The shop is back on the normal Shopify path. Record the outcome in the case. |
+| `ESCALATED / EXTERNAL_ERASURE_OUTSTANDING` | Database erased | Complete the external obligations below. |
+| `ESCALATED / ERASURE_ALREADY_RECORDED` | A Shopify request erased the shop instead | None. It closes with that request. |
+
+Never repair a case with direct SQL.
+
+### Late, duplicate and exhausted requests of an erased period
+
+An erasure settles every other open erasure request of **exactly** that shop, installation and period:
+`ESCALATED / ERASURE_ALREADY_RECORDED`, or `COMPLETED` when the original is completed. Nothing more is
+deleted. Settled requests do not hold a reinstall, cannot be completed on their own, and close with the
+original in one transaction. This applies:
+
+- to a later Shopify request, in any installation period. The executor checks the recorded erasure before
+  the period gate, because that gate reads events which the erasure itself deleted. The period must still
+  be the current one and the credentials fenced; otherwise the unchanged gate decides.
+- to requests that had already stopped (`PRIVACY_RETRY_EXHAUSTED`, `PRIVACY_DEADLINE_EXCEEDED`,
+  `SHOP_ERASURE_RESIDUAL`, `SHOP_AUTHORITY_NOT_FENCED`), including a stopped historical case.
+- once, during migration 0284, to requests stored before it.
+
+A request of another or unknown period, or one marked `PRIVACY_INSTALLATION_EPOCH_AMBIGUOUS`, is never
+settled this way and stays open.
+
+### Customer requests when a shop is erased
+
+[Shopify requires](https://shopify.dev/docs/apps/build/compliance/privacy-law-compliance) each compliance
+request to be completed within 30 days, and all shop data to be deleted within 30 days of uninstall.
+
+- **`customers/redact`.** The shop erasure deletes that customer's data together with the request's own
+  tombstone and customer reference, so the request could never be completed afterwards. Its evidence needs
+  (logs, labels, backups) are a subset of the shop's. An open one of the same period therefore settles and
+  closes with the shop erasure, as above. One exception: a request that first arrives after the erasure of
+  a second or later period is marked `PRIVACY_INSTALLATION_EPOCH_AMBIGUOUS` and stays open. The shop's
+  data is already erased, but this request row keeps the numeric Shopify customer ID (accepted
+  non-blocking finding, GH-1076). It holds nothing; record the shop erasure as its evidence in the case
+  folder.
+- **`customers/data_request`.** Erasure is not delivery, so the system never settles or completes one this
+  way. Shopify can request shop erasure 48 hours after uninstall, and that erasure is not delayed. Deliver
+  data requests as soon as they arrive (Attempt 28 procedure). If the shop is erased first, the export can
+  no longer be produced: the request ends `ESCALATED`. Do not complete it. Tell the store owner through a
+  verified channel that the data was erased, when and on whose request, and keep that record in the case
+  folder. Whether such a request should get its own closing status is an open owner decision.
+
+### Exhausted Shopify requests
+
+After five failed attempts or 48 hours a genuine erasure request stops, alerts the operator and, for
+`shop/redact`, holds a reinstall. It never restarts by itself. In order of preference:
+
+1. Find and fix the cause from the alert's request ID and the inventory below.
+2. If Shopify sends another request for the period, it erases the shop and settles the stopped one.
+3. Otherwise, with owner authorization for that request, re-open it. This restarts Shopify's own request
+   and grants no new authority: the unchanged period, replay and credential gates still decide. It accepts
+   only the three transient codes, one request at a time, and never a historical case. Expect `UPDATE 1`.
+   Record the authorization and output in the case folder; the database keeps no separate audit row.
+
+```sh
+psql -X --single-transaction -v ON_ERROR_STOP=1 -v shop_id=ID -v request_id=UUID \
+  -f scripts/privacy/requeue-exhausted-redaction.sql
+```
+
+Requests stopped with any other code are not re-openable. Never release a reinstall hold by hand.
+
+### Retained identity
+
+Every shop erasure now also runs the fifth helper in the same transaction. Migration 0284 applies it once
+to shops erased earlier; a shop whose period is no longer current is never touched.
+
+### Candidate inventory
+
+Before deployment, run the read-only `scripts/privacy/list-erased-identity-candidates.cjs` with the
+migration credentials. It works before 0284 and prints internal IDs, codes, dates and booleans only.
+
+- `erased_identity` rows: which erased shops 0284 will reset, and why others are left alone.
+- `open_request` rows: every unfinished request. `exhausted` marks the stopped ones, `period_erased` means an
+  erasure of exactly that period exists, and `holds_reinstall` is the state once A.1 is live. Review every
+  row with `exhausted: true` or `holds_reinstall: true` before deploying.
+
+### External completion
+
+Completion needs **demonstrated expiry or verified absence**, never elapsed retention time alone:
+
+- **Backups:** a listing of the provider's current snapshots showing that none predates the erasure.
+  The database refuses `shop/redact` backup evidence verified before the erasure. It cannot check what
+  the evidence shows; the founder must.
+- **Logs:** a query, or provider confirmation, showing no remaining entries for the shop.
+- **Label files:** provider confirmation of deletion, or a record that no label was ever purchased.
+- **Retained identifiers:** the reviewed list of what stays and why.
+
+### Operator alert address
+
+The recovery worker logs `[SHOPIFY_PRIVACY_ESCALATION_RECIPIENT_MISSING]` once at every start while
+`PRIVACY_ESCALATION_EMAIL` is missing or invalid. Notices wait and are sent once each after it is set.
+The owner chose `contact@lasyncro.com`; it is set with the consolidated deployment, and receipt of a
+real notice must be confirmed.
+
+### Rollback
+
+DOWN restores the exact earlier functions. It refuses once any authorization is recorded, or while a
+settled request still waits for its original to complete. The identity reset and settled requests are not
+reversible. The previous runtime works against the migrated database, so rolling back only the application
+is safe. It lacks the startup warning, and a request that runs out **after** the erasure of its period
+holds a reinstall again until the original is completed.
 
 ## GH-979 individual account erasure
 

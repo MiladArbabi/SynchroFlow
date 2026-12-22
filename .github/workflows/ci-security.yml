@@ -367,7 +367,7 @@ jobs:
       - name: Run Shopify privacy security contracts
         if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
-        run: npx --no-install jest --selectProjects contract --runInBand --watchman=false --testPathPatterns 'tests/contract/(shopify-privacy-(ingress-1076|completion-command)|gh979-0220-security-evolution|shopify-reconnect-provisioning)\.contract\.test\.ts$'
+        run: npx --no-install jest --selectProjects contract --runInBand --watchman=false --testPathPatterns 'tests/contract/(shopify-privacy-(ingress-1076|completion-command|historical-command)|gh979-0220-security-evolution|shopify-reconnect-provisioning)\.contract\.test\.ts$'
 
       - name: Run Shopify privacy erased-worker regression
         if: success() && steps.live-rls.outcome == 'success'
@@ -386,7 +386,7 @@ jobs:
         # Separate harness calls isolate trial scans, 0281 round-trip and 0282 rollback evidence.
         run: |
           set -euo pipefail
-          npm run test:integration -- --testPathPatterns 'tests/integration/shopify/shopify-privacy-(m1|d03|m3|lifecycle|notification|completion)-1076\.test\.ts$'
+          npm run test:integration -- --testPathPatterns 'tests/integration/shopify/shopify-privacy-(m1|d03|m3|lifecycle|notification|completion|historical)-1076\.test\.ts$'
           npm run test:integration -- --testPathPatterns '(tests/integration/auth/personal\-account\-erasure\-gh979\.test\.ts|tests/integration/shopify/admin\-uninstall\-privacy\-authority\.test\.ts|tests/integration/shopify/billing\-reinstall\-contract\.test\.ts|tests/integration/shopify/c1\-correction\-regression\.test\.ts|tests/integration/shopify/c1\-shop\-row\-serialization\.test\.ts|tests/integration/shopify/c1\-uninstall\-hold\-regression\.test\.ts|tests/integration/shopify/post\-erasure\-reinstall\.test\.ts)$'
           npm run test:integration -- --testPathPatterns '(tests/integration/billing/f4\-trial\-expiry\-authority\.test\.ts|tests/integration/billing/f4\-trial\-reminder\-behavior\.test\.ts|tests/integration/billing/f4\-trial\-reminder\-red\.test\.ts|tests/integration/shopify/f4\-milestone\-lifecycle\.test\.ts|tests/integration/shopify/f4\-trial\-reminder\-shopify\.test\.ts)$'
           npm run test:integration -- --testPathPatterns '(tests/integration/shopify/c2\-erasure\-interlock\.test\.ts)$'

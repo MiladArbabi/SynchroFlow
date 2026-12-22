@@ -3853,15 +3853,23 @@ Shopify app configuration.
 
 This sequence replaces the earlier orders of the same day.
 
-1. Governance closure (in progress: owner acceptance of the final text).
-2. CI/CD Milestone A (scope not yet defined or ratified).
-3. Release A.1: privacy remediation (design ready for review, not ratified).
+1. Governance consolidation (committed `e199bfe05`, in PR #1389).
+2. CI/CD Milestone A (committed `43b5a4296`, in PR #1389; accepted in hosted runs and frozen).
+3. Release A.1: privacy remediation (ratified with amendments 2026-12-22; independently reviewed
+   and owner-certified; not yet merged or deployed).
+
+   Items 1 to 3 integrate through PR #1389 as one consolidated release (owner-confirmed
+   2026-12-22): one merge, exact-SHA certification, then production deployment.
 4. Benchmarking and housekeeping, including Release A and A.1 closure and the first
    `RELEASE-OPT-01` assessment.
 5. Release B (frozen): D1, D2, D4, D5, D6, AMD-1 (GH-1387), AMD-2 (GH-1388).
-6. CI/CD Milestone B (scope not yet defined or ratified).
-7. Release C.
-8. Shopify App Store submission.
+6. Release C.
+7. Shopify App Store submission.
+
+CI/CD Milestone B is **not required for Shopify App Review** and is deferred until after the App Store
+launch (owner amendment 2026-12-22); its scope and evidence stay in GH-1347. Milestone A release
+benchmarking proceeds in item 4. No further CI/CD optimization before submission unless a demonstrated
+material release blocker requires it.
 
 Outstanding Release A production acceptance is date-bound (privacy re-reads, trial
 reminders, trial expiry, paid billing). It continues alongside this sequence and must
@@ -3932,8 +3940,8 @@ repository (checksummed, owner-only, no off-machine copy).
 
 ## L2 — Release A.1 preparation (2026-12-22)
 
-**Status: SCOPE AND REGRESSION CONTRACT READY FOR REVIEW. Not ratified, nothing built.**
-Implementation waits for governance closure, CI/CD Milestone A and ratification of this design.
+**Status: DESIGN AND R1-R12 RATIFIED WITH AMENDMENTS (owner, 2026-12-22). IMPLEMENTED LOCALLY,
+UNCOMMITTED. INDEPENDENT REVIEW (REVIEW-01) OUTSTANDING.** See the implementation section below.
 
 - **Acceptance run approved by the owner** for the two acceptance stores. Baselines are
   captured for both.
@@ -3947,6 +3955,13 @@ Implementation waits for governance closure, CI/CD Milestone A and ratification 
   documentation. The regression contract has 12 rules. Release B stays frozen.
 - **Alert delivery** becomes an acceptance item: the live erasure must produce an operator
   notice that the owner confirms receiving.
+- **Final presentation (2026-12-22).** Rechecked against source at `43b5a4296`. The 12 rules stayed,
+  with three refinements, as presented (the owner's amendments follow in the implementation section):
+  - An erasure completed before A.1 deploys would miss the identity reset. The migration
+    applies it once to shops that are already erased and still uninstalled.
+  - One case per uninstall period. A failed case stays escalated and is not re-authorized;
+    a store that reinstalls returns to the normal Shopify path.
+  - Every new privileged function is pinned by the protected assertion.
 
 **First acceptance store: PASSED (2026-12-22 13:02 UTC).** Checked separately after each
 owner step:
@@ -3973,7 +3988,8 @@ is verified. **Live erasure and reinstall remain NOT PASSED until then.**
 
 ## Engineering governance consolidation (2026-12-22)
 
-**Status: final text READY FOR OWNER ACCEPTANCE; not yet accepted.** Documentation only.
+**Status: ACCEPTED BY THE OWNER (2026-12-22).** Committed as `e199bfe05` in PR #1389, unmerged.
+Documentation only. The three document headers now record the acceptance (uncommitted).
 
 - Workflow v5.3, agent operating instructions and product design principles v1.1 hold the
   owner-ratified governance improvements. Root `AGENTS.md` and `CLAUDE.md` only point to
@@ -3985,20 +4001,17 @@ is verified. **Live erasure and reinstall remain NOT PASSED until then.**
   unchanged word for word.
 - Release A.1 is a high-risk privacy and destructive change, so it requires a separate
   independent review. Release B's inventory and financial corrections do too.
-- The CI selector runs full verification for a change to the workflow document or to the
-  root pointer files. Ship this text with the next authorized release, not alone.
+- Ships with the consolidated release, not alone.
 
-**Next executable action:** owner accepts the final governance text. CI/CD Milestone A is
-then scoped for ratification. Release A.1 implementation and Release B remain frozen.
+**Next executable action:** superseded by the CI/CD Milestone A section below.
 
 Next dated checks: the shop 64 privacy re-read after 2026-12-23 20:05:09 UTC, then the
 second acceptance store's genuine erasure from 2026-12-24 13:05:41 UTC.
 
 ## CI/CD Milestone A implementation (2026-12-22)
 
-**Status: REVIEW-01 findings corrected locally; independent delta review and hosted verification
-outstanding.** Not committed. Contract, baseline and scope: GH-1347. This supersedes roadmap item 2's
-"scope not yet defined".
+**Status: ACCEPTED IN HOSTED RUNS AND FROZEN (owner, 2026-12-22).** Committed as `43b5a4296` in
+PR #1389; not merged, certified or deployed. Contract, baseline, results and limitations: GH-1347.
 
 - The 41-minute `rls-security` job is split into four isolated groups. All 28
   certification steps keep identical definitions; live RLS runs in every group.
@@ -4007,18 +4020,134 @@ outstanding.** Not committed. Contract, baseline and scope: GH-1347. This supers
 - Main UI verification reuses identical-tree pull request evidence. Frontend tests keep
   one worker until hosted stability evidence exists.
 - Contract suites outside the database inventory, CI policy and agent instructions run
-  the contract job instead of the database groups. This replaces the governance section's
-  note that such changes select full verification, once this work is merged.
-- The first independent review (2026-12-22) returned BLOCKED. Corrected since: the release gate
+  the contract job instead of the database groups. This takes effect once merged.
+- Independent review (REVIEW-01): the first review and the first delta review returned BLOCKED;
+  the final delta review passed on 2026-12-22. Corrected in between: the release gate
   also judges the main UI push runs of the SHA (F1), requires complete job lists and GitHub's own
   conclusions (F2), the Fly gate can read annotations (F4), and measurement never adds a second
-  failure (F5). Hosted retry acceptance is prepared, not run (F3). F6 and F7 stay as they are.
-- The delta review (2026-12-22) found two gaps, now corrected: a missing main UI push run refuses
-  (D1), and the partial-job guard has effective tests again (D2). The first main push after merge
-  runs security in full; reuse starts with the next merge (D3).
-- Durations are projections until hosted runs exist.
+  failure (F5), a missing main UI push run refuses (D1), and the partial-job guard has effective
+  tests again (D2). F6 and F7 stay as they are.
+- Hosted pull request run at `43b5a4296`: security 15.7 minutes against 44.6 before (longest job
+  14.8 against 43.5; total runner time 62.0 against 54.9); UI 15.4 against 16.0. The same database
+  suite files ran.
+- Hosted retry acceptance (F3) passed on a disposable branch, since removed: a demonstrated
+  environment failure recovered on one retry, and a real failure stayed refused after a green
+  rerun.
+- Still outstanding: the merge, exact-SHA certification against the 41.8-minute baseline, reuse on
+  the next merge (the first main push runs security in full, D3), and the two-worker UI
+  measurement.
 - GH-1281 stays open. GH-1282 closes only after certification. Branch protection is
   assessment only.
 
-**Next executable action:** separate independent acceptance of the D1-D3 delta (REVIEW-01), then
-owner authorization to commit, push and open the pull request.
+**Next executable action:** superseded by the Release A.1 implementation section below.
+
+## L2 — Release A.1 implementation (2026-12-22)
+
+**Status: IMPLEMENTED AND VERIFIED LOCALLY (`SAME_SESSION_VERIFY`). Independent review outstanding.
+Uncommitted, not certified, not deployed. No historical erasure was run or authorized.**
+
+- **Owner amendments applied:** authority limited to shops 14, 15 and 24, one authorization per
+  execution; transient failures separated from permanent ineligibility within the existing retry path;
+  fifth privacy helper approved; cleanup only for the current erased, uninstalled and fenced period;
+  completion by demonstrated expiry or verified absence; 0281 replay risk ratified; governance accepted.
+- **Contract, operation, cutoff evidence and rollback:** "Release A.1" in the
+  [privacy decision contract](../../../blueprints/shopify_privacy_decision_contract.md).
+- **Changed:** migration 0284 (also a protected security evolution), the founder command, the read-only
+  identity inventory, one startup check, and the tests and CI registration for them.
+- **RED (before implementation):** 34 of 34 new integration tests failed. A second Shopify request for
+  an erased period returned 500, and the workspace name, notification address and error text survived
+  erasure.
+- **GREEN (local, disposable PostgreSQL):** 14 integration suites, 217 of 217, including every existing
+  privacy, reinstall and connection suite; the A.1 suite was then extended to 35 and passed. Security,
+  privacy and CI policy contracts pass. Type errors: 0.
+- **Corrections:** one cycle, all in test mechanics (cleanup order, a dynamic import that forced full CI
+  selection, the provisioning fake). No existing assertion was weakened. Two existing fixtures changed:
+  the completion fixture now erases before its evidence date, and the 0281 test restores the installed
+  gate.
+- **Known limits:** a genuine Shopify request that exhausts its retries has no supported re-queue
+  command. Until A.1 is live, a second request for an erased shop can still hold its reinstall. A
+  `customers/redact` still open when its shop is erased loses its tombstone and cannot be closed
+  (existing behaviour, outside A.1).
+- **Owner actions outstanding:** alert inbox; encrypted off-machine evidence copy; external erasure
+  register; authorization to run the production candidate inventory before deployment.
+
+**Next executable action:** superseded by the correction section below.
+
+## L2 — Release A.1 independent review and correction (2026-12-22)
+
+**Status: CORRECTED LOCALLY (`SAME_SESSION_VERIFY`). `INDEPENDENT_DELTA` review outstanding. Uncommitted,
+not certified, not deployed. No historical erasure was run or authorized.**
+
+A separate session reviewed the change at fingerprint `939d673a…ac9e` and returned CORRECTION REQUIRED with
+seven findings. Its report, probes and logs, and the correction's RED log, are kept in the restricted local
+folder `~/.lasyncro/release-a1-review-20261222/` with a checksum manifest. That folder is on one machine.
+
+| Finding | Correction |
+|---|---|
+| F1 One authorization could be reused | The case guard now refuses everything except forward progress of a running case. The database enforces the deadline and five attempts. A restart needs a new founder authorization. |
+| F2 Late request in a later period stayed open | The executor checks the exact period's recorded erasure before the period gate. |
+| F3 Exhausted requests held reinstall | An erasure settles all open erasure requests of exactly its period. The upgrade does this once for stored rows. The reinstall hold ignores erased periods. The inventory lists open and exhausted requests. |
+| F4 Two concurrent cases could share a manifest | A manifest table binds each manifest to one case by primary key and foreign key. |
+| F5 Drift was accepted | The protected assertion pins the full text and grants of eight functions and every new column, constraint, index, trigger and policy. |
+| F6, F7 Contract and runbook gaps | R1-R12, the amendments, preconditions and execution order 24, 14, 15 are in the [privacy decision contract](../../../blueprints/shopify_privacy_decision_contract.md). |
+
+- **Customer requests:** an open `customers/redact` could never be completed after its shop was erased. It
+  now settles with the shop erasure. An undelivered `customers/data_request` stays open by design; its
+  operating rule is in the contract, and its final status is an owner decision.
+- **Exhausted Shopify requests:** a tested founder statement re-opens one stopped request; the existing
+  gates still decide.
+- **RED:** 30 of the final 70 A.1 tests fail against the original reviewed migration, covering F1-F5 and the
+  customer-request rule. One of the 30 fails only because an exported name changed.
+- **GREEN:** 14 integration suites, 252 of 252 (A.1 suite: 70). Contract project: 1,971 of 1,971. Type
+  errors: 0. The reviewer's own probes were rerun: every reproduced defect is now refused or settled.
+- **One unrelated contract failure:** `gh1131-b-process-tree` failed once with `kill EPERM` while several
+  jobs ran in parallel. It then passed five of five alone, and its shard passed in full. The log is kept.
+- **Previous runtime:** the same 14 suites ran with production's versions of the three changed runtime files
+  against a database with 0284. Two tests failed, both for behaviour that only the new runtime has (startup
+  warning, refined hold). All others passed.
+- **Test changes after the first RED run:** mechanical fixes in new tests, and one new test for customer
+  requests; the "kept open" example moved from `customers/redact` to `customers/data_request` when that rule
+  was settled. RED was then repeated with the final tests. No existing test was weakened.
+- **Correction cycles:** two of three used in total.
+- **Known limits:** a `customers/redact` first received after the erasure of a second or later period stays
+  open, with no data left. Requests already marked ambiguous stay open. The production inventory has not run.
+- **Owner actions outstanding:** alert inbox and confirmed delivery; encrypted off-machine evidence copy;
+  external erasure register; one manifest per shop; authorization for the production inventory.
+
+**Next executable action:** independent delta review of the corrections. Then owner authorization to commit
+and push to PR #1389. Release B and CI/CD Milestone B remain frozen.
+
+## L2 — Release A consolidated certification and preparation (2026-12-22)
+
+**Status: CERTIFIED BY THE OWNER FOR COMMIT. Not merged, not certified on a `main` SHA, not deployed.**
+
+- **Certified fingerprint:** `4e2576a2a7d62ed7763c615169e05840e18bbda536470fd68d09ceb8a696b351` at
+  `43b5a4296`, verified before any further edit. Later edits in the same commit are documentation only.
+- **Evidence:** F1-F7 corrected; integration 252/252; contracts 1,971/1,971; independent delta review
+  PASS and owner certification, both as recorded in the owner's release brief.
+- **Production candidate inventory (read-only, 17:29 UTC).** 51 shops checked (IDs 1-64). No privacy
+  request and no shop erasure is recorded, so there is no exhausted request, no reinstall hold and no
+  identity reset for migration 0284 to apply. Uninstalled and not erased: the three pre-pipeline shops
+  and the second acceptance store, which awaits its genuine request.
+  - Deviation: the production runtime holds no migration credential, so the script's queries ran as
+    `sf_app` under row-level security in a `READ ONLY` transaction, iterating tenants. `sf_app` cannot
+    execute `privacy_shop_credentials_fenced`, so its body was inlined.
+- **Alert address:** `PRIVACY_ESCALATION_EMAIL` is not set in production.
+- **Accepted non-blocking findings:** residual customer ID in late redact requests, recovery-command
+  audit limitation and undelivered export status (GH-1076); PostgreSQL version documentation (GH-1181).
+- **Unproved:** migration 0284 was verified on PostgreSQL 16; production runs 17.2. Its protected
+  assertion compares catalog text. A mismatch would fail the migration step before the runtime changes.
+
+### Remaining Release A obligations
+
+1. Merge PR #1389, then exact-SHA certification on the resulting `main` commit.
+2. Set `PRIVACY_ESCALATION_EMAIL`, deploy that SHA, and confirm that a real alert arrives.
+3. Reconcile the CI/CD benchmarks in GH-1347.
+4. Production acceptance: shop 64 privacy re-read after 2026-12-23 20:05:09 UTC; shop 59 genuine
+   erasure from 2026-12-24 13:05:41 UTC (investigate after 2026-12-25 13:05:41 UTC), then reinstall;
+   trial reminders, trial expiry and paid billing.
+5. Housekeeping, `RELEASE-OPT-01`, backlog reconciliation and Release B scope lock.
+
+**Historical erasures** stay unauthorized until shop 59's genuine erasure is verified and accepted, the
+evidence is encrypted off the machine, the external erasure register exists and each shop has its own
+manifest and owner authorization. Order: 24, then 14, then 15.

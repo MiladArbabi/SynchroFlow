@@ -1,7 +1,7 @@
 # Product Design Principles
 
-- **Version:** 1.1. **Final text 2026-12-22 from the owner-ratified governance improvements; awaiting owner diff acceptance.**
-- **Last accepted baseline:** v1.0, ratified by Milad 2026-12-04 (`SF-PRODUCT-DESIGN-PRINCIPLES-001`, `SF-SELF-SERVICE-HELP-AUDIT-001`), with the dated owner directions below.
+- **Version:** 1.1. **Accepted by the owner 2026-12-22, from the owner-ratified governance improvements.**
+- **Previous baseline:** v1.0, ratified by Milad 2026-12-04 (`SF-PRODUCT-DESIGN-PRINCIPLES-001`, `SF-SELF-SERVICE-HELP-AUDIT-001`), with the dated owner directions below.
 - **Scope:** Product workshops, material workflow and UX decisions, acceptance criteria and relevant verification across LaSyncro.
 - **Execution governance:** [Engineering workflow](engineering_workflow.md) and [agent operation guidelines](agent_operation_guidelines.md) retain their authority over execution, safety, evidence and approvals. This directive supplies the product design criteria; it grants no implementation or release authorization.
 

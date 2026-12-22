@@ -1,6 +1,6 @@
 # ENGINEERING WORKFLOW v5.3
 
-- Status: **v5.3 final text 2026-12-22, incorporating the owner's governance decisions of that date; awaiting owner diff acceptance.** Last accepted baseline: v5.2 (2026-12-04) and its dated owner amendments. Earlier history is in Git.
+- Status: **v5.3, accepted by the owner 2026-12-22.** Previous baseline: v5.2 (2026-12-04) and its dated owner amendments. Earlier history is in Git.
 - Repository: SynchroFlow. Mode: solo developer, one integration branch, PR-based releases (SOLO-MAIN-01).
 - Companions: [agent operating instructions](agent_operation_guidelines.md) (how an agent executes), [product design principles](product_design_principles.md) (product and UX criteria), [CI/CD decision contract](../blueprints/ci_cd_decision_contract.md) (CI architecture and release verification).
 - Operating principle: strongest evidence with the least coordination overhead.
@@ -138,6 +138,8 @@ Every issue moves through one lifecycle:
 - Committed or merged is not finished: an issue is finished only after RELEASE, unless it is explicitly designated a non-release milestone (CLOSE-01).
 - A failure returns only to the earliest stage it actually invalidates (for example a test failure returns to IMPLEMENT, a disproved root cause to AUDIT), never automatically to the beginning (EXEC-01).
 - The gate inventory below is the detailed control inside these stages; the stage names are the shared vocabulary for reports and roadmaps (REPORT-02).
+
+**Materiality test (owner-ratified 2026-12-22).** Before every new run, ask: *does leaving this unresolved materially threaten security, inventory truth, financial integrity, Shopify compliance or a critical merchant workflow?* Classify the run REQUIRED or NOT REQUIRED and state whether it blocks Shopify App Review. The owner makes the final decision; a run already inside an authorized scope needs no new approval (EXEC-01). Log non-blocking findings in GitHub and defer them. The test never waives section 2 or a mandatory gate.
 
 ### SIMPLIFY-01 — Process overhead rules
 

@@ -56,6 +56,7 @@ const SECURITY_EVOLUTIONS = [
   '20261021130000_0220_add_state_bound_shopify_reconnect_proof.js',
   '20261222120000_0266_shopify_customer_redaction.js',
   '20270101120000_0277_shopify_credential_rejection_health.js',
+  '20270108120000_0284_historical_shop_erasure.js',
 ] as const;
 
 type SecurityAssertion = (connection: Knex) => Promise<void>;

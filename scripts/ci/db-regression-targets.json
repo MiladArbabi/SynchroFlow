@@ -1304,6 +1304,7 @@
         "tests": [
           "tests/contract/shopify-privacy-ingress-1076.contract.test.ts",
           "tests/contract/shopify-privacy-completion-command.contract.test.ts",
+          "tests/contract/shopify-privacy-historical-command.contract.test.ts",
           "tests/contract/gh979-0220-security-evolution.contract.test.ts",
           "tests/contract/shopify-reconnect-provisioning.contract.test.ts"
         ]
@@ -1331,7 +1332,8 @@
           "tests/integration/shopify/shopify-privacy-m3-1076.test.ts",
           "tests/integration/shopify/shopify-privacy-lifecycle-1076.test.ts",
           "tests/integration/shopify/shopify-privacy-notification-1076.test.ts",
-          "tests/integration/shopify/shopify-privacy-completion-1076.test.ts"
+          "tests/integration/shopify/shopify-privacy-completion-1076.test.ts",
+          "tests/integration/shopify/shopify-privacy-historical-1076.test.ts"
         ]
       },
       {
