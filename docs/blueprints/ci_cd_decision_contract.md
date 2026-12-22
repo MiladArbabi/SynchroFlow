@@ -41,6 +41,8 @@ Use one canonical hybrid domain/dependency registry, extending existing infrastr
 
 Organize coverage by functional domain and protected contract, not historical ticket or milestone. Retain meaningful tests; avoid renaming or restructuring solely for organization. Classify static verification (L1), unit/component (L2), integration (L3), cross-domain (L4) and comprehensive release certification (L5). These are coverage layers, not five mandatory jobs. Record source/fixture dependencies, required environment and release applicability. Group compatible executions, collect independent failures safely, and consolidate equivalent coverage only with proof. New features register coverage rather than append permanent unconditional steps.
 
+**Regression groups (GH-1347 Milestone A, ratified 2026-12-22).** The comprehensive inventory runs as independent jobs: `rls-security`, `regression-receiving`, `regression-floor-execution` and `regression-fulfilment`. The registry's `regressionGroups` is canonical. Each group owns its runner, disposable PostgreSQL cluster, restricted roles and network namespace, and repeats the full setup, migrations and live RLS prerequisite; every other certification step runs in exactly one group. The development gate, certification and release gate require every group. Assign a new step to the fitting group and keep the groups balanced; add a group only when measured feedback justifies its setup cost.
+
 ### D04 — Security and integrity
 
 Permanent invariants include tenant isolation, authentication/authorization, inventory conservation and physical custody, transaction/concurrency safety, idempotency, financial integrity, Shopify synchronization/privacy, migration safety and production control. Verification frequency is risk-based; the safeguards are not optional. Every applicable real-database execution MUST enforce the approved database context, restricted runtime roles, network isolation and disposable cleanup. Prerequisite security/migration failures stop dependent execution; independent safe functional checks may continue but failures still block the applicable gate. Unknown security impact requires broader verification. Never mask failures or silently accept new baseline errors.
@@ -48,6 +50,8 @@ Permanent invariants include tenant isolation, authentication/authorization, inv
 ### D05 — Evidence reuse and invalidation
 
 Reuse attributable evidence for unchanged independent contracts until source, dependencies, fixtures, schema, execution environment or another material condition invalidates it. Record source revision, regression group, execution context, outcome and CI/artifact reference using existing GitHub metadata where sufficient. Missing, ambiguous or stale evidence requires verification. Combined development results are not full release certification. New final release SHAs require comprehensive certification; a previously certified identical SHA may reuse its valid release evidence. No historical result overrides a current unresolved mandatory failure.
+
+A main push reuses a pull request's development evidence (security and UI alike) only when all of these match: the exact tree, the last verified base, the workflow and configuration identity printed by that run (`CONFIG`), every job the selected mode requires, and an accountable history of every attempt and of every run of the same head. When a workflow's job list changes, its earlier main runs no longer qualify as the verified base, so the first main push verifies in full and reuse resumes with the next merge. Certification never reuses development evidence.
 
 ### D06 — Infrastructure efficiency
 
@@ -60,6 +64,8 @@ Integrate compatible changes, batch production releases where sensible, and full
 ### D08 — Failure diagnosis and recovery
 
 Classify failures (production, obsolete fixture, concurrency observation, infrastructure, security, baseline or unknown). Establish the actual cause before correction/retry. Investigate related regression consumers together within a bounded scope, then verify invalidated coverage. Do not weaken assertions, skip flaky tests, blindly retry assertion failures or arbitrarily extend timeouts. Preserve real overlap and post-state evidence. Report failed group/test, expected vs actual, error code, cleanup and reproduction command where available. Keep full logs accessible without making routine diagnosis depend on them.
+
+**Retry eligibility (Milestone A).** Gates read every attempt, and the release gate reads every main security run and every main push run of `CI — UI modules` for the SHA; it refuses when that UI push run is missing (diagnostic UI dispatches never count). Each attempt must list every job of its workflow exactly once and agree with GitHub's own conclusion; a result that no listed job explains refuses. An earlier failure is tolerated only when its own record demonstrates an environment failure: GitHub's "job was not started" annotation, or a network or registry error logged by the runner-preparation step that failed. A step name alone proves nothing. Build, migration, isolation-control and regression failures, cancellations, timeouts, missing logs and anything unclear refuse the SHA; correct the cause and verify a new commit. `scripts/ci/release-gate.js` owns the rule and prints each recovered failure.
 
 ### D09 — Cost, performance and maintainability
 
@@ -74,6 +80,8 @@ Engineering Workflow owns policy; this blueprint owns architecture; one canonica
 | Change class | Expected development selection |
 |---|---|
 | Documentation only | Applicable integrity/document checks; no unrelated runtime work |
+| CI policy and agent instructions (this document, `docs/agent_directives/`, root `AGENTS.md`/`CLAUDE.md`) | Contract job: CI policy and instruction contracts; no database group |
+| Contract suite outside the database inventory | Contract job, which runs the whole contract project |
 | Marketing-only | Affected site checks/build/preview; no operational application certification |
 | UI presentation | Affected component, application and dependency checks |
 | Test-only / fixture | Changed tests and dependent consumers, with applicable runtime safeguards |
@@ -118,6 +126,8 @@ Do not create a new manual approval ceremony. This checklist is a compact refere
 | Comprehensive release certification | As required by safety and coverage |
 
 Track both wall-clock feedback and total runner-minutes, including setup and all applicable jobs. Compare representative changes before/after; separate actual billing from runner time and account for scheduled sweeps. Example only: five 25-minute PR runs plus one 25-minute main run = 150 minutes; six 5-minute targeted runs plus one 25-minute release certification = 55 minutes (63% reduction for that example). Not a measured saving or commitment. A slower safe verification is preferable to a fast unsafe one.
+
+`CI_MEASUREMENT` reports elapsed, runner, setup, retry and critical-path minutes separately, labelled by workload. Compare only runs of the same workload: benchmark CI changes on comparable workloads, and report actual release workloads separately. Frontend tests keep one worker until hosted runs prove two are stable; `ci-ui-modules.yml` offers a manual run for that measurement, which is never evidence.
 
 ## 7. Implementation direction for #1360
 

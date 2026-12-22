@@ -37,6 +37,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       actions: read
+      checks: read
       contents: read
     steps:
       - &refuse-unless-main

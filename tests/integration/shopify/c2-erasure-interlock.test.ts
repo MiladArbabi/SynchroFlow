@@ -80,6 +80,9 @@ describe('migration 0281', () => {
     const m = await import('../../../apps/backend/migrations/20270105120000_0281_repeated_shop_erasure_authority');
     const read = async () => (await admin.raw(`SELECT prosrc, proowner, proacl::text, prosecdef, provolatile, proconfig
       FROM pg_proc WHERE oid = 'public.privacy_request_in_current_epoch(public.shopify_privacy_requests)'::regprocedure`)).rows[0];
+    // 0284 extends this gate; put the installed version back for the suites that follow.
+    const { rows: [installed] } = await admin.raw(`SELECT pg_get_functiondef(
+      'public.privacy_request_in_current_epoch(public.shopify_privacy_requests)'::regprocedure) AS source`);
     await admin.transaction(trx => m.up(trx)); // another suite may have re-created 0266's version
     const { prosrc: after, ...identity } = await read();
     await admin.transaction(trx => m.down(trx));
@@ -87,6 +90,7 @@ describe('migration 0281', () => {
     await admin.transaction(trx => m.up(trx));
     expect(identityDown).toEqual(identity);
     expect((await read()).prosrc).toBe(after);
+    await admin.raw(installed.source);
     expect(after).toContain("interval '48 hours'");
     const source = require('fs').readFileSync(require('path').resolve(__dirname,
       '../../../apps/backend/migrations/20261222120000_0266_shopify_customer_redaction.ts'), 'utf8');

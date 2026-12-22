@@ -21,6 +21,7 @@ const M0217 = path.join(MIGRATIONS, '20261019120000_0217_shopify_manual_recovery
 const M0219 = path.join(MIGRATIONS, '20261021120000_0219_create_shopify_app_disconnect_attempts.ts');
 const M0220 = path.join(MIGRATIONS, '20261021130000_0220_add_state_bound_shopify_reconnect_proof.ts');
 const M0277 = path.join(MIGRATIONS, '20270101120000_0277_shopify_credential_rejection_health.ts');
+const M0284 = path.join(MIGRATIONS, '20270108120000_0284_historical_shop_erasure.ts');
 const RUNNER = path.join(ROOT, 'apps/backend/src/scripts/runMigrationsWithChecksum.ts');
 const REPOSITORY = path.join(ROOT, 'apps/backend/src/services/shopify/shopifyUninstallVerification.repository.ts');
 const read = (file: string) => fs.readFileSync(file, 'utf8');
@@ -295,7 +296,26 @@ it('the protected runner versions each explicit reconnect security evolution in 
     "'20261021130000_0220_add_state_bound_shopify_reconnect_proof.js'",
     "'20261222120000_0266_shopify_customer_redaction.js'",
     "'20270101120000_0277_shopify_credential_rejection_health.js'",
+    "'20270108120000_0284_historical_shop_erasure.js'",
   ]);
+});
+
+it('0284 independently extends 0277 and pins the historical-erasure authority and identity helper', async () => {
+  const inherited = jest.fn(async () => undefined);
+  const migration = load(M0284, {
+    './20270101120000_0277_shopify_credential_rejection_health.js': { assertSecurityPostconditions: inherited },
+  });
+  const statements: string[] = [];
+  const knex = { raw: async (sql: string) => { statements.push(sql); return { rows: [] }; } };
+  await migration.assertSecurityPostconditions(knex);
+  expect(inherited).toHaveBeenCalledWith(knex);
+  const postconditions = statements.join('\n');
+  for (const required of ['PRIVACY_IDENTITY_HELPER_INVALID', 'PRIVACY_HISTORICAL_AUTHORIZATION_INVALID',
+    'PRIVACY_HISTORICAL_TARGET_INVALID', 'PRIVACY_HISTORICAL_GUARD_INVALID', 'PRIVACY_HISTORICAL_AUDIT_INVALID',
+    'PRIVACY_HISTORICAL_GATE_INVALID', 'PRIVACY_HISTORICAL_EXECUTOR_INVALID', 'PRIVACY_HISTORICAL_COMPLETION_INVALID',
+    'p_shop IN (14, 15, 24)', 'aclexplode(f.proacl)', 'shopify_privacy_requests_historical_check validated=t',
+    'shopify_privacy_requests_historical_period_idx', 'shopify_privacy_requests_historical_case_idx',
+    'historical_authorization_manifest_fkey', 'historical_shop_erasure_manifests_pkey', 'historical_manifest_immutable']) expect(postconditions).toContain(required);
 });
 
 it('0277 independently extends 0266 and pins the rejection constraint, trigger, and fencing rules', async () => {

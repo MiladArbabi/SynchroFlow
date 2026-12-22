@@ -4,6 +4,7 @@
 // Development selection. Every path that cannot be proven to be covered by a
 // registered targeted command selects the complete security inventory.
 const { execFileSync } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -12,6 +13,7 @@ const canonical = require('./db-regression-targets.json');
 const registry = canonical.targets;
 const policy = canonical.impactPolicy;
 const { importClosure } = require('./cutover-impact.js');
+const { githubApi, runHistory, succeeded, GROUP_JOBS, TARGETED_JOB } = require('./release-gate.js');
 const SHA = /^[0-9a-f]{40}$/;
 
 function git(...args) {
@@ -86,13 +88,13 @@ function reachedSuites(file, map = dependencyMap()) {
 
 function classifyFiles(files, { dependencies } = {}) {
   if (!policy || !Array.isArray(policy.alwaysFull) || !Array.isArray(policy.closureEligible)
-    || !Array.isArray(policy.uiOwned) || typeof policy.commandGateEntries !== 'object') throw new Error('impactPolicy missing from canonical registry');
+    || !Array.isArray(policy.uiOwned) || !Array.isArray(policy.governance) || typeof policy.commandGateEntries !== 'object') throw new Error('impactPolicy missing from canonical registry');
   const selected = new Map();
   const omitted = [];
   const full = [];
   for (const file of [...new Set(files)].sort()) {
-    if (file === 'docs/blueprints/ci_cd_decision_contract.md' || file === 'docs/agent_directives/engineering_workflow.md') {
-      full.push(`${file}: CI authority changed`);
+    if (matchesAny(policy.governance, file)) {
+      omitted.push(`${file}: contract job verifies CI policy and agent instructions`);
       continue;
     }
     if (/^(docs\/|README(?:\.|$)|\.github\/ISSUE_TEMPLATE\/)/.test(file)) {
@@ -113,6 +115,14 @@ function classifyFiles(files, { dependencies } = {}) {
           } else selected.set(id, `${file}: registered test`);
         }
       } else full.push(`${file}: test has no complete exact command mapping`);
+      continue;
+    }
+    // The contract job (ci-ui-modules) runs the whole contract project. A suite
+    // the database inventory also runs, or one that no longer exists, does not
+    // qualify and falls through to the conservative rules.
+    if (/^tests\/contract\/.*\.test\.tsx?$/.test(file) && fs.existsSync(path.join(ROOT, file))
+      && !fullModeSuites().includes(file)) {
+      omitted.push(`${file}: contract job verifies this suite`);
       continue;
     }
     // Shared, security-boundary and verification inputs (registry impactPolicy)
@@ -193,15 +203,11 @@ function classifyRange(base, head) {
   return { ...classifyFiles(files), base, head, files };
 }
 
-async function lastSuccessfulCheckSha(repository, token, head, currentRunId, workflow, checkName) {
-  if (!repository || !token) throw new Error('GitHub API credentials unavailable');
-  const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' };
-  const get = async (endpoint) => {
-    const response = await fetch(`https://api.github.com/repos/${repository}/${endpoint}`, { headers });
-    if (!response.ok) throw new Error(`GitHub API ${response.status}`);
-    return response.json();
-  };
-  const runs = (await get(`actions/workflows/${workflow}/runs?branch=main&per_page=100`)).workflow_runs
+// `complete` decides whether the last attempt of the check proves verification;
+// by default every step must have succeeded.
+async function lastSuccessfulCheckSha(repository, token, head, currentRunId, workflow, checkName, complete = succeeded) {
+  const api = githubApi(repository, token);
+  const runs = (await api.workflowRuns(workflow, { branch: 'main' }))
     .sort((a, b) => Number(b.id) - Number(a.id));
   for (const run of runs) {
     if (String(run.id) === String(currentRunId) || run.event !== 'push') continue;
@@ -211,10 +217,8 @@ async function lastSuccessfulCheckSha(repository, token, head, currentRunId, wor
       if (run.head_sha === head) throw new Error(`unresolved ${checkName} run ${run.id} on current SHA`);
       continue;
     }
-    const jobs = (await get(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`)).jobs;
-    const check = jobs.find((job) => job.name === checkName);
-    if (check?.conclusion === 'success' && check.steps?.length > 0
-      && check.steps.every((step) => step.conclusion === 'success')) return run.head_sha;
+    const history = await runHistory(api, run);
+    if (history.ok && complete(history.latest.get(checkName))) return run.head_sha;
     // At a different SHA the older successful base is still safe: the diff
     // from that base includes this failed change. At the same SHA it would
     // silently turn a failed rerun into a no-op, so require verification.
@@ -226,54 +230,64 @@ async function lastSuccessfulCheckSha(repository, token, head, currentRunId, wor
 const lastSuccessfulDevelopmentSha = (repository, token, head, runId) =>
   lastSuccessfulCheckSha(repository, token, head, runId, 'ci-security.yml', 'Development verification gate');
 
+// Identity of what decides and executes verification. An identical tree already
+// implies it; printing and comparing it makes the claim explicit evidence.
+const CONFIGURATION_FILES = ['.github/workflows/ci-security.yml', '.github/workflows/ci-ui-modules.yml',
+  'scripts/ci/db-regression-targets.json', 'scripts/ci/impact-selection.js', 'scripts/ci/ui-impact.js',
+  'scripts/ci/cutover-impact.js', 'scripts/ci/select-db-targets.js', 'scripts/ci/release-gate.js',
+  'scripts/ci/test-network-isolation.js', 'scripts/with-test-db.js', 'jest.config.js', 'package.json', 'package-lock.json'];
+function configurationIdentity(read = (file) => fs.readFileSync(path.join(ROOT, file))) {
+  const hash = crypto.createHash('sha256');
+  for (const file of CONFIGURATION_FILES) hash.update(`${file}\0`).update(read(file)).update('\0');
+  return hash.digest('hex');
+}
+
 // RC3 (D05): a main push whose tree is identical to the merge commit a pull
 // request run fully verified reuses that development evidence instead of
 // repeating it. Attribution is the tested merge SHA printed by that run's own
 // classification job; anything missing, partial, forked or different refuses.
 const PR_SCAN_LIMIT = 30;
-const PR_EVIDENCE_JOBS = { classify: 'Classify development impact', gate: 'Development verification gate' };
-const allStepsSucceeded = (job) => job?.conclusion === 'success' && job.steps?.length > 0
-  && job.steps.every((step) => step.conclusion === 'success');
+const SECURITY_EVIDENCE = {
+  workflow: 'ci-security.yml',
+  classifyJob: 'Classify development impact',
+  line: /IMPACT_MODE=(full|targeted|none) .*BASE=([0-9a-f]{40}) HEAD=([0-9a-f]{40}) CONFIG=([0-9a-f]{64})/,
+  parse: ([, mode, base, head, config]) => ({ mode, base, head, config }),
+  // Every job the selected mode requires must have run and fully succeeded.
+  verified: (latest, { mode }) => ['Classify development impact', 'cutover-scope', 'Development verification gate',
+    ...(mode === 'full' ? GROUP_JOBS : mode === 'targeted' ? [TARGETED_JOB] : [])].every((name) => succeeded(latest.get(name))),
+};
 
-async function reusablePullRequestEvidence({ api, repository, tree, verifiedBase }) {
-  if (!SHA.test(tree || '') || !SHA.test(verifiedBase || '')) return null;
-  const runs = (await api.workflowRuns('ci-security.yml', { event: 'pull_request', status: 'completed' }))
+async function reusablePullRequestEvidence({ api, repository, tree, verifiedBase, config, evidence = SECURITY_EVIDENCE }) {
+  if (!SHA.test(tree || '') || !SHA.test(verifiedBase || '') || !/^[0-9a-f]{64}$/.test(config || '')) return null;
+  const runs = (await api.workflowRuns(evidence.workflow, { event: 'pull_request', status: 'completed' }))
     .sort((a, b) => Number(b.id) - Number(a.id)).slice(0, PR_SCAN_LIMIT);
   for (const run of runs) {
-    if (run.event !== 'pull_request' || run.status !== 'completed' || run.head_repository?.full_name !== repository) continue;
-    const jobs = await api.runJobs(run.id);
-    if (jobs.some((job) => !['success', 'skipped'].includes(job.conclusion))) continue;
-    const classify = jobs.find((job) => job.name === PR_EVIDENCE_JOBS.classify);
-    const gate = jobs.find((job) => job.name === PR_EVIDENCE_JOBS.gate);
-    if (!allStepsSucceeded(classify) || !allStepsSucceeded(gate)) continue;
-    const match = String(await api.jobLog(classify.id))
-      .match(/IMPACT_MODE=(full|targeted|none) .*BASE=([0-9a-f]{40}) HEAD=([0-9a-f]{40})/);
+    if (run.event !== 'pull_request' || run.status !== 'completed' || run.head_repository?.full_name !== repository
+      || run.path !== `.github/workflows/${evidence.workflow}`) continue;
+    const history = await runHistory(api, run);
+    if (!history.ok || !history.clean) continue;
+    const classify = history.latest.get(evidence.classifyJob);
+    if (!classify) continue;
+    const match = String(await api.jobLog(classify.id)).match(evidence.line);
     if (!match) continue;
+    const tested = evidence.parse(match);
+    if (!evidence.verified(history.latest, tested) || tested.config !== config) continue;
     // The PR verified only its diff from BASE: main's last verified SHA must be
     // exactly that base, or an unverified main commit would be skipped.
-    if (match[2] !== verifiedBase) continue;
-    if (await api.commitTree(match[3]) !== tree) continue;
-    return { runId: run.id, testedSha: match[3], mode: match[1], base: match[2] };
+    if (tested.base !== verifiedBase) continue;
+    const merge = await api.commit(tested.head);
+    if (merge.tree !== tree || !merge.parents.includes(run.head_sha)) continue;
+    // Another run of the same head must not hide an unexplained failure.
+    const siblings = (await api.workflowRuns(evidence.workflow, { event: 'pull_request', head_sha: run.head_sha }))
+      .filter((other) => other.id !== run.id);
+    let accountable = true;
+    for (const other of siblings) {
+      if (other.status !== 'completed' || !(await runHistory(api, other)).ok) { accountable = false; break; }
+    }
+    if (!accountable) continue;
+    return { runId: run.id, testedSha: tested.head, mode: tested.mode, base: tested.base };
   }
   return null;
-}
-
-function githubEvidenceApi(repository, token) {
-  if (!repository || !token) throw new Error('GitHub API credentials unavailable');
-  const request = async (endpoint, json = true) => {
-    const response = await fetch(`https://api.github.com/repos/${repository}/${endpoint}`,
-      { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' } });
-    if (!response.ok) throw new Error(`GitHub API ${response.status}`);
-    return json ? response.json() : response.text();
-  };
-  return {
-    async workflowRuns(workflow, filters) {
-      return (await request(`actions/workflows/${workflow}/runs?${new URLSearchParams({ ...filters, per_page: '100' })}`)).workflow_runs;
-    },
-    async runJobs(id) { return (await request(`actions/runs/${id}/jobs?filter=latest&per_page=100`)).jobs; },
-    async jobLog(id) { return request(`actions/jobs/${id}/logs`, false); },
-    async commitTree(sha) { return (await request(`git/commits/${sha}`)).tree.sha; },
-  };
 }
 
 async function main(env = process.env) {
@@ -287,8 +301,8 @@ async function main(env = process.env) {
       if (event === 'push') {
         try {
           const verifiedBase = await lastSuccessfulDevelopmentSha(env.GITHUB_REPOSITORY, env.GH_TOKEN, head, env.GITHUB_RUN_ID);
-          const evidence = await reusablePullRequestEvidence({ api: githubEvidenceApi(env.GITHUB_REPOSITORY, env.GH_TOKEN),
-            repository: env.GITHUB_REPOSITORY, tree: git('rev-parse', `${head}^{tree}`), verifiedBase });
+          const evidence = await reusablePullRequestEvidence({ api: githubApi(env.GITHUB_REPOSITORY, env.GH_TOKEN), repository: env.GITHUB_REPOSITORY,
+            tree: git('rev-parse', `${head}^{tree}`), verifiedBase, config: configurationIdentity() });
           if (evidence) {
             result = { mode: 'reused', selected: [], omitted: [], full: [], base: head, head, reuse: evidence };
           }
@@ -308,7 +322,7 @@ async function main(env = process.env) {
     result = { mode: 'full', selected: [], omitted: [], full: [`fail closed: ${String(error.message).split('\n')[0]}`] };
   }
   const targets = result.selected.map(([id]) => id).join(',');
-  console.log(`IMPACT_MODE=${result.mode} IMPACT_TARGETS=${targets || '-'} BASE=${result.base || '-'} HEAD=${result.head || '-'}`);
+  console.log(`IMPACT_MODE=${result.mode} IMPACT_TARGETS=${targets || '-'} BASE=${result.base || '-'} HEAD=${result.head || '-'} CONFIG=${configurationIdentity()}`);
   if (result.reuse) console.log(`REUSE pull_request run=${result.reuse.runId} tested=${result.reuse.testedSha} mode=${result.reuse.mode}: identical tree already verified`);
   if (result.mode === 'full') console.log('SELECT comprehensive security inventory: conservative fallback');
   for (const [id, reason] of result.selected) console.log(`SELECT ${id}: ${reason}`);
@@ -319,4 +333,4 @@ async function main(env = process.env) {
 }
 
 if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1; });
-module.exports = { reusablePullRequestEvidence, githubEvidenceApi, fullModeSuites, dependencyMap, reachedSuites, classifyFiles, classifyRange, globMatch, lastSuccessfulCheckSha, lastSuccessfulDevelopmentSha, main };
+module.exports = { reusablePullRequestEvidence, configurationIdentity, fullModeSuites, dependencyMap, reachedSuites, classifyFiles, classifyRange, globMatch, lastSuccessfulCheckSha, lastSuccessfulDevelopmentSha, main };

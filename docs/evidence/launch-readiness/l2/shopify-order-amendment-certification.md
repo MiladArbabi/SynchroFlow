@@ -55,7 +55,7 @@ not been checked against the served version or a real store.
 
 The full query text is embedded in `verify-agreement-query.mjs`, generated from that constant.
 
-## Store verification (owner authorizes and runs; not executed)
+## Store verification (step 1 executed 2026-12-22; step 2 not executed)
 
 `verify-agreement-query.mjs` runs inside the backend runtime that holds the acceptance store's installation.
 It sends only this query, uses the stored access token only if unexpired, never refreshes or writes, and
@@ -76,7 +76,8 @@ Exercised so far only for syntax and control flow with stubbed database, decrypt
 
 ## Mandatory production acceptance
 
-None of these is satisfied yet.
+Production run 2026-12-22 on order #1011: 1, 4 and 6 (one address) satisfied; 2 and 3 blocked by defect
+AMD-1; 5 and 7 not run. See `milestone-ledger.md`, "Order-amendment production acceptance".
 
 | # | Obligation | How |
 |---|---|---|

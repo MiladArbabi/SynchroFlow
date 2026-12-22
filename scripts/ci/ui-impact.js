@@ -4,13 +4,47 @@
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { lastSuccessfulCheckSha } = require('./impact-selection.js');
+const { configurationIdentity, lastSuccessfulCheckSha, reusablePullRequestEvidence } = require('./impact-selection.js');
+const { githubApi, succeeded } = require('./release-gate.js');
 const { importClosure } = require('./cutover-impact.js');
-const { frontendGroups, frontendRetirements } = require('./db-regression-targets.json');
+const { frontendGroups, frontendRetirements, impactPolicy } = require('./db-regression-targets.json');
 const RETIRED = Object.entries(frontendRetirements).filter(([key]) => key !== '_comment')
   .flatMap(([, entry]) => entry.files);
 const ROOT = path.resolve(__dirname, '../..');
 const SHA = /^[0-9a-f]{40}$/;
+const UI_JOB = 'validate-modules';
+const VERDICT = 'Require selected UI verification';
+// Steps the classification may legitimately skip (ci-ui-modules.yml `if`s).
+const CONTRACT_STEPS = ['Setup Node', 'Install deps', 'Build workspace dependencies', 'Validate generated artifact ownership',
+  'Validate module descriptors', 'Run contract tests'];
+const FRONTEND_STEPS = ['Run frontend regressions'];
+const POST = /^Post /;
+
+// True when the job succeeded and only `skippable` steps were skipped. Skips
+// count only when the verdict step accounted for them.
+function completeExcept(job, skippable) {
+  if (succeeded(job)) return true;
+  if (job?.conclusion !== 'success' || !job.steps?.length) return false;
+  return job.steps.some((step) => step.name === VERDICT && step.conclusion === 'success')
+    && job.steps.every((step) => step.conclusion === 'success'
+      || (step.conclusion === 'skipped' && (skippable.includes(step.name) || POST.test(step.name))));
+}
+
+// Milestone A: main reuses the PR's UI verification under the same rules as the
+// security workflow (reusablePullRequestEvidence).
+const UI_EVIDENCE = {
+  workflow: 'ci-ui-modules.yml',
+  classifyJob: UI_JOB,
+  line: /UI_IMPACT CONTRACT=(true|false) FRONTEND=(true|false) BASE=([0-9a-f]{40}) HEAD=([0-9a-f]{40}) CONFIG=([0-9a-f]{64})/,
+  parse: ([, contract, frontend, base, head, config]) => ({ mode: `contract=${contract},frontend=${frontend}`,
+    contract: contract === 'true', frontend: frontend === 'true', base, head, config }),
+  verified: (latest, { contract, frontend }) => {
+    const job = latest.get(UI_JOB);
+    return Boolean(job?.steps?.some((step) => step.name === VERDICT))
+      && completeExcept(job, [...(contract ? [] : CONTRACT_STEPS), ...(frontend ? [] : FRONTEND_STEPS)]);
+  },
+  complete: (job) => completeExcept(job, [...CONTRACT_STEPS, ...FRONTEND_STEPS]),
+};
 // Certification-mandatory suites: always part of comprehensive certification
 // (the release job runs the full frontend project) and guarded against silent
 // removal here. Targeted development runs select them only when impacted.
@@ -64,7 +98,8 @@ function selectFrontendTests(changedFiles) {
   const closures = {};
   for (const [group, tests] of Object.entries(groups)) closures[group] = importClosure(tests, new Set());
   for (const file of [...new Set(changedFiles)].sort()) {
-    if (/^(docs\/|README(?:\.|$)|apps\/marketing\/)/.test(file)) continue;
+    if (/^(docs\/|README(?:\.|$)|apps\/marketing\/)/.test(file)
+      || impactPolicy.governance.some((pattern) => new RegExp(pattern).test(file))) continue;
     if (/^(package(?:-lock)?\.json$|Dockerfile$|jest\.|babel\.config|tests\/setup\/|tests\/__mocks__\/|scripts\/ci\/|\.github\/workflows\/ci-ui-modules\.yml$|modules\/ui-ft2\/)/.test(file)) {
       reasons.push(`FULL ${file}: shared execution or UI dependency`);
       return { mode: 'full', files, reasons };
@@ -97,7 +132,10 @@ function classify(files) {
   let frontend = false;
   const reasons = [];
   for (const file of [...new Set(files)].sort()) {
-    if (file === 'scripts/ci/ui-impact.js') {
+    if (impactPolicy.governance.some((pattern) => new RegExp(pattern).test(file))) {
+      contract = true;
+      reasons.push(`SELECT contract ${file}: CI policy or agent instructions`);
+    } else if (file === 'scripts/ci/ui-impact.js') {
       contract = true; frontend = true;
       reasons.push(`SELECT contract,frontend ${file}: selector context changed`);
     } else if (/^(docs\/|README(?:\.|$)|apps\/marketing\/)/.test(file)) {
@@ -126,15 +164,30 @@ function changed(base, head) {
 
 async function main(env = process.env) {
   let result;
+  let base = null;
+  const head = env.GITHUB_SHA;
   try {
-    const head = env.GITHUB_SHA;
-    const base = env.GITHUB_EVENT_NAME === 'pull_request' ? env.PR_BASE_SHA
-      : env.GITHUB_EVENT_NAME === 'push'
-        ? await lastSuccessfulCheckSha(env.GITHUB_REPOSITORY, env.GH_TOKEN, head,
-          env.GITHUB_RUN_ID, 'ci-ui-modules.yml', 'validate-modules') : null;
+    if (env.GITHUB_EVENT_NAME === 'pull_request') base = env.PR_BASE_SHA;
+    if (env.GITHUB_EVENT_NAME === 'push') {
+      base = await lastSuccessfulCheckSha(env.GITHUB_REPOSITORY, env.GH_TOKEN, head,
+        env.GITHUB_RUN_ID, UI_EVIDENCE.workflow, UI_JOB, UI_EVIDENCE.complete);
+    }
     const files = changed(base, head);
     result = classify(files);
     if (result.frontend) result.selection = selectFrontendTests(files);
+    if (env.GITHUB_EVENT_NAME === 'push' && result.contract) {
+      try {
+        const tree = execFileSync('git', ['rev-parse', `${head}^{tree}`], { cwd: ROOT, encoding: 'utf8' }).trim();
+        const reuse = await reusablePullRequestEvidence({ evidence: UI_EVIDENCE, tree, verifiedBase: base,
+          api: githubApi(env.GITHUB_REPOSITORY, env.GH_TOKEN), repository: env.GITHUB_REPOSITORY, config: configurationIdentity() });
+        if (reuse) {
+          result = { contract: false, frontend: false, reuse,
+            reasons: [`REUSE pull_request run=${reuse.runId} tested=${reuse.testedSha} ${reuse.mode}: identical tree already verified`] };
+        }
+      } catch (error) {
+        console.log(`REUSE unavailable: ${String(error.message).split('\n')[0]}; verifying the integration delta`);
+      }
+    }
   } catch (error) {
     if (error.code === 'FRONTEND_COVERAGE_REMOVED') {
       console.error(error.message);
@@ -150,11 +203,12 @@ async function main(env = process.env) {
     fs.writeFileSync(path.join(env.RUNNER_TEMP, 'ui-selected-tests.json'), JSON.stringify(result.selection.files));
     console.log(`UI_TEST_MODE=${result.selection.mode} UI_TEST_COUNT=${result.selection.files.length}`);
   }
+  console.log(`UI_IMPACT CONTRACT=${result.contract} FRONTEND=${result.frontend} BASE=${base || '-'} HEAD=${head || '-'} CONFIG=${configurationIdentity()}`);
   console.log(`UI_CONTRACT_REQUIRED=${result.contract} UI_FRONTEND_REQUIRED=${result.frontend}`);
   if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT,
-    `contract=${result.contract}\nfrontend=${result.frontend}\n`);
+    `contract=${result.contract}\nfrontend=${result.frontend}\nreuse_run=${result.reuse?.runId || ''}\n`);
   return result;
 }
 
 if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1; });
-module.exports = { MANDATORY, RETIRED, assertNoSilentRemoval, classify, changed, frontendInventory, selectFrontendTests, main };
+module.exports = { UI_EVIDENCE, MANDATORY, RETIRED, assertNoSilentRemoval, classify, changed, frontendInventory, selectFrontendTests, main };

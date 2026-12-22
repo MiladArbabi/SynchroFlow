@@ -1,4 +1,4 @@
-import { runShopifyPrivacyRecoveryCycle } from '../api/shopify/shopifyPrivacy.service.js';
+import { isPrivacyEscalationRecipient, runShopifyPrivacyRecoveryCycle } from '../api/shopify/shopifyPrivacy.service.js';
 
 const POLL_INTERVAL_MS = 60_000;
 let timer: NodeJS.Timeout | null = null;
@@ -21,6 +21,10 @@ async function cycle(): Promise<void> {
 export async function startShopifyPrivacyRecoveryWorker(): Promise<void> {
   if (timer) return;
   stopped = false;
+  // Without a valid inbox every privacy escalation notice fails and waits; say so once per start.
+  if (!isPrivacyEscalationRecipient(process.env.PRIVACY_ESCALATION_EMAIL)) {
+    console.error('[SHOPIFY_PRIVACY_ESCALATION_RECIPIENT_MISSING]', { setting: 'PRIVACY_ESCALATION_EMAIL' });
+  }
   await cycle();
   if (!stopped) timer = setInterval(() => { void cycle(); }, POLL_INTERVAL_MS);
 }

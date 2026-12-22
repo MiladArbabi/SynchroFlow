@@ -360,8 +360,8 @@ export async function rearmExhaustedShopifyUninstallVerification(trx: Knex.Trans
 
 /**
  * C2.1: true while this uninstalled installation still owes a current-period erasure. Activation
- * must wait: it is released only by recorded erasure (db_redacted_at) or a request that
- * carries no current authority, never by elapsed time.
+ * must wait: it is released only by recorded erasure (of this request, or of exactly its
+ * period) or a request that carries no current authority, never by elapsed time.
  */
 export async function hasOutstandingShopErasure(
   trx: Knex.Transaction, shopId: number, shopDomain: string,
@@ -373,6 +373,9 @@ export async function hasOutstandingShopErasure(
     .where({ 'request.shop_id': shopId, 'request.topic': 'shop/redact', 'installation.shop_domain': shopDomain })
     .whereNotNull('installation.uninstalled_at').whereNull('request.db_redacted_at')
     .whereRaw('request.installation_epoch = public.privacy_installation_epoch(request.shop_id, request.installation_id)')
+    .whereNotExists(q => q.select(trx.raw('1')).from('shopify_privacy_shop_erasures as erased')
+      .whereRaw(`erased.shop_id = request.shop_id AND erased.installation_id = request.installation_id
+        AND erased.installation_epoch = request.installation_epoch`))
     .where(q => q.whereIn('request.status', ['PENDING', 'PROCESSING', 'FAILED'])
       .orWhere(failed => failed.where('request.status', 'ESCALATED').whereIn('request.error_code',
         ['SHOP_ERASURE_RESIDUAL', 'PRIVACY_RETRY_EXHAUSTED', 'PRIVACY_DEADLINE_EXCEEDED'])))

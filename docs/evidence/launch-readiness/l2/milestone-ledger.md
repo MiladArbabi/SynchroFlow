@@ -2,7 +2,7 @@
 
 Date: 2026-12-16
 Branch: feat/launch-readiness-l2
-Status: Engineering certified 2026-12-19; consolidated release and production acceptance outstanding.
+Status: Release A deployed 2026-12-21 (`b87cb3954`); production acceptance in progress. Current obligations: see the 2026-12-22 reconciliation at the end.
 
 ## 2026-12-17 owner release waiver
 
@@ -31,13 +31,13 @@ until explicitly superseded by the owner.
 | L2.1 Lifecycle audit | Complete |
 | L2.2 Founder identity | Released 2026-12-17; automated verification passed; Help reconciled 2026-12-19; production acceptance outstanding |
 | L2.3 Secure session handoff | Released 2026-12-17; automated verification passed; Help reconciled 2026-12-19; production acceptance outstanding |
-| L2.4 Webhook reliability | Released 2026-12-17; automated verification passed; no Help change needed (no merchant-facing control); production webhook delivery reconciliation outstanding |
+| L2.4 Webhook reliability | Released 2026-12-17; automated verification passed; no Help change needed (no merchant-facing control); production delivery partly accepted 2026-12-22, defects D1/D2/D6 assigned to Release B |
 | L2.5 OAuth error recovery | Released 2026-12-17; owner approved; Help reconciled 2026-12-19; production acceptance outstanding |
 | L2.6 Team consolidation | Automated verification passed; non-blocking UX refinements deferred |
 | L2.7 Environment isolation | Complete — runtime verified ready for merchant acceptance (2026-12-16) |
-| L2.8 Real merchant journeys | Issues A/B/C and consolidated automated lifecycle assurance certified (owner, 2026-12-19); browser and live journeys deferred to production, not passed |
-| L2.9 Billing and compliance | Local engineering certified/frozen 2026-12-21 (F4); live billing, Partner configuration and production CR-4 acceptance outstanding |
-| L2.10 Integrated certification and release | CI coverage reconciliation complete 2026-12-21; owner integration, exact-SHA certification, migrations, deployment and production verification outstanding |
+| L2.8 Real merchant journeys | Issues A/B/C and consolidated automated lifecycle assurance certified (owner, 2026-12-19); live team access C1–C7 passed 2026-12-22 (GH-1381); C8 not passed, deferred to L4; other deferred journeys per the 2026-12-22 reconciliation |
+| L2.9 Billing and compliance | Local engineering certified/frozen 2026-12-21 (F4); plan configuration, Billing navigation, CR-4 path and reminder eligibility evidenced in production 2026-12-22; reminder delivery, expiry, paid billing and overage delivery outstanding |
+| L2.10 Integrated certification and release | Release A certified and deployed at `b87cb3954` 2026-12-21, migrations through 0283; production acceptance outstanding |
 | L2.11 Housekeeping, documentation and Help pages | In progress — see administrative closure 2026-12-19; Help publication, issue closure, off-machine evidence backup and worktree retirement outstanding |
 
 ## L2.6 — SF-L2-TEAM-ACCESS-CONSOLIDATION-001
@@ -3579,3 +3579,575 @@ Fingerprints (SHA-256):
 - `tests/integration/shopify/post-erasure-reinstall.test.ts` — `fb76fe99e53fff64d7073c8300bfec68a1037f7833dd6165c7e6867e7726e5d7`
 
 Not verified: a fresh GitHub Actions run (nothing committed or pushed); frontend typecheck not rerun (no frontend source changed).
+
+## L2-D — Production commercial acceptance and obligation reconciliation (2026-12-22)
+
+**Status: D1–D3 recorded; L2 production acceptance remains open.** No source,
+subscription, charge, usage or deployment change. The only merchant-state change
+was the shop 64 Owner's email preference. Certified suites were not rerun.
+Baseline: HEAD `891f079a4`; both production machines carry image label
+`GH_SHA=b87cb39546d488698c4678ea6191bedaf48c6c68` (Fly v886), with the same tree
+as HEAD. Exact-SHA CI runs 50864789865, 50864789921 and 50867736802 and deploy
+50876184740 succeeded. Tenant reads used `sf_app` in READ ONLY transactions.
+
+### D1–D3 evidence
+
+| Check | Accepted | Not established |
+|---|---|---|
+| D1 Plans and meter | Handles `starter`/`core`/`growth`/`scale`; Core $99, Growth $249, Scale $599; 0 Shopify trial days on paid plans; redirect `/settings/billing`; meter `shipped-order` equals the production setting; flat rate $0.08/$0.06/$0.04 with no Shopify-side allowance | **Overage delivery.** Over-allowance units are recorded by source design, but the dispatcher that sends them does not run in production (Release B D4) |
+| D2 Billing navigation | Owner reached the hosted plan page for the correct store with all four plans and left without selecting; subscription row unchanged | Approval, return, change, cancellation |
+| D3 Reminder | **Eligibility only.** Growth/trialing, deadline `2027-01-02 16:28:34.591Z` unchanged, one eligible Owner address, email enabled and persisted, no premature milestone or email. The trial and email workers are started by the production server process | **Delivery.** No production email has been observed for shop 64 |
+
+D1 correction: the first GH-1065 record describes the outbox as sending overage
+units. That is the source design, not production behavior. An owner-authorized
+aggregate read on 2026-12-22 found no overage event in any shop, so no charge has
+been missed.
+
+Listing display name `Extra orders` is saved in the draft listing; the hosted
+page still shows `shipped_order`. "Add Payment Method" (#1175) and "Everything in
+Starter" remain copy findings.
+
+### Reconciliation of retained obligations
+
+B1–B3 and the background audit were read-only production sessions on 2026-12-21
+and 2026-12-22 that had not been recorded here. Session evidence is reused.
+
+| Obligation | Production evidence | Disposition |
+|---|---|---|
+| Uninstall authority; live Partner query and permission (C1) | B1: receipt 535 verified 20:00:08Z; Partner uninstall confirmed and access fenced 20:05:09Z on attempt 2; data retained | Satisfied. Provider-history retention limits not measured |
+| Reinstall and trial restoration (D05-3, F4-A2) | B2: same workspace, installation 84 epoch 0 → 1, credential generation 33 → 34, transition 130 restores the original deadline; no duplicate records found | Satisfied. Owner confirmation that Shopify showed a consent screen is outstanding |
+| Authorized reconnect (D05-4) | B3: generation 34 → 35, one sync intent, data and trial unchanged, 13/13 webhooks | Satisfied |
+| Identity-only Admin launch (D05-1) | Both installed-store sign-in journeys passed; a later Owner launch left generation 35 unchanged | Satisfied for a healthy credential. Unhealthy states: automated evidence only |
+| Missed-uninstall recovery (D05-2); rejected-credential recovery (CR-2) | None live. Certified suites, plus the B3 reconnect route | **Not passed.** Needs owner disposition: a live run would require losing a webhook or tampering with a credential |
+| CR-4 callback reaches billing, webhooks and founder sign-in | Partner settings present; B2 and B3 completed all applicable stages | Satisfied for production; owner acceptance pending |
+| CR-6 separate app identity | Localhost live OAuth discontinued; no production credential rejection on shop 64. `shopify.app.toml` still lists the localhost callback; the active Shopify version also allows it (checked 2026-12-22) | **Not satisfied** (GH-1379). Needs owner disposition |
+| Webhook delivery (L2.4) | Uninstall delivery proven across B1. Earlier shop 64 order events were processed before v886. Shopify reports 63 failures on 2026-12-20; D6 rejects every `orders/fulfilled`, a probable but unproven cause | **Partial.** Order delivery on v886 and D1/D2/D6 outstanding |
+| Order-amendment provider acceptance | Run 2026-12-22, see next section | **Failed on order editing; refunds blocked** |
+| Live erasure and post-erasure reinstall (C2, F1) | None. Shop 64 has no privacy request and was reinstalled before 48 hours | **Outstanding** |
+| Team access C1–C7 | GH-1381 record, 2026-12-22 | Passed |
+| C8 non-owner Shopify staff denied live | None | **Not passed; deferred to L4** |
+| Selection among several eligible stores | None recorded | Outstanding |
+
+Release B scope approved by the owner, not started: D1 false registration
+failure, D2 registration recovery not running, D4 overage delivery not running,
+D5 false stall warning, D6 `orders/fulfilled` rejected, **AMD-1** webhook
+line-ID format (GH-1387) and **AMD-2** stale order totals and payment status
+(GH-1388). AMD-1 and AMD-2 are separate launch-blocking defects; both correction
+scopes were approved and frozen on 2026-12-22 until Release B execution. These
+audit identifiers are distinct from the L2-D checks D1–D3 above.
+
+### Shortest acceptance sequence
+
+Times are UTC. Steps 1, 5 and 7 each need explicit owner authorization.
+
+| # | When | Check | Pass condition |
+|---|---|---|---|
+| 1 | Now | One test order on shop 64 with a stocked line and a custom line; edit it, then make one line refund and one amount-only refund. **Do not fulfil it:** D6 would fail and may cost the subscription | Order webhooks process on v886; agreements query accepted; refund identifiers and quantities match; custom-line and address shapes confirmed; credential stays ACTIVE; no overage event |
+| 2 | Now | Owner dispositions: CR-4 acceptance, CR-6, unhealthy-credential and missed-uninstall evidence, consent-screen confirmation | Recorded as accepted, waived or required; a waiver is not a PASS |
+| 3 | After 2026-12-23 20:05:09 | Shop 64 privacy re-read, 48 hours after uninstall enforcement | Data intact, installation epoch 1 active, credential ACTIVE, no erasure; any late `shop/redact` escalated, not executed |
+| 4 | 2026-12-26 16:28:34 to 12-27 16:28:34 | 7-day reminder. Repeat for 3-day (from 12-30 16:28:34) and 1-day (from 2027-01-01 16:28:34) | One milestone and one received email per window, correct date, link opens Billing |
+| 5 | Any time; allow more than 48 hours | Live erasure on a disposable store: uninstall, leave uninstalled, then reinstall. The 2026-12-18 uninstall does not provide this evidence: that shop reinstalled within minutes | Real `shop/redact` completes; other shops unaffected; reinstall gives a fresh Basic workspace with no new trial |
+| 6 | After 2027-01-02 16:28:34; allow about 6 hours | Shop 64 trial expiry | Basic, no charge, paid access removed, data kept, expiry notice |
+| 7 | After step 6 | Paid billing on shop 64: approve Core, change to Growth, cancel; the owner approves each in Shopify | Each change reconciles without a new sign-in; cancellation returns to Basic |
+| 8 | After Release B | One fulfilled order; one reconnect; one controlled overage. Repeat the overage backlog count before activation | No failed `orders/fulfilled`; no false registration failure; overage confirmed in Shopify, not only accepted with 202 |
+| 9 | L4 | C8 with a non-owner Shopify staff user | Access denied, no session or workspace created |
+
+**Constraint:** approve no plan on shop 64 before step 6. It would end the trial
+and remove the remaining reminder and expiry evidence.
+
+Order-amendment obligations 5 and 7 need a fulfilled order and move to step 8.
+Closure items stay open: Help publication, published Shopify compliance
+ambiguity, private evidence backup, D08 R6, privacy-export delivery and external
+erasure workflow, issue reconciliation and worktree retirement.
+
+**Next executable action:** superseded by the order-amendment result below.
+
+## L2 — Order-amendment production acceptance (2026-12-22)
+
+**Status: FAILED on order editing; refund checks NOT RUN.** The owner authorized
+one test order, an edit and two refunds on shop 64. The edit exposed a defect
+that makes any further change to that order unsafe, so no refund was issued. No
+source change, deployment, fulfilment, sync or reconnect.
+
+**Fixture:** Shopify order #1011 (`9816874287368`), sample customer, manually
+marked paid (no card charge). Created with 2 x Collection Snowboard: Liquid at
+712.45 SEK and one 200.00 SEK custom line; edited from 2 to 3 snowboards. Shopify
+emailed an order confirmation to the sample `example.com` address; the edit
+notification was switched off.
+
+| Check | Shopify | LaSyncro production | Result |
+|---|---|---|---|
+| Agreements query, served 2026-04 (obligation 1) | HTTP 200, no errors, order and edit agreements returned | n/a | PASS |
+| Order creation | 2 + 1 custom, 1,624.90 | 2 units, total 1,624.90 | PASS |
+| Custom line (obligation 4) | `variant_id` null | Not a warehouse line; order marked `PARTIALLY_MAPPED` | PASS |
+| Address format (obligation 6) | n/a | All eight stored fields equal the REST payload after the GraphQL edit was applied | PASS for this address |
+| Order edit, financial evidence | 2,337.35 | Amendment event 1307: total 2,337.35, snowboards 3 / 2,137.35 | PASS |
+| **Order edit, operational lines** | **3 snowboards** | **Two rows for one Shopify line: 2 + 3 = 5 units demanded** | **FAIL** |
+| Line refund; amount-only refund (obligations 2, 3) | Not issued | Not run | BLOCKED |
+| Fulfilled-order obligations 5, 7 | Not fulfilled | Not run | Pending Release B D6 |
+
+**Defect AMD-1 (launch-blocking by owner decision, GH-1387).** Live `orders/create` webhooks
+store the line ID as a bare number (`orders.create.ts`, `li.lineItemId ?? li.id`).
+Sync stores `gid://shopify/LineItem/...`. The amendment planner normalizes both,
+but the amendment writer matches raw text, finds no row and inserts a second one
+(`shopifyOrderAmendment.service.ts`, `existing.get(id)`). Demand for an amended
+order is the sum of its lines.
+
+- Observed: numeric row quantity 2, GID row quantity 3, demand 5 against 3 sold.
+- Confirmed by running the planner on this state: every later read of the order
+  throws `SHOPIFY_AMENDMENT_PLAN_INVALID:INVALID_STORED_LINE`. A refund would
+  therefore fail its `orders/updated` delivery, hold the order and retry. Repeated
+  failures may also cost the webhook subscription.
+- By source inspection, not observed: before any edit or later sync, refund and
+  fulfilment line matching also use the GID and would miss a webhook-created line.
+- A later sync does not repair #1011: amended orders are skipped. It also does not
+  stop other shops' processing.
+- Why certification missed it: the amendment fixtures seed GID line IDs, never the
+  numeric ID that a live webhook stores.
+- Exposure in other shops: see the AMD-1 audit below.
+
+**Inventory and commercial state**
+
+- Shopify: 50 on hand, 3 committed, 47 available (was 50 / 0 / 50).
+- LaSyncro: one `sale` movement of -2; the edit adds none, by existing design.
+  `inventory_truth`, opening expectations and units are unchanged for every
+  variant; no reservations or pick batch.
+- `orders.total_price` stays 1,624.90 and `payment_state` stays `paid`, while
+  Shopify shows 2,337.35 partially paid. Whether merchants see the old total was
+  not checked.
+- Trial, subscription and deadline unchanged; 0 overage events; 0 shipped orders.
+- Eight of eight webhooks processed. Credential generation 35 -> 36 by normal
+  refresh, ACTIVE. No synchronization event.
+
+**Final fixture state:** #1011 is open, unfulfilled and partially paid (712.45 SEK
+outstanding), with no refund. LaSyncro still holds the duplicate line. The
+`PARTIALLY_MAPPED` exception keeps the order out of warehouse release. Do not
+edit, refund, cancel, collect payment on or fulfil it until AMD-1 is fixed.
+
+**Next executable action:** superseded by the AMD-1 audit below.
+
+## L2 — AMD-1 bounded audit (2026-12-22)
+
+**Status: AUDIT COMPLETE; correction not started.** Read-only, against source
+`891f079a4`. Issue: GH-1387; no earlier issue owned this defect. #1011 re-read
+unchanged after the audit (numeric row 2, GID row 3).
+
+**Method.** Production counts used the normal application role, one tenant at a
+time under row-level security, in a read-only transaction, returning aggregates.
+It saw 51 shops, matching the earlier all-shop count. Code behavior was checked
+by running the current amendment source with stubbed data and no database; the
+corrected simulation reproduces the production result (rows 2 and 3).
+
+| Population | Count |
+|---|---|
+| Lines stored with a numeric ID | 20 of 322, on 17 of 259 orders, in 3 shops |
+| Of those orders: unfulfilled / in pick batches | 17 / 7 |
+| Duplicated lines; amended orders | 1; 1 (both #1011) |
+| Refunds that recorded no lines | 2 |
+| Fulfilment rows unmapped because of the format | 1 |
+| Failed or pending `orders/updated` deliveries | 0 |
+| Webhook-created orders so far | 20 |
+
+**Findings**
+
+1. Editing is not the only trigger. An `orders/updated` delivery with no quantity
+   change also fails (`AMENDMENT_LINE_QUANTITY_INVALID`) for an unallocated,
+   unfulfilled webhook order without a custom line. Reproduced on source, not
+   observed in production. #1011 avoided it because of its custom line.
+2. Refund and fulfilment matching miss numeric rows. This was previously a
+   source-only finding; production now shows it (2 refunds, 1 fulfilment row). A
+   later sync corrects the line ID but does not restore those records.
+3. The line-ID backfill in `orders.create.ts` matches by variant. Two lines of the
+   same variant violate the unique constraint, for webhook and sync alike. The
+   statement was reproduced; the full handler was not run. No such order exists in
+   production. It is the same code block, so it is included in AMD-1.
+4. **AMD-2, separate defect:** stale `orders.total_price` and `payment_state` have
+   a different cause. A correctly stored GID order also keeps its old values after
+   an edit, because the amendment path never writes them. Consumers include order
+   pages, exports, search, the invoice PDF and paid-revenue metrics. Added to
+   Release B by the owner as GH-1388.
+
+**Correction scope, regression contract, compatibility and repair requirements:**
+GH-1387. In short: one validated GID at intake; normalized comparison at every
+matcher; backfill by line; the historical repair tool normalized in the same
+change; no schema change; existing line primary keys kept. Repair runs after
+deployment as a separate, owner-authorized, dry-run-first operation, not as a
+migration.
+
+#1011 stays untouched until the correction is certified. It is then repaired last,
+and the acceptance is repeated on a new order with both refunds.
+
+**Next executable action:** superseded by the section below.
+
+## L2 — Release B scope freeze and independent checks (2026-12-22)
+
+### Scope freeze
+
+The owner approved the AMD-1 correction scope and added AMD-2 to Release B. No
+earlier issue covered AMD-2. Neither correction has been started.
+
+| | AMD-1 (GH-1387) | AMD-2 (GH-1388) |
+|---|---|---|
+| Defect | Webhook line IDs stored in a different format from sync | Total and payment status never refreshed after creation |
+| Affects | Webhook-created orders not yet corrected by a sync | Any order changed in Shopify after creation |
+| Order | First | Second; an update can fail under AMD-1 before totals would be written |
+| Sign-off | Separate | Separate |
+
+**Reconciled regression contracts.** The issues hold the full text. Points settled:
+
+- **Active pick batches:** deployment and in-place ID repair change no batch,
+  allocation, scan or task. Duplicate removal is refused during picking.
+- **Refund recovery:** add only missing lines and the refund total; no return job,
+  restock or stock movement. Amended orders already include refunds in net revenue.
+- **Fulfilment recovery:** replay does not relink an unmapped row, so the link is
+  set directly when exactly one line matches.
+- **Same-variant refunds:** the refund record is unique per refund and variant, so a
+  second line of the same variant would be ignored. Found by source inspection and
+  added to the AMD-1 contract.
+- **Financial truth:** net revenue is never derived from the order total.
+  Creation-time totals are kept, because finance facts define gross revenue that
+  way; current values are stored separately. Refreshing totals must not mark an
+  order as amended. **Not ratified:** how partly paid, refunded or voided orders
+  count in paid-revenue metrics. The owner decides before AMD-2 implementation.
+- **Failure isolation:** invalid or conflicting line identity is recorded as a failed
+  event for that shop while others continue. Temporary or unknown database errors
+  still stop and retry.
+
+**Repair baseline, not a repair list.** The population in the AMD-1 audit stands. For
+AMD-2: 259 orders, 187 `paid`, 72 `unpaid`, consistent with the last Shopify status
+LaSyncro received; 8 orders have refunds and 1 is edited. Current Shopify values were
+not read. Recount before any repair.
+
+### Independent checks run today
+
+Read-only: normal application role under row-level security, and the released
+Shopify app configuration.
+
+| Obligation | Result | Disposition |
+|---|---|---|
+| Order webhooks on v886 (L2.4) | `orders/create`, `orders/paid` and `orders/updated` processed for shop 64 on 2026-12-22 | **Satisfied for these three topics.** `orders/fulfilled` still fails (D6); D1 and D2 outstanding |
+| Shop 64 before the 48-hour check | Installation active, credential generation 36 ACTIVE, trial and deadline unchanged, no privacy request, no early reminder | Baseline only. The check itself opens 2026-12-23 20:05:09 UTC |
+| Existing erasure evidence (C2, F1) | No shop has a recorded privacy request. The 2026-12-18 uninstall was reversed within minutes | **Outstanding.** A live run on a disposable store is required |
+| Earlier uninstalls | Three shops uninstalled before the privacy pipeline was deployed on 2026-12-13 have no recorded erasure | **Owner disposition required.** Details kept out of this public file |
+| Missed-uninstall recovery (D05-2) | Two uninstall receipts remain `UNRESOLVED` after five attempts; both installations are still marked active | **Not passed.** This is live evidence that some cases need operator action |
+| Separate app identity (CR-6) | The active Shopify version still allows the localhost callback | **Not satisfied** (GH-1379) |
+| Released permissions | `shopify.app.toml` declares optional `write_orders`; the active version has no optional permissions | Open. Shopify Shipping labels cannot receive that permission until a version is released |
+
+### Remaining L2 obligations
+
+- **Owner decisions now:** earlier uninstalls and the two unresolved receipts (see
+  the investigation below); CR-4
+  acceptance; CR-6; rejected-credential evidence; consent-screen confirmation.
+- **Dated:** 48-hour check after 2026-12-23 20:05:09; 7-day reminder 12-26 16:28:34
+  to 12-27 16:28:34; 3-day from 12-30; 1-day from 2027-01-01; trial expiry after
+  2027-01-02 16:28:34 (all UTC); then paid billing.
+- **Needs a disposable store:** live erasure and reinstall.
+- **After Release B:** order edit and both refunds on a new order, fulfilled orders,
+  reconnect, controlled overage; #1011 repaired last.
+- **Other:** several-store selection, C8 in L4, Help publication, evidence backup,
+  D08 R6, privacy-export delivery, worktree retirement.
+
+**Next executable action:** superseded by the privacy investigation below.
+
+## Owner-ratified roadmap (2026-12-22, latest revision)
+
+This sequence replaces the earlier orders of the same day.
+
+1. Governance consolidation (committed `e199bfe05`, in PR #1389).
+2. CI/CD Milestone A (committed `43b5a4296`, in PR #1389; accepted in hosted runs and frozen).
+3. Release A.1: privacy remediation (ratified with amendments 2026-12-22; independently reviewed
+   and owner-certified; not yet merged or deployed).
+
+   Items 1 to 3 integrate through PR #1389 as one consolidated release (owner-confirmed
+   2026-12-22): one merge, exact-SHA certification, then production deployment.
+4. Benchmarking and housekeeping, including Release A and A.1 closure and the first
+   `RELEASE-OPT-01` assessment.
+5. Release B (frozen): D1, D2, D4, D5, D6, AMD-1 (GH-1387), AMD-2 (GH-1388).
+6. Release C.
+7. Shopify App Store submission.
+
+CI/CD Milestone B is **not required for Shopify App Review** and is deferred until after the App Store
+launch (owner amendment 2026-12-22); its scope and evidence stay in GH-1347. Milestone A release
+benchmarking proceeds in item 4. No further CI/CD optimization before submission unless a demonstrated
+material release blocker requires it.
+
+Outstanding Release A production acceptance is date-bound (privacy re-reads, trial
+reminders, trial expiry, paid billing). It continues alongside this sequence and must
+finish before Release A closes.
+
+## L2 — Earlier uninstalls and unresolved receipts: investigation (2026-12-22)
+
+**Status: INVESTIGATED; remediation awaits owner approval.** Read-only production
+queries under row-level security, plus Shopify Partner install history through the
+same query the application uses. No production change. Shop-level evidence is held
+privately.
+
+**Three earlier uninstalls**
+
+- Confirmed: Shopify's history agrees with each recorded uninstall. All three ended
+  before the privacy pipeline existed (2026-12-13). The code of that period answered
+  `shop/redact` with 200 and kept no record, so whether requests arrived cannot be
+  shown from the database.
+- Inferred, strong: these were Shopify App Review stores, not merchants. This agrees
+  with the owner's 2026-12-13 statement that no real merchant or customer data
+  existed. Whether every retained name and address is fictional is not proven.
+- Gap: the certified erasure path needs a recorded Shopify request. None exists, and
+  there is no operator route for uninstalls that predate the pipeline. A fabricated
+  request, direct SQL or use of migration credentials is not acceptable.
+
+**Two unresolved uninstall receipts**
+
+- Both are the project's own acceptance stores and hold no orders or customers.
+- All five attempts ran before Partner-history confirmation was deployed on
+  2026-12-21. An exhausted check is re-armed only by a new `shop/redact`.
+- One store is still uninstalled. Shopify shows the other was reinstalled 30 seconds
+  after its uninstall, so its uninstall must not be confirmed locally.
+- Existing recovery for both: the store owner reconnects through Shopify. That
+  settles exhausted receipts as well.
+
+**Opportunity:** the uninstalled acceptance store can also serve as the disposable
+store for the outstanding live erasure and reinstall check.
+
+**Next executable action:** superseded by the design audit below.
+
+## L2 — Historical erasure design audit (2026-12-22)
+
+**Status: DESIGN PROPOSED, not ratified. Nothing implemented.** Shop-level evidence,
+the full design and the acceptance runbook are in a restricted case folder outside the
+repository (checksummed, owner-only, no off-machine copy).
+
+- **Existing infrastructure is not enough.** The certified executor needs a recorded
+  Shopify request. The personal-account command refuses sole owners and does not erase
+  shop data. The completion command only closes an erasure that has already run.
+- **Shopify's rule** is deletion within 30 days of uninstall. The three earlier
+  uninstalls are past that. Its documentation describes no replay of an acknowledged
+  request.
+- **Proposed extension:** one migration and one founder command that record an openly
+  operator-authorized case, limited to uninstalls before the privacy pipeline existed.
+  The executor, worker, fences and completion command stay unchanged. The regression
+  contract has 11 rules.
+- **Release:** needs its own certified release. Placed after CI/CD Milestone A in the current roadmap.
+- **Found during the audit:** erasure keeps the workspace name, which can contain owner
+  identity, until a reinstall resets it. The operator alert address for stuck privacy
+  requests must also be configured in production.
+- **Acceptance stores:** opening the app only signs the owner in. The owner must then
+  use Settings → Connections → Reconnect Shopify. This path has settled an unresolved
+  uninstall in production before. One store then runs uninstall, genuine erasure and
+  reinstall, with a separate read-only check after each transition.
+- **Order:** the genuine erasure must pass before any historical erasure.
+
+**Next executable action:** superseded by the Release A.1 preparation below.
+
+## L2 — Release A.1 preparation (2026-12-22)
+
+**Status: DESIGN AND R1-R12 RATIFIED WITH AMENDMENTS (owner, 2026-12-22). IMPLEMENTED LOCALLY,
+UNCOMMITTED. INDEPENDENT REVIEW (REVIEW-01) OUTSTANDING.** See the implementation section below.
+
+- **Acceptance run approved by the owner** for the two acceptance stores. Baselines are
+  captured for both.
+- **Corrected from the audit above:** the executor and the completion function each need
+  one small change. A second Shopify request in an already erased period would fail and
+  hold a later reinstall (source finding, not executed).
+- **Identity kept after erasure** is wider than the workspace name: the connection record
+  also keeps an optional notification address and an error text. The proposed fix covers
+  genuine and historical erasures.
+- **Scope:** one migration, one founder command, an alert-address check, tests and
+  documentation. The regression contract has 12 rules. Release B stays frozen.
+- **Alert delivery** becomes an acceptance item: the live erasure must produce an operator
+  notice that the owner confirms receiving.
+- **Final presentation (2026-12-22).** Rechecked against source at `43b5a4296`. The 12 rules stayed,
+  with three refinements, as presented (the owner's amendments follow in the implementation section):
+  - An erasure completed before A.1 deploys would miss the identity reset. The migration
+    applies it once to shops that are already erased and still uninstalled.
+  - One case per uninstall period. A failed case stays escalated and is not re-authorized;
+    a store that reinstalls returns to the normal Shopify path.
+  - Every new privileged function is pinned by the protected assertion.
+
+**First acceptance store: PASSED (2026-12-22 13:02 UTC).** Checked separately after each
+owner step:
+
+- Sign-in linked the founder. It did not settle the uninstall, as expected.
+- Reconnect created a new authorization. The exhausted uninstall check was settled as
+  `SUPERSEDED / LATER_RECONNECT_VERIFIED` and its receipt processed in the same second.
+- No fence, uninstall marker, erasure or subscription change. Product sync completed; the
+  product count is unchanged.
+
+**Second acceptance store, reconnect: PASSED (2026-12-22 13:04 UTC).** Same result as the
+first store. Its product sync also imported existing store orders, so the erasure run will
+cover order and customer rows. Row counts for it and three neighbouring shops were captured
+for the isolation check.
+
+**Second acceptance store, uninstall: PASSED (2026-12-22).** Receipt 13:05:41 UTC; the
+first check was inconclusive and the automatic retry confirmed the uninstall from Shopify's
+history. Access was fenced and tokens cleared at 13:10:43 UTC. Data is retained until
+Shopify's request. Row counts for three neighbouring shops are identical before and after.
+
+**Genuine erasure window:** expected from 2026-12-24 13:05:41 UTC; investigate if nothing
+has arrived by 2026-12-25 13:05:41 UTC. The store must stay uninstalled until the erasure
+is verified. **Live erasure and reinstall remain NOT PASSED until then.**
+
+## Engineering governance consolidation (2026-12-22)
+
+**Status: ACCEPTED BY THE OWNER (2026-12-22).** Committed as `e199bfe05` in PR #1389, unmerged.
+Documentation only. The three document headers now record the acceptance (uncommitted).
+
+- Workflow v5.3, agent operating instructions and product design principles v1.1 hold the
+  owner-ratified governance improvements. Root `AGENTS.md` and `CLAUDE.md` only point to
+  the agent instructions.
+- Owner decisions included: independent evidence verification always; separate independent
+  review for high-risk privacy, security, financial, inventory and destructive changes;
+  PR-based release integration with exact-SHA certification; progressive loading.
+- All 86 earlier rule IDs are retained, `RELEASE-OPT-01` is added, and the SAFE rules are
+  unchanged word for word.
+- Release A.1 is a high-risk privacy and destructive change, so it requires a separate
+  independent review. Release B's inventory and financial corrections do too.
+- Ships with the consolidated release, not alone.
+
+**Next executable action:** superseded by the CI/CD Milestone A section below.
+
+Next dated checks: the shop 64 privacy re-read after 2026-12-23 20:05:09 UTC, then the
+second acceptance store's genuine erasure from 2026-12-24 13:05:41 UTC.
+
+## CI/CD Milestone A implementation (2026-12-22)
+
+**Status: ACCEPTED IN HOSTED RUNS AND FROZEN (owner, 2026-12-22).** Committed as `43b5a4296` in
+PR #1389; not merged, certified or deployed. Contract, baseline, results and limitations: GH-1347.
+
+- The 41-minute `rls-security` job is split into four isolated groups. All 28
+  certification steps keep identical definitions; live RLS runs in every group.
+- Every gate requires every group and inspects every attempt. Only a demonstrated
+  environment failure can be retried; anything unclear blocks the SHA.
+- Main UI verification reuses identical-tree pull request evidence. Frontend tests keep
+  one worker until hosted stability evidence exists.
+- Contract suites outside the database inventory, CI policy and agent instructions run
+  the contract job instead of the database groups. This takes effect once merged.
+- Independent review (REVIEW-01): the first review and the first delta review returned BLOCKED;
+  the final delta review passed on 2026-12-22. Corrected in between: the release gate
+  also judges the main UI push runs of the SHA (F1), requires complete job lists and GitHub's own
+  conclusions (F2), the Fly gate can read annotations (F4), and measurement never adds a second
+  failure (F5), a missing main UI push run refuses (D1), and the partial-job guard has effective
+  tests again (D2). F6 and F7 stay as they are.
+- Hosted pull request run at `43b5a4296`: security 15.7 minutes against 44.6 before (longest job
+  14.8 against 43.5; total runner time 62.0 against 54.9); UI 15.4 against 16.0. The same database
+  suite files ran.
+- Hosted retry acceptance (F3) passed on a disposable branch, since removed: a demonstrated
+  environment failure recovered on one retry, and a real failure stayed refused after a green
+  rerun.
+- Still outstanding: the merge, exact-SHA certification against the 41.8-minute baseline, reuse on
+  the next merge (the first main push runs security in full, D3), and the two-worker UI
+  measurement.
+- GH-1281 stays open. GH-1282 closes only after certification. Branch protection is
+  assessment only.
+
+**Next executable action:** superseded by the Release A.1 implementation section below.
+
+## L2 — Release A.1 implementation (2026-12-22)
+
+**Status: IMPLEMENTED AND VERIFIED LOCALLY (`SAME_SESSION_VERIFY`). Independent review outstanding.
+Uncommitted, not certified, not deployed. No historical erasure was run or authorized.**
+
+- **Owner amendments applied:** authority limited to shops 14, 15 and 24, one authorization per
+  execution; transient failures separated from permanent ineligibility within the existing retry path;
+  fifth privacy helper approved; cleanup only for the current erased, uninstalled and fenced period;
+  completion by demonstrated expiry or verified absence; 0281 replay risk ratified; governance accepted.
+- **Contract, operation, cutoff evidence and rollback:** "Release A.1" in the
+  [privacy decision contract](../../../blueprints/shopify_privacy_decision_contract.md).
+- **Changed:** migration 0284 (also a protected security evolution), the founder command, the read-only
+  identity inventory, one startup check, and the tests and CI registration for them.
+- **RED (before implementation):** 34 of 34 new integration tests failed. A second Shopify request for
+  an erased period returned 500, and the workspace name, notification address and error text survived
+  erasure.
+- **GREEN (local, disposable PostgreSQL):** 14 integration suites, 217 of 217, including every existing
+  privacy, reinstall and connection suite; the A.1 suite was then extended to 35 and passed. Security,
+  privacy and CI policy contracts pass. Type errors: 0.
+- **Corrections:** one cycle, all in test mechanics (cleanup order, a dynamic import that forced full CI
+  selection, the provisioning fake). No existing assertion was weakened. Two existing fixtures changed:
+  the completion fixture now erases before its evidence date, and the 0281 test restores the installed
+  gate.
+- **Known limits:** a genuine Shopify request that exhausts its retries has no supported re-queue
+  command. Until A.1 is live, a second request for an erased shop can still hold its reinstall. A
+  `customers/redact` still open when its shop is erased loses its tombstone and cannot be closed
+  (existing behaviour, outside A.1).
+- **Owner actions outstanding:** alert inbox; encrypted off-machine evidence copy; external erasure
+  register; authorization to run the production candidate inventory before deployment.
+
+**Next executable action:** superseded by the correction section below.
+
+## L2 — Release A.1 independent review and correction (2026-12-22)
+
+**Status: CORRECTED LOCALLY (`SAME_SESSION_VERIFY`). `INDEPENDENT_DELTA` review outstanding. Uncommitted,
+not certified, not deployed. No historical erasure was run or authorized.**
+
+A separate session reviewed the change at fingerprint `939d673a…ac9e` and returned CORRECTION REQUIRED with
+seven findings. Its report, probes and logs, and the correction's RED log, are kept in the restricted local
+folder `~/.lasyncro/release-a1-review-20261222/` with a checksum manifest. That folder is on one machine.
+
+| Finding | Correction |
+|---|---|
+| F1 One authorization could be reused | The case guard now refuses everything except forward progress of a running case. The database enforces the deadline and five attempts. A restart needs a new founder authorization. |
+| F2 Late request in a later period stayed open | The executor checks the exact period's recorded erasure before the period gate. |
+| F3 Exhausted requests held reinstall | An erasure settles all open erasure requests of exactly its period. The upgrade does this once for stored rows. The reinstall hold ignores erased periods. The inventory lists open and exhausted requests. |
+| F4 Two concurrent cases could share a manifest | A manifest table binds each manifest to one case by primary key and foreign key. |
+| F5 Drift was accepted | The protected assertion pins the full text and grants of eight functions and every new column, constraint, index, trigger and policy. |
+| F6, F7 Contract and runbook gaps | R1-R12, the amendments, preconditions and execution order 24, 14, 15 are in the [privacy decision contract](../../../blueprints/shopify_privacy_decision_contract.md). |
+
+- **Customer requests:** an open `customers/redact` could never be completed after its shop was erased. It
+  now settles with the shop erasure. An undelivered `customers/data_request` stays open by design; its
+  operating rule is in the contract, and its final status is an owner decision.
+- **Exhausted Shopify requests:** a tested founder statement re-opens one stopped request; the existing
+  gates still decide.
+- **RED:** 30 of the final 70 A.1 tests fail against the original reviewed migration, covering F1-F5 and the
+  customer-request rule. One of the 30 fails only because an exported name changed.
+- **GREEN:** 14 integration suites, 252 of 252 (A.1 suite: 70). Contract project: 1,971 of 1,971. Type
+  errors: 0. The reviewer's own probes were rerun: every reproduced defect is now refused or settled.
+- **One unrelated contract failure:** `gh1131-b-process-tree` failed once with `kill EPERM` while several
+  jobs ran in parallel. It then passed five of five alone, and its shard passed in full. The log is kept.
+- **Previous runtime:** the same 14 suites ran with production's versions of the three changed runtime files
+  against a database with 0284. Two tests failed, both for behaviour that only the new runtime has (startup
+  warning, refined hold). All others passed.
+- **Test changes after the first RED run:** mechanical fixes in new tests, and one new test for customer
+  requests; the "kept open" example moved from `customers/redact` to `customers/data_request` when that rule
+  was settled. RED was then repeated with the final tests. No existing test was weakened.
+- **Correction cycles:** two of three used in total.
+- **Known limits:** a `customers/redact` first received after the erasure of a second or later period stays
+  open, with no data left. Requests already marked ambiguous stay open. The production inventory has not run.
+- **Owner actions outstanding:** alert inbox and confirmed delivery; encrypted off-machine evidence copy;
+  external erasure register; one manifest per shop; authorization for the production inventory.
+
+**Next executable action:** independent delta review of the corrections. Then owner authorization to commit
+and push to PR #1389. Release B and CI/CD Milestone B remain frozen.
+
+## L2 — Release A consolidated certification and preparation (2026-12-22)
+
+**Status: CERTIFIED BY THE OWNER FOR COMMIT. Not merged, not certified on a `main` SHA, not deployed.**
+
+- **Certified fingerprint:** `4e2576a2a7d62ed7763c615169e05840e18bbda536470fd68d09ceb8a696b351` at
+  `43b5a4296`, verified before any further edit. Later edits in the same commit are documentation only.
+- **Evidence:** F1-F7 corrected; integration 252/252; contracts 1,971/1,971; independent delta review
+  PASS and owner certification, both as recorded in the owner's release brief.
+- **Production candidate inventory (read-only, 17:29 UTC).** 51 shops checked (IDs 1-64). No privacy
+  request and no shop erasure is recorded, so there is no exhausted request, no reinstall hold and no
+  identity reset for migration 0284 to apply. Uninstalled and not erased: the three pre-pipeline shops
+  and the second acceptance store, which awaits its genuine request.
+  - Deviation: the production runtime holds no migration credential, so the script's queries ran as
+    `sf_app` under row-level security in a `READ ONLY` transaction, iterating tenants. `sf_app` cannot
+    execute `privacy_shop_credentials_fenced`, so its body was inlined.
+- **Alert address:** `PRIVACY_ESCALATION_EMAIL` is not set in production.
+- **Accepted non-blocking findings:** residual customer ID in late redact requests, recovery-command
+  audit limitation and undelivered export status (GH-1076); PostgreSQL version documentation (GH-1181).
+- **Unproved:** migration 0284 was verified on PostgreSQL 16; production runs 17.2. Its protected
+  assertion compares catalog text. A mismatch would fail the migration step before the runtime changes.
+
+### Remaining Release A obligations
+
+1. Merge PR #1389, then exact-SHA certification on the resulting `main` commit.
+2. Set `PRIVACY_ESCALATION_EMAIL`, deploy that SHA, and confirm that a real alert arrives.
+3. Reconcile the CI/CD benchmarks in GH-1347.
+4. Production acceptance: shop 64 privacy re-read after 2026-12-23 20:05:09 UTC; shop 59 genuine
+   erasure from 2026-12-24 13:05:41 UTC (investigate after 2026-12-25 13:05:41 UTC), then reinstall;
+   trial reminders, trial expiry and paid billing.
+5. Housekeeping, `RELEASE-OPT-01`, backlog reconciliation and Release B scope lock.
+
+**Historical erasures** stay unauthorized until shop 59's genuine erasure is verified and accepted, the
+evidence is encrypted off the machine, the external erasure register exists and each shop has its own
+manifest and owner authorization. Order: 24, then 14, then 15.

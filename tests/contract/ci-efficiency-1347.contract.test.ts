@@ -1,18 +1,31 @@
 // CI continuity contract: protect the existing regression inventory and safety
 // boundaries while allowing the ratified architecture to reorganize steps.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 const yaml = require('js-yaml');
 const root = path.resolve(__dirname, '../..');
 const workflow = (name: string) => yaml.load(fs.readFileSync(path.join(root, '.github/workflows', name), 'utf8'));
 const security = workflow('ci-security.yml');
 const ui = workflow('ci-ui-modules.yml');
-const full = security.jobs['rls-security'];
-const inventory = JSON.parse(fs.readFileSync(path.join(root, 'scripts/ci/db-regression-targets.json'), 'utf8')).certificationInventory;
-const metadata = JSON.parse(fs.readFileSync(path.join(root, 'scripts/ci/db-regression-targets.json'), 'utf8')).certificationMetadata;
+const registry = JSON.parse(fs.readFileSync(path.join(root, 'scripts/ci/db-regression-targets.json'), 'utf8'));
+const { certificationInventory: inventory, certificationMetadata: metadata } = registry;
+// Milestone A: the registry owns which jobs together are the full regression.
+const groups: Record<string, string[]> = registry.regressionGroups ?? {};
+const groupNames = Object.keys(groups);
+const groupJobs = groupNames.map((name) => security.jobs[name]);
+const LIVE_RLS = 'Run live RLS and endpoint regressions';
 const targeted = security.jobs['targeted-regression'];
 const step = (job: any, name: string) => job.steps.find((s: any) => s.name === name);
+const grouped = (name: string) => groupJobs.flatMap((job) => job.steps.filter((s: any) => s.name === name));
+const groupedStep = (name: string) => grouped(name)[0];
+// GitHub expression semantics for `needs.<job>.result == '…' && … || …`.
+const evaluate = (expression: string, results: Record<string, string>) => {
+  const body = expression.replace(/^\$\{\{\s*|\s*\}\}$/g, '')
+    .replace(/needs\.([\w-]+)\.result/g, (_, job) => JSON.stringify(results[job] ?? ''));
+  return Function(`return (${body});`)();
+};
 
 // L2.10 fail-fast policy: after live RLS, a step runs only while every earlier
 // step succeeded (success()) AND the live-RLS prerequisite passed. Never
@@ -51,27 +64,48 @@ const mandatory = [
 ];
 
 describe('full regression inventory and isolation', () => {
-  jest.setTimeout(30000);
+  jest.setTimeout(60000);
   it('keeps every baseline suite in comprehensive execution', () => {
     for (const name of mandatory) {
-      const found = full.steps.filter((s: any) => s.name === name);
-      expect(found).toHaveLength(1);
-      expect(found[0].run).toBeTruthy();
-      expect(found[0]['continue-on-error']).toBeUndefined();
-      if (mandatory.indexOf(name) > mandatory.indexOf('Run live RLS and endpoint regressions')) {
-        expect(found[0].if).toBe(FAIL_FAST_IF);
-      } else expect(found[0].if).toBeUndefined();
+      const found = grouped(name);
+      // Live RLS is every group's prerequisite; every other step runs exactly once.
+      expect([name, found.length]).toEqual([name, name === LIVE_RLS ? groupNames.length : 1]);
+      for (const entry of found) {
+        expect(entry.run).toBeTruthy();
+        expect(entry['continue-on-error']).toBeUndefined();
+        if (mandatory.indexOf(name) > mandatory.indexOf(LIVE_RLS)) expect(entry.if).toBe(FAIL_FAST_IF);
+        else expect(entry.if).toBeUndefined();
+      }
     }
-    const releaseA = step(full, 'Run Release A LSU compatibility regressions').run;
+    const releaseA = groupedStep('Run Release A LSU compatibility regressions').run;
     for (const file of ['bulk-unit-label-issuance-l2.test.ts', 'pick-location-truth-01.test.ts',
       'pick-quantity-custody-001.test.ts', 'pick-actionable-id-001.test.ts',
       'pick-line-items-sku-001.test.ts', 'pick-unit-lineage.test.ts',
       'pack-lsu-enforcement-01.test.ts', 'free-stow-concurrency.rc02.test.ts']) {
       expect(releaseA).toContain(file);
     }
-    expect(step(full, 'Run static RLS gates').run).toContain('npm run check:rls -w apps/backend');
-    expect(step(full, 'Run static RLS gates').run).toContain('npm run test:rls-boundary -w apps/backend');
-    expect(step(full, 'Run live RLS and endpoint regressions').run).toContain('npm run test:rls-live -w apps/backend');
+    expect(groupedStep('Run static RLS gates').run).toContain('npm run check:rls -w apps/backend');
+    expect(groupedStep('Run static RLS gates').run).toContain('npm run test:rls-boundary -w apps/backend');
+    for (const live of grouped(LIVE_RLS)) expect(live.run).toContain('npm run test:rls-live -w apps/backend');
+  });
+
+  it('registers exactly the regression groups the workflow runs, with the same trigger and runner', () => {
+    expect(groupNames).toEqual(['rls-security', 'regression-receiving', 'regression-floor-execution', 'regression-fulfilment']);
+    const reference = security.jobs['rls-security'];
+    for (const name of groupNames) {
+      const job = security.jobs[name];
+      const regressions = job.steps.map((s: any) => s.name).filter((n: string) => mandatory.includes(n));
+      expect([name, regressions]).toEqual([name, groups[name]]);
+      expect(groups[name]).toContain(LIVE_RLS);
+      expect(groups[name].length).toBeGreaterThan(1);
+      expect(job.name).toBeUndefined();
+      for (const key of ['needs', 'if', 'runs-on', 'services', 'env']) expect(job[key]).toEqual(reference[key]);
+      expect(job.strategy).toBeUndefined();
+      expect(job['continue-on-error']).toBeUndefined();
+    }
+    // A job holding certification steps outside the registry would escape every gate.
+    const holders = Object.entries<any>(security.jobs).filter(([, job]) => job.steps.some((s: any) => mandatory.includes(s.name)));
+    expect(holders.map(([name]) => name).sort()).toEqual([...groupNames].sort());
   });
 
   it('resolves every certification step to the registered test inventory', () => {
@@ -83,7 +117,7 @@ describe('full regression inventory and isolation', () => {
         fixtureDependencies: expect.any(Array), releaseApplicable: true });
     }
     for (const [name, checks] of Object.entries<any[]>(inventory)) {
-      const run = String(step(full, name).run).replace(/\s+/g, ' ');
+      const run = String(groupedStep(name).run).replace(/\s+/g, ' ');
       const patterns = [...run.matchAll(/--testPathPatterns\s+(?:'([^']+)'|"([^"]+)"|([^\s]+))/g)]
         .map((match) => match[1] || match[2] || match[3]);
       const testChecks = checks.filter((check) => check.tests);
@@ -111,18 +145,23 @@ describe('full regression inventory and isolation', () => {
   });
 
   it('fails fast after the first failed regression while preserving cleanup, measurement and certification', () => {
-    const liveIndex = full.steps.findIndex((s: any) => s.id === 'live-rls');
-    expect(liveIndex).toBeGreaterThan(-1);
-    expect(full.steps[liveIndex]['continue-on-error']).toBeUndefined();
-    const after = full.steps.slice(liveIndex + 1);
-    const gated = after.filter((s: any) => s.if === FAIL_FAST_IF);
-    expect(gated).toHaveLength(22);
-    for (const s of after) {
-      if (s.if === FAIL_FAST_IF) continue;
-      // The only unconditional step after live RLS is network restoration.
-      expect([s.name, s.if]).toEqual(['Restore runner network', 'always()']);
+    let gatedSteps = 0;
+    for (const job of groupJobs) {
+      const liveIndex = job.steps.findIndex((s: any) => s.id === 'live-rls');
+      expect(liveIndex).toBeGreaterThan(-1);
+      expect(job.steps[liveIndex]['continue-on-error']).toBeUndefined();
+      const after = job.steps.slice(liveIndex + 1);
+      const gated = after.filter((s: any) => s.if === FAIL_FAST_IF);
+      expect(gated.length).toBeGreaterThan(0);
+      gatedSteps += gated.length;
+      for (const s of after) {
+        if (s.if === FAIL_FAST_IF) continue;
+        // The only unconditional step after live RLS is network restoration.
+        expect([s.name, s.if]).toEqual(['Restore runner network', 'always()']);
+      }
+      for (const s of job.steps) expect(s['continue-on-error']).toBeUndefined();
     }
-    for (const s of full.steps) expect(s['continue-on-error']).toBeUndefined();
+    expect(gatedSteps).toBe(22);
     // No workflow may continue regression execution after a failure.
     const dir = path.join(root, '.github/workflows');
     for (const file of fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))) {
@@ -141,8 +180,67 @@ describe('full regression inventory and isolation', () => {
     expect(String(step(gate, 'Require every selected result').run)).toContain('"$FULL_RESULT" != success');
   });
 
+  // Jobs are independent: one group's failure never cancels or skips another.
+  it('makes every gate wait for and refuse any group that did not succeed', () => {
+    for (const [job, name] of [['development-gate', 'Require every selected result'],
+      ['release-certification', 'Require complete exact-run verification']] as const) {
+      expect(security.jobs[job].needs).toEqual(expect.arrayContaining(groupNames));
+      const expression = step(security.jobs[job], name).env.FULL_RESULT;
+      const passed = Object.fromEntries(groupNames.map((group) => [group, 'success']));
+      expect(evaluate(expression, passed)).toBe('success');
+      for (const group of groupNames) {
+        for (const result of ['failure', 'cancelled', 'skipped', '']) {
+          expect([job, group, result, evaluate(expression, { ...passed, [group]: result })])
+            .not.toEqual([job, group, result, 'success']);
+        }
+      }
+    }
+    expect(security.jobs['sweep-measurement'].needs).toEqual(expect.arrayContaining(groupNames));
+    for (const group of groupNames) expect(security.jobs[group].needs).toBe('impact-scope');
+  });
+
+  it('accounts for earlier attempts before any development, certification or UI verdict', () => {
+    for (const [job, verdict] of [[security.jobs['development-gate'], 'Require every selected result'],
+      [security.jobs['release-certification'], 'Require complete exact-run verification'],
+      [ui.jobs['validate-modules'], 'Classify UI and contract impact']] as const) {
+      const names = job.steps.map((s: any) => s.name);
+      const history = step(job, 'Require accountable attempt history');
+      expect(history).toBeDefined();
+      expect(history.if).toBeUndefined();
+      expect(history['continue-on-error']).toBeUndefined();
+      expect(history.run).toBe('node scripts/ci/release-gate.js --attempt-history');
+      expect(names.indexOf('Require accountable attempt history')).toBeLessThan(names.indexOf(verdict));
+      expect(job.permissions).toMatchObject({ actions: 'read', checks: 'read', contents: 'read' });
+    }
+  });
+
+  // REVIEW-01 F4: the deployment gate applies the retry rule, so it must be able to
+  // read job annotations. It gains nothing else; the deploy job is unchanged.
+  it('grants every evidence reader exactly the read access the retry rule needs', () => {
+    const deploy = workflow('fly-deploy.yml');
+    const readers = [security.jobs['impact-scope'], security.jobs['development-gate'], security.jobs['release-certification'],
+      ui.jobs['validate-modules'], deploy.jobs['release-gate']];
+    for (const job of readers) expect(job.permissions).toEqual({ actions: 'read', checks: 'read', contents: 'read' });
+    expect(deploy.permissions).toBeUndefined();
+    expect(deploy.jobs['migrate-and-deploy'].permissions).toBeUndefined();
+  });
+
+  // REVIEW-01 F5: measurement always runs, so a failed checkout must not make it a second failure.
+  it('reports measurement as unavailable instead of failing when the checkout is missing', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-measure-contract-'));
+    try {
+      for (const name of ['development-gate', 'release-certification']) {
+        const { run } = step(security.jobs[name], 'Measure CI execution');
+        const measure = (cwd: string) => spawnSync('bash', ['-e', '-c', run], { cwd, encoding: 'utf8', env: { PATH: process.env.PATH } as any });
+        const missing = measure(directory);
+        expect([name, missing.status, missing.stdout]).toEqual([name, 0, expect.stringContaining('CI_MEASUREMENT_UNAVAILABLE reason=checkout')]);
+        expect(measure(root).stderr).toContain('CI_MEASUREMENT_UNAVAILABLE');
+      }
+    } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+  });
+
   it('keeps disposable PostgreSQL, restricted roles, network isolation and cleanup', () => {
-    for (const job of [full, security.jobs['opening-inventory-cutover'], targeted]) {
+    for (const job of [...groupJobs, security.jobs['opening-inventory-cutover'], targeted]) {
       expect(job.services.postgres.image).toBe('postgres:16');
       expect(job.services.postgres.options).toContain('--tmpfs /var/lib/postgresql/data');
       expect(job.services.postgres.options).toContain('synchroflow.disposable-test=1');

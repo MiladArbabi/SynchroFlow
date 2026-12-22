@@ -187,6 +187,8 @@ npm run seed -w api      # Seed test data
 
 ## 🤝 Contributing
 
+**Engineers and agents: start with the [agent operating instructions](docs/agent_directives/agent_operation_guidelines.md) and the [engineering workflow](docs/agent_directives/engineering_workflow.md).** For product and UX work, also read the [product design principles](docs/agent_directives/product_design_principles.md).
+
 We're building the future of commerce operations together. Our development process:
 
 - **Feature Specification** - Start with 4 C's framework (Context, Causation, Clear Path, Closed Loop)

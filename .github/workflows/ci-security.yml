@@ -47,6 +47,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read
+      checks: read
       contents: read
     outputs:
       mode: ${{ steps.select.outputs.mode }}
@@ -64,9 +65,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ci/impact-selection.js
 
+  # GH-1347 Milestone A — the comprehensive regression inventory runs as four
+  # independent jobs. Each has its own runner, disposable PostgreSQL cluster,
+  # restricted roles and network namespace, repeats the full setup, migrations
+  # and live RLS prerequisite, and fails fast internally; the others still
+  # finish, and a failed group can be retried alone. The registry's
+  # regressionGroups is canonical: every gate requires every group.
   rls-security:
     needs: impact-scope
-    if: needs.impact-scope.outputs.mode == 'full' && (github.event_name != 'workflow_dispatch' || (inputs.suite != 'cutover' && inputs.suite != 'targeted'))
+    if: &full-verification needs.impact-scope.outputs.mode == 'full' && (github.event_name != 'workflow_dispatch' || (inputs.suite != 'cutover' && inputs.suite != 'targeted'))
     runs-on: ubuntu-latest
     services: &disposable-postgres
       postgres:
@@ -233,7 +240,8 @@ jobs:
         shell: *isolated-db-shell
         run: npm run migrate -w apps/backend
 
-      - name: Run live RLS and endpoint regressions
+      - &live-rls
+        name: Run live RLS and endpoint regressions
         id: live-rls
         shell: *isolated-db-shell
         env:
@@ -242,55 +250,6 @@ jobs:
           MIGRATION_DATABASE_URL: postgresql://sf_user:sf_pass@127.0.0.1:5432/synchroflow_db
           APP_DATABASE_URL: postgresql://sf_app:sf_app_pass@127.0.0.1:5432/synchroflow_db
         run: npm run test:rls-live -w apps/backend
-
-      # FRESH-INSTALL-04 — functional Shopify-review regression, not an RLS/
-      # security test.
-      #
-      # Walks the reviewer's path: HMAC install -> seed -> lifecycle ladder ->
-      # POST /wms/batch/release, asserting 201 and reservation_hold movements at
-      # WH-{shopId}-ROOT. This is the endpoint that regressed during Shopify
-      # review (SHOP-REV-02).
-      #
-      # The preceding RLS checks, migration/release assertions, and live endpoint
-      # regressions use the job's normal CI database context where applicable.
-      # This functional regression is deliberately different: it runs through
-      # scripts/with-test-db.js (via `npm run test:integration`), which generates
-      # its own independent synchroflow_test_* database, migrates it, verifies it,
-      # and drops it. The functional test itself never uses synchroflow_db.
-      #
-      # Step-scoped roles: sf_app is the restricted runtime role (non-superuser,
-      # non-bypassrls) the harness verifies; sf_user is the migration/admin role
-      # that creates and drops the disposable DB. No db:reset / dev_seed /
-      # bin-rich tenant rebuild runs — the root-only fresh-install fixture stays
-      # owned by tests/integration/fresh-install-release-path.test.ts.
-      - name: Run fresh-install release path
-        if: success() && steps.live-rls.outcome == 'success'
-        shell: *isolated-db-shell
-        env:
-          PGUSER: sf_app
-          PGPASSWORD: sf_app_pass
-          PGMIGRATION_USER: sf_user
-          PGMIGRATION_PASSWORD: sf_pass
-          # Synthetic, CI-only executor credential; valid only inside this
-          # job's disposable service cluster.
-          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
-        run: npm run test:integration -- --testPathPatterns fresh-install-release-path
-
-      # STOCK-SUPPLY-01: expected assertion RED until the approved F1/F2 fix.
-      # Reuse the existing service, isolation policy, roles and scratch-DB lifecycle.
-      - name: Run STOCK-SUPPLY-01 targeted purchasing regressions
-        if: success() && steps.live-rls.outcome == 'success'
-        shell: *isolated-db-shell
-        env:
-          PGUSER: sf_app
-          PGPASSWORD: sf_app_pass
-          PGMIGRATION_USER: sf_user
-          PGMIGRATION_PASSWORD: sf_pass
-          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
-        run: >-
-          npm run test:integration --
-          --testPathPatterns 'sourcing-targeted-contract|sourcing-worklist-contract|inventory-treatment-assist-contract'
-          --testNamePattern 'STOCK-SUPPLY-01'
 
       - name: Run GH-1242 locked-action runtime regression
         if: success() && steps.live-rls.outcome == 'success'
@@ -405,6 +364,108 @@ jobs:
           npm run test:integration -- --testPathPatterns 'gh1068-t3-reconnect-executor|gh1068-t3-reconnect-fresh-sync|gh1068-t3-reconnect-reset-auth-boundary|gh1068-t3b-durable-sync-dispatch|gh1068-t2-sync-status-races|gh979-shopify-disconnect|auth-tenant-01\.db|(tests/integration/auth/auth\-identity\-contract\.test\.ts|tests/integration/lifecycle/c1\-executor\-session\-scope\.test\.ts|tests/integration/members/founder\-analytics\.test\.ts|tests/integration/members/member\-activity\.test\.ts|tests/integration/members/member\-failure\-isolation\.test\.ts|tests/integration/members/member\-seat\-commercial\-enforcement\.test\.ts|tests/integration/shopify\-launch\-identity\-red\.test\.ts)$'
           npm run test:integration -- --testPathPatterns '(tests/integration/founder\-profile\-http\.test\.ts)$'
 
+      - name: Run Shopify privacy security contracts
+        if: success() && steps.live-rls.outcome == 'success'
+        shell: *isolated-db-shell
+        run: npx --no-install jest --selectProjects contract --runInBand --watchman=false --testPathPatterns 'tests/contract/(shopify-privacy-(ingress-1076|completion-command|historical-command)|gh979-0220-security-evolution|shopify-reconnect-provisioning)\.contract\.test\.ts$'
+
+      - name: Run Shopify privacy erased-worker regression
+        if: success() && steps.live-rls.outcome == 'success'
+        shell: *isolated-db-shell
+        run: npx --no-install jest --selectProjects backend-legacy --runInBand --watchman=false --testPathPatterns 'tests/unit/backend/workers/execution-privacy-erased-1076\.test\.ts$|(tests/unit/backend/alerts/notification\-eligibility\-1147\.test\.ts)$'
+
+      - name: Run Shopify privacy lifecycle and erasure integration
+        if: success() && steps.live-rls.outcome == 'success'
+        shell: *isolated-db-shell
+        env:
+          PGUSER: sf_app
+          PGPASSWORD: sf_app_pass
+          PGMIGRATION_USER: sf_user
+          PGMIGRATION_PASSWORD: sf_pass
+          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
+        # Separate harness calls isolate trial scans, 0281 round-trip and 0282 rollback evidence.
+        run: |
+          set -euo pipefail
+          npm run test:integration -- --testPathPatterns 'tests/integration/shopify/shopify-privacy-(m1|d03|m3|lifecycle|notification|completion|historical)-1076\.test\.ts$'
+          npm run test:integration -- --testPathPatterns '(tests/integration/auth/personal\-account\-erasure\-gh979\.test\.ts|tests/integration/shopify/admin\-uninstall\-privacy\-authority\.test\.ts|tests/integration/shopify/billing\-reinstall\-contract\.test\.ts|tests/integration/shopify/c1\-correction\-regression\.test\.ts|tests/integration/shopify/c1\-shop\-row\-serialization\.test\.ts|tests/integration/shopify/c1\-uninstall\-hold\-regression\.test\.ts|tests/integration/shopify/post\-erasure\-reinstall\.test\.ts)$'
+          npm run test:integration -- --testPathPatterns '(tests/integration/billing/f4\-trial\-expiry\-authority\.test\.ts|tests/integration/billing/f4\-trial\-reminder\-behavior\.test\.ts|tests/integration/billing/f4\-trial\-reminder\-red\.test\.ts|tests/integration/shopify/f4\-milestone\-lifecycle\.test\.ts|tests/integration/shopify/f4\-trial\-reminder\-shopify\.test\.ts)$'
+          npm run test:integration -- --testPathPatterns '(tests/integration/shopify/c2\-erasure\-interlock\.test\.ts)$'
+          npm run test:integration -- --testPathPatterns '(tests/integration/billing/f4\-milestone\-schema\.test\.ts)$'
+
+      - &restore-network
+        name: Restore runner network
+        if: always()
+        shell: bash
+        run: node scripts/ci/test-network-isolation.js teardown
+
+  # Install, purchasing, Receive, held units and Stow.
+  regression-receiving:
+    needs: impact-scope
+    if: *full-verification
+    runs-on: ubuntu-latest
+    services: *disposable-postgres
+    env: *harness-env
+    steps:
+      - *checkout
+      - *setup-node
+      - *install
+      - *generated-artifacts
+      - *build
+      - *block-egress
+      - *provision-roles
+      - *revoke-temp
+      - *migrate
+      - *live-rls
+
+      # FRESH-INSTALL-04 — functional Shopify-review regression, not an RLS/
+      # security test.
+      #
+      # Walks the reviewer's path: HMAC install -> seed -> lifecycle ladder ->
+      # POST /wms/batch/release, asserting 201 and reservation_hold movements at
+      # WH-{shopId}-ROOT. This is the endpoint that regressed during Shopify
+      # review (SHOP-REV-02).
+      #
+      # The preceding RLS checks, migration/release assertions, and live endpoint
+      # regressions use the job's normal CI database context where applicable.
+      # This functional regression is deliberately different: it runs through
+      # scripts/with-test-db.js (via `npm run test:integration`), which generates
+      # its own independent synchroflow_test_* database, migrates it, verifies it,
+      # and drops it. The functional test itself never uses synchroflow_db.
+      #
+      # Step-scoped roles: sf_app is the restricted runtime role (non-superuser,
+      # non-bypassrls) the harness verifies; sf_user is the migration/admin role
+      # that creates and drops the disposable DB. No db:reset / dev_seed /
+      # bin-rich tenant rebuild runs — the root-only fresh-install fixture stays
+      # owned by tests/integration/fresh-install-release-path.test.ts.
+      - name: Run fresh-install release path
+        if: success() && steps.live-rls.outcome == 'success'
+        shell: *isolated-db-shell
+        env:
+          PGUSER: sf_app
+          PGPASSWORD: sf_app_pass
+          PGMIGRATION_USER: sf_user
+          PGMIGRATION_PASSWORD: sf_pass
+          # Synthetic, CI-only executor credential; valid only inside this
+          # job's disposable service cluster.
+          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
+        run: npm run test:integration -- --testPathPatterns fresh-install-release-path
+
+      # STOCK-SUPPLY-01: expected assertion RED until the approved F1/F2 fix.
+      # Reuse the existing service, isolation policy, roles and scratch-DB lifecycle.
+      - name: Run STOCK-SUPPLY-01 targeted purchasing regressions
+        if: success() && steps.live-rls.outcome == 'success'
+        shell: *isolated-db-shell
+        env:
+          PGUSER: sf_app
+          PGPASSWORD: sf_app_pass
+          PGMIGRATION_USER: sf_user
+          PGMIGRATION_PASSWORD: sf_pass
+          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
+        run: >-
+          npm run test:integration --
+          --testPathPatterns 'sourcing-targeted-contract|sourcing-worklist-contract|inventory-treatment-assist-contract'
+          --testNamePattern 'STOCK-SUPPLY-01'
+
       # GH-1262 S1 purchasing regressions share this disposable-DB lifecycle
       # (INFRASTRUCTURE-REUSE-FIRST): PO creation depends on GH-1101 connection
       # truth, and GH-1109 guards the DB-owned po_number on the same writers.
@@ -454,31 +515,6 @@ jobs:
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
         run: npm run test:integration -- --testPathPatterns 'wms/receive-held-safety-s4-2|wms/receive-held-capture-s4-3|wms/receive-held-custody-close-s4-4b|wms/receive-held-grouped-custody-s4-4c|wms/receive-held-resolution-s4-5-i2|wms/receive-held-recovery-stow-s4-5-i3|wms/stow-placements-read-contract|wms/stow-assignment-claim-contract|wms/problem-center-v2-projection-s4-5-i5|wms/shopify-recovery-inventory-sync-i4\.discovery'
 
-      # GH-1305: isolated hierarchy, identity and migration verification.
-      - name: Run GH-1305 hierarchy and identity integration
-        if: success() && steps.live-rls.outcome == 'success'
-        shell: *isolated-db-shell
-        timeout-minutes: 20
-        env:
-          PGUSER: sf_app
-          PGPASSWORD: sf_app_pass
-          PGMIGRATION_USER: sf_user
-          PGMIGRATION_PASSWORD: sf_pass
-          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
-        run: npm run test:integration -- --testPathPatterns '(floor-planning/(location-hierarchy(-migration)?-1305|barcode-print)|wms/location-identity-1305)\.test\.ts$'
-
-      - name: Run Floor Planning S2A geometry integration
-        if: success() && steps.live-rls.outcome == 'success'
-        shell: *isolated-db-shell
-        timeout-minutes: 20
-        env:
-          PGUSER: sf_app
-          PGPASSWORD: sf_app_pass
-          PGMIGRATION_USER: sf_user
-          PGMIGRATION_PASSWORD: sf_pass
-          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
-        run: npm run test:integration -- --testPathPatterns 'floor-planning/(bulk-zone-actions|bulk-position-update|root-dimension-containment)\.test\.ts$'
-
       # SF-STOW-UX-REFINEMENT-01: Stow task barcode projection contract.
       - name: Run Stow barcode projection contract
         if: success() && steps.live-rls.outcome == 'success'
@@ -506,33 +542,29 @@ jobs:
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
         run: npm run test:integration -- --testPathPatterns 'wms/stow-location-capacity-s1\.test\.ts$|wms/problem-bin-quarantine\.test\.ts$|wms/problem-bin-visibility-recount-b-s1\.test\.ts$|wms/problem-bin-resolution-b-s2\.test\.ts$'
 
-      # Release A: focused LSU issuance and mixed-stock custody regressions.
-      # The canonical harness owns one disposable database and cleanup.
-      - name: Run Release A LSU compatibility regressions
-        if: success() && steps.live-rls.outcome == 'success'
-        shell: *isolated-db-shell
-        timeout-minutes: 30
-        env:
-          PGUSER: sf_app
-          PGPASSWORD: sf_app_pass
-          PGMIGRATION_USER: sf_user
-          PGMIGRATION_PASSWORD: sf_pass
-          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
-        run: >-
-          npm run test:integration -- --runTestsByPath
-          tests/integration/wms/bulk-unit-label-issuance-l2.test.ts
-          tests/integration/wms/pick-location-truth-01.test.ts
-          tests/integration/wms/pick-quantity-custody-001.test.ts
-          tests/integration/wms/pick-actionable-id-001.test.ts
-          tests/integration/wms/pick-line-items-sku-001.test.ts
-          tests/integration/wms/pick-unit-lineage.test.ts
-          tests/integration/wms/pack-lsu-enforcement-01.test.ts
-          tests/integration/wms/free-stow-concurrency.rc02.test.ts
+      - *restore-network
 
-      # SF-SHIP-OPERATIONS-S1-001: migration 0254 round-trip (down/up, rolled
-      # back). Its own disposable database: runtime S1 suites commit parcel
-      # evidence and must never share a database with the round-trip.
-      - name: Run Ship Operations S1 migration 0254 round-trip
+  # Locations, search, parcel runtime and warehouse execution.
+  regression-floor-execution:
+    needs: impact-scope
+    if: *full-verification
+    runs-on: ubuntu-latest
+    services: *disposable-postgres
+    env: *harness-env
+    steps:
+      - *checkout
+      - *setup-node
+      - *install
+      - *generated-artifacts
+      - *build
+      - *block-egress
+      - *provision-roles
+      - *revoke-temp
+      - *migrate
+      - *live-rls
+
+      # GH-1305: isolated hierarchy, identity and migration verification.
+      - name: Run GH-1305 hierarchy and identity integration
         if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
         timeout-minutes: 20
@@ -542,7 +574,19 @@ jobs:
           PGMIGRATION_USER: sf_user
           PGMIGRATION_PASSWORD: sf_pass
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
-        run: npm run test:integration -- --testPathPatterns 'migrations/pack-parcels-0254\.migration\.test\.ts$'
+        run: npm run test:integration -- --testPathPatterns '(floor-planning/(location-hierarchy(-migration)?-1305|barcode-print)|wms/location-identity-1305)\.test\.ts$'
+
+      - name: Run Floor Planning S2A geometry integration
+        if: success() && steps.live-rls.outcome == 'success'
+        shell: *isolated-db-shell
+        timeout-minutes: 20
+        env:
+          PGUSER: sf_app
+          PGPASSWORD: sf_app_pass
+          PGMIGRATION_USER: sf_user
+          PGMIGRATION_PASSWORD: sf_pass
+          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
+        run: npm run test:integration -- --testPathPatterns 'floor-planning/(bulk-zone-actions|bulk-position-update|root-dimension-containment)\.test\.ts$'
 
       # SF-SHIP-OPERATIONS-S1-001: parcel runtime, Pack lock order and the pure
       # generic re-verification decision (exact file; backend-legacy is not run
@@ -561,21 +605,6 @@ jobs:
           set -euo pipefail
           npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns 'tests/unit/backend/wms/pack-parcel-generic-reverification-s1\.test\.ts$'
           npm run test:integration -- --testPathPatterns 'wms/(pack-parcel-s1|pack-lock-order-p1-dl)\.test\.ts$'
-
-      - name: Run SMB merchant stress regressions
-        if: success() && steps.live-rls.outcome == 'success'
-        shell: *isolated-db-shell
-        timeout-minutes: 30
-        env:
-          PGUSER: sf_app
-          PGPASSWORD: sf_app_pass
-          PGMIGRATION_USER: sf_user
-          PGMIGRATION_PASSWORD: sf_pass
-          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
-        run: |
-          set -euo pipefail
-          npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns 'tests/unit/services/shopify/shopifyOrder(Agreements|AmendmentPlan|Snapshot)\.test\.ts$'
-          npm run test:integration -- --testPathPatterns '(wms/(pack-commercial-b1-order-metering|pack-recovery-certification|problem-bin-registration)|orders/inventory-outcome-attribution|overview/business-pulse-revenue-semantics|webhooks/webhook-redelivery-gh1224|shopify/order-update-receipt-recovery|shopify/order-updated-webhook-activation)\.test\.ts$|(tests/integration/shopify/order\-amendment\-commercial\-reconciliation\.test\.ts|tests/integration/shopify/order\-amendment\-follow\-up\.test\.ts|tests/integration/wms/order\-amendment\-after\-shipment\.test\.ts)$'
 
       - name: Run location and spatial integrity regressions
         if: success() && steps.live-rls.outcome == 'success'
@@ -622,39 +651,81 @@ jobs:
           npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns '(tests/unit/backend/wms/pack-exception-cycle-foundation\.test\.ts|tests/unit/backend/wms/problem-bin-quarantine-gate\.test\.ts|tests/unit/backend/wms/problem-bin-registration-boundaries\.test\.ts|tests/unit/backend/workers/registered-worker-lifecycle\.test\.ts)$'
           npm run test:integration -- --testPathPatterns '(tests/integration/wms/free-stow\.rc02\.test\.ts|tests/integration/wms/pack-ui-integration-001\.test\.ts|tests/integration/wms/recount-multi-location\.test\.ts|tests/integration/wms/shopify-recount-correction-dispatch-rc04\.test\.ts|tests/integration/wms/warehouse-role-boundaries-gh1222\.test\.ts|tests/integration/wms/opening-inventory-replay-lifecycle-s4a\.test\.ts|tests/integration/wms/recount-integrity-rc04\.test\.ts|tests/integration/wms/recount-operation-recovery-rc1330\.test\.ts)$'
 
-      - name: Run Shopify privacy security contracts
-        if: success() && steps.live-rls.outcome == 'success'
-        shell: *isolated-db-shell
-        run: npx --no-install jest --selectProjects contract --runInBand --watchman=false --testPathPatterns 'tests/contract/(shopify-privacy-(ingress-1076|completion-command)|gh979-0220-security-evolution|shopify-reconnect-provisioning)\.contract\.test\.ts$'
+      - *restore-network
 
-      - name: Run Shopify privacy erased-worker regression
-        if: success() && steps.live-rls.outcome == 'success'
-        shell: *isolated-db-shell
-        run: npx --no-install jest --selectProjects backend-legacy --runInBand --watchman=false --testPathPatterns 'tests/unit/backend/workers/execution-privacy-erased-1076\.test\.ts$|(tests/unit/backend/alerts/notification\-eligibility\-1147\.test\.ts)$'
+  # Pick to Pack custody, the 0254 round-trip and SMB merchant stress.
+  regression-fulfilment:
+    needs: impact-scope
+    if: *full-verification
+    runs-on: ubuntu-latest
+    services: *disposable-postgres
+    env: *harness-env
+    steps:
+      - *checkout
+      - *setup-node
+      - *install
+      - *generated-artifacts
+      - *build
+      - *block-egress
+      - *provision-roles
+      - *revoke-temp
+      - *migrate
+      - *live-rls
 
-      - name: Run Shopify privacy lifecycle and erasure integration
+      # Release A: focused LSU issuance and mixed-stock custody regressions.
+      # The canonical harness owns one disposable database and cleanup.
+      - name: Run Release A LSU compatibility regressions
         if: success() && steps.live-rls.outcome == 'success'
         shell: *isolated-db-shell
+        timeout-minutes: 30
         env:
           PGUSER: sf_app
           PGPASSWORD: sf_app_pass
           PGMIGRATION_USER: sf_user
           PGMIGRATION_PASSWORD: sf_pass
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
-        # Separate harness calls isolate trial scans, 0281 round-trip and 0282 rollback evidence.
+        run: >-
+          npm run test:integration -- --runTestsByPath
+          tests/integration/wms/bulk-unit-label-issuance-l2.test.ts
+          tests/integration/wms/pick-location-truth-01.test.ts
+          tests/integration/wms/pick-quantity-custody-001.test.ts
+          tests/integration/wms/pick-actionable-id-001.test.ts
+          tests/integration/wms/pick-line-items-sku-001.test.ts
+          tests/integration/wms/pick-unit-lineage.test.ts
+          tests/integration/wms/pack-lsu-enforcement-01.test.ts
+          tests/integration/wms/free-stow-concurrency.rc02.test.ts
+
+      # SF-SHIP-OPERATIONS-S1-001: migration 0254 round-trip (down/up, rolled
+      # back). Its own disposable database: runtime S1 suites commit parcel
+      # evidence and must never share a database with the round-trip.
+      - name: Run Ship Operations S1 migration 0254 round-trip
+        if: success() && steps.live-rls.outcome == 'success'
+        shell: *isolated-db-shell
+        timeout-minutes: 20
+        env:
+          PGUSER: sf_app
+          PGPASSWORD: sf_app_pass
+          PGMIGRATION_USER: sf_user
+          PGMIGRATION_PASSWORD: sf_pass
+          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
+        run: npm run test:integration -- --testPathPatterns 'migrations/pack-parcels-0254\.migration\.test\.ts$'
+
+      - name: Run SMB merchant stress regressions
+        if: success() && steps.live-rls.outcome == 'success'
+        shell: *isolated-db-shell
+        timeout-minutes: 30
+        env:
+          PGUSER: sf_app
+          PGPASSWORD: sf_app_pass
+          PGMIGRATION_USER: sf_user
+          PGMIGRATION_PASSWORD: sf_pass
+          SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
         run: |
           set -euo pipefail
-          npm run test:integration -- --testPathPatterns 'tests/integration/shopify/shopify-privacy-(m1|d03|m3|lifecycle|notification|completion)-1076\.test\.ts$'
-          npm run test:integration -- --testPathPatterns '(tests/integration/auth/personal\-account\-erasure\-gh979\.test\.ts|tests/integration/shopify/admin\-uninstall\-privacy\-authority\.test\.ts|tests/integration/shopify/billing\-reinstall\-contract\.test\.ts|tests/integration/shopify/c1\-correction\-regression\.test\.ts|tests/integration/shopify/c1\-shop\-row\-serialization\.test\.ts|tests/integration/shopify/c1\-uninstall\-hold\-regression\.test\.ts|tests/integration/shopify/post\-erasure\-reinstall\.test\.ts)$'
-          npm run test:integration -- --testPathPatterns '(tests/integration/billing/f4\-trial\-expiry\-authority\.test\.ts|tests/integration/billing/f4\-trial\-reminder\-behavior\.test\.ts|tests/integration/billing/f4\-trial\-reminder\-red\.test\.ts|tests/integration/shopify/f4\-milestone\-lifecycle\.test\.ts|tests/integration/shopify/f4\-trial\-reminder\-shopify\.test\.ts)$'
-          npm run test:integration -- --testPathPatterns '(tests/integration/shopify/c2\-erasure\-interlock\.test\.ts)$'
-          npm run test:integration -- --testPathPatterns '(tests/integration/billing/f4\-milestone\-schema\.test\.ts)$'
+          npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns 'tests/unit/services/shopify/shopifyOrder(Agreements|AmendmentPlan|Snapshot)\.test\.ts$'
+          npm run test:integration -- --testPathPatterns '(wms/(pack-commercial-b1-order-metering|pack-recovery-certification|problem-bin-registration)|orders/inventory-outcome-attribution|overview/business-pulse-revenue-semantics|webhooks/webhook-redelivery-gh1224|shopify/order-update-receipt-recovery|shopify/order-updated-webhook-activation)\.test\.ts$|(tests/integration/shopify/order\-amendment\-commercial\-reconciliation\.test\.ts|tests/integration/shopify/order\-amendment\-follow\-up\.test\.ts|tests/integration/wms/order\-amendment\-after\-shipment\.test\.ts)$'
 
-      - &restore-network
-        name: Restore runner network
-        if: always()
-        shell: bash
-        run: node scripts/ci/test-network-isolation.js teardown
+      - *restore-network
 
   # SF-CI-CUTOVER-ISOLATION-001 — opening-inventory cutover verification is its
   # own job. scripts/ci/cutover-impact.js selects it from the live import
@@ -728,8 +799,8 @@ jobs:
       # rollback guard treats as persisted evidence), so they run in their own
       # disposable database: never with the migration round-trip step and never
       # with the held-unit step. Holds the 10 behavioural opening-inventory
-      # cutover suites (the 4 cutover migration suites run in the rls-security
-      # job's migration round-trip step; 14 in total) and the
+      # cutover suites (the 4 cutover migration suites run in the
+      # regression-receiving job's migration round-trip step; 14 in total) and the
       # Stow push/credit regressions that bound I4's ordinary-Stow boundary.
       - name: Run S4-5 I4 cutover inclusion and opening inventory cutover regressions
         shell: *isolated-db-shell
@@ -795,18 +866,28 @@ jobs:
   development-gate:
     name: Development verification gate
     if: always() && (github.event_name == 'pull_request' || github.event_name == 'push')
-    needs: [impact-scope, rls-security, cutover-scope, opening-inventory-cutover, targeted-regression]
+    needs: [impact-scope, rls-security, regression-receiving, regression-floor-execution, regression-fulfilment, cutover-scope, opening-inventory-cutover, targeted-regression]
     runs-on: ubuntu-latest
     permissions:
       actions: read
+      checks: read
       contents: read
     steps:
       - uses: actions/checkout@v7
+      # A rerun is refused unless every earlier failure was demonstrably
+      # environmental; a regression failure needs a new commit.
+      - &attempt-history
+        name: Require accountable attempt history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/release-gate.js --attempt-history
       - name: Require every selected result
         env:
           MODE: ${{ needs.impact-scope.outputs.mode }}
           CLASSIFY_RESULT: ${{ needs.impact-scope.result }}
-          FULL_RESULT: ${{ needs.rls-security.result }}
+          # success only when every registered regression group succeeded.
+          FULL_RESULT: ${{ needs.rls-security.result == 'success' && needs.regression-receiving.result == 'success' && needs.regression-floor-execution.result == 'success' && needs.regression-fulfilment.result == 'success' && 'success' || 'incomplete' }}
+          GROUP_RESULTS: rls-security=${{ needs.rls-security.result }} regression-receiving=${{ needs.regression-receiving.result }} regression-floor-execution=${{ needs.regression-floor-execution.result }} regression-fulfilment=${{ needs.regression-fulfilment.result }}
           TARGETED_RESULT: ${{ needs.targeted-regression.result }}
           CUTOVER_SCOPE_RESULT: ${{ needs.cutover-scope.result }}
           CUTOVER_REQUIRED: ${{ needs.cutover-scope.outputs.required }}
@@ -815,6 +896,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "RESULTS mode=$MODE classify=$CLASSIFY_RESULT full=$FULL_RESULT targeted=$TARGETED_RESULT cutover_scope=$CUTOVER_SCOPE_RESULT cutover_required=$CUTOVER_REQUIRED cutover=$CUTOVER_RESULT"
+          echo "GROUPS $GROUP_RESULTS"
           echo "RUN=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           if [ "$CLASSIFY_RESULT" != success ] || [ "$CUTOVER_SCOPE_RESULT" != success ]; then
             echo 'Classification failed; inspect Classify development impact or cutover-scope logs.' >&2
@@ -822,7 +904,7 @@ jobs:
           fi
           case "$MODE" in
             full) if [ "$FULL_RESULT" != success ]; then
-                    echo 'Comprehensive development verification failed; rerun the named failed step on the tested SHA.' >&2; exit 1
+                    echo "Comprehensive development verification failed: $GROUP_RESULTS. Diagnose the failed group before any retry." >&2; exit 1
                   fi ;;
             targeted) if [ "$TARGETED_RESULT" != success ]; then
                         echo 'Targeted regression failed; use TARGETED_REPRODUCE from its log.' >&2; exit 1
@@ -846,19 +928,25 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/ci/measure-run.js
+          # Comparable benchmarks need the same workload (event and selection).
+          CI_WORKLOAD: ${{ github.event_name }}-${{ needs.impact-scope.outputs.mode }}
+        # Runs even when the checkout failed. Measurement is never a verdict, so
+        # it must not add a second failure that hides the real cause.
+        run: &measure |
+          if [ ! -f scripts/ci/measure-run.js ]; then
+            echo 'CI_MEASUREMENT_UNAVAILABLE reason=checkout'
+            exit 0
+          fi
+          node scripts/ci/measure-run.js || echo 'CI_MEASUREMENT_UNAVAILABLE reason=execution'
 
   release-ui:
     name: Comprehensive UI and contract verification
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.suite == 'certify')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 20.20.0
-          cache: npm
-      - run: npm ci --legacy-peer-deps
+      - *checkout
+      - *setup-node
+      - *install
       - run: npm run build:deps
       - run: npm run check:generated-artifacts
       - run: node scripts/validate-modules.js
@@ -868,23 +956,28 @@ jobs:
   release-certification:
     name: Comprehensive release certification
     if: always() && github.event_name == 'workflow_dispatch' && inputs.suite == 'certify'
-    needs: [impact-scope, rls-security, cutover-scope, opening-inventory-cutover, release-ui]
+    needs: [impact-scope, rls-security, regression-receiving, regression-floor-execution, regression-fulfilment, cutover-scope, opening-inventory-cutover, release-ui]
     runs-on: ubuntu-latest
     permissions:
       actions: read
+      checks: read
       contents: read
     steps:
       - uses: actions/checkout@v7
+      - *attempt-history
       - name: Require complete exact-run verification
         env:
           CLASSIFY_RESULT: ${{ needs.impact-scope.result }}
-          FULL_RESULT: ${{ needs.rls-security.result }}
+          # success only when every registered regression group succeeded.
+          FULL_RESULT: ${{ needs.rls-security.result == 'success' && needs.regression-receiving.result == 'success' && needs.regression-floor-execution.result == 'success' && needs.regression-fulfilment.result == 'success' && 'success' || 'incomplete' }}
+          GROUP_RESULTS: rls-security=${{ needs.rls-security.result }} regression-receiving=${{ needs.regression-receiving.result }} regression-floor-execution=${{ needs.regression-floor-execution.result }} regression-fulfilment=${{ needs.regression-fulfilment.result }}
           CUTOVER_SCOPE_RESULT: ${{ needs.cutover-scope.result }}
           CUTOVER_RESULT: ${{ needs.opening-inventory-cutover.result }}
           CUTOVER_REQUIRED: ${{ needs.cutover-scope.outputs.required }}
           UI_RESULT: ${{ needs.release-ui.result }}
         run: |
           set -euo pipefail
+          echo "GROUPS $GROUP_RESULTS"
           [ "$CLASSIFY_RESULT" = success ]
           [ "$FULL_RESULT" = success ]
           [ "$CUTOVER_SCOPE_RESULT" = success ]
@@ -896,12 +989,13 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/ci/measure-run.js
+          CI_WORKLOAD: certification
+        run: *measure
 
   sweep-measurement:
     name: Weekly sweep measurement
     if: always() && github.event_name == 'schedule'
-    needs: [rls-security, opening-inventory-cutover, release-ui]
+    needs: [rls-security, regression-receiving, regression-floor-execution, regression-fulfilment, opening-inventory-cutover, release-ui]
     runs-on: ubuntu-latest
     permissions:
       actions: read

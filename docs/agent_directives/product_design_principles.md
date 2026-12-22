@@ -1,10 +1,7 @@
 # Product Design Principles
 
-- **Version:** 1.0
-- **Status:** Owner-ratified
-- **Date:** 2026-12-04
-- **Authority:** Milad approved and ratified Product Design Principles v1.0 in `SF-PRODUCT-DESIGN-PRINCIPLES-001`, ATTEMPT 1.
-- **Ratified amendment:** Self-Service by Design approved by Milad in `SF-SELF-SERVICE-HELP-AUDIT-001`, ATTEMPT 1, on 2026-12-04.
+- **Version:** 1.1. **Accepted by the owner 2026-12-22, from the owner-ratified governance improvements.**
+- **Previous baseline:** v1.0, ratified by Milad 2026-12-04 (`SF-PRODUCT-DESIGN-PRINCIPLES-001`, `SF-SELF-SERVICE-HELP-AUDIT-001`), with the dated owner directions below.
 - **Scope:** Product workshops, material workflow and UX decisions, acceptance criteria and relevant verification across LaSyncro.
 - **Execution governance:** [Engineering workflow](engineering_workflow.md) and [agent operation guidelines](agent_operation_guidelines.md) retain their authority over execution, safety, evidence and approvals. This directive supplies the product design criteria; it grants no implementation or release authorization.
 
@@ -42,10 +39,16 @@ Win the Shopify-first SMB warehouse market through exceptional ease of understan
 - Capture operational traceability automatically; avoid redundant operator inputs.
 - Show factual operational data and distinguish requested, dispatched, completed and physically confirmed actions.
 - Challenge every additional interaction against the needs of Shopify-first SMB operators.
-- Keep primary screens compact and scroll-free where practical; disclose detailed history through canonical contextual modals.
 
 Apply these rules within the existing workshop and acceptance criteria. They introduce no additional process gate.
 
+## Layout and presentation
+
+- **Symmetrical.** Align to the shared grid, with balanced columns, consistent spacing and equal treatment of equivalent elements.
+- **Clutter-free.** Show one primary action and only what the current task needs. Remove an element that does not support a decision or action.
+- **Preferably scroll-free.** Fit the primary task in the supported viewport where practical. Move detail and history into canonical contextual modals, not new pages or panels. Where content must scroll, give it one clear scroll owner and keep the primary action reachable.
+- **Responsive through existing patterns.** Reuse the established breakpoints and list/detail behaviour in the [modules UX playbook](../playbooks/modules-ux-playbook.md), including its surface-specific scrolling contracts.
+- **Accessibility takes precedence.** Never shrink text or targets, clip or hide content, or break zoom, keyboard, focus or screen-reader use to achieve symmetry or avoid scrolling.
 
 ## Binding rule — canonical component reuse
 
@@ -123,15 +126,11 @@ Simplicity MUST NEVER compromise inventory truth, authorization, security, relia
 
 Existing certified modules MUST NOT be automatically reopened to apply this directive. Reuse valid evidence and preserve accepted contracts. Track non-blocking UX improvements separately in GitHub within the authorized tracking scope; prioritize Shopify App Review and safe merchant functionality. A design improvement is not authority to expand the active issue, change source or initiate a new release.
 
-## Owner directive — Operational freedom
+## Operational freedom and merchant-facing restrictions
 
-Ratified: 2026-12-11.
+Owner directives ratified 2026-12-11.
 
-Design for actual SMB warehouse practices. Do not require merchants
-to reorganize their physical operations around technical abstractions.
-
-Mixed-variant storage is supported. Digital unit identity uncertainty
-must not automatically invalidate known variant, location and quantity.
-
-Every merchant-facing restriction requires explicit justification
-and owner approval of its operational consequences.
+- Design for actual SMB warehouse practices. Do not require merchants to reorganize their physical operations around technical abstractions.
+- Mixed-variant storage is supported. Digital unit identity uncertainty must not automatically invalidate known variant, location and quantity.
+- Technical safeguards must not silently become business requirements. Before introducing a merchant-facing restriction, disclose its operational impact, the concrete risk and less restrictive alternatives, and obtain owner approval.
+- Challenge existing restrictions that obstruct normal workflows, while preserving legitimate security, custody and data-integrity safeguards.
