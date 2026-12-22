@@ -146,7 +146,8 @@ describe('CI efficiency v2 safety contract', () => {
     // RC2: a fixture whose every full-mode importer is registered selects those targets.
     ['tests/integration/lifecycle/shopify-sync-authority.fixture.ts', 'targeted'],
     ['scripts/ci/impact-selection.js', 'full'],
-    ['docs/blueprints/ci_cd_decision_contract.md', 'full'],
+    // Milestone A: the contract job owns CI policy and agent instructions (asserted below).
+    ['docs/blueprints/ci_cd_decision_contract.md', 'none'],
     ['docs/help.md', 'none'],
     ['apps/marketing/src/page.tsx', 'none'],
   ])('classifies %s conservatively', (file, mode) => {
@@ -186,17 +187,23 @@ describe('CI efficiency v2 safety contract', () => {
     expect(() => classifyRange('', 'a'.repeat(40))).toThrow();
   });
 
+  // GitHub lists every job of the workflow in each attempt.
+  const securityJobs = (gate: any) => {
+    const names: string[] = require('../../scripts/ci/release-gate.js').WORKFLOW_JOBS['.github/workflows/ci-security.yml'];
+    return { total_count: names.length, jobs: names.map((name) => name === gate.name ? gate : { name, run_attempt: 1, conclusion: 'skipped', steps: [] }) };
+  };
+
   it('reuses only a successful ancestor check from an earlier run', async () => {
     const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
     const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url: any) => ({
       ok: true,
       json: async () => String(url).includes('/runs?')
         ? { workflow_runs: [
-          { id: 8, head_sha: head, status: 'completed', event: 'push' },
-          { id: 7, head_sha: head, status: 'completed', event: 'push' },
+          { id: 8, head_sha: head, status: 'completed', event: 'push', run_attempt: 1, path: '.github/workflows/ci-security.yml', conclusion: 'success' },
+          { id: 7, head_sha: head, status: 'completed', event: 'push', run_attempt: 1, path: '.github/workflows/ci-security.yml' },
         ] }
-        : { jobs: [{ name: 'Development verification gate', conclusion: String(url).includes('/8/') ? 'success' : 'failure',
-          steps: [{ name: 'Require every selected result', conclusion: 'success' }] }] },
+        : securityJobs({ name: 'Development verification gate', run_attempt: 1, conclusion: String(url).includes('/8/') ? 'success' : 'failure',
+          steps: [{ name: 'Require every selected result', conclusion: 'success' }] }),
     } as any));
     try {
       await expect(lastSuccessfulCheckSha('owner/repo', 'token', head, 9,
@@ -210,16 +217,58 @@ describe('CI efficiency v2 safety contract', () => {
       ok: true,
       json: async () => String(url).includes('/runs?')
         ? { workflow_runs: [
-          { id: 8, head_sha: head, status: 'completed', event: 'push' },
-          { id: 7, head_sha: head, status: 'completed', event: 'push' },
+          { id: 8, head_sha: head, status: 'completed', event: 'push', run_attempt: 1, path: '.github/workflows/ci-security.yml', conclusion: 'failure' },
+          { id: 7, head_sha: head, status: 'completed', event: 'push', run_attempt: 1, path: '.github/workflows/ci-security.yml' },
         ] }
-        : { jobs: [{ name: 'Development verification gate', conclusion: String(url).includes('/8/') ? 'failure' : 'success',
-          steps: [{ name: 'Require every selected result', conclusion: 'success' }] }] },
+        : securityJobs({ name: 'Development verification gate', run_attempt: 1, conclusion: String(url).includes('/8/') ? 'failure' : 'success',
+          steps: [{ name: 'Require every selected result', conclusion: 'success' }] }),
     } as any));
     try {
       await expect(lastSuccessfulCheckSha('owner/repo', 'token', head, 9,
         'ci-security.yml', 'Development verification gate')).rejects.toThrow('unresolved');
     } finally { fetchMock.mockRestore(); }
+  });
+
+  it('never uses a green rerun of a failed check as a verified base', async () => {
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+    const attempt = (run_attempt: number, conclusion: string) => ({ id: run_attempt, name: 'validate-modules', run_attempt, conclusion,
+      steps: [{ name: 'Run frontend regressions', conclusion }] });
+    const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url: any) => ({
+      ok: true, text: async () => '',
+      json: async () => String(url).includes('/runs?')
+        ? { workflow_runs: [{ id: 8, head_sha: head, status: 'completed', event: 'push', run_attempt: 2, path: '.github/workflows/ci-ui-modules.yml', conclusion: 'success' }] }
+        : String(url).includes('/attempts/') ? { status: 'completed', conclusion: 'failure' }
+        : { total_count: 2, jobs: [attempt(2, 'success'), attempt(1, 'failure')] },
+    } as any));
+    try {
+      await expect(lastSuccessfulCheckSha('owner/repo', 'token', head, 9, 'ci-ui-modules.yml', 'validate-modules'))
+        .rejects.toThrow('unresolved');
+    } finally { fetchMock.mockRestore(); }
+  });
+
+  // A reused or not-applicable main check skips its conditional steps. It stays
+  // a valid base only when its verdict step accounted for them.
+  it('accepts a main UI check with skipped steps only through its verdict', async () => {
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+    const { UI_EVIDENCE } = require('../../scripts/ci/ui-impact.js');
+    const check = async (steps: any[], conclusion = 'success') => {
+      const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url: any) => ({
+        ok: true, json: async () => String(url).includes('/runs?')
+          ? { workflow_runs: [{ id: 8, head_sha: head, status: 'completed', event: 'push', run_attempt: 1, path: '.github/workflows/ci-ui-modules.yml', conclusion }] }
+          : { total_count: 1, jobs: [{ id: 1, name: 'validate-modules', run_attempt: 1, conclusion: 'success', steps }] },
+      } as any));
+      try {
+        return await lastSuccessfulCheckSha('owner/repo', 'token', head, 9, 'ci-ui-modules.yml', 'validate-modules', UI_EVIDENCE.complete);
+      } catch { return null; } finally { fetchMock.mockRestore(); }
+    };
+    const skipped = { name: 'Run frontend regressions', conclusion: 'skipped' };
+    const verdict = { name: 'Require selected UI verification', conclusion: 'success' };
+    expect(await check([skipped, verdict])).toBe(head);
+    expect(await check([skipped])).toBeNull();
+    // REVIEW-01 F2: GitHub's run result must agree with the listed jobs.
+    expect(await check([skipped, verdict], 'failure')).toBeNull();
+    expect(await check([{ name: 'Classify UI and contract impact', conclusion: 'skipped' }, verdict])).toBeNull();
+    expect(await check([{ name: 'Run frontend regressions', conclusion: 'success' }])).toBe(head);
   });
 
   it('keeps stable development gate outcomes and full weekly sweeps', () => {
@@ -240,6 +289,10 @@ describe('CI efficiency v2 safety contract', () => {
     expect(classifyUi(['apps/frontend/src/App.tsx'])).toMatchObject({ contract: true, frontend: true });
     expect(classifyUi(['scripts/ci/ui-impact.js'])).toMatchObject({ contract: true, frontend: true });
     expect(classifyUi(['unknown/file'])).toMatchObject({ contract: true, frontend: true });
+    for (const file of ['docs/blueprints/ci_cd_decision_contract.md', 'docs/agent_directives/engineering_workflow.md',
+      'docs/agent_directives/agent_operation_guidelines.md', 'AGENTS.md', 'CLAUDE.md']) {
+      expect([file, classifyUi([file])]).toMatchObject([file, { contract: true, frontend: false }]);
+    }
   });
 
   it('keeps production dispatch SHA-bound, manual and post-deploy verified', () => {
@@ -327,18 +380,29 @@ exit 2
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   });
 
-  it('calculates runner time from completed jobs and fails on truncated metadata', async () => {
-    const fetcher = async (url: string) => ({ ok: true, json: async () => url.endsWith('/jobs?filter=latest&per_page=100')
-      ? { total_count: 2, jobs: [
-        { started_at: '2026-12-12T10:00:00Z', completed_at: '2026-12-12T10:03:00Z' },
-        { started_at: '2026-12-12T10:01:00Z', completed_at: '2026-12-12T10:06:00Z' },
-      ] } : { created_at: '2026-12-12T10:00:00Z' } });
-    const result = await measure({ repository: 'owner/repo', runId: '123', token: 'test', fetcher });
-    expect(result.runnerMinutes).toBe(8);
-    expect(result.measuredJobs).toBe(2);
+  it('measures elapsed, runner, setup, retry and critical-path time separately', async () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 11, 12, 10, minute)).toISOString();
+    const steps = (from: number, setup: number, to: number) => [
+      { name: 'Install dependencies', started_at: at(from), completed_at: at(from + setup) },
+      { name: 'Run live RLS and endpoint regressions', started_at: at(from + setup), completed_at: at(to) }];
+    const jobs = [
+      { name: 'rls-security', run_attempt: 1, started_at: at(1), completed_at: at(11), steps: steps(1, 3, 11) },
+      { name: 'regression-receiving', run_attempt: 1, started_at: at(1), completed_at: at(6), steps: steps(1, 2, 6) },
+      // Attempt 2 re-executes one job and carries the other over with its original times.
+      { name: 'rls-security', run_attempt: 2, started_at: at(1), completed_at: at(11), steps: steps(1, 3, 11) },
+      { name: 'regression-receiving', run_attempt: 2, started_at: at(20), completed_at: at(28), steps: steps(20, 2, 28) },
+      { name: 'Development verification gate', run_attempt: 2, started_at: at(28), completed_at: null, steps: [] },
+    ];
+    const urls: string[] = [];
+    const fetcher = async (url: string) => { urls.push(url); return { ok: true, json: async () => url.includes('/jobs?')
+      ? { total_count: jobs.length, jobs } : { created_at: at(0), run_attempt: 2 } }; };
+    const result = await measure({ repository: 'owner/repo', runId: '123', token: 'test', fetcher, now: Date.UTC(2026, 11, 12, 10, 30) });
+    expect(urls.some((url) => url.includes('filter=all'))).toBe(true);
+    expect(result).toMatchObject({ runnerMinutes: 23, retryMinutes: 8, setupMinutes: 7, elapsedMinutes: 30,
+      criticalJob: 'rls-security', criticalMinutes: 10, measuredJobs: 3, attempts: 2 });
     await expect(measure({ repository: 'owner/repo', runId: '123', token: 'test',
       fetcher: async (url: string) => ({ ok: true, json: async () => url.includes('/jobs?')
-        ? { total_count: 2, jobs: [] } : { created_at: '2026-12-12T10:00:00Z' } }),
-    })).rejects.toThrow('job list truncated');
+        ? { total_count: 2, jobs: [] } : { created_at: at(0), run_attempt: 1 } }),
+    })).rejects.toThrow('truncated');
   });
 });

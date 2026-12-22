@@ -93,7 +93,7 @@ describe('test namespace independent admission', () => {
   });
 });
 
-describe('both CI jobs retain isolated database coverage', () => {
+describe('every CI database job retains isolated database coverage', () => {
   const workflow = require('js-yaml').load(fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/ci-security.yml'), 'utf8'));
   const expectedGeneral = [
     'Provision reconnect executor/owner roles before migrations',
@@ -117,8 +117,19 @@ describe('both CI jobs retain isolated database coverage', () => {
     'Run Shopify privacy erased-worker regression',
     'Run Shopify privacy lifecycle and erasure integration',
   ];
+  // Milestone A: every group repeats the four database prerequisites, then runs its share.
+  const { regressionGroups = {} } = require('../../scripts/ci/db-regression-targets.json');
+  const prerequisites = expectedGeneral.slice(0, 4);
+  const share = (group: string) => expectedGeneral.slice(4).filter((name) => regressionGroups[group]?.includes(name));
+  const groups = ['rls-security', 'regression-receiving', 'regression-floor-execution', 'regression-fulfilment'];
+
+  it('splits the database regressions across the groups without loss or duplication', () => {
+    expect(Object.keys(regressionGroups)).toEqual(groups);
+    expect(groups.flatMap(share).sort()).toEqual(expectedGeneral.slice(4).sort());
+  });
+
   it.each([
-    ['rls-security', expectedGeneral],
+    ...groups.map((group) => [group, [...prerequisites, ...share(group)]] as [string, string[]]),
     ['opening-inventory-cutover', [...expectedGeneral.slice(0, 3), 'Run S4-5 I4 cutover inclusion and opening inventory cutover regressions']],
   ])('%s wraps every database phase and keeps cleanup outside the namespace', (job, names) => {
     const steps = workflow.jobs[job as string].steps;

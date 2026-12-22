@@ -7,6 +7,7 @@ const { loadAllowlist, parseTargets, runTargets, main } = require('../../scripts
 const workflow = require('js-yaml').load(
   fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/ci-security.yml'), 'utf8'));
 const allowlist = loadAllowlist();
+const { regressionGroups = {} } = require('../../scripts/ci/db-regression-targets.json');
 
 // Splits a step's `run` into argv per line (whitespace; single quotes group).
 function words(line: string) {
@@ -33,7 +34,7 @@ describe('allowlist is exactly a subset of comprehensive certification steps', (
 
   it.each(Object.entries(allowlist))('%s mirrors its certification step', (_, entry: any) => {
     const step = workflow.jobs[entry.job].steps.find((s: any) => s.name === entry.step);
-    expect(['rls-security', 'opening-inventory-cutover']).toContain(entry.job);
+    expect([...Object.keys(regressionGroups), 'opening-inventory-cutover']).toContain(entry.job);
     expect(step).toBeDefined();
     expect(entry.commands).toEqual(step.run.split('\n').map((l: string) => l.trim())
       .filter((line: string) => line && line !== 'set -euo pipefail').map(words));

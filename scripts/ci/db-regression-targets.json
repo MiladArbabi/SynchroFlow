@@ -139,7 +139,7 @@
     }
   },
   "impactPolicy": {
-    "_comment": "RC2 (#1360) development selection policy. A changed file matching alwaysFull selects the comprehensive security inventory: these inputs feed the command-only gates (static/live RLS), schema, request/auth boundary, shared packages or the verification machinery itself, which no targeted command proves. Other source, fixture and helper files are selected from the live static import closure of every full-mode suite (targets plus certificationInventory). The change stays targeted only when every reached suite belongs to a registered target; reaching a suite owned by a step without a target (security, credential, privacy, OAuth) or no suite at all selects full. uiOwned files that no backend suite imports are left to the UI workflow.",
+    "_comment": "RC2 (#1360) development selection policy. A changed file matching alwaysFull selects the comprehensive security inventory: these inputs feed the command-only gates (static/live RLS), schema, request/auth boundary, shared packages or the verification machinery itself, which no targeted command proves. Other source, fixture and helper files are selected from the live static import closure of every full-mode suite (targets plus certificationInventory). The change stays targeted only when every reached suite belongs to a registered target; reaching a suite owned by a step without a target (security, credential, privacy, OAuth) or no suite at all selects full. uiOwned files that no backend suite imports are left to the UI workflow. governance files are CI policy and agent instructions: the contract job verifies them (ci-impact-selection-rc2) and they select no database group.",
     "alwaysFull": [
       "^apps/backend/migrations/",
       "^apps/backend/src/(api|routes|middleware|bootstrap|security|config|db|scripts|cli)/",
@@ -160,6 +160,11 @@
     ],
     "uiOwned": [
       "^modules/[^/]+/src/ui/"
+    ],
+    "governance": [
+      "^docs/agent_directives/[^/]+\\.md$",
+      "^docs/blueprints/ci_cd_decision_contract\\.md$",
+      "^(AGENTS|CLAUDE)\\.md$"
     ],
     "commandGateEntries": {
       "Run static RLS gates": [
@@ -242,7 +247,7 @@
   },
   "targets": {
     "fresh-install": {
-      "job": "rls-security",
+      "job": "regression-receiving",
       "step": "Run fresh-install release path",
       "commands": [
         [
@@ -267,7 +272,7 @@
       "fixtureDependencies": []
     },
     "stock-supply-01": {
-      "job": "rls-security",
+      "job": "regression-receiving",
       "step": "Run STOCK-SUPPLY-01 targeted purchasing regressions",
       "commands": [
         [
@@ -414,7 +419,7 @@
       ]
     },
     "gh1101-purchasing-migrations": {
-      "job": "rls-security",
+      "job": "regression-receiving",
       "step": "Run GH-1101 connection truth, manual recovery and GH-1262 S1 purchasing regressions",
       "commands": [
         [
@@ -463,7 +468,7 @@
       "fixtureDependencies": []
     },
     "s4-2-held-unit": {
-      "job": "rls-security",
+      "job": "regression-receiving",
       "step": "Run S4-2 held-unit safety regressions",
       "commands": [
         [
@@ -499,7 +504,7 @@
       ]
     },
     "gh1305-hierarchy": {
-      "job": "rls-security",
+      "job": "regression-floor-execution",
       "step": "Run GH-1305 hierarchy and identity integration",
       "commands": [
         [
@@ -533,7 +538,7 @@
       "fixtureDependencies": []
     },
     "floor-planning-s2a": {
-      "job": "rls-security",
+      "job": "regression-floor-execution",
       "step": "Run Floor Planning S2A geometry integration",
       "commands": [
         [
@@ -560,7 +565,7 @@
       "fixtureDependencies": []
     },
     "stow-barcode-projection": {
-      "job": "rls-security",
+      "job": "regression-receiving",
       "step": "Run Stow barcode projection contract",
       "commands": [
         [
@@ -585,7 +590,7 @@
       "fixtureDependencies": []
     },
     "stow-capacity-problem-bin": {
-      "job": "rls-security",
+      "job": "regression-receiving",
       "step": "Run Stow location capacity S1 and Problem Bin integration",
       "commands": [
         [
@@ -617,7 +622,7 @@
       "fixtureDependencies": []
     },
     "smb-merchant-stress": {
-      "job": "rls-security",
+      "job": "regression-fulfilment",
       "step": "Run SMB merchant stress regressions",
       "commands": [
         [
@@ -709,7 +714,7 @@
       "fixtureDependencies": []
     },
     "release-a-lsu": {
-      "job": "rls-security",
+      "job": "regression-fulfilment",
       "step": "Run Release A LSU compatibility regressions",
       "commands": [
         [
@@ -756,7 +761,7 @@
       ]
     },
     "ship-ops-s1-parcel": {
-      "job": "rls-security",
+      "job": "regression-floor-execution",
       "step": "Run Ship Operations S1 parcel runtime",
       "commands": [
         [
@@ -795,7 +800,7 @@
       ]
     },
     "location-spatial-integrity": {
-      "job": "rls-security",
+      "job": "regression-floor-execution",
       "step": "Run location and spatial integrity regressions",
       "commands": [
         [
@@ -839,7 +844,7 @@
       "fixtureDependencies": []
     },
     "global-search-integrity": {
-      "job": "rls-security",
+      "job": "regression-floor-execution",
       "step": "Run Global Search integrity regressions",
       "commands": [
         [
@@ -875,7 +880,7 @@
       "fixtureDependencies": []
     },
     "warehouse-execution-integrity": {
-      "job": "rls-security",
+      "job": "regression-floor-execution",
       "step": "Run warehouse execution integrity regressions",
       "commands": [
         [
@@ -923,6 +928,47 @@
         "./receive-recovery-sync-eligibility.fixture"
       ]
     }
+  },
+  "regressionGroups": {
+    "rls-security": [
+      "Run static RLS gates",
+      "Run reconnect provisioning contracts",
+      "Run S4-5 I4 recovery sync contracts and worker activation",
+      "Run GH-1046 credential contracts and refresh-provider regressions",
+      "Run GH-1068 sync worker and dispatch unit regressions",
+      "Run live RLS and endpoint regressions",
+      "Run GH-1242 locked-action runtime regression",
+      "Run OAuth callback regression with external egress blocked",
+      "Run GH-1046 credential lifecycle regressions",
+      "Run GH-1068 reconnect executor regressions with real principals",
+      "Run Shopify privacy security contracts",
+      "Run Shopify privacy erased-worker regression",
+      "Run Shopify privacy lifecycle and erasure integration"
+    ],
+    "regression-receiving": [
+      "Run live RLS and endpoint regressions",
+      "Run fresh-install release path",
+      "Run STOCK-SUPPLY-01 targeted purchasing regressions",
+      "Run GH-1101 connection truth, manual recovery and GH-1262 S1 purchasing regressions",
+      "Run S4-2 held-unit safety regressions",
+      "Run Stow barcode projection contract",
+      "Run Stow location capacity S1 and Problem Bin integration"
+    ],
+    "regression-floor-execution": [
+      "Run live RLS and endpoint regressions",
+      "Run GH-1305 hierarchy and identity integration",
+      "Run Floor Planning S2A geometry integration",
+      "Run Ship Operations S1 parcel runtime",
+      "Run location and spatial integrity regressions",
+      "Run Global Search integrity regressions",
+      "Run warehouse execution integrity regressions"
+    ],
+    "regression-fulfilment": [
+      "Run live RLS and endpoint regressions",
+      "Run Release A LSU compatibility regressions",
+      "Run Ship Operations S1 migration 0254 round-trip",
+      "Run SMB merchant stress regressions"
+    ]
   },
   "certificationInventory": {
     "Run static RLS gates": [

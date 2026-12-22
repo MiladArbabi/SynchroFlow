@@ -7,6 +7,15 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Diagnostic only: full UI verification with a chosen frontend worker count,
+  # to collect stability evidence. Never development or release evidence.
+  workflow_dispatch:
+    inputs:
+      frontend_workers:
+        description: 'Frontend Jest workers (stability measurement only)'
+        type: choice
+        options: ['1', '2']
+        default: '1'
 
 # GH-1347: a newer commit cancels the superseded run of the same pull request;
 # main push runs are never cancelled.
@@ -19,12 +28,20 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read
+      checks: read
       contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      # A rerun is refused unless every earlier failure was demonstrably
+      # environmental; a regression failure needs a new commit.
+      - name: Require accountable attempt history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/release-gate.js --attempt-history
 
       - name: Classify UI and contract impact
         id: impact
@@ -57,16 +74,50 @@ jobs:
         run: node scripts/validate-modules.js
 
       - name: Run contract tests
+        id: contract-tests
         if: steps.impact.outputs.contract == 'true'
         run: npx --no-install jest --selectProjects contract --runInBand --watchman=false
 
       # Jest inventory proof: the frontend project includes all 8 Release A
       # and 21 Floor Planning / Stow tests previously named below.
+      # One worker until hosted runs prove two are stable (GH-1347 Milestone A).
       - name: Run frontend regressions
+        id: frontend-tests
         if: steps.impact.outputs.frontend == 'true'
+        env:
+          FRONTEND_WORKERS: ${{ inputs.frontend_workers }}
         run: |
           set -euo pipefail
           node -e 'for (const file of require(process.argv[1])) console.log(file)' "$RUNNER_TEMP/ui-selected-tests.json" > "$RUNNER_TEMP/ui-selected-tests.txt"
           mapfile -t tests < "$RUNNER_TEMP/ui-selected-tests.txt"
           if [ "${#tests[@]}" -eq 0 ]; then echo 'UI selection is empty'; exit 1; fi
-          npx --no-install jest --selectProjects frontend --runInBand --watchman=false --runTestsByPath "${tests[@]}"
+          workers=--runInBand
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$FRONTEND_WORKERS" = 2 ]; then workers=--maxWorkers=2; fi
+          npx --no-install jest --selectProjects frontend "$workers" --watchman=false --runTestsByPath "${tests[@]}"
+
+      # Skipped suites are accepted only when the classification omitted them, so
+      # this check stays a trustworthy base for later pushes.
+      - name: Require selected UI verification
+        env:
+          CONTRACT: ${{ steps.impact.outputs.contract }}
+          FRONTEND: ${{ steps.impact.outputs.frontend }}
+          CONTRACT_RESULT: ${{ steps.contract-tests.outcome }}
+          FRONTEND_RESULT: ${{ steps.frontend-tests.outcome }}
+          REUSE_RUN: ${{ steps.impact.outputs.reuse_run }}
+        run: |
+          set -euo pipefail
+          echo "RESULTS contract=$CONTRACT:$CONTRACT_RESULT frontend=$FRONTEND:$FRONTEND_RESULT reuse_run=${REUSE_RUN:--}"
+          require() {
+            case "$2:$3" in
+              true:success|false:skipped) ;;
+              *) echo "UI verification incomplete: $1 selected=$2 result=$3" >&2; exit 1 ;;
+            esac
+          }
+          require contract "$CONTRACT" "$CONTRACT_RESULT"
+          require frontend "$FRONTEND" "$FRONTEND_RESULT"
+          if [ -n "$REUSE_RUN" ]; then
+            if [ "$GITHUB_EVENT_NAME" != push ] || [ "$CONTRACT$FRONTEND" != falsefalse ] || [[ ! "$REUSE_RUN" =~ ^[0-9]+$ ]]; then
+              echo 'Reused evidence is valid only for a main push with an attributable pull request run.' >&2; exit 1
+            fi
+            echo "REUSED_EVIDENCE=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$REUSE_RUN"
+          fi

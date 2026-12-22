@@ -719,7 +719,7 @@ The delegation never covers merging to `main`, production deployment, production
 
 ### CI-FAILFAST-01 — Fail-fast regression execution
 
-- **Within a job,** every regression step after a prerequisite step uses `if: success() && steps.<prerequisite>.outcome == 'success'` (the RLS job: prerequisite `live-rls`). Never combine `!cancelled()` with a prerequisite outcome: it runs the remaining regressions after a failure, wasting runner time and obscuring the first failure. `success()` alone does not replace the prerequisite check.
+- **Within a job,** every regression step after a prerequisite step uses `if: success() && steps.<prerequisite>.outcome == 'success'` (every regression group: prerequisite `live-rls`). Never combine `!cancelled()` with a prerequisite outcome: it runs the remaining regressions after a failure, wasting runner time and obscuring the first failure. `success()` alone does not replace the prerequisite check.
 - **Across jobs,** independent jobs still finish, so independent failures are collected together (CI/CD contract D03, D08).
 - Unconditional execution (`always()`) is reserved for network restoration/cleanup, CI measurement, and the fail-closed certification/gate jobs that must report on failed upstream jobs. Regression steps never use it and never use `continue-on-error`.
 - Unit tests that import database-bound modules must mock the persistence boundary (`@lasyncro/backend-core/db.js` and persistence services), never the identity/presentation logic under test. A DB-free unit step must pass with `PGDATABASE=synchroflow_db` set, as in CI; the backend-core non-disposable-DB refusal is never bypassed.

@@ -3993,3 +3993,32 @@ then scoped for ratification. Release A.1 implementation and Release B remain fr
 
 Next dated checks: the shop 64 privacy re-read after 2026-12-23 20:05:09 UTC, then the
 second acceptance store's genuine erasure from 2026-12-24 13:05:41 UTC.
+
+## CI/CD Milestone A implementation (2026-12-22)
+
+**Status: REVIEW-01 findings corrected locally; independent delta review and hosted verification
+outstanding.** Not committed. Contract, baseline and scope: GH-1347. This supersedes roadmap item 2's
+"scope not yet defined".
+
+- The 41-minute `rls-security` job is split into four isolated groups. All 28
+  certification steps keep identical definitions; live RLS runs in every group.
+- Every gate requires every group and inspects every attempt. Only a demonstrated
+  environment failure can be retried; anything unclear blocks the SHA.
+- Main UI verification reuses identical-tree pull request evidence. Frontend tests keep
+  one worker until hosted stability evidence exists.
+- Contract suites outside the database inventory, CI policy and agent instructions run
+  the contract job instead of the database groups. This replaces the governance section's
+  note that such changes select full verification, once this work is merged.
+- The first independent review (2026-12-22) returned BLOCKED. Corrected since: the release gate
+  also judges the main UI push runs of the SHA (F1), requires complete job lists and GitHub's own
+  conclusions (F2), the Fly gate can read annotations (F4), and measurement never adds a second
+  failure (F5). Hosted retry acceptance is prepared, not run (F3). F6 and F7 stay as they are.
+- The delta review (2026-12-22) found two gaps, now corrected: a missing main UI push run refuses
+  (D1), and the partial-job guard has effective tests again (D2). The first main push after merge
+  runs security in full; reuse starts with the next merge (D3).
+- Durations are projections until hosted runs exist.
+- GH-1281 stays open. GH-1282 closes only after certification. Branch protection is
+  assessment only.
+
+**Next executable action:** separate independent acceptance of the D1-D3 delta (REVIEW-01), then
+owner authorization to commit, push and open the pull request.

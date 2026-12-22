@@ -215,3 +215,72 @@ describe('RC2 acceptance — live RLS retention and dynamic dependencies', () =>
     expect(classifyFiles([SHORT_PICK_FIXTURE], { dependencies: ambiguous }).mode).toBe('full');
   });
 });
+
+// Milestone A (A4): the UI workflow's contract job runs the whole contract project.
+describe('Milestone A selection — contract and governance ownership', () => {
+  jest.setTimeout(120000);
+  const { classify } = require('../../scripts/ci/ui-impact.js');
+  const contractSuites = fs.readdirSync(path.join(root, 'tests/contract')).filter((file) => /\.test\.tsx?$/.test(file))
+    .map((file) => `tests/contract/${file}`);
+  const inventoried = new Set<string>(Object.values<any>(registry.certificationInventory)
+    .flatMap((steps) => steps.flatMap((step: any) => step.tests || [])));
+
+  it('leaves contract suites outside the database inventory to the contract job', () => {
+    const owned = contractSuites.filter((file) => !inventoried.has(file));
+    expect(owned.length).toBeGreaterThan(0);
+    expect(classifyFiles(owned)).toMatchObject({ mode: 'none', full: [] });
+    for (const file of owned) expect([file, classify([file])]).toMatchObject([file, { contract: true }]);
+  });
+
+  it('keeps full verification for inventoried, removed, helper and non-Jest contract files', () => {
+    const inInventory = contractSuites.filter((file) => inventoried.has(file));
+    expect(inInventory.length).toBeGreaterThan(0);
+    for (const file of [...inInventory, 'tests/contract/removed-in-this-change.contract.test.ts',
+      'tests/contract/contractHarness.ts', 'tests/contract/env-db-parity-01.test.mjs']) {
+      expect([file, classifyFiles([file]).mode]).toEqual([file, 'full']);
+    }
+  });
+
+  it.each(['docs/blueprints/ci_cd_decision_contract.md', 'docs/agent_directives/engineering_workflow.md',
+    'docs/agent_directives/agent_operation_guidelines.md', 'AGENTS.md', 'CLAUDE.md'])(
+    'governance-only change %s runs the contract job and no database group', (file) => {
+      const result = classifyFiles([file]);
+      expect(result.mode).toBe('none');
+      expect(result.omitted.join('\n')).toMatch(/contract job verifies/);
+      expect(classify([file])).toMatchObject({ contract: true, frontend: false });
+      expect(classifyFiles([file, 'apps/backend/migrations/0999_example.ts']).mode).toBe('full');
+      expect(classifyFiles([file, 'scripts/ci/release-gate.js']).mode).toBe('full');
+    });
+});
+
+describe('CI policy and agent instruction contracts', () => {
+  const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
+  const guidelines = read('docs/agent_directives/agent_operation_guidelines.md');
+  const engineeringWorkflow = read('docs/agent_directives/engineering_workflow.md');
+  const blueprint = read('docs/blueprints/ci_cd_decision_contract.md');
+
+  it('resolves every rule the agent instructions reference', () => {
+    const ids = [...new Set(guidelines.match(/\b[A-Z]+(?:-[A-Z]+)*-\d{2}\b/g))];
+    expect(ids.length).toBeGreaterThan(20);
+    expect(ids.filter((id) => !new RegExp(`(^### ${id} |\\*\\*${id})`, 'm').test(engineeringWorkflow))).toEqual([]);
+  });
+
+  it('keeps every agent entry point linked to instructions that exist', () => {
+    for (const entry of ['AGENTS.md', 'CLAUDE.md'].filter((file) => fs.existsSync(path.join(root, file)))) {
+      expect(read(entry)).toMatch(/docs\/agent_directives\/agent_operation_guidelines\.md|@AGENTS\.md/);
+    }
+    for (const [file, text] of [['docs/agent_directives/agent_operation_guidelines.md', guidelines],
+      ['docs/agent_directives/engineering_workflow.md', engineeringWorkflow]]) {
+      const links = [...text.matchAll(/\]\(([^)#\s]+\.md)(?:#[^)]*)?\)/g)].map((match) => match[1]).filter((link) => !/^https?:/.test(link));
+      expect([file, links.filter((link) => !fs.existsSync(path.resolve(root, path.dirname(file), link)))]).toEqual([file, []]);
+    }
+  });
+
+  it('states the policy the workflow enforces', () => {
+    const rule = engineeringWorkflow.match(/### CI-FAILFAST-01 [\s\S]*?(?=\n### )/)?.[0] ?? '';
+    expect(rule).toContain("if: success() && steps.<prerequisite>.outcome == 'success'");
+    expect(rule).toContain('tests/contract/ci-efficiency-1347.contract.test.ts');
+    for (let i = 1; i <= 10; i += 1) expect(blueprint).toMatch(new RegExp(`^### D${String(i).padStart(2, '0')} `, 'm'));
+    for (const group of Object.keys(registry.regressionGroups ?? { missing: [] })) expect(blueprint).toContain(`\`${group}\``);
+  });
+});
