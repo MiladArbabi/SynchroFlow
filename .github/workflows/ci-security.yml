@@ -663,14 +663,7 @@ jobs:
     steps:
       - *checkout
       - *setup-node
-      # DISPOSABLE GH-1347 acceptance fault. Never merge.
-      - name: Install dependencies
-        run: |
-          if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
-            npm pack is-odd@3.0.1 --registry=http://127.0.0.1:9 --fetch-retries=0 --cache "$(mktemp -d)"
-            exit 1
-          fi
-          npm ci --legacy-peer-deps
+      - *install
       - *generated-artifacts
       - *build
       - *block-egress
@@ -691,7 +684,9 @@ jobs:
           PGMIGRATION_USER: sf_user
           PGMIGRATION_PASSWORD: sf_pass
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
+        # DISPOSABLE GH-1347 acceptance fault. Never merge.
         run: >-
+          if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then node -e "require('node:assert').strictEqual('attempt 1', 'expected value')"; exit 1; fi;
           npm run test:integration -- --runTestsByPath
           tests/integration/wms/bulk-unit-label-issuance-l2.test.ts
           tests/integration/wms/pick-location-truth-01.test.ts
@@ -931,13 +926,6 @@ jobs:
             echo 'Cutover classification absent' >&2; exit 1
           fi
           echo "Development verification passed: mode=$MODE cutover=$CUTOVER_REQUIRED"
-      # DISPOSABLE GH-1347 acceptance probe: reads the annotation of a real never-started job.
-      - name: Probe annotation access
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          node -e "require('./scripts/ci/release-gate.js').githubApi(process.env.GITHUB_REPOSITORY, process.env.GH_TOKEN).jobAnnotations(106471712840).then((list) => { console.log('ANNOTATION_ACCESS', list.length); if (!list.length) process.exit(1); })"
       - name: Measure CI execution
         if: always()
         env:
