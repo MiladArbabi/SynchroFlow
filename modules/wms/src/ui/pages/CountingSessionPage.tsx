@@ -148,7 +148,7 @@ export type CountingLine = {
   removal_eligible?: boolean;
   /** True for a server-supplied reference with no saved line yet. */
   is_reference?: boolean;
-  /** Opening correction: the variant carries unit labels at this bin. */
+  /** The product has units only their labels identify, and this count can settle them: scan the ones still here. */
   capture_required?: boolean;
   scanned_units?: number;
   identity_sealed?: boolean;
@@ -2395,6 +2395,19 @@ export default function CountingSessionPage({
     }
   };
 
+  // GH-1372 / D6: the next counted product whose units must be scanned before
+  // the count goes on. A re-read shows what was scanned or corrected meanwhile.
+  const nextIdentityLine = async (needed: (line: CountingLine) => boolean) => {
+    const fresh = await onFetchLines(task.recount_task_id);
+    const replaced = new Set(fresh.map((line) => line.recount_of_line_id).filter(Boolean));
+    const pending = fresh.find((line) => line.capture_required && !line.identity_sealed
+      && !line.is_reference && !replaced.has(line.recount_line_id)
+      && !unscannableLines.current.has(line.recount_line_id)
+      && line.counted_quantity !== null && needed(line));
+    if (pending) setLines((previous) => preserveLineOrder(previous, fresh));
+    return pending ?? null;
+  };
+
   const handleFinish = async () => {
     if (!recountReady()) return;
     if (unresolvedLines.length > 0 || submitting) return;
@@ -2403,6 +2416,11 @@ export default function CountingSessionPage({
     setError(null);
 
     try {
+      // D6: the same step whether or not the count matched, so it reveals nothing.
+      if (!isOpening && onScanIdentity && onSealIdentity && lines.some((line) => line.capture_required)) {
+        const pending = await nextIdentityLine(() => true);
+        if (pending) { setIdentityLine(pending); return; }
+      }
       // The operator session deliberately ignores review/variance details.
       // Blind counting ends with a simple acknowledgement that the task
       // reached the server.
@@ -2458,14 +2476,8 @@ export default function CountingSessionPage({
 
     try {
       if (onScanIdentity && onSealIdentity && activeBin.lines.some((line) => line.reference_quantity != null)) {
-        const fresh = await onFetchLines(task.recount_task_id);
-        const replaced = new Set(fresh.map((line) => line.recount_of_line_id).filter(Boolean));
-        const pending = fresh.find((line) => line.capture_required && !line.identity_sealed
-          && !line.is_reference && !replaced.has(line.recount_line_id)
-          && !unscannableLines.current.has(line.recount_line_id)
-          && line.counted_quantity !== null && line.counted_quantity < (line.reference_quantity ?? 0));
+        const pending = await nextIdentityLine((line) => line.counted_quantity! < (line.reference_quantity ?? 0));
         if (pending) {
-          setLines((previous) => preserveLineOrder(previous, fresh));
           setEmptyBinConfirmOpen(false);
           setIdentityLine(pending);
           return;
@@ -3558,12 +3570,12 @@ export default function CountingSessionPage({
           onFinish={async () => {
             await onSealIdentity(task.recount_task_id, identityLine.recount_line_id, task.claim_generation ?? '');
             setIdentityLine(null);
-            await handleCompleteOpening(true);
+            await (isOpening ? handleCompleteOpening(true) : handleFinish());
           }}
           onCannotScan={() => {
             unscannableLines.current.add(identityLine.recount_line_id);
             setIdentityLine(null);
-            void handleCompleteOpening(true);
+            void (isOpening ? handleCompleteOpening(true) : handleFinish());
           }}
           onClose={() => setIdentityLine(null)}
         />

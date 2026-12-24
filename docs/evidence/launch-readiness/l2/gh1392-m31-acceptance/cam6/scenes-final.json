@@ -1,0 +1,137 @@
+{
+ "54 scenes": {
+  "0.6": {
+   "fixed": {
+    "both": 18,
+    "one": 0,
+    "none": 0,
+    "single": 6,
+    "singles": 6,
+    "wrong": 0,
+    "ms1": 45.5,
+    "ms2": 177.8999999165535,
+    "ms0": 656.4000000953674,
+    "miss": [],
+    "stay": 36,
+    "stays": 36,
+    "free": 36,
+    "frees": 36,
+    "lost": []
+   }
+  },
+  "0.75": {
+   "fixed": {
+    "both": 18,
+    "one": 0,
+    "none": 0,
+    "single": 6,
+    "singles": 6,
+    "wrong": 0,
+    "ms1": 69.5,
+    "ms2": 151.19999998807907,
+    "ms0": 630.0000000596046,
+    "miss": [],
+    "stay": 36,
+    "stays": 36,
+    "free": 36,
+    "frees": 36,
+    "lost": []
+   }
+  },
+  "0.9": {
+   "fixed": {
+    "both": 18,
+    "one": 0,
+    "none": 0,
+    "single": 6,
+    "singles": 6,
+    "wrong": 0,
+    "ms1": 70.59999996423721,
+    "ms2": 195.60000002384186,
+    "ms0": 633,
+    "miss": [],
+    "stay": 36,
+    "stays": 36,
+    "free": 34,
+    "frees": 36,
+    "lost": [
+     "stuck side/carton@0.9",
+     "stuck diagonal/carton@0.9"
+    ]
+   }
+  }
+ },
+ "varied size and spacing": {
+  "0.5": {
+   "fixed": {
+    "both": 30,
+    "one": 0,
+    "none": 12,
+    "single": 6,
+    "singles": 6,
+    "wrong": 0,
+    "ms1": 47.3999999165535,
+    "ms2": 2108.699999988079,
+    "ms0": 740.1000000834465,
+    "miss": [
+     "tight/plain@0.5",
+     "offset/plain@0.5",
+     "tight/white@0.5",
+     "offset/white@0.5",
+     "tight/dark@0.5",
+     "offset/dark@0.5",
+     "tight/carton@0.5",
+     "offset/carton@0.5",
+     "tight/shelf@0.5",
+     "offset/shelf@0.5",
+     "tight/clutter@0.5",
+     "offset/clutter@0.5"
+    ],
+    "stay": 60,
+    "stays": 60,
+    "free": 50,
+    "frees": 60,
+    "lost": [
+     "stuck side/carton@0.5",
+     "stuck diagonal/carton@0.5",
+     "stuck turned/shelf@0.5",
+     "stuck turned/shelf@0.5",
+     "stuck side/clutter@0.5",
+     "stuck stacked/clutter@0.5",
+     "stuck diagonal/clutter@0.5",
+     "stuck diagonal/clutter@0.5",
+     "stuck turned/clutter@0.5",
+     "stuck turned/clutter@0.5"
+    ]
+   }
+  },
+  "1.1": {
+   "fixed": {
+    "both": 42,
+    "one": 0,
+    "none": 0,
+    "single": 6,
+    "singles": 6,
+    "wrong": 0,
+    "ms1": 50.89999997615814,
+    "ms2": 216.70000010728836,
+    "ms0": 714.7999999523163,
+    "miss": [],
+    "stay": 77,
+    "stays": 84,
+    "free": 83,
+    "frees": 84,
+    "lost": [
+     "LEFT? close/plain@1.1",
+     "LEFT? close/white@1.1",
+     "LEFT? close/dark@1.1",
+     "LEFT? close/carton@1.1",
+     "LEFT? close/shelf@1.1",
+     "LEFT? diagonal/clutter@1.1",
+     "stuck turned/clutter@1.1",
+     "LEFT? close/clutter@1.1"
+    ]
+   }
+  }
+ }
+}

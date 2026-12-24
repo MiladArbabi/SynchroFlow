@@ -1,4 +1,5 @@
 // modules/wms/src/ui/components/PackedOrdersAccess.tsx
+import { orderReference } from '@lasyncro/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material';
 import type { PackInvoicePrintOutcome } from '../pages/PackSessionPage.js';
@@ -27,6 +28,7 @@ import { ParcelMeasurementPrompt, type MissingMeasurement } from './ParcelMeasur
 export interface PackedOrderSummary {
   lasyncro_order_id: string;
   external_order_id?: string | null;
+  external_order_name?: string | null;
   packed_at?: string | null;
   /** S5.4: 'partially_shipped' = some packages already handed to the carrier. */
   dispatch_status?: 'packed' | 'partially_shipped';
@@ -96,7 +98,7 @@ const newestFirst = (a: PackedOrderSummary, b: PackedOrderSummary) => {
 };
 const normalize = (s: string) => s.trim().replace(/^#/, '').toLowerCase();
 const matches = (o: PackedOrderSummary, q: string) =>
-  normalize(o.external_order_id ?? '').includes(q) || o.lasyncro_order_id.toLowerCase().startsWith(q);
+  normalize(o.external_order_name ?? '').includes(q) || normalize(o.external_order_id ?? '').includes(q) || o.lasyncro_order_id.toLowerCase().startsWith(q);
 
 type RowState = 'requesting' | 'dispatched' | 'opened' | 'requested' | 'failed';
 const ROW_TEXT: Record<RowState, string> = {
@@ -542,7 +544,7 @@ export default function PackedOrdersAccess({
             <Box component="ul" aria-label="Packed orders" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 1 }}>
               {shown.map((o) => {
                 const state = rows[o.lasyncro_order_id];
-                const label = o.external_order_id ? `Order ${o.external_order_id}` : `Order ${o.lasyncro_order_id.slice(0, 8).toUpperCase()}`;
+                const label = `Order ${orderReference(o.external_order_name, o.external_order_id, o.lasyncro_order_id)}`;
                 return (
                   <Box component="li" key={o.lasyncro_order_id} data-order-id={o.lasyncro_order_id}
                     sx={{ border: '1px solid var(--rule)', borderRadius: '8px', p: 1.25, display: 'grid', gap: 0.5 }}>

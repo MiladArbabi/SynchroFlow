@@ -1,0 +1,315 @@
+[
+ {
+  "name": "[390x844] grey, one above the other: asked for one, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "seen": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] grey, one above the other: moving in on one reads it",
+  "ok": true,
+  "detail": {
+   "ms": 359,
+   "got": [
+    "BIN007"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] grey, small, close: asked for one, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "seen": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] grey, small, close: moving in on one reads it",
+  "ok": false,
+  "detail": {
+   "ms": 15025,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] grey, two sizes: asked for one, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "seen": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] grey, two sizes: moving in on one reads it",
+  "ok": true,
+  "detail": {
+   "ms": 259,
+   "got": [
+    "BIN007"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] dark, one above the other: asked for one, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "seen": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] dark, one above the other: moving in on one reads it",
+  "ok": true,
+  "detail": {
+   "ms": 271,
+   "got": [
+    "BIN007"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] dark, small, close: asked for one, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "seen": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] dark, small, close: moving in on one reads it",
+  "ok": false,
+  "detail": {
+   "ms": 15023,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] dark, two sizes: asked for one, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "seen": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] dark, two sizes: moving in on one reads it",
+  "ok": true,
+  "detail": {
+   "ms": 315,
+   "got": [
+    "BIN007"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, one above the other: asked for one, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "seen": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, one above the other: moving in on one reads it",
+  "ok": true,
+  "detail": {
+   "ms": 269,
+   "got": [
+    "BIN007"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, small, close: asked for one, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "seen": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, small, close: moving in on one reads it",
+  "ok": false,
+  "detail": {
+   "ms": 15004,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, two sizes: asked for one, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "seen": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, two sizes: moving in on one reads it",
+  "ok": true,
+  "detail": {
+   "ms": 278,
+   "got": [
+    "BIN007"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] white, one above the other: asked for one, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "seen": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] white, one above the other: moving in on one reads it",
+  "ok": true,
+  "detail": {
+   "ms": 239,
+   "got": [
+    "BIN007"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] white, small, close: asked for one, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "seen": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] white, small, close: moving in on one reads it",
+  "ok": true,
+  "detail": {
+   "ms": 347,
+   "got": [
+    "BIN007"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] white, two sizes: asked for one, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "seen": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] white, two sizes: moving in on one reads it",
+  "ok": true,
+  "detail": {
+   "ms": 324,
+   "got": [
+    "BIN007"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] shelf, one above the other: asked for one, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "seen": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] shelf, one above the other: moving in on one reads it",
+  "ok": true,
+  "detail": {
+   "ms": 333,
+   "got": [
+    "BIN007"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] shelf, small, close: asked for one, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "seen": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] shelf, small, close: moving in on one reads it",
+  "ok": false,
+  "detail": {
+   "ms": 15037,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] shelf, two sizes: asked for one, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "seen": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] shelf, two sizes: moving in on one reads it",
+  "ok": false,
+  "detail": {
+   "ms": 15035,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] no errors, nothing left the page",
+  "ok": true,
+  "detail": {
+   "e": [],
+   "l": []
+  }
+ }
+]

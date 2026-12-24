@@ -1,3 +1,4 @@
+import { orderReference } from '@lasyncro/shared';
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { Box, Button, Typography, TextField } from '@mui/material';
 import { useQueryClient } from '@tanstack/react-query';
@@ -76,7 +77,7 @@ function LabelPrint({ variantId, enabled }: { variantId: string; enabled: boolea
 export interface PhysicalUnitDetail {
   identity: string; status: string; location_code: string | null;
   receive?: { receive_job_id: string; status: string } | null;
-  order?: { lasyncro_order_id: string; external_order_id: string | null; pick_batch_id: string } | null;
+  order?: { lasyncro_order_id: string; external_order_id: string | null; external_order_name?: string | null; pick_batch_id: string } | null;
 }
 const UNIT_STATUS: Record<string, string> = {
   received: 'Received', stowed: 'In stock', picked: 'Picked', packed: 'Packed', shipped: 'Shipped',
@@ -92,7 +93,7 @@ export function PhysicalUnitSection({ unit }: { unit: PhysicalUnitDetail }) {
     <Fact label="Unit status" value={UNIT_STATUS[unit.status] ?? unit.status.replace(/_/g, ' ')} />
     <Fact label="Recorded unit location" value={unit.location_code ?? 'No location recorded'} />
     {unit.receive && <Fact label="Receive custody" value={`Receive · ${unit.receive.status.replace(/_/g, ' ')}`} />}
-    {unit.order && <Fact label="Associated order" value={unit.order.external_order_id ? `Order #${unit.order.external_order_id}` : 'Order linked'} />}
+    {unit.order && <Fact label="Associated order" value={unit.order.external_order_name || unit.order.external_order_id ? `Order ${orderReference(unit.order.external_order_name, unit.order.external_order_id, null)}` : 'Order linked'} />}
   </Box>;
 }
 

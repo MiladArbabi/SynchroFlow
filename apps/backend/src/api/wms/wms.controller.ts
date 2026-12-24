@@ -182,7 +182,9 @@ import {
   authorizeWritebackResend,
   reconcileUncertainWriteback,
 } from '../../services/wms/shopifyFulfillmentWriteback.service.js';
-import { createStowTask, claimStowTask, confirmStow, assignStowTask, getStowTaskPlacements } from '../../services/wms/stow.service.js';
+import { createStowTask, claimStowTask, confirmStow, assignStowTask, getStowTaskPlacements, CountedStowError, type CountedStowInput } from '../../services/wms/stow.service.js';
+import { confirmReceiveLineProductCode, receiveLineProductLabel } from '../../services/wms/receiveBarcodeReadiness.service.js';
+import { generateProductLabelSheetPdf } from '../../services/wms/productLabelPdf.service.js';
 import { writeAuditLog } from '../../services/audit/operatorAudit.service.js';
 import { resolveShopContextForUser } from '@lasyncro/backend-core/services/shop-resolution.service.js';
 import { isActionAllowed } from '../../services/permissions/permissionCache.service.js';
@@ -244,6 +246,7 @@ import {
 import {
   PickOwnershipError,
   acknowledgePickCustody,
+  assertPickDevice,
   assertPickOperatorEligible,
   assertPickWriteOwnership,
   assignPickBatch,
@@ -254,6 +257,8 @@ import {
   resolvePickRecoveryThresholdMinutes,
   type PickNotificationIntent,
 } from '../../services/wms/pickAssignment.service.js';
+import { finishOnPhone, refusedOtherTask, TASK_DEVICE_STATUS, taskDeviceRefusal } from '../../services/phone/taskDeviceLock.service.js';
+import { presentTotal } from '../../services/shopify/shopifyOrderFinancials.service.js';
 
 // SF-PICK-ASSIGN-01 — one response shape for every Pick ownership refusal.
 function respondPickOwnershipError(res: Response, error: PickOwnershipError) {
@@ -340,6 +345,7 @@ async function assertStowAssignee(
 export const httpGetBatches = async (req: Request, res: Response) => {
   const shopId = req.user?.shopId;
   const requesterId = req.user?.userId ?? null;
+  const phone = req.user?.phone;
 
   if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
 
@@ -350,6 +356,14 @@ export const httpGetBatches = async (req: Request, res: Response) => {
       return (await trx('pick_batches as pb')
         .where({ 'pb.shop_id': shopId })
         .whereNotIn('pb.status', ['pack_complete', 'cancelled'])
+        .modify((q) => {
+          // GH-1392: a phone finds only picks its worker is doing or may claim, and a one-task phone only its own.
+          if (!phone) return;
+          if (phone.scope.type === 'task') q.where('pb.pick_batch_id', phone.scope.taskType === 'pick' ? phone.scope.taskId : null);
+          q.where((work) => work.where({ 'pb.status': 'picking', 'pb.picked_by': requesterId })
+            .orWhere((free) => free.where('pb.status', 'pending').whereNull('pb.picked_by')
+              .where((to) => to.whereNull('pb.assigned_operator_id').orWhere('pb.assigned_operator_id', requesterId))));
+        })
         .leftJoin('users as upick', 'upick.id', 'pb.picked_by')
         .leftJoin('users as upack', 'upack.id', 'pb.packed_by')
         .leftJoin('users as uassign', 'uassign.id', 'pb.assigned_operator_id')
@@ -419,6 +433,7 @@ export const httpGetBatchLineItems = async (req: Request, res: Response) => {
 
   const { batchId } = req.params;
   if (!batchId) return res.status(400).json({ error: 'batchId is required' });
+  if (refusedOtherTask(req, res, 'pick', batchId)) return;
 
   try {
     const lineItems = await db.transaction(async (trx) => {
@@ -992,6 +1007,7 @@ export const httpClaimBatch = async (req: Request, res: Response) => {
   const { batchId } = req.params;
 
   if (!batchId) return res.status(400).json({ error: 'batchId is required' });
+  if (refusedOtherTask(req, res, 'pick', batchId)) return;
 
   // SF-PICK-RESUME-GENERATION-001 — explicit resume-only mode. Only a boolean
   // is accepted: an ambiguous value must never fall through to a claim or
@@ -1034,6 +1050,7 @@ export const httpGetPickSession = async (req: Request, res: Response) => {
   if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
   const batchId = String(req.params.batchId ?? '');
   if (!batchId) return res.status(400).json({ error: 'batchId is required' });
+  if (refusedOtherTask(req, res, 'pick', batchId)) return;
 
   try {
     const session = await db.transaction(async (trx) => {
@@ -1228,7 +1245,7 @@ export const httpAcknowledgePickCustody = async (req: Request, res: Response) =>
     const result = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
       return acknowledgePickCustody(trx, {
-        shopId, batchId, userId, generation: req.body?.pick_claim_generation,
+        shopId, batchId, userId, generation: req.body?.pick_claim_generation, phone: req.user?.phone,
       });
     });
     return res.status(200).json({ ...result, custody_ack_required: false });
@@ -1264,6 +1281,7 @@ export const httpCompletePick = async (req: Request, res: Response) => {
       const locked = await lockPickBatch(trx, shopId, batchId);
       if (!locked) throw new Error('BATCH_NOT_FOUND');
       assertPickWriteOwnership(locked, userId, req.body?.pick_claim_generation);
+      await assertPickDevice(trx, shopId, locked, userId, req.user?.phone);
       const batch = await trx('pick_batches')
         .where({ pick_batch_id: batchId, shop_id: shopId })
         .first('total_line_items');
@@ -1402,6 +1420,7 @@ export const httpCompletePick = async (req: Request, res: Response) => {
 
       // Alert supervisors — batch ready for packer
       await fireBatchReadyToPackAlert(trx, { shopId, batchId, isActive: true });
+      await finishOnPhone(trx, { shopId, taskType: 'pick', taskId: locked.pick_batch_id, userId }, req.user?.phone);
 
       console.info('[WMS_PICK_COMPLETED]', {
         pick_batch_id: batchId,
@@ -1552,7 +1571,7 @@ async function buildPackOrderContext(
       .join('external_order_identity_map as eim', 'eim.lasyncro_order_id', 'o.lasyncro_order_id')
       .where({ 'o.lasyncro_order_id': orderId, 'o.shop_id': shopId })
       .select(
-        'o.lasyncro_order_id', 'eim.external_order_id', 'o.wms_barcode', 'o.total_price', 'o.currency',
+        'o.lasyncro_order_id', 'eim.external_order_id', 'eim.external_order_name', 'o.wms_barcode', trx.raw(`${presentTotal()} AS total_price`), 'o.currency',
         'o.shipping_name', 'o.shipping_address1', 'o.shipping_city', 'o.shipping_zip', 'o.shipping_country_code',
       )
       .first(),
@@ -1937,7 +1956,7 @@ export const httpGetPackQueue = async (req: Request, res: Response) => {
             .where('psl.status', 'confirmed')))
         .orderBy([{ column: 'pb.created_at' }, { column: 'pbo.lasyncro_order_id' }])
         .select(
-          'pb.pick_batch_id', 'pbo.lasyncro_order_id', 'eim.external_order_id', 'o.wms_barcode',
+          'pb.pick_batch_id', 'pbo.lasyncro_order_id', 'eim.external_order_id', 'eim.external_order_name', 'o.wms_barcode',
           'ows.status as warehouse_status',
           'pb.status as batch_status', 'pb.packed_by as batch_packed_by',
           trx.raw('EXTRACT(EPOCH FROM (now() - COALESCE(pb.pack_last_activity_at, pb.pack_claimed_at, now()))) / 60.0 AS batch_idle_minutes'),
@@ -2010,6 +2029,7 @@ export const httpGetPackQueue = async (req: Request, res: Response) => {
           pick_batch_id: row.pick_batch_id,
           lasyncro_order_id: row.lasyncro_order_id,
           external_order_id: row.external_order_id ?? null,
+          external_order_name: row.external_order_name ?? null,
           wms_barcode: row.wms_barcode ?? null,
           warehouse_status: row.warehouse_status,
           // DO-7: decision states are listed, never packable.
@@ -2053,9 +2073,9 @@ export const httpGetBatchOrders = async (req: Request, res: Response) => {
         .where('pbo.pick_batch_id', batchId)
         .select(
           'o.lasyncro_order_id',
-          'eim.external_order_id',
+          'eim.external_order_id', 'eim.external_order_name',
           'o.wms_barcode',
-          'o.total_price',
+          trx.raw(`${presentTotal()} AS total_price`),
           'o.currency',
           'ows.status as warehouse_status',
         );
@@ -2132,7 +2152,7 @@ export const httpGetReadyToPack = async (req: Request, res: Response) => {
         .select(
           'pb.pick_batch_id',
           'o.lasyncro_order_id',
-          'eim.external_order_id',
+          'eim.external_order_id', 'eim.external_order_name',
           'o.wms_barcode',
         );
 
@@ -2472,7 +2492,7 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
         const order = await trx('orders as o')
           .join('external_order_identity_map as eim', 'eim.lasyncro_order_id', 'o.lasyncro_order_id')
           .where({ 'o.shop_id': shopId, 'o.wms_barcode': scanned_value })
-          .select('o.lasyncro_order_id', 'eim.external_order_id')
+          .select('o.lasyncro_order_id', 'eim.external_order_id', 'eim.external_order_name')
           .first();
 
         if (!order) return { error: 'invoice_not_found', message: 'Invoice barcode not recognised' };
@@ -2596,6 +2616,7 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
           type: 'packed',
           lasyncro_order_id: order.lasyncro_order_id,
           external_order_id: order.external_order_id,
+          external_order_name: order.external_order_name ?? null,
           pick_batch_id: batchOrder.pick_batch_id,
           batch_complete: batchComplete,
         };
@@ -2868,9 +2889,9 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
             .where({ 'o.lasyncro_order_id': lasyncroOrderId, 'o.shop_id': shopId })
             .select(
               'o.lasyncro_order_id',
-              'eim.external_order_id',
+              'eim.external_order_id', 'eim.external_order_name',
               'o.wms_barcode',
-              'o.total_price',
+              trx.raw(`${presentTotal()} AS total_price`),
               'o.currency',
               'o.shipping_name',
               'o.shipping_address1',
@@ -3329,6 +3350,16 @@ export const httpGetStowTasks = async (req: Request, res: Response) => {
         .leftJoin('products as p', 'p.lasyncro_product_id', 'v.lasyncro_product_id')
         .leftJoin('users as au', 'au.id', 'st.assigned_operator_id')
         .leftJoin('shop_founder_identity as fassign', function () { this.on('fassign.shop_id', '=', 'st.shop_id').andOn('fassign.founder_user_id', '=', 'au.id'); })
+        // GH-1396 — the line's product code, only while counted Stow applies to it.
+        .leftJoin(trx.raw(`LATERAL (
+          SELECT v.lasyncro_barcode AS product_code
+            FROM receive_job_lines rjl
+           WHERE rjl.shop_id = st.shop_id
+             AND rjl.receive_job_line_id = st.receive_job_line_id
+             AND st.trigger = 'inbound_stock'
+             AND rjl.product_code_confirmed_at IS NOT NULL
+             AND NULLIF(BTRIM(v.barcode), '') IS NULL
+        ) as counted ON TRUE`) as any)
         .where('st.shop_id', shopId)
         .whereIn('st.status', ['pending', 'in_progress'])
         // STOW-LEGACY-LINEAGE-01 — the canonical rule is
@@ -3417,6 +3448,25 @@ export const httpGetStowTasks = async (req: Request, res: Response) => {
               ) THEN NULL
               ELSE v.barcode
             END AS barcode
+          `),
+          'counted.product_code',
+          // GH-1396 — how many units may be placed by count. Mirrors the
+          // authoritative lockCountedStowUnits: labelled, held and quarantined
+          // units keep their exact-unit scan.
+          trx.raw(`
+            CASE WHEN counted.product_code IS NULL THEN 0
+            ELSE GREATEST(0, LEAST(
+              st.quantity - st.quantity_placed - st.quantity_excepted,
+              (SELECT COUNT(*) FROM inventory_units iu
+                WHERE iu.shop_id = st.shop_id
+                  AND iu.lasyncro_variant_id = st.lasyncro_variant_id
+                  AND iu.receive_job_line_id = st.receive_job_line_id
+                  AND iu.status = 'received'
+                  AND iu.current_location_code IS NULL
+                  AND iu.label_printed_at IS NULL
+                  AND iu.held_placed_at IS NULL
+                  AND iu.quarantined_from_location IS NULL)
+            )) END::int AS counted_stow_quantity
           `),
           // INV-BLOCK-10b-LSU-01 — unit_ids must reflect the task's trigger.
           //
@@ -3591,6 +3641,23 @@ export const httpAssignStowTask = async (req: Request, res: Response) => {
 // STOW-ACTIVE-LOCATION-01 / Section C: FOR UPDATE locks the SAME stow_tasks
 // row confirmStow locks, so a location switch and an in-flight confirmation
 // serialize rather than racing ambiguously.
+/**
+ * GH-1396 — advice only: a bin already holding another product without a
+ * merchant barcode makes look-alike stock easy to mix. Never blocks the choice.
+ */
+async function mixedBarcodelessBin(trx: Knex.Transaction, shopId: number, variantId: string, locationCode: string) {
+  const { rows } = await trx.raw(`
+    SELECT 1
+      FROM variants own
+      JOIN inventory_truth it ON it.shop_id = own.shop_id AND it.location_code = ? AND it.on_hand_quantity > 0
+                             AND it.lasyncro_variant_id <> own.lasyncro_variant_id
+      JOIN variants other ON other.shop_id = own.shop_id AND other.lasyncro_variant_id = it.lasyncro_variant_id
+                         AND NULLIF(BTRIM(other.barcode), '') IS NULL
+     WHERE own.shop_id = ? AND own.lasyncro_variant_id = ? AND NULLIF(BTRIM(own.barcode), '') IS NULL
+     LIMIT 1`, [locationCode, shopId, variantId]);
+  return rows.length > 0;
+}
+
 export async function httpAssignStowLocation(req: Request, res: Response) {
   const shopId = req.user?.shopId;
   const userId = req.user?.userId;
@@ -3604,7 +3671,7 @@ export async function httpAssignStowLocation(req: Request, res: Response) {
   }
 
   try {
-    await db.transaction(async (trx) => {
+    const mixedBin = await db.transaction(async (trx): Promise<boolean> => {
     await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
 
     // Match confirmation: hierarchy lock precedes task and location locks.
@@ -3614,7 +3681,7 @@ export async function httpAssignStowLocation(req: Request, res: Response) {
     const task = await trx('stow_tasks')
       .where({ stow_task_id: taskId, shop_id: shopId })
       .forUpdate()
-      .select('trigger', 'source_task_id', 'status', 'claimed_by', 'claimed_at', 'location_code', 'receive_job_line_id')
+      .select('trigger', 'source_task_id', 'status', 'claimed_by', 'claimed_at', 'location_code', 'receive_job_line_id', 'lasyncro_variant_id')
       .first();
 
     if (!task) throw new Error('STOW_LOCATION_TASK_NOT_FOUND');
@@ -3685,7 +3752,7 @@ export async function httpAssignStowLocation(req: Request, res: Response) {
     // Same active destination — idempotent success, no destructive side
     // effect. Validation above (location exists, re-stow guards) still ran.
     if (task.location_code === destination) {
-      return;
+      return mixedBarcodelessBin(trx, shopId, task.lasyncro_variant_id, destination);
     }
 
       const updateQuery = trx('stow_tasks').where({
@@ -3712,10 +3779,14 @@ export async function httpAssignStowLocation(req: Request, res: Response) {
       if (updated !== 1) {
         throw new Error('STOW_LOCATION_NOT_REASSIGNABLE');
       }
+      return mixedBarcodelessBin(trx, shopId, task.lasyncro_variant_id, destination);
     });
 
     console.info('[STOW_LOCATION_ASSIGNED]', { shopId, userId, taskId, location_code });
-    return res.json({ success: true });
+    return res.json({
+      success: true,
+      ...(mixedBin ? { warning: { code: 'BIN_HOLDS_OTHER_BARCODELESS_PRODUCT', location_code: location_code.trim() } } : {}),
+    });
     } catch (err: unknown) {
     if (err instanceof StowDestinationEligibilityError) {
       return res.status(err.code === 'STOW_DESTINATION_NOT_FOUND' ? 404 : 409).json({ error: err.code, code: err.code });
@@ -3807,8 +3878,24 @@ export const httpClaimStowTask = async (req: Request, res: Response) => {
 // ─────────────────────────────────────────
 // POST /api/v1/wms/stow-tasks/:taskId/confirm
 // ─────────────────────────────────────────
+const COUNTED_STOW_KEYS = 'location_code,mode,operation_id,product_scan,quantity_placed';
+/** GH-1396 — strict shape of a counted Stow; null refuses it before any write. */
+function parseCountedStow(body: Record<string, unknown>): CountedStowInput | null {
+  const text = (v: unknown): v is string =>
+    typeof v === 'string' && v.length > 0 && v.length <= 255 && v === v.trim();
+  const { mode, operation_id: operationId, quantity_placed: quantity, product_scan: productScan, location_code: locationCode } = body;
+  if (mode !== 'quantity' || Object.keys(body).sort().join(',') !== COUNTED_STOW_KEYS
+    || !text(operationId) || !UUID_RE.test(operationId) || operationId !== operationId.toLowerCase()
+    || typeof quantity !== 'number' || !Number.isInteger(quantity) || quantity < 1 || quantity > 2147483647
+    || !text(productScan) || !text(locationCode)) return null;
+  return { operationId, quantity, productScan, locationCode };
+}
+
 export const httpConfirmStow = async (req: Request, res: Response) => {
   const { quantity_placed, lasyncro_unit_id } = req.body ?? {};
+  // Requests without a mode keep the existing per-unit contract exactly.
+  const isCounted = req.body?.mode !== undefined;
+  const counted = isCounted ? parseCountedStow(req.body) : null;
 
   const shopId = req.user?.shopId;
   const userId = req.user?.userId;
@@ -3816,6 +3903,9 @@ export const httpConfirmStow = async (req: Request, res: Response) => {
 
   const taskId = String(req.params.taskId);
   if (!taskId) return res.status(400).json({ error: 'taskId is required' });
+  if (isCounted && !counted) {
+    return res.status(400).json({ error: 'STOW_QUANTITY_INVALID', code: 'STOW_QUANTITY_INVALID' });
+  }
 
   try {
     // STOW-SPLIT-01 — retain the committed service result outside the
@@ -3824,7 +3914,9 @@ export const httpConfirmStow = async (req: Request, res: Response) => {
     const confirmResult = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
       await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
-      const stowResult = await confirmStow(trx, {
+      const stowResult = await confirmStow(trx, counted ? {
+        stowTaskId: taskId, shopId, claimedBy: userId, counted,
+      } : {
         stowTaskId: taskId,
         shopId,
         claimedBy: userId,
@@ -3835,6 +3927,8 @@ export const httpConfirmStow = async (req: Request, res: Response) => {
           ? lasyncro_unit_id
           : undefined,
       });
+      // GH-1396 — an already-recorded operation has had all its effects.
+      if (stowResult.replayed) return stowResult;
       // STOW-ALERT-01 — the alert message reads "Stow task completed
       // successfully", so it must only clear when the task actually
       // completed. Under partial placement (STOW-COMPLETE-01) this fired
@@ -3983,6 +4077,7 @@ export const httpConfirmStow = async (req: Request, res: Response) => {
       .first();
 
     if (
+      !confirmResult.replayed &&
       stowedTask?.trigger === 'inbound_stock' &&
       stowedTask.lasyncro_variant_id &&
       confirmResult.locationCode
@@ -4040,7 +4135,11 @@ export const httpConfirmStow = async (req: Request, res: Response) => {
     if (error instanceof ReceiveRecoveryStowError) {
       return res.status(error.statusCode).json({ error: error.code, code: error.code, reason: error.reason ?? null });
     }
+    if (error instanceof CountedStowError) {
+      return res.status(error.statusCode).json({ error: error.code, code: error.code });
+    }
     const message = error instanceof Error ? error.message : 'Unknown error';
+        if (message === 'SCAN_ACT_OPERATION_CLOSED') return res.status(409).json({ error: message, code: message });
         if (message.includes('not found')) return res.status(404).json({ error: 'Stow task not found' });
         if (message.includes('not in progress')) return res.status(409).json({ error: 'Stow task not in progress' });
         if (message.includes('different operator')) return res.status(403).json({ error: 'Stow task owned by different operator' });
@@ -4153,6 +4252,8 @@ export const httpReportPickException = async (req: Request, res: Response) => {
   if (!VALID_STAGES.includes(stage)) {
     return res.status(400).json({ error: `Invalid stage: ${stage}` });
   }
+  // GH-1392: phones Pick; they do not Pack.
+  if (req.user?.phone && stage !== 'pick') return res.status(403).json({ error: 'PHONE_ROUTE_FORBIDDEN' });
 
   /**
    * SF-PACK-POSTGRESQL-CERTIFICATION-001 (owner-approved) — Pack exception
@@ -4226,6 +4327,7 @@ export const httpReportPickException = async (req: Request, res: Response) => {
       }
       if (stage === 'pick') {
         assertPickWriteOwnership(batch, userId, req.body?.pick_claim_generation);
+        await assertPickDevice(trx, shopId, batch, userId, req.user?.phone);
       }
 
       const ACTIVE_STATUSES = ['picking', 'pick_complete', 'packing'];
@@ -4662,6 +4764,70 @@ export const httpReportPickException = async (req: Request, res: Response) => {
   }
 };
 
+/**
+ * GH-1392: a phone's lookup. Only inside the Count active on that phone, and only which of that Count's products the code
+ * is: no unit, status, location or quantity. A code outside the Count gets the answer of an unknown code,
+ * unless the worker is reporting an unexpected item: then the shop's own product is named.
+ */
+async function resolvePhoneCountBarcode(req: Request, res: Response, scannedValue: string) {
+  const { shopId, userId, phone } = req.user!;
+  const taskId = req.body.recount_task_id;
+  if (!isUuid(taskId)) return res.status(403).json({ error: 'PHONE_ROUTE_FORBIDDEN' });
+  if (refusedOtherTask(req, res, 'count', taskId)) return res;
+
+  const answer = await withTenant(shopId!, async (trx) => {
+    const task = await trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: taskId })
+      .forUpdate().first('recount_task_id', 'status', 'claimed_by');
+    const refusal = !task || task.claimed_by !== userId || !['claimed', 'counting'].includes(task.status)
+      ? 'PHONE_TASK_NOT_ACTIVE' as const
+      : await taskDeviceRefusal(trx, { shopId: shopId!, taskType: 'count', taskId: task.recount_task_id, userId: userId! }, phone);
+    if (refusal) return { status: TASK_DEVICE_STATUS[refusal], body: { error: refusal, code: refusal } };
+
+    const found = await resolveBarcode(trx, shopId!, scannedValue);
+    const counted = found && await trx('inventory_recount_lines').where({ shop_id: shopId,
+      recount_task_id: task.recount_task_id, lasyncro_variant_id: found.lasyncro_variant_id }).first('recount_line_id');
+    const identity = found && { lasyncro_variant_id: found.lasyncro_variant_id, resolution_method: found.resolution_method };
+    if (counted) return { status: 200, body: identity };
+    // Only a worker reporting an unexpected item learns what it is, and then only its name.
+    const named = found && req.body.purpose === 'unexpected_item' && await trx('variants as v')
+      .join('products as p', function () { this.on('p.lasyncro_product_id', 'v.lasyncro_product_id').andOn('p.shop_id', 'v.shop_id'); })
+      .where({ 'v.shop_id': shopId, 'v.lasyncro_variant_id': found.lasyncro_variant_id })
+      .first('p.title as product_title', 'v.title as variant_title');
+    if (!named) return { status: 404, body: { error: 'No variant found for scanned value' } };
+    return { status: 200, body: { ...identity, ...named } };
+  });
+  return res.status(answer.status).json(answer.body);
+}
+
+/**
+ * GH-1392: the same for the Pick active on that phone: which of that Pick's products the code is, and the unit only when its
+ * own label was scanned. For any other code the resolver adds a unit that nobody scanned, so that never leaves here.
+ */
+async function resolvePhonePickBarcode(req: Request, res: Response, scannedValue: string) {
+  const { shopId, userId, phone } = req.user!;
+  const batchId = req.body.pick_batch_id;
+  if (!isUuid(batchId) || req.body.recount_task_id !== undefined) return res.status(403).json({ error: 'PHONE_ROUTE_FORBIDDEN' });
+  if (refusedOtherTask(req, res, 'pick', batchId)) return res;
+
+  const answer = await withTenant(shopId!, async (trx) => {
+    const batch = await lockPickBatchRow(trx, shopId!, batchId);
+    const refusal = !batch || batch.picked_by !== userId || batch.status !== 'picking'
+      ? 'PHONE_TASK_NOT_ACTIVE' as const
+      : await taskDeviceRefusal(trx, { shopId: shopId!, taskType: 'pick', taskId: batch.pick_batch_id, userId: userId! }, phone);
+    if (refusal) return { status: TASK_DEVICE_STATUS[refusal], body: { error: refusal, code: refusal } };
+
+    const found = await resolveBarcode(trx, shopId!, scannedValue);
+    const picked = found && await trx('order_line_items as oli')
+      .join('pick_batch_orders as pbo', 'pbo.lasyncro_order_id', 'oli.lasyncro_order_id')
+      .where({ 'pbo.shop_id': shopId, 'pbo.pick_batch_id': batchId, 'oli.lasyncro_variant_id': found.lasyncro_variant_id })
+      .first('oli.lasyncro_line_item_id');
+    if (!picked) return { status: 404, body: { error: 'No variant found for scanned value' } };
+    return { status: 200, body: { lasyncro_variant_id: found.lasyncro_variant_id, resolution_method: found.resolution_method,
+      ...(found.resolution_method === 'unit_barcode' ? { lasyncro_unit_id: found.lasyncro_unit_id } : {}) } };
+  });
+  return res.status(answer.status).json(answer.body);
+}
+
 // ─────────────────────────────────────────
 // POST /api/v1/wms/barcode/resolve
 // ─────────────────────────────────────────
@@ -4677,6 +4843,10 @@ export const httpResolveBarcode = async (req: Request, res: Response) => {
   }
 
   try {
+    if (req.user?.phone) {
+      return await (req.body.pick_batch_id === undefined ? resolvePhoneCountBarcode : resolvePhonePickBarcode)(req, res, scanned_value);
+    }
+
     const result = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
       return resolveBarcode(trx, shopId, scanned_value);
@@ -4746,6 +4916,7 @@ export const httpConfirmPickScan = async (req: Request, res: Response) => {
         quantityConfirmed: quantity_confirmed,
         scannedBy: userId,
         shopId,
+        phone: req.user?.phone,
         scanSource: scan_source,
         lasyncroUnitId:
           typeof lasyncro_unit_id === 'string' && lasyncro_unit_id.startsWith('LSU-')
@@ -5832,9 +6003,9 @@ export const httpGetOrderInvoice = async (req: Request, res: Response) => {
         .where({ 'o.lasyncro_order_id': orderId, 'o.shop_id': shopId })
         .select(
           'o.lasyncro_order_id',
-          'eim.external_order_id',
+          'eim.external_order_id', 'eim.external_order_name',
           'o.wms_barcode',
-          'o.total_price',
+          trx.raw(`${presentTotal()} AS total_price`),
           'o.currency',
           'o.order_created_at',
           'o.shipping_name',
@@ -5871,7 +6042,9 @@ export const httpGetOrderInvoice = async (req: Request, res: Response) => {
           'oli.quantity',
           'oli.sku',
           'v.image_url',
-          'oli.unit_price',
+          // The exact line total when the unit price is only its rounding (a discount spread over units).
+          trx.raw(`CASE WHEN oli.quantity > 0 AND ABS(oli.line_total - oli.quantity * oli.unit_price) <= oli.quantity * 0.005
+            THEN oli.line_total / oli.quantity ELSE oli.unit_price END AS unit_price`),
         );
 
       // Fetch shop info
@@ -5940,6 +6113,7 @@ export const httpVerifyPickLocation = async (req: Request, res: Response) => {
   ) {
     return res.status(400).json({ error: 'Missing or invalid required fields' });
   }
+  if (refusedOtherTask(req, res, 'pick', pick_batch_id)) return;
 
   try {
     const result = await db.transaction(async (trx) => {
@@ -6069,8 +6243,8 @@ export const httpGetOrderPool = async (req: Request, res: Response) => {
         .orderByRaw(`ofs.is_priority_flagged DESC, ${currentSla.rank} DESC, o.order_created_at ASC, o.lasyncro_order_id ASC`)
         .select(
           'o.lasyncro_order_id',
-          'eim.external_order_id',
-          'o.total_price',
+          'eim.external_order_id', 'eim.external_order_name',
+          trx.raw(`${presentTotal()} AS total_price`),
           'o.currency',
           'o.order_created_at',
           'o.promised_ship_by',
@@ -6509,6 +6683,7 @@ export const httpScanResolve = async (req: Request, res: Response) => {
           wms_barcode: scanned_value,
           lasyncro_order_id: wmsOrder.lasyncro_order_id,
           external_order_id: wmsOrder.external_order_id,
+          external_order_name: wmsOrder.external_order_name ?? null,
           total_price: wmsOrder.total_price,
           currency: wmsOrder.currency,
           order_created_at: wmsOrder.order_created_at,
@@ -6524,7 +6699,7 @@ export const httpScanResolve = async (req: Request, res: Response) => {
         const order = await trx('orders as o')
           .join('order_fulfillment_status as ofs', 'ofs.lasyncro_order_id', 'o.lasyncro_order_id')
           .where({ 'o.lasyncro_order_id': orderIdentity.lasyncro_order_id })
-          .select('o.total_price', 'o.currency', 'o.order_created_at', 'ofs.status as fulfillment_status')
+          .select(trx.raw(`${presentTotal()} AS total_price`), 'o.currency', 'o.order_created_at', 'ofs.status as fulfillment_status')
           .first();
 
         const lineItems = await trx('order_line_items as oli')
@@ -6541,7 +6716,8 @@ export const httpScanResolve = async (req: Request, res: Response) => {
 
         return {
           type: 'order',
-          external_order_id: scanned_value,
+          external_order_id: orderIdentity.external_order_id,
+          external_order_name: orderIdentity.external_order_name ?? null,
           lasyncro_order_id: orderIdentity.lasyncro_order_id,
           fulfillment_status: order?.fulfillment_status ?? null,
           total_price: order?.total_price ?? null,
@@ -6878,6 +7054,11 @@ export const httpGetProblemTasks = async (req: Request, res: Response) => {
         .leftJoin('pick_exceptions as pe_src', function joinSourceException() {
           this.on('pe_src.pick_exception_id', '=', 'pct.source_pick_exception_id').andOn('pe_src.shop_id', '=', 'pct.shop_id');
         })
+        // D6: the bins a stock review names, so it can be counted from here.
+        .leftJoin('inventory_reconciliation_conflicts as rc', function joinStockReview() {
+          this.on('rc.conflict_id', '=', 'pct.source_exception_id').andOn('rc.shop_id', '=', 'pct.shop_id')
+            .andOnVal('pct.source', '=', 'reconciliation');
+        })
         .where('pct.shop_id', shopId)
         .where((scope) => {
           scope.whereIn('pct.status', ['open', 'investigating']);
@@ -6925,6 +7106,10 @@ export const httpGetProblemTasks = async (req: Request, res: Response) => {
                  AND c.location_code = pct.problem_bin_location
             )) AS receive_custody_verified
           `),
+          'rc.conflict_id as review_id',
+          'rc.recount_task_id as review_count_task_id',
+          trx.raw(`(SELECT jsonb_agg(DISTINCT x.bin->>'location_code') FROM jsonb_array_elements(CASE jsonb_typeof(rc.candidate_locations) WHEN 'array' THEN rc.candidate_locations ELSE '[]'::jsonb END) AS x(bin)
+             WHERE COALESCE(x.bin->>'location_code', '') <> '') AS review_bins`),
           'rs.stow_task_id as recovery_stow_task_id',
           'rs.status as recovery_stow_status',
           'rs.location_code as recovery_stow_location_code',
@@ -7477,7 +7662,7 @@ export const httpListPackDecisions = async (req: Request, res: Response) => {
           'pdr.resolved_by',
           'pdr.resolved_at',
           'pdr.note',
-          'eim.external_order_id',
+          'eim.external_order_id', 'eim.external_order_name',
           'v.title as variant_title',
           'v.sku',
         );
@@ -7867,6 +8052,7 @@ export const httpAttachIssuedUnitLabel = async (req: Request, res: Response) => 
 // ─────────────────────────────────────────
 // Returns a thermal-format PDF (50×25mm per page) for all LSU- units
 // on a receive job line. Operator triggers after batch-confirm in receive session.
+// GH-1396 — ?scope=held limits it to held units.
 export const httpGetUnitLabels = async (req: Request, res: Response) => {
   const shopId = req.user?.shopId;
   if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
@@ -7877,7 +8063,7 @@ export const httpGetUnitLabels = async (req: Request, res: Response) => {
   try {
     const pdfBytes = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
-      return generateUnitLabelsForLine(trx, shopId, lineId);
+      return generateUnitLabelsForLine(trx, shopId, lineId, req.query.scope === 'held');
     });
 
     if (!pdfBytes) {
@@ -7924,6 +8110,9 @@ export const httpGetUnitLabels = async (req: Request, res: Response) => {
  *
  * Readiness is recomputed inside markLabelsPrinted's canonical path, never
  * duplicated here; this handler only reports the resulting status.
+ *
+ * GH-1396 — body { scope: 'held' } acknowledges held units only: the accepted
+ * units of a product-code line were never individually labelled.
  */
 export const httpAcknowledgeUnitLabelsPrinted = async (req: Request, res: Response) => {
   const shopId = req.user?.shopId;
@@ -7931,6 +8120,8 @@ export const httpAcknowledgeUnitLabelsPrinted = async (req: Request, res: Respon
 
   const lineId = Array.isArray(req.params.lineId) ? req.params.lineId[0] : req.params.lineId;
   if (!lineId) return res.status(400).json({ error: 'lineId required' });
+  const heldOnly = req.body?.scope === 'held';
+  if (req.body?.scope !== undefined && !heldOnly) return res.status(400).json({ error: 'UNIT_LABEL_SCOPE_INVALID' });
 
   try {
     const outcome = await db.transaction(async (trx) => {
@@ -7944,7 +8135,7 @@ export const httpAcknowledgeUnitLabelsPrinted = async (req: Request, res: Respon
       if (!line) return { error: 'line_not_found' as const };
 
       const unitIds = await trx('inventory_units')
-        .where({ shop_id: shopId, receive_job_line_id: lineId })
+        .where({ shop_id: shopId, receive_job_line_id: lineId, ...(heldOnly ? { status: 'held' } : {}) })
         .orderBy('receive_sequence')
         .pluck('lasyncro_unit_id');
 
@@ -7979,6 +8170,55 @@ export const httpAcknowledgeUnitLabelsPrinted = async (req: Request, res: Respon
   } catch (err: unknown) {
     console.error('[UNIT_LABELS_ACK_FAILED]', { shopId, lineId, error: getErrorMessage(err) });
     return res.status(500).json({ error: `Failed to acknowledge unit labels: ${getErrorMessage(err)}` });
+  }
+};
+
+const productCodeFailure = (res: Response, tag: string, context: object, err: unknown) => {
+  const statusCode = (err as { statusCode?: number })?.statusCode;
+  const message = getErrorMessage(err);
+  if (statusCode) {
+    const [code] = message.split(':');
+    return res.status(statusCode).json({ error: message, code });
+  }
+  console.error(tag, { ...context, error: message });
+  return res.status(500).json({ error: 'Product code request failed' });
+};
+
+// ─────────────────────────────────────────
+// POST /api/v1/wms/receive-job-lines/:lineId/product-code/labels
+// ─────────────────────────────────────────
+// GH-1396 — two copies of the line's product code (LSP-): one for the box or
+// bin, one for the packing table. POST because it mints a missing code. It never
+// records that the code is in place; only the confirmation below does.
+export const httpPrintReceiveLineProductCode = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
+  const lineId = String(req.params.lineId);
+  try {
+    const label = await withTenant(shopId, (trx) => receiveLineProductLabel(trx, shopId, lineId));
+    const pdf = await generateProductLabelSheetPdf([label, label]);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="product-code.pdf"');
+    return res.send(pdf);
+  } catch (err: unknown) {
+    return productCodeFailure(res, '[RECEIVE_PRODUCT_CODE_PRINT_FAILED]', { shopId, lineId }, err);
+  }
+};
+
+// ─────────────────────────────────────────
+// POST /api/v1/wms/receive-job-lines/:lineId/product-code/confirmed
+// ─────────────────────────────────────────
+export const httpConfirmReceiveLineProductCode = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId, userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const lineId = String(req.params.lineId);
+  try {
+    const outcome = await withTenant(shopId, (trx) =>
+      confirmReceiveLineProductCode(trx, { shopId, receiveJobLineId: lineId, confirmedBy: userId }));
+    console.info('[RECEIVE_PRODUCT_CODE_CONFIRMED]', { shopId, userId, ...outcome });
+    return res.status(200).json(outcome);
+  } catch (err: unknown) {
+    return productCodeFailure(res, '[RECEIVE_PRODUCT_CODE_CONFIRM_FAILED]', { shopId, lineId }, err);
   }
 };
 

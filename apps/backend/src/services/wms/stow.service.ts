@@ -8,6 +8,7 @@ import { HELD_UNIT_STATUSES } from './receiveBarcodeReadiness.service.js';
 import { confirmReceiveRecoveryStow } from './receiveHeldRecoveryStow.service.js';
 import { reverifySettledUnitForStow } from './pickLocationTruth.service.js';
 import { assertStowLocationCapacity, isLocationCapacityEnforced } from './stowLocationCapacity.service.js';
+import { assertScanActOperationOpen } from '../inventory/scanActTerminalNoncommitment.service.js';
 
 /**
  * STOW SERVICE (WM-05)
@@ -61,6 +62,31 @@ export interface StowConfirmInput {
   claimedBy: number;
   quantityPlaced?: number;   // partial stow support
   lasyncroUnitId?: string;   // WEB-STOW-UNIT-01: LSU- unit ID resolved at scan time; optional for legacy fallback path
+  /** GH-1396 — place unlabelled units by product code and count; never with a unit id. */
+  counted?: CountedStowInput;
+}
+
+export interface CountedStowInput {
+  operationId: string;
+  quantity: number;
+  productScan: string;
+  locationCode: string;
+}
+
+/** GH-1396 — a typed counted-Stow refusal; the transaction rolls back whole. */
+export class CountedStowError extends Error {
+  constructor(public readonly code: string, public readonly statusCode = 409) { super(code); }
+}
+
+export interface StowConfirmResult {
+  isFullyPlaced: boolean;
+  quantityPlaced: number;
+  quantityTotal: number;
+  quantityExcepted?: number;
+  placedNow: number;
+  locationCode: string;
+  /** GH-1396 — this operation was already recorded; nothing was written now. */
+  replayed?: true;
 }
 
 export interface AssignStowTaskInput {
@@ -296,18 +322,88 @@ export async function assignStowTask(
   return updated;
 }
 
+/** What a counted-Stow receipt records; a retry must match it exactly. */
+const countedStowRequest = (stowTaskId: string, counted: CountedStowInput) => ({
+  operation_id: counted.operationId,
+  context: 'stow_task',
+  mode: 'quantity',
+  stow_task_id: stowTaskId,
+  quantity: counted.quantity,
+  product_scan: counted.productScan,
+  location_code: counted.locationCode,
+});
+
+/**
+ * The recorded result of this exact operation, or null when it is new. Runs
+ * under the task lock and before any status check, so a retry after the task
+ * completed still gets its answer.
+ */
+async function readCountedStow(
+  trx: Knex.Transaction, shopId: number, operatorId: number, stowTaskId: string, counted: CountedStowInput
+): Promise<StowConfirmResult | null> {
+  await assertScanActOperationOpen(trx, shopId, operatorId, 'free-stow', counted.operationId);
+  const prior = await trx('free_stow_operations')
+    .where({ shop_id: shopId, operation_id: counted.operationId })
+    .first('operator_id', 'request', 'result');
+  if (!prior) return null;
+  const request: Record<string, unknown> = countedStowRequest(stowTaskId, counted);
+  const same = Number(prior.operator_id) === operatorId
+    && Object.keys(prior.request).length === Object.keys(request).length
+    && Object.keys(request).every((key) => prior.request[key] === request[key]);
+  if (!same) throw new CountedStowError('STOW_OPERATION_CONFLICT');
+  return {
+    isFullyPlaced: prior.result.is_fully_placed,
+    quantityPlaced: prior.result.quantity_placed,
+    quantityTotal: prior.result.quantity_total,
+    quantityExcepted: prior.result.quantity_excepted,
+    placedNow: counted.quantity,
+    locationCode: counted.locationCode,
+    replayed: true,
+  };
+}
+
+/**
+ * Locks the units a counted placement may move: this line's received units that
+ * carry no individual label and were never held or quarantined. Labelled and
+ * held units keep their exact-unit scan.
+ */
+async function lockCountedStowUnits(
+  trx: Knex.Transaction,
+  shopId: number,
+  task: { lasyncro_variant_id: string; receive_job_line_id: string; quantity: number; quantity_placed: number; quantity_excepted: number },
+  counted: CountedStowInput
+): Promise<string[]> {
+  const line = await trx('receive_job_lines')
+    .where({ shop_id: shopId, receive_job_line_id: task.receive_job_line_id }).first('product_code_confirmed_at');
+  const variant = await trx('variants')
+    .where({ shop_id: shopId, lasyncro_variant_id: task.lasyncro_variant_id }).first('barcode', 'lasyncro_barcode');
+  if (!line?.product_code_confirmed_at || !variant?.lasyncro_barcode || String(variant.barcode ?? '').trim()) {
+    throw new CountedStowError('STOW_QUANTITY_NOT_ALLOWED');
+  }
+  if (counted.productScan !== variant.lasyncro_barcode) throw new CountedStowError('STOW_PRODUCT_CODE_MISMATCH');
+  const outstanding = Number(task.quantity) - Number(task.quantity_placed) - Number(task.quantity_excepted);
+  if (counted.quantity > outstanding) throw new CountedStowError('STOW_QUANTITY_EXCEEDS_OUTSTANDING');
+
+  const eligible = () => trx('inventory_units')
+    .where({
+      shop_id: shopId, lasyncro_variant_id: task.lasyncro_variant_id,
+      receive_job_line_id: task.receive_job_line_id, status: 'received',
+    })
+    .whereNull('current_location_code').whereNull('label_printed_at')
+    .whereNull('held_placed_at').whereNull('quarantined_from_location');
+  const chosen: string[] = await eligible().orderBy('receive_sequence').limit(counted.quantity).pluck('lasyncro_unit_id');
+  // Same lock order as label acknowledgement; the predicate is re-checked under the lock.
+  const locked: string[] = await eligible().whereIn('lasyncro_unit_id', chosen)
+    .orderBy('lasyncro_unit_id').forUpdate().pluck('lasyncro_unit_id');
+  if (locked.length !== counted.quantity) throw new CountedStowError('STOW_QUANTITY_UNITS_PROTECTED');
+  return locked;
+}
+
 export async function confirmStow(
   trx: Knex.Transaction,
   input: StowConfirmInput
-): Promise<{
-    isFullyPlaced: boolean;
-    quantityPlaced: number;
-    quantityTotal: number;
-    quantityExcepted?: number;
-    placedNow: number;
-    locationCode: string;
-  }> {
-  const { stowTaskId, shopId, claimedBy, quantityPlaced, lasyncroUnitId } = input;
+): Promise<StowConfirmResult> {
+  const { stowTaskId, shopId, claimedBy, quantityPlaced, lasyncroUnitId, counted } = input;
 
   // Hierarchy → Stow task → destination → existing unit/truth locks.
   await lockStowDestinationHierarchy(trx, shopId);
@@ -372,9 +468,16 @@ export async function confirmStow(
     .first();
 
   if (!task) throw new Error(`[STOW_CONFIRM] Task not found: ${stowTaskId}`);
+  if (counted) {
+    const recorded = await readCountedStow(trx, shopId, claimedBy, stowTaskId, counted);
+    if (recorded) return recorded;
+  }
   if (task.status !== 'in_progress') throw new Error(`[STOW_CONFIRM] Task not in progress: ${task.status}`);
   if (!task.location_code) throw new Error(`[STOW_CONFIRM] Cannot confirm stow: location_code not assigned to task ${stowTaskId}`);
   if (task.claimed_by !== claimedBy) throw new Error('[STOW_CONFIRM] Task owned by different operator');
+  if (counted && task.trigger !== 'inbound_stock') throw new CountedStowError('STOW_QUANTITY_NOT_ALLOWED');
+  // The operator confirmed "N units in THIS bin"; never credit a different one.
+  if (counted && task.location_code !== counted.locationCode) throw new CountedStowError('STOW_DESTINATION_CHANGED');
 
   // Authoritative for stale/preassigned/sticky destinations and every trigger,
   // including Receive recovery before its early return.
@@ -425,12 +528,18 @@ export async function confirmStow(
     const completedAt = new Date();
     let qty = quantityPlaced ?? task.quantity; // support partial stow
     const isInboundStock = task.trigger === 'inbound_stock';
+    let countedUnitIds: string[] | null = null;
 
     if (isInboundStock) {
       if (!task.receive_job_line_id) {
         throw new Error('[STOW_CONFIRM] INBOUND_RECEIVE_LINE_REQUIRED');
       }
+    }
 
+    if (isInboundStock && counted) {
+      countedUnitIds = await lockCountedStowUnits(trx, shopId, task, counted);
+      qty = counted.quantity;
+    } else if (isInboundStock) {
       if (!lasyncroUnitId) {
         throw new Error('[STOW_CONFIRM] INBOUND_LSU_REQUIRED');
       }
@@ -754,7 +863,9 @@ export async function confirmStow(
   // filters on movement_type only (INV-PROJ-MULTILOC-01), so replay is unaffected.
   const stowUnitIds: string[] = [];
 
-  if (isInboundStock) {
+  if (countedUnitIds) {
+    stowUnitIds.push(...countedUnitIds);
+  } else if (isInboundStock) {
     if (!lasyncroUnitId) {
       throw new Error('[STOW_CONFIRM] INBOUND_LSU_REQUIRED');
     }
@@ -1023,8 +1134,30 @@ export async function confirmStow(
       inventory_movement_id: firstCreditMovementId,
       stowed_unit_ids: stowUnitIds,
       quantity_placed_total: updatedTask.quantity_placed,
+      // GH-1396 — placed by count: these units' own labels were not scanned.
+      ...(counted ? { verification: 'operator_count', scanned_unit_ids: [], operation_id: counted.operationId } : {}),
     },
   });
+
+  if (counted) {
+    await trx('free_stow_operations').insert({
+      shop_id: shopId,
+      operation_id: counted.operationId,
+      operator_id: claimedBy,
+      request: countedStowRequest(stowTaskId, counted),
+      result: {
+        operation_id: counted.operationId,
+        context: 'stow_task',
+        verification: 'operator_count',
+        scanned_unit_ids: [],
+        counted_unit_ids: stowUnitIds,
+        is_fully_placed: isFullyPlaced,
+        quantity_placed: updatedTask.quantity_placed,
+        quantity_total: updatedTask.quantity,
+        quantity_excepted: updatedTask.quantity_excepted,
+      },
+    });
+  }
 
   if (amendmentScope && amendmentOrder) {
     const pending = amendmentOrder.shopify_amendment_pending;
@@ -1157,6 +1290,8 @@ export interface StowTaskPlacement {
   operator_id: number | null;
   operator_name: string | null;
   occurred_at: Date;
+  /** GH-1396 — placed by product code and count; the unit's label was not scanned. */
+  placed_by_count: boolean;
 }
 
 /**
@@ -1226,7 +1361,14 @@ export async function getStowTaskPlacements(
       'im.location_code',
       'im.operator_id',
       trx.raw(`COALESCE(u.first_name || ' ' || COALESCE(u.last_name, ''), u.email) as operator_name`),
-      'im.occurred_at'
+      'im.occurred_at',
+      trx.raw(`EXISTS (
+        SELECT 1 FROM free_stow_operations r
+         WHERE r.shop_id = im.shop_id
+           AND r.request->>'context' = 'stow_task'
+           AND r.request->>'stow_task_id' = ?
+           AND jsonb_exists(r.result->'counted_unit_ids', iu.lasyncro_unit_id)
+      ) as placed_by_count`, [input.stowTaskId])
     );
 
   return rows as StowTaskPlacement[];

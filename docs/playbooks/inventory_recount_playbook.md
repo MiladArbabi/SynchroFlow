@@ -890,6 +890,57 @@ creation succeeded.
   Router-less `runtime.navigate` fallback at two call sites and likely
   carries the identical no-op route-swap defect.
 
+## Counting on a smartphone — GH-1392 M3.2, 2026-12-24
+
+Owner ratified D1 to D6 on 2026-12-24. M3.2a built the server rules and the shared recovery and is frozen. M3.2b built the screen (`PhoneCountPage.tsx`) and is frozen.
+
+| | Decision | State |
+|---|---|---|
+| D1 | The phone saves each product's count as soon as the worker confirms it. The computer still saves per bin | Built |
+| D2 | A phone may look up a code only inside the Count active on it, and gets only the product and how the code matched | Built |
+| D3 | One unit label (`LSU-`) counts once per product. Scanning a repeated product barcode still adds one | Built |
+| D4 | Unit labels are scanned on the computer. The phone saves all counts first, then sends the worker to the computer | Built |
+| D5 | Merchants get no entry to phone work until release: `PHONE_WORKFLOWS` stays empty | In force |
+| D6 | No phone Count screen shows a recorded quantity, before or after counting. "Counted 12, recorded 14" (prototype L44) is rejected; L30 applies | Built |
+| Option 1 | A phone can report an unexpected item. It is told the product's name, never its stock | Built |
+
+**Amendments in the M3.2a brief.** The lookup enforces shop, active task and permitted product. Exclusive device authority also covers unit label scans and "all units scanned".
+
+### Server rules
+
+1. **One device writes.** While a phone has the Count, the computer's unit label scan and seal answer 409 `TASK_ON_PHONE` and write nothing. Taking the Count back keeps every saved count. Both routes stay closed to phones.
+2. **Phone lookup.** `POST /api/v1/wms/barcode/resolve` with `scanned_value` and `recount_task_id` answers `{ lasyncro_variant_id, resolution_method }` and nothing else.
+   With `purpose: "unexpected_item"`, a product of the same shop outside the Count is answered with its `product_title` and `variant_title` added. The task and device checks are the same.
+
+   | Case | Answer |
+   |---|---|
+   | No valid `recount_task_id`, or a task outside a one-task session | 403 `PHONE_ROUTE_FORBIDDEN` |
+   | Task not active on this phone, not this worker's, closed, unknown or another shop's | 409 `PHONE_TASK_NOT_ACTIVE` |
+   | Product not in this Count, another shop's code, or an unknown code | 404, the same answer for all three |
+   | The same, with `purpose: "unexpected_item"` | The shop's own product is named; another shop's or an unknown code is still 404 |
+
+   The computer's lookup is unchanged.
+3. **Recovery.** The computer and the phone use one Count recovery (`createRecountRecoveryOver`, `modules/wms/src/ui/recountPendingRecovery.ts`). It is bound to the shop and worker named by `GET /api/v1/phone/session`. A lost answer is settled by asking what happened; a new save is sent only after the server has closed the old one.
+
+### The Count screen
+
+1. **Steps.** Scan the bin, scan a product, say how many, save. Then the next product, the next bin, and "Finish count". A bin code is compared with the Count's own bin, as on the computer.
+2. **Number.** The first scan is 1. Showing the product again adds one. A unit label already in the number says "Already scanned" and adds nothing. Minus, plus and "Type a number" change the total. "None here" sets 0, which the worker then saves.
+   A number made only of scans is saved as `unit_scan`; any other as `bin_quantity`.
+3. **Can't count.** One product or the whole bin, with the computer's four reasons. "Other" needs a note.
+4. **Unexpected item.** A code that is not expected in the bin offers "Report this item". Only then is the product named. The report is an `unexpected_item` finding and changes no stock or count.
+5. **Lost answer.** Counting stops until the phone knows what happened. It then says "Saved", or "Not saved" and keeps the number.
+   A pending operation of a claim that has ended can never be recorded, so the phone lets it go; it never blocks the next Count.
+6. **Unsaved number.** It survives a reload of the page, not the end of the phone session. "Exit" warns while there is one.
+7. **Unit labels.** If counted products still need them, there is no "Finish count". The phone lists the products and sends the worker to "Continue here" on the computer.
+   On the computer, a label scan refused because the Count is on a phone says so.
+8. **Correcting a saved count.** Until "Finish count", a saved count can be replaced: scan the product again in its bin, or choose "Correct a count" when everything is counted and scan the bin.
+   The screen shows the count that was saved, never recorded stock. "Keep saved count" leaves it.
+   It uses the existing `correction` of the Count route: a new line takes the old one's place and history is kept. Skipped products, and counts whose unit labels are finished or that have a defect report, cannot be corrected here.
+9. **Saved means confirmed.** While the outcome of a save is unknown, no phone screen says that everything is saved. The pause notice, sign-out, session-ended and moved-task screens say that the last save isn't confirmed (`savedWork.ts`).
+10. **Layout (D6, M3.3c).** The camera sits beside its text at every size. On short phones (under 740 px high) the step rail hides, and at the number step "Type a number" stands in for typing a code.
+11. **Visual (D6, M3.3c).** The map lights the bin to go to, and shows it as confirmed once its scan is accepted; the number step shows the product image. Neither ever carries a quantity. Without a map position or an image, the bin code or the package icon is shown. See [CONTEXT-VISUAL-01](../agent_directives/product_design_principles.md).
+
 ## External Shopify fulfillment reconciliation — P1D, 2026-09-16
 
 ### Trigger and authority boundary
@@ -951,6 +1002,33 @@ finalizes the linked reconciliation in the same transaction as:
 `physical_recount_corrected`
 
 The reconciliation finalizer itself writes no inventory movement.
+
+### Counts under an open stock review — D6, 2026-12-23
+
+Owner-ratified. Record of supersessions: the Release B ledger section "D6 review settlement". These rules apply only
+while the product has an open stock review; every other count keeps its earlier refusals.
+
+| Stock | What settles a shortage |
+|---|---|
+| Opening records with no label, scan, order or other individual history | The count. The whole recorded set is replaced; the old rows, receipts and movements stay |
+| Labelled units, received units | An exact scan of what is still there, sealed. Unscanned recorded units are retired |
+| Stock never tracked by unit | Two complete counts with the same total and no movement in between (Recount, then Apply) |
+| A mix the scan or lineage cannot prove | Nothing is written. The count is refused with the reason |
+
+A surplus of unit-tracked stock is still refused. A label that was issued counts as a label, printed or not. Held, picked
+and quarantined units are never retired. The count records what was counted, one correction per line, never limited to the
+size of the review. The database repeats the retirement and tenant rules (migration 0288).
+
+**Problem Center.** "Count these bins" starts the review's count, or reopens the one under way. When that count finished
+without closing the review, it starts one new count. Settlement also closes an investigation raised by the review's own
+count for the same product and bin, and no other. An overfulfilled order and a product recorded in no bin offer no count.
+
+**Shopify.** A correction held because Shopify may already have made it is compared, never sent. "Check Shopify quantity"
+reads on hand at the connected location and compares it with bin stock plus units picked but not yet fulfilled in Shopify.
+It gives no quantity while a review is open, an order placed before the count is unsettled, or another change for the
+product is on its way. A match closes the correction permanently; a difference states the adjustment for the merchant to
+make, and the alert stays until a later check matches. LaSyncro writes nothing to Shopify. The screen withdraws an answer
+after five minutes.
 
 ### Accounting and historical-attribution invariant
 

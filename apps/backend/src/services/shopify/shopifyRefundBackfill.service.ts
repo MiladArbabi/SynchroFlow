@@ -33,6 +33,10 @@ query getOrderRefunds($orderId: ID!) {
     refunds {
       id
       createdAt
+      transactions(first: 10) {
+        edges { node { kind status amountSet { shopMoney { amount currencyCode } } } }
+        pageInfo { hasNextPage }
+      }
       refundLineItems(first: 50) {
         edges {
           node {
@@ -102,6 +106,13 @@ export async function backfillShopifyRefunds(shopId: number): Promise<{
         const externalRefundId = String(refund.id).split('/').pop();
         const externalEventId = `shopify:refunds/create:${externalRefundId}`;
 
+        // Same shape as the webhook. An unread page leaves the amount to the refund's lines instead of a part sum.
+        const transactions = refund.transactions && !refund.transactions.pageInfo?.hasNextPage
+          ? refund.transactions.edges.map(({ node }: any) => ({
+            kind: node.kind, status: node.status,
+            amount: node.amountSet.shopMoney.amount, currency: node.amountSet.shopMoney.currencyCode,
+          })) : undefined;
+
         const refundLineItems = (refund.refundLineItems?.edges ?? []).map(
           (e: any) => ({
             quantity: e.node.quantity,
@@ -128,6 +139,7 @@ export async function backfillShopifyRefunds(shopId: number): Promise<{
                 order_id: external_order_id,
                 created_at: refund.createdAt,
                 refund_line_items: refundLineItems,
+                transactions,
               },
               event_time: new Date(refund.createdAt),
               event_version: 1,

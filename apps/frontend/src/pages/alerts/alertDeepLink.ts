@@ -26,6 +26,8 @@ export const ALERT_ROUTE_MAP: Record<string, { route: string; label: string }> =
   wms_receive_arrived:     { route: '/warehouse/operations', label: 'Warehouse' },
   wms_receive_exception:   { route: '/warehouse/problem-center', label: 'Problem Center' },
   inventory_reconciliation_conflict: { route: '/warehouse/problem-center', label: 'Problem Center' },
+  // D6: opens the finished count whose correction must be compared with Shopify.
+  shopify_stock_check: { route: '/warehouse/operations', label: 'Check Shopify quantity' },
   // SF-SHIP-S5.5: shipping recovery lives in Problem Center (Shipping section).
   shopify_writeback_uncertain:          { route: '/warehouse/problem-center', label: 'Problem Center' },
   shopify_writeback_stale_pending:      { route: '/warehouse/problem-center', label: 'Problem Center' },
@@ -130,6 +132,9 @@ export function alertDeepLink(alert: Alert): { route: string; label: string } | 
   if (alert.entity_id && alert.entity_type === 'variant' &&
     (alert.alert_type === 'stockout_risk' || alert.alert_type === 'reorder_warning')) {
     return { route: `${base.route}?variantId=${alert.entity_id}`, label: base.label };
+  }
+  if (alert.alert_type === 'shopify_stock_check' && alert.entity_id) {
+    return { route: `${base.route}?reviewCountId=${encodeURIComponent(alert.entity_id)}`, label: base.label };
   }
   return base;
 }

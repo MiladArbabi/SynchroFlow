@@ -20,13 +20,14 @@
 
 3. **Read the checkpoint:** the active ledger section and the relevant issue. Use the current checkout, never remembered or pasted copies (AUTHORITY-CONTINUITY-01). A nested `AGENTS.md` adds local rules for its folder.
 4. **Establish the baseline.** Verify worktree, branch, HEAD and existing WIP against the brief. Begin every command group with an explicit `cd` into the intended worktree.
-5. **Confirm authority:** lifecycle stage, authorized mutations and completion evidence.
+5. **Confirm authority and budget:** lifecycle stage, authorized mutations, completion evidence, and the model, thinking, window and time budget (TIME-ECONOMY-01). Record the start time. CONTEXT-ECONOMY-01 and RESOURCE-ECONOMY-01 apply to every execution, whether or not the brief repeats them.
 6. **Apply the materiality test** (GATE-ECONOMY-01) before proposing or starting a new run.
 
 | When you are | Load |
 |---|---|
+| Starting any execution | TIME-ECONOMY-01, CONTEXT-ECONOMY-01, RESOURCE-ECONOMY-01 |
 | Resuming, handing over or reporting | AUTHORITY-CONTINUITY-01, RUN-IDENTITY-01, REPORT-01, REPORT-02, REPORT-03 |
-| Writing a prompt or brief | ROUTE-03, COST-01, RUN-IDENTITY-01 |
+| Writing a prompt or brief | ROUTE-03, COST-01, TIME-ECONOMY-01, RUN-IDENTITY-01 |
 | In intake or AUDIT | RISK-TIER-01, GATE-ECONOMY-01, LIFECYCLE-01, SIMPLIFY-01, FLOW-01, FLOW-02, FLOW-03, FLOW-04, ENV-01, ROUTE-01, ROUTE-02 |
 | In WORKSHOP | FLOW-04, FLOW-05, ISSUE-CONTRACT-01, INFRA-REUSE-01, TEST-01, TEST-02 |
 | In IMPLEMENT | EXEC-01, IMPL-01, AGENT-CLOSED-LOOP-01, INFRA-REUSE-01, BUILD-01, BUILD-02, TSC-01, TEST-01, TEST-03, TEST-04, TEST-05 |
@@ -98,7 +99,7 @@ Testability seams and reusable fixture builders each need explicit authorization
 
 ## 5. Test execution
 
-Run exactly the layers and suites the brief selects, under TEST-01 to TEST-12 and VERIFY-01 to VERIFY-06. Additionally:
+Run exactly the layers and suites the brief selects, under TEST-01 to TEST-12, VERIFY-01 to VERIFY-06 and RESOURCE-ECONOMY-01 (one integration shard, one frontend worker, no overlapping heavy workloads). Additionally:
 
 - If a required layer cannot run safely, report BLOCKED; never substitute a cheaper layer, a mock or a different test.
 - **Test integrity (SAFE-09) is absolute.** A failing test, unexpected PASS or contradiction is evidence: report it, never correct it into success.
@@ -127,6 +128,7 @@ Run exactly the layers and suites the brief selects, under TEST-01 to TEST-12 an
 STOP the affected action, continue any independent authorized work, and report when:
 
 - a condition in AGENT-CLOSED-LOOP-01's STOP list occurs;
+- the hard time limit is reached (TIME-ECONOMY-01): stop everything, including independent work;
 - a preflight target (repository, branch, HEAD, hashes or WIP) differs unexpectedly, or a target file has unexplained local modifications;
 - tooling, permissions or safety controls block an operation;
 - evidence materially contradicts the expected behaviour;
@@ -144,4 +146,4 @@ Never bypass a control by splitting writes, switching tools or rephrasing the op
 
 ## 9. Reporting
 
-Follow REPORT-01 to REPORT-03. Report exactly what happened: outcome, changes, verification with its evidence class (VERIFY-01), blockers and limits, deviations, side effects and the next action. State unfinished required work plainly. Produce only the artifacts the brief asks for; no extra status documents. Self-review is `SAME_SESSION_VERIFY` and is never called independent. When asked to acknowledge these instructions, confirm that you have read them in the current checkout, then execute the brief.
+Follow REPORT-01 to REPORT-03 and end with the TIME-ECONOMY-01 status. Report exactly what happened: outcome, changes, verification with its evidence class (VERIFY-01), blockers and limits, deviations, side effects and the next action. State unfinished required work plainly. Produce only the artifacts the brief asks for; no extra status documents. Self-review is `SAME_SESSION_VERIFY` and is never called independent. When asked to acknowledge these instructions, confirm that you have read them in the current checkout, then execute the brief.

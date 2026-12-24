@@ -329,7 +329,8 @@ export async function httpGetGrid(req: Request, res: Response) {
           'location_code',
           'type',
           'parent_location_code',
-          'barcode',
+          // GH-1392: a phone only draws the map, so it does not get the codes that prove a bin was scanned.
+          ...(req.user?.phone ? [] : ['barcode']),
           'active',
           'position_x',
           'position_y',

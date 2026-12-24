@@ -22,15 +22,12 @@ import orderFulfillmentIngestionService
 import { publishReconciliationJob } from '../../queues/reconciliation.queue.js';
 import { debugLog } from '../projection.utils.js';
 import {
-  applyFulfillmentPhysicalRemoval,
-  FulfillmentPhysicalLocationConflict,
+  removeFulfilledUnits,
+  type FulfillmentRemovalResult,
 } from '../../services/wms/fulfillmentPhysicalRemoval.service.js';
 import { createFulfillmentReconciliationConflict }
   from '../../services/wms/fulfillmentReconciliationConflict.service.js';
-import {
-  type FulfillmentRemovalExcess,
-  type FulfillmentRefulfilledAfterReconciliation,
-} from '../../services/wms/fulfillmentPhysicalRemoval.service.js';
+import { lockStockCounts } from '../../services/wms/fulfillmentStockEvidence.service.js';
 import {
   flagFulfillmentEvidenceAnomaly,
   flagPhysicalCommercialMismatch,
@@ -129,6 +126,22 @@ async function lasyncroEchoQuantityByLine(
     byLine.set(lineId, (byLine.get(lineId) ?? 0) + Number(row.quantity));
   }
   return byLine;
+}
+
+const timeOf = (value: unknown): Date | null => {
+  const time = typeof value === 'string' ? Date.parse(value) : NaN;
+  return Number.isNaN(time) ? null : new Date(time);
+};
+
+/** Units of this one fulfillment per order line. */
+async function fulfillmentUnitsByLine(
+  trx: Knex.Transaction, shopId: number, lasyncroOrderId: string, shopifyFulfillmentId: string
+): Promise<Map<string, number>> {
+  const rows = await trx('order_line_shopify_fulfillments')
+    .where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId, shopify_fulfillment_id: shopifyFulfillmentId })
+    .whereNotNull('lasyncro_line_item_id')
+    .select('lasyncro_line_item_id', 'quantity');
+  return new Map(rows.map((row: any) => [String(row.lasyncro_line_item_id), Number(row.quantity)]));
 }
 
 export async function handleOrdersFulfilled({
@@ -280,6 +293,24 @@ export async function handleOrdersFulfilled({
   }
 
   const fulfillmentTimestamp = canonicalEventTime;
+  const fulfillmentCreatedAt = timeOf(payload.created_at);
+
+  // D6: a count of these products being committed is finished first, before any status or stock row is written here.
+  await lockStockCounts(trx, domainEvent.shop_id, await trx('order_line_items')
+    .where({ lasyncro_order_id: lasyncroOrderId }).whereNotNull('lasyncro_variant_id').distinct().pluck('lasyncro_variant_id'));
+
+  /** One review per line whose units could not be deducted safely; the other lines of the event are unaffected. */
+  const raiseReviews = async ({ conflicts }: FulfillmentRemovalResult) => {
+    for (const conflict of conflicts) {
+      await createFulfillmentReconciliationConflict(trx, {
+        shopId: domainEvent.shop_id,
+        sourceDomainEventId: domain_event_id,
+        lasyncroOrderId,
+        occurredAt: canonicalEventTime,
+        conflict,
+      });
+    }
+  };
 
   let isFulfilled = false;
   /** Revenue-unit fulfilled quantity per variant; null = whole order (complete backfill). */
@@ -558,37 +589,16 @@ export async function handleOrdersFulfilled({
         shopifyFulfillmentId: payload.id,
       });
     } else if (lineTargets.size > 0) {
-      let excess: FulfillmentRemovalExcess[] = [];
-      let refulfilledAfterReconciliation: FulfillmentRefulfilledAfterReconciliation[] = [];
-
-      try {
-        // Savepoint: a conflict on a later line rolls back earlier lines' physical writes (see below).
-        await trx.transaction(async (physicalTrx) => {
-          const outcome = await applyFulfillmentPhysicalRemoval(
-            physicalTrx,
-            domainEvent.shop_id,
-            lasyncroOrderId,
-            canonicalEventTime,
-            lineTargets
-          );
-          excess = outcome.excess;
-          refulfilledAfterReconciliation = outcome.refulfilledAfterReconciliation ?? [];
-        });
-      } catch (error) {
-        if (!(error instanceof FulfillmentPhysicalLocationConflict)) {
-          throw error;
+      const removal = await removeFulfilledUnits(
+        trx, domainEvent.shop_id, lasyncroOrderId, canonicalEventTime, lineTargets,
+        {
+          createdAt: fulfillmentCreatedAt,
+          unitsByLine: await fulfillmentUnitsByLine(trx, domainEvent.shop_id, lasyncroOrderId, shopifyFulfillmentId),
         }
+      );
+      await raiseReviews(removal);
 
-        await createFulfillmentReconciliationConflict(trx, {
-          shopId: domainEvent.shop_id,
-          sourceDomainEventId: domain_event_id,
-          lasyncroOrderId,
-          occurredAt: canonicalEventTime,
-          conflict: error,
-        });
-      }
-
-      for (const item of excess) {
+      for (const item of removal.excess) {
         await recordFulfillmentDiscrepancy(trx, {
           shopId: domainEvent.shop_id,
           sourceDomainEventId: domain_event_id,
@@ -605,7 +615,7 @@ export async function handleOrdersFulfilled({
 
       // M3-A: a re-fulfillment after a recount reconciled the line's earlier removal — ambiguous ownership, never
       // removed or claimed; surfaced once per new fulfillment event.
-      for (const item of refulfilledAfterReconciliation) {
+      for (const item of removal.refulfilledAfterReconciliation ?? []) {
         await recordFulfillmentDiscrepancy(trx, {
           shopId: domainEvent.shop_id,
           sourceDomainEventId: domain_event_id,
@@ -667,40 +677,9 @@ export async function handleOrdersFulfilled({
         shopifyFulfillmentId: payload.id,
       });
     } else {
-      try {
-        /**
-         * PHYSICAL APPLICATION SAVEPOINT
-         * ------------------------------
-         * A nested Knex transaction maps to a PostgreSQL savepoint. Any
-         * physical writes made before the diagnostic are rolled back before
-         * the outer projection transaction records the reconciliation issue.
-         */
-        await trx.transaction(async (physicalTrx) => {
-          await applyFulfillmentPhysicalRemoval(
-            physicalTrx,
-            domainEvent.shop_id,
-            lasyncroOrderId,
-            canonicalEventTime
-          );
-        });
-      } catch (error) {
-        if (
-          !(error instanceof FulfillmentPhysicalLocationConflict)
-        ) {
-          throw error;
-        }
-
-        await createFulfillmentReconciliationConflict(
-          trx,
-          {
-            shopId: domainEvent.shop_id,
-            sourceDomainEventId: domain_event_id,
-            lasyncroOrderId,
-            occurredAt: canonicalEventTime,
-            conflict: error,
-          }
-        );
-      }
+      await raiseReviews(await removeFulfilledUnits(
+        trx, domainEvent.shop_id, lasyncroOrderId, canonicalEventTime, undefined, { createdAt: fulfillmentCreatedAt }
+      ));
     }
 
     await trx('order_revenue_units')

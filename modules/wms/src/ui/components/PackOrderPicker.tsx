@@ -1,4 +1,5 @@
 // modules/wms/src/ui/components/PackOrderPicker.tsx
+import { orderReference } from '@lasyncro/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, CircularProgress, Typography, Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem } from '@mui/material';
 import type { PackQueueOrder, PackSession } from '../packSession.js';
@@ -193,7 +194,8 @@ export default function PackOrderPicker({ batchId, onFetchOrders, onOpenOrder, r
             const { row, peer, state, decisionOnly, canOpen } = availability(order);
             const units = order.line_items.reduce((n, li) => n + li.quantity, 0);
             const needsLsu = order.line_items.some((li) => (li.lsu_outstanding_quantity ?? (li.has_tracked_unit ? 1 : 0)) > 0);
-            const label = `Order ${order.external_order_id}`;
+            const reference = orderReference(order.external_order_name, order.external_order_id, order.lasyncro_order_id);
+            const label = `Order ${reference}`;
             return (
               <Box component="li" key={order.lasyncro_order_id} aria-label={label}
                 sx={{
@@ -203,7 +205,7 @@ export default function PackOrderPicker({ batchId, onFetchOrders, onOpenOrder, r
                 }}>
                 <Box sx={{ flex: 1, minWidth: 0 }}>
                   <Typography sx={{ fontSize: 14, fontWeight: 600, color: 'var(--ink)', fontFamily: 'monospace' }}>
-                    #{order.external_order_id}
+                    {reference}
                   </Typography>
                   <Typography noWrap sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
                     {units} {units === 1 ? 'unit' : 'units'}
@@ -224,7 +226,7 @@ export default function PackOrderPicker({ batchId, onFetchOrders, onOpenOrder, r
                 {canOpen && (
                   <Button
                     size="small" variant="contained"
-                    aria-label={`${decisionOnly ? 'Review' : row?.session_state === 'mine' ? 'Resume' : 'Pack'} order ${order.external_order_id}`}
+                    aria-label={`${decisionOnly ? 'Review' : row?.session_state === 'mine' ? 'Resume' : 'Pack'} order ${reference}`}
                     disabled={disabled || !readsReady || openingId !== null}
                     onClick={() => void open(order.lasyncro_order_id)}
                     sx={{

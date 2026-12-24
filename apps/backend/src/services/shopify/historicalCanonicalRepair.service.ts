@@ -3,6 +3,8 @@ import type { Knex } from 'knex';
 import { v5 as uuidv5 } from 'uuid';
 
 import { mapShopifyOrderNodeToCanonical } from '../mappers/shopify-to-canonical-order.js';
+import { shopifyLineItemGid } from '../mappers/shopifyLineItemId.js';
+import { CanonicalContractError } from '../mappers/canonicalContractError.js';
 import { writeOrderRevenueUnits } from '../../workers/reconciliation/revenue-units.writer.js';
 
 const ORDER_UUID_NAMESPACE =
@@ -268,10 +270,15 @@ export async function planShopifyHistoricalCanonicalRepair(
   const candidates: HistoricalCanonicalRepairCandidate[] = [];
 
   for (const sourceEvent of sourceResult.rows) {
-    const canonical = mapShopifyOrderNodeToCanonical(
-      sourceEvent.event_payload,
-      shopId
-    ) as any;
+    let canonical: any;
+    try {
+      canonical = mapShopifyOrderNodeToCanonical(sourceEvent.event_payload, shopId);
+    } catch (error) {
+      // Projection quarantines these events, so they have no canonical lines to compare.
+      if (!(error instanceof CanonicalContractError) || !error.tag.endsWith('_LINE_ID')) throw error;
+      console.warn('[SHOPIFY_CANONICAL_REPAIR_EVENT_SKIPPED]', { domainEventId: sourceEvent.id, tag: error.tag });
+      continue;
+    }
 
     const externalOrderId = String(canonical.id);
 
@@ -333,7 +340,8 @@ export async function planShopifyHistoricalCanonicalRepair(
 
     const storedLineItemIds = storedLineItems
       .filter((line: any) => line.external_line_item_id != null)
-      .map((line: any) => String(line.external_line_item_id))
+      .map((line: any) =>
+        shopifyLineItemGid(line.external_line_item_id) ?? String(line.external_line_item_id))
       .sort();
 
     const sourceQuantityTotal = (canonical.lineItems ?? [])

@@ -46,9 +46,11 @@ jest.mock('@lasyncro/shared/ui', () => ({
 import {
   classifyRecountBinAvailability,
   mapRecountPreviewBinsToCanvas,
+  warehouseLocationToZone,
   type RecountPreviewBin,
 } from '../../../modules/wms/src/ui/pages/recountSelection';
 import type { WarehouseLocation } from '@lasyncro/shared/ui';
+import { isLocationOnMap } from '../../../modules/shared/src/contracts/rack-levels';
 
 const previewBins: RecountPreviewBin[] = [
   {
@@ -204,5 +206,16 @@ describe('classifyRecountBinAvailability', () => {
         'suggestions_available'
       );
     });
+  });
+});
+
+describe('warehouseLocationToZone', () => {
+  it('keeps the rack level, so a bin that is a level of a rack is on the map (GH-1392)', () => {
+    const rack = { ...gridLocations[0], location_code: 'R-1', rack_levels: 3 };
+    const level: WarehouseLocation = { ...rack, location_code: 'R-1-2', parent_location_code: 'R-1', position_x: null, position_y: null,
+      rack_levels: null, rack_level: 2 };
+    const zones = [rack, level].map(warehouseLocationToZone);
+    expect(zones.map(zone => zone.rack_level ?? null)).toEqual([null, 2]);
+    expect(isLocationOnMap('R-1-2', zones)).toBe(true);
   });
 });

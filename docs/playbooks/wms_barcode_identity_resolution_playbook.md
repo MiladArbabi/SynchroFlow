@@ -407,10 +407,19 @@ or:
 every accepted physical unit has label_printed_at IS NOT NULL
 ```
 
-An LSP alone does not satisfy physical-label readiness.
+or (GH-1396):
 
-For barcode-less stock the UI therefore requires explicit LSU label
-print/attachment acknowledgement before the Receive line becomes Stow-ready.
+```text
+receive_job_lines.product_code_confirmed_at IS NOT NULL
+```
+
+An operator sets the last one by confirming that the product's `LSP-` code is in
+place at the stock. It records who and when, and the first confirmation is kept.
+An LSP that only exists, or was only printed, does not make a line ready.
+
+For barcode-less stock the web UI leads with the product code. Labelling each
+unit stays available. The confirmation never sets `label_printed_at`, and held
+units still need their own LSU label before the line is ready.
 
 ### 10.4 Stow invariant
 
@@ -439,7 +448,30 @@ A single LSU scan must never bulk-stow FIFO sibling units.
 Other Stow triggers retain their existing semantics; this strict rule is scoped
 to normal inbound stock.
 
+**Counted Stow (GH-1396)** is the one exception. It applies when the task's
+Receive line has a confirmed product code and the variant has no external barcode:
+
+```text
+one confirmation
+= one operation ID + the task's LSP + a count + the confirmed bin
+= that many unlabelled, never-held units of the line moved
+```
+
+- Labelled and held units are never placed by count; scan their LSU.
+- The count is recorded as an operator count. No unit is recorded as scanned or
+  labelled, and `identity_unverified` keeps its value.
+- Repeating an operation ID returns the recorded result and moves nothing.
+  Reusing it with a different task, operator, count or bin is refused.
+- Choosing a bin that already holds another barcode-less product gives a warning,
+  not a refusal.
+- Web only. Mobile Stow keeps the per-unit rule and has no stored retry.
+
 ### 10.5 Release / Pick scan-readiness invariant
+
+> **Corrected 2026-12-23 (GH-1396).** Release does not run this check:
+> `assertPickAllocationsScanReady` has no caller. Barcode-less stock is released
+> without unit labels, then picked by product code and count. The rule below is
+> kept as the definition that function implements, not as current behaviour.
 
 Before reservation writes, every computed Pick allocation is checked for a
 practical physical scan path.
@@ -542,3 +574,14 @@ GH-1085 is protected at these boundaries:
 
 Production/provider certification must additionally prove one real barcode-less
 Shopify variant through Receive → LSU acknowledgement → Stow → Release → Pick.
+
+---
+
+## 11. Smartphone camera scanning — SCAN-UX-01
+
+Phone screens capture codes with one shared scanner and interaction: SCAN-UX-01 in
+[product design principles](../agent_directives/product_design_principles.md), with the camera rules CAM-1 to CAM-9 in the
+[mobile playbook](wms_mobile_workflow_playbook.md) §3. The camera only reads a value. Identity resolution is unchanged:
+it stays on the server, by the chain in §3, and the phone never guesses what a code means.
+
+A workflow may narrow the barcode types it expects. Leave the types open wherever shops may use their own labels (§1).

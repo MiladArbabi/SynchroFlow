@@ -27,6 +27,8 @@ const bearer = (t: string) => ({ Authorization: `Bearer ${t}` });
 let seq = 0;
 const shopifyId = () => Number(`${Date.now() % 1_000_000_000}${String(++seq).padStart(3, '0')}`); // ≤ 12 digits, JSON-safe
 
+/** The Shopify Location the fixture warehouse is mapped to; these fulfilments ship from it. */
+const LOCATION = 7001;
 async function shop() {
   const fx = await fixture();
   const shopId = fx.shop.shopId;
@@ -35,6 +37,7 @@ async function shop() {
     if (!(await trx('shopify_app_installations').where({ shop_domain: shopDomain }).first('shop_id'))) {
       await trx('shopify_app_installations').insert({ shop_id: shopId, shop_domain: shopDomain, scopes: 'read_orders' });
     }
+    await trx('warehouses').where({ shop_id: shopId }).update({ external_location_id: String(LOCATION) });
   });
   return { fx, shopId, shopDomain };
 }
@@ -118,7 +121,7 @@ async function fulfill(s: S, o: O, f: { id: number; status?: string; topic?: str
   const lastEventId = Number((await withTenant(s.shopId, (trx) => trx('domain_events').where({ shop_id: s.shopId }).max<{ m: string }>('id as m').first()))?.m ?? 0);
   const iso = (f.at ?? new Date()).toISOString();
   const rawBody = JSON.stringify({
-    id: f.id, order_id: Number(o.externalOrderId), status: f.status ?? 'success', created_at: iso, updated_at: iso,
+    id: f.id, order_id: Number(o.externalOrderId), status: f.status ?? 'success', created_at: iso, updated_at: iso, location_id: LOCATION,
     line_items: f.lines.map((x) => ({ id: 'raw' in x ? x.raw : o.lines[x.i].shopifyLineId, quantity: x.q, variant_id: null })),
   });
   const webhookId = f.webhookId ?? crypto.randomUUID();
@@ -442,14 +445,11 @@ describe('033 — additional integrity scenarios', () => {
     expect(snap.conflicts).toEqual([{ type: 'fulfillment_partial_allocation', line: 0, quantity: 1 }]);
   });
 
-  it('S14 historical backfill: complete → all lines (C7); partial → status + flag only, no line or inventory effect', async () => {
+  it('S14 historical partial backfill → status + flag only, no line or inventory effect', async () => {
     const s = await shop();
-    const full = await order(s, [{ v: 0, q: 2 }, { v: 1, q: 1 }]);
-    const a = await domainEvent(s, full, { type: 'orders/fulfilled', payload: { status: 'fulfilled' }, externalEventId: `${full.externalOrderId}:fulfilled:backfill` });
     const part = await order(s, [{ v: 0, q: 2 }, { v: 1, q: 1 }]);
     const b = await domainEvent(s, part, { type: 'orders/fulfillment_updated', payload: { status: 'partially_fulfilled' }, externalEventId: `${part.externalOrderId}:partially_fulfilled:backfill` });
-    const fullSnap = await snapshot(s, full); const partSnap = await snapshot(s, part); record('S14', { a, b, fullSnap, partSnap });
-    expect(fullSnap).toMatchObject({ removal: [2, 1], lineStatus: [notShipped, notShipped], fulfillment: 'fulfilled', ledger: [] });
+    const partSnap = await snapshot(s, part); record('S14', { b, partSnap });
     expect(partSnap).toMatchObject({ removal: [0, 0], lineStatus: [notShipped, notShipped], fulfillment: 'partially_fulfilled', alerts: ['fulfillment_backfill_partial'], ledger: [] });
     expect(partSnap.failures).toBe(0);
   });

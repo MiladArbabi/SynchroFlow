@@ -1,7 +1,10 @@
 import db from '@lasyncro/backend-core/db.js';
 import { Knex } from 'knex';
+import { enqueueShopSnapshotJob } from '../shop-snapshot/enqueueShopSnapshotJob.js';
+import { recordOrderFinancials } from './shopifyOrderFinancials.service.js';
 import { backfillFulfillmentEvent }
   from '../fulfillment/fulfillmentBackfill.service.js';
+import { recordShopifyOrderName } from '../orders/orderReference.js';
 
 /**
  * SHOPIFY ORDER SYNC SERVICE
@@ -102,6 +105,18 @@ export async function syncShopifyOrders({
           }
           return res;
         });
+
+      // AMD-2: a repeated sync adds no event for an order already here, so its present figures are refreshed
+      // directly. A new order gets them from the event above, when it is projected.
+      if (inserted.length === 0) {
+        const identity = await trx('external_order_identity_map')
+          .where({ shop_id: shopId, platform: 'shopify', external_order_id: externalOrderId })
+          .first('lasyncro_order_id');
+        if (identity) await recordShopifyOrderName(trx, { shopId, externalOrderId, name: node.name });
+        if (identity && await recordOrderFinancials(trx, {
+          shopId, orderId: identity.lasyncro_order_id, source: node, sourceUpdatedAt: node.updatedAt,
+        }) === 'recorded') await enqueueShopSnapshotJob(trx, shopId);
+      }
 
       if (inserted.length > 0) {
         createdCount++;

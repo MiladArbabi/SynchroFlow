@@ -73,6 +73,8 @@ export function useProblemCenter(
         recovery_stow_created_at:    t.recovery_stow_created_at ?? null,
         variant_sync_mapped:         t.variant_sync_mapped ?? null,
         recovery_sync_status:        t.recovery_sync_status ?? null,
+        review_id:                   t.review_id ?? null,
+        review_bins:                 t.review_bins ?? null,
       }));
       return {
         tasks,

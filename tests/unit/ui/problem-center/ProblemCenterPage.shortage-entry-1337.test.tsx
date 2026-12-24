@@ -46,7 +46,7 @@ const SHORT = { problem_task_id: TASK, status: 'open', source: 'pick', recorded_
   quantity: 2, prob_label: null, problem_bin_location: null, created_at: '2026-11-30T18:50:03Z', variant_title: 'Blue Kettle',
   sku: 'KET-1', lasyncro_variant_id: 'v1' };
 const cycle = (acquired: number) => ({
-  exception_cycle_id: CYCLE, lasyncro_order_id: ORDER, external_order_id: '4004', pick_batch_id: BATCH,
+  exception_cycle_id: CYCLE, lasyncro_order_id: ORDER, external_order_id: '4004', external_order_name: '#4004', pick_batch_id: BATCH,
   raised_at: '2026-12-01T14:50:00Z', cancelled: false, claimed_problem_task_ids: [TASK], outbound_registrations: [],
   recount_candidates: [],
   lines: [{ lasyncro_line_item_id: LINE, exception_type: 'short_pick', product_title: 'Kettle', variant_title: 'Blue Kettle',

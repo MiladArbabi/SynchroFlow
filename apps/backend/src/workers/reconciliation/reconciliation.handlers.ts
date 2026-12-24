@@ -257,6 +257,7 @@ export async function reconcileOrderFulfillment(
     /* console.debug('[EVENT_ANCHOR_RESOLVED]', {
       orderId: lasyncroOrderId,
       externalOrderId: externalIdentity.external_order_id,
+      externalOrderName: externalIdentity.external_order_name,
       eventTime: eventAnchor
     }); */
 

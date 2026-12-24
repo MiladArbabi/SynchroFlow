@@ -3,6 +3,8 @@ import { createHash } from 'crypto';
 import type { FT0CanonicalOrder } 
   from '@lasyncro/shared/contracts/ft0-canonical-order';
 import { CanonicalContractError } from './canonicalContractError.js';
+import { shopifyLineItemGid } from './shopifyLineItemId.js';
+import { shopifyOrderName } from '../orders/orderReference.js';
 
 /**
  * Shopify → Canonical Order Mapper (FT0 / FT2 compliant)
@@ -175,6 +177,24 @@ export function mapShopifyOrderNodeToCanonical(
         ? node.line_items
         : [];
 
+  const lineItemIds = rawLineItems.map((li: any) => {
+    const gid = shopifyLineItemGid(li.lineItemId ?? li.id);
+    if (!gid) {
+      throw new CanonicalContractError(
+        'CANONICAL_ORDER_INVALID_LINE_ID',
+        '[CANONICAL_ORDER_INVALID_LINE_ID]'
+      );
+    }
+    return gid;
+  });
+
+  if (new Set(lineItemIds).size !== lineItemIds.length) {
+    throw new CanonicalContractError(
+      'CANONICAL_ORDER_DUPLICATE_LINE_ID',
+      '[CANONICAL_ORDER_DUPLICATE_LINE_ID]'
+    );
+  }
+
   return {
     id: orderId,
     shopId,
@@ -194,13 +214,26 @@ export function mapShopifyOrderNodeToCanonical(
     totalTax,
 
         // ── Line items (GraphQL sync + REST webhook) ─────
-    lineItems: rawLineItems.map((li: any) => {
+    lineItems: rawLineItems.map((li: any, index: number) => {
       const unitPriceRaw =
         li.discountedUnitPriceSet?.shopMoney?.amount ??
         li.originalUnitPriceSet?.shopMoney?.amount ??
         li.price_set?.shop_money?.amount ??
         li.price ??
         null;
+
+      /**
+       * AMD-2: a line's worth is its price before discounts less every discount given to it, order-level and code
+       * discounts included. Shopify lists those per line, in shop currency, for webhooks and synced orders alike;
+       * its own discounted unit price leaves order-level discounts out.
+       */
+      const allocations = li.discount_allocations ?? li.discountAllocations ?? [];
+      const discounts = allocations.reduce((sum: number, d: any) => sum + Number(
+        d.allocatedAmountSet?.shopMoney?.amount ?? d.amount_set?.shop_money?.amount ?? d.amount ?? 0), 0);
+      const undiscounted = li.originalUnitPriceSet?.shopMoney?.amount ?? unitPriceRaw;
+      const discountedTotal = discounts > 0 && li.quantity > 0
+        ? Number(Math.max(Number(undiscounted) * li.quantity - discounts, 0).toFixed(2))
+        : null;
 
       const totalPriceRaw =
         li.originalTotalSet?.shopMoney?.amount ??
@@ -221,12 +254,10 @@ export function mapShopifyOrderNodeToCanonical(
         li.variant_id ??
         null;
 
-      const lineItemId =
-        li.lineItemId ??
-        li.id;
+      const lineItemId = lineItemIds[index];
 
       return {
-        lineItemId: String(lineItemId),
+        lineItemId,
         orderId,
 
         productId:
@@ -253,9 +284,13 @@ export function mapShopifyOrderNodeToCanonical(
         quantity: li.quantity,
 
         unitPrice:
-          unitPriceRaw != null
-            ? Number(unitPriceRaw)
-            : null,
+          discountedTotal != null
+            ? discountedTotal / li.quantity
+            : unitPriceRaw != null
+              ? Number(unitPriceRaw)
+              : null,
+
+        discountedTotal,
 
         totalPrice:
           totalPriceRaw != null
@@ -265,7 +300,7 @@ export function mapShopifyOrderNodeToCanonical(
         estimatedUnitCost: null,
 
         platform: 'shopify',
-        platformLineItemId: String(lineItemId),
+        platformLineItemId: lineItemId,
       };
     }),
 
@@ -297,5 +332,7 @@ export function mapShopifyOrderNodeToCanonical(
     // ── Platform identity ───────────────────────────
     platform: 'shopify',
     platformOrderId: orderId, // normalized later in ingestion
+    // Release B: the merchant's reference, exactly as Shopify states it.
+    platformOrderName: shopifyOrderName(node.name),
   };
 }

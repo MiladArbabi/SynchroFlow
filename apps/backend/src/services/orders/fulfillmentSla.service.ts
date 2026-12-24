@@ -1,6 +1,7 @@
 import { withTenant } from '@lasyncro/backend-core/db.js';
 import type { Knex } from 'knex';
 import { fulfillmentSlaSeconds, approachingFulfillmentSlaLeadSeconds, isApproachingFulfillmentSla } from '@lasyncro/shared/contracts/fulfillment-sla';
+import { presentTotal } from '../shopify/shopifyOrderFinancials.service.js';
 
 // One anchor precedence for projection, read-time assessment and SQL ordering.
 const ANCHOR_FIELDS = ['paid_at', 'captured_at', 'order_processed_at', 'order_created_at'] as const;
@@ -82,7 +83,7 @@ export async function readCurrentFulfillmentSlaSummary(
             SUM(
               CASE
                 WHEN ${currentSla.state} = 'breached'
-                  THEN o.total_price
+                  THEN ${presentTotal()}
                 ELSE 0
               END
             ),

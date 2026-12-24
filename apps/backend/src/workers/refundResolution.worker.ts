@@ -20,6 +20,7 @@
  */
 
 import { Knex } from 'knex';
+import { updateRefundTotal } from '../services/shopify/refundLineRecord.js';
 
 export async function resolveRefundExecution(
   lasyncroRefundExecutionId: string,
@@ -52,21 +53,7 @@ export async function resolveRefundExecution(
    * This worker only maintains refund_executions.total_refund_amount.
    */
 
-  const refundTotalRow = await trx('refund_execution_line_items')
-    .where({
-      lasyncro_refund_execution_id: lasyncroRefundExecutionId,
-    })
-    .select(
-      trx.raw(`
-        COALESCE(
-          SUM(refunded_amount),
-          0
-        ) as total
-      `)
-    )
-    .first();
-
-  const totalRefundAmount = Number(refundTotalRow?.total ?? 0);
+  await updateRefundTotal(trx, lasyncroRefundExecutionId);
 
   /**
    * DETERMINISTIC TIMESTAMP RULE
@@ -84,7 +71,6 @@ export async function resolveRefundExecution(
       lasyncro_refund_execution_id: lasyncroRefundExecutionId,
     })
     .update({
-      total_refund_amount: totalRefundAmount,
       updated_at: execution.created_at,
     });
 }

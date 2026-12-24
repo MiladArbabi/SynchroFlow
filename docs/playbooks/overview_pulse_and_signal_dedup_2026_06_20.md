@@ -26,7 +26,7 @@ Overview's right column previously rendered **Today's Flow** (Ready/Picking/Bloc
 |---|---|
 | Revenue today (hero) + Δ vs yesterday | `revenue_projection_daily` (latest 2 dates) |
 | Collected today | `orders_operational_control_snapshot.realized_revenue` |
-| At risk | `orders_operational_control_snapshot.at_risk_revenue` |
+| At risk | `orders_operational_control_snapshot.at_risk_revenue` (what customers still owe; revenue held up by operations is Blocked) |
 | Blocked (+ top blocking domain) | `orders_operational_control_snapshot.blocked_revenue`, `top_blocking_type` |
 
 Margin was intentionally dropped (fragile per-order cost join; revisit later). Customers row dropped — the customers module is deprecated and slated for replacement by analytics/PostHog.

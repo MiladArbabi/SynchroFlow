@@ -2,6 +2,7 @@
 
 import { Request, Response } from 'express';
 import { withTenant } from '@lasyncro/backend-core/db.js';
+import { presentTotal } from '../../services/shopify/shopifyOrderFinancials.service.js';
 
 /**
  * GET /api/v1/orders/address-resolution
@@ -47,7 +48,6 @@ import { withTenant } from '@lasyncro/backend-core/db.js';
 const SESSION_COLUMNS = [
   'o.lasyncro_order_id',
   'o.currency',
-  'o.total_price',
   // Seeds the existing shipping-address correction form without a second fetch.
   'o.shipping_name',
   'o.shipping_address1',
@@ -101,6 +101,7 @@ export const httpGetAddressResolutionOrders = async (
         .where('o.shop_id', shopId)
         .select([
           ...SESSION_COLUMNS,
+          trx.raw(`${presentTotal()} AS total_price`),
           /**
            * Oldest qualifying constraint start, as a correlated scalar so the
            * row count cannot change. Drives the session row's age label and the
@@ -125,6 +126,15 @@ export const httpGetAddressResolutionOrders = async (
                  AND eim.shop_id = o.shop_id
                LIMIT 1
              ) AS external_order_id`
+          ),
+          trx.raw(
+            `(
+               SELECT eim.external_order_name
+               FROM external_order_identity_map AS eim
+               WHERE eim.lasyncro_order_id = o.lasyncro_order_id
+                 AND eim.shop_id = o.shop_id
+               LIMIT 1
+             ) AS external_order_name`
           ),
         ])
         /**

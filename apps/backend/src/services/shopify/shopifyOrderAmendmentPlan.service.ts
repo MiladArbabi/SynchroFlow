@@ -1,3 +1,5 @@
+import { shopifyLineItemGid } from '../mappers/shopifyLineItemId.js';
+
 type StoredOrderLine = {
   externalLineItemId: string;
   quantity: number;
@@ -29,12 +31,7 @@ export function planShopifyOrderAmendment({
       return fail('INVALID_LINE_ID');
     }
 
-    const match =
-      /^(?:gid:\/\/shopify\/LineItem\/)?([1-9]\d*)$/.exec(value);
-
-    if (!match) return fail('INVALID_LINE_ID');
-
-    return `gid://shopify/LineItem/${match[1]}`;
+    return shopifyLineItemGid(value) ?? fail('INVALID_LINE_ID');
   }
 
   if (

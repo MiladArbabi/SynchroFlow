@@ -332,3 +332,86 @@ it('S4-J — externally barcoded units get no LSU label hold', async () => {
   expect(props.onPrintUnitLabels).not.toHaveBeenCalled();
   expect(ack()).toBeNull();
 });
+
+// ── GH-1396 U1 — product-code confirmation (S4-K2 amendment) ─────────────
+// When the host offers the product-code route, one laSyncro product code on the
+// box or bin is the primary action for barcode-less stock. Unit labels stay
+// available, held units still need their own label, and nothing in this route
+// says a unit was labelled. Hosts without the route keep S4-A…S4-K6 exactly.
+
+const productCodeRoute = (overrides: Record<string, unknown> = {}) => ({
+  onPrintProductCode: jest.fn().mockResolvedValue(undefined),
+  onConfirmProductCode: jest.fn().mockResolvedValue({ held_labels_outstanding: 0 }),
+  ...overrides,
+});
+const PRINT_CODE = { name: /^print product code$/i };
+const confirmCode = () => screen.queryByTestId('confirm-product-code') as HTMLButtonElement | null;
+
+it('U1-A — after the count, printing the product code is the only primary action and nothing prints or confirms by itself', async () => {
+  const props = renderSession([line()], productCodeRoute()) as any;
+  await countAndFinish(2);
+
+  const print = await screen.findByRole('button', PRINT_CODE);
+  expect(isPrimary(print)).toBe(true);
+  expect(document.querySelectorAll('button.MuiButton-contained:not([disabled])')).toHaveLength(1);
+  expect(props.onPrintUnitLabels).not.toHaveBeenCalled();
+  expect(props.onPrintProductCode).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toMatch(/labelled|labels are attached|label to each/i);
+
+  fireEvent.click(print);
+  await waitFor(() => expect(props.onPrintProductCode).toHaveBeenCalledWith(LINE_ID));
+  await waitFor(() => expect(isPrimary(confirmCode())).toBe(true));
+  expect(props.onConfirmProductCode).not.toHaveBeenCalled();
+  expect(inReview()).toBeNull();
+});
+
+it('U1-B — only the explicit confirmation advances, once; a failure keeps the hold and can be retried', async () => {
+  const pending = deferred<{ held_labels_outstanding: number }>();
+  const onConfirmProductCode = jest.fn()
+    .mockRejectedValueOnce(new Error('confirm service down'))
+    .mockImplementationOnce(() => pending.promise);
+  const props = renderSession([line()], productCodeRoute({ onConfirmProductCode }));
+  await countAndFinish(2);
+  await screen.findByRole('button', PRINT_CODE);
+
+  fireEvent.click(confirmCode()!);
+  expect(await screen.findByRole('alert')).toHaveTextContent(/confirm service down/i);
+  expect(inReview()).toBeNull();
+
+  fireEvent.click(confirmCode()!);
+  fireEvent.click(confirmCode()!);
+  expect(onConfirmProductCode).toHaveBeenCalledTimes(2);
+  pending.resolve({ held_labels_outstanding: 0 });
+  expect(await screen.findByRole('button', { name: /^close receive$/i })).toBeTruthy();
+  expect(props.onConfirmUnitLabelsPrinted).not.toHaveBeenCalled();
+});
+
+it('U1-C — a restored hold offers the product code first, and unit labels stay available', async () => {
+  const props = renderRestored(productCodeRoute());
+  expect(isPrimary(await screen.findByRole('button', PRINT_CODE))).toBe(true);
+  expect(ack()).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: /label each unit instead/i }));
+  expect(await screen.findByRole('heading', { name: 'Confirm 2 unit labels.' })).toBeTruthy();
+  expect(isPrimary(printButton())).toBe(true);
+  fireEvent.click(ack()!);
+  await waitFor(() => expect(props.onConfirmUnitLabelsPrinted).toHaveBeenCalledWith(LINE_ID));
+  expect(await screen.findByRole('button', { name: /^close receive$/i })).toBeTruthy();
+});
+
+it('U1-D — held units still need their own label after the product code is confirmed', async () => {
+  const props = renderRestored({
+    ...productCodeRoute({ onConfirmProductCode: jest.fn().mockResolvedValue({ held_labels_outstanding: 1 }) }),
+  });
+  await screen.findByRole('button', PRINT_CODE);
+  fireEvent.click(confirmCode()!);
+
+  expect(await screen.findByRole('heading', { name: 'Confirm 1 held unit label.' })).toBeTruthy();
+  expect(inReview()).toBeNull();
+  fireEvent.click(printButton()!);
+  await waitFor(() => expect(props.onPrintUnitLabels).toHaveBeenCalledWith(LINE_ID, 'held'));
+  await waitFor(() => expect(ack()).toBeEnabled());
+  fireEvent.click(ack()!);
+  await waitFor(() => expect(props.onConfirmUnitLabelsPrinted).toHaveBeenCalledWith(LINE_ID, 'held'));
+  expect(await screen.findByRole('button', { name: /^close receive$/i })).toBeTruthy();
+});

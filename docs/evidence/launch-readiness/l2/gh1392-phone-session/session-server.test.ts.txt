@@ -1,0 +1,128 @@
+/** GH-1392 physical phone session: the real application on a disposable database, with repeatable test data. Runs only through session.sh. */
+import crypto from 'crypto';
+import fs from 'fs';
+import http from 'http';
+import bcrypt from 'bcrypt';
+import bwipjs from 'bwip-js';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
+import request from 'supertest';
+import db, { runWithTenantContext, withTenant } from '@lasyncro/backend-core/db.js';
+import { handleOrdersCancelled } from 'api-src/projection/handlers/orders.cancelled';
+import { generateUnitLabelPdf } from 'api-src/services/wms/unitLabelPdf.service';
+import { generateProductLabelPdf } from 'api-src/services/wms/productLabelPdf.service';
+import { generateWarehouseLabelPdf } from 'api-src/services/wms/warehouseLabelPdf.service';
+import { app, createMember, evidence, provisionFt2Shop, seedOrder } from './pick-assign-sf-01.fixture';
+
+const hex = (s: string) => crypto.createHash('sha256').update(`gh1392-phone-session:${s}`).digest('hex').slice(0, 8);
+/** EAN-13 in the 20-29 range, which is reserved for use inside a shop, so no real product has it. */
+const ean = (n: number) => { const d = `20${String(n).padStart(10, '0')}`; const sum = [...d].reduce((t, c, i) => t + Number(c) * (i % 2 ? 3 : 1), 0); return d + ((10 - (sum % 10)) % 10); };
+const BINS = ['A-01', 'B-07', 'C-03', 'C-04', 'D-05', 'D-06'];
+const SWEATERS = Array.from({ length: 24 }, (_, i) => `LSU-${hex(`sweater-${i + 1}`)}`);
+jest.setTimeout(4 * 60 * 60_000);
+
+it('serves the phone session until told to stop', async () => {
+  const fx = await provisionFt2Shop(crypto.randomBytes(4).toString('hex'));
+  const shop = { shop_id: fx.shopId };
+  const T = (fn: (trx: any) => Promise<any>) => withTenant(fx.shopId, fn) as Promise<any>;
+  const people: Record<string, { userId: number; email: string; password: string }> = {};
+  for (const [name, role] of [['Dana', 'owner'], ['Sam', 'operator'], ['Alex', 'operator']] as const) {
+    const { userId } = await createMember(fx.shopId, name.toLowerCase(), role); // sign-in lower-cases the email
+    // Typed on a phone keyboard: lower case letters and digits only.
+    const password = [...crypto.randomBytes(12)].map(b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+    const email = await T(async trx => { await trx('users').where({ id: userId, ...shop }).update({ first_name: name, password_hash: await bcrypt.hash(password, 10) }); return (await trx('users').where({ id: userId }).first('email')).email; });
+    people[name] = { userId, email, password };
+  }
+  const warehouse = await T(trx => trx('warehouses').where(shop).first('*'));
+  const root = warehouse.root_location_code;
+  await T(async trx => {
+    const at = (location_code: string, x: number, y: number, zone_type = 'pick') => ({ ...shop, warehouse_id: warehouse.warehouse_id, location_code, type: 'bin', parent_location_code: root, zone_type, active: true, position_x: x, position_y: y, width: 1, depth: 1, rack_levels: 1 });
+    const rows = [at('A-01', 0, 0), at('B-07', 6, 4), at('C-03', 10, 2), at('C-04', 10, 4), at('D-05', 2, 6), at('D-06', 4, 6)];
+    for (let x = 0; x < 12; x += 2) for (let y = 0; y < 8; y += 2) if (!rows.some(r => r.position_x === x && r.position_y === y)) rows.push(at(`S-${x}-${y}`, x, y, 'storage'));
+    await trx('warehouse_locations').insert(rows);
+  });
+  const v: Record<string, any> = {};
+  const bySku = await T(trx => trx('variants').where(shop).select('*'));
+  for (const [k, sku] of [['bag', 'CWB-002'], ['sweater', 'MCS-001'], ['beanie', 'WBE-003']]) v[k] = bySku.find((r: any) => r.sku === sku);
+  for (const [k, title] of [['mug', 'Stoneware mug'], ['bowl', 'Stoneware bowl']]) v[k] = await T(async trx => {
+    const lasyncro_product_id = crypto.randomUUID();
+    await trx('products').insert({ lasyncro_product_id, ...shop, title, status: 'active', product_type: 'physical' });
+    return (await trx('variants').insert({ lasyncro_variant_id: crypto.randomUUID(), lasyncro_product_id, ...shop, sku: `TEST-${k.toUpperCase()}`, title: 'Default Title', unit_cost: '1.00', status: 'active' }).returning('*'))[0];
+  });
+  const codes: Record<string, string> = Object.fromEntries(Object.keys(v).map((k, i) => [k, ean(4001 + i)]));
+  await T(async trx => { for (const k of Object.keys(v)) await trx('variants').where({ lasyncro_variant_id: v[k].lasyncro_variant_id }).update({ barcode: codes[k] }); });
+  const START: [string, string, number][] = [['bag', 'A-01', 25], ['beanie', 'A-01', 60], ['sweater', 'B-07', 24], ['mug', 'C-03', 4], ['bowl', 'C-04', 3], ['mug', 'D-05', 4], ['bowl', 'D-06', 3]];
+  for (const [k, bin, qty] of START) await T(async trx => {
+    const id = v[k].lasyncro_variant_id;
+    if (k === 'mug' || k === 'bowl') {
+      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+      await trx('inventory_movements').insert({ lasyncro_inventory_movement_id: crypto.randomUUID(), device_event_id: crypto.randomUUID(), ...shop, lasyncro_variant_id: id, location_code: bin, movement_type: 'manual_adjustment', quantity_delta: qty, reference_type: 'test_fixture', reference_id: crypto.randomUUID(), platform: 'wms', triggered_by: 'test_fixture', occurred_at: new Date(Date.now() - 180_000), created_at: new Date(Date.now() - 180_000) });
+    } else {
+      const n = await trx('inventory_truth').where({ ...shop, lasyncro_variant_id: id, location_code: root }).where('available_quantity', '>=', qty).update({ on_hand_quantity: trx.raw('on_hand_quantity - ?', [qty]), available_quantity: trx.raw('available_quantity - ?', [qty]) });
+      if (n !== 1) throw new Error(`no root stock for ${k}`);
+    }
+    await trx('inventory_truth').insert({ ...shop, lasyncro_variant_id: id, location_code: bin, on_hand_quantity: qty, reserved_quantity: 0, committed_quantity: 0, available_quantity: qty, last_evaluated_at: new Date() });
+  });
+  await T(async trx => {
+    const [s] = await trx('suppliers').insert({ ...shop, name: 'Phone session supplier', active: true }).returning('id');
+    const [po] = await trx('purchase_orders').insert({ ...shop, supplier_id: s.id, status: 'shipped' }).returning('id');
+    const [job] = await trx('receive_jobs').insert({ ...shop, po_id: po.id, status: 'closed', total_variants: 1, total_units: SWEATERS.length }).returning('receive_job_id');
+    const [line] = await trx('receive_job_lines').insert({ ...shop, receive_job_id: job.receive_job_id, lasyncro_variant_id: v.sweater.lasyncro_variant_id, quantity_expected: SWEATERS.length }).returning('receive_job_line_id');
+    await trx('inventory_units').insert(SWEATERS.map((lasyncro_unit_id, i) => ({ ...shop, lasyncro_unit_id, lasyncro_variant_id: v.sweater.lasyncro_variant_id, receive_job_line_id: line.receive_job_line_id, receive_sequence: i + 1, status: 'stowed', current_location_code: 'B-07', label_printed_at: new Date() })));
+  });
+
+  await T(trx => trx('shop_wms_settings').where(shop).update({ problem_bin_location: `WH-${fx.shopId}-PROBLEM` }));
+  const ordersOf: Record<string, string[]> = {};
+  const owner = (r: request.Test) => r.set('Authorization', `Bearer ${fx.ownerToken}`);
+  const who = (name: string) => { if (!people[name]) throw new Error(`no worker ${name}`); return people[name].userId; };
+  /** Every sheet is made of the product's own labels at their real size. */
+  const sheet = async () => {
+    const out = await PDFDocument.create(); const font = await out.embedFont(StandardFonts.Helvetica); const M = 28; let page = out.addPage([595.28, 841.89]), x = M, y = 800;
+    const title = (t: string) => { if (y < 160) { page = out.addPage([595.28, 841.89]); y = 800; } x = M; page.drawText(t, { x: M, y, size: 11, font }); y -= 12; };
+    let row = 0; const place = (w: number, h: number, draw: (x: number, y: number) => void) => { if (x + w > 595 - M) { x = M; y -= row + 14; row = 0; } if (y - h < 30) { page = out.addPage([595.28, 841.89]); x = M; y = 800; row = 0; } draw(x, y - h); page.drawRectangle({ x, y: y - h, width: w, height: h, borderWidth: 0.3, opacity: 0 }); x += w + 14; row = Math.max(row, h); };
+    const end = () => { y -= row + 30; row = 0; };
+    const pdf = async (bytes: Uint8Array | Buffer) => { for (const e of await out.embedPdf(bytes, (await PDFDocument.load(bytes)).getPageIndices())) place(e.width, e.height, (px, py) => page.drawPage(e, { x: px, y: py })); };
+    const names = await T(trx => trx('variants as v').join('products as p', 'p.lasyncro_product_id', 'v.lasyncro_product_id').where('v.shop_id', fx.shopId).select('v.lasyncro_variant_id', 'v.lasyncro_barcode', 'v.sku', 'v.title as variant_title', 'p.title as product_title'));
+    const info = (k: string) => names.find((n: any) => n.lasyncro_variant_id === v[k].lasyncro_variant_id);
+    title('Bins (LaSyncro location labels). Print at 100%, not "fit to page".');
+    for (const b of BINS) await pdf(await generateWarehouseLabelPdf({ location_code: b, type: 'bin', zone_type: 'pick', barcode: null })); end();
+    title('Products (shop barcodes, EAN-13). One card stands for the whole pile.');
+    for (const k of Object.keys(v)) { const img = await out.embedPng(await bwipjs.toBuffer({ bcid: 'ean13', text: codes[k], scale: 4, height: 18, includetext: true, paddingwidth: 8, paddingheight: 4 })); const w = 142, h = w * img.height / img.width; const label = info(k).product_title as string;
+      place(w, h + 14, (px, py) => { page.drawImage(img, { x: px, y: py, width: w, height: h }); page.drawText(label.slice(0, 28), { x: px + 6, y: py + h + 3, size: 8, font }); }); } end();
+    title('Sweater units (LaSyncro unit labels), all in bin B-07.');
+    await pdf(await generateUnitLabelPdf(SWEATERS.map((lasyncro_unit_id, i) => ({ lasyncro_unit_id, receive_sequence: i + 1, sku: info('sweater').sku, product_title: info('sweater').product_title, variant_title: info('sweater').variant_title })))); end();
+    title('Not in the shop: must be refused.');
+    await pdf(await generateProductLabelPdf({ lasyncro_variant_id: 'x', lasyncro_barcode: 'LSP-00000000', sku: 'NOT-HERE', product_title: 'Unknown product', variant_title: null }));
+    return Buffer.from(await out.save()).toString('base64');
+  };
+  const commands: Record<string, (q: URLSearchParams) => Promise<unknown>> = {
+    people: async () => people,
+    codes: async () => ({ bins: BINS, products: codes, units: SWEATERS, unknown: 'LSP-00000000' }),
+    labels: sheet,
+    /** Puts the secure address in the QR code and the product pictures. */
+    address: async q => { const url = new URL(q.get('url')!).origin; process.env.FRONTEND_URL = url; await T(trx => trx('variants').whereIn('lasyncro_variant_id', [v.bag, v.sweater, v.mug].map(r => r.lasyncro_variant_id)).update({ image_url: `${url}/test-photo.svg` })); return { address: url }; },
+    pick: async q => { const ids = []; for (const [k, n] of [['bag', 2], ['sweater', 2], ['beanie', 1]] as const) ids.push(await seedOrder(fx.shopId, v[k], n));
+      const r = await owner(request(app).post('/api/v1/wms/batch/release')).send({ priority_order_ids: ids, exclusive: true, assigned_operator_id: who(q.get('worker')!) }); if (r.status !== 201) throw new Error(JSON.stringify(r.body)); ordersOf[r.body.pick_batch_id] = ids; return { pick: r.body.pick_batch_id, worker: q.get('worker') }; },
+    count: async q => { const w = q.get('worker')!; const r = await owner(request(app).post('/api/v1/wms/recount-tasks')).send({ scope: 'locations', location_codes: w === 'Alex' ? ['D-05', 'D-06'] : ['C-03', 'C-04'], assigned_to: who(w) }); if (r.status >= 300) throw new Error(JSON.stringify(r.body)); return { count: r.body.recount_task_id ?? r.body, worker: w }; },
+    /** The customers cancel every order in the Pick: the real orders/cancelled handler, as task-device-lock-1392 drives it. */
+    cancel: async q => { const pick = q.get('pick')!; if (!ordersOf[pick]) throw new Error('no such pick');
+      for (const order of ordersOf[pick]) { const { external_order_id: id } = await T(trx => trx('external_order_identity_map').where({ ...shop, lasyncro_order_id: order }).first()); const at = new Date();
+        await runWithTenantContext(fx.shopId, () => db.transaction(async (trx: any) => { await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`); await trx.raw(`SET LOCAL "app.current_tenant" = '${Number(fx.shopId)}'`);
+          await handleOrdersCancelled({ domainEvent: { shop_id: fx.shopId, event_type: 'orders/cancelled', event_payload: { id, cancelled_at: at.toISOString() } }, domain_event_id: 0, canonicalEventTime: at, trx } as any); })); }
+      return T(trx => trx('pick_batches').where({ ...shop, pick_batch_id: pick }).first('pick_batch_id', 'status')); },
+    stock: async () => { const rows = await T(trx => trx('inventory_truth').where(shop).whereNot({ location_code: root }).select('*')); return Object.fromEntries(START.map(([k, b, n]) => { const t = rows.find((r: any) => r.lasyncro_variant_id === v[k].lasyncro_variant_id && r.location_code === b); return [`${k} in ${b}`, { start: n, now: Number(t.on_hand_quantity), reserved: Number(t.reserved_quantity) }]; })); },
+    result: async q => { const e: any = await evidence(fx.shopId, q.get('pick')!); return { picked: e.unitsPicked, saved: e.scans.map((x: any) => [Object.keys(v).find(k => v[k].lasyncro_variant_id === x.lasyncro_variant_id), x.location_code, Number(x.quantity_confirmed)]), problems: e.exceptions.map((x: any) => [x.exception_type, x.quantity_required, x.quantity_found]) }; },
+    counts: async () => T(async trx => { const tasks = await trx('inventory_recount_tasks').where(shop).orderBy('created_at').select('recount_task_id', 'status', 'claimed_by'); const lines = await trx('inventory_recount_lines').where(shop).select('*');
+      return tasks.map((t: any) => ({ id: t.recount_task_id, status: t.status, lines: lines.filter((l: any) => l.recount_task_id === t.recount_task_id).map((l: any) => [Object.keys(v).find(k => v[k].lasyncro_variant_id === l.lasyncro_variant_id), l.location_code, l.counted_quantity]) })); }),
+  };
+  const api = http.createServer(app as any).listen(13992, '0.0.0.0');
+  let stop!: () => void; const stopped = new Promise<void>(r => { stop = r; });
+  const control = http.createServer(async (req, res) => {
+    const u = new URL(req.url!, 'http://x'), name = u.pathname.slice(1); if (name === 'stop') { res.end('{}'); return stop(); }
+    try { if (!Object.hasOwn(commands, name)) throw new Error(`unknown command ${name}`); res.end(JSON.stringify(await commands[name](u.searchParams))); }
+    catch (e: any) { res.statusCode = 500; res.end(JSON.stringify({ error: String(e?.message ?? e).slice(0, 800) })); }
+  }).listen(13993, '0.0.0.0');
+  for (const worker of ['Sam', 'Alex']) { const q = new URLSearchParams({ worker }); await commands.pick(q); await commands.count(q); }
+  fs.writeFileSync('/tmp/phone-session-ready', 'ok');
+  await stopped;
+  api.closeAllConnections?.(); api.close(); setTimeout(() => control.closeAllConnections?.(), 200); control.close();
+});

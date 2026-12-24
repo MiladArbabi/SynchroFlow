@@ -13,6 +13,7 @@ export * from './contracts/location-address.js';
 export * from './contracts/location-product.js';
 export * from './contracts/rack-levels.js';
 export * from './contracts/data-refresh.js';
+export * from './contracts/order-reference.js';
 
 // --- Runtime helpers ---
 export * from './modules/module-presence.js';

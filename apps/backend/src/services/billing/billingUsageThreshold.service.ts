@@ -62,13 +62,13 @@ function copyForThreshold(params: {
   if (threshold === 90) {
     return {
       title: 'Approaching your included allowance',
-      message: `You've processed ${used.toLocaleString('en-US')} of ${included.toLocaleString('en-US')} included orders. Additional orders are $${rate} each.`,
+      message: `You've processed ${used.toLocaleString('en-US')} of ${included.toLocaleString('en-US')} included orders. Additional processed orders are counted, but not currently charged. Plan rate: $${rate} each.`,
     };
   }
 
   return {
     title: 'Included allowance used',
-    message: `You've used your ${included.toLocaleString('en-US')} included processed orders. Processing will continue normally at $${rate} per additional order.`,
+    message: `You've used your ${included.toLocaleString('en-US')} included processed orders. Processing continues normally. Additional processed orders are counted, but not currently charged. Plan rate: $${rate} each.`,
   };
 }
 

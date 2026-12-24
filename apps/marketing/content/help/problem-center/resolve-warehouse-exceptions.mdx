@@ -19,8 +19,10 @@ searchAliases:
   - "exception queue"
   - "problem label"
   - "damaged item"
+  - "count these bins"
+  - "check Shopify quantity"
 order: 1
-lastReviewed: "2026-08-17"
+lastReviewed: "2026-12-23"
 relatedArticles:
   - "/help/picking/handle-pick-exceptions"
   - "/help/receiving/handle-shortages-and-receiving-exceptions"
@@ -110,6 +112,34 @@ Resolution actions can affect inventory differently.
 **Find Replacement** leaves the task investigating instead of fully resolved.
 
 If LaSyncro cannot safely identify the stock location or available quantity, the resolution can fail. Review the item, location, and problem bin setup before trying again.
+
+## Settle a stock problem by counting
+
+Sometimes Shopify reports a shipment and LaSyncro cannot tell which stock it came from. LaSyncro then changes nothing and opens a problem that names the bins to check.
+
+An Owner or Admin can settle it:
+
+1. Choose **Count these bins**.
+2. Count everything in each bin.
+3. If LaSyncro asks, scan each unit that is still there. It asks when units have their own labels.
+4. Finish the count. If it differs from the record, review it and choose **Apply corrections**.
+
+The problem closes when all its bins are counted.
+
+If LaSyncro says one count is not enough, choose **Recount**. When the second count matches, you can apply it.
+
+If LaSyncro records the product in no bin, there is nothing to count yet. Receive it and put it away first. A matching count then closes the problem.
+
+## Check the quantity in Shopify
+
+After such a count, LaSyncro may not send the correction to Shopify, because Shopify may already have made the same change. LaSyncro lists **Check a counted quantity in Shopify** in the Ops Console until the two agree.
+
+1. Open it from there, or stay on the finished count, and choose **Check Shopify quantity**.
+2. If the quantities match, nothing more is needed.
+3. If they differ, LaSyncro shows the change to make. Adjust **On hand** by that amount in Shopify, at your connected location.
+4. Choose **Check again**. The reminder closes when the quantities match.
+
+LaSyncro asks you to wait when an earlier order is not picked or fulfilled yet, or when another stock change is still on its way to Shopify.
 
 ## Handle pending pack decisions
 

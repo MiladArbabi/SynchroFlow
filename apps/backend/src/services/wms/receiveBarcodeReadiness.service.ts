@@ -1,5 +1,8 @@
 // apps/backend/src/services/wms/receiveBarcodeReadiness.service.ts
 import { Knex } from 'knex';
+import { ensureVariantBarcode } from './productBarcode.service.js';
+import { assertReceiveMutable, lockReceiveJob, receiveError } from './receiveWorkflowLock.service.js';
+import type { ProductLabelVariant } from './productLabelPdf.service.js';
 
 /**
  * RECEIVE BARCODE READINESS (GH-1085 / BARCODE-LIFECYCLE-01, Slice B)
@@ -19,12 +22,17 @@ import { Knex } from 'knex';
  *     quantity_accepted <= 0
  *   OR trim(variants.barcode) is non-empty        (merchant's own EAN/UPC/GTIN)
  *   OR every accepted inventory_unit for the line has label_printed_at NOT NULL
+ *   OR receive_job_lines.product_code_confirmed_at is set (GH-1396): the
+ *      operator confirmed the laSyncro product code (LSP-) is on the box or bin
+ *      and at the packing table. Product-level evidence: it lets the accepted
+ *      units be handled by product code and count, and never marks a unit as
+ *      labelled.
  *
  * WHAT DELIBERATELY DOES NOT COUNT
  * --------------------------------
- *   variants.lasyncro_barcode (LSP-)  catalog identity, one value shared by
- *                                     every unit of the SKU — it cannot tell
- *                                     two physical units apart on a shelf.
+ *   the existence of an LSP- code     catalog identity, minted without anyone
+ *                                     touching the stock. Only the operator's
+ *                                     confirmation above says it is in place.
  *   existence of LSU- rows            a database row is not a sticker.
  *   a generated / downloaded PDF      producing a label proves nothing about
  *                                     the box. label_printed_at is the
@@ -38,8 +46,9 @@ import { Knex } from 'knex';
  * HELD UNITS (S4-2): recoverable units held for Problem Center (status held /
  * discarded) are never accepted stock and are counted apart from it. A line
  * holding units must carry exactly quantity_held_recoverable held LSUs, every
- * one label-acknowledged — checked before the no-accepted and external-barcode
- * shortcuts, because a shared EAN cannot tell one held unit from another.
+ * one label-acknowledged — checked before the no-accepted, external-barcode and
+ * product-code shortcuts, because a shared code cannot tell one held unit from
+ * another.
  *
  * DEPENDENCY-NEUTRAL BY DESIGN: this module imports nothing from
  * receiveJob.service or inventoryUnit.service, so both can import it without a
@@ -55,6 +64,7 @@ export type LineReadinessReason =
   | 'no_accepted_units'
   | 'external_barcode'
   | 'labels_acknowledged'
+  | 'product_code_confirmed'
   | 'labels_outstanding'
   | 'unit_evidence_mismatch'
   | 'held_unit_evidence_mismatch'
@@ -117,6 +127,7 @@ interface ReadinessRow {
   quantity_held_recoverable: string | number | null;
   held_count: string | number;
   held_labelled_count: string | number;
+  product_code_confirmed_at: Date | null;
 }
 
 function classifyLine(row: ReadinessRow): ReceiveLineReadiness {
@@ -175,6 +186,10 @@ function classifyLine(row: ReadinessRow): ReceiveLineReadiness {
     return { ...base, ready: true, reason: 'labels_acknowledged' };
   }
 
+  if (row.product_code_confirmed_at) {
+    return { ...base, ready: true, reason: 'product_code_confirmed' };
+  }
+
   return { ...base, ready: false, reason: 'labels_outstanding' };
 }
 
@@ -195,6 +210,7 @@ export async function evaluateReceiveJobBarcodeReadiness(
       rjl.quantity_accepted,
       rjl.inspection_complete,
       rjl.quantity_held_recoverable,
+      rjl.product_code_confirmed_at,
       NULLIF(BTRIM(COALESCE(v.barcode, '')), '') AS external_barcode,
       COALESCE(u.unit_count, 0)          AS unit_count,
       COALESCE(u.labelled_count, 0)      AS labelled_count,
@@ -341,4 +357,76 @@ export async function refreshReadinessForUnits(
   for (const row of jobs) {
     await applyReceiveJobBarcodeReadiness(trx, shopId, row.receive_job_id as string);
   }
+}
+
+/** The line's own product, only when its accepted stock has no merchant barcode. */
+async function productCodeLine(trx: Knex.Transaction, shopId: number, lineId: string, lock: boolean) {
+  const query = trx('receive_job_lines').where({ shop_id: shopId, receive_job_line_id: lineId });
+  const line = await (lock ? query.forUpdate() : query).first(
+    'receive_job_id', 'lasyncro_variant_id', 'inspection_complete', 'quantity_accepted', 'product_code_confirmed_at');
+  if (!line) throw receiveError('Receive job line not found', 404);
+  const variant = line.lasyncro_variant_id
+    ? await trx('variants').where({ shop_id: shopId, lasyncro_variant_id: line.lasyncro_variant_id }).first('barcode')
+    : null;
+  if (!variant) throw receiveError('PRODUCT_CODE_PRODUCT_REQUIRED: match this line to a product first');
+  if (String(variant.barcode ?? '').trim()) {
+    throw receiveError('PRODUCT_CODE_NOT_NEEDED: this product already has a scannable barcode');
+  }
+  if (!line.inspection_complete || Number(line.quantity_accepted) <= 0) {
+    throw receiveError('PRODUCT_CODE_INSPECTION_REQUIRED: finish counting this line first');
+  }
+  return line as { receive_job_id: string; lasyncro_variant_id: string; product_code_confirmed_at: Date | null };
+}
+
+/**
+ * GH-1396 — the label content for a line's product code, minting the LSP- if it
+ * has none. Printing is never evidence: only confirmReceiveLineProductCode is.
+ */
+export async function receiveLineProductLabel(
+  trx: Knex.Transaction, shopId: number, lineId: string
+): Promise<ProductLabelVariant> {
+  const line = await productCodeLine(trx, shopId, lineId, false);
+  await ensureVariantBarcode(trx, shopId, line.lasyncro_variant_id);
+  return trx('variants as v')
+    .leftJoin('products as p', function joinProduct() {
+      this.on('p.lasyncro_product_id', 'v.lasyncro_product_id').andOn('p.shop_id', 'v.shop_id');
+    })
+    .where({ 'v.shop_id': shopId, 'v.lasyncro_variant_id': line.lasyncro_variant_id })
+    .first('v.lasyncro_variant_id', 'v.lasyncro_barcode', 'v.sku', 'p.title as product_title', 'v.title as variant_title');
+}
+
+/**
+ * GH-1396 — the operator confirms the line's product code is physically in
+ * place. A repeat keeps the first actor and time. Marks no unit as labelled.
+ */
+export async function confirmReceiveLineProductCode(
+  trx: Knex.Transaction,
+  input: { shopId: number; receiveJobLineId: string; confirmedBy: number }
+) {
+  const { shopId, receiveJobLineId } = input;
+  const anchor = await trx('receive_job_lines')
+    .where({ shop_id: shopId, receive_job_line_id: receiveJobLineId }).first('receive_job_id');
+  if (!anchor) throw receiveError('Receive job line not found', 404);
+  const { job } = await lockReceiveJob(trx, shopId, anchor.receive_job_id);
+  assertReceiveMutable(job);
+  const line = await productCodeLine(trx, shopId, receiveJobLineId, true);
+  await ensureVariantBarcode(trx, shopId, line.lasyncro_variant_id);
+
+  if (!line.product_code_confirmed_at) {
+    await trx('receive_job_lines')
+      .where({ shop_id: shopId, receive_job_line_id: receiveJobLineId })
+      .update({ product_code_confirmed_at: trx.fn.now(), product_code_confirmed_by: input.confirmedBy, updated_at: trx.fn.now() });
+  }
+
+  const readiness = await applyReceiveJobBarcodeReadiness(trx, shopId, anchor.receive_job_id);
+  const mine = readiness.lines.find((l) => l.receiveJobLineId === receiveJobLineId);
+  const current = await trx('receive_jobs')
+    .where({ shop_id: shopId, receive_job_id: anchor.receive_job_id }).first('status');
+  return {
+    receive_job_line_id: receiveJobLineId,
+    receive_job_id: anchor.receive_job_id as string,
+    receive_job_status: current?.status as string,
+    barcode_readiness_reason: mine?.reason ?? null,
+    held_labels_outstanding: mine ? Math.max(0, mine.quantityHeld - mine.heldLabelledCount) : 0,
+  };
 }

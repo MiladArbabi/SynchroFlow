@@ -1,0 +1,652 @@
+[
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "problem-sheet 360x640 dark text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    328,
+    68
+   ],
+   "h1": "18px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "problem-sheet 360x640 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    328,
+    59
+   ],
+   "h1": "23.4px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "problem-sheet 390x844 dark text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    358,
+    196
+   ],
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "problem-sheet 390x844 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    358,
+    179
+   ],
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "first failure offers Try again only",
+  "ok": false,
+  "d": ""
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "after repeated failure the screen names contact@laSyncro.com and keeps the save",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "support 360x640 dark text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    328,
+    113
+   ],
+   "h1": "18px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "support 360x640 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": false,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [
+    "Start camera"
+   ],
+   "covered": [],
+   "visual": [
+    "product",
+    328,
+    36
+   ],
+   "h1": "23.4px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "support 390x844 dark text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    358,
+    241
+   ],
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "support 390x844 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    358,
+    207
+   ],
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "every retry was the identical report",
+  "ok": true,
+  "d": 3
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "number 360x640 dark text 100%: no scrolling, nothing cut or covered, 44px targets, product shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    328,
+    159
+   ],
+   "h1": "18px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "number 360x640 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": false,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [
+    "Start camera"
+   ],
+   "covered": [],
+   "visual": [
+    "product",
+    328,
+    141
+   ],
+   "h1": "23.4px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "number 390x844 dark text 100%: no scrolling, nothing cut or covered, 44px targets, product shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    358,
+    190
+   ],
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "number 390x844 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    358,
+    161
+   ],
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "missing-sheet 360x640 dark text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    328,
+    159
+   ],
+   "h1": "18px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "missing-sheet 360x640 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    328,
+    141
+   ],
+   "h1": "23.4px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "missing-sheet 390x844 dark text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    358,
+    190
+   ],
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "missing-sheet 390x844 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    358,
+    161
+   ],
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "shortage with a lost answer: reported once",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "labels 360x640 dark text 100%: no scrolling, nothing cut or covered, 44px targets, product shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    328,
+    130
+   ],
+   "h1": "18px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "labels 360x640 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": false,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [
+    "Start camera"
+   ],
+   "covered": [],
+   "visual": [
+    "product",
+    328,
+    121
+   ],
+   "h1": "23.4px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "labels 390x844 dark text 100%: no scrolling, nothing cut or covered, 44px targets, product shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    358,
+    258
+   ],
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "labels 390x844 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    358,
+    241
+   ],
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "a labelled item needs its unit label",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "confirm stays closed until each label is scanned",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "taken over with unsaved work: the phone is told, and nothing is recorded",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "moved 360x640 dark text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "moved 360x640 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "moved 390x844 dark text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "moved 390x844 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "the last item shows its “Picked 2” message long enough to read",
+  "ok": false,
+  "d": "never shown"
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "finish 360x640 dark text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "34px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "finish 360x640 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "44.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "finish 390x844 dark text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "34px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "finish 390x844 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "44.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "a lost finish answer ends as finished",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "the computer leaves the finished task",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "5 truth after shortage and not found",
+  "n": "only found units left the shelf: bag 1, sweater 2, beanie 0",
+  "ok": true,
+  "d": {
+   "bag@A-01": [
+    22,
+    1
+   ],
+   "sweater@B-07": [
+    36,
+    0
+   ],
+   "beanie@A-01": [
+    59,
+    1
+   ]
+  }
+ },
+ {
+  "area": "5 truth after shortage and not found",
+  "n": "two problem reports, each once",
+  "ok": true,
+  "d": [
+   [
+    "short_pick",
+    2,
+    1
+   ],
+   [
+    "item_missing",
+    1,
+    0
+   ]
+  ]
+ },
+ {
+  "area": "5 truth after shortage and not found",
+  "n": "finished",
+  "ok": true,
+  "d": {
+   "status": "pick_complete",
+   "picked_by": 4,
+   "units_picked": 3,
+   "total_units": 5
+  }
+ },
+ {
+  "area": "5 truth after shortage and not found",
+  "n": "no page errors",
+  "ok": true,
+  "d": [
+   [],
+   []
+  ]
+ }
+]

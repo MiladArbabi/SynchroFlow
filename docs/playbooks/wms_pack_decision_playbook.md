@@ -188,8 +188,13 @@ deficits.
 
 - `approved + partial_shipment=true` authorizes a quantity-correct partial Pack,
   bounded by physically picked evidence.
+- Approval is per line (GH-1234). Every short line needs its own approval before any
+  of the order can be packed. Approving another line, short or healthy, authorizes
+  nothing here. Orders already packed under the earlier rule are not re-judged.
 - `approved + partial_shipment=false` is a hold.
 - `rejected` is a hold.
+- When an order has a Pick deficit, a hold on any of its lines holds the whole order,
+  whatever else is approved.
 - Hold never detaches the order from its Pick batch and never returns it to Order
   Pool or Blocked Orders.
 - Resolving the underlying Pick exception or Problem Center custody task does not

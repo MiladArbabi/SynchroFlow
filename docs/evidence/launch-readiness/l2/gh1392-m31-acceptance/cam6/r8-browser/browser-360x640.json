@@ -1,0 +1,37 @@
+[
+ {
+  "name": "[360x640] precondition: both labels were read together, the worker is told to aim, nothing captured",
+  "ok": true,
+  "detail": {
+   "guarded": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[360x640] a different barcode under the mark does not release the guard",
+  "ok": true,
+  "detail": {
+   "held": true,
+   "says": "Aim at one barcode.||",
+   "got": []
+  }
+ },
+ {
+  "name": "[360x640] moving in until the other is outside the frame reads it once, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 236,
+   "got": [
+    "RTCMKD"
+   ]
+  }
+ },
+ {
+  "name": "[360x640] no errors, nothing left the page",
+  "ok": true,
+  "detail": {
+   "e": [],
+   "l": []
+  }
+ }
+]

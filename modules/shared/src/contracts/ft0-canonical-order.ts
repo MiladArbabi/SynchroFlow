@@ -77,4 +77,6 @@ export interface FT0CanonicalOrder {
 
   platform: CanonicalPlatform;
   platformOrderId: string;
+  // Release B: the merchant's order reference, exactly as Shopify states it; null when not stated.
+  platformOrderName: string | null;
 }

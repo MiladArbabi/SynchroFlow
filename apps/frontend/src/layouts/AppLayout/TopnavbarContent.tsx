@@ -13,6 +13,7 @@ import {
 import { useColorScheme } from "@mui/material/styles";
 import { Home, Menu, FileText } from 'lucide-react';
 import { OpsConsoleButton } from '../../components/OpsConsole';
+import { UsePhoneButton } from '../../components/UsePhone/UsePhoneButton';
 import { ExportDrawer } from '../../components/ExportDrawer';
 import { useAlerts } from '../../pages/alerts/useAlerts';
 import { useShopLifecycle } from 'lifecycle/ShopLifecycleContext';
@@ -71,7 +72,6 @@ const TopnavbarContent: React.FC<TopnavbarContentProps> = ({ onToggleSidenav, mo
     poll: isFt2 && isOwner,
   });
 
-  const formatMoney = (cents: number) => `$${(cents / 100).toFixed(2)}`;
   const isBillingOverage = Boolean(billingUsage && billingUsage.overage_units > 0);
   const isBillingAllowanceUsed = Boolean(
     billingUsage &&
@@ -174,6 +174,9 @@ const TopnavbarContent: React.FC<TopnavbarContentProps> = ({ onToggleSidenav, mo
                 (user?.role === 'owner' || user?.role === 'admin')}
             />
 
+            {/* GH-1392 — hand work to a phone. */}
+            <UsePhoneButton place="top-bar" />
+
             {/* REPORTS (L1.2) — opens the canonical ExportDrawer in place. The
                 global scope is the four ratified reports (OD-1); Finances &
                 Margin stays in the registry and in Settings → Reports. Commercial
@@ -246,14 +249,13 @@ const TopnavbarContent: React.FC<TopnavbarContentProps> = ({ onToggleSidenav, mo
                   }}}
                 >
                   <Typography sx={{ fontSize: 13, fontWeight: 700, mb: 1 }}>
-                    {isBillingOverage ? 'Overage active' : isBillingAllowanceUsed ? 'Included allowance used' : billingUsage.usage_percent >= 90 ? 'Approaching your allowance' : 'Processed orders'}
+                    {isBillingOverage ? 'Above your allowance' : isBillingAllowanceUsed ? 'Included allowance used' : billingUsage.usage_percent >= 90 ? 'Approaching your allowance' : 'Processed orders'}
                   </Typography>
                   <Box sx={{ display: 'grid', gap: 0.75 }}>
                     {isBillingOverage ? (
                       <>
                         <Typography sx={{ fontSize: 12 }}>{billingUsage.processed_orders.toLocaleString('en-US')} processed orders</Typography>
                         <Typography sx={{ fontSize: 12 }}>{billingUsage.overage_units.toLocaleString('en-US')} additional</Typography>
-                        <Typography sx={{ fontSize: 12, fontWeight: 600 }}>Estimated overage {formatMoney(billingUsage.estimated_overage_cents)}</Typography>
                       </>
                     ) : isBillingAllowanceUsed ? (
                       <>
@@ -274,7 +276,7 @@ const TopnavbarContent: React.FC<TopnavbarContentProps> = ({ onToggleSidenav, mo
                     )}
                     {billingUsage.overage_rate_cents != null && (
                       <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
-                        {isBillingAllowanceUsed ? 'Additional orders' : 'Additional orders after allowance'}: {formatMoney(billingUsage.overage_rate_cents)} each
+                        Additional processed orders are counted, but not currently charged.
                       </Typography>
                     )}
                     <Box

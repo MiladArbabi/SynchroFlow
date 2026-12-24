@@ -77,6 +77,7 @@ export interface PickBatchOrderLineItem {
 export interface PickBatchOrder {
   lasyncro_order_id: string;
   external_order_id: string;
+  external_order_name?: string | null;
   wms_barcode: string | null;
   total_price: number;
   currency: string;

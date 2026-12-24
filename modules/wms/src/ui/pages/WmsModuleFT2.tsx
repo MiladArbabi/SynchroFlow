@@ -1,5 +1,6 @@
 import type { RecountRecovery } from '../recountPendingRecovery.js';
 import type { FreeStowRecovery } from '../freeStowPendingRecovery.js';
+import type { StowQuantityRecovery } from '../stowQuantityPendingRecovery.js';
 import type { ProblemBinRecovery, ProblemBinReason } from '../problemBinPendingRecovery.js';
 import type { PendingPickOperation, PickReceipt } from '../pickPendingRecovery.js';
 // modules/wms/src/ui/pages/WmsModuleFT2.tsx
@@ -53,7 +54,7 @@ type ReceiveRefreshResult,
 type ReceiveSessionMode,
 resolveReceiveSessionMode,
 } from './ReceiveSessionPage.js';
-import StowSessionPage, { type StowPlacement } from './StowSessionPage.js';
+import StowSessionPage, { type StowLocationAdvice, type StowPlacement } from './StowSessionPage.js';
 import CountingSessionPage, {
   type CountingLine,
   type CountingSkipReason,
@@ -63,7 +64,7 @@ import CountingSessionPage, {
   type CountingSessionPageProps,
   WMS_TIER1_ACTION_SX,
 } from './CountingSessionPage.js';
-import { RECEIVE_JOB_OPEN_STATUSES } from '@lasyncro/shared';
+import { RECEIVE_JOB_OPEN_STATUSES, orderReference } from '@lasyncro/shared';
 import { EntityDetailModal, ModuleErrorBoundary, SpotlightCoachMark } from '@lasyncro/shared/ui';
 import {
   warehouseLocationToZone,
@@ -142,6 +143,22 @@ export type PickClaimResult = {
   takeover: { previous_picked_by: number; idle_minutes: number; threshold_minutes: number } | null;
 };
 
+/** GH-1392 — an open Pick or Count session, as the host needs it to offer or follow a phone. */
+export type TaskDeviceSlot = {
+  type: 'pick' | 'count';
+  id: string;
+  label: string;
+  progress: string;
+  /** The person at this computer has started this task. */
+  inProgress: boolean;
+  /** What is in the task, read again each time. Never a quantity: a count may be blind. */
+  loadLines: () => Promise<{ id: string; name: string; where: string | null; state: string | null }[]>;
+  /** Reads what is saved into the session before it is used here again. */
+  reload: () => Promise<void>;
+  /** Back to the board. Changes nothing in the task. */
+  leave: () => void;
+};
+
 export type WmsData = {
   batches: WmsBatch[];
 } | null;
@@ -178,6 +195,10 @@ export type WmsStowTask = {
    * an SKU or LSP- identity. Optional: older payloads omit it.
    */
   barcode?: string | null;
+  /** GH-1396 — laSyncro product code (LSP-) confirmed at Receive; null when counted Stow does not apply. */
+  product_code?: string | null;
+  /** GH-1396 — outstanding units that may be placed by count with that code. */
+  counted_stow_quantity?: number;
   unit_ids: string[] | null;      // WEB-STOW-UNIT-01: LSU- IDs for units assigned to this task
 };
 
@@ -277,7 +298,10 @@ export type WmsModuleFT2Props = {
    * warehouseFocus in the URL without removing receiveJobId.
    */
   onReceiveSessionFocusChange?: (jobId: string, focused: boolean) => void;
-  onPrintUnitLabels?: (receiveJobLineId: string) => Promise<void>;
+  onPrintUnitLabels?: (receiveJobLineId: string, scope?: 'held') => Promise<void>;
+  /** GH-1396 — product-code route for barcode-less stock (pass-through; both or neither). */
+  onPrintProductCode?: (receiveJobLineId: string) => Promise<void>;
+  onConfirmProductCode?: (receiveJobLineId: string) => Promise<{ held_labels_outstanding: number }>;
   /**
    * GH-1085 — REQUIRED, deliberately not optional. This module is a pure
    * pass-through between WmsOperationsPage and ReceiveSessionPage, and an
@@ -285,7 +309,7 @@ export type WmsModuleFT2Props = {
    * attached" confirmation would silently no-op and barcode-less stock would
    * be treated as ready with nothing recorded in the backend.
    */
-  onConfirmUnitLabelsPrinted: (receiveJobLineId: string) => Promise<void>;
+  onConfirmUnitLabelsPrinted: (receiveJobLineId: string, scope?: 'held') => Promise<void>;
   /** S4-4C — Receive-scoped problem-bin scan resolution (pass-through to ReceiveSessionPage). */
   onResolveReceiveProblemBin?: (jobId: string, scannedValue: string) => Promise<ReceiveProblemBin>;
   /** S4-4C — held LSU → problem bin custody (pass-through; the host owns the device event). */
@@ -448,7 +472,9 @@ export type WmsModuleFT2Props = {
   // of the stow session contract.
   onFetchStowTasks?: () => Promise<WmsStowTask[]>;
   onResolveLocation?: (scannedValue: string) => Promise<{ location_code: string } | null>;
-  onAssignStowLocation?: (taskId: string, locationCode: string) => Promise<void>;
+  onAssignStowLocation?: (taskId: string, locationCode: string) => Promise<void | StowLocationAdvice>;
+  /** GH-1396 — retry-safe counted Stow (pass-through to StowSessionPage). */
+  countedStow?: StowQuantityRecovery<WmsStowConfirmResult>;
   // STOW-UX-SCAN-RAIL-01 — canonical current-bin activity trace, task-scoped.
   onFetchStowPlacements?: (taskId: string) => Promise<StowPlacement[]>;
   // STOW-LIFECYCLE-02 — owner/admin optional dispatch. UI gating here is
@@ -563,6 +589,7 @@ export type WmsModuleFT2Props = {
     pick_batch_id: string;
     lasyncro_order_id: string;
     external_order_id: string;
+    external_order_name?: string | null;
     wms_barcode: string | null;
     line_items: {
       lasyncro_line_item_id: string;
@@ -685,6 +712,11 @@ export type WmsModuleFT2Props = {
   onFetchRecountReview?: RecountReviewPanelProps['onFetchReview'];
   onReviewRecountLine?: RecountReviewPanelProps['onReviewLine'];
   onCommitRecount?: RecountReviewPanelProps['onCommit'];
+  /** D6: compare an unsent correction with Shopify (read-only). */
+  onCheckShopifyQuantity?: RecountReviewPanelProps['onCheckShopify'];
+  /** D6: a count to open for review from a link, finished ones included; `onReviewCountClosed` drops the link. */
+  pendingReviewCountId?: string | null;
+  onReviewCountClosed?: () => void;
   /**
    * #1164 / L2.8: opening_inventory discovery — the countable catalogue of the
    * active opening task. The server anchors any chosen line to the task bin.
@@ -764,6 +796,8 @@ export type WmsModuleFT2Props = {
   openingInventoryCutoverError?: string | null;
   /** MI-D03/MI-D04: host-supplied Reconcile setup (stock truth, opening guidance). */
   renderCountSetup?: (props: CountSetupDialogProps) => ReactNode;
+  /** GH-1392: wraps a Pick or Count session so the host can move it to a phone and back. Not for opening inventory. */
+  renderTaskDevice?: (task: TaskDeviceSlot, session: ReactNode) => ReactNode;
   onRefreshOpeningInventory?: () => void | Promise<void>;
   onApproveOpeningInventoryCutover?: (acceptPhysicalTruth: boolean, comparisonToken?: string) => Promise<void>;
   /** GH-1372: start a pre-sync correction count for one opening bin. */
@@ -1643,6 +1677,7 @@ export interface PackFreeScanResult {
   order: {
     lasyncro_order_id: string;
     external_order_id: string;
+    external_order_name?: string | null;
     wms_barcode: string | null;
     total_price: number;
     currency: string;
@@ -1682,7 +1717,7 @@ export interface PackFreeScanResult {
 
 export type PackFreeScanApiResponse =
   | PackFreeScanResult
-  | { type: 'packed'; lasyncro_order_id: string; external_order_id: string; pick_batch_id: string; batch_complete: boolean }
+  | { type: 'packed'; lasyncro_order_id: string; external_order_id: string; external_order_name?: string | null; pick_batch_id: string; batch_complete: boolean }
   /**
    * SF-SHIP-S7 — `returnJobId` is null only when `ambiguous` is true: the order has several packages
    * expected back from the carrier and the server resolved none of them. The operator names the
@@ -2264,7 +2299,7 @@ function StageEmpty({ children }: { children: ReactNode }) {
 export type OperationsScanResolution =
   | { type: 'location'; location_code: string; total_variants: number; total_units: number; pending_stow_tasks: number }
   | { type: 'product'; variant_title: string | null; sku: string | null; stage: string; total_on_hand: number; total_available: number }
-  | { type: 'invoice_scan' | 'order'; external_order_id: string; active_batch: { pick_batch_id: string; status: string } | null }
+  | { type: 'invoice_scan' | 'order'; external_order_id: string; external_order_name?: string | null; active_batch: { pick_batch_id: string; status: string } | null }
   | { type: 'unresolved' }
   | { type: 'identified'; result: ScanInfoResponse }
   | QuickScanUnit;
@@ -2281,7 +2316,7 @@ type QuickScanUnit = {
   status: string;
   current_location_code: string | null;
   receive: { receive_job_id: string; status: string } | null;
-  order: { lasyncro_order_id: string; external_order_id: string | null; pick_batch_id: string } | null;
+  order: { lasyncro_order_id: string; external_order_id: string | null; external_order_name?: string | null; pick_batch_id: string } | null;
   action: { type: 'stow'; task_id: string } | { type: 'pack'; batch_id: string; order_id: string } | null;
 };
 
@@ -2337,7 +2372,7 @@ function quickScanHeader(result: OperationsScanResolution, selected: number | nu
       return { title: `Bin ${result.location_code}`, subtitle: 'Location' };
     case 'invoice_scan':
     case 'order':
-      return { title: `Order #${result.external_order_id}`, subtitle: 'Order' };
+      return { title: `Order ${orderReference(result.external_order_name, result.external_order_id, null)}`, subtitle: 'Order' };
     case 'identified': {
       const match = result.result.matches.length === 1 ? result.result.matches[0] : selected != null ? result.result.matches[selected] : undefined;
       return match
@@ -2366,7 +2401,7 @@ function QuickScanResultBody({ result }: { result: OperationsScanResolution }) {
             <QuickScanRow label="Location">
               {result.current_location_code ? `Location ${result.current_location_code}` : 'No location recorded'}
             </QuickScanRow>
-            {result.order?.external_order_id && <QuickScanRow label="Order">{`Order #${result.order.external_order_id}`}</QuickScanRow>}
+            {result.order?.external_order_id && <QuickScanRow label="Order">{`Order ${orderReference(result.order.external_order_name, result.order.external_order_id, null)}`}</QuickScanRow>}
           </Box>
         </Box>
       );
@@ -2488,6 +2523,8 @@ function WmsModuleFT2Inner({
   onCloseReceiveJob,
   onReceiveSessionFocusChange,
   onPrintUnitLabels,
+  onPrintProductCode,
+  onConfirmProductCode,
   onConfirmUnitLabelsPrinted,
   onResolveReceiveProblemBin,
   onPlaceReceiveHeldUnit,
@@ -2550,6 +2587,7 @@ function WmsModuleFT2Inner({
   onFetchStowTasks,
   onResolveLocation,
   onAssignStowLocation,
+  countedStow,
   onFetchStowPlacements,
   canAssignStow,
   onFetchStowAssignees,
@@ -2607,6 +2645,9 @@ function WmsModuleFT2Inner({
   onFetchRecountReview,
   onReviewRecountLine,
   onCommitRecount,
+  onCheckShopifyQuantity,
+  pendingReviewCountId,
+  onReviewCountClosed,
   onCreateOpeningLine,
   onRemoveOpeningLine,
   onSearchCountingProducts,
@@ -2628,6 +2669,7 @@ function WmsModuleFT2Inner({
   openingInventoryCutoverSubmitting,
   openingInventoryCutoverError,
   renderCountSetup,
+  renderTaskDevice,
   onApproveOpeningInventoryCutover,
   onCorrectOpeningInventoryBin,
   correctionScopeLocations,
@@ -3389,6 +3431,10 @@ function WmsModuleFT2Inner({
   const [showAllInventoryChecks, setShowAllInventoryChecks] = useState(false);
   // RC04-A — the count under owner review (EntityDetailModal), if any.
   const [reviewTaskId, setReviewTaskId] = useState<string | null>(null);
+  useEffect(() => {
+    if (pendingReviewCountId) setReviewTaskId(pendingReviewCountId);
+  }, [pendingReviewCountId]);
+  const closeReview = () => { setReviewTaskId(null); onReviewCountClosed?.(); };
   // WMS-OPS-MODAL-PARITY-01 — View all N opens the stage's full task list in
   // the shared EntityDetailModal; the five-stage board never recomposes.
   // null = no task-list modal open.
@@ -3807,12 +3853,19 @@ function WmsModuleFT2Inner({
     onPackSessionEnter?.(batchId);
   };
 
+  // GH-1392 — a warehouse without bins keeps stock at its root, which is not a place to name.
+  const lineList = (lines: Array<{ id: string; product: string | null; where: string; done?: string }>) => {
+    const next = lines.find((l) => !l.done)?.id;
+    return lines.map((l) => ({ id: l.id, name: l.product ?? 'Product', where: /^WH-\d+-ROOT$/.test(l.where) ? null : l.where,
+      state: l.done ?? (l.id === next ? 'Next' : null) }));
+  };
+
   // Active pick session
   if (activeSession?.type === 'pick') {
     let pendingOperation: PendingPickOperation | null = null;
     try { pendingOperation = onReadPendingPick?.(activeSession.batchId) ?? null; }
     catch { return <Alert severity="error">Pick is paused: this browser could not read its pending confirmation. Do not scan.</Alert>; }
-    return (
+    const session = (
       <PickSessionPage
         key={`${activeSession.batchId}:${currentUserId}`}
         pendingOperation={pendingOperation}
@@ -3863,6 +3916,23 @@ function WmsModuleFT2Inner({
         queuedCount={queuedCount}
       />
     );
+    if (!renderTaskDevice) return session;
+    const { batchId } = activeSession;
+    const batch = batches.find((b) => b.pick_batch_id === batchId);
+    return renderTaskDevice({
+      type: 'pick', id: batchId, label: `Batch ${batchId.slice(0, 8).toUpperCase()}`,
+      progress: batch ? `${batch.units_picked} of ${batch.total_units} units picked` : '',
+      inProgress: batch?.status === 'picking' && currentUserId != null && batch.picked_by === currentUserId,
+      // Only what is left: picked lines leave this list, and the progress above counts them.
+      loadLines: async () => lineList((await onFetchLineItems(batchId)).map((l) => ({
+        id: l.reservation_allocation_id ?? `${l.lasyncro_line_item_id}:${l.location_code}`, product: l.product_title, where: l.location_code }))),
+      reload: async () => {
+        const items = await onFetchLineItems(batchId);
+        setActiveSession((s) => (s?.type === 'pick' && s.batchId === batchId ? { ...s, lineItems: items } : s));
+        onRefresh();
+      },
+      leave: () => exitSession(),
+    }, session);
   }
 
   // Active pack session (WEB-PACK-02 — item-centric free-scan)
@@ -3994,6 +4064,8 @@ function WmsModuleFT2Inner({
         onComplete={exitSession}
         onResolveBarcode={onResolveBarcode}
         onPrintUnitLabels={onPrintUnitLabels}
+        onPrintProductCode={onPrintProductCode}
+        onConfirmProductCode={onConfirmProductCode}
         onConfirmUnitLabelsPrinted={onConfirmUnitLabelsPrinted}
         onResolveProblemBin={onResolveReceiveProblemBin ? (value) => onResolveReceiveProblemBin(activeSession.receiveJobId, value) : undefined}
         onPlaceHeldUnit={onPlaceReceiveHeldUnit ? (params) => onPlaceReceiveHeldUnit(activeSession.receiveJobId, params) : undefined}
@@ -4047,6 +4119,7 @@ function WmsModuleFT2Inner({
           onClaimStowTask?.(taskId) ?? Promise.resolve()
         }
         onResolveBarcode={onResolveBarcode}
+        countedStow={countedStow}
         onConfirmStow={(taskId, qty, lasyncroUnitId) =>
           onConfirmStow?.(taskId, qty, lasyncroUnitId) ??
           // STOW-SPLIT-01 — StowSession requires the authoritative committed
@@ -4074,7 +4147,7 @@ function WmsModuleFT2Inner({
   if (activeSession?.type === 'count'
     &&(!recountLocked||(recountRecovery&&recountRecoveryReadable
        &&activeSession.task.purpose!=='opening_inventory'))) {
-    return (
+    const session = (
       <CountingSessionPage
         // L2.8 OC-05: each opening location is its own session state.
         key={activeSession.task.recount_task_id}
@@ -4115,6 +4188,21 @@ function WmsModuleFT2Inner({
         floorZones={pickFloorZones}
       />
     );
+    const { task } = activeSession;
+    if (!renderTaskDevice || task.purpose === 'opening_inventory') return session;
+    const latest = recountTasks?.find((t) => t.recount_task_id === task.recount_task_id) ?? task;
+    return renderTaskDevice({
+      type: 'count', id: task.recount_task_id, label: task.label, progress: `${latest.counted_count} of ${latest.line_count} items counted`,
+      // Unclaimed counts pass too: the header appears only after the claim, which this list may not show yet.
+      inProgress: ['dispatched', 'claimed', 'counting'].includes(latest.status)
+        && (latest.claimed_by == null || latest.claimed_by === currentUserId),
+      loadLines: async () => lineList((await onFetchCountingLines(task.recount_task_id)).map((l) => ({
+        id: l.recount_line_id, product: l.product_title ?? l.variant_title, where: l.location_code,
+        done: l.counted_at ? 'Counted' : l.skipped_at ? 'Skipped' : undefined }))),
+      // The session reads its own lines when it opens.
+      reload: async () => onRefresh(),
+      leave: () => exitSession(),
+    }, session);
   }
 
   if (activeSession?.type === 'return') {
@@ -5474,7 +5562,7 @@ function WmsModuleFT2Inner({
       {!isLoading && !loadingSession && !isOperatorShell && onFetchRecountReview && onReviewRecountLine && onCommitRecount && (
         <EntityDetailModal
           entityId={reviewTaskId}
-          onClose={() => setReviewTaskId(null)}
+          onClose={closeReview}
           title="Review count"
           subtitle={reviewTasks.find((task) => task.recount_task_id === reviewTaskId)?.label}
         >
@@ -5485,7 +5573,8 @@ function WmsModuleFT2Inner({
               onFetchReview={onFetchRecountReview}
               onReviewLine={onReviewRecountLine}
               onCommit={onCommitRecount}
-              onDone={() => setReviewTaskId(null)}
+              onCheckShopify={onCheckShopifyQuantity}
+              onDone={closeReview}
               floorZones={pickFloorZones}
             />
           )}

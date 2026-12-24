@@ -49,6 +49,7 @@ import {
   outboundLedgerWhere,
   outboundMembersSql,
 } from '../orders/outboundReadModel.js';
+import { presentPaymentStatus, presentTotal } from '../../services/shopify/shopifyOrderFinancials.service.js';
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
 function resolvedTier(req: Request): Tier {
@@ -160,12 +161,16 @@ type ExportResource = 'orders' | 'outbound' | 'returns' | 'finances' | 'products
 export const EXPORT_COLUMNS: Record<ExportResource, ColumnDef[]> = {
   orders: [
     { key: 'order_id', label: 'Order ID', sql: 'o.lasyncro_order_id' },
+    { key: 'order_number', label: 'Order number', sql: `(
+      SELECT COALESCE(n.external_order_name, 'ID ' || n.external_order_id) FROM external_order_identity_map n
+      WHERE n.lasyncro_order_id = o.lasyncro_order_id ORDER BY n.id LIMIT 1
+    )` },
     // Space-separated, not ISO 8601: Excel auto-parses 'YYYY-MM-DD HH24:MI:SS'
     // as a date/time value, but treats a 'T'-separated ISO string as text.
     { key: 'created_at', label: 'Created', sql: "to_char(o.order_created_at AT TIME ZONE s.timezone, 'YYYY-MM-DD HH24:MI:SS')" },
-    { key: 'total_price', label: 'Total', sql: 'o.total_price' },
+    { key: 'total_price', label: 'Total', sql: presentTotal() },
     { key: 'currency', label: 'Currency', sql: 'o.currency' },
-    { key: 'payment_state', label: 'Payment status', sql: 'o.payment_state' },
+    { key: 'payment_state', label: 'Payment status', sql: presentPaymentStatus() },
     { key: 'fulfillment_status', label: 'Fulfillment status', sql: "COALESCE(ofs.status::text, 'pending')" },
     { key: 'blocker_type', label: 'Blocker', sql: `(
       SELECT COALESCE(string_agg(DISTINCT oc.constraint_type, ' + '), '—')
@@ -185,7 +190,7 @@ export const EXPORT_COLUMNS: Record<ExportResource, ColumnDef[]> = {
     // The canonical identity (earliest mapping by id) is already resolved
     // inside the shared members CTE as a scalar subquery, never a join:
     // an order can map to more than one external identity.
-    { key: 'external_order_id', label: 'Order number', sql: "COALESCE(m.external_order_id, '—')" },
+    { key: 'external_order_id', label: 'Order number', sql: "COALESCE(m.external_order_name, 'ID ' || m.external_order_id, '—')" },
     { key: 'shipped_at', label: 'Shipped', sql: "to_char(m.shipped_at AT TIME ZONE s.timezone, 'YYYY-MM-DD HH24:MI:SS')" },
     { key: 'total_price', label: 'Total', sql: 'm.total_price' },
     { key: 'currency', label: 'Currency', sql: 'm.currency' },
@@ -211,6 +216,10 @@ export const EXPORT_COLUMNS: Record<ExportResource, ColumnDef[]> = {
     { key: 'return_id', label: 'Return ID', sql: 're.lasyncro_refund_execution_id' },
     { key: 'created_at', label: 'Created', sql: "to_char(re.executed_at AT TIME ZONE s.timezone, 'YYYY-MM-DD HH24:MI:SS')" },
     { key: 'order_id', label: 'Order ID', sql: 're.lasyncro_order_id' },
+    { key: 'order_number', label: 'Order number', sql: `(
+      SELECT COALESCE(n.external_order_name, 'ID ' || n.external_order_id) FROM external_order_identity_map n
+      WHERE n.lasyncro_order_id = re.lasyncro_order_id ORDER BY n.id LIMIT 1
+    )` },
     { key: 'item_title', label: 'Item', sql: "COALESCE(ru.title, '—')" },
     { key: 'sku', label: 'SKU', sql: "COALESCE(ru.sku, '—')" },
     { key: 'units_returned', label: 'Units returned', sql: 'COALESCE(reli.refunded_quantity, 0)' },
@@ -223,8 +232,12 @@ export const EXPORT_COLUMNS: Record<ExportResource, ColumnDef[]> = {
   ],
   finances: [
     { key: 'order_id', label: 'Order ID', sql: 'oms.lasyncro_order_id' },
+    { key: 'order_number', label: 'Order number', sql: `(
+      SELECT COALESCE(n.external_order_name, 'ID ' || n.external_order_id) FROM external_order_identity_map n
+      WHERE n.lasyncro_order_id = oms.lasyncro_order_id ORDER BY n.id LIMIT 1
+    )` },
     { key: 'created_at', label: 'Created', sql: "to_char(o.order_created_at AT TIME ZONE s.timezone, 'YYYY-MM-DD HH24:MI:SS')" },
-    { key: 'total_price', label: 'Total', sql: 'o.total_price' },
+    { key: 'total_price', label: 'Total', sql: presentTotal() },
     { key: 'currency', label: 'Currency', sql: 'o.currency' },
     { key: 'gross_revenue', label: 'Gross revenue', sql: 'oms.gross_revenue' },
     { key: 'estimated_cost', label: 'Estimated cost', sql: 'oms.estimated_cost' },
@@ -378,7 +391,11 @@ export async function exportOrders(req: Request, res: Response) {
           query = query.whereIn('ofs.status', remaining);
         }
       }
-      if (payment_state?.length) query = query.whereIn('o.payment_state', payment_state);
+      if (payment_state?.length) {
+        // "unpaid" is LaSyncro's own word for an order Shopify calls pending or authorized.
+        const statuses = payment_state.includes('unpaid') ? [...payment_state, 'pending', 'authorized', 'expired'] : payment_state;
+        query = query.whereRaw(`${presentPaymentStatus()} = ANY(?)`, [statuses]);
+      }
 
       return query;
     });

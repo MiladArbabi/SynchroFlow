@@ -3,12 +3,12 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import PackOrderPicker from '../../../../modules/wms/src/ui/components/PackOrderPicker';
 import type { PackQueueOrder } from '../../../../modules/wms/src/ui/packSession';
 const row = (order: string, over: Partial<PackQueueOrder> = {}): PackQueueOrder => ({
-  pick_batch_id: 'batch', lasyncro_order_id: order, external_order_id: order, warehouse_status: 'picked',
+  pick_batch_id: 'batch', lasyncro_order_id: order, external_order_id: order, external_order_name: order, warehouse_status: 'picked',
   pack_state: 'ready', packable: true, session_state: 'available', session: null, ...over,
 });
 const peer = { id: 'peer', generation: 2, operator_id: 2, idle_minutes: 31, threshold_minutes: 30 } as any;
 const orders = ['ready', 'held', 'decision', 'mine', 'peer', 'legacy', 'completed', 'detached'].map((id) => ({
-  lasyncro_order_id: id, external_order_id: id, warehouse_status: 'picked', line_items: [], packable: true,
+  lasyncro_order_id: id, external_order_id: id, external_order_name: id, warehouse_status: 'picked', line_items: [], packable: true,
 }));
 function setup(rows: PackQueueOrder[]) {
   const p = { batchId: 'batch', onFetchOrders: jest.fn().mockResolvedValue(orders),
@@ -49,7 +49,7 @@ it('a held-by-other order has no Pack or implicit takeover action', async () => 
 });
 it('GH-1341 — the order row names the variant, consistent with Pick', async () => {
   const p = { batchId: 'batch', onFetchQueue: jest.fn().mockResolvedValue([row('v1')]),
-    onFetchOrders: jest.fn().mockResolvedValue([{ lasyncro_order_id: 'v1', external_order_id: 'v1', warehouse_status: 'picked', packable: true,
+    onFetchOrders: jest.fn().mockResolvedValue([{ lasyncro_order_id: 'v1', external_order_id: 'v1', external_order_name: 'v1', warehouse_status: 'picked', packable: true,
       line_items: [{ quantity: 1, product_title: 'The Complete Snowboard', variant_title: 'Dawn' }] }]),
     onOpenOrder: jest.fn(), onTakeover: jest.fn(), onAuthorize: jest.fn() };
   render(<PackOrderPicker {...(p as any)} />);

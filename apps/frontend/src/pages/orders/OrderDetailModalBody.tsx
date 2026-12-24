@@ -24,6 +24,7 @@
 // Renders inside EntityDetailModal (@lasyncro/shared/ui) as `children`,
 // and drives EntityDetailModal's `footerActions` slot via the
 // onFooterReady callback prop — see that prop's own doc comment below.
+import { orderReference } from '@lasyncro/shared';
 import { useState, useEffect, ReactNode, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -1084,7 +1085,7 @@ export function OrderDetailModalBody({
 
   useEffect(() => {
     if (order) {
-      onTitleReady(order.externalOrderId ? `Order #${order.externalOrderId}` : `Order #${orderId.slice(0, 8).toUpperCase()}`);
+      onTitleReady(`Order ${orderReference(order.externalOrderName, order.externalOrderId, orderId)}`);
     }
   }, [order, orderId, onTitleReady]);
 

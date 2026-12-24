@@ -14,6 +14,7 @@ const COPY: Record<string, string> = {
   OPENING_SCAN_CAPTURE_SEALED: 'Scanning for this product is already finished.',
   OPENING_SCAN_STALE_CLAIM: 'This count changed hands. Return to Warehouse.',
   OPENING_SCAN_NOT_CLAIMANT: 'This count belongs to another operator.',
+  TASK_ON_PHONE: 'This count is on a phone. Choose “Continue here” to scan the labels.',
 };
 
 export function openingScanErrorCopy(error: unknown): string {

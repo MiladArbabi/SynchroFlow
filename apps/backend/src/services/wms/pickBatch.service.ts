@@ -94,6 +94,7 @@ export type SkippedReleaseOrderReason =
 export interface SkippedReleaseOrder {
   order_id: string;
   external_order_id: string | null;
+  external_order_name: string | null;
   reason: SkippedReleaseOrderReason;
   label: string;
 }
@@ -115,6 +116,7 @@ export interface SkippedReleaseOrder {
 export interface NewlyBlockedOrder {
   order_id: string;
   external_order_id: string | null;
+  external_order_name: string | null;
   block_type: string;
   label: string;
 }
@@ -128,6 +130,7 @@ export interface NewlyBlockedOrder {
 export interface NewlyBlockedOrder {
   order_id: string;
   external_order_id: string | null;
+  external_order_name: string | null;
   block_type: string;
   label: string;
 }
@@ -287,7 +290,7 @@ export async function releaseBatch(
       .whereIn('o.lasyncro_order_id', invalidPriorityIds)
       .select(
         'o.lasyncro_order_id',
-        'eim.external_order_id',
+        'eim.external_order_id', 'eim.external_order_name',
         'ofs.status',
         'pbo.pick_batch_id',
         'oc.constraint_type',
@@ -335,6 +338,7 @@ export async function releaseBatch(
       skippedOrders.push({
         order_id: orderId,
         external_order_id: row?.external_order_id ?? null,
+        external_order_name: row?.external_order_name ?? null,
         reason,
         label: getSkippedReleaseLabel(reason, row?.constraint_type ?? null),
       });
@@ -416,7 +420,8 @@ export async function releaseBatch(
         .leftJoin('external_order_identity_map as eim', 'eim.lasyncro_order_id', 'o.lasyncro_order_id')
         .where('o.shop_id', shopId)
         .whereIn('o.lasyncro_order_id', capacityDeferredIds)
-        .select('o.lasyncro_order_id', 'eim.external_order_id');
+        .select('o.lasyncro_order_id', 'eim.external_order_id', 'eim.external_order_name');
+      const capacityNameById = new Map(capacityRows.map(row => [row.lasyncro_order_id, row.external_order_name]));
       const capacityExternalById = new Map(
         capacityRows.map(row => [row.lasyncro_order_id, row.external_order_id])
       );
@@ -425,6 +430,7 @@ export async function releaseBatch(
         skippedOrders.push({
           order_id: orderId,
           external_order_id: capacityExternalById.get(orderId) ?? null,
+          external_order_name: capacityNameById.get(orderId) ?? null,
           reason: 'batch_capacity',
           label: getSkippedReleaseLabel('batch_capacity'),
         });
@@ -616,8 +622,10 @@ let allLineItems = await trx('order_line_items')
 
     const externalIds = await trx('external_order_identity_map')
       .whereIn('lasyncro_order_id', unsatisfiableOrderIds)
-      .select('lasyncro_order_id', 'external_order_id');
+      .select('lasyncro_order_id', 'external_order_id', 'external_order_name');
 
+    const nameById = new Map(externalIds.map((r: { lasyncro_order_id: string; external_order_name: string | null }) =>
+      [r.lasyncro_order_id, r.external_order_name]));
     const externalById = new Map(
       externalIds.map((r: { lasyncro_order_id: string; external_order_id: string }) => [
         r.lasyncro_order_id,
@@ -674,6 +682,7 @@ let allLineItems = await trx('order_line_items')
       persisted.push({
         order_id: orderId,
         external_order_id: externalById.get(orderId) ?? null,
+        external_order_name: nameById.get(orderId) ?? null,
         block_type: 'oversell',
         label: RELEASE_CONSTRAINT_LABELS.inventory,
       });

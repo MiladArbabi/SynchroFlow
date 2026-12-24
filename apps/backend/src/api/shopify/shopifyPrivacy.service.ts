@@ -461,11 +461,17 @@ export async function downloadPrivacyReviewExport(req: Request, res: Response): 
       .select('lasyncro_order_id', 'currency', 'total_price', 'payment_state',
         'shipping_name', 'shipping_address1', 'shipping_address2', 'shipping_city',
         'shipping_zip', 'shipping_phone', 'shipping_province', 'shipping_country_code',
-        'order_created_at', 'order_updated_at');
+        'order_created_at', 'order_updated_at',
+        // Shopify's present figures for the same order (AMD-2).
+        'shopify_financial_status', 'current_total_price', 'current_subtotal_price', 'current_total_tax',
+        'total_received', 'total_refunded', 'total_outstanding', 'financials_source_at');
     const orderIds = orders.map(row => String(row.lasyncro_order_id));
     const lineItems = orderIds.length ? await trx('order_line_items')
       .whereIn('lasyncro_order_id', orderIds)
       .select('lasyncro_order_id', 'title', 'quantity', 'unit_price', 'line_total') : [];
+    const refunds = orderIds.length ? await trx('refund_executions')
+      .whereIn('lasyncro_order_id', orderIds)
+      .select('lasyncro_order_id', 'total_refund_amount', 'returned_amount', 'pending_amount', 'executed_at') : [];
     const orderIdentities = orderIds.length ? await trx('external_order_identity_map')
       .where({ shop_id: shopId, platform: 'shopify' }).whereIn('lasyncro_order_id', orderIds)
       .select('lasyncro_order_id', 'external_order_id') : [];
@@ -532,7 +538,7 @@ export async function downloadPrivacyReviewExport(req: Request, res: Response): 
       databaseComplete: false, externalComplete: false, complete: false,
       customerId: receipt.customer_numeric_id,
       coverage: [
-        'customers', 'orders', 'order_line_items', 'external_order_identity_map',
+        'customers', 'orders', 'order_line_items', 'refund_executions', 'external_order_identity_map',
         'integration_webhook_events', 'domain_events', 'order_shipment_tracking',
         'parcel_tracking_events', 'carrier_label_purchase_attempts', 'order_delivery_commitments',
         'order_reconciliation_intents', 'shopify_fulfillment_writebacks', 'pack_order_resolution_events',
@@ -542,7 +548,7 @@ export async function downloadPrivacyReviewExport(req: Request, res: Response): 
         'application logs from malformed order ingestion are not available through tenant-scoped storage',
         'provider-hosted label files referenced by label_url are not stored in this database',
       ],
-      customers, orders, lineItems, orderIdentities,
+      customers, orders, lineItems, refunds, orderIdentities,
       webhookPayloads: webhookPayloads.map(row => ({ ...row, payload: personalJson(row.payload) })),
       domainEventPayloads: domainEventPayloads.map(row => ({ ...row, event_payload: personalJson(row.event_payload) })),
       shipmentTracking: shipmentTrackingExport,

@@ -246,8 +246,9 @@ export async function dispatchShopifySyncIntentOnce(
   return { kind: 'PUBLISHED', ...claim };
 }
 
-// The HTTP runtime owns only Shopify intent delivery. The standalone worker
-// owns the combined dispatcher below; bootstrap never starts both loops.
+// The HTTP runtime owns only Shopify intent delivery and webhook-registration
+// recovery. The standalone worker owns the combined dispatcher below; bootstrap
+// never starts it beside these loops.
 let shopifySyncStopped = true;
 let shopifySyncTimer: ReturnType<typeof setTimeout> | null = null;
 let shopifySyncCycle: Promise<void> | null = null;
@@ -291,6 +292,52 @@ export function stopShopifySyncIntentDispatcher(): Promise<void> {
     shopifySyncStop = null;
   });
   return shopifySyncStop;
+}
+
+// Recovery has its own loop so a slow Shopify call cannot stall sync delivery.
+// The first run waits one interval; due rows back off by minutes.
+const WEBHOOK_RECOVERY_INTERVAL_MS = 30_000;
+let webhookRecoveryStopped = true;
+let webhookRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
+let webhookRecoveryCycle: Promise<void> | null = null;
+let webhookRecoveryStop: Promise<void> | null = null;
+
+function scheduleShopifyWebhookRecovery(): void {
+  if (webhookRecoveryStopped) return;
+  webhookRecoveryTimer = setTimeout(() => {
+    webhookRecoveryTimer = null;
+    if (webhookRecoveryStopped) return;
+
+    webhookRecoveryCycle = dispatchShopifyWebhookRegistrationRecoveryOnce()
+      .then(() => undefined)
+      .catch((error) => {
+        console.error('[shopify-webhook-recovery] iteration failed:', error);
+      })
+      .finally(() => {
+        webhookRecoveryCycle = null;
+        scheduleShopifyWebhookRecovery();
+      });
+  }, WEBHOOK_RECOVERY_INTERVAL_MS);
+}
+
+export function startShopifyWebhookRecoveryDispatcher(): void {
+  if (!webhookRecoveryStopped || webhookRecoveryStop) return;
+  webhookRecoveryStopped = false;
+  scheduleShopifyWebhookRecovery();
+  console.info('[shopify-webhook-recovery] Dispatcher started');
+}
+
+export function stopShopifyWebhookRecoveryDispatcher(): Promise<void> {
+  webhookRecoveryStopped = true;
+  if (webhookRecoveryTimer) clearTimeout(webhookRecoveryTimer);
+  webhookRecoveryTimer = null;
+  if (webhookRecoveryStop) return webhookRecoveryStop;
+
+  const activeCycle = webhookRecoveryCycle;
+  webhookRecoveryStop = Promise.resolve(activeCycle).then(() => undefined).finally(() => {
+    webhookRecoveryStop = null;
+  });
+  return webhookRecoveryStop;
 }
 
 export async function startDomainEventOutboxDispatcher() {

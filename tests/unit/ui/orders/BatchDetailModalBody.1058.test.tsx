@@ -104,7 +104,7 @@ const batch: BatchFixture = {
 function makeOrder(index: number) {
   return {
     lasyncro_order_id: `order-1058-${index}`,
-    external_order_id: `1700000000000${index}`,
+    external_order_id: `1700000000000${index}`, external_order_name: `#1700000000000${index}`,
     wms_barcode: `LSO-1058-${index}`,
     total_price: 20 * index,
     currency: 'USD',
@@ -248,7 +248,7 @@ describe('GH-1058 — BatchDetailModalBody', () => {
         orders: [
           {
             lasyncro_order_id: 'order-1058-a',
-            external_order_id: '17000000000001',
+            external_order_id: '17000000000001', external_order_name: '#17000000000001',
             wms_barcode: 'LSO-1058-A',
             total_price: 120,
             currency: 'USD',
@@ -280,7 +280,7 @@ describe('GH-1058 — BatchDetailModalBody', () => {
           },
           {
             lasyncro_order_id: 'order-1058-b',
-            external_order_id: '17000000000002',
+            external_order_id: '17000000000002', external_order_name: '#17000000000002',
             wms_barcode: 'LSO-1058-B',
             total_price: 80,
             currency: 'USD',

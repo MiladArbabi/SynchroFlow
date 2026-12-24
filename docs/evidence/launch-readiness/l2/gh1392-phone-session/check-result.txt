@@ -1,0 +1,114 @@
+GH-1392 phone session, checked on this Mac 2026-12-24. No phone, no real camera, address closed.
+
+== Secure door, pairing, cancellation (check.mjs, built copy behind the door)
+PASS secure door refuses GET / 
+PASS secure door refuses GET /index.html 
+PASS secure door refuses GET /login 
+PASS secure door refuses GET /src/main.tsx 
+PASS secure door refuses GET /@fs/etc/hosts 
+PASS secure door refuses GET /../../../../etc/hosts 
+PASS secure door refuses GET /%2e%2e/%2e%2e/people.json 
+PASS secure door refuses GET /assets/../../people.json 
+PASS secure door refuses GET /.env 
+PASS secure door refuses GET /assets/ 
+PASS secure door refuses GET /warehouse/operations 
+PASS secure door refuses POST /api/v1/auth/login 
+PASS secure door refuses POST /api/v1/phone/codes 
+PASS secure door refuses GET /api/v1/phone/workers 
+PASS secure door refuses POST /api/v1/phone/tasks/take-back 
+PASS secure door refuses POST /api/v1/wms/batch/release 
+PASS secure door refuses GET /api/v1/members 
+PASS secure door refuses GET /api/v1/orders 
+PASS secure door refuses DELETE /api/v1/wms/batch/485182c8-5384-46b3-a538-1e8b2ae49142/claim 
+PASS secure door refuses GET /api/health 
+PASS phone page is the built copy (503 before `bundle`) 
+PASS product picture served 
+PASS unsigned phone call reaches the server and is refused 
+PASS Sam signs in on the computer 
+PASS code made 
+PASS preview: Sam, none 
+PASS phone session starts 
+PASS Sam sees own work only: 1 pick, 1 count 
+PASS unit label known 
+PASS unknown label not found 
+PASS Dana signs in on the computer 
+PASS code made 
+PASS preview: Alex, password 
+PASS wrong password refused 
+PASS password accepted 
+PASS phone session starts 
+PASS Alex sees own work only 
+PASS extra pick made 
+PASS pick cancelled 
+PASS one-task session starts 
+PASS second phone refused on a held Pick 
+PASS orders of a held Pick cancelled 
+PASS that phone is told the task was cancelled 
+PASS cancelled pick released its stock 
+FAILED 0
+
+== Sam, first run of steps 1-6 (built copy, simulated camera, 390x844)
+== 1 Pairing 16:35:49
+PASS the computer offers the phone in the built copy 
+PASS the code opens the secure door’s page 
+PASS code gone from the address bar 
+PASS tasks 390x844 light: no scrolling, nothing cut off, 44px targets 
+PASS nothing the page needs is refused by the door 
+== 2-3 Camera refused, Scan Info 16:35:53
+PASS refused camera is explained 
+PASS mug shows 8 confirmed, in both bins 
+PASS its picture loads 
+PASS scan-info-product 390x844 light: no scrolling, nothing cut off, 44px targets 
+PASS sweater label found 
+PASS unknown label refused 
+== 5-6 Count 16:36:02
+PASS count-bin 390x844 light: no scrolling, nothing cut off, 44px targets, map shown 
+PASS wrong bin refused 
+PASS held in view: counted once 
+repeat ms 795 809 794 816 878 855 877 824 822 804
+PASS ten repeats all counted (expect 11) 
+PASS count-number 390x844 light: no scrolling, nothing cut off, 44px targets, product shown 
+PASS count finished 
+== 6 server 16:36:42
+PASS server has 4 mugs and 3 bowls 
+FAIL you page layout: false alarm, the invisible touch area of the Sound switch (measured afterwards)
+Steps 13 and 18 stopped on script faults (button named Stop; QR picture not read by the test's own reader) and were rerun:
+PASS signed out 
+PASS the old page stays signed out 
+PASS pick-bin 360x640 dark: no scrolling, nothing cut off, 44px targets, map shown 
+PASS orders cancelled 
+PASS the phone says the task was cancelled 
+PASS cancelled 360x640 dark: no scrolling, nothing cut off, 44px targets 
+PASS counting and cancelling changed no stock 
+PASS no page errors 
+
+== Alex, final version (built copy, 360x640)
+== 17 Dana makes a code for Alex 16:41:18
+PASS wrong password refused 
+PASS password 360x640 light: no scrolling, nothing cut off, 44px targets 
+PASS right password starts Alex 
+== 7 Whole Pick by camera 16:41:24
+PASS wrong bin refused 
+PASS repeated sweater label refused 
+PASS pick-end 360x640 light: no scrolling, nothing cut off, 44px targets 
+PASS Pick finished 
+== 8 and 10 Offline save and a missing bag 16:41:36
+PASS offline: never says saved 
+PASS one bag reported missing, once 
+PASS each item recorded once 
+== 15-16 Handover 16:41:47
+PASS second phone refused 
+PASS the computer shows a phone has it 
+PASS nothing recorded after the takeover 
+PASS the phone is told 
+PASS no page errors on the second computer 
+== stock 16:41:52
+PASS stock fell by exactly what was picked: bag 3, beanie 2, sweater 4 
+PASS no page errors 
+PASS nothing the page needs is refused by the door 
+18 of 18
+Earlier runs of this script stopped on script faults (Show code, Confirm, the wrong Pick opened, takeover expected one step early).
+
+== Codes
+labels wanted 36 read 36 (ZXing, sheet drawn at 216 dpi; not a camera)
+pairing QR: 25 of 25 read by Apple's own decoder

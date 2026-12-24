@@ -1,0 +1,258 @@
+[
+ {
+  "area": "3 handover",
+  "n": "the computer shows that Sam has it on a phone",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "3 handover",
+  "n": "and offers no pick controls meanwhile",
+  "ok": true,
+  "d": [
+   "Exit",
+   "Continue here"
+  ]
+ },
+ {
+  "area": "3 handover",
+  "n": "the computer takes over a task from a lost phone",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "3 handover",
+  "n": "takeover keeps the saved picks and changes no stock",
+  "ok": true,
+  "d": {
+   "status": "picking",
+   "picked_by": 2,
+   "units_picked": 3,
+   "total_units": 5
+  }
+ },
+ {
+  "area": "3 handover",
+  "n": "task-specific code says One pick",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "3 handover",
+  "n": "start-one 390x844 light: no scrolling, nothing cut off, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "overlap": [],
+   "visual": null,
+   "lit": 0,
+   "bin": null,
+   "camera": null,
+   "bg": "rgb(250, 250, 248)"
+  }
+ },
+ {
+  "area": "3 handover",
+  "n": "a one-task phone opens on that task, without other work",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "3 handover",
+  "n": "it continues at the one item that was left",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "3 handover",
+  "n": "the computer steps back by itself",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "4 Pick recovery",
+  "n": "duplicate unit label refused",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "4 Pick recovery",
+  "n": "reload in the middle: nothing half-saved, the item starts again",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "4 Pick recovery",
+  "n": "a save that never arrived is not repeated by itself",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "4 Pick recovery",
+  "n": "pick-unconfirmed 390x844 light: no scrolling, nothing cut off, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "overlap": [],
+   "visual": [
+    "product",
+    358,
+    190
+   ],
+   "lit": 0,
+   "bin": null,
+   "camera": null,
+   "bg": "rgb(250, 250, 248)"
+  }
+ },
+ {
+  "area": "4 Pick recovery",
+  "n": "4 Pick recovery: stopped",
+  "ok": false,
+  "d": "TimeoutError: locator.waitFor: Timeout 8000ms exceeded. | Call log: |   - waiting for getByText('Picked 2', { exact: true }).first() to be visible | "
+ },
+ {
+  "area": "5 Pick inventory truth",
+  "n": "stock lower by exactly the picked units",
+  "ok": true,
+  "d": {
+   "bag@A-01": [
+    23,
+    0
+   ],
+   "sweater@B-07": [
+    38,
+    0
+   ],
+   "beanie@A-01": [
+    59,
+    0
+   ]
+  }
+ },
+ {
+  "area": "5 Pick inventory truth",
+  "n": "three picks, no exception, one removal each",
+  "ok": true,
+  "d": {
+   "scans": [
+    [
+     "f3f10919-9ed5-4751-b063-426ece240ec2",
+     1
+    ],
+    [
+     "ce2993fa-d9d2-4715-a90c-2dda747efe23",
+     2
+    ],
+    [
+     "05ea0567-6aaa-410d-b174-ac611be2e6e7",
+     2
+    ]
+   ],
+   "exceptions": [],
+   "picked": 5,
+   "removed": [
+    [
+     "ce2993fa-d9d2-4715-a90c-2dda747efe23",
+     "B-07",
+     -2
+    ],
+    [
+     "f3f10919-9ed5-4751-b063-426ece240ec2",
+     "A-01",
+     -1
+    ],
+    [
+     "05ea0567-6aaa-410d-b174-ac611be2e6e7",
+     "A-01",
+     -2
+    ]
+   ],
+   "stock": {
+    "bag@A-01": [
+     23,
+     0
+    ],
+    "sweater@B-07": [
+     38,
+     0
+    ],
+    "beanie@A-01": [
+     59,
+     0
+    ]
+   },
+   "unitStatus": {
+    "LSU-SWEATER003": [
+     "stowed",
+     "B-07"
+    ],
+    "LSU-SWEATER001": [
+     "picked",
+     null
+    ],
+    "LSU-SWEATER002": [
+     "picked",
+     null
+    ]
+   },
+   "batch": {
+    "status": "picking",
+    "picked_by": 2,
+    "units_picked": 5,
+    "total_units": 5
+   }
+  }
+ },
+ {
+  "area": "5 Pick inventory truth",
+  "n": "batch complete with 5 of 5",
+  "ok": false,
+  "d": {
+   "status": "picking",
+   "picked_by": 2,
+   "units_picked": 5,
+   "total_units": 5
+  }
+ },
+ {
+  "area": "5 Pick inventory truth",
+  "n": "scanned labels left the shelf, the third stayed",
+  "ok": true,
+  "d": {
+   "LSU-SWEATER003": [
+    "stowed",
+    "B-07"
+   ],
+   "LSU-SWEATER001": [
+    "picked",
+    null
+   ],
+   "LSU-SWEATER002": [
+    "picked",
+    null
+   ]
+  }
+ },
+ {
+  "area": "5 Pick inventory truth",
+  "n": "no page errors",
+  "ok": true,
+  "d": [
+   [],
+   []
+  ]
+ },
+ {
+  "area": "5 Pick inventory truth",
+  "n": "the computer leaves the finished task",
+  "ok": false,
+  "d": ""
+ }
+]

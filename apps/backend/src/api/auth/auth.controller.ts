@@ -17,7 +17,8 @@ import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import jwt, { JwtPayload } from 'jsonwebtoken';
 import { isShopifyGhostEmail } from '../../services/shopify/shopifyPostErasureReinstall.service.js';
-import { issueAuthTokens, lockAuthUser } from './token.service.js';
+import { issueAuthTokens, lockAuthUser, passwordMatches } from './token.service.js';
+import { endPhoneSessionsOnPasswordReset } from '../../services/phone/phoneSession.service.js';
 import { EntitlementsService } from '@lasyncro/backend-core/services/entitlements.service.js';
 import { TIERS } from '@lasyncro/backend-core/config/tiers.js';
 import { modulesForTier, flagsForTier } from '@lasyncro/commercial-policy';
@@ -319,7 +320,7 @@ export const loginUser = async (req: Request, res: Response) => {
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
-    const isPasswordValid = await bcrypt.compare(password, user.password_hash);
+    const isPasswordValid = await passwordMatches(password, user.password_hash);
 
     if (!isPasswordValid) {
       return res.status(401).json({ error: 'Invalid email or password.' });
@@ -358,6 +359,9 @@ export const loginUser = async (req: Request, res: Response) => {
 
       await trx('refresh_tokens')
         .where({ shop_id: shopContext.shopId, user_id: user.id, revoked_at: null })
+        // GH-1392: signing in on a computer does not end the worker's phone session.
+        .whereNotIn('session_id', trx('phone_sessions').select('id')
+          .where({ shop_id: shopContext.shopId, user_id: user.id }))
         .update({ revoked_at: new Date() });
       return issueAuthTokens({
         userId: user.id, shopId: shopContext.shopId, actorType: 'shop_user',
@@ -794,6 +798,7 @@ export const resetPassword = async (req: Request, res: Response) => {
     await trx('refresh_tokens')
       .where({ shop_id: user.shop_id, user_id: user.id, revoked_at: null })
       .update({ revoked_at: new Date() });
+    await endPhoneSessionsOnPasswordReset(trx, user.shop_id, user.id);
     return 'consumed' as const;
   }).catch(() => null);
 

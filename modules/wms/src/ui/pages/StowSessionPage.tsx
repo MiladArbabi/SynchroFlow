@@ -29,6 +29,7 @@ import type {
   WmsStowTask,
   WmsStowConfirmResult,
 } from './WmsModuleFT2.js';
+import { StowPlacementUnconfirmedError, type PendingStowQuantity, type StowQuantityRecovery } from '../stowQuantityPendingRecovery.js';
 
 /**
  * STOW SESSION PAGE — WEB-STOW-UNIT-01 / STOW-SPLIT-01 / STOW-UX-SCAN-RAIL-01
@@ -51,6 +52,11 @@ import type {
  * STOW-SPLIT-01 — every accepted physical-unit scan commits exactly one unit.
  * There is intentionally no quantity-confirm or review phase: the successful
  * scanner event itself is the operator's placement confirmation.
+ *
+ * GH-1396 — one exception: barcode-less stock whose laSyncro product code was
+ * confirmed at Receive. Scanning that code (LSP-) opens a count, and Confirm
+ * places that many units as ONE retry-safe operation (`countedStow`). Unit
+ * labels, merchant barcodes and exact-unit recovery keep the per-unit route.
  */
 
 export type BarcodeResolveResult = {
@@ -91,6 +97,13 @@ function scannableProductBarcode(task: Pick<WmsStowTask, 'trigger' | 'unit_ids' 
  */
 const TASK_SCOPED_UNIT_TRIGGERS = new Set(['inbound_stock', 'receive_recovery', 'order_cancelled_mid_pick']);
 
+/** GH-1396 — units still placeable by count with the task's product code (server-vetted). */
+function countableUnits(task: WmsStowTask | null): number {
+  return task?.product_code ? Math.max(0, task.counted_stow_quantity ?? 0) : 0;
+}
+
+const unitsText = (count: number) => `${count} ${count === 1 ? 'unit' : 'units'}`;
+
 /** How long Registered stays lit before the rail returns to Scan Item. */
 export const STOW_REGISTERED_ACK_MS = 1500;
 
@@ -105,7 +118,12 @@ export type StowPlacement = {
   operator_id: number | null;
   operator_name: string | null;
   occurred_at: string;
+  /** GH-1396 — placed by product code and count; this unit's label was not scanned. */
+  placed_by_count?: boolean;
 };
+
+/** GH-1396 — non-blocking server advice about a chosen bin. */
+export type StowLocationAdvice = { warning?: { code: string; location_code: string } };
 
 export interface StowSessionPageProps {
   initialTaskId: string;
@@ -128,7 +146,8 @@ export interface StowSessionPageProps {
   onActiveTaskChange?: (taskId: string, step: 'location' | null) => void;
   onFetchTasks: () => Promise<WmsStowTask[]>;
   onResolveLocation: (scannedValue: string) => Promise<{ location_code: string } | null>;
-  onAssignLocation: (taskId: string, locationCode: string) => Promise<void>;
+  /** May resolve with advice about the chosen bin; the bin is active either way. */
+  onAssignLocation: (taskId: string, locationCode: string) => Promise<void | StowLocationAdvice>;
   onClaimTask: (taskId: string) => Promise<void>;
   onResolveBarcode: (scannedValue: string) => Promise<BarcodeResolveResult | null>;
   onQuarantineStow?: (taskId: string, lsu: string, bin: string, eventId: string) => Promise<WmsStowConfirmResult>;
@@ -139,6 +158,8 @@ export interface StowSessionPageProps {
     quantityPlaced: number,
     lasyncroUnitId?: string
   ) => Promise<WmsStowConfirmResult>;
+  /** GH-1396 — retry-safe counted placement; without it the page is per-unit only. */
+  countedStow?: StowQuantityRecovery<WmsStowConfirmResult>;
   /** STOW-UX-SCAN-RAIL-01 — canonical current-bin activity trace, task-scoped. */
   onFetchPlacements?: (taskId: string) => Promise<StowPlacement[]>;
   /**
@@ -214,6 +235,10 @@ function getStowOperatorError(
     (err as { response?: { data?: { error?: unknown } } })
       ?.response?.data?.error;
 
+  const responseCode =
+    (err as { response?: { data?: { code?: unknown } } })
+      ?.response?.data?.code;
+
   const technicalMessage =
     typeof responseError === 'string'
       ? responseError
@@ -228,7 +253,7 @@ function getStowOperatorError(
     error: technicalMessage,
   });
 
-  const reason = technicalMessage.toLowerCase();
+  const reason = `${technicalMessage} ${typeof responseCode === 'string' ? responseCode : ''}`.toLowerCase();
 
   // SF-STOW-SAD-PATH-01 S1 — opt-in hard capacity. Item scan also accepts a
   // location scan (STOW-ACTIVE-LOCATION-01), so the task and scanning context
@@ -252,6 +277,29 @@ function getStowOperatorError(
     return 'Bin not recognised. Scan the bin label again.';
   }
 
+
+  // GH-1396 — counted placement refusals; nothing was placed.
+  if (reason.includes('stow_quantity_exceeds_outstanding')) {
+    return 'Fewer units are left on this task than you entered. Count again, or reopen Stow to see the latest progress.';
+  }
+  if (reason.includes('stow_quantity_units_protected')) {
+    return 'Some of these units have their own label or are on hold. Scan the unit label on those, and count only the rest.';
+  }
+  if (reason.includes('stow_quantity_not_allowed')) {
+    return 'These units can’t be placed by count. Scan the label on each unit.';
+  }
+  if (reason.includes('stow_product_code_mismatch')) {
+    return 'Wrong product. Scan the product code shown for this stow task.';
+  }
+  if (reason.includes('stow_destination_changed')) {
+    return 'The active bin changed. Scan the bin label again, then count.';
+  }
+  if (reason.includes('insufficient stock at stow source')) {
+    return 'The recorded stock doesn’t cover this count. Recount the units, or ask a supervisor.';
+  }
+  if (reason.includes('stow_placement_not_stored')) {
+    return 'This browser can’t keep a safe copy of the placement, so nothing was sent. Allow site storage, or scan each unit label.';
+  }
 
   if (
     reason.includes('unauthorized') ||
@@ -554,6 +602,7 @@ export default function StowSessionPage({
   onQuarantineStow,
   onResolveProblemBin,
   onFetchPlacements,
+  countedStow,
   floorZones,
 }: StowSessionPageProps) {
   const theme = useTheme();
@@ -617,7 +666,16 @@ export default function StowSessionPage({
   // SF-PROBLEM-BIN — the shared ProblemBinScanFlow owns step state and the
   // retry identity; Stow only applies its task accounting from the result.
   const [problemBinOpen, setProblemBinOpen] = useState(false);
-
+  // GH-1396 — counted placement: the open count, a sent placement whose outcome
+  // is unknown, and advice about the active bin.
+  const [countOpen, setCountOpen] = useState(false);
+  const [countValue, setCountValue] = useState('');
+  const [capacityCountLimit, setCapacityCountLimit] = useState<number | null>(null);
+  const [rescanCountBin, setRescanCountBin] = useState(false);
+  const [countRecoveryStopped, setCountRecoveryStopped] = useState(false);
+  const countInputRef = useRef<HTMLInputElement>(null);
+  const [pendingCount, setPendingCount] = useState<PendingStowQuantity | null>(null);
+  const [mixedBin, setMixedBin] = useState<string | null>(null);
 
   // STOW-UX-SCAN-RAIL-01 — the exact LSU just committed, for the rail's
   // transient "✓ ITEM / ✓ REGISTERED" acknowledgement. Cleared at the start
@@ -689,6 +747,31 @@ export default function StowSessionPage({
     };
   }, [onActiveTaskChange]);
 
+  // GH-1396 — a stored placement belongs to one task: show it whenever that task
+  // is active, and close any open count when the task changes.
+  useEffect(() => {
+    setCountOpen(false);
+    setCountValue('');
+    setCapacityCountLimit(null);
+    setRescanCountBin(false);
+    setCountRecoveryStopped(false);
+    setMixedBin(null);
+    setPendingCount(currentTask ? countedStow?.read(currentTask.stow_task_id) ?? null : null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentTask?.stow_task_id]);
+
+  useEffect(() => {
+    if (countOpen && !pendingCount && !submitting) {
+      countInputRef.current?.focus({ preventScroll: true });
+    }
+  }, [countOpen, pendingCount, submitting]);
+
+  /** Assigns the bin and keeps the server's advice about it. */
+  const assignLocation = useCallback(async (taskId: string, locationCode: string) => {
+    const advice = await onAssignLocation(taskId, locationCode);
+    setMixedBin(advice?.warning?.code === 'BIN_HOLDS_OTHER_BARCODELESS_PRODUCT' ? advice.warning.location_code : null);
+  }, [onAssignLocation]);
+
   // ── Load tasks ──────────────────────────────────────────────────────────────
   useEffect(() => {
     void (async () => {
@@ -714,6 +797,13 @@ export default function StowSessionPage({
         const tapped = active.find(t => t.stow_task_id === initialTaskId);
         const rest   = active.filter(t => t.stow_task_id !== initialTaskId);
         const ordered = tapped ? [tapped, ...rest] : active;
+
+        // GH-1396 — the task is gone but a placement for it is still unconfirmed:
+        // the lost request completed it. Asking again only returns the recorded
+        // result or a refusal, so it needs no operator decision.
+        if (!tapped && countedStow?.read(initialTaskId)) {
+          await countedStow.retry(initialTaskId).catch(() => undefined);
+        }
 
         setTasks(ordered);
 
@@ -899,7 +989,7 @@ export default function StowSessionPage({
         // confirmed AFTER this point land at the new bin. Never call
         // onClaimTask or onConfirmStow here — a bin switch alone must not
         // claim again or commit any unit.
-        await onAssignLocation(
+        await assignLocation(
           currentTask.stow_task_id,
           resolvedLocation.location_code
         );
@@ -922,7 +1012,7 @@ export default function StowSessionPage({
       // No active destination yet for this task — first bin scan
       // establishes and claims it (unchanged pre-claim behavior).
       if (resolvedLocation.location_code !== currentTask.location_code) {
-        await onAssignLocation(
+        await assignLocation(
           currentTask.stow_task_id,
           resolvedLocation.location_code
         );
@@ -966,7 +1056,7 @@ export default function StowSessionPage({
     // owns its persisted destination. Synchronise that destination before any
     // unit can be committed so ledger movements use the physical active bin.
     if (currentTask.location_code !== confirmedLocation) {
-      await onAssignLocation(currentTask.stow_task_id, confirmedLocation);
+      await assignLocation(currentTask.stow_task_id, confirmedLocation);
 
       setTasks(prev => prev.map((task, index) =>
         index === currentIndex
@@ -981,6 +1071,14 @@ export default function StowSessionPage({
     // A newly auto-advanced task may still be pending even though the operator
     // and active location are unchanged. Claim it before accepting its unit.
     await onClaimTask(currentTask.stow_task_id);
+
+    // GH-1396 — the confirmed product code opens a count; nothing is placed yet.
+    if (countedStow && countableUnits(currentTask) > 0 && scannedValue.trim() === currentTask.product_code) {
+      setCountValue('');
+      setCapacityCountLimit(null);
+      setCountOpen(true);
+      return;
+    }
 
     const resolved = await onResolveBarcode(scannedValue);
     if (!resolved?.lasyncro_variant_id) {
@@ -1121,13 +1219,126 @@ export default function StowSessionPage({
   remainingQty,
   advanceToNext,
   onResolveLocation,
-  onAssignLocation,
+  assignLocation,
   onClaimTask,
   onResolveBarcode,
   onConfirmStow,
   onActiveTaskChange,
   refreshPlacements,
+  countedStow,
 ]);
+
+  // ── GH-1396: counted placement ──────────────────────────────────────────────
+  const scanCountDestination = () => {
+    setCountOpen(false);
+    setCountValue('');
+    setCapacityCountLimit(null);
+    setRescanCountBin(true);
+    setPhase('location_scan');
+    setScannerFocusRequest(request => request + 1);
+  };
+
+  const sendCount = (send: () => Promise<WmsStowConfirmResult>, quantity: number, locationCode: string) => {
+    if (!currentTask || !beginScannerAction()) return;
+    const taskId = currentTask.stow_task_id;
+    setSubmitError(null);
+    setScanFeedback(null);
+    void send()
+      .then((result) => {
+        setPendingCount(null);
+        setCountOpen(false);
+        setCountValue('');
+        setCapacityCountLimit(null);
+        setTasks((prev) => prev.map((task) => (task.stow_task_id === taskId ? {
+          ...task,
+          quantity_placed: result.quantity_placed,
+          quantity_excepted: result.quantity_excepted ?? 0,
+          counted_stow_quantity: Math.max(0, (task.counted_stow_quantity ?? 0) - quantity),
+        } : task)));
+        setPlacedHereCount((count) => count + quantity);
+        setRemainingQty(Math.max(result.quantity_total - result.quantity_placed - (result.quantity_excepted ?? 0), 0));
+        if (result.is_fully_placed) advanceToNext();
+        else {
+          void refreshPlacements(taskId);
+          setScannerFocusRequest((request) => request + 1);
+        }
+        setScanFeedback({ severity: 'success', message: `${unitsText(quantity)} placed in ${locationCode}` });
+      })
+      .catch(async (err: unknown) => {
+        const pending = countedStow?.read(taskId) ?? null;
+        setPendingCount(pending);
+        // Only the stored operation can resolve an uncertain placement.
+        if (pending) return;
+
+        const code = (err as { response?: { data?: { code?: string } } })?.response?.data?.code;
+        setCountValue('');
+
+        if (code === 'LOCATION_CAPACITY_EXCEEDED') {
+          setSubmitError('Not enough room. Change quantity or scan another bin.');
+          if (quantity > 1 && confirmedLocation === locationCode) {
+            setCapacityCountLimit(quantity - 1);
+            setCountOpen(true);
+          } else {
+            scanCountDestination();
+          }
+          return;
+        }
+
+        if (err instanceof Error && err.message === 'STOW_PLACEMENT_NOT_STORED' && countOpen) {
+          setSubmitError(getStowOperatorError(err, 'item_scan'));
+          return;
+        }
+
+        setCountOpen(false);
+        setCapacityCountLimit(null);
+        const message = getStowOperatorError(err, 'item_scan');
+        setSubmitError(message);
+
+        if (code === 'STOW_DESTINATION_NOT_FOUND' || code === 'STOW_DESTINATION_INACTIVE' || code === 'STOW_DESTINATION_STRUCTURAL') {
+          scanCountDestination();
+          return;
+        }
+
+        const refreshTask = code === 'STOW_DESTINATION_CHANGED'
+          || code === 'STOW_QUANTITY_EXCEEDS_OUTSTANDING'
+          || code === 'STOW_QUANTITY_UNITS_PROTECTED'
+          || code === 'STOW_QUANTITY_NOT_ALLOWED'
+          || code === 'STOW_PRODUCT_CODE_MISMATCH';
+
+        if (refreshTask) {
+          try {
+            const latest = (await onFetchTasks()).find(task => task.stow_task_id === taskId);
+            if (latest?.status === 'in_progress' && latest.claimed_by === currentTask.claimed_by) {
+              setTasks(tasks => tasks.map(task => task.stow_task_id === taskId ? latest : task));
+              setRemainingQty(Math.max(0, latest.quantity - latest.quantity_placed - (latest.quantity_excepted ?? 0)));
+
+              if (code === 'STOW_DESTINATION_CHANGED' || latest.location_code !== confirmedLocation || !confirmedLocation) {
+                scanCountDestination();
+              } else if (code === 'STOW_QUANTITY_EXCEEDS_OUTSTANDING'
+                && latest.product_code === currentTask.product_code && countableUnits(latest) > 0) {
+                setCountOpen(true);
+              } else {
+                setPhase('item_scan');
+                setScannerFocusRequest(request => request + 1);
+              }
+              return;
+            }
+            setSubmitError('This stow task is no longer available. Return to Stow.');
+          } catch {
+            setSubmitError('Couldn’t refresh this task. Return to Stow and reopen it.');
+          }
+        } else if (err instanceof StowPlacementUnconfirmedError) {
+          setSubmitError('Couldn’t check this placement. Return to Stow and ask a supervisor.');
+        } else if (code === 'STOW_OPERATION_CONFLICT' || code === 'SCAN_ACT_OPERATION_CLOSED') {
+          setSubmitError('This placement can’t be confirmed. Return to Stow and check the task.');
+        } else if (code === 'STOW_DESTINATION_ISOLATION_UNSUPPORTED') {
+          setSubmitError('Stow is unavailable. Return to Stow and ask a supervisor.');
+        }
+
+        setCountRecoveryStopped(true);
+      })
+      .finally(finishScannerAction);
+  };
 
   // ── Node 2: Location scan ───────────────────────────────────────────────────
   const handleLocationScan = useCallback(async (scannedValue: string) => {
@@ -1153,9 +1364,9 @@ export default function StowSessionPage({
       });
     }
 
-    // STOW-SPLIT-01 — a claimed task may move between bins while units remain.
-    if (resolved.location_code !== currentTask.location_code) {
-      await onAssignLocation(currentTask.stow_task_id, resolved.location_code);
+    // Recovery revalidates even the same bin before allowing another placement.
+    if (rescanCountBin || resolved.location_code !== currentTask.location_code) {
+      await assignLocation(currentTask.stow_task_id, resolved.location_code);
     }
 
     // STOW-SPLIT-01 — task-location synchronisation and physical movement are
@@ -1168,11 +1379,12 @@ export default function StowSessionPage({
       setPlacedHereCount(0);
     }
 
-    // STOW-SPLIT-01 — claimStowTask is intentionally idempotent when the same
-    // operator resumes their own in-progress task. Any other claim failure is
-    // meaningful and must propagate to the scanner error UI instead of being
-    // silently treated as success.
-    await onClaimTask(currentTask.stow_task_id);
+    // A replacement bin is assigned to the task already held by this operator.
+    // Other entries still establish the claim before accepting an item scan.
+    if (!rescanCountBin || currentTask.status !== 'in_progress' || currentTask.claimed_by !== currentUserId) {
+      await onClaimTask(currentTask.stow_task_id);
+    }
+    setRescanCountBin(false);
 
     setTasks(prev => prev.map((t, i) =>
       i === currentIndex
@@ -1197,8 +1409,10 @@ export default function StowSessionPage({
   currentTask,
   currentIndex,
   confirmedLocation,
+  currentUserId,
+  rescanCountBin,
   onResolveLocation,
-  onAssignLocation,
+  assignLocation,
   onClaimTask,
   onActiveTaskChange,
 ]);
@@ -1271,7 +1485,8 @@ export default function StowSessionPage({
       progressLabel={currentTask ? taskProgressLabel : ''}
       bars={bars}
       onBack={
-        phase === 'item_scan' || phase === 'location_scan'
+        !submitting && !pendingCount && !rescanCountBin && !countRecoveryStopped
+          && (phase === 'item_scan' || phase === 'location_scan')
           ? () => setPhase('brief')
           : undefined
       }
@@ -1331,13 +1546,22 @@ export default function StowSessionPage({
     ? (currentTask?.unit_ids ?? []).filter((id) => !registeredLsus.includes(id))
     : [];
   const exactUnitTask = Boolean(currentTask && requiresExactUnit(currentTask));
+  // GH-1396 — with the product-code route, unit labels are listed only while some
+  // remaining units must be scanned one by one.
+  const countable = countedStow ? countableUnits(currentTask) : 0;
+  const countCoversRest = countable > 0 && countable >= remainingQty;
   const unitListUnavailable = Boolean(currentTask) && (!unitListScoped || (pendingLsus.length === 0 && remainingQty > 0));
 
   // SF-WMS-SCAN-UX-01 — ratified order: Name · Variant → Barcode → expected
   // LSU labels → SKU → Quantity (shared ScanProductCard). Presentation only.
   const itemIdentity = currentTask ? (
     <>
-      {pendingLsus.length > 0 ? (
+      {countable > 0 && (
+        <Box component="span" data-testid="stow-item-product-code" sx={{ display: 'block', fontSize: 14, fontWeight: 600, color: 'var(--ink)' }}>
+          Product code {currentTask.product_code}
+        </Box>
+      )}
+      {countCoversRest ? null : pendingLsus.length > 0 ? (
         <Box
           component="ul"
           aria-label={exactUnitTask ? 'Required unit label' : 'Expected unit labels'}
@@ -1431,8 +1655,76 @@ export default function StowSessionPage({
     if (result.is_fully_placed) advanceToNext();
   };
 
+  const countQuantity = /^[1-9]\d*$/.test(countValue.trim()) ? Number(countValue.trim()) : 0;
+  const countLimit = Math.min(countable, capacityCountLimit ?? countable);
+  const countValid = countQuantity > 0 && countQuantity <= countLimit;
+  const countedPlacement = pendingCount ? (
+    <Box role="status" data-testid="stow-count-pending" sx={{ p: 2, border: '1px solid var(--rule-2)', borderRadius: '12px', bgcolor: 'var(--surface)' }}>
+      <Typography variant="subtitle2" fontWeight={600}>
+        {unitsText(pendingCount.body.quantity_placed)} into {pendingCount.body.location_code} · not confirmed yet
+      </Typography>
+      <Typography variant="body2" sx={{ color: 'var(--ink-2)', mb: 1.5 }}>
+        No reply arrived. Check this placement before you place anything else. It is never counted twice.
+      </Typography>
+      <ReceiveCta
+        disabled={submitting}
+        onClick={() => sendCount(() => countedStow!.retry(pendingCount.stowTaskId), pendingCount.body.quantity_placed, pendingCount.body.location_code)}
+      >
+        {submitting ? 'Checking…' : 'Check placement'}
+      </ReceiveCta>
+    </Box>
+  ) : countOpen && currentTask && confirmedLocation ? (
+    <Box
+      component="form"
+      data-testid="stow-count-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!countValid) return;
+        sendCount(() => countedStow!.submit(currentTask.stow_task_id, {
+          quantity_placed: countQuantity, product_scan: currentTask.product_code!, location_code: confirmedLocation,
+        }), countQuantity, confirmedLocation);
+      }}
+      sx={{ display: 'grid', gap: 1.5 }}
+    >
+      <TextField
+        inputRef={countInputRef}
+        fullWidth
+        label={`Units placed in ${confirmedLocation}`}
+        value={countValue}
+        disabled={submitting}
+        onChange={(event) => setCountValue(event.target.value)}
+        error={countValue.trim() !== '' && !countValid}
+        helperText={`Put the units in the bin, then enter how many. Up to ${countLimit}.`}
+        inputProps={{ inputMode: 'numeric', autoComplete: 'off' }}
+      />
+      <ReceiveCta type="submit" disabled={submitting || !countValid}>
+        {submitting ? 'Confirming…' : countValid ? `Confirm ${unitsText(countQuantity)}` : 'Confirm count'}
+      </ReceiveCta>
+      <ReceiveCta
+        tier="secondary"
+        disabled={submitting}
+        onClick={() => {
+          if (capacityCountLimit != null) {
+            scanCountDestination();
+          } else {
+            setCountOpen(false);
+            setSubmitError(null);
+            setScannerFocusRequest((request) => request + 1);
+          }
+        }}
+      >
+        {capacityCountLimit != null ? 'Scan another bin' : 'Cancel'}
+      </ReceiveCta>
+    </Box>
+  ) : null;
+
   const scanFeedbackLines = (
     <>
+      {mixedBin && mixedBin === confirmedLocation && (
+        <ReceiveStatusLine tone="warn" role="status">
+          {mixedBin} already holds another product without a barcode. Keep the two apart, or scan another bin.
+        </ReceiveStatusLine>
+      )}
       {scanFeedback && (
         <ReceiveStatusLine tone={scanFeedback.severity === 'success' ? 'ok' : 'neutral'} role="status">
           {scanFeedback.message}
@@ -1613,7 +1905,7 @@ export default function StowSessionPage({
                 >
                   {shortenLsu(p.lasyncro_unit_id)}
                 </Box>{' '}
-                registered in {p.location_code}
+                registered in {p.location_code}{p.placed_by_count ? ' by count' : ''}
               </Typography>
               <Typography variant="caption" color="text.secondary">
                 by {p.operator_name ?? 'Unknown operator'} · {formatPlacementTimestamp(p.occurred_at)}
@@ -1724,14 +2016,24 @@ export default function StowSessionPage({
     );
   }
 
+  if (countRecoveryStopped) {
+    return renderShell(
+      <ReceiveActions>
+        <ReceiveStatusLine tone="error" role="alert">{submitError}</ReceiveStatusLine>
+        <ReceiveCta autoFocus onClick={onComplete}>Return to Stow</ReceiveCta>
+      </ReceiveActions>,
+      executionFacts,
+    );
+  }
+
   // ── ITEM SCAN (Node 1) ───────────────────────────────────────────────────────
   if (phase === 'item_scan') {
     return renderShell(
       <>
         <ReceiveTaskHeading
-          eyebrow="Scan item"
-          title="Scan"
-          accent={hasStartedThisTask ? 'the next unit.' : 'a unit.'}
+          eyebrow={countOpen && !pendingCount ? 'Quantity' : 'Scan item'}
+          title={countOpen && !pendingCount ? 'Count' : 'Scan'}
+          accent={countOpen && !pendingCount ? 'units' : hasStartedThisTask ? 'the next unit.' : 'a unit.'}
           sub={
             <Box component="span" data-testid="stow-directions">
               Placing into {destinationCode}.
@@ -1748,9 +2050,9 @@ export default function StowSessionPage({
           onExit={() => { setProblemBinOpen(false); setSubmitError(null); setScannerFocusRequest(n => n + 1); }}
           exitLabel="Continue Stow"
           disabled={submitting}
-        /> : <ScanInput
+        /> : countedPlacement ?? <ScanInput
           key="item_scan"
-          hint="Scan item barcode (LSU- or product barcode)"
+          hint={countable > 0 ? 'Scan product code (LSP-) or unit label' : 'Scan item barcode (LSU- or product barcode)'}
           error={submitError}
           disabled={submitting}
           focusRequest={scannerFocusRequest}
@@ -1777,7 +2079,7 @@ export default function StowSessionPage({
               });
           }}
         />}
-        {phase === 'item_scan' && !problemBinOpen && currentTask?.quarantine_enabled && currentTask.trigger === 'inbound_stock' && onQuarantineStow && onResolveProblemBin && (
+        {phase === 'item_scan' && !problemBinOpen && !countedPlacement && currentTask?.quarantine_enabled && currentTask.trigger === 'inbound_stock' && onQuarantineStow && onResolveProblemBin && (
           <Button disabled={submitting} onClick={() => { setProblemBinOpen(true); setScanFeedback(null); setSubmitError(null); }}>Problem Bin</Button>
         )}
         {scanFeedbackLines}
@@ -1792,7 +2094,7 @@ export default function StowSessionPage({
   if (phase === 'location_scan') {
     // STOW-SPLIT-01 — location is activated before any physical item scan, and
     // the suggested bin remains guidance only until its label is scanned.
-    const suggestedBin = currentTask.location_code;
+    const suggestedBin = rescanCountBin ? null : currentTask.location_code;
     return renderShell(
       <>
         <ReceiveTaskHeading

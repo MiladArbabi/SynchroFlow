@@ -23,9 +23,21 @@
  * carried that through to Stow confirm and Pick release/reservation; after
  * GH-1145 it remains a Stow and Pick-execution concern, not a Release gate.
  *
+ * GH-1396 (R5–R10) adds ONE counted route: on a Receive line whose laSyncro
+ * product code the operator confirmed, a scan of that code plus a count places
+ * that many unlabelled units. It is recorded as a count, never as a scan of a
+ * physical unit. Every other Stow keeps C1/C2/C2b exactly.
+ *
  * Real services and the real release route against the disposable
  * synchroflow_test_* database (`npm run test:integration`).
  */
+const mockSyncStowed = jest.fn((..._args: unknown[]) => Promise.resolve());
+// No provider call may leave the test, and a replay must not repeat the sync.
+jest.mock('api-src/services/wms/shopifyInventorySync.service', () => ({
+  ...jest.requireActual('api-src/services/wms/shopifyInventorySync.service'),
+  syncStowedQuantityToShopify: (...args: unknown[]) => mockSyncStowed(...args),
+}));
+
 import crypto from 'crypto';
 import request from 'supertest';
 import { createApp } from 'api-src/bootstrap/express';
@@ -34,6 +46,9 @@ import { seedFreshInstall } from 'api-src/scripts/seed_fresh_install';
 import { processDomainEvent } from 'api-src/events/processDomainEvent';
 import { syncProducts } from 'api-src/services/shopify/shopifyProducts.core';
 import { confirmStow } from 'api-src/services/wms/stow.service';
+import {
+  confirmReceiveJobLineCount, createReceiveJob, inspectReceiveJobLine,
+} from 'api-src/services/wms/receiveJob.service';
 import { issueTestToken } from '../../unit/helpers/auth';
 
 const app = createApp();
@@ -693,4 +708,346 @@ it('C7 — barcode_print_jobs is irrelevant to Release eligibility; canonical ph
   const release = await releaseBatch(shop.token, orderId);
 
   await expectReleasedAt(shop.shopId, variantId, release, before, binCode, 2);
+});
+
+// ── GH-1396 R5–R10 — counted Stow of product-code-confirmed stock ──────────
+
+type TestShop = Awaited<ReturnType<typeof provisionFt2Shop>>;
+type Member = { userId: number; token: string };
+const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+/** A real operator membership: no owner authority, so no manual fallback either. */
+async function createOperator(shopId: number): Promise<Member> {
+  const userId = await withTenant(shopId, async (trx) => {
+    const [row] = await trx('users').insert({
+      shop_id: shopId, email: `gh1396-${crypto.randomBytes(6).toString('hex')}@test.example`,
+      password_hash: 'not_a_real_hash', first_name: 'operator', role: 'operator',
+    }).returning('id');
+    await trx('shop_memberships').insert({ shop_id: shopId, user_id: row.id, role: 'operator', revoked_at: null });
+    return row.id as number;
+  });
+  return { userId, token: issueTestToken({ userId, shopId, tier: 'scale', roles: ['operator'] }) };
+}
+
+const productCodeOf = (shopId: number, variantId: string) => withTenant(shopId, async (trx) =>
+  (await trx('variants').where({ shop_id: shopId, lasyncro_variant_id: variantId }).first('lasyncro_barcode'))
+    ?.lasyncro_barcode as string);
+
+/** A claimed inbound task over received units of one Receive line, stock at root. */
+async function countedStow(shop: TestShop, operator: Member, opts: {
+  units: number; barcode?: string | null; confirmed?: boolean; binCode?: string;
+}) {
+  const variantId = await seedMappedVariant(shop.shopId, opts.barcode ?? null);
+  const binCode = opts.binCode ?? await createPickBin(shop.shopId, shop.rootLocationCode);
+  await seedTruth(shop.shopId, variantId, shop.rootLocationCode, opts.units);
+  const lineId = await seedReceiveJobLine(shop.shopId, variantId);
+  const unitIds = await seedReceivedUnits(shop.shopId, { lasyncroVariantId: variantId, receiveJobLineId: lineId, count: opts.units });
+  if (opts.confirmed !== false) {
+    await withTenant(shop.shopId, (trx) => trx('receive_job_lines')
+      .where({ shop_id: shop.shopId, receive_job_line_id: lineId })
+      .update({ product_code_confirmed_at: new Date(), product_code_confirmed_by: operator.userId }));
+  }
+  const taskId = await seedInProgressReceiveStow(shop.shopId, operator.userId, {
+    lasyncroVariantId: variantId, receiveJobLineId: lineId, quantity: opts.units, locationCode: binCode,
+  });
+  return { variantId, binCode, lineId, unitIds, taskId, productCode: await productCodeOf(shop.shopId, variantId) };
+}
+type CountedStow = Awaited<ReturnType<typeof countedStow>>;
+
+const countBody = (f: CountedStow, quantity: unknown, over: Record<string, unknown> = {}) => ({
+  mode: 'quantity', operation_id: crypto.randomUUID(), quantity_placed: quantity,
+  product_scan: f.productCode, location_code: f.binCode, ...over,
+});
+const postStow = (token: string, taskId: string, body: object) =>
+  request(app).post(`/api/v1/wms/stow-tasks/${taskId}/confirm`).set(bearer(token)).send(body);
+
+/** Everything a counted Stow may write for this product, task and shop. */
+async function stowEvidence(shopId: number, f: { variantId: string; taskId: string }) {
+  const product = await variantState(shopId, f.variantId);
+  return withTenant(shopId, async (trx) => ({
+    ...product,
+    unitFlags: await trx('inventory_units').where({ shop_id: shopId, lasyncro_variant_id: f.variantId })
+      .orderBy('receive_sequence').select('lasyncro_unit_id', 'identity_unverified', 'label_printed_at'),
+    task: await trx('stow_tasks').where({ shop_id: shopId, stow_task_id: f.taskId })
+      .first('status', 'quantity_placed', 'quantity_excepted', 'completed_at', 'inventory_movement_id'),
+    receipts: await trx('free_stow_operations').where({ shop_id: shopId })
+      .whereRaw(`request->>'stow_task_id' = ?`, [f.taskId]).select('operation_id', 'operator_id', 'request', 'result'),
+    audits: await trx('operator_audit_log')
+      .where({ shop_id: shopId, action_type: 'stow_confirm', entity_id: f.taskId }).orderBy('occurred_at').select('metadata'),
+  }));
+}
+const onHand = (e: { truth: any[] }, code: string) =>
+  Number(e.truth.find((t) => t.location_code === code)?.on_hand_quantity ?? 0);
+const syncCallsFor = (variantId: string) =>
+  mockSyncStowed.mock.calls.filter(([input]) => (input as any)?.lasyncroVariantId === variantId);
+
+describe('GH-1396 — counted Stow for product-code-confirmed stock', () => {
+  let shop: TestShop;
+  let operator: Member;
+  let other: Member;
+
+  beforeAll(async () => {
+    shop = await provisionFt2Shop(crypto.randomUUID());
+    operator = await createOperator(shop.shopId);
+    other = await createOperator(shop.shopId);
+  });
+
+  it('R5 — placing 2 of 3 moves exactly two units by count and marks none as labelled or scanned', async () => {
+    const f = await countedStow(shop, operator, { units: 3 });
+    const before = await stowEvidence(shop.shopId, f);
+
+    const listed = await request(app).get('/api/v1/wms/stow-tasks').set(bearer(operator.token));
+    expect(listed.body.stow_tasks.find((t: any) => t.stow_task_id === f.taskId))
+      .toMatchObject({ product_code: f.productCode, counted_stow_quantity: 3 });
+
+    const body = countBody(f, 2);
+    const res = await postStow(operator.token, f.taskId, body);
+    expect({ status: res.status, body: res.body }).toMatchObject({
+      status: 200,
+      body: { status: 'in_progress', is_fully_placed: false, quantity_placed: 2, quantity_total: 3, placed_now: 2 },
+    });
+
+    const after = await stowEvidence(shop.shopId, f);
+    expect(onHand(after, shop.rootLocationCode)).toBe(1);
+    expect(onHand(after, f.binCode)).toBe(2);
+    expect(after.movements.map((m: any) => ({ d: Number(m.quantity_delta), at: m.location_code, t: m.movement_type }))
+      .sort((a, b) => a.d - b.d)).toEqual([
+      { d: -1, at: shop.rootLocationCode, t: 'location_transfer' }, { d: -1, at: shop.rootLocationCode, t: 'location_transfer' },
+      { d: 1, at: f.binCode, t: 'location_transfer' }, { d: 1, at: f.binCode, t: 'location_transfer' },
+    ]);
+    expect(after.task).toMatchObject({ status: 'in_progress', quantity_placed: 2 });
+    expect(after.units.map((u: any) => u.status).sort()).toEqual(['received', 'stowed', 'stowed']);
+    expect(after.unitFlags).toEqual(before.unitFlags);
+
+    // Count evidence: never a claim that a unit label was scanned.
+    expect(after.audits).toHaveLength(1);
+    expect(after.audits[0].metadata).toMatchObject({ quantity: 2, verification: 'operator_count', scanned_unit_ids: [] });
+    expect(after.receipts).toEqual([expect.objectContaining({ operation_id: body.operation_id, operator_id: operator.userId })]);
+    const placements = await request(app).get(`/api/v1/wms/stow-tasks/${f.taskId}/placements`).set(bearer(operator.token));
+    expect(placements.body.placements.map((p: any) => p.placed_by_count)).toEqual([true, true]);
+    expect(syncCallsFor(f.variantId)).toEqual([[expect.objectContaining({ quantityDelta: 2, locationCode: f.binCode })]]);
+  });
+
+  it('R6 — repeating an operation returns its recorded result and writes nothing, also after completion; a changed one is refused', async () => {
+    const f = await countedStow(shop, operator, { units: 3 });
+    const first = countBody(f, 2);
+    const firstRes = await postStow(operator.token, f.taskId, first);
+    expect(firstRes.status).toBe(200);
+    const afterFirst = await stowEvidence(shop.shopId, f);
+
+    const again = await postStow(operator.token, f.taskId, first);
+    expect({ status: again.status, body: again.body }).toEqual({ status: 200, body: firstRes.body });
+    expect(await stowEvidence(shop.shopId, f)).toEqual(afterFirst);
+
+    // Same ID, different payload, operator or task.
+    const elsewhere = await countedStow(shop, operator, { units: 2 });
+    const refusals = [
+      await postStow(operator.token, f.taskId, { ...first, quantity_placed: 1 }),
+      await postStow(operator.token, f.taskId, { ...first, location_code: elsewhere.binCode }),
+      await postStow(other.token, f.taskId, first),
+      await postStow(operator.token, elsewhere.taskId, { ...countBody(elsewhere, 2), operation_id: first.operation_id }),
+    ];
+    expect(refusals.map((r) => [r.status, r.body.code])).toEqual(Array(4).fill([409, 'STOW_OPERATION_CONFLICT']));
+    expect(await stowEvidence(shop.shopId, f)).toEqual(afterFirst);
+
+    const last = countBody(f, 1);
+    const lastRes = await postStow(operator.token, f.taskId, last);
+    expect({ status: lastRes.status, body: lastRes.body }).toMatchObject({ status: 200, body: { status: 'completed', quantity_placed: 3 } });
+    const completed = await stowEvidence(shop.shopId, f);
+    const lastAgain = await postStow(operator.token, f.taskId, last);
+    expect({ status: lastAgain.status, body: lastAgain.body }).toEqual({ status: 200, body: lastRes.body });
+    expect(await stowEvidence(shop.shopId, f)).toEqual(completed);
+    expect(syncCallsFor(f.variantId)).toHaveLength(2);
+  });
+
+  it('R7 — parallel requests: one ID has one effect, and different IDs never exceed what is outstanding', async () => {
+    const same = await countedStow(shop, operator, { units: 3 });
+    const body = countBody(same, 2);
+    const repeats = await Promise.all(Array.from({ length: 4 }, () => postStow(operator.token, same.taskId, body)));
+    expect(repeats.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+    expect(new Set(repeats.map((r) => JSON.stringify(r.body))).size).toBe(1);
+    const one = await stowEvidence(shop.shopId, same);
+    expect({ placed: Number(one.task.quantity_placed), bin: onHand(one, same.binCode), moves: one.movements.length, receipts: one.receipts.length })
+      .toEqual({ placed: 2, bin: 2, moves: 4, receipts: 1 });
+    expect(syncCallsFor(same.variantId)).toHaveLength(1);
+
+    const race = await countedStow(shop, operator, { units: 3 });
+    const results = await Promise.all(Array.from({ length: 3 }, () => postStow(operator.token, race.taskId, countBody(race, 2))));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409, 409]);
+    const bounded = await stowEvidence(shop.shopId, race);
+    expect({ placed: Number(bounded.task.quantity_placed), root: onHand(bounded, shop.rootLocationCode), bin: onHand(bounded, race.binCode) })
+      .toEqual({ placed: 2, root: 1, bin: 2 });
+    expect(bounded.receipts).toHaveLength(1);
+  });
+
+  it('R8 — refuses with zero writes: bad quantities, wrong product, merchant barcode, protected units, bad bin, full bin, another operator', async () => {
+    const refuse = async (f: CountedStow, body: object, status: number, code: string | null, token = operator.token) => {
+      const before = await stowEvidence(shop.shopId, f);
+      const res = await postStow(token, f.taskId, body);
+      expect({ status: res.status, code: res.body.code ?? null }).toEqual({ status, code });
+      expect(await stowEvidence(shop.shopId, f)).toEqual(before);
+    };
+    const f = await countedStow(shop, operator, { units: 3 });
+    const foreign = await seedMappedVariant(shop.shopId, null);
+
+    for (const bad of [0, -1, 1.5, '2', null]) await refuse(f, countBody(f, bad), 400, 'STOW_QUANTITY_INVALID');
+    await refuse(f, countBody(f, 1, { operation_id: 'not-a-uuid' }), 400, 'STOW_QUANTITY_INVALID');
+    await refuse(f, countBody(f, 1, { lasyncro_unit_id: f.unitIds[0] }), 400, 'STOW_QUANTITY_INVALID');
+    await refuse(f, countBody(f, 4), 409, 'STOW_QUANTITY_EXCEEDS_OUTSTANDING');
+    await refuse(f, countBody(f, 1, { product_scan: await productCodeOf(shop.shopId, foreign) }), 409, 'STOW_PRODUCT_CODE_MISMATCH');
+    await refuse(f, countBody(f, 1, { location_code: shop.rootLocationCode }), 409, 'STOW_DESTINATION_CHANGED');
+    await refuse(f, countBody(f, 1), 403, null, other.token);
+    const stranger = await provisionFt2Shop(crypto.randomUUID());
+    await refuse(f, countBody(f, 1), 404, null, stranger.token);
+
+    // Never confirmed: a merchant-barcoded line and an unconfirmed barcode-less one.
+    const barcoded = await countedStow(shop, operator, { units: 2, barcode: '5012345678924', confirmed: false });
+    await refuse(barcoded, countBody(barcoded, 1), 409, 'STOW_QUANTITY_NOT_ALLOWED');
+    const unconfirmed = await countedStow(shop, operator, { units: 2, confirmed: false });
+    await refuse(unconfirmed, countBody(unconfirmed, 1), 409, 'STOW_QUANTITY_NOT_ALLOWED');
+
+    // Individually labelled and held units never go by count; the rest do.
+    const mixed = await countedStow(shop, operator, { units: 3 });
+    await withTenant(shop.shopId, async (trx) => {
+      const unit = (id: string) => trx('inventory_units').where({ shop_id: shop.shopId, lasyncro_unit_id: id });
+      await unit(mixed.unitIds[0]).update({ label_printed_at: new Date() });
+      await unit(mixed.unitIds[1]).update({ status: 'held' });
+    });
+    await refuse(mixed, countBody(mixed, 2), 409, 'STOW_QUANTITY_UNITS_PROTECTED');
+    expect((await postStow(operator.token, mixed.taskId, countBody(mixed, 1))).status).toBe(200);
+    expect((await stowEvidence(shop.shopId, mixed)).units.map((u: any) => u.status)).toEqual(['received', 'held', 'stowed']);
+
+    // Capacity is the existing opt-in guard.
+    const full = await countedStow(shop, operator, { units: 2 });
+    const setCapacity = (enforced: boolean, max: number | null) => withTenant(shop.shopId, async (trx) => {
+      await trx('shop_wms_settings').where({ shop_id: shop.shopId }).update({ enforce_location_capacity: enforced });
+      await trx('warehouse_locations').where({ shop_id: shop.shopId, location_code: full.binCode }).update({ max_capacity: max });
+    });
+    await setCapacity(true, 1);
+    await refuse(full, countBody(full, 2), 409, 'LOCATION_CAPACITY_EXCEEDED');
+    await setCapacity(false, null);
+
+    // Bounds that must pass: one, and everything outstanding.
+    expect((await postStow(operator.token, f.taskId, countBody(f, 1))).status).toBe(200);
+    expect((await postStow(operator.token, f.taskId, countBody(f, 2))).body).toMatchObject({ status: 'completed', quantity_placed: 3 });
+
+    // An inactive destination is refused by the existing eligibility rule.
+    const inactive = await countedStow(shop, operator, { units: 1 });
+    await withTenant(shop.shopId, async (trx) => {
+      await trx('stow_tasks').where({ shop_id: shop.shopId, stow_task_id: inactive.taskId }).update({ location_code: 'GH1396-MISSING' });
+    });
+    await refuse(inactive, countBody(inactive, 1, { location_code: 'GH1396-MISSING' }), 404, 'STOW_DESTINATION_NOT_FOUND');
+  });
+
+  it('R9 — choosing a bin warns only when another barcode-less product is stored there, and never blocks', async () => {
+    const assign = async (f: CountedStow, code: string) => {
+      const res = await request(app).patch(`/api/v1/wms/stow-tasks/${f.taskId}/location`)
+        .set(bearer(operator.token)).send({ location_code: code });
+      expect({ status: res.status, success: res.body.success }).toEqual({ status: 200, success: true });
+      return res.body.warning ?? null;
+    };
+    const f = await countedStow(shop, operator, { units: 2 });
+    const [empty, ownBin, eanBin, mixedBin] = [
+      await createPickBin(shop.shopId, shop.rootLocationCode), await createPickBin(shop.shopId, shop.rootLocationCode),
+      await createPickBin(shop.shopId, shop.rootLocationCode), await createPickBin(shop.shopId, shop.rootLocationCode),
+    ];
+    await seedTruth(shop.shopId, f.variantId, ownBin, 1);
+    await seedTruth(shop.shopId, await seedMappedVariant(shop.shopId, '5012345678931'), eanBin, 1);
+    await seedTruth(shop.shopId, await seedMappedVariant(shop.shopId, null), mixedBin, 1);
+
+    expect(await assign(f, empty)).toBeNull();
+    expect(await assign(f, ownBin)).toBeNull();
+    expect(await assign(f, eanBin)).toBeNull();
+    expect(await assign(f, mixedBin)).toMatchObject({ code: 'BIN_HOLDS_OTHER_BARCODELESS_PRODUCT', location_code: mixedBin });
+    // Scanning the already-active bin again still warns.
+    expect(await assign(f, mixedBin)).toMatchObject({ code: 'BIN_HOLDS_OTHER_BARCODELESS_PRODUCT' });
+    expect((await postStow(operator.token, f.taskId, countBody(f, 2, { location_code: mixedBin }))).status).toBe(200);
+  });
+
+  it('R10 — an operator takes barcode-less stock from Receive to Pack with the product code only', async () => {
+    const { shopId } = shop;
+    const variantId = await seedMappedVariant(shopId, null);
+    const binCode = await createPickBin(shopId, shop.rootLocationCode);
+    const post = (url: string, body: object = {}) => request(app).post(`/api/v1${url}`).set(bearer(operator.token)).send(body);
+    const ok = (r: request.Response, status = 200) => {
+      expect({ url: r.request.url, status: r.status, body: r.body }).toMatchObject({ status });
+      return r.body;
+    };
+
+    // Receive
+    const { jobId, lineId } = await withTenant(shopId, async (trx) => {
+      const [supplier] = await trx('suppliers').insert({ shop_id: shopId, name: `GH1396 ${crypto.randomUUID()}` }).returning('id');
+      const [po] = await trx('purchase_orders').insert({ shop_id: shopId, supplier_id: supplier.id, status: 'draft' }).returning('id');
+      await trx('purchase_order_line_items').insert({
+        po_id: po.id, shop_id: shopId, lasyncro_variant_id: variantId, description: 'GH1396 line', quantity_ordered: 2, unit_cost_cents: 400,
+      });
+      const id = await createReceiveJob(trx, { shopId, poId: po.id, operatorId: operator.userId });
+      const line = await trx('receive_job_lines').where({ shop_id: shopId, receive_job_id: id }).first('receive_job_line_id');
+      return { jobId: id, lineId: line.receive_job_line_id as string };
+    });
+    ok(await post(`/suppliers/receive-jobs/${jobId}/claim`));
+    await withTenant(shopId, async (trx) => {
+      await confirmReceiveJobLineCount(trx, {
+        shopId, receiveJobId: jobId, receiveJobLineId: lineId, quantityConfirmed: 2,
+        confirmationEventId: crypto.randomUUID(), confirmedBy: operator.userId,
+      });
+      await inspectReceiveJobLine(trx, {
+        shopId, receiveJobId: jobId, lasyncroVariantId: null, receiveJobLineId: lineId,
+        quantityAccepted: 2, quantityRejected: 0, inspectedBy: operator.userId,
+      });
+    });
+    ok(await post(`/wms/receive-job-lines/${lineId}/product-code/labels`));
+    ok(await post(`/wms/receive-job-lines/${lineId}/product-code/confirmed`));
+    ok(await post(`/suppliers/receive-jobs/${jobId}/close`, { actual_delivery_date: '2026-09-14' }));
+
+    // Stow
+    const productCode = await productCodeOf(shopId, variantId);
+    const tasks = ok(await request(app).get('/api/v1/wms/stow-tasks').set(bearer(operator.token))).stow_tasks;
+    const task = tasks.find((t: any) => t.lasyncro_variant_id === variantId);
+    expect(task).toMatchObject({ product_code: productCode, counted_stow_quantity: 2 });
+    ok(await request(app).patch(`/api/v1/wms/stow-tasks/${task.stow_task_id}/location`)
+      .set(bearer(operator.token)).send({ location_code: binCode }));
+    ok(await post(`/wms/stow-tasks/${task.stow_task_id}/claim`));
+    expect(ok(await post(`/wms/stow-tasks/${task.stow_task_id}/confirm`, {
+      mode: 'quantity', operation_id: crypto.randomUUID(), quantity_placed: 2, product_scan: productCode, location_code: binCode,
+    }))).toMatchObject({ status: 'completed', quantity_placed: 2 });
+
+    // Release (owner/admin work), then Pick and Pack as the operator.
+    const orderId = await seedOrder(shopId, variantId, 2);
+    const release = await releaseBatch(shop.token, orderId);
+    expect({ status: release.status, body: release.body }).toMatchObject({ status: 201 });
+    const batchId = release.body.pick_batch_id as string;
+    const generation = ok(await post(`/wms/batch/${batchId}/claim`)).pick_claim_generation;
+    const allocations = await withTenant(shopId, (trx) => trx('pick_reservation_allocations')
+      .where({ shop_id: shopId, pick_batch_id: batchId }).select('*'));
+    expect(allocations.map((a: any) => [a.location_code, Number(a.quantity)])).toEqual([[binCode, 2]]);
+    const [a] = allocations;
+    ok(await post('/wms/pick/location/verify', {
+      pick_batch_id: batchId, lasyncro_line_item_id: a.lasyncro_line_item_id, reservation_allocation_id: a.allocation_id,
+      location_code: binCode, scanned_value: binCode, pick_claim_generation: generation,
+    }));
+    expect(ok(await post('/wms/barcode/resolve', { scanned_value: productCode })))
+      .toMatchObject({ lasyncro_variant_id: variantId, resolution_method: 'product_barcode' });
+    ok(await post('/wms/pick/scan', {
+      pick_batch_id: batchId, lasyncro_line_item_id: a.lasyncro_line_item_id, lasyncro_variant_id: variantId,
+      reservation_allocation_id: a.allocation_id, location_code: binCode, quantity_confirmed: 2, pick_claim_generation: generation,
+    }), 201);
+    ok(await post(`/wms/batch/${batchId}/pick-complete`, { pick_claim_generation: generation }));
+
+    const opened = ok(await post(`/wms/batch/${batchId}/pack/orders/${orderId}/open`));
+    expect(ok(await post('/wms/pack/scan', {
+      pick_batch_id: batchId, lasyncro_order_id: orderId, lasyncro_line_item_id: a.lasyncro_line_item_id,
+      lasyncro_variant_id: variantId, quantity_confirmed: 2, scanned_value: productCode, pack_session_id: opened.pack_session.id,
+    }), 201)).toMatchObject({ verification_method: 'product_barcode' });
+
+    const end = await variantState(shopId, variantId);
+    expect(end.units).toHaveLength(2);
+    expect(end.units.map((u: any) => u.label_printed_at)).toEqual([null, null]);
+    expect(onHand(end, binCode)).toBe(0);
+    expect(onHand(end, shop.rootLocationCode)).toBe(0);
+    const packed = await withTenant(shopId, (trx) => trx('pack_scan_log')
+      .where({ shop_id: shopId, pick_batch_id: batchId, status: 'confirmed' }).select('lasyncro_unit_id', 'quantity_confirmed'));
+    expect(packed.reduce((n: number, r: any) => n + Number(r.quantity_confirmed), 0)).toBe(2);
+    expect(packed.every((r: any) => r.lasyncro_unit_id === null)).toBe(true);
+  });
 });

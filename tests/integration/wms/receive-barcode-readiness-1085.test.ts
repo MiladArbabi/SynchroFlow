@@ -8,10 +8,12 @@
  *     quantity_accepted = 0
  *   OR variant has a usable external physical barcode (variants.barcode)
  *   OR every accepted inventory_unit has label_printed_at IS NOT NULL
+ *   OR the operator confirmed the laSyncro product code for the line (GH-1396,
+ *      cases R1–R4): product-level evidence, never a per-unit label
  *
- * Why LSP- does not count: variants.lasyncro_barcode is catalog identity, one
- * value shared by every unit of the SKU. It cannot tell two physical units
- * apart on a shelf. LSU- is the per-unit identity, and a printed LSU- label is
+ * Why the existence of an LSP- does not count: variants.lasyncro_barcode is
+ * catalog identity, one value shared by every unit of the SKU. It cannot tell
+ * two physical units apart on a shelf. LSU- is the per-unit identity, and a printed LSU- label is
  * the only evidence that the unit in the box can actually be scanned. Producing
  * a PDF proves nothing physical; label_printed_at is the acknowledgement.
  *
@@ -178,10 +180,12 @@ interface ReceiveFixture {
 async function receiveFixture(opts: {
   externalBarcode: string | null;
   quantityOrdered: number;
+  /** GH-1396 — reuse one provisioned shop (and receiving user) across cases. */
+  shop?: Awaited<ReturnType<typeof provisionFt2Shop>>;
 }): Promise<ReceiveFixture> {
   expect(process.env.PGDATABASE).toMatch(/^synchroflow_test_[A-Za-z0-9_]+$/);
 
-  const shop = await provisionFt2Shop(crypto.randomUUID());
+  const shop = opts.shop ?? await provisionFt2Shop(crypto.randomUUID());
   const lasyncroVariantId = await seedMappedVariant(shop.shopId, opts.externalBarcode);
 
   const { poId, poLineItemId, receiveJobId, receiveJobLineId } = await withTenant(
@@ -1247,4 +1251,183 @@ it('B25 — a Stow-ready Receive cannot close without an actual delivery date', 
   await expect(close(f)).rejects.toThrow(/actual delivery date|required/i);
 
   expectNoCloseSideEffects(await state(f));
+});
+
+// ── GH-1396 R1–R4 — product-code confirmation for barcode-less stock ────────
+//
+// One laSyncro product code (LSP-) on the box or bin, confirmed by the
+// operator, makes a barcode-less line ready for Stow. It is product-level
+// evidence: no unit is ever recorded as labelled or scanned because of it.
+
+const PRODUCT_CODE_LABELS_ROUTE = (lineId: string) => `/api/v1/wms/receive-job-lines/${lineId}/product-code/labels`;
+const PRODUCT_CODE_CONFIRM_ROUTE = (lineId: string) => `/api/v1/wms/receive-job-lines/${lineId}/product-code/confirmed`;
+const CLOSE_ROUTE = (jobId: string) => `/api/v1/suppliers/receive-jobs/${jobId}/close`;
+
+type TestShop = Awaited<ReturnType<typeof provisionFt2Shop>>;
+
+/** The same shop, received by a real operator member: no owner authority. */
+async function asOperator(shop: TestShop): Promise<TestShop> {
+  const userId = await withTenant(shop.shopId, async (trx) => {
+    const [row] = await trx('users').insert({
+      shop_id: shop.shopId, email: `gh1396-${crypto.randomBytes(6).toString('hex')}@test.example`,
+      password_hash: 'not_a_real_hash', first_name: 'operator', role: 'operator',
+    }).returning('id');
+    await trx('shop_memberships').insert({ shop_id: shop.shopId, user_id: row.id, role: 'operator', revoked_at: null });
+    return row.id as number;
+  });
+  return { ...shop, userId, token: issueTestToken({ userId, shopId: shop.shopId, tier: 'scale', roles: ['operator'] }) };
+}
+
+const printProductCode = (f: ReceiveFixture, token = f.token) =>
+  request(app).post(PRODUCT_CODE_LABELS_ROUTE(f.receiveJobLineId)).set(auth(token)).send({});
+const confirmProductCode = (f: ReceiveFixture, token = f.token) =>
+  request(app).post(PRODUCT_CODE_CONFIRM_ROUTE(f.receiveJobLineId)).set(auth(token)).send({});
+const closeOverHttp = (f: ReceiveFixture) =>
+  request(app).post(CLOSE_ROUTE(f.receiveJobId)).set(auth(f.token)).send({ actual_delivery_date: '2026-09-14' });
+
+async function productCodeEvidence(f: ReceiveFixture) {
+  return withTenant(f.shopId, (trx) => trx('receive_job_lines')
+    .where({ shop_id: f.shopId, receive_job_line_id: f.receiveJobLineId })
+    .first('product_code_confirmed_at', 'product_code_confirmed_by'));
+}
+
+describe('GH-1396 — product-code confirmation at Receive', () => {
+  let shop: TestShop;
+  let operator: TestShop;
+
+  beforeAll(async () => {
+    shop = await provisionFt2Shop(crypto.randomUUID());
+    operator = await asOperator(shop);
+  });
+
+  it('R1 — without a confirmation, barcode-less stock stays held, printing alone changes nothing, and close answers 409', async () => {
+    const f = await receiveFixture({ externalBarcode: null, quantityOrdered: 2, shop: operator });
+    await inspect(f, 2);
+
+    const pdf = await printProductCode(f);
+    expect({ status: pdf.status, type: pdf.headers['content-type'] })
+      .toEqual({ status: 200, type: expect.stringMatching(/application\/pdf/) });
+
+    expect(await productCodeEvidence(f)).toEqual({ product_code_confirmed_at: null, product_code_confirmed_by: null });
+    const line = await fetchReceiveJobLine(f);
+    expect(line).toMatchObject({ awaiting_label_ack: true, barcode_readiness_reason: 'labels_outstanding' });
+
+    const refused = await closeOverHttp(f);
+    expect(refused.status).toBe(409);
+    expectNoCloseSideEffects(await state(f));
+  });
+
+  it('R2 — an operator confirms the product code: the line is ready and closes with no unit marked as labelled', async () => {
+    const f = await receiveFixture({ externalBarcode: null, quantityOrdered: 2, shop: operator });
+    await inspect(f, 2);
+
+    const confirmed = await confirmProductCode(f);
+    expect({ status: confirmed.status, body: confirmed.body }).toMatchObject({
+      status: 200,
+      body: {
+        receive_job_line_id: f.receiveJobLineId, receive_job_status: 'stow_ready',
+        barcode_readiness_reason: 'product_code_confirmed', held_labels_outstanding: 0,
+      },
+    });
+
+    const first = await productCodeEvidence(f);
+    expect(first!.product_code_confirmed_at).not.toBeNull();
+    expect(Number(first!.product_code_confirmed_by)).toBe(operator.userId);
+
+    // A repeat keeps the first evidence.
+    expect((await confirmProductCode(f)).status).toBe(200);
+    expect(await productCodeEvidence(f)).toEqual(first);
+
+    const ready = await state(f);
+    expect(ready.job!.status).toBe('stow_ready');
+    expect(ready.variant).toMatchObject({ barcode: null, lasyncro_barcode: expect.stringMatching(/^LSP-/) });
+    expect(ready.units).toHaveLength(2);
+    expect(ready.units.map((u: any) => u.label_printed_at)).toEqual([null, null]);
+    expect(await fetchReceiveJobLine(f)).toMatchObject({
+      awaiting_label_ack: false, barcode_readiness_reason: 'product_code_confirmed', labelled_unit_count: 0,
+    });
+
+    const closed = await closeOverHttp(f);
+    expect({ status: closed.status, body: closed.body }).toMatchObject({ status: 200 });
+    const after = await state(f);
+    expect(after.job!.status).toBe('closed');
+    expect(Number(after.rootTruth!.on_hand_quantity)).toBe(2);
+    expect(after.stowTasks).toEqual([expect.objectContaining({ quantity: 2, trigger: 'inbound_stock' })]);
+    expect(after.units.map((u: any) => u.label_printed_at)).toEqual([null, null]);
+  });
+
+  it('R3 — a confirmed line with a held unit stays blocked until that unit is individually labelled, and only it is marked', async () => {
+    const f = await receiveFixture({ externalBarcode: null, quantityOrdered: 3, shop: operator });
+    // Held capture as in the S4-5 suites: 2 accepted, 1 recoverable defect.
+    await withTenant(f.shopId, async (trx) => {
+      await confirmReceiveJobLineCount(trx, {
+        shopId: f.shopId, receiveJobId: f.receiveJobId, receiveJobLineId: f.receiveJobLineId,
+        quantityConfirmed: 2, confirmationEventId: crypto.randomUUID(), confirmedBy: f.userId,
+      });
+      await trx('receive_exceptions').insert({
+        shop_id: f.shopId, receive_job_id: f.receiveJobId, receive_job_line_id: f.receiveJobLineId,
+        lasyncro_variant_id: f.lasyncroVariantId, exception_type: 'defect', quantity_affected: 1,
+        accounting_role: null, counts_toward_shortfall: false, disposition: 'recoverable_held',
+        notes: 'cracked casing', raised_by: f.userId, raised_at: new Date(),
+      });
+      await inspectReceiveJobLine(trx, {
+        shopId: f.shopId, receiveJobId: f.receiveJobId, lasyncroVariantId: f.lasyncroVariantId,
+        receiveJobLineId: f.receiveJobLineId, quantityAccepted: 2, quantityRejected: 0, quantityMissing: 0,
+        quantityDeferred: 0, quantityHeldRecoverable: 1, deviceEventId: crypto.randomUUID(),
+        requireExplicitDisposition: true, inspectedBy: f.userId,
+      });
+    });
+
+    const confirmed = await confirmProductCode(f);
+    expect({ status: confirmed.status, body: confirmed.body }).toMatchObject({
+      status: 200,
+      body: {
+        receive_job_status: 'barcode_assignment',
+        barcode_readiness_reason: 'held_labels_outstanding', held_labels_outstanding: 1,
+      },
+    });
+    expect((await closeOverHttp(f)).status).toBe(409);
+
+    // Held-only label sheet and acknowledgement; the unscoped routes are unchanged (B7, L1).
+    const sheet = await request(app).get(`/api/v1/wms/receive-job-lines/${f.receiveJobLineId}/unit-labels?scope=held`)
+      .set(auth(f.token));
+    expect(sheet.status).toBe(200);
+    const ack = await request(app).post(ACK_ROUTE(f.receiveJobLineId)).set(auth(f.token)).send({ scope: 'held' });
+    expect({ status: ack.status, body: ack.body }).toMatchObject({
+      status: 200, body: { acknowledged_unit_count: 1, receive_job_status: 'stow_ready' },
+    });
+
+    const s = await state(f);
+    expect(s.units.map((u: any) => ({ status: u.status, labelled: u.label_printed_at !== null })).sort(
+      (a: any, b: any) => a.status.localeCompare(b.status))).toEqual([
+      { status: 'held', labelled: true },
+      { status: 'received', labelled: false },
+      { status: 'received', labelled: false },
+    ]);
+  });
+
+  it('R4 — refuses an uninspected line, a merchant-barcoded line, another tenant and a user who does not own the job, writing nothing', async () => {
+    const none = { product_code_confirmed_at: null, product_code_confirmed_by: null };
+
+    const uninspected = await receiveFixture({ externalBarcode: null, quantityOrdered: 2, shop: operator });
+    expect((await confirmProductCode(uninspected)).status).toBe(409);
+    expect(await productCodeEvidence(uninspected)).toEqual(none);
+
+    const barcoded = await receiveFixture({ externalBarcode: '5012345678917', quantityOrdered: 1, shop: operator });
+    await inspect(barcoded, 1);
+    expect((await confirmProductCode(barcoded)).status).toBe(409);
+    expect(await productCodeEvidence(barcoded)).toEqual(none);
+
+    const f = await receiveFixture({ externalBarcode: null, quantityOrdered: 2, shop: operator });
+    await inspect(f, 2);
+    const before = await state(f);
+    const other = await asOperator(shop);
+    const stranger = await provisionFt2Shop(crypto.randomUUID());
+    for (const [token, status] of [[other.token, 409], [stranger.token, 404]] as const) {
+      expect((await printProductCode(f, token)).status).toBe(status);
+      expect((await confirmProductCode(f, token)).status).toBe(status);
+    }
+    expect(await productCodeEvidence(f)).toEqual(none);
+    expect(await state(f)).toEqual(before);
+  });
 });

@@ -1,0 +1,5 @@
+labels { two: [ 'RTAMKD', 'RTBMKD' ], third: 'RTCMKD', pairsTried: 1 }
+PASS  [360x640] precondition: both labels were read together, the worker is told to aim, nothing captured  {"guarded":true,"got":[]}
+PASS  [360x640] a different barcode under the mark does not release the guard  {"held":true,"says":"Aim at one barcode.||","got":[]}
+PASS  [360x640] moving in until the other is outside the frame reads it once, with no tap  {"ms":236,"got":["RTCMKD"]}
+PASS  [360x640] no errors, nothing left the page  {"e":[],"l":[]}

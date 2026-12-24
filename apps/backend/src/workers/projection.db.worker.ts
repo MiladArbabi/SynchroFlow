@@ -425,7 +425,8 @@ export async function processNextProjectionEventOnce(): Promise<ProjectionStepRe
         console.error('[PROJECTION_EVENT_FAILURE]', {
           eventId,
           eventType: domainEvent.event_type,
-          payload: domainEvent.event_payload,
+          // Identifiers only: the payload can carry the customer's address.
+          externalId: domainEvent.event_payload?.id ?? null,
           error: err,
         });
         throw err;

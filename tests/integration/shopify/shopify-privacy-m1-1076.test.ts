@@ -224,6 +224,14 @@ describe('Shopify privacy M1 receipt', () => {
           shipping_name: 'Other Recipient', order_created_at: now, order_updated_at: now,
           created_at: now, updated_at: now },
       ]);
+      await trx('orders').where({ lasyncro_order_id: orderId }).update({
+        shopify_financial_status: 'partially_refunded', current_total_price: '10.00', current_subtotal_price: '10.00',
+        current_total_tax: '0.00', total_received: '10.00', total_refunded: '4.00', total_outstanding: '0.00',
+        financials_source_at: now });
+      await trx('refund_executions').insert([[orderId, 'target-refund', '4.00'], [otherOrderId, 'other-refund', '7.00']]
+        .map(([order, external, amount]) => ({ lasyncro_refund_execution_id: crypto.randomUUID(), lasyncro_order_id: order,
+          platform: 'shopify', external_refund_id: external, total_refund_amount: amount, returned_amount: amount,
+          pending_amount: '0.00', executed_at: now })));
       const productId = crypto.randomUUID();
       await trx('products').insert({ lasyncro_product_id: productId, shop_id: a.shopId,
         sku: 'target-purchase', title: 'Target purchase' });
@@ -316,6 +324,11 @@ describe('Shopify privacy M1 receipt', () => {
     expect(exported.customers[0].email).toBe('target@test.example');
     expect(exported.orders).toHaveLength(1);
     expect(exported.orders[0].shipping_address1).toBe('Target Street');
+    expect(exported.orders[0]).toMatchObject({ shopify_financial_status: 'partially_refunded', current_total_price: '10.00',
+      current_subtotal_price: '10.00', current_total_tax: '0.00', total_received: '10.00', total_refunded: '4.00',
+      total_outstanding: '0.00' });
+    expect(exported.refunds).toEqual([expect.objectContaining({ lasyncro_order_id: orderId, total_refund_amount: '4.00',
+      returned_amount: '4.00', pending_amount: '0.00' })]);
     expect(exported.lineItems).toEqual([expect.objectContaining({ title: 'Target purchase', quantity: 2 })]);
     expect(exported.webhookPayloads).toHaveLength(2);
     expect(JSON.stringify(exported.webhookPayloads)).toContain('target-update@test.example');

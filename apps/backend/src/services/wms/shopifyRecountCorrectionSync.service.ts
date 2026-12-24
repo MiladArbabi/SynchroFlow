@@ -3,13 +3,14 @@ import crypto from 'crypto';
 import type { Knex } from 'knex';
 import { withTenant } from '@lasyncro/backend-core/db.js';
 import { resolveShopifyAdminCredentialForConsumer } from '../shopify/shopifyAdminCredentialConsumer.service.js';
+import { correctionIsUnderReview, reductionMayRepeat } from './fulfillmentStockEvidence.service.js';
 import { RECOVERY_INVENTORY_ADJUST_MUTATION, requestSha256, type RecoveryShopifyClient } from './shopifyRecoveryInventorySync.service.js';
 
 /**
  * SF-SCAN-ACT-01 RC04-A — durable Shopify publication INTENT for committed
  * recount corrections (OD1). RC04-B dispatch follows the canonical I4
  * frozen-request, lease, credential and bounded-recovery contract. The separate
- * supervised worker is disabled unless its exact opt-in flag is true.
+ * supervised worker always runs (bootstrap/workers.ts).
  *
  * Classification happens inside commitRecount's transaction while it holds the
  * opening-cutover advisory lock:
@@ -21,6 +22,11 @@ import { RECOVERY_INVENTORY_ADJUST_MUTATION, requestSha256, type RecoveryShopify
  *   held_no_baseline anything else. Inclusion in a future freeze cannot be
  *                    proven, so the row is never published or skipped
  *                    automatically (RC04-A clarification 2). It stays visible.
+ *                    D6: also a correction that may be about a fulfillment under
+ *                    review (FULFILLMENT_REVIEW), which Shopify already counted.
+ *
+ * D6: a pending REDUCTION waits while an order placed before the count is not
+ * settled, and is not published at all once such an order ends in a review.
  */
 
 export const RECOUNT_CORRECTION_SYNCS = 'shopify_recount_correction_syncs';
@@ -81,7 +87,9 @@ export async function registerRecountCorrectionIntent(
     const location = await trx('warehouse_locations')
       .where({ shop_id: input.shopId, location_code: input.locationCode })
       .first('warehouse_id');
-    if (location && String(location.warehouse_id) === input.baseline.warehouseId) {
+    if (await correctionIsUnderReview(trx, input.shopId, input.variantId, input.recountLineId)) {
+      holdReason = 'FULFILLMENT_REVIEW';
+    } else if (location && String(location.warehouse_id) === input.baseline.warehouseId) {
       status = 'pending';
       baselineGenerationId = input.baseline.generationId;
     } else {
@@ -141,11 +149,14 @@ function whereCommittedCorrection(query: Knex.QueryBuilder, trx: Knex.Transactio
 }
 
 /** Reuse RC04-A baseline eligibility, without the I3-only recovery capture leg. */
-async function publicationEligible(trx: Knex.Transaction, shopId: number, row: any): Promise<boolean> {
+async function publicationBlocker(trx: Knex.Transaction, shopId: number, row: any): Promise<string | null> {
   const baseline = await readCorrectionPublicationBaseline(trx, shopId);
-  if (baseline.kind !== 'valid' || baseline.generationId !== String(row.baseline_generation_id)) return false;
+  if (baseline.kind !== 'valid' || baseline.generationId !== String(row.baseline_generation_id)) return 'PUBLICATION_BASELINE_INELIGIBLE';
   const location = await trx('warehouse_locations').where({ shop_id: shopId, location_code: row.location_code }).first('warehouse_id');
-  return Boolean(location && String(location.warehouse_id) === baseline.warehouseId);
+  if (!location || String(location.warehouse_id) !== baseline.warehouseId) return 'PUBLICATION_BASELINE_INELIGIBLE';
+  // A dispatch already in doubt may have reached Shopify; only its own identical request can settle that.
+  if (Number(row.quantity_delta) >= 0 || row.first_dispatched_at) return null;
+  return reductionMayRepeat(trx, shopId, row.lasyncro_variant_id, row.recount_line_id);
 }
 
 interface FrozenRequest {
@@ -230,15 +241,17 @@ async function claimNext(shopId: number): Promise<Claim | { blocked: string } | 
             `last_attempt_at <= now() - make_interval(secs => LEAST(300, 5 * power(2, LEAST(attempt_count, 6))::integer))`
           );
       })
-      .orderBy('created_at', 'asc')
+      // Never-tried first, then the longest waiting: a blocked correction must not hold back the others.
+      .orderByRaw('last_attempt_at ASC NULLS FIRST, created_at ASC')
       .forUpdate()
       .skipLocked();
     whereCommittedCorrection(selection, trx);
     const row = await selection.first();
     if (!row) return null;
-    if (!await publicationEligible(trx, shopId, row)) {
+    const blocker = await publicationBlocker(trx, shopId, row);
+    if (blocker) {
       await trx(RECOUNT_CORRECTION_SYNCS).where({ shop_id: shopId, correction_movement_id: row.correction_movement_id })
-        .update({ last_attempt_at: trx.fn.now(), last_error: 'PUBLICATION_BASELINE_INELIGIBLE' });
+        .update({ last_attempt_at: trx.fn.now(), last_error: blocker });
       return { ineligible: String(row.correction_movement_id) };
     }
 
@@ -305,7 +318,7 @@ async function fencedUpdate(
     if (revalidateEligibility) {
       // Same order as claim and RC04-A commit: cutover lock before sync row.
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), ?)', ['opening_inventory_cutover', shopId]);
-      if (!await publicationEligible(trx, shopId, claim.row)) return undefined;
+      if (await publicationBlocker(trx, shopId, claim.row)) return undefined;
     }
     const query = trx(RECOUNT_CORRECTION_SYNCS)
       .where({ shop_id: shopId, correction_movement_id: claim.row.correction_movement_id, lease_token: claim.token });

@@ -31,6 +31,8 @@ describe('registered worker lifecycle', () => {
   const startShopify = jest.fn();
   const stopShopify = jest.fn();
   const startGeneric = jest.fn();
+  const startRecovery = jest.fn();
+  const stopRecovery = jest.fn();
   const originalWorkerRuntime = process.env.WORKER_RUNTIME;
   beforeEach(() => {
     jest.resetModules();
@@ -40,6 +42,8 @@ describe('registered worker lifecycle', () => {
       startShopifySyncIntentDispatcher: startShopify,
       stopShopifySyncIntentDispatcher: stopShopify,
       startDomainEventOutboxDispatcher: startGeneric,
+      startShopifyWebhookRecoveryDispatcher: startRecovery,
+      stopShopifyWebhookRecoveryDispatcher: stopRecovery,
     }));
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -142,6 +146,32 @@ describe('registered worker lifecycle', () => {
     expect(startShopify).not.toHaveBeenCalled();
     expect(stopShopify).not.toHaveBeenCalled();
     expect(startGeneric).not.toHaveBeenCalled();
+  });
+
+  it('webhook recovery: the HTTP runtime starts its loop once and waits for its drain', async () => {
+    const workers = await import('api-src/bootstrap/workers');
+    await Promise.all([workers.startWorkers(), workers.startWorkers()]);
+    expect(startRecovery).toHaveBeenCalledTimes(1);
+    const gate = deferred();
+    stopRecovery.mockReturnValue(gate.promise);
+    let drained = false;
+    const stopping = workers.stopWorkers().then(() => { drained = true; });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(stopRecovery).toHaveBeenCalledTimes(1);
+    expect(drained).toBe(false);
+    gate.resolve();
+    await stopping;
+    expect(drained).toBe(true);
+  });
+
+  it('webhook recovery: the HTTP bootstrap does not start it when WORKER_RUNTIME=true', async () => {
+    process.env.WORKER_RUNTIME = 'true';
+    const workers = await import('api-src/bootstrap/workers');
+    await workers.startWorkers();
+    await workers.stopWorkers();
+    expect(startRecovery).not.toHaveBeenCalled();
+    expect(stopRecovery).not.toHaveBeenCalled();
   });
 
   it('concurrent stops share one operation and invoke each callback once', async () => {
@@ -428,6 +458,58 @@ describe('GH-1262 D1 — real Shopify loop during deferred bootstrap', () => {
     else process.env.WORKER_RUNTIME = originalWorkerRuntime;
   });
 
+  const RECOVERY_CLAIM = 'SELECT * FROM public.claim_shopify_webhook_registration_recovery()';
+
+  it('webhook recovery: claims one at a time and survives a failed cycle', async () => {
+    const dispatcher = await import('api-src/workers/domain-event-outbox.dispatcher');
+    query.mockRejectedValueOnce(new Error('database unavailable'));
+    dispatcher.startShopifyWebhookRecoveryDispatcher();
+    dispatcher.startShopifyWebhookRecoveryDispatcher();
+    await jest.advanceTimersByTimeAsync(29_999);
+    expect(query).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
+    expect(query).toHaveBeenCalledTimes(1);
+    const inFlight = deferred();
+    query.mockImplementationOnce(() => inFlight.promise.then(() => ({ rows: [] })));
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(query).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(90_000);
+    expect(query).toHaveBeenCalledTimes(2);
+    inFlight.resolve();
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(query).toHaveBeenCalledTimes(3);
+    await dispatcher.stopShopifyWebhookRecoveryDispatcher();
+  });
+
+  it('webhook recovery: never dispatches generic outbox or billing events', async () => {
+    const dispatcher = await import('api-src/workers/domain-event-outbox.dispatcher');
+    const stripe = await import('api-src/api/billing/stripe.meter.service');
+    const shopify = await import('api-src/api/billing/shopify.events.service');
+    dispatcher.startShopifyWebhookRecoveryDispatcher();
+    await jest.advanceTimersByTimeAsync(90_000);
+    expect(query.mock.calls.map(([statement]) => statement.sql)).toEqual(Array(3).fill(RECOVERY_CLAIM));
+    expect(stripe.deliverStripeOverageEvent).not.toHaveBeenCalled();
+    expect(shopify.deliverShopifyOverageEvent).not.toHaveBeenCalled();
+    await dispatcher.stopShopifyWebhookRecoveryDispatcher();
+  });
+
+  it('webhook recovery: stop waits for the active cycle and leaves no timer', async () => {
+    const dispatcher = await import('api-src/workers/domain-event-outbox.dispatcher');
+    const inFlight = deferred();
+    query.mockImplementationOnce(() => inFlight.promise.then(() => ({ rows: [] })));
+    dispatcher.startShopifyWebhookRecoveryDispatcher();
+    await jest.advanceTimersByTimeAsync(30_000);
+    let drained = false;
+    const stopping = dispatcher.stopShopifyWebhookRecoveryDispatcher().then(() => { drained = true; });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(drained).toBe(false);
+    inFlight.resolve();
+    await stopping;
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
   it('initiates zero new claims after stop while product initialization is deferred', async () => {
     const entered = deferred();
     const initialization = deferred();
@@ -537,6 +619,7 @@ function recountBoundary() {
     status: 'pending', baseline_generation_id: 'generation-1', created_at: new Date(state.now - 1000),
     attempt_count: 0, last_attempt_at: null, first_dispatched_at: null, lease_token: null, lease_expires_at: null,
     request_payload_sha256: null, request_inventory_item_gid: null, request_location_gid: null }];
+  state.rows.inventory_recount_lines = [{ shop_id: 41, recount_line_id: 'line-1', counted_at: new Date(state.now - 1000) }];
   state.rows.shop_wms_settings = [{ shop_id: 41, opening_inventory_shopify_synced_at: new Date(state.now - 10000) }];
   state.rows.opening_inventory_cutover_executions = [{ shop_id: 41, status: 'converged', generation_id: 'generation-1', warehouse_id: 'warehouse-1' }];
   state.rows.external_product_identity_map = [{ shop_id: 41, lasyncro_variant_id: 'variant-1', platform: 'shopify', external_inventory_item_id: '1001' }];
@@ -579,6 +662,13 @@ function recountBoundary() {
     from(table: string) { this.record('from', [table]); return this; }
     join(...args: any[]) { this.record('join', args); return this; }
     orderBy(..._args: any[]) { return this; }
+    orderByRaw(sql: string) { this.record('orderByRaw', [sql]); return this; }
+    // Used by the D6 publication guard, which runs for real; its joined tables are empty here.
+    orWhere(column: string, op: string, v: any) { this.record('orWhere', [column, op, v]); return this; }
+    whereLike(column: string, pattern: string) { const prefix = pattern.replace(/%$/, ''); return this.add(r => String(r[key(column)]).startsWith(prefix)); }
+    leftJoin(...args: any[]) { this.record('leftJoin', args); return this; }
+    groupBy(...args: any[]) { this.record('groupBy', args); return this; }
+    havingRaw(sql: string, bindings?: unknown[]) { this.record('havingRaw', [sql, bindings]); return this; }
     forUpdate() { this.record('forUpdate', []); return this; }
     skipLocked() { this.record('skipLocked', []); return this; }
     update(patch: any) { this.patch = patch; return this; }

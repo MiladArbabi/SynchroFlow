@@ -4,6 +4,7 @@ import { Request, Response } from 'express';
 import db, { withTenant } from '@lasyncro/backend-core/db.js';
 import { getErrorMessage } from '@lasyncro/backend-core';
 import { writeAuditLog } from '../../services/audit/operatorAudit.service.js';
+import { refusedOtherTask } from '../../services/phone/taskDeviceLock.service.js';
 import {
   createRecountTask,
   claimRecountTask,
@@ -29,8 +30,10 @@ import {
 } from '../../services/wms/inventoryRecount.service.js';
 import {
   finalizeFulfillmentReconciliationRecount,
+  requestFulfillmentReconciliationRecount,
 } from '../../services/wms/fulfillmentReconciliationConflict.service.js';
 import { getReviewLines } from '../../services/wms/inventoryRecount.service.js';
+import { checkShopifyStock } from '../../services/wms/shopifyStockCheck.service.js';
 import { RecountRefusal } from '../../services/wms/recountCorrectionEligibility.service.js';
 
 /**
@@ -71,6 +74,7 @@ function recountErrorStatus(message: string): number {
     // SF-PROBLEM-BIN-B-S1: protected Problem Bin / quarantine custody.
     message.includes('RECOUNT_LOCATION_PROTECTED') ||
     message.includes('RECOUNT_LOCATION_INELIGIBLE') ||
+    message.includes('RECOUNT_DISCOVERED_VARIANT_') ||
     message.includes('already claimed') ||
     message.includes('already resolved') ||
     message.includes('client_event_id already used') ||
@@ -173,6 +177,7 @@ export const httpCreateRecountTask = async (req: Request, res: Response) => {
     location_code,
     location_codes,
     variant_ids,
+    discovered_variant_ids,
     blind,
     notes,
   } = req.body ?? {};
@@ -240,6 +245,18 @@ export const httpCreateRecountTask = async (req: Request, res: Response) => {
     });
   }
 
+  // D6: products to count in this bin although LaSyncro records none there, e.g. for a review that names no bin.
+  if (
+    discovered_variant_ids !== undefined &&
+    (scope !== 'location' || !Array.isArray(discovered_variant_ids) || discovered_variant_ids.length === 0
+      || !discovered_variant_ids.every((id: unknown) => typeof id === 'string'
+        && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)))
+  ) {
+    return res.status(400).json({
+      error: 'discovered_variant_ids must be a non-empty array of variant IDs, with scope=location',
+    });
+  }
+
   if (
     assigned_to !== undefined &&
     assigned_to !== null &&
@@ -272,6 +289,7 @@ export const httpCreateRecountTask = async (req: Request, res: Response) => {
         locationCode: location_code,
         locationCodes: normalizedLocationCodes,
         variantIds: variant_ids,
+        discoveredVariantIds: discovered_variant_ids,
         notes,
       });
 
@@ -308,11 +326,13 @@ export const httpClaimRecountTask = async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'taskId is required' });
   }
 
+  if (refusedOtherTask(req, res, 'count', recountTaskId)) return;
+
   try {
     const claimed = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
 
-      const claimed = await claimRecountTask(trx, shopId, recountTaskId, userId, req.body);
+      const claimed = await claimRecountTask(trx, shopId, recountTaskId, userId, req.body, req.user?.phone);
       if (claimed && claimed.replayed) return claimed;
 
       await writeAuditLog(trx, {
@@ -420,6 +440,8 @@ export const httpGetRecountLines = async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'taskId is required' });
   }
 
+  if (refusedOtherTask(req, res, 'count', recountTaskId)) return;
+
   try {
     const lines = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
@@ -484,6 +506,7 @@ export const httpRecordRecountLine = async (req: Request, res: Response) => {
         correction,
         countedBy: userId,
         recovery: req.body,
+        phone: req.user?.phone,
       });
     });
 
@@ -536,7 +559,7 @@ export const httpSkipRecountLine = async (req: Request, res: Response) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
       return skipLine(trx, {
         shopId, recountTaskId, recountLineId,
-        skipReason: skip_reason, notes, skippedBy: userId, recovery: req.body,
+        skipReason: skip_reason, notes, skippedBy: userId, recovery: req.body, phone: req.user?.phone,
       });
     });
     return res.status(200).json({ recount_line_id: recountLineId, skip_reason });
@@ -559,7 +582,7 @@ export const httpCloseRecountTask = async (req: Request, res: Response) => {
     const result = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
 
-      const closed = await closeCount(trx, shopId, recountTaskId, userId, req.body);
+      const closed = await closeCount(trx, shopId, recountTaskId, userId, req.body, req.user?.phone);
       // A receipt replay carries no transaction-local disposition details.
       if (!('status' in closed)) return closed.acknowledgement;
       if (closed.replayed) return 'acknowledgement' in closed ? closed.acknowledgement : closed;
@@ -953,6 +976,52 @@ export const httpGetRecountReviewLines = async (req: Request, res: Response) => 
 };
 
 /**
+ * D6 — POST /api/v1/wms/reconciliation-reviews/:conflictId/count
+ * The count of the bins a stock review names. Repeating it returns the same count.
+ */
+export const httpCountReconciliationReview = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const conflictId = String(req.params.conflictId ?? '');
+  if (!UUID_PATTERN.test(conflictId)) return res.status(400).json({ error: 'conflictId must be a valid UUID' });
+  try {
+    const count = await withTenant(shopId, async (trx) => {
+      const { recountTaskId } = await requestFulfillmentReconciliationRecount(trx, { shopId, conflictId, requestedBy: userId });
+      return trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: recountTaskId }).first('recount_task_id', 'status');
+    });
+    return res.status(200).json(count);
+  } catch (error) {
+    if (getErrorMessage(error).startsWith('[FULFILLMENT_RECONCILIATION_RECOUNT]')) {
+      const missing = getErrorMessage(error).includes('not found');
+      const code = missing ? 'RECONCILIATION_REVIEW_NOT_FOUND' : 'RECONCILIATION_COUNT_UNAVAILABLE';
+      return res.status(missing ? 404 : 409).json({ error: code, code });
+    }
+    return respondRecountError(res, 'REVIEW_COUNT', error);
+  }
+};
+
+/**
+ * D6 — POST /api/v1/wms/recount-tasks/:taskId/lines/:lineId/shopify-check
+ * Compares a correction that was not sent with Shopify's quantity now. Never writes to Shopify.
+ */
+export const httpCheckRecountShopifyQuantity = async (req: Request, res: Response) => {
+  const shopId = req.user?.shopId;
+  const userId = req.user?.userId;
+  if (!shopId || !userId) return res.status(401).json({ error: 'Unauthorized' });
+  const recountTaskId = String(req.params.taskId ?? '');
+  const recountLineId = String(req.params.lineId ?? '');
+  if (!UUID_PATTERN.test(recountTaskId) || !UUID_PATTERN.test(recountLineId)) {
+    return res.status(400).json({ error: 'taskId and lineId must be valid UUIDs' });
+  }
+  try {
+    return res.status(200).json(await checkShopifyStock({ shopId, recountTaskId, recountLineId, userId }));
+  } catch (error) {
+    return respondRecountError(res, 'SHOPIFY_CHECK', error);
+  }
+};
+
+/**
  * GET /api/v1/wms/recount-tasks?status=claimed,counting
  *
  * Privilege is derived from the JWT's shop_roles, not from a client flag —
@@ -968,7 +1037,10 @@ export async function httpListRecountTasks(req: Request, res: Response) {
       return res.status(401).json({ error: 'UNAUTHENTICATED' });
     }
 
-    const privileged = roles.includes('owner') || roles.includes('admin');
+    // GH-1392: a phone gets the worker's view whatever the role, without opening inventory, and a one-task phone
+    // only its own task.
+    const phone = req.user?.phone;
+    const privileged = !phone && (roles.includes('owner') || roles.includes('admin'));
 
     const statusParam = String(req.query.status ?? '').trim();
     const statuses = statusParam
@@ -977,7 +1049,11 @@ export async function httpListRecountTasks(req: Request, res: Response) {
 
     const tasks = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
-      return listRecountTasks(trx, { shopId, userId, privileged, statuses });
+      const listed = await listRecountTasks(trx, { shopId, userId, privileged, statuses });
+      if (!phone) return listed;
+      const { scope } = phone;
+      return listed.filter((task) => task.purpose !== 'opening_inventory' &&
+        (scope.type === 'all' || (scope.taskType === 'count' && scope.taskId.toLowerCase() === task.recount_task_id)));
     });
 
     return res.status(200).json({ tasks });
@@ -1070,6 +1146,7 @@ export async function httpCreateRecountFinding(req: Request, res: Response) {
         recountTaskId,
         reportedBy: userId,
         recovery: req.body,
+        phone: req.user?.phone,
         finding: {
           clientEventId: client_event_id,
           recountLineId: recount_line_id ?? null,
@@ -1119,6 +1196,7 @@ export async function httpListRecountFindings(req: Request, res: Response) {
 export async function httpRecountOperationOutcome(req: Request, res: Response) {
   const shopId = req.user?.shopId, actorId = req.user?.userId;
   if (!shopId || !actorId) return res.status(401).json({ error: 'Unauthorized' });
+  if (refusedOtherTask(req, res, 'count', req.params.taskId)) return;
   res.setHeader('Cache-Control', 'no-store');
   try {
     const outcome = await db.transaction(async trx => {
@@ -1133,6 +1211,7 @@ export async function httpRecountOperationOutcome(req: Request, res: Response) {
 export async function httpResolveRecountOperation(req: Request, res: Response) {
   const shopId = req.user?.shopId, actorId = req.user?.userId;
   if (!shopId || !actorId) return res.status(401).json({ error: 'Unauthorized' });
+  if (refusedOtherTask(req, res, 'count', req.params.taskId)) return;
   res.setHeader('Cache-Control', 'no-store');
   try {
     const body = parseRecountRecoveryRequest(req.body);

@@ -43,6 +43,7 @@ type ScanResult = {
   pending_stow_tasks?: number;
   // order
   external_order_id?: string;
+  external_order_name?: string | null;
   fulfillment_status?: string;
   total_price?: number;
   currency?: string;
@@ -212,7 +213,7 @@ export default function ScannerScreen() {
           {/* ── ORDER ── */}
           {result.type === 'order' && (
             <>
-              <Text style={styles.resultTitle}>Order #{result.external_order_id}</Text>
+              <Text style={styles.resultTitle}>Order {result.external_order_name ?? `ID ${result.external_order_id}`}</Text>
               <Text style={styles.resultSub}>
                 {result.currency} {Number(result.total_price ?? 0).toFixed(2)}
               </Text>

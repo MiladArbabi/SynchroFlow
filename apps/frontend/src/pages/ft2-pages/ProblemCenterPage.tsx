@@ -1,3 +1,4 @@
+import { orderReference } from '@lasyncro/shared';
 import { resolveProblemBinSettlementOutcome } from '../wms/problemBinApi';
 import useConfig from 'hooks/useConfig';
 import { useMemo as useSettlementMemo, useRef } from 'react';
@@ -151,7 +152,7 @@ export default function ProblemCenterPage() {
     () => (canManage ? packDecisions.data?.requests ?? [] : []).map((req) => ({
       id: req.id,
       exception_type: req.exception_type,
-      order_ref: req.external_order_id ? `#${req.external_order_id}` : req.lasyncro_order_id.slice(0, 8).toUpperCase(),
+      order_ref: orderReference(req.external_order_name, req.external_order_id, req.lasyncro_order_id),
       item_label: req.variant_title ?? req.sku ?? req.lasyncro_line_item_id.slice(0, 8).toUpperCase(),
       sku: req.sku,
       batch_ref: req.pick_batch_id.slice(0, 8).toUpperCase(),
@@ -233,6 +234,13 @@ export default function ProblemCenterPage() {
     (stowTaskId: string) => navigate(`/warehouse/operations?stowTaskId=${encodeURIComponent(stowTaskId)}`),
     [navigate],
   );
+
+  // D6: a stock review is settled by counting its bins. The server returns the one count under way, or starts it.
+  const countReview = useCallback(async (reviewId: string) => {
+    const { data } = await axiosInstance.post(`/api/v1/wms/reconciliation-reviews/${encodeURIComponent(reviewId)}/count`, {});
+    const param = data.status === 'manual_review' ? 'reviewCountId' : 'countTaskId';
+    navigate(`/warehouse/operations?${param}=${encodeURIComponent(data.recount_task_id)}`);
+  }, [navigate]);
 
   // SF-PACK-PROBLEM-CENTER-UNIFICATION-001 — Pack cycles live in the unified queue.
   // The workspace store is scoped to this tenant + actor and outlives selection
@@ -396,6 +404,7 @@ export default function ProblemCenterPage() {
             onPackDecision={handlePackDecision}
             packDecisionCopy={PACK_DECISION_COPY}
             onOpenStowTask={openStowTask}
+            onCountReview={canManage ? countReview : undefined}
             packCycles={packCycles}
             renderPackCycleDetail={renderPackCycleDetail}
             selectionLocked={store.busy()}

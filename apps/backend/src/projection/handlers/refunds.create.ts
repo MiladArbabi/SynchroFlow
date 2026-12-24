@@ -19,6 +19,8 @@ import crypto from 'crypto';
 import { Knex } from 'knex';
 
 import { resolveExternalOrderId } from '../../services/identity/resolveExternalOrder.service.js';
+import { refundedByRevenueUnit, refundLineId, updateRefundTotal, refundMoney } from '../../services/shopify/refundLineRecord.js';
+import { settlePendingRefunds } from '../../services/shopify/shopifyOrderFinancials.service.js';
 
 const ORDER_UUID_NAMESPACE =
   '6ba7b810-9dad-11d1-80b4-00c04fd430c8';
@@ -171,37 +173,9 @@ export async function handleRefundsCreate({
     ? payload.refund_line_items
     : [];
 
-  for (const item of refundLineItems) {
-    const rawLineItemId = String(item?.line_item?.id ?? item?.line_item_id ?? '');
-    const externalLineItemId = rawLineItemId.startsWith('gid://')
-      ? rawLineItemId
-      : rawLineItemId
-        ? `gid://shopify/LineItem/${rawLineItemId}`
-        : '';
+  const refundedByUnit = await refundedByRevenueUnit(trx, lasyncroOrderId, refundLineItems);
 
-    if (!externalLineItemId) continue;
-
-    const revenueUnit = await trx('order_line_items')
-      .select('lasyncro_variant_id', 'lasyncro_product_id')
-      .where({
-        lasyncro_order_id: lasyncroOrderId,
-        platform: 'shopify',
-        external_line_item_id: externalLineItemId,
-      })
-      .first();
-
-    if (!revenueUnit) continue;
-
-    const ru = await trx('order_revenue_units')
-      .select('lasyncro_revenue_unit_id')
-      .where({
-        lasyncro_order_id: lasyncroOrderId,
-        lasyncro_variant_id: revenueUnit.lasyncro_variant_id,
-      })
-      .first();
-
-    if (!ru) continue;
-
+  for (const [revenueUnitId, refunded] of refundedByUnit) {
     // Check for an existing scan-intake manual line on this revenue unit
     // for the job we just linked (or found) above — if the operator
     // already physically processed this exact unit before the refund
@@ -210,7 +184,7 @@ export async function handleRefundsCreate({
       ? await trx('refund_execution_line_items')
           .where({
             return_job_id: scanCreatedJob.return_job_id,
-            lasyncro_revenue_unit_id: ru.lasyncro_revenue_unit_id,
+            lasyncro_revenue_unit_id: revenueUnitId,
             source: 'scan_intake_manual',
           })
           .first()
@@ -221,28 +195,18 @@ export async function handleRefundsCreate({
         .where({ lasyncro_refund_line_item_id: existingManualLine.lasyncro_refund_line_item_id })
         .update({
           lasyncro_refund_execution_id: execution.lasyncro_refund_execution_id,
-          refunded_amount: Number(item.subtotal ?? 0),
+          refunded_amount: refunded.amount,
         });
       continue;
     }
 
     await trx('refund_execution_line_items')
       .insert({
-        lasyncro_refund_line_item_id: crypto
-          .createHash('sha1')
-          .update(
-            `${ORDER_UUID_NAMESPACE}:${execution.lasyncro_refund_execution_id}:${ru.lasyncro_revenue_unit_id}`
-          )
-          .digest('hex')
-          .slice(0, 32)
-          .replace(
-            /^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/,
-            '$1-$2-$3-$4-$5'
-          ),
+        lasyncro_refund_line_item_id: refundLineId(execution.lasyncro_refund_execution_id, revenueUnitId),
         lasyncro_refund_execution_id: execution.lasyncro_refund_execution_id,
-        lasyncro_revenue_unit_id: ru.lasyncro_revenue_unit_id,
-        refunded_quantity: Number(item.quantity ?? 0),
-        refunded_amount: Number(item.subtotal ?? 0),
+        lasyncro_revenue_unit_id: revenueUnitId,
+        refunded_quantity: refunded.quantity,
+        refunded_amount: refunded.amount,
       })
       .onConflict([
         'lasyncro_refund_execution_id',
@@ -257,17 +221,19 @@ export async function handleRefundsCreate({
    * fell back to a false 100% because total_trackable_amount was
    * always 0. Aggregate the just-written line items back onto the
    * parent row so total_refund_amount reflects reality.
+   * AMD-2: the money its transactions returned takes precedence over the lines. A repeated event never undoes
+   * a pending refund that Shopify has since confirmed.
    */
-  const lineItemSumRow = await trx('refund_execution_line_items')
-    .where({ lasyncro_refund_execution_id: execution.lasyncro_refund_execution_id })
-    .sum({ total: 'refunded_amount' })
-    .first();
-
-  const aggregatedRefundAmount = Number(lineItemSumRow?.total ?? 0);
-
-  await trx('refund_executions')
-    .where({ lasyncro_refund_execution_id: execution.lasyncro_refund_execution_id })
-    .update({ total_refund_amount: aggregatedRefundAmount });
+  const order = await trx('orders').where({ lasyncro_order_id: lasyncroOrderId }).first('currency', 'total_refunded');
+  const money = refundMoney(payload.transactions, order?.currency);
+  if (money) {
+    await trx('refund_executions')
+      .where({ lasyncro_refund_execution_id: execution.lasyncro_refund_execution_id })
+      .whereNull('returned_amount')
+      .update(money);
+  }
+  await updateRefundTotal(trx, execution.lasyncro_refund_execution_id);
+  if (order?.total_refunded != null) await settlePendingRefunds(trx, lasyncroOrderId, order.total_refunded);
 
   await trx('orders')
     .where({ lasyncro_order_id: lasyncroOrderId })

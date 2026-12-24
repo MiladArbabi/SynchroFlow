@@ -304,6 +304,8 @@ Attempt 27 verified two database omissions: purchased line-item details linked t
 
 This is **not database-complete certification**. Other order-linked free-text and JSON stores can contain customer personal data but lack a proven field-level subject attribution and third-party filtering rule. The response exposes `databaseComplete: false`, `externalComplete: false`, `complete: false`, and names that database review separately from historical application logs and provider-hosted labels. No `full_data_export` closure evidence may be asserted from this review response alone.
 
+The export also carries each order's present Shopify payment status and figures and its recorded refund amounts (GH-1388, 2026-12-23).
+
 ## Attempt 28 D09 founder-assisted database export review
 
 The owner-only review download is the automated baseline. Its explicit fields cover `customers`, `orders`, `order_line_items`, `external_order_identity_map`, webhook and domain events, shipment/tracking, carrier purchase attempts, delivery commitments, reconciliation intents, fulfillment writebacks and pack resolution events. The tenant-owned order set comes from `orders.customer_hashed_id`; matching webhook/domain events also accept direct Shopify customer IDs. The download strips unlisted JSON keys and provider access URLs. It intentionally excludes cost/margin, credentials and unrelated operators' personal information. It **always** reports `databaseComplete: false`, `externalComplete: false`, `complete: false`.

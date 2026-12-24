@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import {
   Box,
   Button,
@@ -10,10 +10,13 @@ import {
 export interface DecisionConfirmationModalProps {
   open: boolean;
   onClose: () => void;
-  onConfirm: () => void | Promise<void>;
+  onConfirm?: () => void | Promise<void>;
   title: ReactNode;
   description?: ReactNode;
-  confirmLabel: string;
+  /** Content below the description, e.g. choices or a picture. */
+  children?: ReactNode;
+  /** Leave out when there is nothing to confirm: only the cancel button shows. */
+  confirmLabel?: string;
   cancelLabel?: string;
   tone?: 'default' | 'destructive';
   isPending?: boolean;
@@ -26,12 +29,14 @@ export function DecisionConfirmationModal({
   onConfirm,
   title,
   description,
+  children,
   confirmLabel,
   cancelLabel = 'Cancel',
   tone = 'default',
   isPending = false,
   confirmDisabled = false,
 }: DecisionConfirmationModalProps) {
+  const titleId = useId();
   const handleClose = () => {
     if (isPending) return;
     onClose();
@@ -41,6 +46,7 @@ export function DecisionConfirmationModal({
     <Dialog
       open={open}
       onClose={handleClose}
+      aria-labelledby={titleId}
       fullWidth
       maxWidth="xs"
       PaperProps={{
@@ -62,6 +68,7 @@ export function DecisionConfirmationModal({
         }}
       >
         <Typography
+          id={titleId}
           sx={{
             fontSize: 16,
             fontWeight: 500,
@@ -86,6 +93,7 @@ export function DecisionConfirmationModal({
             {description}
           </Typography>
         )}
+        {children}
       </DialogContent>
 
       <Box
@@ -109,17 +117,19 @@ export function DecisionConfirmationModal({
           {cancelLabel}
         </Button>
 
-        <Button
-          size="small"
-          variant="contained"
-          color={tone === 'destructive' ? 'error' : 'primary'}
-          data-tone={tone}
-          disabled={isPending || confirmDisabled}
-          onClick={() => void onConfirm()}
-          sx={{ textTransform: 'none' }}
-        >
-          {isPending ? `${confirmLabel}…` : confirmLabel}
-        </Button>
+        {confirmLabel && (
+          <Button
+            size="small"
+            variant="contained"
+            color={tone === 'destructive' ? 'error' : 'primary'}
+            data-tone={tone}
+            disabled={isPending || confirmDisabled}
+            onClick={() => void onConfirm?.()}
+            sx={{ textTransform: 'none' }}
+          >
+            {isPending ? `${confirmLabel}…` : confirmLabel}
+          </Button>
+        )}
       </Box>
     </Dialog>
   );

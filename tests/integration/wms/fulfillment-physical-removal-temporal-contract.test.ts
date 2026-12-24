@@ -135,6 +135,35 @@ async function createFixture(
   };
 }
 
+/** The Shopify Location the fixture warehouse is mapped to; these fulfilments ship from it. */
+const LOCATION = 7001;
+/** Records, as the projection does before any removal, that Shopify fulfilled these lines from the mapped Location. */
+async function recordMappedFulfilment(trx: any, shopId: number, orderId: string, at: Date) {
+  const id = String(crypto.randomInt(1, 2 ** 47));
+  const [event] = await trx('domain_events').insert({
+    shop_id: shopId, event_type: 'orders/fulfilled', event_version: 1, event_time: at,
+    external_event_id: `fixture:fulfilment:${id}`, event_payload: { id, location_id: LOCATION, created_at: at.toISOString() },
+  }).returning('id');
+  await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+  const lines = await trx('order_line_items').where({ lasyncro_order_id: orderId }).select('lasyncro_line_item_id', 'quantity');
+  await trx('order_line_shopify_fulfillments').insert(lines.map((line: any) => ({
+    shop_id: shopId, lasyncro_order_id: orderId, shopify_fulfillment_id: id,
+    external_line_item_id: `gid://shopify/LineItem/${line.lasyncro_line_item_id}`, lasyncro_line_item_id: line.lasyncro_line_item_id,
+    quantity: line.quantity, fulfillment_status: 'success', source_event_time: at, source_domain_event_id: event.id ?? event,
+  })));
+}
+
+/** A warehouse mapped to the Location, and Shopify's record of the fulfilment from it. */
+async function fulfilledFromWarehouse(fixture: Fixture, at: Date): Promise<void> {
+  await withTenant(fixture.shopId, async (trx) => {
+    await trx('warehouses').insert({
+      warehouse_id: crypto.randomUUID(), shop_id: fixture.shopId, name: 'Temporal fixture warehouse',
+      root_location_code: `WH-${fixture.shopId}-ROOT`, is_default: true, active: true, external_location_id: String(LOCATION),
+    });
+    await recordMappedFulfilment(trx, fixture.shopId, fixture.orderId, at);
+  });
+}
+
 async function insertMovement(
   fixture: Fixture,
   input: {
@@ -321,6 +350,8 @@ describe('FULFILLMENT-PHYSICAL-TIME-01', () => {
       const fulfilledAt =
         new Date('2026-09-02T00:00:00.000Z');
 
+      await fulfilledFromWarehouse(fixture, fulfilledAt);
+
       await expect(
         withTenant(fixture.shopId, (trx) =>
           applyFulfillmentPhysicalRemoval(
@@ -361,6 +392,8 @@ describe('FULFILLMENT-PHYSICAL-TIME-01', () => {
         locationCode: 'B-2',
         occurredAt: '2026-09-01T01:00:00.000Z',
       });
+
+      await fulfilledFromWarehouse(fixture, new Date('2026-09-02T00:00:00.000Z'));
 
       await expect(
         withTenant(fixture.shopId, (trx) =>
@@ -451,6 +484,8 @@ describe('FULFILLMENT-PHYSICAL-TIME-01', () => {
 
       const fulfilledAt = new Date('2026-09-02T00:00:00.000Z');
 
+      await fulfilledFromWarehouse(fixture, fulfilledAt);
+
       await expect(
         withTenant(fixture.shopId, (trx) =>
           applyFulfillmentPhysicalRemoval(
@@ -510,6 +545,8 @@ describe('FULFILLMENT-PHYSICAL-TIME-01', () => {
       // Deliberately BEFORE the sibling's expectation observed_at, to prove
       // the sibling's baseline is never consulted for this variant.
       const fulfilledAt = new Date('2026-08-04T18:06:13.000Z');
+
+      await fulfilledFromWarehouse(fixture, fulfilledAt);
 
       await expect(
         withTenant(fixture.shopId, (trx) =>

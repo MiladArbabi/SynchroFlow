@@ -16,6 +16,7 @@ import { useEntitlements } from 'contexts/EntitlementsContext';
 import { useSystemHealth } from 'hooks/useSystemHealth';
 import { SystemHealthBanner } from 'components/SystemHealthBanner';
 import { PostTrialInterstitial } from '../../components/PostTrialInterstitial';
+import { UsePhoneButton } from '../../components/UsePhone/UsePhoneButton';
 import { getWarehouseFocusSession } from '../../utils/warehouseFocus';
 import { useAuth } from 'contexts/AuthContext';
 import { useIdleTimeout } from 'hooks/useIdleTimeout';
@@ -358,7 +359,7 @@ const AppLayout = (props: AppLayoutProps) => {
               />
             )}
 
-            {/* OPERATOR SESSION CONTROL — identity and Log out.
+            {/* OPERATOR SESSION CONTROL — identity, Use phone and Log out.
                 Role-driven and independent of execution focus, so it stays
                 available during focused warehouse sessions. Deliberately not
                 a topnav: no shop settings, billing or theme. */}
@@ -378,6 +379,7 @@ const AppLayout = (props: AppLayoutProps) => {
                 <Typography sx={{ fontSize: 12, color: "var(--ink-3)", whiteSpace: "nowrap" }}>
                   {operatorIdentity}
                 </Typography>
+                {isSidenavAllowed && <UsePhoneButton place="operator-bar" />}
                 <Button
                   size="small"
                   variant="text"

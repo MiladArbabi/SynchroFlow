@@ -16,13 +16,13 @@ const lost = () => Object.assign(new Error('Network Error'), { isAxiosError: tru
 const http = (status: number, data: Record<string, unknown>) =>
   Object.assign(new Error(`Request failed with status code ${status}`), { isAxiosError: true, response: { status, data } });
 const QUEUE = [
-  { pick_batch_id: BATCH, lasyncro_order_id: 'order-own', external_order_id: '7001', session_operator_id: 7, session_id: 's-own', warehouse_status: 'packing' },
-  { pick_batch_id: BATCH, lasyncro_order_id: 'order-other', external_order_id: '7002', session_operator_id: null, session_id: null, warehouse_status: 'picked' },
+  { pick_batch_id: BATCH, lasyncro_order_id: 'order-own', external_order_id: '7001', external_order_name: '7001', session_operator_id: 7, session_id: 's-own', warehouse_status: 'packing' },
+  { pick_batch_id: BATCH, lasyncro_order_id: 'order-other', external_order_id: '7002', external_order_name: '7002', session_operator_id: null, session_id: null, warehouse_status: 'picked' },
 ];
 const unitResolved = (orderId: string, ext: string) => ({
   type: 'unit_resolved', pick_batch_id: BATCH, lasyncro_unit_id: 'LSU-A2', lasyncro_order_id: orderId, order_complete: false, order_packed: false,
   auto_claimed: false, has_carrier_label: false, invoice_printed: true, variant: null, pack_session: null,
-  order: { lasyncro_order_id: orderId, external_order_id: ext, wms_barcode: null, total_price: 1, currency: 'EUR', shipping_name: null,
+  order: { lasyncro_order_id: orderId, external_order_id: ext, external_order_name: ext, wms_barcode: null, total_price: 1, currency: 'EUR', shipping_name: null,
     shipping_address1: null, shipping_city: null, shipping_zip: null, shipping_country_code: null },
   line_items: [{ lasyncro_line_item_id: 'l1', lasyncro_variant_id: 'v1', product_title: 'Mug', quantity: 2, image_url: null, sku: 'M',
     packed_quantity: 2, packable_quantity: 2, pack_scanned: true, has_tracked_unit: true, lsu_outstanding_quantity: 0, generic_remaining_quantity: 0 }],
@@ -45,7 +45,7 @@ function setup(over: Record<string, unknown> = {}) {
     onFetchPackQueue: jest.fn().mockResolvedValue(QUEUE),
     onFetchPackOrders: jest.fn().mockResolvedValue([]),
     onOpenPackOrder: jest.fn(),
-    onFetchPackedOrders: jest.fn().mockResolvedValue([{ lasyncro_order_id: 'order-packed', external_order_id: '7003', packed_at: '2026-12-01T10:00:00Z' }]),
+    onFetchPackedOrders: jest.fn().mockResolvedValue([{ lasyncro_order_id: 'order-packed', external_order_id: '7003', external_order_name: '7003', packed_at: '2026-12-01T10:00:00Z' }]),
     onPrintInvoice: jest.fn().mockResolvedValue({ status: 'opened' }),
     ...over,
   };

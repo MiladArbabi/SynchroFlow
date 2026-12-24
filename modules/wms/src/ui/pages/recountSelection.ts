@@ -37,6 +37,7 @@ export function warehouseLocationToZone(location: WarehouseLocation): WarehouseZ
     depth: location.depth,
     orientation: location.orientation,
     rack_levels: location.rack_levels,
+    rack_level: location.rack_level,
     zone_type: location.zone_type,
     dock_face: null,
     last_printed_at: null,

@@ -1,0 +1,85 @@
+Running one project: frontend
+FAIL frontend tests/unit/ui/phone/phone-scanner-1392.test.tsx
+  ● where a barcode is (CAM-6) › its real height is found, also when it was read on the first line of its bars
+
+    expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 6
+    Received:    109
+
+      188 |       const [code] = readTarget(picture, targetIn(picture, SCAN_FRAME));
+      189 |       expect(Math.abs(code.place.y - y)).toBeLessThanOrEqual(6);
+    > 190 |       expect(Math.abs(code.place.y + code.place.height - (y + 110))).toBeLessThanOrEqual(6);
+          |                                                                      ^
+      191 |     }
+      192 |   });
+      193 | });
+
+      at toBeLessThanOrEqual (tests/unit/ui/phone/phone-scanner-1392.test.tsx:190:70)
+
+  ● where a barcode is (CAM-6) › its real height is found, also when it was read on the last line of its bars
+
+    expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 6
+    Received:    109
+
+      187 |       const picture = pictureOf([{ value: 'AAA111', y, soft: true }], { shade });
+      188 |       const [code] = readTarget(picture, targetIn(picture, SCAN_FRAME));
+    > 189 |       expect(Math.abs(code.place.y - y)).toBeLessThanOrEqual(6);
+          |                                          ^
+      190 |       expect(Math.abs(code.place.y + code.place.height - (y + 110))).toBeLessThanOrEqual(6);
+      191 |     }
+      192 |   });
+
+      at toBeLessThanOrEqual (tests/unit/ui/phone/phone-scanner-1392.test.tsx:189:42)
+
+  ● two barcodes are never taken for one (CAM-6) › read on the edge of its bars: nothing is read until the worker moves in on one
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 3
+    + Received  + 1
+
+    - Array [
+    -   "BBB222",
+    - ]
+    + Array []
+
+      222 |     camera.show(movedIn);
+      223 |     await run(600);
+    > 224 |     expect(read()).toEqual([movedIn.value]);
+          |                    ^
+      225 |     expect(status()).toBeEmptyDOMElement();
+      226 |   });
+      227 |
+
+      at toEqual (tests/unit/ui/phone/phone-scanner-1392.test.tsx:224:20)
+
+  ● two barcodes are never taken for one (CAM-6) › a barcode read on the edge of its bars does not make the other seem further away than it is
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "AAA111",
+    + ]
+
+      252 |     camera.show({ value: 'AAA111', module: 5, y: 190, tall: 100 }, { value: 'BBB222', module: 5, y: 356, tall: 100, smudged: true });
+      253 |     await run(1500);
+    > 254 |     expect(read()).toEqual([]);
+          |                    ^
+      255 |     expect(status()).not.toBeEmptyDOMElement();
+      256 |   });
+      257 |
+
+      at Object.toEqual (tests/unit/ui/phone/phone-scanner-1392.test.tsx:254:20)
+
+Test Suites: 1 failed, 1 total
+Tests:       4 failed, 51 skipped, 55 total
+Snapshots:   0 total
+Time:        3.19 s
+Ran all test suites matching phone-scanner-1392 with tests matching "its real height|read on the edge".

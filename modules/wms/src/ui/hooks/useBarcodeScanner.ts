@@ -1,217 +1,196 @@
 // modules/wms/src/ui/hooks/useBarcodeScanner.ts
-import { useEffect, useRef, useState, useCallback } from 'react';
-import { BrowserMultiFormatReader } from '@zxing/browser';
-import { DecodeHintType, BarcodeFormat, NotFoundException } from '@zxing/library';
-
 /**
- * BARCODE SCANNER HOOK
- * ---------------------
- * Drives continuous camera-based barcode scanning for WMS pick flow.
+ * SCAN-UX-01 — the camera of the phone scanner. Mounting it turns the camera on (the screen mounts it only after a tap);
+ * it then reads continuously until unmounted or the page goes to the background.
  *
- * Features:
- * - Continuous decode loop (~100ms per frame)
- * - Multi-format: Code128, EAN-13, EAN-8, QR, DataMatrix
- * - Torch/flashlight control via MediaTrackConstraints
- * - Camera permission error surfacing
- * - Graceful cleanup on unmount
- *
- * Environmental considerations:
- * - Torch toggle for low-light warehouse conditions
- * - Continuous scan — no tap-to-scan, works one-handed
- * - NotFoundException suppressed — normal between scans
- * - onScan fires once per unique result — debounced by result value
- *
- * Usage:
- *   const { videoRef, isScanning, torchOn, toggleTorch, error } = useBarcodeScanner({ onScan })
- *   <video ref={videoRef} />
+ * - One read per presentation: a code must be seen to leave the view before it is read again. Not being able to read it
+ *   is not leaving, and in doubt it is still there.
+ * - Only a code under the mark in the middle of the scanning frame is read, and only if it is alone in the frame.
+ * - Two different codes in the frame: nothing is read, until position shows that the other is outside the frame. That
+ *   one of them cannot be read, or that time passes, never releases the other.
+ * - While a read is being resolved, or the host is suspended, nothing is read. Watching continues, so a code that
+ *   stayed in view is still not read twice.
+ * - `onScan` resolves only with an authoritative outcome. If it throws, capture stays closed.
  */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { BarcodeType, Box, Known, Sighting } from './barcodeFrame.js';
 
-export interface UseBarcodeScannnerOptions {
-  onScan: (value: string) => void;
-  enabled?: boolean;
+export type CaptureOutcome = 'accepted' | 'rejected';
+export type CameraProblem = 'denied' | 'no_camera' | 'unsupported' | 'unavailable';
+/** An accepted read, to be shown: where in the frame, if the decoder could say. */
+export interface ScanPulse { id: number; box: Box | null; frame: { width: number; height: number } }
+
+export interface BarcodeScannerOptions {
+  onScan: (value: string) => CaptureOutcome | Promise<CaptureOutcome>;
+  /** No captures while true: a lost connection, or an operation started elsewhere on the screen. */
+  suspended?: boolean;
+  /** The barcode types this step expects. Absent: every supported type. */
+  types?: BarcodeType[];
+  /** The page went to the background and the camera was stopped. Starting again takes a tap. */
+  onStop?: () => void;
 }
 
-export interface UseBarcannnerResult {
-  videoRef: React.RefObject<HTMLVideoElement | null>;
-  isScanning: boolean;
-  torchSupported: boolean;
-  torchOn: boolean;
-  toggleTorch: () => void;
-  error: string | null;
-  restart: () => void;
-}
+/** The scanning frame, as shares of the preview. It is drawn and searched from these same numbers. */
+export const SCAN_FRAME = { wide: 0.9, tall: 0.6 };
+export type Guidance = 'aim' | 'closer';
+/** Two codes for this long: say how to go on. It changes the words only, never what is read. */
+const EXPLAIN_AFTER_MS = 3000;
 
-const SUPPORTED_FORMATS = [
-  BarcodeFormat.CODE_128,
-  BarcodeFormat.EAN_13,
-  BarcodeFormat.EAN_8,
-  BarcodeFormat.QR_CODE,
-  BarcodeFormat.DATA_MATRIX,
-  BarcodeFormat.UPC_A,
-  BarcodeFormat.UPC_E,
-];
+const LOOK_EVERY_MS = 150;
+/** The same single value this many looks in a row, so a half-seen second barcode or a misread is not taken. */
+const STEADY_LOOKS = 2;
+/** A code has left once the picture has shown, for this long and this many looks in a row, that it is not there. */
+const GONE_MS = 1000;
+const GONE_LOOKS = 4;
+const PULSE_MS = 800;
 
-export function useBarcodeScanner({
-  onScan,
-  enabled = true,
-}: UseBarcodeScannnerOptions): UseBarcannnerResult {
+const problemOf = (name: string): CameraProblem =>
+  name === 'NotAllowedError' || name === 'SecurityError' ? 'denied'
+    : name === 'NotFoundError' || name === 'OverconstrainedError' ? 'no_camera' : 'unavailable';
+
+export function useBarcodeScanner(options: BarcodeScannerOptions) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const readerRef = useRef<BrowserMultiFormatReader | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const lastResultRef = useRef<string | null>(null);
-  const controlsRef = useRef<{ stop: () => void } | null>(null);
-
-  const [isScanning, setIsScanning] = useState(false);
+  const latest = useRef(options);
+  latest.current = options;
+  const track = useRef<MediaStreamTrack | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [isScanning, setScanning] = useState(false);
+  const [problem, setProblem] = useState<CameraProblem | null>(null);
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [restartKey, setRestartKey] = useState(0);
+  const [waiting, setWaiting] = useState(false);
+  const [guidance, setGuidance] = useState<Guidance | null>(null);
+  const [pulse, setPulse] = useState<ScanPulse | null>(null);
 
-  const restart = useCallback(() => {
-    lastResultRef.current = null;
-    setError(null);
-    setRestartKey((k) => k + 1);
-  }, []);
-
+  const restart = useCallback(() => { setProblem(null); setAttempt(n => n + 1); }, []);
   const toggleTorch = useCallback(async () => {
-    if (!streamRef.current || !torchSupported) return;
-
-    const track = streamRef.current.getVideoTracks()[0];
-    if (!track) return;
-
     try {
-      const newTorchState = !torchOn;
-      await track.applyConstraints({
-        advanced: [{ torch: newTorchState } as any],
-      });
-      setTorchOn(newTorchState);
-    } catch {
-      console.warn('[BARCODE_SCANNER] Torch toggle failed');
-    }
-  }, [torchOn, torchSupported]);
+      await track.current?.applyConstraints({ advanced: [{ torch: !torchOn } as MediaTrackConstraintSet] });
+      setTorchOn(!torchOn);
+    } catch { /* the light stays as it is */ }
+  }, [torchOn]);
 
   useEffect(() => {
-    if (!enabled || !videoRef.current) return;
+    if (!pulse) return undefined;
+    const timer = setTimeout(() => setPulse(null), PULSE_MS);
+    return () => clearTimeout(timer);
+  }, [pulse]);
 
-    let cancelled = false;
+  useEffect(() => {
+    let over = false;
+    let stream: MediaStream | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const canvas = document.createElement('canvas');
+    /** Codes already read and not yet seen to leave: how each looked and where, and since when it has been gone. */
+    const held = new Map<string, { seen: Sighting; since: number | null; looks: number }>();
+    /** Codes that were in the scanning frame together, and where they must be now. Empty when nothing is ambiguous. */
+    let known: Known[] = [];
+    let ambiguousSince = 0;
+    let candidate: { value: string; looks: number } | null = null;
+    let pending = false;
+    let captures = 0;
 
-    const hints = new Map();
-    hints.set(DecodeHintType.POSSIBLE_FORMATS, SUPPORTED_FORMATS);
-    hints.set(DecodeHintType.TRY_HARDER, true);
+    const stop = () => {
+      over = true;
+      if (timer) clearTimeout(timer);
+      stream?.getTracks().forEach(t => t.stop());
+      stream = null;
+      track.current = null;
+    };
+    /** The page went away: the camera stops, and the host asks for a new tap. */
+    const leave = () => {
+      if (over) return;
+      stop();
+      latest.current.onStop?.();
+    };
+    const hidden = () => { if (document.hidden) leave(); };
+    document.addEventListener('visibilitychange', hidden);
+    window.addEventListener('pagehide', leave);
 
-    const reader = new BrowserMultiFormatReader(hints, {
-      delayBetweenScanAttempts: 100,
-      delayBetweenScanSuccess: 1500, // prevent double-fire on same barcode
+    const start = async () => {
+      if (!navigator.mediaDevices?.getUserMedia) { setProblem('unsupported'); return; }
+      // Held as soon as it opens, so it is stopped even if loading the decoder fails.
+      const opening = navigator.mediaDevices
+        .getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } })
+        .then(opened => {
+          if (over) opened.getTracks().forEach(t => t.stop()); else stream = opened;
+          return opened;
+        });
+      const [{ follow, grabFrame, readTarget, sight, stillInFrame, targetIn, underMark }, opened] = await Promise.all([import('./barcodeFrame.js'), opening]);
+      if (over) return;
+      const video = videoRef.current;
+      if (!video) return;
+      const [camera] = opened.getVideoTracks();
+      track.current = camera;
+      camera.addEventListener?.('ended', () => { if (!over) { stop(); setScanning(false); setProblem('unavailable'); } });
+      setTorchSupported(!!(camera.getCapabilities?.() as { torch?: boolean } | undefined)?.torch);
+      video.srcObject = opened;
+      await video.play();
+      if (over) return;
+      setScanning(true);
+
+      const capture = (value: string, box: Box | null, frame: { width: number; height: number }) => {
+        pending = true;
+        setWaiting(true);
+        void (async () => latest.current.onScan(value))().then(outcome => {
+          pending = false;
+          if (over) return;
+          setWaiting(false);
+          if (outcome === 'accepted') setPulse({ id: ++captures, box, frame });
+        }, () => undefined);
+      };
+
+      const lookOnce = () => {
+        const frame = grabFrame(video, canvas);
+        if (!frame) return;
+        const target = targetIn(frame, SCAN_FRAME);
+        const found = readTarget(frame, target, latest.current.types);
+        const now = Date.now();
+        held.forEach((code, value) => {
+          const read = found.find(d => d.value === value);
+          const there = read ? sight(frame, read.box) : follow(code.seen, frame, found);
+          if (there) { held.set(value, { seen: there, since: null, looks: 0 }); return; }
+          code.since ??= now;
+          code.looks += 1;
+          if (code.looks >= GONE_LOOKS && now - code.since >= GONE_MS) held.delete(value);
+        });
+        const [only] = found;
+        if (!known.length) ambiguousSince = now;
+        known = stillInFrame(known, found, target);
+        const ambiguous = known.length > 0;
+        const aimed = !!only && underMark(only, target);
+        setGuidance(ambiguous ? (now - ambiguousSince >= EXPLAIN_AFTER_MS ? 'closer' : 'aim')
+          : only && !aimed && !held.has(only.value) ? 'aim' : null);
+        if (!only || ambiguous || !aimed || held.has(only.value) || pending || latest.current.suspended) { candidate = null; return; }
+        candidate = { value: only.value, looks: candidate?.value === only.value ? candidate.looks + 1 : 1 };
+        if (candidate.looks < STEADY_LOOKS) return;
+        candidate = null;
+        held.set(only.value, { seen: sight(frame, only.box), since: null, looks: 0 });
+        capture(only.value, only.box, { width: frame.width, height: frame.height });
+      };
+      const loop = () => {
+        if (over) return;
+        try { lookOnce(); } catch { /* one bad frame; the next is read */ }
+        timer = setTimeout(loop, LOOK_EVERY_MS);
+      };
+      loop();
+    };
+
+    setScanning(false);
+    setWaiting(false);
+    start().catch((error: unknown) => {
+      if (over) return;
+      stop();
+      setProblem(problemOf((error as { name?: string })?.name ?? ''));
     });
 
-    readerRef.current = reader;
-
-    const startScanning = async () => {
-      try {
-        // Request back camera (environment) — standard for warehouse scanning
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: 'environment' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-        });
-
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-
-        streamRef.current = stream;
-
-        // Check torch support
-        const track = stream.getVideoTracks()[0];
-        const capabilities = track.getCapabilities() as any;
-        setTorchSupported(!!capabilities?.torch);
-
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play();
-        }
-
-        setIsScanning(true);
-        setError(null);
-
-        const controls = await reader.decodeFromStream(
-          stream,
-          videoRef.current!,
-          (result, err) => {
-            if (cancelled) return;
-
-            if (result) {
-              const text = result.getText();
-
-              // Debounce — suppress repeated fires for same value
-              if (text === lastResultRef.current) return;
-              lastResultRef.current = text;
-
-              onScan(text);
-
-              // Reset last result after delay to allow re-scan of same item
-              setTimeout(() => {
-                lastResultRef.current = null;
-              }, 2000);
-            }
-
-            if (err && !(err instanceof NotFoundException)) {
-              // NotFoundException is normal between scans — suppress it
-              console.warn('[BARCODE_SCANNER] Decode error', err.message);
-            }
-          }
-        );
-
-        controlsRef.current = controls;
-
-      } catch (err: any) {
-        if (cancelled) return;
-
-        if (
-          err?.name === 'NotAllowedError' ||
-          err?.name === 'PermissionDeniedError'
-        ) {
-          setError('Camera permission denied. Please allow camera access and try again.');
-        } else if (err?.name === 'NotFoundError') {
-          setError('No camera found on this device.');
-        } else {
-          setError('Camera unavailable. Please check your device settings.');
-        }
-
-        setIsScanning(false);
-        console.error('[BARCODE_SCANNER] Start failed', err?.message);
-      }
-    };
-
-    startScanning();
-
     return () => {
-      cancelled = true;
-      setIsScanning(false);
+      document.removeEventListener('visibilitychange', hidden);
+      window.removeEventListener('pagehide', leave);
+      stop();
       setTorchOn(false);
-
-      controlsRef.current?.stop();
-      controlsRef.current = null;
-
-      // Stop all camera tracks
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-
-      // Clean up reader
-      readerRef.current = null;
     };
-  }, [enabled, restartKey]); // restartKey forces full re-init on restart()
+  }, [attempt]);
 
-  return {
-    videoRef,
-    isScanning,
-    torchSupported,
-    torchOn,
-    toggleTorch,
-    error,
-    restart,
-  };
+  return { videoRef, isScanning, problem, restart, torchSupported, torchOn, toggleTorch, waiting, guidance, pulse };
 }

@@ -1,0 +1,303 @@
+[
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "tasks 360x640 dark text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "tasks 360x640 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "tasks 390x844 dark text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "tasks 390x844 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "bin 360x640 dark text 100%: no scrolling, nothing cut or covered, 44px targets, map shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "map",
+    328,
+    113
+   ],
+   "h1": "34px",
+   "lit": 1
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "bin 360x640 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": false,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [
+    "Start camera"
+   ],
+   "covered": [],
+   "visual": [
+    "map",
+    328,
+    99
+   ],
+   "h1": "44.2px",
+   "lit": 1
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "bin 390x844 dark text 100%: no scrolling, nothing cut or covered, 44px targets, map shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "map",
+    358,
+    248
+   ],
+   "h1": "34px",
+   "lit": 1
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "bin 390x844 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "map",
+    358,
+    227
+   ],
+   "h1": "44.2px",
+   "lit": 1
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "bin-camera 360x640 dark text 100%: no scrolling, nothing cut or covered, 44px targets, map shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "map",
+    328,
+    113
+   ],
+   "h1": "34px",
+   "lit": 1
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "bin-camera 360x640 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "map",
+    328,
+    99
+   ],
+   "h1": "44.2px",
+   "lit": 1
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "bin-camera 390x844 dark text 100%: no scrolling, nothing cut or covered, 44px targets, map shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "map",
+    358,
+    248
+   ],
+   "h1": "34px",
+   "lit": 1
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "bin-camera 390x844 dark text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "map",
+    358,
+    227
+   ],
+   "h1": "44.2px",
+   "lit": 1
+  }
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "leaving the app stops the camera",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "coming back needs one tap for the camera",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "the first item is the bag",
+  "ok": false,
+  "d": "Wool Beanie"
+ },
+ {
+  "area": "2 Pick with labels, shortage and problems",
+  "n": "2 Pick with labels, shortage and problems: stopped",
+  "ok": false,
+  "d": "TimeoutError: locator.tap: Timeout 8000ms exceeded. | Call log: |   - waiting for getByRole('button', { name: 'One more', exact: true }).first() | "
+ },
+ {
+  "area": "5 truth after shortage and not found",
+  "n": "only found units left the shelf: bag 1, sweater 2, beanie 0",
+  "ok": false,
+  "d": {
+   "bag@A-01": [
+    23,
+    2
+   ],
+   "sweater@B-07": [
+    38,
+    2
+   ],
+   "beanie@A-01": [
+    59,
+    1
+   ]
+  }
+ },
+ {
+  "area": "5 truth after shortage and not found",
+  "n": "two problem reports, each once",
+  "ok": false,
+  "d": []
+ },
+ {
+  "area": "5 truth after shortage and not found",
+  "n": "finished",
+  "ok": true,
+  "d": {
+   "status": "picking",
+   "picked_by": 4,
+   "units_picked": 0,
+   "total_units": 5
+  }
+ },
+ {
+  "area": "3 sign out",
+  "n": "3 sign out: stopped",
+  "ok": false,
+  "d": "TimeoutError: locator.tap: Timeout 8000ms exceeded. | Call log: |   - waiting for getByRole('button', { name: 'Go to tasks', exact: true }).first() | "
+ },
+ {
+  "area": "3 sign out",
+  "n": "no page errors",
+  "ok": true,
+  "d": [
+   [],
+   []
+  ]
+ }
+]

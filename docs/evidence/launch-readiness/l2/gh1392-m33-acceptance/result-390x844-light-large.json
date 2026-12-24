@@ -1,0 +1,300 @@
+[
+ {
+  "n": "01-bin: no scrolling, fits, 44px targets, map shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "visual": [
+    "map",
+    358,
+    248
+   ],
+   "bin": [
+    24,
+    12
+   ],
+   "tone": "suggested",
+   "lit": 1,
+   "camera": null
+  }
+ },
+ {
+  "n": "02-bin-camera: no scrolling, fits, 44px targets, map shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "visual": [
+    "map",
+    358,
+    248
+   ],
+   "bin": [
+    24,
+    12
+   ],
+   "tone": "suggested",
+   "lit": 1,
+   "camera": [
+    172,
+    129
+   ]
+  }
+ },
+ {
+  "n": "accepted bin turns confirmed",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "n": "03-item: no scrolling, fits, 44px targets, product shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "visual": [
+    "product",
+    358,
+    229
+   ],
+   "bin": null,
+   "lit": 0,
+   "camera": [
+    172,
+    129
+   ]
+  }
+ },
+ {
+  "n": "04-number: no scrolling, fits, 44px targets, product shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "visual": [
+    "product",
+    358,
+    161
+   ],
+   "bin": null,
+   "lit": 0,
+   "camera": [
+    172,
+    129
+   ]
+  }
+ },
+ {
+  "n": "05-full: no scrolling, fits, 44px targets, product shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "visual": [
+    "product",
+    358,
+    161
+   ],
+   "bin": null,
+   "lit": 0,
+   "camera": [
+    172,
+    129
+   ]
+  }
+ },
+ {
+  "n": "camera scans sent nothing",
+  "ok": true,
+  "d": [
+   "C-12",
+   "SOCKS",
+   "LSU-A",
+   "LSU-A",
+   "LSU-B",
+   "E-07-L2",
+   "BOTTLE",
+   "D-01",
+   "MUG"
+  ]
+ },
+ {
+  "n": "06-unknown: no scrolling, fits, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "visual": [
+    "product",
+    358,
+    161
+   ],
+   "bin": null,
+   "lit": 0,
+   "camera": [
+    172,
+    129
+   ]
+  }
+ },
+ {
+  "n": "never-arrived save is not repeated by itself",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "n": "try again repeats the same request once",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "n": "07-rack-level: no scrolling, fits, 44px targets, map shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "visual": [
+    "map",
+    358,
+    248
+   ],
+   "bin": [
+    24,
+    13
+   ],
+   "tone": "suggested",
+   "lit": 1,
+   "camera": [
+    172,
+    129
+   ]
+  }
+ },
+ {
+  "n": "08-long-name: no scrolling, fits, 44px targets, product shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "visual": [
+    "product",
+    358,
+    136
+   ],
+   "bin": null,
+   "lit": 0,
+   "camera": [
+    172,
+    129
+   ]
+  }
+ },
+ {
+  "n": "09-missing: no scrolling, fits, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "visual": [
+    "product",
+    358,
+    136
+   ],
+   "bin": null,
+   "lit": 0,
+   "camera": [
+    172,
+    129
+   ]
+  }
+ },
+ {
+  "n": "lost answer: reported once",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "n": "10-problem: no scrolling, fits, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "visual": [
+    "map",
+    358,
+    248
+   ],
+   "bin": [
+    24,
+    12
+   ],
+   "tone": "suggested",
+   "lit": 1,
+   "camera": [
+    172,
+    129
+   ]
+  }
+ },
+ {
+  "n": "reload continues at the first remaining item",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "n": "11-one-unit: no scrolling, fits, 44px targets, product shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "visual": [
+    "product",
+    358,
+    229
+   ],
+   "bin": null,
+   "lit": 0,
+   "camera": null
+  }
+ },
+ {
+  "n": "12-finish: no scrolling, fits, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "visual": null,
+   "bin": null,
+   "lit": 0,
+   "camera": null
+  }
+ },
+ {
+  "n": "lost finish answer ends finished",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "n": "one result for each item",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "n": "no page errors",
+  "ok": true,
+  "d": []
+ }
+]

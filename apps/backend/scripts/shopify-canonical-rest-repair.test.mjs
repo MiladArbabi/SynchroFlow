@@ -454,7 +454,7 @@ test(
 
     assert.ok(
       candidate.blockers.includes(
-        'LINE_5001_VARIANT_IDENTITY_MISSING'
+        'LINE_gid://shopify/LineItem/5001_VARIANT_IDENTITY_MISSING'
       )
     );
   }

@@ -1,0 +1,96 @@
+Presence check (barcodeFrame.ts follow), 18 drawn backgrounds and sizes in Chromium. MISS on a line starting GONE means it is still held although taken away (the safe side);
+MISS on any other line means a code still there was judged gone in a single look. Leaving takes four such looks in a row over one second.
+
+size 0.75
+ok   blur 3                   6/6 
+ok   blur 6                   6/6 
+ok   blur 12                  6/6 
+ok   blur 20                  6/6 
+ok   blur 8 drift 60          6/6 
+MISS blur 8 drift 150         4/6 carton@0.75 clutter@0.75
+ok   drifting blurred         6/6 
+ok   pulling back blurred     6/6 
+ok   smear 60                 6/6 
+ok   smear 120                6/6 
+ok   scale .8 blur 6          6/6 
+ok   scale 1.25 blur 6        6/6 
+ok   tilt 12 blur 6           6/6 
+ok   dim 50% blur 6           6/6 
+ok   bright 1.4 blur 6        6/6 
+ok   glare spot               6/6 
+ok   glare whole label        6/6 
+ok   dark                     6/6 
+ok   white out                6/6 
+ok   finger 25%               6/6 
+ok   finger 40%               6/6 
+MISS GONE empty               5/6 clutter@0.75
+MISS GONE empty blur 6        5/6 clutter@0.75
+MISS GONE hand                4/6 white@0.75 dark@0.75
+MISS GONE item back side      4/6 white@0.75 dark@0.75
+MISS GONE other code there    4/6 plain@0.75 white@0.75
+ok   GONE pan to another place 6/6 
+decode ms 190.6
+avg ms 9.9
+
+size 1.2
+ok   blur 3                   6/6 
+ok   blur 6                   6/6 
+ok   blur 12                  6/6 
+ok   blur 20                  6/6 
+ok   blur 8 drift 60          6/6 
+ok   blur 8 drift 150         6/6 
+ok   drifting blurred         6/6 
+ok   pulling back blurred     6/6 
+ok   smear 60                 6/6 
+ok   smear 120                6/6 
+ok   scale .8 blur 6          6/6 
+ok   scale 1.25 blur 6        6/6 
+ok   tilt 12 blur 6           6/6 
+ok   dim 50% blur 6           6/6 
+ok   bright 1.4 blur 6        6/6 
+ok   glare spot               6/6 
+ok   glare whole label        6/6 
+ok   dark                     6/6 
+ok   white out                6/6 
+ok   finger 25%               6/6 
+ok   finger 40%               6/6 
+ok   GONE empty               6/6 
+MISS GONE empty blur 6        5/6 clutter@1.2
+MISS GONE hand                5/6 white@1.2
+MISS GONE item back side      2/6 plain@1.2 white@1.2 carton@1.2 clutter@1.2
+ok   GONE other code there    6/6 
+MISS GONE pan to another place 4/6 shelf@1.2 clutter@1.2
+decode ms 146.7
+avg ms 14.0
+
+size 1.9
+ok   blur 3                   6/6 
+ok   blur 6                   6/6 
+ok   blur 12                  6/6 
+ok   blur 20                  6/6 
+ok   blur 8 drift 60          6/6 
+ok   blur 8 drift 150         6/6 
+ok   pulling back blurred     6/6 
+ok   smear 60                 6/6 
+ok   smear 120                6/6 
+ok   scale .8 blur 6          6/6 
+ok   scale 1.25 blur 6        6/6 
+ok   tilt 12 blur 6           6/6 
+ok   dim 50% blur 6           6/6 
+ok   bright 1.4 blur 6        6/6 
+ok   glare spot               6/6 
+ok   glare whole label        6/6 
+ok   dark                     6/6 
+ok   white out                6/6 
+ok   finger 25%               6/6 
+ok   finger 40%               6/6 
+ok   GONE empty               6/6 
+ok   GONE empty blur 6        6/6 
+MISS GONE hand                5/6 white@1.9
+MISS GONE item back side      1/6 plain@1.9 white@1.9 carton@1.9 shelf@1.9 clutter@1.9
+ok   GONE other code there    6/6 
+MISS GONE pan to another place 5/6 dark@1.9
+decode ms 144.4
+avg ms 25.5
+
+Two different labels in view, separate run of 54 scenes: both seen 39, only one seen 15, none 0. The scanner captures the one it sees. Found while correcting; decoder unchanged.

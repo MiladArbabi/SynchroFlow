@@ -74,6 +74,9 @@ async function pollShopSnapshotJobs(): Promise<void> {
         await withTenant(job.shop_id, async (trx) => {
           const { projectDailyOperationalBrief } = await import('../../projections/dailyOperationalBriefProjection.js');
           await projectDailyOperationalBrief(trx, String(job.shop_id), 0, new Date());
+          // AMD-2: a payment, refund or edit can change paid revenue without a new order event.
+          const { projectRevenueDaily } = await import('../../projections/orderRevenueDailyProjection.js');
+          await projectRevenueDaily(trx, String(job.shop_id), 0, new Date());
         });
 
         await withTenant(job.shop_id, (trx) =>

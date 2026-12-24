@@ -1,4 +1,5 @@
 import type { Knex } from 'knex';
+import { presentTotal } from '../../../services/shopify/shopifyOrderFinancials.service.js';
 
 /**
  * CONSTRAINT METRICS
@@ -79,7 +80,7 @@ export async function computeConstraintMetrics(
         .andWhere('oc.constraint_type', 'customer')
         .andWhere('oc.is_active', true)
     )
-    .sum('o.total_price as customer_blocked')
+    .select(trx.raw(`SUM(${presentTotal()}) AS customer_blocked`))
     .first();
 
   const revenueBlockedCustomer = Number(
@@ -101,7 +102,7 @@ export async function computeConstraintMetrics(
         .andWhere('oc.constraint_type', 'operational')
         .andWhere('oc.is_active', true)
     )
-    .sum('o.total_price as operational_blocked')
+    .select(trx.raw(`SUM(${presentTotal()}) AS operational_blocked`))
     .first();
 
   const revenueBlockedOperational = Number(
@@ -121,7 +122,7 @@ export async function computeConstraintMetrics(
    * answer "how much revenue does this cause touch", which legitimately
    * overlaps. Only their sum was invalid.
    *
-   * Basis is o.total_price: a blocked order cannot ship, so the whole order's
+   * Basis is the order's present total (AMD-2): a blocked order cannot ship, so the whole order's
    * revenue is held. This deliberately differs from revenueBlockedInventory's
    * variant-scoped net_revenue, and makes the total agree with Order Flow's
    * per-order sum, which was already correct.
@@ -137,7 +138,7 @@ export async function computeConstraintMetrics(
         .whereRaw('oc.lasyncro_order_id = o.lasyncro_order_id')
         .andWhere('oc.is_active', true)
     )
-    .sum('o.total_price as blocked_total')
+    .select(trx.raw(`SUM(${presentTotal()}) AS blocked_total`))
     .first();
 
   const blockedRevenueTotal = Number(

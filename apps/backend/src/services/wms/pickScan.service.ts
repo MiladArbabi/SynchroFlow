@@ -1,13 +1,14 @@
 import { pendingShopifyOrderUpdateSql } from '../shopify/orderUpdateReceipt.service.js';
 // apps/backend/src/services/wms/pickScan.service.ts
 import { Knex } from 'knex';
+import type { PhoneContext } from '@lasyncro/backend-core/services/phone-session.service.js';
 import { randomUUID } from 'crypto';
 import { v5 as uuidv5 } from 'uuid';
 import { lineFulfillmentRemovals } from './fulfillmentPhysicalRemoval.service.js';
 import { writeAuditLog } from '../audit/operatorAudit.service.js';
 import { lockLocationHierarchy } from '../inventory/locationHierarchy.service.js';
 import { identifyScan } from './scanIdentification.service.js';
-import { assertPickWriteOwnership, lockPickBatchRow } from './pickAssignment.service.js';
+import { assertPickDevice, assertPickWriteOwnership, lockPickBatchRow } from './pickAssignment.service.js';
 import {
   assertPickScanDestination,
   resolvePickUnits,
@@ -69,6 +70,8 @@ export interface PickScanInput {
   quantityConfirmed: number;
   scannedBy: number;
   shopId: number;
+  /** GH-1392: the phone this scan came from; omitted for a computer. */
+  phone?: PhoneContext;
   /**
    * WEB-PICK-UNIT-01: a single LSU- unit ID (legacy single-unit clients).
    * Treated as lasyncroUnitIds = [id].
@@ -203,6 +206,7 @@ export async function confirmPickScan(
   }
 
   assertPickWriteOwnership(batch, scannedBy, input.pickClaimGeneration);
+  await assertPickDevice(trx, shopId, batch, scannedBy, input.phone);
 
   // SF-PICK-LOCATION-TRUTH-01 — a Pick destination is the warehouse root
   // (product scan, root LSU identity rule) or an active pick bin. Anything

@@ -113,7 +113,7 @@ describe('TopnavbarContent billing usage indicator', () => {
     fireEvent.click(screen.getByText('76%'));
     expect(await screen.findByText('5,700 / 7,500')).toBeInTheDocument();
     expect(screen.getByText('1,800 remaining')).toBeInTheDocument();
-    expect(screen.getByText(/Additional orders after allowance: \$0\.06 each/)).toBeInTheDocument();
+    expect(screen.getByText('Additional processed orders are counted, but not currently charged.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Go to billing →'));
     expect(mockNavigate).toHaveBeenCalledWith('/settings/billing');
@@ -140,7 +140,7 @@ describe('TopnavbarContent billing usage indicator', () => {
     expect(screen.getByText('7,425 / 7,500')).toBeInTheDocument();
     expect(screen.getByText('75 remaining')).toBeInTheDocument();
     expect(screen.queryByText('Included allowance used')).not.toBeInTheDocument();
-    expect(screen.queryByText('Overage active')).not.toBeInTheDocument();
+    expect(screen.queryByText('Above your allowance')).not.toBeInTheDocument();
   });
 
   it('shows exact 100 as included allowance used without overage copy', async () => {
@@ -159,10 +159,10 @@ describe('TopnavbarContent billing usage indicator', () => {
     expect(await screen.findByText('Included allowance used')).toBeInTheDocument();
     expect(screen.getByText('7,500 / 7,500')).toBeInTheDocument();
     expect(screen.getByText('Your included processed-order allowance has been used.')).toBeInTheDocument();
-    expect(screen.getByText('Additional orders: $0.06 each')).toBeInTheDocument();
+    expect(screen.getByText('Additional processed orders are counted, but not currently charged.')).toBeInTheDocument();
     expect(screen.getByText('Processing continues normally.')).toBeInTheDocument();
     expect(screen.queryByText('Approaching your allowance')).not.toBeInTheDocument();
-    expect(screen.queryByText('Overage active')).not.toBeInTheDocument();
+    expect(screen.queryByText('Above your allowance')).not.toBeInTheDocument();
   });
 
   it('shows overage state capped at 100 and remains owner-only', async () => {
@@ -178,10 +178,11 @@ describe('TopnavbarContent billing usage indicator', () => {
     renderTopnav();
 
     fireEvent.click(screen.getByText('100%'));
-    expect(await screen.findByText('Overage active')).toBeInTheDocument();
+    expect(await screen.findByText('Above your allowance')).toBeInTheDocument();
     expect(screen.getByText('7,830 processed orders')).toBeInTheDocument();
     expect(screen.getByText('330 additional')).toBeInTheDocument();
-    expect(screen.getByText('Estimated overage $19.80')).toBeInTheDocument();
+    expect(screen.getByText('Additional processed orders are counted, but not currently charged.')).toBeInTheDocument();
+    expect(screen.queryByText(/overage|\$19\.80/i)).not.toBeInTheDocument();
     expect(screen.queryByText('101%')).not.toBeInTheDocument();
     expect(screen.queryByText('104%')).not.toBeInTheDocument();
 

@@ -141,7 +141,7 @@ describe('D01 — responsive workspace', () => {
 });
 
 describe('D03 — contextual entry', () => {
-  const order = (id: string, extra: Record<string, unknown> = {}) => ({ lasyncro_order_id: id, external_order_id: `#${id}`,
+  const order = (id: string, extra: Record<string, unknown> = {}) => ({ lasyncro_order_id: id, external_order_id: `#${id}`, external_order_name: `#${id}`,
     wms_barcode: null, total_price: 1, currency: 'EUR', warehouse_status: 'picked', packable: true,
     line_items: [{ ...scarf, lasyncro_order_id: id }], ...extra });
   const renderPicker = (orders: unknown[], extra: Record<string, unknown> = {}) => {

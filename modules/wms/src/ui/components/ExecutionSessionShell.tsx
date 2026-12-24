@@ -1,5 +1,5 @@
 // modules/wms/src/ui/components/ExecutionSessionShell.tsx
-import type { ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import { Box, Typography, IconButton } from '@mui/material';
 import { ArrowLeft } from 'lucide-react';
 import { ReceiveFooterButton, receiveMonoSx } from './receive/ReceiveSessionShell';
@@ -13,6 +13,12 @@ import { ReceiveFooterButton, receiveMonoSx } from './receive/ReceiveSessionShel
  * state machine and passes labels, progress tones and callbacks in.
  * One DOM for every viewport.
  */
+
+/**
+ * GH-1392 — an action about the device a session runs on ("Continue on phone"), supplied by the host around the session.
+ * Shown first in the header of whichever session runs inside. Nothing is shown without a provider.
+ */
+export const ExecutionDeviceAction = createContext<ReactNode>(null);
 
 /** 'flagged' marks a stop completed with a reported shortage (Pick). */
 export type ExecutionProgressTone = 'done' | 'flagged' | 'current' | 'idle';
@@ -79,6 +85,7 @@ export function ExecutionSessionShell({
   overlay,
   children,
 }: ExecutionSessionShellProps) {
+  const deviceAction = useContext(ExecutionDeviceAction);
   const hasDesktopMapColumn = Boolean(map && desktopMapLayout);
   const fill = fillViewport && hasDesktopMapColumn;
   return (
@@ -166,6 +173,7 @@ export function ExecutionSessionShell({
           )}
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, justifySelf: 'end', gridColumn: { xs: 2, md: 3 }, gridRow: 1 }}>
+          {deviceAction}
           {headerAccessory}
           {onBack && (
             <IconButton onClick={onBack} aria-label={backAriaLabel} sx={{ width: 44, height: 44 }}>

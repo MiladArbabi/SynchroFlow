@@ -1,6 +1,8 @@
 import type { Knex } from 'knex';
+import type { PhoneContext } from '@lasyncro/backend-core/services/phone-session.service.js';
 import { writeAuditLog } from '../audit/operatorAudit.service.js';
 import { isActionAllowed } from '../permissions/permissionCache.service.js';
+import { releaseTaskDevice, TASK_DEVICE_STATUS, taskDeviceRefusal } from '../phone/taskDeviceLock.service.js';
 
 /**
  * SF-PICK-ASSIGN-01 — Pick ownership transitions.
@@ -42,7 +44,9 @@ export type PickOwnershipErrorCode =
   | 'PICK_GENERATION_STALE'
   | 'PICK_CUSTODY_ACK_REQUIRED'
   | 'PICK_CUSTODY_ACK_NOT_REQUIRED'
-  | 'INVALID_PICK_ASSIGNEE';
+  | 'INVALID_PICK_ASSIGNEE'
+  // GH-1392: another device is working on the batch.
+  | keyof typeof TASK_DEVICE_STATUS;
 
 const STATUS_BY_CODE: Record<PickOwnershipErrorCode, number> = {
   PICK_BATCH_NOT_FOUND: 404,
@@ -58,6 +62,7 @@ const STATUS_BY_CODE: Record<PickOwnershipErrorCode, number> = {
   PICK_CUSTODY_ACK_REQUIRED: 409,
   PICK_CUSTODY_ACK_NOT_REQUIRED: 409,
   INVALID_PICK_ASSIGNEE: 400,
+  ...TASK_DEVICE_STATUS,
 };
 
 const DEFAULT_MESSAGE: Record<PickOwnershipErrorCode, string> = {
@@ -74,6 +79,9 @@ const DEFAULT_MESSAGE: Record<PickOwnershipErrorCode, string> = {
   PICK_CUSTODY_ACK_REQUIRED: 'Confirm you have the picked items before continuing',
   PICK_CUSTODY_ACK_NOT_REQUIRED: 'No custody acknowledgement is pending for this batch',
   INVALID_PICK_ASSIGNEE: 'INVALID_PICK_ASSIGNEE',
+  TASK_ON_PHONE: 'This batch is being picked on a phone. Continue on the computer to take it back',
+  PHONE_TASK_NOT_ACTIVE: 'This phone is not working on this batch',
+  PHONE_SESSION_ENDED: 'This phone session has ended',
 };
 
 export class PickOwnershipError extends Error {
@@ -267,6 +275,18 @@ export function assertPickWriteOwnership(
   if ((options.requireCustodyAck ?? true) && batch.pick_custody_ack_required) {
     throw new PickOwnershipError('PICK_CUSTODY_ACK_REQUIRED');
   }
+}
+
+/** GH-1392: only the device in charge of the batch may write. Call after the fence above, under the same lock. */
+export async function assertPickDevice(
+  trx: Knex.Transaction,
+  shopId: number,
+  batch: Pick<LockedPickBatch, 'pick_batch_id'>,
+  userId: number,
+  phone?: PhoneContext
+): Promise<void> {
+  const refusal = await taskDeviceRefusal(trx, { shopId, taskType: 'pick', taskId: batch.pick_batch_id, userId }, phone);
+  if (refusal) throw new PickOwnershipError(refusal);
 }
 
 export type ClaimPickBatchResult = {
@@ -496,6 +516,7 @@ export async function claimPickBatch(
       .returning(['pick_claim_generation']);
     if (!taken) throw new PickOwnershipError('PICK_ALREADY_CLAIMED');
 
+    await releaseTaskDevice(trx, { shopId, taskType: 'pick', taskId: batch.pick_batch_id }, 'owner_changed');
     await resolvePreviousOwnerIdleAlert(trx, shopId, batchId, previousOwner);
     await writeAuditLog(trx, {
       shopId,
@@ -650,12 +671,13 @@ export async function assignPickBatch(
 /** Explicit tote/custody acknowledgement by the replacement operator. */
 export async function acknowledgePickCustody(
   trx: Knex.Transaction,
-  input: { shopId: number; batchId: string; userId: number; generation: unknown }
+  input: { shopId: number; batchId: string; userId: number; generation: unknown; phone?: PhoneContext }
 ): Promise<{ pick_batch_id: string; units_picked: number }> {
   const { shopId, batchId, userId, generation } = input;
   const batch = await lockPickBatch(trx, shopId, batchId);
   if (!batch) throw new PickOwnershipError('PICK_BATCH_NOT_FOUND');
   assertPickWriteOwnership(batch, userId, generation, { requireCustodyAck: false });
+  await assertPickDevice(trx, shopId, batch, userId, input.phone);
   if (!batch.pick_custody_ack_required) throw new PickOwnershipError('PICK_CUSTODY_ACK_NOT_REQUIRED');
 
   const updated = await trx('pick_batches')

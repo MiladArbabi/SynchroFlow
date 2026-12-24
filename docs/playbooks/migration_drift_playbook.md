@@ -93,13 +93,32 @@ fly proxy 5434:5432 -a synchroflow-db
 # 2. Dump real prod through the tunnel
 pg_dump "postgresql://<user>:<pass>@localhost:5434/synchroflow" -F c -f /tmp/prod_snapshot.dump
 
-# 3. Create the scratch DB and restore into it
+# 3. Create the scratch DB and restore into it, keeping owners and grants
 PGPASSWORD=sf_pass psql -h localhost -p 5432 -U sf_user -d postgres -c "DROP DATABASE IF EXISTS prod_scratch;"
 PGPASSWORD=sf_pass psql -h localhost -p 5432 -U sf_user -d postgres -c "CREATE DATABASE prod_scratch;"
-PGPASSWORD=sf_pass pg_restore -h localhost -p 5432 -U sf_user -d prod_scratch --no-owner --no-privileges /tmp/prod_snapshot.dump
+PGPASSWORD=sf_pass pg_restore -h localhost -p 5432 -U sf_user -d prod_scratch /tmp/prod_snapshot.dump
+
+# 4. Restore the two privileges that a dump does not carry
+PGPASSWORD=sf_pass psql -h localhost -p 5432 -U sf_user -d prod_scratch -v ON_ERROR_STOP=1 \
+  -c "REVOKE TEMPORARY ON DATABASE prod_scratch FROM PUBLIC;" \
+  -c "GRANT EXECUTE ON FUNCTION public.privacy_erasure_active(text) TO PUBLIC;"
 ```
 
-> A `pg_restore: error: ... unrecognized configuration parameter "transaction_timeout"` is expected and harmless if your local Postgres is an older major version than prod (e.g. local 16 vs prod 17). It's one preamble `SET` statement, not real data. Always verify the restore actually landed by comparing row counts / table lists against real prod directly afterward — don't just trust "no fatal error."
+**Requirements (corrected 2026-12-24).** The migration runner checks owners and grants before it applies anything, so a copy without them is refused:
+
+- **Use the production major version (PostgreSQL 17).**
+- **Create the roles before restoring:** `sf_app`, `sf_privacy_executor`, `sf_shopify_reconnect_executor`, `sf_shopify_reconnect_owner`, and the role that owns the objects
+  in production. If that owner has another name locally, create it too.
+- **Never use `--no-owner` or `--no-privileges`.** The runner then stops with `RECONNECT_FINALIZER_ACL_INVALID`.
+- **Do not skip step 4.** A dump omits a grant that equals the PostgreSQL default, but 0266 requires it to be explicit (`PRIVACY_DEFINER_HELPER_INVALID`).
+- **Run the migrations** with the two URLs in "Scratch migration role contract" below, then run them again: the second run must change nothing. Record how long each one
+  takes, because locks on production volumes last that long.
+- **If a migration fails part-way in production, correct it forward.** Each one commits separately, before the new runtime is deployed. 0288 and 0290 refuse a rollback once used.
+- **The dump holds customer data.** Keep it off shared storage and out of the repository, and delete the dump and the scratch database after the rehearsal.
+
+Tested on a disposable PostgreSQL 17.8 with an empty database at 0284, where 0285 to 0292 then applied. Not yet tested with a production dump.
+
+> A `pg_restore: error: ... unrecognized configuration parameter "transaction_timeout"` means your local Postgres is an older major version than prod (e.g. local 16 vs prod 17). Restore into PostgreSQL 17 instead. Always verify the restore actually landed by comparing row counts / table lists against real prod directly afterward — don't just trust "no fatal error."
 
 ### The required rehearsal order for every migration, no exceptions
 1. Write the migration.

@@ -19,7 +19,7 @@ searchAliases:
   - "receive inventory"
   - "PO receiving"
 order: 2
-lastReviewed: "2026-08-17"
+lastReviewed: "2026-12-23"
 relatedArticles:
   - "/help/receiving/understand-the-receiving-workflow"
   - "/help/receiving/handle-shortages-and-receiving-exceptions"
@@ -60,6 +60,20 @@ Scan each unit.
 LaSyncro matches the barcode against the products on the purchase order and increases the count for the matching line.
 
 When the scanned quantity reaches the expected quantity, the line can be confirmed as fully received.
+
+## Products without a barcode
+
+Count the good units and confirm the line. LaSyncro then asks for a product code:
+
+1. select **Print product code**. You get two copies of the same `LSP-` code;
+2. put one copy on the product's box or bin, and one at the packing table;
+3. select **Product code is in place**.
+
+You do not need a label on every unit. Stow, Pick and Pack use the product code and a count.
+
+If you want to track each unit separately, select **Label each unit instead**.
+
+Units held as damaged always need their own label. LaSyncro asks for those labels after you confirm the product code.
 
 ## If a barcode does not match
 

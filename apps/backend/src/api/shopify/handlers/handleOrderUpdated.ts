@@ -27,6 +27,9 @@ import {
   reconcileShopifyOrderAmendment,
   applyUnallocatedAmendmentLines,
 } from '../../../services/shopify/shopifyOrderAmendment.service.js';
+import { recordOrderFinancials } from '../../../services/shopify/shopifyOrderFinancials.service.js';
+import { recordShopifyOrderName } from '../../../services/orders/orderReference.js';
+import { enqueueShopSnapshotJob } from '../../../services/shop-snapshot/enqueueShopSnapshotJob.js';
 import {
   recordAfterCutoffFollowUp,
 } from '../../../services/shopify/shopifyOrderFollowUp.service.js';
@@ -189,10 +192,16 @@ export async function applyOrderUpdate(
     .where({ shop_id: shopId, platform: 'shopify', external_order_id: match[1] })
     .first('lasyncro_order_id') : null;
   if (identity) {
+    await recordShopifyOrderName(trx, { shopId, externalOrderId: match![1], name: source.snapshot.name });
     await recordDeliveryCommitment(trx, {
       shopId, orderId: identity.lasyncro_order_id, commitment: commitmentFromGraphqlSnapshot(source.snapshot),
       sourceKind: 'graphql_snapshot', sourceUpdatedAt: source.snapshot.updatedAt,
     });
+    // AMD-2: every accepted update refreshes the present figures, whatever became of the amendment.
+    const financials = await recordOrderFinancials(trx, {
+      shopId, orderId: identity.lasyncro_order_id, source: source.snapshot, sourceUpdatedAt: source.snapshot.updatedAt,
+    });
+    if (financials === 'recorded') await enqueueShopSnapshotJob(trx, shopId);
   }
   return outcome;
 }

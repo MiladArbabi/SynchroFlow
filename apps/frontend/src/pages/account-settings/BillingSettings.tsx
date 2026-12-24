@@ -57,7 +57,7 @@ const PLAN_FEATURES: Record<string, string[]> = {
   ],
   core: [
     'Everything in Starter',
-    'Processed-order allowance with automatic overage',
+    'Processed-order allowance',
     '3 non-owner seats',
     '1 location',
     '90-day history',
@@ -66,7 +66,7 @@ const PLAN_FEATURES: Record<string, string[]> = {
   ],
   growth: [
     'Everything in Core',
-    'Higher processed-order allowance with automatic overage',
+    'Higher processed-order allowance',
     '10 non-owner seats',
     '3 locations',
     '365-day history',
@@ -143,10 +143,6 @@ function fmtDate(dateStr: string): string {
 
 function fmtShortDate(dateStr: string): string {
   return new Date(dateStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-}
-
-function formatCents(cents: number): string {
-  return `$${(cents / 100).toFixed(2)}`;
 }
 
 // ─────────────────────────────────────────────
@@ -976,17 +972,14 @@ const BillingSettingsContent: React.FC = () => {
               {usage.included_allowance > 0 && (
                 <Box sx={{ display: 'grid', gap: 1.25 }}>
                   <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
-                    {usage.remaining_included.toLocaleString('en-US')} included processed orders remaining before overage.
+                    {usage.remaining_included.toLocaleString('en-US')} included processed orders remaining.
                   </Typography>
                   <Divider />
                   <Typography sx={{ fontSize: 13, fontWeight: 600, color: 'text.primary' }}>
-                    Overage billing
+                    Additional orders
                   </Typography>
                   <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
-                    Automatic
-                    {usage.overage_rate_cents != null
-                      ? ` · ${formatCents(usage.overage_rate_cents)} per additional processed order`
-                      : ''}
+                    Additional processed orders are counted, but not currently charged.
                   </Typography>
                   <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
                     Processing continues normally after your included allowance is used.
@@ -1001,9 +994,6 @@ const BillingSettingsContent: React.FC = () => {
                       </Typography>
                       <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
                         Additional: {usage.overage_units.toLocaleString('en-US')}
-                      </Typography>
-                      <Typography sx={{ fontSize: 12, fontWeight: 600, color: 'text.primary' }}>
-                        Estimated overage: {formatCents(usage.estimated_overage_cents)}
                       </Typography>
                     </Box>
                   )}

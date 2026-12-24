@@ -5,6 +5,7 @@ import { axiosInstance } from 'api/axiosConfig';
 export interface ReturnScanResult {
   lasyncroOrderId: string;
   externalOrderId: string | null;
+  externalOrderName?: string | null;
   resolutionMethod: 'lso' | 'lsu';
   /**
    * null only when `ambiguous` is true: this order has several expected packages coming back from the

@@ -1,0 +1,422 @@
+Running one project: frontend
+FAIL frontend tests/unit/ui/phone/phone-scanner-1392.test.tsx (13.881 s)
+  ● the scanning frame (CAM-6) › a barcode in the frame but not under the mark is not read; the worker is told to aim
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "AAA111",
+    + ]
+
+      143 |     camera.show({ value: 'AAA111', y: 265 });
+      144 |     await run(1200);
+    > 145 |     expect(read()).toEqual([]);
+          |                    ^
+      146 |     expect(status()).toHaveTextContent('Aim at one barcode.');
+      147 |     camera.show('AAA111');
+      148 |     await run(600);
+
+      at Object.toEqual (tests/unit/ui/phone/phone-scanner-1392.test.tsx:145:20)
+
+  ● the scanning frame (CAM-6) › a barcode outside the frame is not read and does not disturb the one under the mark
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "BBB222",
+    + ]
+
+      156 |     camera.show(outside);
+      157 |     await run(1200);
+    > 158 |     expect(read()).toEqual([]);
+          |                    ^
+      159 |     expect(status()).toBeEmptyDOMElement();
+      160 |     camera.show(outside, 'AAA111');
+      161 |     await run(600);
+
+      at Object.toEqual (tests/unit/ui/phone/phone-scanner-1392.test.tsx:158:20)
+
+  ● the scanning frame (CAM-6) › the frame drawn is the area scanned, for a wide camera picture
+
+    TypeError: (0 , _barcodeFrame.targetIn) is not a function
+
+      169 |   ])('the frame drawn is the area scanned, for a %s camera picture', async (_shape, width, height, area) => {
+      170 |     await open();
+    > 171 |     const scanned = targetIn({ width, height }, SCAN_FRAME);
+          |                             ^
+      172 |     (Object.keys(area) as Array<keyof typeof area>).forEach(side => expect(scanned[side]).toBeCloseTo(area[side], 3));
+      173 |     // The preview shows the middle of the picture at 4:3, so the frame is drawn as shares of that.
+      174 |     const shown = { width: Math.min(width, height * 4 / 3), height: Math.min(width, height * 4 / 3) * 3 / 4 };
+
+      at tests/unit/ui/phone/phone-scanner-1392.test.tsx:171:29
+
+  ● the scanning frame (CAM-6) › the frame drawn is the area scanned, for a tall camera picture
+
+    TypeError: (0 , _barcodeFrame.targetIn) is not a function
+
+      169 |   ])('the frame drawn is the area scanned, for a %s camera picture', async (_shape, width, height, area) => {
+      170 |     await open();
+    > 171 |     const scanned = targetIn({ width, height }, SCAN_FRAME);
+          |                             ^
+      172 |     (Object.keys(area) as Array<keyof typeof area>).forEach(side => expect(scanned[side]).toBeCloseTo(area[side], 3));
+      173 |     // The preview shows the middle of the picture at 4:3, so the frame is drawn as shares of that.
+      174 |     const shown = { width: Math.min(width, height * 4 / 3), height: Math.min(width, height * 4 / 3) * 3 / 4 };
+
+      at tests/unit/ui/phone/phone-scanner-1392.test.tsx:171:29
+
+  ● the scanning frame (CAM-6) › the frame drawn is the area scanned, for a the preview's own camera picture
+
+    TypeError: (0 , _barcodeFrame.targetIn) is not a function
+
+      169 |   ])('the frame drawn is the area scanned, for a %s camera picture', async (_shape, width, height, area) => {
+      170 |     await open();
+    > 171 |     const scanned = targetIn({ width, height }, SCAN_FRAME);
+          |                             ^
+      172 |     (Object.keys(area) as Array<keyof typeof area>).forEach(side => expect(scanned[side]).toBeCloseTo(area[side], 3));
+      173 |     // The preview shows the middle of the picture at 4:3, so the frame is drawn as shares of that.
+      174 |     const shown = { width: Math.min(width, height * 4 / 3), height: Math.min(width, height * 4 / 3) * 3 / 4 };
+
+      at tests/unit/ui/phone/phone-scanner-1392.test.tsx:171:29
+
+  ● two barcodes are never taken for one (CAM-6) › side by side: nothing is read until the worker moves in on one
+
+    expect(element).toHaveTextContent()
+
+    Expected element to have text content:
+      Aim at one barcode.
+    Received:
+      Show one barcode at a time
+
+      206 |     await run(2000);
+      207 |     expect(read()).toEqual([]);
+    > 208 |     expect(status()).toHaveTextContent('Aim at one barcode.');
+          |                      ^
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+      211 |     expect(read()).toEqual([movedIn.value]);
+
+      at toHaveTextContent (tests/unit/ui/phone/phone-scanner-1392.test.tsx:208:22)
+
+  ● two barcodes are never taken for one (CAM-6) › one above the other: nothing is read until the worker moves in on one
+
+    expect(element).toHaveTextContent()
+
+    Expected element to have text content:
+      Aim at one barcode.
+    Received:
+      Show one barcode at a time
+
+      206 |     await run(2000);
+      207 |     expect(read()).toEqual([]);
+    > 208 |     expect(status()).toHaveTextContent('Aim at one barcode.');
+          |                      ^
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+      211 |     expect(read()).toEqual([movedIn.value]);
+
+      at toHaveTextContent (tests/unit/ui/phone/phone-scanner-1392.test.tsx:208:22)
+
+  ● two barcodes are never taken for one (CAM-6) › with one under the mark: nothing is read until the worker moves in on one
+
+    expect(element).toHaveTextContent()
+
+    Expected element to have text content:
+      Aim at one barcode.
+    Received:
+      Show one barcode at a time
+
+      206 |     await run(2000);
+      207 |     expect(read()).toEqual([]);
+    > 208 |     expect(status()).toHaveTextContent('Aim at one barcode.');
+          |                      ^
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+      211 |     expect(read()).toEqual([movedIn.value]);
+
+      at toHaveTextContent (tests/unit/ui/phone/phone-scanner-1392.test.tsx:208:22)
+
+  ● two barcodes are never taken for one (CAM-6) › on a mid-grey surface: nothing is read until the worker moves in on one
+
+    expect(element).toHaveTextContent()
+
+    Expected element to have text content:
+      Aim at one barcode.
+    Received:
+      Show one barcode at a time
+
+      206 |     await run(2000);
+      207 |     expect(read()).toEqual([]);
+    > 208 |     expect(status()).toHaveTextContent('Aim at one barcode.');
+          |                      ^
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+      211 |     expect(read()).toEqual([movedIn.value]);
+
+      at toHaveTextContent (tests/unit/ui/phone/phone-scanner-1392.test.tsx:208:22)
+
+  ● two barcodes are never taken for one (CAM-6) › on a mid-grey surface, close together: nothing is read until the worker moves in on one
+
+    expect(element).toHaveTextContent()
+
+    Expected element to have text content:
+      Aim at one barcode.
+    Received:
+      Show one barcode at a time
+
+      206 |     await run(2000);
+      207 |     expect(read()).toEqual([]);
+    > 208 |     expect(status()).toHaveTextContent('Aim at one barcode.');
+          |                      ^
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+      211 |     expect(read()).toEqual([movedIn.value]);
+
+      at toHaveTextContent (tests/unit/ui/phone/phone-scanner-1392.test.tsx:208:22)
+
+  ● two barcodes are never taken for one (CAM-6) › on a dim surface: nothing is read until the worker moves in on one
+
+    expect(element).toHaveTextContent()
+
+    Expected element to have text content:
+      Aim at one barcode.
+    Received:
+      Show one barcode at a time
+
+      206 |     await run(2000);
+      207 |     expect(read()).toEqual([]);
+    > 208 |     expect(status()).toHaveTextContent('Aim at one barcode.');
+          |                      ^
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+      211 |     expect(read()).toEqual([movedIn.value]);
+
+      at toHaveTextContent (tests/unit/ui/phone/phone-scanner-1392.test.tsx:208:22)
+
+  ● two barcodes are never taken for one (CAM-6) › on a dark surface: nothing is read until the worker moves in on one
+
+    expect(element).toHaveTextContent()
+
+    Expected element to have text content:
+      Aim at one barcode.
+    Received:
+      Show one barcode at a time
+
+      206 |     await run(2000);
+      207 |     expect(read()).toEqual([]);
+    > 208 |     expect(status()).toHaveTextContent('Aim at one barcode.');
+          |                      ^
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+      211 |     expect(read()).toEqual([movedIn.value]);
+
+      at toHaveTextContent (tests/unit/ui/phone/phone-scanner-1392.test.tsx:208:22)
+
+  ● two barcodes are never taken for one (CAM-6) › on a carton with a strip of tape between them: nothing is read until the worker moves in on one
+
+    expect(element).toHaveTextContent()
+
+    Expected element to have text content:
+      Aim at one barcode.
+    Received:
+      Show one barcode at a time
+
+      206 |     await run(2000);
+      207 |     expect(read()).toEqual([]);
+    > 208 |     expect(status()).toHaveTextContent('Aim at one barcode.');
+          |                      ^
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+      211 |     expect(read()).toEqual([movedIn.value]);
+
+      at toHaveTextContent (tests/unit/ui/phone/phone-scanner-1392.test.tsx:208:22)
+
+  ● two barcodes are never taken for one (CAM-6) › small, on a mid-grey surface: nothing is read until the worker moves in on one
+
+    expect(element).toHaveTextContent()
+
+    Expected element to have text content:
+      Aim at one barcode.
+    Received:
+      Show one barcode at a time
+
+      206 |     await run(2000);
+      207 |     expect(read()).toEqual([]);
+    > 208 |     expect(status()).toHaveTextContent('Aim at one barcode.');
+          |                      ^
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+      211 |     expect(read()).toEqual([movedIn.value]);
+
+      at toHaveTextContent (tests/unit/ui/phone/phone-scanner-1392.test.tsx:208:22)
+
+  ● two barcodes are never taken for one (CAM-6) › large, one above the other: nothing is read until the worker moves in on one
+
+    expect(element).toHaveTextContent()
+
+    Expected element to have text content:
+      Aim at one barcode.
+    Received:
+      Show one barcode at a time
+
+      206 |     await run(2000);
+      207 |     expect(read()).toEqual([]);
+    > 208 |     expect(status()).toHaveTextContent('Aim at one barcode.');
+          |                      ^
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+      211 |     expect(read()).toEqual([movedIn.value]);
+
+      at toHaveTextContent (tests/unit/ui/phone/phone-scanner-1392.test.tsx:208:22)
+
+  ● two barcodes are never taken for one (CAM-6) › with one turned on its side: nothing is read until the worker moves in on one
+
+    expect(element).toHaveTextContent()
+
+    Expected element to have text content:
+      Aim at one barcode.
+    Received:
+      Show one barcode at a time
+
+      206 |     await run(2000);
+      207 |     expect(read()).toEqual([]);
+    > 208 |     expect(status()).toHaveTextContent('Aim at one barcode.');
+          |                      ^
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+      211 |     expect(read()).toEqual([movedIn.value]);
+
+      at toHaveTextContent (tests/unit/ui/phone/phone-scanner-1392.test.tsx:208:22)
+
+  ● two barcodes are never taken for one (CAM-6) › one of the two that can no longer be read still counts: side by side, the first covered
+
+    expect(element).toHaveTextContent()
+
+    Expected element to have text content:
+      Aim at one barcode.
+    Received:
+      Show one barcode at a time
+
+      220 |     camera.show(...codes);
+      221 |     await run(450);
+    > 222 |     expect(status()).toHaveTextContent('Aim at one barcode.');
+          |                      ^
+      223 |     camera.show(...codes.map((code, index) => ({ ...code, smudged: index === covered })));
+      224 |     await run(4000);
+      225 |     expect(read()).toEqual([]);
+
+      at toHaveTextContent (tests/unit/ui/phone/phone-scanner-1392.test.tsx:222:22)
+
+  ● two barcodes are never taken for one (CAM-6) › one of the two that can no longer be read still counts: side by side, the second covered
+
+    expect(element).toHaveTextContent()
+
+    Expected element to have text content:
+      Aim at one barcode.
+    Received:
+      Show one barcode at a time
+
+      220 |     camera.show(...codes);
+      221 |     await run(450);
+    > 222 |     expect(status()).toHaveTextContent('Aim at one barcode.');
+          |                      ^
+      223 |     camera.show(...codes.map((code, index) => ({ ...code, smudged: index === covered })));
+      224 |     await run(4000);
+      225 |     expect(read()).toEqual([]);
+
+      at toHaveTextContent (tests/unit/ui/phone/phone-scanner-1392.test.tsx:222:22)
+
+  ● two barcodes are never taken for one (CAM-6) › one of the two that can no longer be read still counts: the one under the mark covered
+
+    expect(element).toHaveTextContent()
+
+    Expected element to have text content:
+      Aim at one barcode.
+    Received:
+      Show one barcode at a time
+
+      220 |     camera.show(...codes);
+      221 |     await run(450);
+    > 222 |     expect(status()).toHaveTextContent('Aim at one barcode.');
+          |                      ^
+      223 |     camera.show(...codes.map((code, index) => ({ ...code, smudged: index === covered })));
+      224 |     await run(4000);
+      225 |     expect(read()).toEqual([]);
+
+      at toHaveTextContent (tests/unit/ui/phone/phone-scanner-1392.test.tsx:222:22)
+
+  ● two barcodes are never taken for one (CAM-6) › one of the two that can no longer be read still counts: the one beside the mark covered
+
+    expect(element).toHaveTextContent()
+
+    Expected element to have text content:
+      Aim at one barcode.
+    Received:
+      Show one barcode at a time
+
+      220 |     camera.show(...codes);
+      221 |     await run(450);
+    > 222 |     expect(status()).toHaveTextContent('Aim at one barcode.');
+          |                      ^
+      223 |     camera.show(...codes.map((code, index) => ({ ...code, smudged: index === covered })));
+      224 |     await run(4000);
+      225 |     expect(read()).toEqual([]);
+
+      at toHaveTextContent (tests/unit/ui/phone/phone-scanner-1392.test.tsx:222:22)
+
+  ● two barcodes are never taken for one (CAM-6) › taking the other away with the phone held still does not release; moving in does
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "AAA111",
+    + ]
+
+      237 |     camera.show(marked[0]);
+      238 |     await run(6000);
+    > 239 |     expect(read()).toEqual([]);
+          |                    ^
+      240 |     expect(status()).toHaveTextContent('Move closer or type.');
+      241 |     camera.show(closer('AAA111'));
+      242 |     await run(600);
+
+      at Object.toEqual (tests/unit/ui/phone/phone-scanner-1392.test.tsx:239:20)
+
+  ● two barcodes are never taken for one (CAM-6) › a third barcode does not get past an unresolved pair by being different, only by its position
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "CCC333",
+    + ]
+
+      250 |     camera.show({ value: 'CCC333', module: 1 });
+      251 |     await run(4000);
+    > 252 |     expect(read()).toEqual([]);
+          |                    ^
+      253 |     expect(status()).toHaveTextContent('Move closer or type.');
+      254 |     camera.show({ value: 'CCC333', module: 3 });
+      255 |     await run(600);
+
+      at Object.toEqual (tests/unit/ui/phone/phone-scanner-1392.test.tsx:252:20)
+
+Test Suites: 1 failed, 1 total
+Tests:       22 failed, 28 skipped, 1 passed, 51 total
+Snapshots:   0 total
+Time:        14.407 s, estimated 96 s
+Ran all test suites matching phone-scanner-1392 with tests matching "scanning frame|never taken for one".

@@ -42,7 +42,7 @@ const freshTab = (): Helper => {
   return helper;
 };
 const PACKED = [
-  { lasyncro_order_id: 'order-pk1', external_order_id: '#1001', packed_at: '2026-11-24T10:00:00Z' },
+  { lasyncro_order_id: 'order-pk1', external_order_id: '#1001', external_order_name: '#1001', packed_at: '2026-11-24T10:00:00Z' },
   { lasyncro_order_id: 'order-pk2', external_order_id: null, packed_at: '2026-11-24T11:00:00Z' },
 ];
 const openList = () => fireEvent.click(screen.getByRole('button', { name: 'Packed orders · Reprint invoice' }));

@@ -25,6 +25,7 @@ import { generateCode128Png } from '../shared/barcodeGenerator.js';
 export interface InvoiceOrder {
   lasyncro_order_id: string;
   external_order_id: string;
+  external_order_name?: string | null;
   wms_barcode: string;
   total_price: number;
   currency: string;
@@ -98,6 +99,13 @@ function drawText(
   page.drawText(String(text ?? ''), { x, y, size, font, color });
 }
 
+/** The standard PDF fonts cover Latin-1 only; a custom order prefix outside it must not fail the invoice. */
+function printable(text: string, font: PDFFont): string {
+  return Array.from(text, (char) => {
+    try { font.encodeText(char); return char; } catch { return '?'; }
+  }).join('');
+}
+
 function truncate(text: string, maxLen: number): string {
   return text.length > maxLen ? text.slice(0, maxLen - 1) + '…' : text;
 }
@@ -163,7 +171,8 @@ export async function generateInvoicePdf(
   const orderDate = order.order_created_at
     ? new Date(order.order_created_at).toLocaleDateString('en-GB')
     : '';
-  drawText(page, `Order #${order.external_order_id}`, MARGIN, y, fontBold, 10);
+  drawText(page, `Order ${printable(order.external_order_name ?? `ID ${order.external_order_id}`, fontBold)}`,
+    MARGIN, y, fontBold, 10);
   drawText(page, orderDate, MARGIN, y - 14, fontRegular, 8, GREY);
 
   // Barcode

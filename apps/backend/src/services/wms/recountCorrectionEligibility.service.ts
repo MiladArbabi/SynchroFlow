@@ -1,6 +1,8 @@
 // apps/backend/src/services/wms/recountCorrectionEligibility.service.ts
 import type { Knex } from 'knex';
 
+import { withheldAt } from './fulfillmentStockEvidence.service.js';
+
 /**
  * SF-SCAN-ACT-01 RC04-A — recount correction eligibility.
  *
@@ -305,7 +307,9 @@ export interface CustodyEvidenceOptions {
 /**
  * Stow (variant-wide, Free Stow quantityRestrictions), Pick reservation at the
  * bin, and open Problem Center work for the variant. Escalations raised from
- * this same task are part of this review, not competing custody.
+ * this same task are part of this review, not competing custody. Neither are
+ * fulfillment reviews and the units they withhold (D6): the count is what they
+ * wait for. Every other incident and reservation keeps blocking.
  */
 export async function readCustodyEvidence(
   trx: Knex.Transaction,
@@ -322,7 +326,8 @@ export async function readCustodyEvidence(
     .first('reserved_quantity', 'committed_quantity');
   const problem = trx('problem_center_tasks')
     .where({ shop_id: shopId, lasyncro_variant_id: line.lasyncro_variant_id })
-    .whereIn('status', ['open', 'investigating']);
+    .whereIn('status', ['open', 'investigating'])
+    .whereNot('source', 'reconciliation');
   if (sameTaskLineIds.length > 0) {
     problem.whereNot((q) => q.where('source', 'count').whereIn('source_exception_id', [...sameTaskLineIds]));
   }
@@ -354,7 +359,8 @@ export async function readCustodyEvidence(
   const open: any = await problem.count({ n: '*' }).first();
   return {
     activeStowTasks: Number(stow?.n ?? 0),
-    reserved: Number(truth?.reserved_quantity ?? 0),
+    reserved: Math.max(0, Number(truth?.reserved_quantity ?? 0)
+      - await withheldAt(trx, shopId, line.lasyncro_variant_id, line.location_code)),
     committed: Number(truth?.committed_quantity ?? 0),
     openProblemTasks: Number(open?.n ?? 0),
   };

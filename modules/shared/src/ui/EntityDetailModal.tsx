@@ -62,6 +62,8 @@ export interface EntityDetailModalProps {
   maxWidth?: 'md' | 'lg' | 'xl';
   /** Compact framing for short contextual history surfaces. */
   compact?: boolean;
+  /** 'bottom' is a sheet across the foot of a phone, for one hand. Default: a centred window. */
+  placement?: 'center' | 'bottom';
   /**
    * PARENT NAVIGATION (BATCH-DETAIL-HANDOFF-01)
    * --------------------------------------------
@@ -90,10 +92,12 @@ export function EntityDetailModal({
   footerActions,
   maxWidth = 'lg',
   compact = false,
+  placement = 'center',
   parentNavigation,
 }: EntityDetailModalProps) {
   const titleId = useId();
   const open = entityId !== null;
+  const sheet = placement === 'bottom';
 
   return (
     <Dialog
@@ -102,6 +106,7 @@ export function EntityDetailModal({
       aria-labelledby={titleId}
       fullWidth
       maxWidth={maxWidth}
+      sx={sheet ? { '& .MuiDialog-container': { alignItems: 'flex-end' } } : undefined}
       PaperProps={{
         sx: {
           bgcolor: 'var(--surface)',
@@ -109,6 +114,7 @@ export function EntityDetailModal({
           borderRadius: '14px',
           backgroundImage: 'none',
           maxHeight: compact ? '72vh' : undefined,
+          ...(sheet && { m: 0, width: '100%', maxWidth: '100%', maxHeight: 'calc(100% - 48px)', borderWidth: '1px 0 0', borderRadius: '18px 18px 0 0' }),
         },
       }}
     >
@@ -132,6 +138,7 @@ export function EntityDetailModal({
           pb: compact ? 1 : 2,
           bgcolor: 'var(--bg-3)',
           borderBottom: '1px solid var(--rule)',
+          ...(sheet && { alignItems: 'center', flexShrink: 0, pl: 2.5, pr: 1.5, pt: 1.5, pb: 0.5, bgcolor: 'transparent', borderBottom: 0 }),
         }}
       >
         <Box sx={{ minWidth: 0 }}>
@@ -167,7 +174,7 @@ export function EntityDetailModal({
           )}
           <Typography
             id={titleId}
-            sx={{ fontSize: 18, fontWeight: 500, color: 'var(--ink)', lineHeight: 1.2 }}
+            sx={{ fontSize: 18, fontWeight: 500, color: 'var(--ink)', lineHeight: 1.2, ...(sheet && { fontSize: 22, overflowWrap: 'anywhere' }) }}
           >
             {title}
           </Typography>
@@ -184,7 +191,7 @@ export function EntityDetailModal({
             onClick={onClose}
             size="small"
             // WS-UX-01 S5 — touch target on coarse pointers; fine pointers keep 28px.
-            sx={{ color: 'var(--ink-4)', '@media (pointer: coarse)': { width: 44, height: 44 } }}
+            sx={{ color: 'var(--ink-4)', '@media (pointer: coarse)': { width: 44, height: 44 }, ...(sheet && { width: 48, height: 48, color: 'var(--ink-2)' }) }}
           >
             <X size={18} />
           </IconButton>
@@ -192,7 +199,8 @@ export function EntityDetailModal({
       </Box>
 
       {/* BODY */}
-      <DialogContent sx={{ p: compact ? 2 : 3 }}>
+      <DialogContent tabIndex={sheet ? 0 : undefined} sx={{ p: compact ? 2 : 3, ...(sheet && { px: 2.5, pt: 0.5, pb: footerActions ? 1.5 : 'max(24px, env(safe-area-inset-bottom, 0px))',
+        '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '-2px' } }) }}>
         {isLoading && (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
             <CircularProgress size={28} sx={{ color: 'var(--accent-text)' }} />
@@ -233,6 +241,7 @@ export function EntityDetailModal({
             py: compact ? 1 : 2,
             bgcolor: 'var(--bg-3)',
             borderTop: '1px solid var(--rule)',
+            ...(sheet && { flexShrink: 0, px: 2.5, pt: 1, pb: 'max(16px, env(safe-area-inset-bottom, 0px))', bgcolor: 'transparent', borderTop: 0 }),
           }}
         >
           {footerActions}

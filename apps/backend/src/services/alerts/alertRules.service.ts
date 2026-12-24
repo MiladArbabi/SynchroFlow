@@ -26,6 +26,7 @@ type OrderContext = {
   shippingProvince: string | null;
   shippingCountryCode: string | null;
   externalOrderId?: string | null;
+  externalOrderName?: string | null;
 };
 
 type AlertRule = {
@@ -74,7 +75,7 @@ function buildAlertContent(
   rule: AlertRule,
   order: OrderContext
 ): { title: string; message: string } {
-  const orderRef = order.externalOrderId ? `#${order.externalOrderId}` : 'New order';
+  const orderRef = order.externalOrderName ?? (order.externalOrderId ? `ID ${order.externalOrderId}` : 'New order');
 
   switch (rule.rule_type) {
     case 'new_order':

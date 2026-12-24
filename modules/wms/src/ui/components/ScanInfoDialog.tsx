@@ -1,3 +1,4 @@
+import { orderReference } from '@lasyncro/shared';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Box, Button, CircularProgress, Typography } from '@mui/material';
 import { Package } from 'lucide-react';
@@ -17,14 +18,14 @@ interface ProductInfo {
 export interface ScanInfoUnit {
   identity: string; status: string; location_code: string | null;
   receive?: { receive_job_id: string; status: string } | null;
-  order?: { lasyncro_order_id: string; external_order_id: string | null; pick_batch_id: string } | null;
+  order?: { lasyncro_order_id: string; external_order_id: string | null; external_order_name?: string | null; pick_batch_id: string } | null;
 }
 export type ScanUnitAction = { type: 'stow'; task_id: string } | { type: 'pack'; batch_id: string; order_id: string };
 export type ScanInfoMatch =
   | (ProductInfo & { kind: 'product'; stock: ScanInfoStock })
   | (ProductInfo & { kind: 'lsu'; lsu: ScanInfoUnit; action?: ScanUnitAction | null })
   | { kind: 'location'; location_code: string; contents: (ProductInfo & { stock: ScanInfoStock })[] }
-  | { kind: 'order'; lasyncro_order_id: string; external_order_id: string | null; via: 'invoice' | 'external_order'; wms_barcode: string | null; fulfillment_status: string | null };
+  | { kind: 'order'; lasyncro_order_id: string; external_order_id: string | null; external_order_name?: string | null; via: 'invoice' | 'external_order'; wms_barcode: string | null; fulfillment_status: string | null };
 export interface ScanInfoResponse { status: 'found' | 'ambiguous' | 'not_found'; matches: ScanInfoMatch[] }
 /**
  * Canonical entity presentation supplied by the host (modules cannot import
@@ -42,7 +43,7 @@ export interface ScanInfoDialogProps {
   onBack?: () => void;
 }
 
-function ProductImage({ src, name }: { src: string | null; name: string }) {
+export function ProductImage({ src, name }: { src: string | null; name: string }) {
   const [broken, setBroken] = useState(false);
   useLayoutEffect(() => setBroken(false), [src]);
   return <Box sx={{ width: 80, height: 80, display: 'grid', placeItems: 'center', bgcolor: 'var(--bg-2)', borderRadius: '12px', flexShrink: 0 }}>
@@ -81,7 +82,7 @@ export function ScanLocationDetail({ match }: { match: Extract<ScanInfoMatch, { 
 }
 function Result({ match }: { match: ScanInfoMatch }) {
   if (match.kind === 'location') return <ScanLocationDetail match={match} />;
-  if (match.kind === 'order') return <Typography>Order #{match.external_order_id ?? match.lasyncro_order_id.slice(0, 8).toUpperCase()}</Typography>;
+  if (match.kind === 'order') return <Typography>Order {orderReference(match.external_order_name, match.external_order_id, match.lasyncro_order_id)}</Typography>;
   return <Box><ProductIdentity product={match} />
     {match.kind === 'product' ? <StockInfo stock={match.stock} /> : <Box>
       <Typography>Exact LSU: {match.lsu.identity}</Typography>
@@ -97,7 +98,7 @@ export function scanMatchKindLabel(match: ScanInfoMatch): string {
 }
 export function scanMatchName(match: ScanInfoMatch): string {
   if (match.kind === 'location') return match.location_code;
-  if (match.kind === 'order') return `Order #${match.external_order_id ?? match.lasyncro_order_id.slice(0, 8).toUpperCase()}`;
+  if (match.kind === 'order') return `Order ${orderReference(match.external_order_name, match.external_order_id, match.lasyncro_order_id)}`;
   const name = match.product_name ?? 'Product';
   const variant = match.variant && match.variant !== 'Default Title' ? ` · ${match.variant}` : '';
   return match.kind === 'lsu' ? `${match.lsu.identity} · ${name}${variant}` : `${name}${variant}`;

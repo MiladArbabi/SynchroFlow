@@ -9,7 +9,7 @@ import { ScanBarcode } from 'lucide-react';
 
 export function ScannerField({
   value, onChange, onSubmit, placeholder, ariaLabel, disabled = false, loading = false, error = false,
-  statusLabel, inputRef: externalRef, testId, allowEmptySubmit = false,
+  statusLabel, inputRef: externalRef, testId, allowEmptySubmit = false, autoFocus = true,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -25,13 +25,15 @@ export function ScannerField({
   testId?: string;
   /** Use when the workflow gives explicit feedback for an empty scan. */
   allowEmptySubmit?: boolean;
+  /** Off on phones, where focus would raise the keyboard over the camera. */
+  autoFocus?: boolean;
 }) {
   const localRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (disabled) return;
+    if (disabled || !autoFocus) return;
     const t = setTimeout(() => localRef.current?.focus(), 50);
     return () => clearTimeout(t);
-  }, [disabled]);
+  }, [disabled, autoFocus]);
   const setRef = (el: HTMLInputElement | null) => {
     (localRef as { current: HTMLInputElement | null }).current = el;
     if (typeof externalRef === 'function') externalRef(el);

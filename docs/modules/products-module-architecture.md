@@ -406,7 +406,7 @@ Shop-scoped label printer registry (added migration 0106).
 #### `purchase_orders` / `purchase_order_line_items`
 
 PO header and line items. Key field added to line items (migration 0096):
-- `has_global_identifier` (BOOL nullable): set at PO creation based on `variants.barcode`. Drives receive flow branching on mobile — `true` = scan-to-match, `false` = manual selection + generate laSyncro barcode + print job.
+- `has_global_identifier` (BOOL nullable): set at PO creation based on `variants.barcode`. Drives receive flow branching on mobile — `true` = scan-to-match, `false` = manual selection + generate laSyncro barcode + print job. Web Receive does not read this flag: it uses the current `variants.barcode`, and barcode-less stock is confirmed with one product code (GH-1396; playbook §10.3).
 
 #### `warehouse_locations`
 

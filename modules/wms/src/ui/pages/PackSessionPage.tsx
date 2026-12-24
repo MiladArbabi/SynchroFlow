@@ -1,4 +1,5 @@
 // modules/wms/src/ui/pages/PackSessionPage.tsx
+import { orderReference } from '@lasyncro/shared';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { ExecutionSessionShell } from '../components/ExecutionSessionShell.js';
 import { ScannerField } from '../components/ScannerField.js';
@@ -76,6 +77,7 @@ export interface PackLineItem {
 export interface PackOrder {
   lasyncro_order_id: string;
   external_order_id: string;
+  external_order_name?: string | null;
   wms_barcode: string | null;
   total_price: number;
   currency: string;
@@ -520,8 +522,9 @@ export default function PackSessionPage({
     if (parts.length === 0) return null;
     return { orderId, orderRef: orderRef(), message: parts.join(' ') };
   };
-  const orderRef = () => currentResult.order?.external_order_id
-    ? '#' + currentResult.order.external_order_id.replace(/^#/, '') : '#' + orderId.slice(0, 8).toUpperCase();
+  const orderRef = () => currentResult.order?.external_order_name || currentResult.order?.external_order_id
+    ? orderReference(currentResult.order.external_order_name, currentResult.order.external_order_id, orderId)
+    : '#' + orderId.slice(0, 8).toUpperCase();
   const reportCarriedWarning = () => {
     const w = carriedWarning();
     if (w) onCarryWarning?.(w);
@@ -708,7 +711,7 @@ export default function PackSessionPage({
       if (result.type === 'packed') {
         // LSO mismatch guard — only the active order may close this pack session.
         if (result.lasyncro_order_id !== currentResult.lasyncro_order_id) {
-          setScanError(`Wrong invoice — this barcode belongs to order ${result.external_order_id}. Scan the correct invoice.`);
+          setScanError(`Wrong invoice — this barcode belongs to order ${orderReference(result.external_order_name, result.external_order_id, result.lasyncro_order_id)}. Scan the correct invoice.`);
           errorTimerRef.current = setTimeout(() => setScanError(null), 3500);
           return;
         }
@@ -719,7 +722,7 @@ export default function PackSessionPage({
       if (result.type === 'unit_resolved') {
         // Cross-order LSU- guard — unit belongs to a different order
         if (result.lasyncro_order_id !== currentResult.lasyncro_order_id) {
-          setScanError(`Wrong order — this item belongs to order ${result.order?.external_order_id ?? ''}. Finish this order first.`);
+          setScanError(`Wrong order — this item belongs to order ${orderReference(result.order?.external_order_name, result.order?.external_order_id, result.lasyncro_order_id)}. Finish this order first.`);
           errorTimerRef.current = setTimeout(() => setScanError(null), 3500);
           return;
         }
@@ -1089,7 +1092,9 @@ export default function PackSessionPage({
   return (
     <ExecutionSessionShell workflowLabel="PACK" workflowAsHeading testId="pack-session-shell"
       backAriaLabel="Pack mode" onExit={handleBack} exitDisabled={scanLoading || sessionBusy || problemLoading}
-      sourceLabel={currentResult.order?.external_order_id ? '#' + currentResult.order.external_order_id.replace(/^#/, '') : '#' + currentResult.lasyncro_order_id.slice(0, 8).toUpperCase()}
+      sourceLabel={currentResult.order?.external_order_name || currentResult.order?.external_order_id
+        ? orderReference(currentResult.order.external_order_name, currentResult.order.external_order_id, currentResult.lasyncro_order_id)
+        : '#' + currentResult.lasyncro_order_id.slice(0, 8).toUpperCase()}
       positionLabel={currentResult.pick_batch_id ? 'Batch ' + currentResult.pick_batch_id.slice(0, 8).toUpperCase() : ''}
       progressLabel={scannedCount + ' of ' + totalCount + ' packed'}
       bars={currentResult.line_items.map(line => line.pack_scanned ? 'done' : packedUnits(line) ? 'current' : 'idle')}

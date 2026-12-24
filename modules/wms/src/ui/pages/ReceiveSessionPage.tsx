@@ -140,8 +140,11 @@ export interface ReceiveJobLine {
     | 'no_accepted_units'
     | 'external_barcode'
     | 'labels_acknowledged'
+    | 'product_code_confirmed'
     | 'labels_outstanding'
-    | 'unit_evidence_mismatch';
+    | 'unit_evidence_mismatch'
+    | 'held_unit_evidence_mismatch'
+    | 'held_labels_outstanding';
   awaiting_label_ack?: boolean;
   accepted_unit_count?: number;
   labelled_unit_count?: number;
@@ -256,8 +259,17 @@ export interface ReceiveSessionPageProps {
   onCloseJob: (params: { actual_delivery_date?: string }) => Promise<void>;
   onComplete: () => void;
   onResolveBarcode?: (scannedValue: string) => Promise<{ lasyncro_variant_id: string } | null>;
-  onPrintUnitLabels?: (receiveJobLineId: string) => Promise<void>;
-  onConfirmUnitLabelsPrinted: (receiveJobLineId: string) => Promise<void>;
+  /** scope 'held' (GH-1396): held units only; without it, every unit of the line. */
+  onPrintUnitLabels?: (receiveJobLineId: string, scope?: 'held') => Promise<void>;
+  onConfirmUnitLabelsPrinted: (receiveJobLineId: string, scope?: 'held') => Promise<void>;
+  /**
+   * GH-1396 — product-code route for barcode-less stock: print one laSyncro
+   * product code, then record that it is in place. Used only when both are
+   * given. It never marks a unit as labelled, and held units still need their
+   * own label (`held_labels_outstanding`).
+   */
+  onPrintProductCode?: (receiveJobLineId: string) => Promise<void>;
+  onConfirmProductCode?: (receiveJobLineId: string) => Promise<{ held_labels_outstanding: number }>;
   /** S4-4C — resolve a scanned or typed problem-bin value to its Floor Planning location. */
   onResolveProblemBin?: (scannedValue: string) => Promise<ReceiveProblemBin>;
   /**
@@ -863,6 +875,8 @@ function ReceiveSessionFlow({
   onResolveBarcode,
   onPrintUnitLabels,
   onConfirmUnitLabelsPrinted,
+  onPrintProductCode,
+  onConfirmProductCode,
   onResolveProblemBin,
   onPlaceHeldUnit,
   onRefresh,
@@ -1003,6 +1017,14 @@ function ReceiveSessionFlow({
   const labelPrintInFlightRef = useRef(false);
   const labelAckInFlightRef = useRef(false);
   const [labelAckSubmitting, setLabelAckSubmitting] = useState(false);
+  // GH-1396 — the hold is resolved by product code unless the operator chose
+  // unit labels, or only held units are left (they always need their own label).
+  const productCodeRoute = !!onPrintProductCode && !!onConfirmProductCode;
+  const [unitLabelLines, setUnitLabelLines] = useState<Set<string>>(new Set());
+  const [heldLabelsByLine, setHeldLabelsByLine] = useState<Record<string, number>>(() => Object.fromEntries(
+    lines.filter((line) => line.barcode_readiness_reason === 'held_labels_outstanding').map((line) => [
+      line.receive_job_line_id, (line.held_units ?? []).filter((unit) => !unit.label_acknowledged).length,
+    ])));
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -1132,6 +1154,9 @@ function ReceiveSessionFlow({
   // holds (resume, grouped finalization, the next held product).
   const activeHoldLineId = labelHoldLineId
     ?? (currentAwaitingLabel && currentLine ? currentLine.receive_job_line_id : null);
+  const holdMode: 'product_code' | 'held' | 'units' = !productCodeRoute || !activeHoldLineId ? 'units'
+    : heldLabelsByLine[activeHoldLineId] ? 'held'
+      : unitLabelLines.has(activeHoldLineId) ? 'units' : 'product_code';
   const currentComplete = currentLine ? isLineComplete(currentLine) : false;
   const currentCanScan = !!currentLine && hasExternalBarcode(currentLine) && !!onResolveBarcode;
   const scanReady = sessionPhase === 'inspect'
@@ -1291,7 +1316,7 @@ function ReceiveSessionFlow({
     setLabelsPrinted(false);
     setLabelPrintFailed(false);
 
-    if (onPrintUnitLabels && !labelPrintInFlightRef.current) {
+    if (onPrintUnitLabels && !productCodeRoute && !labelPrintInFlightRef.current) {
       labelPrintInFlightRef.current = true;
       setLabelPrinting(true);
       try {
@@ -1307,7 +1332,7 @@ function ReceiveSessionFlow({
     }
 
     return { awaitingLabelAck: true };
-  }, [onInspectLine, onPrintUnitLabels]);
+  }, [onInspectLine, onPrintUnitLabels, productCodeRoute]);
 
   const completeLine = useCallback(async (
     line: ReceiveJobLine,
@@ -1485,11 +1510,15 @@ function ReceiveSessionFlow({
 
   // Printing never acknowledges: only the operator's explicit confirmation does.
   const handleRetryPrintLabels = useCallback(async () => {
-    if (!activeHoldLineId || !onPrintUnitLabels || labelPrintInFlightRef.current) return;
+    if (!activeHoldLineId || labelPrintInFlightRef.current) return;
+    const print = holdMode === 'product_code' ? onPrintProductCode
+      : holdMode === 'held' && onPrintUnitLabels ? (lineId: string) => onPrintUnitLabels(lineId, 'held')
+        : onPrintUnitLabels;
+    if (!print) return;
     labelPrintInFlightRef.current = true;
     setLabelPrinting(true);
     try {
-      await onPrintUnitLabels(activeHoldLineId);
+      await print(activeHoldLineId);
       setLabelPrintFailed(false);
       setLabelsPrinted(true);
     } catch {
@@ -1499,7 +1528,7 @@ function ReceiveSessionFlow({
       labelPrintInFlightRef.current = false;
       setLabelPrinting(false);
     }
-  }, [activeHoldLineId, onPrintUnitLabels]);
+  }, [activeHoldLineId, holdMode, onPrintProductCode, onPrintUnitLabels]);
 
   const handleConfirmLabelsPrinted = useCallback(async () => {
     if (!activeHoldLineId || labelAckInFlightRef.current) return;
@@ -1508,7 +1537,17 @@ function ReceiveSessionFlow({
     setLabelAckSubmitting(true);
     setSubmitError(null);
     try {
-      await onConfirmUnitLabelsPrinted(ackedLineId);
+      if (holdMode === 'product_code') {
+        const { held_labels_outstanding: held } = await onConfirmProductCode!(ackedLineId);
+        if (held > 0) {
+          // The accepted units are ready; the held ones still need their labels.
+          setHeldLabelsByLine((prev) => ({ ...prev, [ackedLineId]: held }));
+          setLabelPrintFailed(false);
+          setLabelsPrinted(false);
+          return;
+        }
+      } else if (holdMode === 'held') await onConfirmUnitLabelsPrinted(ackedLineId, 'held');
+      else await onConfirmUnitLabelsPrinted(ackedLineId);
       setAcknowledgedLabelLines((prev) => new Set([...prev, ackedLineId]));
       setLabelHoldLineId(null);
       setLabelPrintFailed(false);
@@ -1520,7 +1559,7 @@ function ReceiveSessionFlow({
       labelAckInFlightRef.current = false;
       setLabelAckSubmitting(false);
     }
-  }, [activeHoldLineId, moveToNextLineOrReview, onConfirmUnitLabelsPrinted]);
+  }, [activeHoldLineId, holdMode, moveToNextLineOrReview, onConfirmProductCode, onConfirmUnitLabelsPrinted]);
 
   const submitInspectionAfterShortfall = useCallback(async (
     line: ReceiveJobLine,
@@ -2086,7 +2125,7 @@ function ReceiveSessionFlow({
           : sessionPhase === 'reconcile'
             ? 'Reconcile'
             : currentAwaitingLabel
-            ? 'Label hold'
+            ? holdMode === 'product_code' ? 'Product code' : 'Label hold'
             : lineAction === 'scan'
               ? 'Scan line'
               : 'Count line';
@@ -2112,7 +2151,7 @@ function ReceiveSessionFlow({
           : sessionPhase === 'reconcile'
             ? reconciliationLine && reconciliationLine.remainingShortfall <= 0 ? 'finish line' : 'account shortfall'
             : currentAwaitingLabel
-              ? 'attach unit labels'
+              ? holdMode === 'product_code' ? 'put the product code in place' : 'attach unit labels'
               : lineAction === 'scan'
                 ? 'scan or count locally'
                 : 'finish count';
@@ -2255,7 +2294,9 @@ function ReceiveSessionFlow({
                       {line.sku && line.sku !== variantName(line) ? <> · {line.sku}</> : null}
                       {' · '}
                       <Box component="span">
-                        {hasExternalBarcode(line) ? `barcode ${line.barcode}` : awaiting ? 'LSU label hold' : 'barcode-less: LSU labels after count'}
+                        {hasExternalBarcode(line) ? `barcode ${line.barcode}` : productCodeRoute
+                          ? awaiting ? 'product code or labels to confirm' : 'no barcode: product code after count'
+                          : awaiting ? 'LSU label hold' : 'barcode-less: LSU labels after count'}
                       </Box>
                     </>)}
                     {/* Mobile keeps the facts of the collapsed columns. */}
@@ -2296,7 +2337,7 @@ function ReceiveSessionFlow({
 
       <ReceiveActions>
         <ReceiveStatusLine>
-          Count good units only. Barcode-less products get LSU labels after count. Next · {workNote.nextStep}
+          Count good units only. {productCodeRoute ? 'Products without a barcode get one product code after the count.' : 'Barcode-less products get LSU labels after count.'} Next · {workNote.nextStep}
         </ReceiveStatusLine>
         {!blockedLifecycle && (requiresClaim || !hasCanonicalJobStatus) && (
           <ReceiveCta onClick={handleStart} disabled={claiming}>
@@ -2362,18 +2403,81 @@ function ReceiveSessionFlow({
     if (!currentLine) return null;
     const remaining = Math.max(0, currentLine.quantity_expected - activeAccepted);
 
+    if (currentAwaitingLabel && holdMode === 'product_code') {
+      // GH-1396 — one product code covers the counted units. Printing never
+      // confirms; only the operator's explicit action does.
+      const codeLeads = !labelsPrinted && !labelPrintFailed && !labelPrinting;
+      const busy = labelPrinting || labelAckSubmitting;
+      return (
+        <>
+          <ReceiveTaskHeading
+            eyebrow={workNote.action}
+            eyebrowTone={labelPrintFailed && !labelPrinting ? 'error' : 'accent'}
+            title={labelPrintFailed && !labelPrinting ? 'Product code' : 'Place the'}
+            accent={labelPrintFailed && !labelPrinting ? 'didn’t print.' : 'product code.'}
+            sub="This product has no barcode. Put one product code on its box or bin and one at the packing table. Stow, pick and pack then use that code and a count."
+          />
+          {currentItemLine(currentLine)}
+          <ReportedProblemSummary line={currentLine} />
+          <ReceiveActions>
+            {submitError ? (
+              <ReceiveStatusLine tone="error" role="alert">{lineName(currentLine)} · {submitError}</ReceiveStatusLine>
+            ) : labelPrinting ? (
+              <ReceiveStatusLine tone="warn" role="status">{lineName(currentLine)} · Sending the product code to the printer…</ReceiveStatusLine>
+            ) : labelPrintFailed ? (
+              <ReceiveStatusLine tone="error" role="alert">{lineName(currentLine)} · Print failed · print again, or confirm a code that is already in place</ReceiveStatusLine>
+            ) : (
+              <ReceiveStatusLine tone={labelsPrinted ? 'ok' : 'neutral'}>
+                {lineName(currentLine)} · {labelsPrinted ? 'Print request sent · check both copies, then put them in place' : 'Next · print the product code'}
+              </ReceiveStatusLine>
+            )}
+            {!labelsPrinted && (
+              <ReceiveCta tier={labelPrintFailed ? 'strong' : 'primary'} disabled={busy} onClick={() => void handleRetryPrintLabels()}>
+                {labelPrinting ? 'Printing…' : labelPrintFailed ? 'Print again' : 'Print product code'}
+              </ReceiveCta>
+            )}
+            <ReceiveCta
+              data-testid="confirm-product-code"
+              tier={codeLeads || labelPrintFailed || labelPrinting ? 'secondary' : 'primary'}
+              disabled={busy}
+              onClick={() => void handleConfirmLabelsPrinted()}
+              startIcon={<CheckCircle size={16} />}
+            >
+              {labelAckSubmitting ? 'Confirming...' : 'Product code is in place'}
+            </ReceiveCta>
+            {labelsPrinted && !labelPrinting && (
+              <ReceiveTextAction disabled={busy} onClick={() => void handleRetryPrintLabels()}>Print again</ReceiveTextAction>
+            )}
+            <ReceiveTextAction
+              disabled={busy}
+              onClick={() => {
+                setUnitLabelLines((prev) => new Set([...prev, currentLine.receive_job_line_id]));
+                setLabelsPrinted(false);
+                setLabelPrintFailed(false);
+                setSubmitError(null);
+              }}
+            >
+              Label each unit instead
+            </ReceiveTextAction>
+          </ReceiveActions>
+        </>
+      );
+    }
+
     if (currentAwaitingLabel) {
       // WS-UX-RECEIVE-D4R S4 — Label hold (V3.1 Labels printing / Print
       // failed / Labels ready). The hold stays until the operator confirms the
       // labels are physically attached; print success or failure never does.
-      const labelCount = `${activeAccepted} unit ${activeAccepted === 1 ? 'label' : 'labels'}`;
+      // GH-1396 — after the product code is confirmed only held units remain here.
+      const heldOnly = holdMode === 'held';
+      const labelQty = heldOnly ? heldLabelsByLine[currentLine.receive_job_line_id] : activeAccepted;
+      const labelCount = `${labelQty} ${heldOnly ? 'held ' : ''}unit ${labelQty === 1 ? 'label' : 'labels'}`;
       // WS-UX-RECEIVE-D4R S8-C2 — print status is local only: after refresh or
       // re-entry (or without a print path) it is unknown, never "printed".
       // A resolved print request is a dispatch (printer or PDF), not proof of
       // printed or attached labels.
       const printUnknown = !labelPrinting && !labelPrintFailed && !labelsPrinted;
       const printLeads = printUnknown && !!onPrintUnitLabels;
-      const unitLabels = `${activeAccepted} unit ${activeAccepted === 1 ? 'label' : 'labels'}`;
       const holdStatus = labelPrinting ? (
         <ReceiveStatusLine tone="warn" role="status">
           {lineName(currentLine)} · Sending labels to the printer…
@@ -2389,10 +2493,10 @@ function ReceiveSessionFlow({
       ) : (
         <ReceiveStatusLine tone={labelsPrinted ? 'ok' : 'neutral'}>
           {lineName(currentLine)} · {labelsPrinted
-            ? `Print request sent · check all ${activeAccepted} labels printed, then attach them`
+            ? `Print request sent · check all ${labelQty} labels printed, then attach them`
             : printLeads
               ? 'Next · print labels'
-              : `Next · attach a label to each of the ${activeAccepted} ${activeAccepted === 1 ? 'unit' : 'units'}`}
+              : `Next · attach a label to each of the ${labelQty} ${labelQty === 1 ? 'unit' : 'units'}`}
         </ReceiveStatusLine>
       );
       return (
@@ -2401,16 +2505,16 @@ function ReceiveSessionFlow({
             eyebrow={workNote.action}
             eyebrowTone={labelPrintFailed && !labelPrinting ? 'error' : 'accent'}
             title={labelPrinting ? 'Print' : labelPrintFailed ? 'Labels' : printUnknown ? 'Confirm' : 'Attach'}
-            accent={labelPrinting ? `${labelCount}.` : labelPrintFailed ? 'didn’t print.' : printUnknown ? `${unitLabels}.` : `${labelCount}.`}
+            accent={labelPrinting ? `${labelCount}.` : labelPrintFailed ? 'didn’t print.' : printUnknown ? `${labelCount}.` : `${labelCount}.`}
             sub={labelPrinting
               ? 'These units have no barcode. One label goes on each unit.'
               : labelPrintFailed
-                ? `The print request failed. Reprint, or continue only after all ${activeAccepted} labels are physically attached.`
+                ? `The print request failed. Reprint, or continue only after all ${labelQty} labels are physically attached.`
                 : labelsPrinted
                   ? 'Print request sent to the printer or opened as a PDF. Check every label, attach one to each unit, then confirm.'
                   : printLeads
-                    ? `Label printing status is unknown. Print labels if needed, or continue only after all ${activeAccepted} labels are physically attached.`
-                    : `Label printing status is unknown. Continue only after all ${activeAccepted} labels are physically attached.`}
+                    ? `Label printing status is unknown. Print labels if needed, or continue only after all ${labelQty} labels are physically attached.`
+                    : `Label printing status is unknown. Continue only after all ${labelQty} labels are physically attached.`}
           />
           {currentItemLine(currentLine)}
           <ReportedProblemSummary line={currentLine} />
@@ -2423,7 +2527,7 @@ function ReceiveSessionFlow({
           {labelPrintFailed && !labelPrinting && (
             <Box sx={{ borderRadius: '10px', px: 1.75, py: 1.25, textAlign: 'center', fontSize: 13, bgcolor: 'var(--warning-ghost, var(--bg-2))', color: 'var(--ink-2)' }}>
               <Box component="b" sx={{ display: 'block', fontWeight: 600 }}>Labels could not be printed.</Box>
-              {`${activeAccepted} ${activeAccepted === 1 ? 'label' : 'labels'} for ${activeAccepted} ${activeAccepted === 1 ? 'unit' : 'units'}. Check the printer, then reprint.`}
+              {`${labelQty} ${labelQty === 1 ? 'label' : 'labels'} for ${labelQty} ${labelQty === 1 ? 'unit' : 'units'}. Check the printer, then reprint.`}
             </Box>
           )}
           <ReceiveActions>
@@ -2445,11 +2549,24 @@ function ReceiveSessionFlow({
               onClick={() => void handleConfirmLabelsPrinted()}
               startIcon={<CheckCircle size={16} />}
             >
-              {labelAckSubmitting ? 'Confirming...' : `All ${activeAccepted} labels are attached`}
+              {labelAckSubmitting ? 'Confirming...' : `All ${labelQty} labels are attached`}
             </ReceiveCta>
             {!labelPrintFailed && !printLeads && !labelPrinting && onPrintUnitLabels && (
               <ReceiveTextAction disabled={labelPrinting || labelAckSubmitting} onClick={() => void handleRetryPrintLabels()}>
                 {labelsPrinted ? 'Reprint labels' : 'Print labels'}
+              </ReceiveTextAction>
+            )}
+            {productCodeRoute && !heldOnly && (
+              <ReceiveTextAction
+                disabled={labelPrinting || labelAckSubmitting}
+                onClick={() => {
+                  setUnitLabelLines((prev) => new Set([...prev].filter((id) => id !== currentLine.receive_job_line_id)));
+                  setLabelsPrinted(false);
+                  setLabelPrintFailed(false);
+                  setSubmitError(null);
+                }}
+              >
+                Use one product code instead
               </ReceiveTextAction>
             )}
           </ReceiveActions>
@@ -3167,7 +3284,7 @@ function ReceiveSessionFlow({
             <ReceiveStatusLine tone={closeRecovery === 'open' ? 'warn' : 'error'} role="alert">{submitError}</ReceiveStatusLine>
           ) : heldLines > 0 ? (
             <ReceiveStatusLine tone="warn">
-              {`${heldLines} ${heldLines === 1 ? 'product still needs' : 'products still need'} labels attached before closing.`}
+              {`${heldLines} ${heldLines === 1 ? 'product still needs' : 'products still need'} ${productCodeRoute ? 'a product code or labels confirmed' : 'labels attached'} before closing.`}
             </ReceiveStatusLine>
           ) : unplacedHeld > 0 ? (
             <ReceiveStatusLine tone="warn">

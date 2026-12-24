@@ -1,0 +1,20 @@
+Final code, 2026-12-24. modules/wms: 0 errors. apps/frontend: 19 errors (known baseline), 0 in changed files.
+src/debug/lasyncro-module-debug.ts(1,21): error TS2307: Cannot find module 'virtual:lasyncro-modules' or its corresponding type declarations.
+src/layout/Customization/FontFamily.tsx(59,62): error TS2339: Property 'dark' does not exist on type 'Palette'.
+src/layout/Customization/InputFilled.tsx(51,27): error TS2339: Property 'dark' does not exist on type 'Palette'.
+src/lifecycle/Ft1ChecklistShell.tsx(49,10): error TS2345: Argument of type '{ event: string; payload: { action: string; surface: string; moduleId: string; taskId: string; }; }' is not assignable to parameter of type 'UiEventName'.
+src/lifecycle/Ft1OnboardingGate.tsx(30,10): error TS2345: Argument of type '{ event: string; payload: { action: string; surface: string; moduleId: string; }; }' is not assignable to parameter of type 'UiEventName'.
+src/pages/ft2-pages/CashFlowPage.tsx(26,9): error TS2322: Type 'CashFlowResponse' is not assignable to type '{ summary: CashFlowSummary; gross_profit: GrossProfit; buckets: CashFlowBucket[]; by_constraint: CashFlowByConstraint[]; po_outflows: PoOutflow[]; projection_60d: ProjectionPoint[]; computed_at: string; }'.
+src/pages/wms/problemBinApi.ts(154,37): error TS2353: Object literal may only specify known properties, and '_sessionGeneration' does not exist in type 'AxiosRequestConfig<any>'.
+src/runtime/moduleLoader.tsx(4,21): error TS2307: Cannot find module 'virtual:lasyncro-modules' or its corresponding type declarations.
+src/themes/overrides/Chip.tsx(64,26): error TS2322: Type '"light"' is not assignable to type 'OverridableStringUnion<"filled" | "outlined", ChipPropsVariantOverrides>'.
+src/themes/overrides/DataGrid.tsx(8,50): error TS2339: Property 'MuiDataGrid' does not exist on type 'Components<Theme>'.
+src/themes/overrides/DatePicker.tsx(13,52): error TS2339: Property 'MuiDatePicker' does not exist on type 'Components<Theme>'.
+src/themes/overrides/TimelineContent.ts(9,57): error TS2339: Property 'MuiTimelineContent' does not exist on type 'Components<Theme>'.
+src/themes/overrides/TimelineDot.ts(9,53): error TS2339: Property 'MuiTimelineDot' does not exist on type 'Components<Theme>'.
+src/themes/overrides/TreeItem.ts(7,50): error TS2339: Property 'MuiTreeItem' does not exist on type 'Components<Theme>'.
+src/ui-component/extended/Avatar.tsx(90,71): error TS2339: Property 'dark' does not exist on type 'Palette'.
+src/ui-component/third-party/SimpleBar.tsx(38,11): error TS2320: Interface 'SimpleBarScrollProps' cannot simultaneously extend types 'Omit<Props & RefAttributes<SimpleBarCore>, "children">' and 'Omit<BoxProps, "children">'.
+../../modules/finances/src/ui/pages/FinancesModuleFT2.tsx(484,59): error TS2769: No overload matches this call.
+../../modules/wms/src/ui/pages/StowSessionPage.tsx(772,25): error TS2339: Property 'warning' does not exist on type 'void | StowLocationAdvice'.
+../../modules/wms/src/ui/pages/StowSessionPage.tsx(772,90): error TS2339: Property 'warning' does not exist on type 'void | StowLocationAdvice'.

@@ -1,7 +1,7 @@
 # Product Design Principles
 
-- **Version:** 1.1. **Accepted by the owner 2026-12-22, from the owner-ratified governance improvements.**
-- **Previous baseline:** v1.0, ratified by Milad 2026-12-04 (`SF-PRODUCT-DESIGN-PRINCIPLES-001`, `SF-SELF-SERVICE-HELP-AUDIT-001`), with the dated owner directions below.
+- **Version:** 1.3. **Ratified by the owner 2026-12-24, adding CONTEXT-VISUAL-01.**
+- **Previous baseline:** v1.2, accepted by the owner 2026-12-24, adding the canonical product vocabulary and SCAN-UX-01; v1.1, accepted by the owner 2026-12-22, from the owner-ratified governance improvements; v1.0 ratified by Milad 2026-12-04 (`SF-PRODUCT-DESIGN-PRINCIPLES-001`, `SF-SELF-SERVICE-HELP-AUDIT-001`), with the dated owner directions below.
 - **Scope:** Product workshops, material workflow and UX decisions, acceptance criteria and relevant verification across LaSyncro.
 - **Execution governance:** [Engineering workflow](engineering_workflow.md) and [agent operation guidelines](agent_operation_guidelines.md) retain their authority over execution, safety, evidence and approvals. This directive supplies the product design criteria; it grants no implementation or release authorization.
 
@@ -12,6 +12,33 @@
 Win the Shopify-first SMB warehouse market through exceptional ease of understanding, ease of use, operational efficiency and low cognitive load.
 
 **Complexity belongs in the system, not in the operator's experience.**
+
+## Canonical product vocabulary — owner ratified 2026-12-24
+
+The merchant-facing name of each action and place, with its short description.
+
+| Term | Description |
+|---|---|
+| Receive | Receive incoming stock. |
+| Stow | Place items in bins. |
+| Pick | Pick order items. |
+| Pack | Pack orders. |
+| Ship | Ship orders. |
+| Count | Count and correct stock. |
+| Returns | Manage returns. |
+| Scan Info | View product details. |
+| Replace | Find replacements. |
+| Problems | Resolve reported issues. |
+| Floor Plan | Organize your warehouse. |
+| Overview | View warehouse activity. |
+
+Binding principles:
+
+- **One action, one term.**
+- **Fewest effective words**, without sacrificing clarity.
+- **Consistency** across desktop, smartphone and future native.
+- **Accessible hover or tap explanations** where beneficial.
+- **No technical identifier or route renaming.** This vocabulary governs what merchants read, not code, data or addresses.
 
 ## Mandatory design principles
 
@@ -78,6 +105,40 @@ review alongside principles 5 and 8.
 - **Semantic treatments are reused, not re-invented.** For example a confirmed
   spatial target takes `IsometricCanvas`'s existing green `destinationHighlight`
   tone rather than a new colour.
+
+## SCAN-UX-01 — one smartphone scanner — owner ratified 2026-12-24
+
+Binding for every smartphone workflow, including all future ones, and the interaction future native apps follow.
+
+**One shared component** (`apps/frontend/src/phone/PhoneScanner.tsx`, built on the warehouse `BarcodeScanSurface` and `ScannerField`). No workflow builds its own scanner or its own scan feedback. A workflow supplies only its instruction, the barcode types it expects and its domain rule.
+
+**Interaction contract:**
+
+- One tap turns the camera on for the scanning session. Readable, unambiguous barcodes are then captured automatically, with no further tap or confirmation.
+- A green pulse marks the barcode (or the scanning frame when its position is unknown) only after the server has accepted it, with the shared message, sound and vibration.
+- A barcode that cannot be read is retried silently. Only a barcode under the mark in the scanning frame is captured. Two different barcodes in the frame capture nothing, until position shows that only one is left (CAM-6).
+- A barcode held in view is captured once. It is captured again only after it has left the view and been shown again.
+- While an outcome is pending, and while the connection is lost, nothing is captured. Capture rearms only after an authoritative outcome and safe recovery.
+- The camera stops on leaving the screen, on backgrounding (starting again takes a tap) and when the session ends.
+- Typing a code is always available and follows the same path as the camera.
+- Reduced motion keeps the highlight and drops the animation.
+- The camera is used on phone pages only, never on desktop pages.
+
+## CONTEXT-VISUAL-01 — show the place, then the product — owner ratified 2026-12-24
+
+Binding for every smartphone workflow that sends a worker to a place for a product: Pick first, then Count, then Stow.
+
+| Step | The screen shows |
+|---|---|
+| Location | The warehouse map, read-only, with the target bin highlighted |
+| Product | The product or variant image, large, with the quantity that matters now |
+
+- **The change is automatic.** An accepted scan replaces the map with the product, without navigation or scrolling. The scanner, the feedback and the primary action stay where they are.
+- **One map.** `IsometricCanvas` with its existing colours, `destinationHighlight` tones and geometry: `suggested` until the server accepts the bin, then `confirmed`. A phone changes only the size, the fit and the interaction. No second renderer, colour or highlight meaning.
+- **One component.** `apps/frontend/src/phone/PhoneTaskVisual.tsx`. It fetches nothing and decides nothing.
+- **It never blocks work.** Without a map position the bin code is shown large; without an image, the existing package icon.
+- **Instructions come first.** The visual takes only the height that is left, and is the first thing to go. Place, product, variant and quantity are always also in text.
+- **Count never shows recorded stock** on the visual or anywhere else.
 
 ## Applied patterns
 

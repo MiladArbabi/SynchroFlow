@@ -3,6 +3,8 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { runWithTenantContext } from '../tenant-context.js';
 import { resolveSessionCutoff, resolveShopContextForUser, resolveTierForShop } from '../services/shop-resolution.service.js';
+import { admitPhoneSession, isPhoneRoute, PHONE_ACTOR_TYPE } from '../services/phone-session.service.js';
+import type { PhoneContext } from '../services/phone-session.service.js';
 
 /**
  * Canonical Auth Context extracted from JWT + resolved at request time.
@@ -22,6 +24,10 @@ export interface AuthContext {
    * paid access before its access token expires, not after.
    */
   tier?: string;
+  /** How a computer session was authenticated; absent for phone sessions. */
+  signIn?: { provider: string; verifiedUntil: Date | null };
+  /** GH-1392: present only for a live phone session, which may use phone routes only. */
+  phone?: PhoneContext;
 }
 
 // Extend the Express Request type to include the user property
@@ -85,7 +91,10 @@ export const authenticateToken = (req: Request, res: Response, next: NextFunctio
       });
     }
 
-    if (payload.actor_type !== 'shop_user' &&
+    // GH-1392: a phone session is a shop user with its own actor type, so code that
+    // does not know phone sessions refuses it instead of granting full access.
+    const isPhone = payload.actor_type === PHONE_ACTOR_TYPE;
+    if (!isPhone && payload.actor_type !== 'shop_user' &&
         payload.actor_type !== 'system_service' &&
         payload.actor_type !== 'support_admin') {
       return res.status(401).json({ error: 'INVALID_TOKEN_ACTOR_TYPE' });
@@ -103,7 +112,8 @@ export const authenticateToken = (req: Request, res: Response, next: NextFunctio
     }
 
     let currentRoles = payload.shop_roles;
-    if (payload.actor_type === 'shop_user') {
+    let phone: PhoneContext | undefined;
+    if (isPhone || payload.actor_type === 'shop_user') {
       try {
         const membership = await resolveShopContextForUser(payload.user_id);
         if (!membership) {
@@ -118,6 +128,16 @@ export const authenticateToken = (req: Request, res: Response, next: NextFunctio
         if (cutoff && !(Number.isInteger(payload.iat)
           && payload.iat >= Math.floor(cutoff.getTime() / 1000))) {
           return res.status(401).json({ error: 'SESSION_REVOKED', action: 'LOGOUT_REQUIRED' });
+        }
+        if (isPhone) {
+          // Checked on every request, so ending the session refuses the very next one.
+          const admission = await admitPhoneSession({ shopId, userId: payload.user_id,
+            sessionId: payload.session_id, generation: payload.phone_generation });
+          if ('error' in admission) return res.status(401).json({ error: admission.error });
+          if (!isPhoneRoute(req.method, `${req.baseUrl}${req.path}`)) {
+            return res.status(403).json({ error: 'PHONE_ROUTE_FORBIDDEN' });
+          }
+          phone = admission.phone;
         }
       } catch (resolutionError) {
         console.error('[auth] Failed to resolve authoritative membership for user', {
@@ -160,9 +180,11 @@ export const authenticateToken = (req: Request, res: Response, next: NextFunctio
     req.user = {
       userId: payload.user_id,
       shopId,
-      actorType: payload.actor_type,
+      actorType: isPhone ? 'shop_user' : payload.actor_type,
       roles: currentRoles,
       tier: currentTier,
+      ...(phone ? { phone } : { signIn: { provider: payload.auth_provider ?? 'password',
+        verifiedUntil: payload.verified_until ? new Date(payload.verified_until * 1000) : null } }),
     };
 
     return runWithTenantContext(Number(req.user.shopId), next);

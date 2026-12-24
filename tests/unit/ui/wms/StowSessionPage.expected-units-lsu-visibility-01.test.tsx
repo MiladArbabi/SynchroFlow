@@ -294,3 +294,247 @@ describe('SF-STOW-UX-LSU-VISIBILITY-01 — expected LSUs in the item line', () =
     expect(follows(list, input)).toBe(true);
   });
 });
+
+// ── GH-1396 U2 — counted placement with the laSyncro product code ─────────
+// Drives the page with the real write-ahead recovery module; only the request
+// is faked. Nothing is sent before Confirm, and a lost reply or a refresh sends
+// the same operation again instead of a new one.
+describe('GH-1396 U2 — counted Stow by product code', () => {
+  const CODE = 'LSP-GH1396A';
+  const COUNT_HINT = 'Scan product code (LSP-) or unit label';
+  const counted = (over: Partial<WmsStowTask> = {}) =>
+    task({ barcode: null, product_code: CODE, counted_stow_quantity: 3, ...over } as Partial<WmsStowTask>);
+  const reply = (placedNow: number, placed: number, total = 3) => ({
+    stow_task_id: 'stow-a', status: placed >= total ? 'completed' : 'in_progress', placed_now: placedNow,
+    quantity_placed: placed, quantity_total: total, quantity_excepted: 0, is_fully_placed: placed >= total,
+  });
+  const refusal = (status: number, data: object) => Object.assign(new Error('refused'), { response: { status, data } });
+
+  async function renderCounted(post: jest.Mock, tasks = [counted()], over: Record<string, unknown> = {}) {
+    const { createStowQuantityRecovery } = await import('../../../../modules/wms/src/ui/stowQuantityPendingRecovery');
+    const props = {
+      initialTaskId: 'stow-a', currentUserId: 7, onComplete: jest.fn(), onActiveTaskChange: jest.fn(),
+      onFetchTasks: jest.fn().mockResolvedValue(tasks),
+      onResolveLocation: jest.fn().mockImplementation(async (v: string) => (v.startsWith('BIN-') ? { location_code: v } : null)),
+      onAssignLocation: jest.fn().mockResolvedValue(undefined), onClaimTask: jest.fn().mockResolvedValue(undefined),
+      onResolveBarcode: jest.fn().mockImplementation(async (v: string) => ({ lasyncro_variant_id: 'variant-a', lasyncro_unit_id: v })),
+      onConfirmStow: jest.fn().mockResolvedValue(reply(1, 1)),
+      onFetchPlacements: jest.fn().mockResolvedValue([]),
+      countedStow: createStowQuantityRecovery({ shopId: 3, userId: 7 }, post),
+      ...over,
+    };
+    const view = render(<StowSessionPage {...(props as any)} />);
+    return { ...view, props };
+  }
+  const enterCount = async (value: string) => {
+    const input = await screen.findByLabelText('Units placed in BIN-A');
+    fireEvent.change(input, { target: { value } });
+  };
+
+  beforeEach(() => window.localStorage.clear());
+
+  it('U2-A — the scan opens a count, sends nothing before Confirm, and confirms once', async () => {
+    const post = jest.fn().mockResolvedValue(reply(2, 2));
+    const { props } = await renderCounted(post);
+    await screen.findByPlaceholderText(COUNT_HINT);
+    expect(screen.getByTestId('stow-item-product-code')).toHaveTextContent(CODE);
+    expect(lsus()).toEqual([]);
+
+    scan(COUNT_HINT, CODE);
+    for (const bad of ['', '0', '4', '1.5']) {
+      await enterCount(bad);
+      expect(screen.getByRole('button', { name: /^confirm/i })).toBeDisabled();
+    }
+    await enterCount('2');
+    expect(post).not.toHaveBeenCalled();
+
+    const confirm = screen.getByRole('button', { name: 'Confirm 2 units' });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(await screen.findByText('2 units placed in BIN-A')).toBeInTheDocument();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith('stow-a', {
+      mode: 'quantity', operation_id: expect.stringMatching(/^[0-9a-f-]{36}$/), quantity_placed: 2,
+      product_scan: CODE, location_code: 'BIN-A',
+    });
+    expect(props.onConfirmStow).not.toHaveBeenCalled();
+    expect(window.localStorage).toHaveLength(0);
+    expect(screen.getByPlaceholderText(COUNT_HINT)).toBeInTheDocument();
+  });
+
+  it('U2-B — a lost reply keeps the placement pending; after a refresh the same operation is sent again', async () => {
+    const lost = jest.fn().mockRejectedValue(new Error('Network Error'));
+    const first = await renderCounted(lost);
+    await screen.findByPlaceholderText(COUNT_HINT);
+    scan(COUNT_HINT, CODE);
+    await enterCount('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm 2 units' }));
+
+    expect(await screen.findByRole('button', { name: 'Check placement' })).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(COUNT_HINT)).not.toBeInTheDocument();
+    first.unmount();
+
+    const found = jest.fn().mockResolvedValue(reply(2, 2));
+    await renderCounted(found);
+    const check = await screen.findByRole('button', { name: 'Check placement' });
+    expect(found).not.toHaveBeenCalled();
+    fireEvent.click(check);
+    expect(await screen.findByText('2 units placed in BIN-A')).toBeInTheDocument();
+    expect(found.mock.calls).toEqual(lost.mock.calls);
+    expect(window.localStorage).toHaveLength(0);
+  });
+
+  it('U2-C — a refresh after the lost reply completed the task still settles the pending placement', async () => {
+    const lost = jest.fn().mockRejectedValue(new Error('Network Error'));
+    const first = await renderCounted(lost);
+    await screen.findByPlaceholderText(COUNT_HINT);
+    scan(COUNT_HINT, CODE);
+    await enterCount('3');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm 3 units' }));
+    await screen.findByRole('button', { name: 'Check placement' });
+    first.unmount();
+
+    const found = jest.fn().mockResolvedValue(reply(3, 3));
+    await renderCounted(found, []);
+    await waitFor(() => expect(found.mock.calls).toEqual(lost.mock.calls));
+    await waitFor(() => expect(window.localStorage).toHaveLength(0));
+  });
+
+  it('U2-D — a refusal clears the pending placement, says why, and the next try is a new operation', async () => {
+    const post = jest.fn()
+      .mockRejectedValueOnce(refusal(409, { error: 'x', code: 'STOW_QUANTITY_EXCEEDS_OUTSTANDING' }))
+      .mockResolvedValueOnce(reply(1, 2));
+    const onFetchTasks = jest.fn().mockResolvedValueOnce([counted()])
+      .mockResolvedValue([counted({ quantity_placed: 1, counted_stow_quantity: 2 })]);
+    await renderCounted(post, [counted()], { onFetchTasks });
+    await screen.findByPlaceholderText(COUNT_HINT);
+    scan(COUNT_HINT, CODE);
+    await enterCount('3');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm 3 units' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/fewer units are left/i);
+    expect(window.localStorage).toHaveLength(0);
+    expect(onFetchTasks).toHaveBeenCalledTimes(2);
+    const input = screen.getByLabelText('Units placed in BIN-A');
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(input).toHaveValue('');
+    expect(screen.getByText(/up to 2/i)).toBeInTheDocument();
+
+    await enterCount('1');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm 1 unit' }));
+    expect(await screen.findByText('1 unit placed in BIN-A')).toBeInTheDocument();
+    expect(post.mock.calls[1][1].operation_id).not.toBe(post.mock.calls[0][1].operation_id);
+  });
+
+  async function refuseCapacity() {
+    const post = jest.fn()
+      .mockRejectedValueOnce(refusal(409, { code: 'LOCATION_CAPACITY_EXCEEDED', location_code: 'BIN-A' }))
+      .mockResolvedValueOnce(reply(1, 2));
+    const { props } = await renderCounted(post, [counted({ quantity_placed: 1, counted_stow_quantity: 2 })], {
+      onFetchPlacements: jest.fn().mockResolvedValue([placement('LSU-5c962f99')]),
+    });
+    await screen.findByPlaceholderText(COUNT_HINT);
+    scan(COUNT_HINT, CODE);
+    await enterCount('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm 2 units' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not enough room. Change quantity or scan another bin.');
+    expect(screen.queryByRole('button', { name: 'Check placement' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Confirm 2 units' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('stow-bin-activity')).toHaveTextContent('registered in BIN-A');
+    expect(window.localStorage).toHaveLength(0);
+    return { post, props };
+  }
+
+  it('U2-D1 — after capacity refusal, a lower quantity can be confirmed in the same bin', async () => {
+    const { post, props } = await refuseCapacity();
+    expect(screen.getByRole('heading', { name: 'Count units' })).toBeInTheDocument();
+    const input = screen.getByLabelText('Units placed in BIN-A');
+    expect(input).toHaveValue('');
+    await waitFor(() => expect(input).toHaveFocus());
+    await enterCount('2');
+    expect(screen.getByRole('button', { name: 'Confirm count' })).toBeDisabled();
+    await enterCount('1');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm 1 unit' }));
+    expect(await screen.findByText('1 unit placed in BIN-A')).toBeInTheDocument();
+    expect(props.onAssignLocation).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1]).toMatchObject({ location_code: 'BIN-A', quantity_placed: 1 });
+    expect(post.mock.calls[1][1].operation_id).not.toBe(post.mock.calls[0][1].operation_id);
+  });
+
+  it('U2-D2 — after capacity refusal, Scan another bin restores the location scanner', async () => {
+    const { post, props } = await refuseCapacity();
+    fireEvent.click(screen.getByRole('button', { name: 'Scan another bin' }));
+    const scanner = await screen.findByPlaceholderText(BIN_HINT);
+    await waitFor(() => expect(scanner).toHaveFocus());
+    scan(BIN_HINT, 'BIN-B');
+    await screen.findByPlaceholderText(COUNT_HINT);
+    expect(props.onAssignLocation).toHaveBeenCalledWith('stow-a', 'BIN-B');
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('stow-bin-activity')).toHaveTextContent('registered in BIN-A');
+    scan(COUNT_HINT, CODE);
+    const input = await screen.findByLabelText('Units placed in BIN-B');
+    expect(input).toHaveValue('');
+    fireEvent.change(input, { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm 1 unit' }));
+    expect(await screen.findByText('1 unit placed in BIN-B')).toBeInTheDocument();
+    expect(post.mock.calls[1][1]).toMatchObject({ location_code: 'BIN-B', quantity_placed: 1 });
+    expect(post.mock.calls[1][1].operation_id).not.toBe(post.mock.calls[0][1].operation_id);
+  });
+
+  it('U2-D3 — a stale destination refreshes the task before an explicit bin scan', async () => {
+    const post = jest.fn().mockRejectedValueOnce(refusal(409, { code: 'STOW_DESTINATION_CHANGED' }));
+    const onFetchTasks = jest.fn().mockResolvedValueOnce([counted()])
+      .mockResolvedValue([counted({ location_code: 'BIN-B' })]);
+    const { props } = await renderCounted(post, [counted()], { onFetchTasks });
+    await screen.findByPlaceholderText(COUNT_HINT);
+    scan(COUNT_HINT, CODE);
+    await enterCount('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm 2 units' }));
+    const scanner = await screen.findByPlaceholderText(BIN_HINT);
+    await waitFor(() => expect(scanner).toHaveFocus());
+    scan(BIN_HINT, 'BIN-A');
+    await screen.findByPlaceholderText(COUNT_HINT);
+    expect(props.onAssignLocation).toHaveBeenCalledWith('stow-a', 'BIN-A');
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('U2-D4 — a failed refresh after protected-unit refusal leaves the stale count unavailable', async () => {
+    const post = jest.fn().mockRejectedValueOnce(refusal(409, { code: 'STOW_QUANTITY_UNITS_PROTECTED' }));
+    const onFetchTasks = jest.fn().mockResolvedValueOnce([counted()]).mockRejectedValue(new Error('offline'));
+    await renderCounted(post, [counted()], { onFetchTasks });
+    await screen.findByPlaceholderText(COUNT_HINT);
+    scan(COUNT_HINT, CODE);
+    await enterCount('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm 2 units' }));
+    expect(await screen.findByRole('button', { name: 'Return to Stow' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Confirm 2 units' })).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(COUNT_HINT)).not.toBeInTheDocument();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('U2-E — unit labels keep the per-unit route, and a task without a confirmed code never opens a count', async () => {
+    const post = jest.fn();
+    const { props, unmount } = await renderCounted(post);
+    await screen.findByPlaceholderText(COUNT_HINT);
+    scan(COUNT_HINT, 'LSU-5c962f99');
+    await waitFor(() => expect(props.onConfirmStow).toHaveBeenCalledWith('stow-a', 1, 'LSU-5c962f99'));
+    unmount();
+
+    const plain = await renderCounted(post, [counted({ counted_stow_quantity: 0 } as Partial<WmsStowTask>)]);
+    await screen.findByPlaceholderText(ITEM_HINT);
+    scan(ITEM_HINT, CODE);
+    await waitFor(() => expect(plain.props.onResolveBarcode).toHaveBeenCalledWith(CODE));
+    expect(screen.queryByLabelText('Units placed in BIN-A')).not.toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('U2-F — a bin that holds another barcode-less product shows a warning and stays usable', async () => {
+    await renderCounted(jest.fn(), [counted()], {
+      onAssignLocation: jest.fn().mockResolvedValue({ warning: { code: 'BIN_HOLDS_OTHER_BARCODELESS_PRODUCT', location_code: 'BIN-B' } }),
+    });
+    await screen.findByPlaceholderText(COUNT_HINT);
+    scan(COUNT_HINT, 'BIN-B');
+    expect(await screen.findByText(/BIN-B already holds another product without a barcode/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(COUNT_HINT)).toBeEnabled();
+  });
+});
