@@ -15,6 +15,7 @@ import type { Request } from 'express';
 import { isActionAllowed } from '../permissions/permissionCache.service.js';
 import { resolveUnitBarcode } from './inventoryUnit.service.js';
 import { getOrderPackEligibility } from './packEligibility.service.js';
+import { presentTotal } from '../shopify/shopifyOrderFinancials.service.js';
 
 export type StockState = 'positive' | 'confirmed_zero' | 'unknown' | 'inconsistent';
 export interface StockRow { location_code: string; quantity: number; state: StockState }
@@ -29,10 +30,10 @@ export type ScanUnitAction =
 export interface ScanUnitIdentity { identity: string; status: string; location_code: string | null }
 export interface ScanUnitDetail extends ScanUnitIdentity {
   receive: { receive_job_id: string; status: string } | null;
-  order: { lasyncro_order_id: string; external_order_id: string | null; pick_batch_id: string } | null;
+  order: { lasyncro_order_id: string; external_order_id: string | null; external_order_name: string | null; pick_batch_id: string } | null;
 }
 export interface ScanOrderMatch {
-  lasyncro_order_id: string; external_order_id: string | null;
+  lasyncro_order_id: string; external_order_id: string | null; external_order_name: string | null;
   via: 'invoice' | 'external_order'; wms_barcode: string | null;
 }
 export type ScanMatch =
@@ -108,18 +109,23 @@ export async function matchProductNamespaces(trx: Knex.Transaction, shopId: numb
   return { externalMap: ids(externalMap), printJob: ids(printJob), catalog: ids(catalog) };
 }
 
-/** Invoice (LSO wms_barcode) and external order id namespaces. */
+/** Shopify's default names start with '#', which a merchant may or may not type. */
+const orderNameForms = (scan: string) => [scan, scan.startsWith('#') ? scan.slice(1) : `#${scan}`];
+
+/** Invoice (LSO wms_barcode), external order id and order name namespaces. */
 export async function matchOrders(trx: Knex.Transaction, shopId: number, scan: string): Promise<ScanOrderMatch[]> {
   const base = () => trx('orders as o')
     .leftJoin('external_order_identity_map as eim', function () {
       this.on('eim.lasyncro_order_id', '=', 'o.lasyncro_order_id').andOn('eim.shop_id', '=', 'o.shop_id');
     })
     .where('o.shop_id', shopId)
-    .select('o.lasyncro_order_id', 'eim.external_order_id', 'o.wms_barcode')
+    .select('o.lasyncro_order_id', 'eim.external_order_id', 'eim.external_order_name', 'o.wms_barcode')
     .orderBy('o.lasyncro_order_id');
   const [invoice, external] = await Promise.all([
     base().where('o.wms_barcode', scan),
-    base().where('eim.external_order_id', scan),
+    base().where(function () {
+      this.where('eim.external_order_id', scan).orWhereIn('eim.external_order_name', orderNameForms(scan));
+    }),
   ]);
   const seen = new Set<string>();
   const out: ScanOrderMatch[] = [];
@@ -127,7 +133,7 @@ export async function matchOrders(trx: Knex.Transaction, shopId: number, scan: s
     for (const r of rows) {
       if (seen.has(r.lasyncro_order_id)) continue;
       seen.add(r.lasyncro_order_id);
-      out.push({ lasyncro_order_id: r.lasyncro_order_id, external_order_id: r.external_order_id ?? null, via, wms_barcode: r.wms_barcode ?? null });
+      out.push({ lasyncro_order_id: r.lasyncro_order_id, external_order_id: r.external_order_id ?? null, external_order_name: r.external_order_name ?? null, via, wms_barcode: r.wms_barcode ?? null });
     }
   }
   return out;
@@ -226,12 +232,12 @@ export async function describeUnit(
         .leftJoin('order_fulfillment_status as ofs', 'ofs.lasyncro_order_id', 'o.lasyncro_order_id')
         .where({ 'o.shop_id': shopId, 'oli.lasyncro_line_item_id': link.lasyncro_line_item_id,
           'oli.lasyncro_variant_id': unit.lasyncro_variant_id, 'pb.pick_batch_id': link.pick_batch_id })
-        .first('o.lasyncro_order_id', 'eim.external_order_id', 'pb.pick_batch_id', 'pb.status as batch_status',
+        .first('o.lasyncro_order_id', 'eim.external_order_id', 'eim.external_order_name', 'pb.pick_batch_id', 'pb.status as batch_status',
           'pb.packed_by', 'ows.status as warehouse_status', 'ofs.status as fulfillment_status');
 
       if (context) {
         const { lasyncro_order_id, external_order_id, pick_batch_id } = context;
-        order = { lasyncro_order_id, external_order_id: external_order_id ?? null, pick_batch_id };
+        order = { lasyncro_order_id, external_order_id: external_order_id ?? null, external_order_name: context.external_order_name ?? null, pick_batch_id };
         if (user && unit.status === 'picked' && userId > 0 && ['pick_complete', 'packing'].includes(context.batch_status) &&
             ['picked', 'packing'].includes(context.warehouse_status) && context.fulfillment_status !== 'cancelled' &&
             await allowed('wms:pack:scan')) {
@@ -281,11 +287,16 @@ export function legacyInvoiceOrder(trx: Knex.Transaction, shopId: number, scan: 
   return trx('orders as o')
     .join('external_order_identity_map as eim', 'eim.lasyncro_order_id', 'o.lasyncro_order_id')
     .where({ 'o.shop_id': shopId, 'o.wms_barcode': scan })
-    .select('o.lasyncro_order_id', 'eim.external_order_id', 'o.wms_barcode', 'o.total_price', 'o.currency', 'o.order_created_at')
+    .select('o.lasyncro_order_id', 'eim.external_order_id', 'eim.external_order_name', 'o.wms_barcode', trx.raw(`${presentTotal()} AS total_price`), 'o.currency', 'o.order_created_at')
     .first();
 }
-export function legacyExternalOrder(trx: Knex.Transaction, shopId: number, scan: string) {
-  return trx('external_order_identity_map').where({ shop_id: shopId, external_order_id: scan }).first();
+export async function legacyExternalOrder(trx: Knex.Transaction, shopId: number, scan: string) {
+  const byId = await trx('external_order_identity_map').where({ shop_id: shopId, external_order_id: scan }).first();
+  if (byId) return byId;
+  // A name is not guaranteed unique; resolve it only when exactly one order carries it.
+  const byName = await trx('external_order_identity_map').where({ shop_id: shopId })
+    .whereIn('external_order_name', orderNameForms(scan)).limit(2);
+  return byName.length === 1 ? byName[0] : undefined;
 }
 
 /**

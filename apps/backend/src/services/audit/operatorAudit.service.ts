@@ -65,10 +65,14 @@ export type AuditActionType =
   | 'recount_close'
   | 'recount_line_review'
   | 'recount_commit'
+  | 'recount_shopify_check'
   // RECOUNT-CLAIM-ABANDONED-131: owner/admin explicit ownership recovery.
   | 'recount_reassign'
   // GH-1372: owner/admin opening-count correction or scope extension.
-  | 'opening_inventory_supplement';
+  | 'opening_inventory_supplement'
+  // GH-1392: which device works on a Pick or Count.
+  | 'phone_task_activated'
+  | 'phone_task_taken_back';
 export type AuditEntityType =
   | 'receive_job'
   | 'stow_task'

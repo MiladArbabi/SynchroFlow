@@ -1,6 +1,6 @@
 ---
 title: "Complete a stow task"
-description: "Complete a stow task safely by confirming the destination bin and scanning each physical unit."
+description: "Complete a stow task safely by confirming the destination bin, then scanning each unit or counting stock that has a product code."
 category: "Stowing"
 audience:
   - "Owner"
@@ -19,7 +19,7 @@ searchAliases:
   - "complete putaway"
   - "stow scanner"
 order: 2
-lastReviewed: "2026-08-17"
+lastReviewed: "2026-12-23"
 relatedArticles:
   - "/help/stowing/understand-the-stowing-workflow"
   - "/help/stowing/handle-partial-stows-and-exceptions"
@@ -34,7 +34,7 @@ To complete a stow task:
 2. choose **Start Stowing**;
 3. walk to the suggested or intended storage bin;
 4. scan the bin barcode;
-5. scan each physical unit being placed;
+5. scan each physical unit being placed, or scan the product code and enter a count for products without a barcode;
 6. continue until the full task quantity has been stowed.
 
 The bin must be confirmed before LaSyncro accepts an item placement.
@@ -65,7 +65,26 @@ The interface accepts an LSU unit label or a resolvable product barcode.
 
 A successful scan commits exactly **one physical unit**.
 
-Do not scan multiple units as a single quantity.
+Do not scan multiple units as a single quantity. The only exception is stock with a product code, described next.
+
+## Stow products without a barcode by count
+
+If the product code was confirmed during receiving, the Stow session shows it as **Product code**. On the web:
+
+1. scan the bin;
+2. scan the product code (`LSP-`);
+3. put the units in the bin and enter how many;
+4. confirm the count.
+
+Units with their own label are not included in the count. Scan the label on each of those.
+
+LaSyncro warns you if the bin already holds another product without a barcode. You can still use the bin, but keep the two products apart.
+
+The mobile app places these units one at a time.
+
+## If the connection drops during a count
+
+LaSyncro shows the placement as **not confirmed yet**. Select **Check placement** before you place anything else. If the first request went through, LaSyncro shows its result and does not place the units twice.
 
 ## If the wrong item is scanned
 

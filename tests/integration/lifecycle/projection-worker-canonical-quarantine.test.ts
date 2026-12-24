@@ -465,7 +465,7 @@ describe('PROJECTION-CURSOR-STALL-08 — processNextProjectionEventOnce()', () =
       total_price: 10,
       subtotal_price: 10,
       total_tax: 0,
-      line_items: [{ variant_id: '999999', quantity: 1, price: '5.00' }],
+      line_items: [{ id: '1', variant_id: '999999', quantity: 1, price: '5.00' }],
     });
     await drainUpTo(eventId);
     const cursorBefore = await readCursor();

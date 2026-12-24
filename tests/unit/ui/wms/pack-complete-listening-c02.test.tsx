@@ -15,7 +15,7 @@ const BATCH = 'batch-c02-0001';
 const result = (orderId: string, ext: string, packed: boolean) => ({
   type: 'unit_resolved', pick_batch_id: BATCH, lasyncro_unit_id: `LSU-${ext}`, lasyncro_order_id: orderId, order_complete: packed,
   order_packed: packed, auto_claimed: false, has_carrier_label: false, invoice_printed: false, variant: null, pack_session: null,
-  order: { lasyncro_order_id: orderId, external_order_id: ext, wms_barcode: null, total_price: 1, currency: 'EUR', shipping_name: null,
+  order: { lasyncro_order_id: orderId, external_order_id: ext, external_order_name: `#${ext}`, wms_barcode: null, total_price: 1, currency: 'EUR', shipping_name: null,
     shipping_address1: null, shipping_city: null, shipping_zip: null, shipping_country_code: null },
   line_items: [{ lasyncro_line_item_id: `l-${ext}`, lasyncro_variant_id: 'v1', product_title: `Product ${ext}`, quantity: 1,
     image_url: 'https://img.test/p.png', sku: 'SKU', packed_quantity: packed ? 1 : 0, packable_quantity: 1, pack_scanned: packed,

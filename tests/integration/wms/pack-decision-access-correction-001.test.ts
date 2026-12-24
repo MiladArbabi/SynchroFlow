@@ -76,12 +76,12 @@ async function deficitBatch(): Promise<G> {
     pick_claim_generation: gen,
   });
   expect({ status: pick.status, body: pick.body }).toMatchObject({ status: 201 });
-  const ex = await shortPick(fx.A.token, batchId, as, gen);
-  expect({ status: ex.status, body: ex.body }).toMatchObject({ status: 201 });
-  expect((await complete(fx.A.token, batchId, gen)).status).toBe(200);
   const barcode = (await withTenant(shopId, (trx) =>
     trx('variants').where({ shop_id: shopId, lasyncro_variant_id: v.lasyncro_variant_id }).first('barcode')))?.barcode;
   expect(barcode).toBeTruthy();
+  const ex = await shortPick(fx.A.token, batchId, as, gen, barcode); // found units need a real product scan
+  expect({ status: ex.status, body: ex.body }).toMatchObject({ status: 201 });
+  expect((await complete(fx.A.token, batchId, gen)).status).toBe(200);
   return {
     fx, shopId, batchId, variantId: v.lasyncro_variant_id, barcode, usagePeriodId,
     healthy: { orderId: healthyId, lineItemId: ah.lasyncro_line_item_id },

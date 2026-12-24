@@ -12,7 +12,7 @@ import type { ShippingProblem } from '../../../../modules/problem-center/src/ui/
 
 const CARRIER: ShippingProblem = {
   kind: 'carrier_attention', severity: 'warning',
-  lasyncro_order_id: '11111111-1111-1111-1111-111111111111', external_order_id: '800001',
+  lasyncro_order_id: '11111111-1111-1111-1111-111111111111', external_order_id: '800001', external_order_name: '800001',
   since: new Date(Date.now() - 90 * 60_000).toISOString(),
   title: 'Shipment needs attention',
   message: 'Packages are awaiting carrier collection. Check the handover.',
@@ -21,7 +21,7 @@ const CARRIER: ShippingProblem = {
 
 const UNCERTAIN: ShippingProblem = {
   kind: 'writeback_uncertain',
-  lasyncro_order_id: '22222222-2222-2222-2222-222222222222', external_order_id: '800008',
+  lasyncro_order_id: '22222222-2222-2222-2222-222222222222', external_order_id: '800008', external_order_name: '800008',
   attempt_id: '33333333-3333-3333-3333-333333333333',
   since: new Date(Date.now() - 30 * 60_000).toISOString(),
   title: 'Shopify fulfillment outcome unknown',

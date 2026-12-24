@@ -3,6 +3,7 @@ import db from '@lasyncro/backend-core/db.js';
 import { dispatchParcels, DispatchError } from '../../services/wms/shipConfirmation.service.js';
 import { readLineFulfillmentStates } from '../../services/fulfillment/shopifyFulfillmentLedger.service.js';
 import { isActionAllowed } from '../../services/permissions/permissionCache.service.js';
+import { presentTotal } from '../../services/shopify/shopifyOrderFinancials.service.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_HANDOVER_ORDERS = 100;
@@ -53,10 +54,10 @@ export async function httpGetPackedHandoffQueue(req: Request, res: Response) {
         .select(
           'o.lasyncro_order_id',
           'ows.status as dispatch_status',
-          'eim.external_order_id',
+          'eim.external_order_id', 'eim.external_order_name',
           'ows.pick_batch_id',
           'ows.packed_at',
-          'o.total_price',
+          trx.raw(`${presentTotal()} AS total_price`),
           'o.currency',
           'ost.carrier_code',
           'ost.tracking_number',
@@ -160,16 +161,17 @@ export async function httpGetShippingProblems(req: Request, res: Response) {
     for (const role of roles) if (await isActionAllowed(shopId, 'wms:writeback:resolve', role)) { canResolve = true; break; }
     const items = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
-      const orderNo = (col: string) => trx.raw(`(SELECT eim.external_order_id FROM external_order_identity_map eim
-        WHERE eim.lasyncro_order_id = ${col} LIMIT 1) AS external_order_id`);
+      const orderNo = (col: string) => ['external_order_id', 'external_order_name'].map((field) =>
+        trx.raw(`(SELECT eim.${field} FROM external_order_identity_map eim
+        WHERE eim.lasyncro_order_id = ${col} ORDER BY eim.id LIMIT 1) AS ${field}`));
       const out: Array<Record<string, unknown>> = [];
 
       const uncertain = await trx('shopify_fulfillment_writebacks as w')
         .where({ 'w.shop_id': shopId, 'w.state': 'uncertain' })
         .orderBy('w.created_at', 'asc').limit(SHIPPING_PROBLEM_LIMIT)
-        .select('w.attempt_id', 'w.lasyncro_order_id', 'w.created_at', orderNo('w.lasyncro_order_id'));
+        .select('w.attempt_id', 'w.lasyncro_order_id', 'w.created_at', ...orderNo('w.lasyncro_order_id'));
       for (const u of uncertain) {
-        out.push({ kind: 'writeback_uncertain', lasyncro_order_id: u.lasyncro_order_id, external_order_id: u.external_order_id,
+        out.push({ kind: 'writeback_uncertain', lasyncro_order_id: u.lasyncro_order_id, external_order_id: u.external_order_id, external_order_name: u.external_order_name,
           attempt_id: u.attempt_id, since: u.created_at,
           title: 'Shopify fulfillment outcome unknown',
           message: 'SynchroFlow told Shopify this order shipped but got no definite answer, so it will not send it again. '
@@ -192,8 +194,9 @@ export async function httpGetShippingProblems(req: Request, res: Response) {
       for (const f of flagged) {
         const lines = await readLineFulfillmentStates(trx, shopId, String(f.lasyncro_order_id));
         if (!lines.some((l) => l.orderedQuantity > 0 && l.effective < l.orderedQuantity)) continue; // fixed in Shopify
-        const ext = await trx('external_order_identity_map').where({ lasyncro_order_id: f.lasyncro_order_id }).first('external_order_id');
+        const ext = await trx('external_order_identity_map').where({ lasyncro_order_id: f.lasyncro_order_id }).first('external_order_id', 'external_order_name');
         out.push({ kind: 'shopify_not_fulfilled', lasyncro_order_id: f.lasyncro_order_id, external_order_id: ext?.external_order_id ?? null,
+          external_order_name: ext?.external_order_name ?? null,
           since: f.since, title: 'Shipped, but not fulfilled in Shopify',
           message: 'Every package left the warehouse, but Shopify does not show the order as fully fulfilled and SynchroFlow '
             + 'could not match Shopify\'s open quantities exactly, so it sent nothing. Fulfill or correct the order in Shopify.',
@@ -208,8 +211,9 @@ export async function httpGetShippingProblems(req: Request, res: Response) {
         .orderByRaw('min(a.created_at) asc').limit(SHIPPING_PROBLEM_LIMIT)
         .select('a.entity_id as lasyncro_order_id', trx.raw('min(a.created_at) AS since'), trx.raw('max(a.message) AS message'));
       for (const a of ambiguous) {
-        const ext = await trx('external_order_identity_map').where({ lasyncro_order_id: a.lasyncro_order_id }).first('external_order_id');
+        const ext = await trx('external_order_identity_map').where({ lasyncro_order_id: a.lasyncro_order_id }).first('external_order_id', 'external_order_name');
         out.push({ kind: 'handover_ambiguous', lasyncro_order_id: a.lasyncro_order_id, external_order_id: ext?.external_order_id ?? null,
+          external_order_name: ext?.external_order_name ?? null,
           since: a.since, title: 'Carrier pickup not matched to a package', message: a.message, actions: ['handover'] });
       }
       // S6: group existing shipment alerts per order.
@@ -241,7 +245,7 @@ export async function httpGetShippingProblems(req: Request, res: Response) {
         .limit(SHIPPING_PROBLEM_LIMIT)
         .select(
           'o.lasyncro_order_id',
-          orderNo('o.lasyncro_order_id'),
+          ...orderNo('o.lasyncro_order_id'),
           trx.raw('min(a.created_at) AS since'),
           trx.raw('array_agg(DISTINCT a.alert_type) AS alert_types'),
           trx.raw('array_agg(DISTINCT a.alert_key) AS alert_keys'),
@@ -265,6 +269,7 @@ export async function httpGetShippingProblems(req: Request, res: Response) {
           kind: 'carrier_attention',
           lasyncro_order_id: problem.lasyncro_order_id,
           external_order_id: problem.external_order_id,
+          external_order_name: problem.external_order_name,
           since: problem.since,
           title: 'Shipment needs attention',
           message: types.map(type => shipmentMessages[type]).join(' '),

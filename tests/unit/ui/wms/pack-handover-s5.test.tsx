@@ -6,9 +6,9 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import PackedOrdersAccess, { type PackedOrderSummary } from '../../../../modules/wms/src/ui/components/PackedOrdersAccess';
 
-const A: PackedOrderSummary = { lasyncro_order_id: 'order-a', external_order_id: '2001', packed_at: '2026-12-09T10:00:00Z', dispatch_status: 'partially_shipped',
+const A: PackedOrderSummary = { lasyncro_order_id: 'order-a', external_order_id: '2001', external_order_name: '2001', packed_at: '2026-12-09T10:00:00Z', dispatch_status: 'partially_shipped',
   parcels: [{ parcel_id: 'pa1', sequence: 1, departed_at: '2026-12-09T11:00:00Z', departure_source: 'carrier' }, { parcel_id: 'pa2', sequence: 2, departed_at: null }] };
-const B: PackedOrderSummary = { lasyncro_order_id: 'order-b', external_order_id: '2002', packed_at: '2026-12-09T09:00:00Z', dispatch_status: 'packed',
+const B: PackedOrderSummary = { lasyncro_order_id: 'order-b', external_order_id: '2002', external_order_name: '2002', packed_at: '2026-12-09T09:00:00Z', dispatch_status: 'packed',
   parcels: [{ parcel_id: 'pb1', sequence: 1, departed_at: null }] };
 
 function setup(onConfirmHandover = jest.fn().mockResolvedValue([{ lasyncro_order_id: 'order-a', ok: true, status: 'shipped', remaining: 0 }])) {

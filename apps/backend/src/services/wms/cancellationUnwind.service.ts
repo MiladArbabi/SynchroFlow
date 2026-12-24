@@ -46,6 +46,7 @@
  */
 import { Knex } from 'knex';
 import { randomUUID } from 'crypto';
+import { cancelOnPhone } from '../phone/taskDeviceLock.service.js';
 
 const RETAIN_STATUSES = ['picking', 'picked', 'packing', 'packed'];
 
@@ -629,6 +630,8 @@ async function detachCancelledOrderFromBatch(
         status: 'cancelled',
         updated_at: now,
       });
+    // GH-1392: nothing is left to pick, so a phone working on the batch stops here.
+    await cancelOnPhone(trx, { shopId, taskType: 'pick', taskId: memberBatchId });
   }
 
   console.info('[CANCEL_UNWIND_BATCH_DETACHED]', {

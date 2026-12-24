@@ -1,3 +1,4 @@
+import { orderReference } from '@lasyncro/shared';
 import type { PendingSettlement } from '../problemBinResolutionRecovery.js';
 import { Alert, Button, Typography } from '@mui/material';
 import ProblemBinResolutionScanFlow from '../components/ProblemBinResolutionScanFlow.js';
@@ -28,6 +29,7 @@ import {
   STAGES,
   STATE_LABEL,
   actionErrorMessage,
+  countableReview,
   buildQueue,
   filterAndSort,
   fmtAge,
@@ -35,6 +37,7 @@ import {
   lineName,
   packOrderRef,
   resolutionLabel,
+  reviewWithoutBins,
   shippingOrderLabel,
   type Bucket,
   type PackCycle,
@@ -98,6 +101,8 @@ export type ProblemCenterModuleFT2Props = {
   packDecisionCopy?: PackDecisionCopy;
   /** Navigate to the actual Stow task (/wms?stowTaskId=<id>). */
   onOpenStowTask?: (stowTaskId: string) => void;
+  /** D6: start or reopen the count that settles a stock review, and go to it. Owner/admin only; omitted means hidden. */
+  onCountReview?: (reviewId: string) => Promise<void>;
   /**
    * SF-PACK-PROBLEM-CENTER-UNIFICATION-001: outstanding Pack exception cycles.
    * Each is ONE queue entry; the tasks it claims are folded into it.
@@ -184,6 +189,7 @@ const sameAction = (a: ItemAction, b: ItemAction) => {
   if (a.kind === 'resolve' && b.kind === 'resolve') return a.action === b.action;
   if (a.kind === 'pack_decision' && b.kind === 'pack_decision') return a.status === b.status;
   if (a.kind === 'open_stow' && b.kind === 'open_stow') return a.stowTaskId === b.stowTaskId;
+  if (a.kind === 'count_bins' && b.kind === 'count_bins') return a.reviewId === b.reviewId;
   if (a.kind === 'shipping_resolve' && b.kind === 'shipping_resolve') return a.action === b.action;
   if (a.kind === 'shipping_open' && b.kind === 'shipping_open') return a.target === b.target;
   return false;
@@ -267,6 +273,9 @@ function whatHappened(item: QueueItem): string {
     return `${item.type} reported at Receive. One unit was held and placed in ${t.problem_bin_location ?? 'a problem bin'}. A held unit is not sellable inventory until a confirmed recovery Stow.`;
   }
   const units = `${t.quantity} unit${t.quantity === 1 ? '' : 's'}`;
+  if (countableReview(t)) return `Shopify reported a shipment change for ${units}. LaSyncro can’t tell which stock it affects, so the bins need a count.`;
+  // A review's label field holds its internal reference, not a label on an item.
+  if (t.review_id) return `Shopify reported a shipment change for ${units}, and LaSyncro can’t match it to stock.`;
   return `${units} reported at ${item.stageLabel}: ${item.type.toLowerCase()}.${t.prob_label ? ` Labelled ${t.prob_label}.` : ''}`;
 }
 
@@ -283,7 +292,7 @@ function facts(item: QueueItem): { k: string; v: string }[] {
   if (item.shipping) {
     const p = item.shipping;
     return [
-      { k: 'Order', v: p.external_order_id ?? shortId(p.lasyncro_order_id) },
+      { k: 'Order', v: orderReference(p.external_order_name, p.external_order_id, p.lasyncro_order_id) },
       { k: 'Stage', v: 'Shipping' },
       { k: 'Problem', v: item.type },
       { k: 'Attempt', v: p.attempt_id ? shortId(p.attempt_id) : '—' },
@@ -323,7 +332,7 @@ function facts(item: QueueItem): { k: string; v: string }[] {
   return [
     { k: 'Now at', v: item.location ?? '—' },
     { k: 'Stage', v: item.stageLabel },
-    { k: 'Problem label', v: t.prob_label ?? '—' },
+    { k: 'Problem label', v: (t.review_id ? null : t.prob_label) ?? '—' },
     { k: 'Qty', v: String(t.quantity) },
   ];
 }
@@ -350,7 +359,7 @@ function timeline(item: QueueItem, now: number): { text: string; t: string }[] {
 
 function ProblemCenterModuleFT2Inner({
   data, settlementRecovery, settlementSuspended=false, isLoading, isError, isRefreshing = false, updatedAt, onResolve, onRefresh, canResolve = false, canDecideLoss = false,
-  currentUserId = null, packDecisions, onPackDecision, packDecisionCopy, onOpenStowTask,
+  currentUserId = null, packDecisions, onPackDecision, packDecisionCopy, onOpenStowTask, onCountReview,
   packCycles, renderPackCycleDetail, selectionLocked = false, onStartShortageRecovery, onReturnToPack,
   requestedKey = null, onRequestedKeyConsumed,
   viewState, onViewStateChange,
@@ -563,12 +572,13 @@ function ProblemCenterModuleFT2Inner({
       canStartShortageRecovery: !!onStartShortageRecovery,
       recoverySync: data.recovery_sync ?? null,
       canResolveShipping: canResolveShipping && !!onResolveShipping,
+      canCountReviews: !!onCountReview,
     };
     // One entry per Pack cycle; only the tasks a cycle claims are folded into it.
     // Shipping exceptions join the same queue; they are never folded into anything.
     return buildQueue(data.tasks, packCycles ?? [], packDecisions ?? [], opts, packDecisionCopy, shippingProblems ?? []);
   }, [data, packCycles, packDecisions, packDecisionCopy, canResolve, canDecideLoss, currentUserId, onStartShortageRecovery,
-    shippingProblems, canResolveShipping, onResolveShipping]);
+    shippingProblems, canResolveShipping, onResolveShipping, onCountReview]);
 
   const visible = useMemo(() => filterAndSort(allItems, filters), [allItems, filters]);
   // Actions are submitted only for an item visible in the CURRENT queue.
@@ -647,6 +657,21 @@ function ProblemCenterModuleFT2Inner({
     if (!live || !live.actions.some((a) => sameAction(a, action))) return;
     if (action.kind === 'open_stow') { onOpenStowTask?.(action.stowTaskId); return; }
     if (action.kind === 'shipping_open') { onOpenShipping?.(action.target, item.shipping!); return; }
+    if (action.kind === 'count_bins') {
+      if (!onCountReview) return;
+      actionInFlight.current = true;
+      setPending(item.key);
+      setErrors(({ [item.key]: _cleared, ...rest }) => rest);
+      try {
+        await onCountReview(action.reviewId);
+      } catch {
+        if (mounted.current) setErrors((e) => ({ ...e, [item.key]: 'The count could not be started. Check that these bins are still active, then try again.' }));
+      } finally {
+        actionInFlight.current = false;
+        if (mounted.current) setPending(null);
+      }
+      return;
+    }
     if (action.kind === 'resolve' && action.unavailable) return;
     if (action.kind === 'shipping_resolve') {
       // The existing writeback resolve endpoint, through the host. Acknowledge
@@ -703,12 +728,12 @@ function ProblemCenterModuleFT2Inner({
       actionInFlight.current = false;
       if (mounted.current) setPending(null);
     }
-  }, [canResolve, canResolveShipping, note, onOpenShipping, onOpenStowTask, onPackDecision, onRefresh, onResolve,
+  }, [canResolve, canResolveShipping, note, onCountReview, onOpenShipping, onOpenStowTask, onPackDecision, onRefresh, onResolve,
     onResolveShipping, onStartShortageRecovery]);
 
   const run = useCallback((item: QueueItem, action: ItemAction) => {
     if (pending) return;
-    if (action.kind !== 'open_stow' && action.kind !== 'shipping_open' && action.confirm && confirm?.key !== item.key) {
+    if (action.kind !== 'open_stow' && action.kind !== 'count_bins' && action.kind !== 'shipping_open' && action.confirm && confirm?.key !== item.key) {
       setConfirm({ key: item.key, action });
       setNote('');
       return;
@@ -775,6 +800,8 @@ function ProblemCenterModuleFT2Inner({
         ? `Waiting on an operator to scan ${t.lasyncro_unit_id} into an eligible storage bin. Inventory credits on the confirmed scan, not before.`
         : item.state === 'awaiting_receive_close'
           ? 'Recovery decisions become available after the Receive closes. The unit stays held in the problem bin and is not in inventory until then.'
+        : t && reviewWithoutBins(t)
+          ? 'LaSyncro records this product in no bin, so there is nothing to count yet. Once it has been received and put away, a count that matches closes this problem.'
         : item.awaitingManager
           ? 'An owner or admin decides how this exception is resolved.'
           : item.state === 'investigating'
@@ -884,7 +911,7 @@ function ProblemCenterModuleFT2Inner({
                 Resolve this Pack problem from the Pack recovery journey.
               </Box>
             )
-          ) : confirming && confirming.kind !== 'open_stow' && confirming.kind !== 'shipping_open' ? (
+          ) : confirming && confirming.kind !== 'open_stow' && confirming.kind !== 'count_bins' && confirming.kind !== 'shipping_open' ? (
             <Box
               role="group"
               aria-label="Confirm action"

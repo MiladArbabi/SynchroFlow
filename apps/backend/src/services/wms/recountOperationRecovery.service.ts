@@ -1,4 +1,5 @@
 import type { Knex } from 'knex';
+import type { PhoneContext } from '@lasyncro/backend-core/services/phone-session.service.js';
 import { lockLocationHierarchy } from '../inventory/locationHierarchy.service.js';
 import {
   assertScanActOperationOpen,
@@ -6,6 +7,7 @@ import {
   recordScanActNoncommitment,
 } from '../inventory/scanActTerminalNoncommitment.service.js';
 import { isActionAllowed } from '../permissions/permissionCache.service.js';
+import { finishOnPhone, TASK_DEVICE_STATUS, taskDeviceRefusal } from '../phone/taskDeviceLock.service.js';
 
 export type RecountOperationAction = 'claim' | 'count' | 'skip' | 'finding' | 'finish';
 export interface RecountOperationIdentity {
@@ -157,9 +159,10 @@ async function validateTarget(trx: Knex.Transaction, shopId: number, req: Recoun
     }
   }
 }
+/** phone is the phone the request came from (GH-1392); omitted for a computer. */
 export async function executeRecountOperation<T extends object>(
   trx: Knex.Transaction, shopId: number, actorId: number, req: RecountOperationRequest,
-  mutate: () => Promise<T>,
+  mutate: () => Promise<T>, phone?: PhoneContext,
 ): Promise<{ result: T; replayed: boolean }> {
   const task = await lockTask(trx, shopId, req.task_id, req.action);
   const member = await membership(trx, shopId, actorId, true);
@@ -172,6 +175,10 @@ export async function executeRecountOperation<T extends object>(
   }
   await assertScanActOperationOpen(trx, shopId, actorId, 'recount', req.operation_id);
   assertCurrent(task, actorId, req);
+  // Claiming comes before any device can be in charge. A repeat of a recorded operation was already answered above.
+  const device = { shopId, taskType: 'count', taskId: req.task_id, userId: actorId } as const;
+  const refusal = req.action === 'claim' ? null : await taskDeviceRefusal(trx, device, phone);
+  if (refusal) recountRecoveryFailure(refusal, TASK_DEVICE_STATUS[refusal]);
   await validateTarget(trx, shopId, req);
   if (task.purpose === 'opening_inventory' && await trx('inventory_recount_lines')
     .where({ shop_id: shopId, recount_task_id: req.task_id, recount_of_line_id: req.payload.line_id })
@@ -180,6 +187,7 @@ export async function executeRecountOperation<T extends object>(
   }
   const result = await mutate();
   await trx('recount_operation_receipts').insert({ ...scope(shopId, actorId, req.operation_id), recount_task_id: req.task_id, request: JSON.stringify(req), result: JSON.stringify(result) });
+  if (req.action === 'finish') await finishOnPhone(trx, device, phone);
   return { result, replayed: false };
 }
 /** Recovery authorizes only own evidence/closure, never the original business mutation. */

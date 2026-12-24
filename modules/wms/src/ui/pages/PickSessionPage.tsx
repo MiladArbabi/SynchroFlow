@@ -1402,6 +1402,12 @@ export default function PickSessionPage({
       });
   }, [onPickComplete, absorbOwnershipError]);
 
+  // GH-1392 — everything was already picked, e.g. on a phone whose task was taken back: only finishing is left.
+  useEffect(() => {
+    if (isExecution && lineItems.length === 0 && !connectionLost && !custodyAckNeeded
+      && (!resumeGateActive || resumeGate === 'verified')) setPhase('finish');
+  }, [isExecution, lineItems.length, connectionLost, custodyAckNeeded, resumeGateActive, resumeGate]);
+
   // FINALIZE-001 — automatic, single-flight finalization when the last outcome is settled.
   // One automatic attempt per entry into 'finish'; a failure waits for an explicit Retry.
   const autoFinalizeArmedRef = useRef(true);

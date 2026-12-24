@@ -21,7 +21,7 @@ const initial: PackFreeScanResult = {
   type: 'order_opened', pick_batch_id: 'batch-x', lasyncro_order_id: 'order-x', lasyncro_unit_id: null,
   order_complete: false, order_packed: false, auto_claimed: false, has_carrier_label: false,
   invoice_printed: false, variant: null,
-  order: { lasyncro_order_id: 'order-x', external_order_id: '1001', wms_barcode: null, total_price: 1, currency: 'EUR',
+  order: { lasyncro_order_id: 'order-x', external_order_id: '1001', external_order_name: '#1001', wms_barcode: null, total_price: 1, currency: 'EUR',
     shipping_name: null, shipping_address1: null, shipping_city: null, shipping_zip: null, shipping_country_code: null },
   line_items: [{ lasyncro_line_item_id: 'line-x', lasyncro_variant_id: 'variant-x', product_title: 'Mug',
     quantity: 1, packed_quantity: 0, packable_quantity: 1, pack_scanned: false,
@@ -121,7 +121,7 @@ it('before completion a scan from another order is still rejected (cross-order g
   const lsuInitial = { ...initial, line_items: [{ ...initial.line_items[0], has_tracked_unit: true, generic_remaining_quantity: 0, lsu_outstanding_quantity: 1 }] };
   const p = setup({ initialFreeScanResult: lsuInitial,
     onPackFreeScan: jest.fn().mockResolvedValue({ ...lsuInitial, type: 'unit_resolved', lasyncro_order_id: 'order-y', lasyncro_unit_id: 'LSU-other001',
-      order: { ...lsuInitial.order, external_order_id: '2002' } }) });
+      order: { ...lsuInitial.order, external_order_id: '2002', external_order_name: '2002' } }) });
   await scan('LSU-other001');
   expect(await screen.findByText(/Wrong order — this item belongs to order 2002/)).toBeInTheDocument();
   expect(p.onScanNext).not.toHaveBeenCalled();

@@ -430,6 +430,9 @@ async function fixture() {
   expect((await pickScanRaw(f.token, batchId, healthyAlloc, 1, healthyUnit, claim.body.pick_claim_generation)).status).toBe(201);
   expect((await pickScanRaw(f.token, batchId, affectedFullAlloc, 1, affectedUnit, claim.body.pick_claim_generation)).status).toBe(201);
 
+  // Found units need a real product scan (PICK_PRODUCT_VERIFICATION_REQUIRED).
+  const shortVariant = await withTenant(f.shopId, (trx) => trx('variants')
+    .where({ shop_id: f.shopId, lasyncro_variant_id: affectedShortAlloc.lasyncro_variant_id }).first('barcode'));
   // Fulfillment deficit: 3 required, 1 physically picked, 2 missing.
   const exception = await request(app)
     .post(`/api/v1/wms/batch/${batchId}/exception`)
@@ -445,6 +448,7 @@ async function fixture() {
       quantity_found: 1,
       device_event_id: crypto.randomUUID(),
       notes: 'GH1086 two units missing at allocation location',
+      scanned_product_value: shortVariant?.barcode,
       pick_claim_generation: claim.body.pick_claim_generation,
     });
   expect({ status: exception.status, body: exception.body })

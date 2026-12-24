@@ -45,7 +45,7 @@ function packed(batchId: string, orderId: string, orderRef: string, unit: string
     type: 'unit_resolved', pick_batch_id: batchId, lasyncro_order_id: orderId, lasyncro_unit_id: unit,
     order_complete: true, order_packed: true, auto_claimed: false, has_carrier_label: false,
     invoice_printed: false, variant: null,
-    order: { lasyncro_order_id: orderId, external_order_id: orderRef, wms_barcode: null, total_price: 1,
+    order: { lasyncro_order_id: orderId, external_order_id: orderRef, external_order_name: `#${orderRef}`, wms_barcode: null, total_price: 1,
       currency: 'EUR', shipping_name: null, shipping_address1: null, shipping_city: null,
       shipping_zip: null, shipping_country_code: null },
     line_items: [{ lasyncro_line_item_id: `line-${orderId}`, lasyncro_variant_id: 'variant-c02',

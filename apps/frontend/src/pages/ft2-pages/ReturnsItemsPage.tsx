@@ -17,6 +17,7 @@
 // - No hardcoded hex — CSS variables or theme.palette.* only
 // - No inline style={} — MUI sx only
 
+import { orderReference } from '@lasyncro/shared';
 import { useEffect, useState } from 'react';
 import { useFreeScanOriginReturn } from '../../runtime/freeScan/useFreeScanOriginReturn';
 import {
@@ -49,6 +50,7 @@ interface ReturnDecisionLine {
 interface ReturnDecisionGroup {
   return_job_id: string;
   external_order_id: string | null;
+  external_order_name?: string | null;
   created_at: string;
   total_refund_amount: number;
   lines: ReturnDecisionLine[];
@@ -280,7 +282,7 @@ function OrderCard({ group, onClick }: { group: ReturnDecisionGroup; onClick: ()
     >
       <Box>
         <Typography sx={{ fontSize: 14, fontWeight: 500, color: 'var(--ink)' }}>
-          Order {group.external_order_id ? `#${group.external_order_id}` : '—'}
+          Order {group.external_order_name || group.external_order_id ? orderReference(group.external_order_name, group.external_order_id, null) : '—'}
         </Typography>
         <Typography sx={{ fontSize: 12, color: 'var(--ink-4)', mt: 0.25 }}>
           {group.lines.length} line{group.lines.length !== 1 ? 's' : ''} · {fmt(group.total_refund_amount)} refunded
@@ -399,7 +401,7 @@ export default function ReturnsItemsPage() {
             setSearchParams({}, { replace: true });
           }
         }}
-        title={selectedGroup ? `Order ${selectedGroup.external_order_id ? `#${selectedGroup.external_order_id}` : ''}` : ''}
+        title={selectedGroup ? `Order ${selectedGroup.external_order_name || selectedGroup.external_order_id ? orderReference(selectedGroup.external_order_name, selectedGroup.external_order_id, null) : ''}` : ''}
         subtitle={selectedGroup ? `${selectedGroup.lines.length} line${selectedGroup.lines.length !== 1 ? 's' : ''} · ${fmt(selectedGroup.total_refund_amount)} refunded` : undefined}
       >
         {selectedGroup && (

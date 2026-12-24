@@ -221,9 +221,11 @@ query getOrders($cursor: String) {
               variant { id sku }
               originalUnitPriceSet { shopMoney { amount } }
               discountedUnitPriceSet { shopMoney { amount } }
+              discountAllocations { allocatedAmountSet { shopMoney { amount } } }
               originalTotalSet { shopMoney { amount } }
             }
           }
+          pageInfo { hasNextPage }
         }
       }
     }
@@ -231,6 +233,63 @@ query getOrders($cursor: String) {
       hasNextPage
       endCursor
     }
+  }
+}
+`;
+
+/**
+ * AMD-2 — present financial figures for bulk order synchronization. Separate, like the delivery query below, so the
+ * bulk order query keeps its cost.
+ */
+/**
+ * Every line of one order, for an order whose first line page in GET_ORDERS_QUERY or in the identity guard was
+ * not the last. Asks for every line field either of them does.
+ */
+export const GET_ORDER_LINES_QUERY = `
+query getOrderLines($id: ID!, $cursor: String) {
+  order(id: $id) {
+    updatedAt
+    lineItems(first: 100, after: $cursor) {
+      edges {
+        node {
+          id
+          title
+          quantity
+          sku
+          product { id }
+          variant { id sku }
+          originalUnitPriceSet { shopMoney { amount } }
+          discountedUnitPriceSet { shopMoney { amount } }
+          discountAllocations { allocatedAmountSet { shopMoney { amount } } }
+          originalTotalSet { shopMoney { amount } }
+          discountedTotalSet { shopMoney { amount } }
+        }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+`;
+
+export const GET_ORDER_FINANCIALS_QUERY = `
+query getOrderFinancials($cursor: String) {
+  orders(first: 25, after: $cursor, sortKey: CREATED_AT, reverse: false) {
+    edges {
+      node {
+        id
+        updatedAt
+        currencyCode
+        displayFinancialStatus
+        currentTotalPriceSet { shopMoney { amount currencyCode } }
+        currentSubtotalPriceSet { shopMoney { amount currencyCode } }
+        currentTotalTaxSet { shopMoney { amount currencyCode } }
+        totalReceivedSet { shopMoney { amount currencyCode } }
+        totalRefundedSet { shopMoney { amount currencyCode } }
+        netPaymentSet { shopMoney { amount currencyCode } }
+        totalOutstandingSet { shopMoney { amount currencyCode } }
+      }
+    }
+    pageInfo { hasNextPage endCursor }
   }
 }
 `;
@@ -286,6 +345,10 @@ query getOrderSnapshot($id: ID!, $cursor: String) {
     currentTotalTaxSet { shopMoney { amount currencyCode } }
     currentTotalPriceSet { shopMoney { amount currencyCode } }
     currentTotalDiscountsSet { shopMoney { amount currencyCode } }
+    totalReceivedSet { shopMoney { amount currencyCode } }
+    totalRefundedSet { shopMoney { amount currencyCode } }
+    netPaymentSet { shopMoney { amount currencyCode } }
+    totalOutstandingSet { shopMoney { amount currencyCode } }
     customer { id }
     shippingAddress {
       name
@@ -404,6 +467,34 @@ query getOrderAgreementPage(
         }
       }
       ${PAGE_INFO_FIELDS}
+    }
+  }
+}
+`;
+
+/** AMD-2 recovery: what each refund returned, and each line's exact price after every discount. */
+export const GET_ORDER_FINANCIAL_RECOVERY_QUERY = `
+query getOrderFinancialRecovery($id: ID!) {
+  order(id: $id) {
+    id
+    updatedAt
+    refunds(first: 50) {
+      id
+      transactions(first: 20) {
+        edges { node { kind status amountSet { shopMoney { amount currencyCode } } } }
+        pageInfo { hasNextPage }
+      }
+    }
+    lineItems(first: 100) {
+      edges {
+        node {
+          id
+          quantity
+          originalTotalSet { shopMoney { amount currencyCode } }
+          discountAllocations { allocatedAmountSet { shopMoney { amount currencyCode } } }
+        }
+      }
+      pageInfo { hasNextPage }
     }
   }
 }

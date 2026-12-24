@@ -1,0 +1,619 @@
+[
+ {
+  "area": "2 Scan Info",
+  "n": "scan-info 360x640 light text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "scan-info 360x640 light text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "scan-info 390x844 light text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "scan-info 390x844 light text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "product shows its stock and bin from the records",
+  "ok": true,
+  "d": [
+   "Canvas Weekender Bag | Product / variant | Quantity is not confirmed. | Recorded inventory is inconsistent. | Bin A-01 | 23 | Bin WH-1-ROOT | 0, not confirmed | SKU | CWB-002 | A product barcode shows what it is, not which exact unit. | Scan next",
+   23
+  ]
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "scan-info-product 360x640 light text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "scan-info-product 360x640 light text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": false,
+  "d": {
+   "over": [
+    49
+   ],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "scan-info-product 390x844 light text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "scan-info-product 390x844 light text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "bin found",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "scan-info-bin 360x640 light text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "scan-info-bin 360x640 light text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "scan-info-bin 390x844 light text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "scan-info-bin 390x844 light text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": null,
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "unit found",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "unknown code says so",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "offline look-up waits",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "and is answered after reconnecting",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Scan Info",
+  "n": "Scan Info sent nothing that changes data",
+  "ok": true,
+  "d": [
+   "/phone/session/activity"
+  ]
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "another worker’s Pick is not offered",
+  "ok": true,
+  "d": "Your tasks\nOnline\n\n1 task\n\nIn progress\nCount 1 product\nCNT-HOLD\nOpen count task\nTasks\nScan Info\nYou"
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "count-item 360x640 light text 100%: no scrolling, nothing cut or covered, 44px targets, map shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "map",
+    328,
+    84
+   ],
+   "h1": "34px",
+   "lit": 1
+  }
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "count-item 360x640 light text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "map",
+    328,
+    63
+   ],
+   "h1": "44.2px",
+   "lit": 1
+  }
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "count-item 390x844 light text 100%: no scrolling, nothing cut or covered, 44px targets, map shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "map",
+    358,
+    219
+   ],
+   "h1": "34px",
+   "lit": 1
+  }
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "count-item 390x844 light text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "map",
+    358,
+    192
+   ],
+   "h1": "44.2px",
+   "lit": 1
+  }
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "held in view for four seconds: counted once",
+  "ok": true,
+  "d": "1"
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "shown again after it left: counted again",
+  "ok": true,
+  "d": [
+   "2",
+   793
+  ]
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "and a third time after 1.5 seconds",
+  "ok": true,
+  "d": "3"
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "count-number 360x640 light text 100%: no scrolling, nothing cut or covered, 44px targets, product shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    328,
+    97
+   ],
+   "h1": "18px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "count-number 360x640 light text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": false,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [
+    "Type a number"
+   ],
+   "covered": [],
+   "visual": [
+    "product",
+    328,
+    51
+   ],
+   "h1": "23.4px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "count-number 390x844 light text 100%: no scrolling, nothing cut or covered, 44px targets, product shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    358,
+    128
+   ],
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "count-number 390x844 light text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    358,
+    99
+   ],
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "count-type 360x640 light text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    328,
+    97
+   ],
+   "h1": "18px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "count-type 360x640 light text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    328,
+    61
+   ],
+   "h1": "23.4px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "count-type 390x844 light text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    358,
+    128
+   ],
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "count-type 390x844 light text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    358,
+    99
+   ],
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "count-skip 360x640 light text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    328,
+    97
+   ],
+   "h1": "18px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "count-skip 360x640 light text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    328,
+    61
+   ],
+   "h1": "23.4px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "count-skip 390x844 light text 100%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    358,
+    128
+   ],
+   "h1": "24px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "count-skip 390x844 light text 130%: no scrolling, nothing cut or covered, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "clip": [],
+   "covered": [],
+   "visual": [
+    "product",
+    358,
+    99
+   ],
+   "h1": "31.2px",
+   "lit": 0
+  }
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "a product can be skipped with a reason",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "skip recorded, no number invented",
+  "ok": true,
+  "d": [
+   {
+    "counted_quantity": null,
+    "skipped_at": "2026-12-24T15:01:21.289Z",
+    "skip_reason": "bin_inaccessible"
+   }
+  ]
+ },
+ {
+  "area": "4 Count: one presentation, one unit",
+  "n": "no page errors",
+  "ok": true,
+  "d": [
+   [],
+   []
+  ]
+ }
+]

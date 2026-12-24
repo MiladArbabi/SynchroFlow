@@ -64,8 +64,9 @@ export const httpScanReturn = async (req: Request, res: Response) => {
       }
       const status = await trx('order_warehouse_status').where({ lasyncro_order_id: orderId }).first('status');
       const external = await trx('external_order_identity_map')
-        .where({ shop_id: shopId, lasyncro_order_id: orderId, platform: 'shopify' }).first('external_order_id');
-      return { orderId, status: status?.status, externalOrderId: external?.external_order_id ?? null };
+        .where({ shop_id: shopId, lasyncro_order_id: orderId, platform: 'shopify' }).first('external_order_id', 'external_order_name');
+      return { orderId, status: status?.status, externalOrderId: external?.external_order_id ?? null,
+        externalOrderName: external?.external_order_name ?? null };
     });
     if (!match) return res.status(404).json({ error: 'Barcode not recognised or return order could not be identified.' });
     if (!['shipped', 'partially_shipped'].includes(match.status ?? '')) {
@@ -75,6 +76,7 @@ export const httpScanReturn = async (req: Request, res: Response) => {
     return res.status(200).json({
       lasyncroOrderId: match.orderId,
       externalOrderId: match.externalOrderId == null ? null : String(match.externalOrderId),
+      externalOrderName: match.externalOrderName,
       resolutionMethod, ...result,
     });
   } catch (err) {

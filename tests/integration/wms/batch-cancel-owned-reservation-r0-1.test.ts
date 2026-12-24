@@ -201,11 +201,31 @@ function cancelOrderThroughProjectionHandler(shopId: number, externalOrderId: st
   );
 }
 
+/** The Shopify Location the fixture warehouse is mapped to; these fulfilments ship from it. */
+const LOCATION = 7001;
+/** Records, as the projection does before any removal, that Shopify fulfilled these lines from the mapped Location. */
+async function recordMappedFulfilment(trx: any, shopId: number, orderId: string, at: Date) {
+  const id = String(crypto.randomInt(1, 2 ** 47));
+  const [event] = await trx('domain_events').insert({
+    shop_id: shopId, event_type: 'orders/fulfilled', event_version: 1, event_time: at,
+    external_event_id: `fixture:fulfilment:${id}`, event_payload: { id, location_id: LOCATION, created_at: at.toISOString() },
+  }).returning('id');
+  await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+  const lines = await trx('order_line_items').where({ lasyncro_order_id: orderId }).select('lasyncro_line_item_id', 'quantity');
+  await trx('order_line_shopify_fulfillments').insert(lines.map((line: any) => ({
+    shop_id: shopId, lasyncro_order_id: orderId, shopify_fulfillment_id: id,
+    external_line_item_id: `gid://shopify/LineItem/${line.lasyncro_line_item_id}`, lasyncro_line_item_id: line.lasyncro_line_item_id,
+    quantity: line.quantity, fulfillment_status: 'success', source_event_time: at, source_domain_event_id: event.id ?? event,
+  })));
+}
+
 function fulfillOrderPhysically(shopId: number, orderId: string) {
   const fulfilledAt = new Date();
-  return inProjectionTransaction(shopId, (trx) =>
-    applyFulfillmentPhysicalRemoval(trx, shopId, orderId, fulfilledAt)
-  );
+  return inProjectionTransaction(shopId, async (trx) => {
+    await trx('warehouses').where({ shop_id: shopId }).update({ external_location_id: String(LOCATION) });
+    await recordMappedFulfilment(trx, shopId, orderId, fulfilledAt);
+    return applyFulfillmentPhysicalRemoval(trx, shopId, orderId, fulfilledAt);
+  });
 }
 
 // ── state readers ───────────────────────────────────────────────────────────

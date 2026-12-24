@@ -4,6 +4,7 @@ import { v5 as uuidv5 } from 'uuid';
 
 import { logConflictIgnored } from '../../conflict-resolution/conflict.logger.js';
 import { ConflictTypes, ResolutionStrategies } from '../../conflict-resolution/conflict.types.js';
+import { shopifyLineItemGid } from '../../services/mappers/shopifyLineItemId.js';
 
 /**
  * Revenue Unit Writer (Variant-Aggregated Model)
@@ -176,7 +177,24 @@ export async function writeOrderRevenueUnits(
       variantCount: rows.length
     }); */
 
-    const revenueUnits = rows
+    /**
+     * AMD-2: a revenue unit is one variant, and an order can carry that variant on several lines (different
+     * prices or properties). They are one unit with their quantities and totals added, so that revenue, demand
+     * and the sale movement count every line. The writer used to keep only the last line.
+     */
+    const byVariant = new Map<string, (typeof rows)[number]>();
+    for (const row of rows) {
+      const unit = byVariant.get(row.lasyncro_variant_id);
+      if (!unit) { byVariant.set(row.lasyncro_variant_id, row); continue; }
+      const quantity = Number(unit.quantity) + Number(row.quantity);
+      const lineTotal = (Number(unit.line_total) + Number(row.line_total)).toFixed(2);
+      byVariant.set(row.lasyncro_variant_id, {
+        ...unit, quantity, line_total: lineTotal,
+        unit_price: quantity > 0 ? (Number(lineTotal) / quantity).toFixed(2) : unit.unit_price,
+      });
+    }
+
+    const revenueUnits = [...byVariant.values()]
       .map((r) => ({
         lasyncro_revenue_unit_id: uuidv5(
           `${lasyncroOrderId}:${r.lasyncro_variant_id}`,
@@ -343,7 +361,7 @@ export async function materializeAmendmentRevenueVariants(
     );
 
     if (group.some(
-      line => !newLineIds.has(line.external_line_item_id)
+      line => !newLineIds.has(shopifyLineItemGid(line.external_line_item_id) ?? line.external_line_item_id)
     )) {
       throw new Error('AMENDMENT_HISTORICAL_REVENUE_MISSING');
     }

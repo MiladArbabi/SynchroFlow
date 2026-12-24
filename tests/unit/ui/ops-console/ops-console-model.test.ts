@@ -222,6 +222,8 @@ describe('NOW eligibility policy — NOW V1 ratified allowlist', () => {
     'carrier_stalled',
     'carrier_unknown_status',
     'carrier_return',
+    // D6 (owner-ratified Q3): stays until the merchant's comparison with Shopify matches.
+    'shopify_stock_check',
   ];
 
   // Ratified as explicitly NOT NOW-actionable, even though each currently
@@ -240,7 +242,7 @@ describe('NOW eligibility policy — NOW V1 ratified allowlist', () => {
 
   it('A: classifies the ratified NOW and S8.3 shipping actionable set', () => {
     expect([...NOW_ACTIONABLE_ALERT_TYPES].sort()).toEqual([...ACTIONABLE].sort());
-    expect(NOW_ACTIONABLE_ALERT_TYPES.size).toBe(21);
+    expect(NOW_ACTIONABLE_ALERT_TYPES.size).toBe(22);
     for (const alert_type of ACTIONABLE) {
       expect(isNowActionable(alert({ alert_type }))).toBe(true);
     }

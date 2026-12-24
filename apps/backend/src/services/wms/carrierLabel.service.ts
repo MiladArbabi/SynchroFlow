@@ -518,7 +518,7 @@ export async function evaluateLabelEligibility(
   const order = await trx('orders as o')
     .leftJoin('external_order_identity_map as eim', 'eim.lasyncro_order_id', 'o.lasyncro_order_id')
     .where({ 'o.lasyncro_order_id': orderId, 'o.shop_id': shopId })
-    .select('eim.external_order_id', 'o.shipping_name', 'o.shipping_address1', 'o.shipping_address2', 'o.shipping_city',
+    .select('eim.external_order_id', 'eim.external_order_name', 'o.shipping_name', 'o.shipping_address1', 'o.shipping_address2', 'o.shipping_city',
       'o.shipping_province', 'o.shipping_zip', 'o.shipping_phone', 'o.shipping_country_code')
     .first();
   if (!order) return { status: 'not_found' };
@@ -557,7 +557,7 @@ export async function evaluateLabelEligibility(
   let ctx: PurchaseContext;
   try {
     ctx = await buildPurchaseContext(trx, {
-      shopId, lasyncroOrderId: orderId, pickBatchId: opts.pickBatchId ?? null, orderNumber: String(order.external_order_id ?? orderId),
+      shopId, lasyncroOrderId: orderId, pickBatchId: opts.pickBatchId ?? null, orderNumber: String(order.external_order_name ?? order.external_order_id ?? orderId),
       recipientName: order.shipping_name, recipientPhone: order.shipping_phone ?? null, address1: order.shipping_address1,
       address2: order.shipping_address2 ?? null, city: order.shipping_city, recipientState: order.shipping_province ?? null,
       postalCode: order.shipping_zip, countryCode: order.shipping_country_code,
@@ -1015,7 +1015,7 @@ export async function evaluateParcelLabelEligibility(
   const order = await trx('orders as o')
     .leftJoin('external_order_identity_map as eim', 'eim.lasyncro_order_id', 'o.lasyncro_order_id')
     .where({ 'o.lasyncro_order_id': orderId, 'o.shop_id': shopId })
-    .select('eim.external_order_id', 'o.shipping_name', 'o.shipping_address1', 'o.shipping_address2', 'o.shipping_city',
+    .select('eim.external_order_id', 'eim.external_order_name', 'o.shipping_name', 'o.shipping_address1', 'o.shipping_address2', 'o.shipping_city',
       'o.shipping_province', 'o.shipping_zip', 'o.shipping_phone', 'o.shipping_country_code')
     .first();
   if (!order) return { status: 'not_found' };
@@ -1098,7 +1098,7 @@ export async function evaluateParcelLabelEligibility(
   let ctx: PurchaseContext;
   try {
     ctx = await buildPurchaseContext(trx, {
-      shopId, lasyncroOrderId: orderId, pickBatchId: opts.pickBatchId ?? parcel.pick_batch_id, orderNumber: String(order.external_order_id ?? orderId),
+      shopId, lasyncroOrderId: orderId, pickBatchId: opts.pickBatchId ?? parcel.pick_batch_id, orderNumber: String(order.external_order_name ?? order.external_order_id ?? orderId),
       recipientName: order.shipping_name, recipientPhone: order.shipping_phone ?? null, address1: order.shipping_address1,
       address2: order.shipping_address2 ?? null, city: order.shipping_city, recipientState: order.shipping_province ?? null,
       postalCode: order.shipping_zip, countryCode: order.shipping_country_code,

@@ -8,6 +8,7 @@
 // own locks and answers 409. The model only refuses to OFFER what the backend
 // is known not to support, and never invents a state the rows do not prove.
 
+import { orderReference } from '@lasyncro/shared';
 export type ProblemTaskStatus = 'open' | 'investigating' | 'resolved' | 'discarded' | 'returned_to_supplier';
 export type ProblemSource = 'pick' | 'pack' | 'stow' | 'receive' | 'returns' | 'reconciliation' | 'count';
 
@@ -46,6 +47,10 @@ export type ProblemTask = {
   variant_sync_mapped?: boolean | null;
   /** The recovered credit's I4 Shopify sync row status, if one exists. */
   recovery_sync_status?: string | null;
+  // ── D6 (optional: older responses omit them) ──
+  /** The stock review behind this task, and the bins it names. */
+  review_id?: string | null;
+  review_bins?: string[] | null;
 };
 
 /**
@@ -137,6 +142,7 @@ export type PackCycle = {
   exception_cycle_id: string;
   lasyncro_order_id: string;
   external_order_id: string | null;
+  external_order_name?: string | null;
   pick_batch_id: string;
   raised_at: string;
   cancelled?: boolean;
@@ -162,6 +168,7 @@ export type ShippingProblem = {
   severity?: 'warning' | 'error';
   lasyncro_order_id: string;
   external_order_id: string | null;
+  external_order_name?: string | null;
   attempt_id?: string;
   exception_keys?: string[];
   parcel_ids?: string[];
@@ -171,8 +178,8 @@ export type ShippingProblem = {
   actions: Array<'reconcile' | 'acknowledge' | 'handover' | 'outbound'>;
 };
 
-export const shippingOrderLabel = (p: Pick<ShippingProblem, 'external_order_id' | 'lasyncro_order_id'>) =>
-  p.external_order_id ? `Order ${p.external_order_id}` : `Order ${p.lasyncro_order_id.slice(0, 8).toUpperCase()}`;
+export const shippingOrderLabel = (p: Pick<ShippingProblem, 'external_order_id' | 'external_order_name' | 'lasyncro_order_id'>) =>
+  `Order ${orderReference(p.external_order_name, p.external_order_id, p.lasyncro_order_id)}`;
 
 /** Short problem type per shipping condition — the server's own title stays the detail copy. */
 export const SHIPPING_TYPE_LABEL: Record<ShippingProblem['kind'], string> = {
@@ -182,8 +189,8 @@ export const SHIPPING_TYPE_LABEL: Record<ShippingProblem['kind'], string> = {
   carrier_attention: 'Shipment needs attention',
 };
 
-export const packOrderRef = (c: Pick<PackCycle, 'external_order_id' | 'lasyncro_order_id'>) =>
-  c.external_order_id ? `#${c.external_order_id}` : c.lasyncro_order_id.slice(0, 8).toUpperCase();
+export const packOrderRef = (c: Pick<PackCycle, 'external_order_id' | 'external_order_name' | 'lasyncro_order_id'>) =>
+  orderReference(c.external_order_name, c.external_order_id, c.lasyncro_order_id);
 
 /** Product name with a meaningful variant ("Default Title" is not one). */
 export function lineName(l: Pick<PackCycleLine, 'product_title' | 'variant_title' | 'sku'>): string {
@@ -290,6 +297,13 @@ export const EXCEPTION_TYPE_LABELS: Record<string, string> = {
   repackaging_required: 'Repackaging required',
   return_shortfall: 'Return shortfall',
   recount_variance: 'Recount variance',
+  fulfillment_after_stock_count: 'Shipped, counted since',
+  fulfillment_location_ambiguous: 'Shipped, bin unclear',
+  fulfillment_location_not_found: 'Shipped, no bin found',
+  fulfillment_partial_allocation: 'Partly shipped, bin unclear',
+  fulfillment_cancelled_after_removal: 'Shipment cancelled',
+  refulfilled_after_reconciliation: 'Shipped again',
+  fulfillment_overfulfilled: 'Shipped more than ordered',
 };
 
 export const typeLabel = (t: string): string =>
@@ -320,6 +334,8 @@ export type ItemAction =
       confirm: string;
     }
   | { kind: 'open_stow'; stowTaskId: string; label: string; tone: 'primary'; hint?: string }
+  /** D6: start (or reopen) the count that settles a stock review. */
+  | { kind: 'count_bins'; reviewId: string; label: string; tone: 'primary'; hint?: string }
   /**
    * SF-SHIP-S6: the EXISTING shipping writeback resolution endpoint
    * (POST /wms/orders/:id/shopify-writeback/:attemptId/resolve). No new engine.
@@ -542,7 +558,19 @@ function receiveInventory(t: ProblemTask, state: OperationalState): InventoryNot
  */
 export type BuildOptions = { canStartShortageRecovery?: boolean; canResolve: boolean; canDecideLoss?: boolean; currentUserId?: number | null; recoverySync?: RecoverySync | null;
   /** SF-SHIP-S6: GET /wms/problem-center/shipping can_resolve (wms:writeback:resolve). */
-  canResolveShipping?: boolean };
+  canResolveShipping?: boolean;
+  /** D6: owner/admin may start the count that settles a stock review. */
+  canCountReviews?: boolean };
+
+/** Reviews a count of their bins settles. Overfulfilment is about the order, not the shelf. */
+export const countableReview = (t: ProblemTask): boolean =>
+  isOpen(t) && t.source === 'reconciliation' && Boolean(t.review_id) && (t.review_bins?.length ?? 0) > 0
+  && t.exception_type !== 'fulfillment_overfulfilled';
+
+/** A stock review of a product LaSyncro records nowhere: there is no bin to count yet. */
+export const reviewWithoutBins = (t: ProblemTask): boolean =>
+  isOpen(t) && t.source === 'reconciliation' && Boolean(t.review_id) && (t.review_bins?.length ?? 0) === 0
+  && t.exception_type !== 'fulfillment_overfulfilled';
 
 /** Loss decisions reserved to owner/admin. */
 export const LOSS_DECISION_ACTIONS: readonly ResolutionAction[] = ['discard', 'write_off'];
@@ -557,7 +585,8 @@ export function taskToItem(t: ProblemTask, opts: BuildOptions): QueueItem {
     isOpen(t) && t.source === 'pick' &&
     ['item_missing', 'short_pick'].includes(t.exception_type);
 
-  const state = taskState(t, offered);
+  const countable = countableReview(t);
+  const state = countable ? 'needs_decision' : taskState(t, offered);
   const stage = STAGE_OF_SOURCE[t.source] ?? 'inventory';
   // Ordinary resolution needs canResolve; a loss decision additionally needs canDecideLoss.
   const permitted = opts.canResolve
@@ -576,7 +605,17 @@ export function taskToItem(t: ProblemTask, opts: BuildOptions): QueueItem {
       hint: 'Scan an eligible storage bin, then this exact unit. A generic product barcode is not accepted.',
     });
   }
-  const awaitingManager = !startShortage && offered.length > 0 && permitted.length === 0;
+  if (countable && opts.canCountReviews === true) {
+    actions.unshift({
+      kind: 'count_bins',
+      reviewId: t.review_id!,
+      label: t.review_bins!.length === 1 ? 'Count this bin' : 'Count these bins',
+      tone: 'primary',
+      hint: `${t.review_bins!.join(', ')}. The finished count closes this problem.`,
+    });
+  }
+  const awaitingManager = countable ? opts.canCountReviews !== true
+    : !startShortage && offered.length > 0 && permitted.length === 0;
   const first = actions.find((a) => !(a.kind === 'resolve' && a.unavailable));
   const next =
     state === 'recovered' ? `Recovered at ${t.recovery_stow_location_code ?? 'storage'}`
@@ -700,7 +739,7 @@ export function cycleToItem(c: PackCycle): QueueItem {
     mine: false,
     inventory: null,
     searchText: [
-      name, packOrderRef(c), c.external_order_id, ...c.lines.flatMap((l) => [lineName(l), l.sku, ...(l.defect_units ?? [])]),
+      name, packOrderRef(c), c.external_order_id, c.external_order_name, ...c.lines.flatMap((l) => [lineName(l), l.sku, ...(l.defect_units ?? [])]),
       ...regs.flatMap((r) => [r.lasyncro_unit_id, r.problem_bin_location]), ...types, 'pack',
     ].filter(Boolean).join(' ').toLowerCase(),
   };
@@ -772,7 +811,7 @@ export function shippingToItem(p: ShippingProblem, opts: Pick<BuildOptions, 'can
     mine: false,
     inventory: null,
     searchText: [
-      name, p.external_order_id, p.lasyncro_order_id, p.kind, p.title, p.message,
+      name, p.external_order_name, p.external_order_id, p.lasyncro_order_id, p.kind, p.title, p.message,
       SHIPPING_TYPE_LABEL[p.kind], 'shipping',
     ].filter(Boolean).join(' ').toLowerCase(),
   };

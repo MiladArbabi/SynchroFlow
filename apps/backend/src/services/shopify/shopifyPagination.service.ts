@@ -1,4 +1,4 @@
-import { GET_ORDER_SNAPSHOT_QUERY, GET_ORDER_AGREEMENT_PAGE_QUERY } from './shopify.queries.js';
+import { GET_ORDER_SNAPSHOT_QUERY, GET_ORDER_AGREEMENT_PAGE_QUERY, GET_ORDER_LINES_QUERY } from './shopify.queries.js';
 
 type FetchPageFn = (cursor: string | null) => Promise<any>;
 
@@ -59,6 +59,37 @@ export const paginateShopify = async ({
     await handlePage(page);
   }
 };
+
+/**
+ * An order is stored with all of its lines or not at all. When `node` holds only the first line page, its lines
+ * are replaced by the complete list; `pageInfo` never reaches the stored payload.
+ */
+export async function completeShopifyOrderLines(
+  client: { request: (query: string, options?: any) => Promise<{ data?: any; errors?: any }> },
+  node: any,
+): Promise<void> {
+  const fail = (): never => { throw new Error('SHOPIFY_ORDER_LINES_INCOMPLETE'); };
+  const first = node?.lineItems;
+  if (!first?.pageInfo?.hasNextPage) {
+    delete first?.pageInfo;
+    return;
+  }
+
+  const edges: any[] = [];
+  let cursor: string | null = null;
+  while (true) {
+    const response: { data?: any; errors?: any } = await client.request(
+      GET_ORDER_LINES_QUERY, { variables: { id: node.id, cursor } });
+    const order = response.data?.order;
+    const page = order?.lineItems;
+    if (response.errors || !Array.isArray(page?.edges) || !page.pageInfo || order.updatedAt !== node.updatedAt) fail();
+    edges.push(...page.edges);
+    if (!page.pageInfo.hasNextPage) break;
+    if (!page.pageInfo.endCursor || page.pageInfo.endCursor === cursor) fail();
+    cursor = page.pageInfo.endCursor;
+  }
+  node.lineItems = { edges };
+}
 
 /**
  * Collect every line-item page before returning an order snapshot.

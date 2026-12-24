@@ -131,6 +131,7 @@ export type ConstrainedOrder = {
   is_priority_flagged?: boolean;
   order_id: string;
   external_order_id: string | null;
+  external_order_name?: string | null;
   constraint_type: string;
   block_type: string | null;
   target_id?: string | null;

@@ -47,6 +47,7 @@ import * as fulfillmentReconciliationService from
   'api-src/services/wms/fulfillmentReconciliationConflict.service';
 
 import {
+  createRecountTask,
   claimRecountTask,
   recordCount,
   closeCount,
@@ -55,6 +56,11 @@ import {
 } from 'api-src/services/wms/inventoryRecount.service';
 
 const app = createApp();
+
+/** Every recount command carries the identity of its operation; after the claim also the claim's generation. */
+const operation = (claimGeneration: string | null = null) => ({
+  operation_id: crypto.randomUUID(), claim_generation: claimGeneration,
+});
 
 jest.setTimeout(120000);
 
@@ -233,6 +239,7 @@ async function createFixture(
       warehouse_id: warehouseId,
       shop_id: shopId,
       name: 'Reconciliation fixture warehouse',
+      external_location_id: '7001',
       root_location_code: rootCode,
       is_default: true,
       active: true,
@@ -408,9 +415,8 @@ async function createFixture(
         shop_id: shopId,
         event_type: 'orders/fulfilled',
         event_payload: {
-          ...(input.shopifyFulfillmentId
-            ? { id: input.shopifyFulfillmentId }
-            : {}),
+          id: input.shopifyFulfillmentId ?? `7${externalOrderId}`,
+          location_id: 7001,
           order_id: externalOrderId,
           status: 'fulfilled',
           line_items: [
@@ -447,6 +453,36 @@ async function createFixture(
       roles: ['owner'],
     }),
   };
+}
+
+/** A correction is only accepted on stock an earlier clean count has verified (RC04), so both bins are counted first. */
+async function countBothBins(fixture: Fixture): Promise<void> {
+  const { shopId, requesterUserId } = fixture;
+  await withTenant(shopId, async (trx) => {
+    const task = await createRecountTask(trx, {
+      shopId, scope: 'locations', locationCodes: ['A-1', 'B-2'], createdBy: requesterUserId,
+    });
+    const claimed = await claimRecountTask(trx, shopId, task.recount_task_id, requesterUserId, operation());
+    const lines = await trx('inventory_recount_lines')
+      .where({ shop_id: shopId, recount_task_id: task.recount_task_id }).select('recount_line_id');
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      await recordCount(trx, {
+        shopId, recountTaskId: task.recount_task_id, recountLineId: line.recount_line_id, countedQuantity: 2,
+        countMethod: 'bin_quantity', countedBy: requesterUserId, recovery: operation(claimed.claim_generation),
+      });
+    }
+    await closeCount(trx, shopId, task.recount_task_id, requesterUserId, operation(claimed.claim_generation));
+    expect(await trx('inventory_recount_tasks').where({ recount_task_id: task.recount_task_id }).first('status'))
+      .toEqual({ status: 'committed' });
+  });
+}
+
+/** What a count recorded. The counting API is blind: it answers only that the count was recorded. */
+async function recordedLine(fixture: Fixture, recountLineId: string) {
+  const line = await withTenant(fixture.shopId, (trx) => trx('inventory_recount_lines')
+    .where({ shop_id: fixture.shopId, recount_line_id: recountLineId }).first('variance', 'window_delta'));
+  return { variance: Number(line.variance), windowDelta: Number(line.window_delta) };
 }
 
 async function projectFulfillment(
@@ -1050,6 +1086,7 @@ describe(
       'RECONCILIATION-CONFLICT-05 — corrects one physical variance through recount without double-debiting fulfillment',
       async () => {
         const fixture = await createFixture();
+        await countBothBins(fixture);
 
         const previousRebuildMode = process.env.REBUILD_MODE;
         process.env.REBUILD_MODE = 'true';
@@ -1080,14 +1117,15 @@ describe(
 
           const recountTaskId = requested.recountTaskId;
 
-          await withTenant(
+          const { claim_generation: claimGeneration } = await withTenant(
             fixture.shopId,
             (trx) =>
               claimRecountTask(
                 trx,
                 fixture.shopId,
                 recountTaskId,
-                fixture.requesterUserId
+                fixture.requesterUserId,
+                operation()
               )
           );
 
@@ -1149,13 +1187,19 @@ describe(
                 countedQuantity: 1,
                 countMethod: 'bin_quantity',
                 countedBy: fixture.requesterUserId,
+                recovery: operation(claimGeneration),
               })
           );
 
           expect(a1Count).toEqual({
+            recorded: true,
+            recount_line_id: a1.recount_line_id,
+          });
+          expect(
+            await recordedLine(fixture, a1.recount_line_id)
+          ).toEqual({
             variance: -1,
             windowDelta: 0,
-            contested: false,
           });
 
           const b2Count = await withTenant(
@@ -1168,13 +1212,19 @@ describe(
                 countedQuantity: 2,
                 countMethod: 'bin_quantity',
                 countedBy: fixture.requesterUserId,
+                recovery: operation(claimGeneration),
               })
           );
 
           expect(b2Count).toEqual({
+            recorded: true,
+            recount_line_id: b2.recount_line_id,
+          });
+          expect(
+            await recordedLine(fixture, b2.recount_line_id)
+          ).toEqual({
             variance: 0,
             windowDelta: 0,
-            contested: false,
           });
 
           const closed = await withTenant(
@@ -1184,7 +1234,8 @@ describe(
                 trx,
                 fixture.shopId,
                 recountTaskId,
-                fixture.requesterUserId
+                fixture.requesterUserId,
+                operation(claimGeneration)
               )
           );
 
@@ -1192,9 +1243,12 @@ describe(
             status: 'manual_review',
             unresolved: 0,
             skipped: 0,
-            variances: 1,
             contested: 0,
           });
+          expect(
+            await withTenant(fixture.shopId, (trx) => trx('inventory_recount_lines')
+              .where({ shop_id: fixture.shopId, recount_task_id: recountTaskId }).whereNot('variance', 0).pluck('recount_line_id'))
+          ).toEqual([a1.recount_line_id]);
 
           await withTenant(
             fixture.shopId,
@@ -1226,6 +1280,7 @@ describe(
           expect(committed).toEqual({
             corrections: 1,
             units: 1,
+            publication: { held: 1, pending: 0 },
           });
 
           const accounting = await withTenant(
@@ -1441,15 +1496,17 @@ describe(
                 )
           );
 
+          let claimGeneration!: string;
           await withTenant(
             fixture.shopId,
             async (trx) => {
-              await claimRecountTask(
+              ({ claim_generation: claimGeneration } = await claimRecountTask(
                 trx,
                 fixture.shopId,
                 requested.recountTaskId,
-                fixture.requesterUserId
-              );
+                fixture.requesterUserId,
+                operation()
+              ));
 
               const lines = await trx(
                 'inventory_recount_lines'
@@ -1478,6 +1535,7 @@ describe(
                   countMethod: 'bin_quantity',
                   countedBy:
                     fixture.requesterUserId,
+                  recovery: operation(claimGeneration),
                 });
               }
             }
@@ -1491,13 +1549,17 @@ describe(
               'Authorization',
               `Bearer ${fixture.token}`
             )
-            .send({});
+            .send(operation(claimGeneration));
 
           expect(response.status).toBe(200);
-          expect(response.body).toMatchObject({
-            status: 'committed',
-            variances: 0,
-          });
+          expect(response.body).toMatchObject({ finished: true });
+          const closed = await withTenant(fixture.shopId, async (trx) => ({
+            task: await trx('inventory_recount_tasks')
+              .where({ recount_task_id: requested.recountTaskId }).first('status'),
+            variances: await trx('inventory_recount_lines')
+              .where({ recount_task_id: requested.recountTaskId }).whereNot('variance', 0).select('recount_line_id'),
+          }));
+          expect(closed).toEqual({ task: { status: 'committed' }, variances: [] });
 
           const after = await readState(fixture);
 
@@ -1529,6 +1591,7 @@ describe(
       'P1D-HTTP-02 — committing an accepted variance automatically resolves the reconciliation incident without a second fulfillment debit',
       async () => {
         const fixture = await createFixture();
+        await countBothBins(fixture);
 
         const previousRebuildMode = process.env.REBUILD_MODE;
         process.env.REBUILD_MODE = 'true';
@@ -1556,11 +1619,12 @@ describe(
           await withTenant(
             fixture.shopId,
             async (trx) => {
-              await claimRecountTask(
+              const { claim_generation: claimGeneration } = await claimRecountTask(
                 trx,
                 fixture.shopId,
                 requested.recountTaskId,
-                fixture.requesterUserId
+                fixture.requesterUserId,
+                operation()
               );
 
               const lines = await trx(
@@ -1599,6 +1663,7 @@ describe(
                 countMethod: 'bin_quantity',
                 countedBy:
                   fixture.requesterUserId,
+                recovery: operation(claimGeneration),
               });
 
               await recordCount(trx, {
@@ -1611,13 +1676,15 @@ describe(
                 countMethod: 'bin_quantity',
                 countedBy:
                   fixture.requesterUserId,
+                recovery: operation(claimGeneration),
               });
 
               const closed = await closeCount(
                 trx,
                 fixture.shopId,
                 requested.recountTaskId,
-                fixture.requesterUserId
+                fixture.requesterUserId,
+                operation(claimGeneration)
               );
 
               expect(closed.status).toBe(

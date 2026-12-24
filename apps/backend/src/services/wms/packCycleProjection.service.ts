@@ -45,6 +45,7 @@ export interface PackCycleProjectionLine {
 export interface PackCycleProjection {
   lasyncro_order_id: string;
   external_order_id: string | null;
+  external_order_name: string | null;
   pick_batch_id: string;
   exception_cycle_id: string;
   raised_at: string;
@@ -76,7 +77,7 @@ export async function readPackCycleProjection(trx: Knex.Transaction, shopId: num
     .orderBy('pdr.raised_at', 'asc')
     .select('pdr.lasyncro_order_id', 'pdr.pick_batch_id', 'pdr.exception_cycle_id', 'pdr.lasyncro_line_item_id',
       'pdr.exception_type', 'pdr.source_exception_ids', 'pdr.raised_at', 'ows.status as warehouse_status',
-      'eim.external_order_id',
+      'eim.external_order_id', 'eim.external_order_name',
       // Catalog product title first; the order line's own title only when the catalog has none.
       trx.raw('COALESCE(p.title, oli.title) AS product_title'),
       'v.title as variant_title',
@@ -87,7 +88,7 @@ export async function readPackCycleProjection(trx: Knex.Transaction, shopId: num
   for (const r of packRows) {
     let c = cycles.find((x) => x.exception_cycle_id === r.exception_cycle_id);
     if (!c) {
-      c = { lasyncro_order_id: r.lasyncro_order_id, external_order_id: r.external_order_id ?? null,
+      c = { lasyncro_order_id: r.lasyncro_order_id, external_order_id: r.external_order_id ?? null, external_order_name: r.external_order_name ?? null,
         pick_batch_id: r.pick_batch_id, exception_cycle_id: r.exception_cycle_id, raised_at: r.raised_at,
         cancelled: r.warehouse_status === 'cancelled', claimed_problem_task_ids: [], outbound_registrations: [],
         recount_candidates: [], lines: [] };

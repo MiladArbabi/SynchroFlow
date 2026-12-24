@@ -905,7 +905,7 @@ describe('GH-1202 cross-warehouse discriminator', () => {
         name: `GH1202 W2 ${w2Id.slice(0, 8)}`,
         root_location_code: w2Root,
         is_default: false,
-        active: false,
+        active: true,
       });
       await trx('warehouse_locations').insert([
         {

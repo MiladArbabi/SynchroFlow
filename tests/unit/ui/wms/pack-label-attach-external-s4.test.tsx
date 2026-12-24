@@ -6,7 +6,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import PackedOrdersAccess, { type PackedLabelStatus } from '../../../../modules/wms/src/ui/components/PackedOrdersAccess';
 
-const ORDER = { lasyncro_order_id: 'order-1', external_order_id: '1001', packed_at: '2026-11-25T10:00:00Z' };
+const ORDER = { lasyncro_order_id: 'order-1', external_order_id: '1001', external_order_name: '1001', packed_at: '2026-11-25T10:00:00Z' };
 const TITLE = 'Order 1001';
 const blocked = (extra: Partial<PackedLabelStatus> = {}): PackedLabelStatus => ({
   label: { status: 'blocked', code: 'LABEL_PURCHASE_DISABLED', message: 'Label buying is switched off.' } as PackedLabelStatus['label'],

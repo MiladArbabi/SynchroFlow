@@ -1112,7 +1112,7 @@ export async function listReturnJobs(shopId: number): Promise<unknown[]> {
         'rj.owner_decision',
         'rj.notes',
         'rj.created_at',
-        'eoim.external_order_id',
+        'eoim.external_order_id', 'eoim.external_order_name',
         're.total_refund_amount',
         're.executed_at as refund_executed_at',
       )
@@ -1143,7 +1143,7 @@ export async function getReturnJob(
         'rj.claimed_by',
         'rj.claimed_at',
         'rj.created_at',
-        'eoim.external_order_id',
+        'eoim.external_order_id', 'eoim.external_order_name',
         're.total_refund_amount',
         're.executed_at as refund_executed_at',
       )
@@ -1191,6 +1191,7 @@ export interface ReturnDecisionLine {
 export interface ReturnDecisionGroup {
   return_job_id: string;
   external_order_id: string | null;
+  external_order_name: string | null;
   created_at: string;
   total_refund_amount: number;
   lines: ReturnDecisionLine[];
@@ -1227,7 +1228,7 @@ export async function listItemsAwaitingDecision(shopId: number): Promise<ReturnD
     const lineColumns = [
       'rj.return_job_id',
       'rj.created_at',
-      'eoim.external_order_id',
+      'eoim.external_order_id', 'eoim.external_order_name',
       'reli.lasyncro_refund_line_item_id as line_id',
       'reli.quantity_received',
       'reli.item_condition',
@@ -1274,6 +1275,7 @@ export async function listItemsAwaitingDecision(shopId: number): Promise<ReturnD
         groups.set(row.return_job_id, {
           return_job_id: row.return_job_id,
           external_order_id: row.external_order_id,
+          external_order_name: row.external_order_name,
           created_at: row.created_at,
           total_refund_amount: Number(row.total_refund_amount ?? 0),
           lines: [],

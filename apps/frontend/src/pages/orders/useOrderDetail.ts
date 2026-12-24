@@ -139,6 +139,7 @@ export interface OrderDetail {
   slaTreatment?: SlaTreatment;
   id: string;
   externalOrderId: string | null;
+  externalOrderName?: string | null;
   total: number;
   /**
    * SUBTOTAL/TAX (VO-11, 2026-07-01)

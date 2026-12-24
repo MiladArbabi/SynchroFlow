@@ -37,7 +37,8 @@ import { Knex } from 'knex';
  *
  *   2. COMMERCIAL AUTHORIZATION — pack_decision_requests. Shipping an order
  *      short of what the customer bought is a commercial decision owned by the
- *      owner/admin, never by the warehouse floor.
+ *      owner/admin, never by the warehouse floor. Each short line needs its own
+ *      approval (GH-1234); a hold on any line holds the order.
  *
  * The packable ceiling per line is therefore min(ordered, physically picked).
  * Missing quantity is never fabricated into Pack evidence, and closure never
@@ -61,11 +62,11 @@ import { Knex } from 'knex';
 export type PackEligibilityStatus =
   /** Every line has full physical evidence. Ordinary executable Pack work. */
   | 'full_pack'
-  /** Deficit exists and an owner/admin approved shipping it partial. */
+  /** Deficit exists and an owner/admin approved shipping every short line partial. */
   | 'approved_partial'
   /** Deficit exists and an owner/admin decided to hold it. Not packable. */
   | 'held'
-  /** Deficit exists and no owner/admin decision has been made yet. */
+  /** Deficit exists and at least one short line has no owner/admin approval yet. */
   | 'authorization_required';
 
 export interface PackEligibilityLine {
@@ -131,6 +132,7 @@ interface EvidenceRow {
   picked_quantity: string | number;
   packed_quantity: string | number;
   has_fulfillment_exception: boolean;
+  already_packed: boolean;
   pack_exception_epoch: string | null;
   lsu_required_quantity: string | number;
   lsu_verified_quantity: string | number;
@@ -140,6 +142,7 @@ interface EvidenceRow {
 
 interface DecisionRow {
   lasyncro_order_id: string;
+  lasyncro_line_item_id: string;
   status: string;
   partial_shipment: boolean | null;
 }
@@ -233,6 +236,7 @@ async function loadBatchEvidence(
       ELSE amendment_order.shopify_amendment_pending->>'kind' END
         AS amendment_hold,
       to_jsonb(ows)->>'pack_verification_epoch' AS pack_exception_epoch,
+      COALESCE(ows.status IN ('packed', 'shipped', 'partially_shipped'), FALSE) AS already_packed,
       COALESCE(pick.qty, 0) AS picked_quantity,
       COALESCE(pack.qty, 0) AS packed_quantity,
       COALESCE(pack.generic_qty, 0) AS generic_packed_quantity,
@@ -303,7 +307,7 @@ async function loadBatchDecisions(
 ): Promise<DecisionRow[]> {
   return trx('pack_decision_requests')
     .where({ shop_id: scope.shopId, pick_batch_id: scope.pickBatchId })
-    .select('lasyncro_order_id', 'status', 'partial_shipment');
+    .select('lasyncro_order_id', 'lasyncro_line_item_id', 'status', 'partial_shipment');
 }
 
 /**
@@ -313,8 +317,17 @@ async function loadBatchDecisions(
  * contradictory pair of decisions can never open the shipment path. A rejected
  * decision means "hold this order" — it does NOT mean requeue, and nothing here
  * or downstream may detach it from its batch.
+ *
+ * GH-1234: an approval covers only the line it names, so every short line needs
+ * its own. Approval of another line, short or healthy, authorizes nothing here.
+ * An order that is already packed is not re-judged: it was authorized under the
+ * rule in force at the time, and its contents can no longer change.
  */
-function classifyDecisions(decisions: DecisionRow[]): PackEligibilityStatus {
+function classifyDecisions(
+  decisions: DecisionRow[],
+  shortLineIds: string[],
+  alreadyPacked: boolean
+): PackEligibilityStatus {
   const held = decisions.some(
     (d) =>
       d.status === 'rejected' ||
@@ -322,10 +335,15 @@ function classifyDecisions(decisions: DecisionRow[]): PackEligibilityStatus {
   );
   if (held) return 'held';
 
-  const approvedPartial = decisions.some(
-    (d) => d.status === 'approved' && d.partial_shipment === true
+  const approvedLines = new Set(
+    decisions
+      .filter((d) => d.status === 'approved' && d.partial_shipment === true)
+      .map((d) => d.lasyncro_line_item_id)
   );
-  if (approvedPartial) return 'approved_partial';
+  const authorized = alreadyPacked
+    ? approvedLines.size > 0
+    : shortLineIds.every((lineId) => approvedLines.has(lineId));
+  if (authorized) return 'approved_partial';
 
   return 'authorization_required';
 }
@@ -589,7 +607,10 @@ function buildOrderEligibility(
     };
   });
 
-  const hasDeficit = rawLines.some((l) => l.deficitQuantity > 0);
+  const shortLineIds = rawLines
+    .filter((l) => l.deficitQuantity > 0)
+    .map((l) => l.lasyncroLineItemId);
+  const hasDeficit = shortLineIds.length > 0;
 
   // Until atomic, custody-backed resolution is integrated, EVERY new-cycle order stays blocked.
   // Legacy approval booleans cannot authorize it, even when Pick quantity appears complete.
@@ -603,7 +624,7 @@ function buildOrderEligibility(
     : exceptionCycleBlocked
     ? restored?.status ?? 'authorization_required'
     : hasDeficit
-      ? classifyDecisions(decisions)
+      ? classifyDecisions(decisions, shortLineIds, evidence.some(row => row.already_packed))
       : 'full_pack';
 
   const packable = status === 'full_pack' || status === 'approved_partial';

@@ -2,6 +2,7 @@ import { releaseUnpickedAmendedOrder, raiseProblemTask }
   from '../wms/cancellationUnwind.service.js';
 
 import { createHash } from 'crypto';
+import { shopifyLineItemGid } from '../mappers/shopifyLineItemId.js';
 import { materializeAmendmentRevenueVariants }
   from '../../workers/reconciliation/revenue-units.writer.js';
 
@@ -34,8 +35,13 @@ export function amendmentFingerprint(
   agreements: any[]
 ): string {
   // S3-1: delivery-commitment fields (shippingLines, fulfillmentOrders) are not commercial amendment evidence;
-  // they are excluded so the fingerprint stays identical to the pre-S3 revision contract.
-  const { lineItems, shippingLines: _shippingLines, fulfillmentOrders: _fulfillmentOrders, ...header } = snapshot;
+  // they are excluded so the fingerprint stays identical to the pre-S3 revision contract. AMD-2: so is the money
+  // collected and owed, which changes without an amendment and is not in the revisions already recorded.
+  const {
+    lineItems, shippingLines: _shippingLines, fulfillmentOrders: _fulfillmentOrders,
+    totalReceivedSet: _received, totalRefundedSet: _refunded, netPaymentSet: _net, totalOutstandingSet: _outstanding,
+    ...header
+  } = snapshot;
 
   const normalized = {
     ...header,
@@ -279,6 +285,10 @@ export async function reconcileShopifyOrderAmendment({
   return { status: 'applied' as const, plan };
 }
 
+/** A stored line's identity; rows written before AMD-1 may still hold the bare number. */
+const storedLineId = (line: { external_line_item_id: string }) =>
+  shopifyLineItemGid(line.external_line_item_id) ?? line.external_line_item_id;
+
 type Source = {
   trx: Knex.Transaction;
   shopId: number;
@@ -335,7 +345,7 @@ async function planAmendment(source: Source) {
 
   const excluded = await nonCatalogLineIds(trx, {
     shopId, externalOrderId, snapshot, agreements,
-    storedIds: new Set(stored.map(line => line.external_line_item_id)),
+    storedIds: new Set(stored.map(storedLineId)),
   });
 
   const plan = planShopifyOrderAmendment({
@@ -526,9 +536,7 @@ async function recordRevision(
   });
 
   if (materialize) {
-    const previousLineIds = new Set(
-      materialize.map(line => line.external_line_item_id)
-    );
+    const previousLineIds = new Set(materialize.map(storedLineId));
 
     const placementLineIds = new Set<string>(
       agreements
@@ -572,7 +580,7 @@ async function recordRevision(
 
   const canonicalById = new Map(
     canonicalLines.map(line => [
-      line.external_line_item_id, line
+      storedLineId(line), line
     ])
   );
 
@@ -739,10 +747,10 @@ async function preparePickedAmendmentRecovery(
   if (lines.some(line => pickedByLine.get(String(line.lasyncro_line_item_id)) !== Number(line.quantity))) return null;
 
   const changes = new Map(plan.changes.map(c => [c.externalLineItemId, c]));
-  if (lines.every(line => (changes.get(line.external_line_item_id)?.targetQuantity ?? Number(line.quantity)) === 0)) return null;
+  if (lines.every(line => (changes.get(storedLineId(line))?.targetQuantity ?? Number(line.quantity)) === 0)) return null;
   const taskIds: string[] = [];
   for (const line of lines) {
-    const change = changes.get(line.external_line_item_id);
+    const change = changes.get(storedLineId(line));
     if (!change) continue;
     if (Number(line.quantity) !== change.previousQuantity) throw new Error('AMENDMENT_LINE_REVISION_CONFLICT');
     taskIds.push(await raiseProblemTask(trx, {
@@ -822,7 +830,7 @@ export async function applyUnallocatedAmendmentLines({
     .where({ lasyncro_order_id: orderId });
 
   const existing = new Map(
-    stored.map(line => [line.external_line_item_id, line])
+    stored.map(line => [storedLineId(line), line])
   );
 
   const source = new Map<string, any>(

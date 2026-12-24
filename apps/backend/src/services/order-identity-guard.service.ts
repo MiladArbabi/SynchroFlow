@@ -1,6 +1,7 @@
 import type { Knex } from 'knex';
 import { withTenant } from '@lasyncro/backend-core/db.js';
 import { createShopifyGraphQLClient } from './shopify-client.factory.js';
+import { completeShopifyOrderLines } from './shopify/shopifyPagination.service.js';
 import { resolveShopifyAdminCredentialForConsumer } from './shopify/shopifyAdminCredentialConsumer.service.js';
 
 /** Router-owned tenant transaction: durable evidence only, without provider I/O. */
@@ -68,6 +69,7 @@ export async function recoverOrderIdentityAfterCommit(
     query ($id: ID!) {
       order(id: $id) {
         id
+        name
         createdAt
         updatedAt
         processedAt
@@ -77,6 +79,7 @@ export async function recoverOrderIdentityAfterCommit(
         totalTaxSet { shopMoney { amount currencyCode } }
         sourceName
         lineItems(first: 100) {
+          pageInfo { hasNextPage }
           edges {
             node {
               id
@@ -87,6 +90,7 @@ export async function recoverOrderIdentityAfterCommit(
               discountedTotalSet { shopMoney { amount } }
               originalUnitPriceSet { shopMoney { amount } }
               discountedUnitPriceSet { shopMoney { amount } }
+              discountAllocations { allocatedAmountSet { shopMoney { amount } } }
               product { id }
               variant { id sku }
             }
@@ -97,6 +101,7 @@ export async function recoverOrderIdentityAfterCommit(
   `, {
       variables: { id: `gid://shopify/Order/${externalOrderNumericId}` },
     });
+    await completeShopifyOrderLines(client, response?.data?.order);
   } catch {
     throw new Error('ORDER_IDENTITY_RECOVERY_RETRYABLE');
   }

@@ -1,0 +1,20 @@
+12c12
+< root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+---
+> root=<repository root>
+17c17
+<   [[ -f "$suite" ]] || { echo "Missing exact integration suite: $suite" >&2; exit 2; }
+---
+>   :
+22,23c22,23
+< id=$(printf '%s' "$root" | shasum -a 256 | cut -c1-12)
+< name="sf-rc1-$id"
+---
+> id=gh1392m34acc
+> name="sf-m34-$id"
+96c96
+<   docker network create --internal --label "synchroflow.rc1=$id" "$network" >/dev/null
+---
+>   docker network create --internal --subnet 10.213.77.0/28 --label "synchroflow.rc1=$id" "$network" >/dev/null
+161a162
+> docker cp "$M34/acceptance-server.test.ts" "$runner:/work/tests/integration/wms/zz-m34-acceptance-server.test.ts" >/dev/null

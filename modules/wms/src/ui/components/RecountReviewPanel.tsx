@@ -43,7 +43,13 @@ export type RecountReviewLine = {
   representation: { class: string; code: string | null } | null;
   correction_movement_id: string | null;
   publication: { status: string; hold_reason: string | null } | null;
+  /** D6: not sent, because Shopify may already have made this change. Compare the two quantities. */
+  shopify_check?: boolean;
 };
+
+export type ShopifyStockCheck =
+  | { status: 'wait'; reason: string }
+  | { status: 'matched' | 'different'; shopify_quantity: number; expected_quantity: number; adjustment: number; checked_at: string };
 
 export type RecountReviewFinding = {
   recount_finding_id: string;
@@ -77,6 +83,8 @@ export type RecountReviewPanelProps = {
   onReviewLine: (taskId: string, lineId: string, body: RecountReviewDecision) => Promise<void>;
   onCommit: (taskId: string) => Promise<RecountCommitResult>;
   onDone: () => void;
+  /** D6: read Shopify's quantity now. Omitted means the comparison is not offered. */
+  onCheckShopify?: (taskId: string, lineId: string) => Promise<ShopifyStockCheck>;
   /** MI-D23 — floor used only to present the hierarchical address. */
   floorZones?: readonly AddressableLocation[];
 };
@@ -124,12 +132,90 @@ function publicationSummary(publication?: { pending: number; held: number }): st
   return out;
 }
 
+/** The correction summary of a finished count. Corrections to compare with Shopify have their own section. */
+function publicationOf(lines: RecountReviewLine[]) {
+  const applied = lines.filter((line) => line.correction_movement_id && !line.shopify_check);
+  return {
+    pending: applied.filter((l) => l.publication && l.publication.status !== 'held_no_baseline').length,
+    held: applied.filter((l) => l.publication?.status === 'held_no_baseline').length,
+  };
+}
+
+const WAIT_COPY: Record<string, string> = {
+  STOCK_REVIEW_OPEN: 'Another problem for this product is still open. Count its bins first, then check again.',
+  ORDER_NOT_SETTLED: 'An order placed before this count is not picked or fulfilled yet. Check again when it is.',
+  SHOPIFY_UPDATE_PENDING: 'Another stock change for this product is still on its way to Shopify. Check again in a few minutes.',
+  STOCK_IN_MOTION: 'Units from a cancelled order are not back in a bin yet. Put them away, then check again.',
+};
+
+/** An instruction is only true while nothing sells or moves: it is withdrawn after this long. */
+const SHOPIFY_ANSWER_MS = 5 * 60_000;
+
+function ShopifyCheck({ taskId, line, onCheck }: {
+  taskId: string; line: RecountReviewLine; onCheck: NonNullable<RecountReviewPanelProps['onCheckShopify']>;
+}) {
+  const [answer, setAnswer] = useState<ShopifyStockCheck | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [expired, setExpired] = useState(false);
+
+  useEffect(() => {
+    if (answer?.status !== 'different') return;
+    const timer = setTimeout(() => { setAnswer(null); setExpired(true); }, SHOPIFY_ANSWER_MS);
+    return () => clearTimeout(timer);
+  }, [answer]);
+
+  const check = async () => {
+    if (busy) return;
+    setBusy(true);
+    setAnswer(null);
+    setError(null);
+    setExpired(false);
+    try {
+      setAnswer(await onCheck(taskId, line.recount_line_id));
+    } catch (e) {
+      setError(recountErrorMessage(e, 'Shopify could not be checked. Try again.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const name = [line.product_title, line.variant_title].filter(Boolean).join(' · ') || line.sku || 'Item';
+  return (
+    <Box data-testid={`shopify-check-${line.recount_line_id}`}
+      sx={{ border: '1px solid var(--rule)', borderRadius: '10px', p: 1.5, display: 'grid', gap: 1, justifyItems: 'start', minWidth: 0 }}>
+      <Typography sx={{ fontSize: 14, fontWeight: 600, overflowWrap: 'anywhere' }}>{name}</Typography>
+      {answer?.status !== 'matched' && (
+        <Typography sx={{ fontSize: 13, color: 'var(--ink-2)' }}>
+          LaSyncro is corrected. The change was not sent to Shopify, because Shopify may already have made it. Compare the two quantities.
+        </Typography>
+      )}
+      {answer?.status === 'wait' && <Alert severity="info" role="status">{WAIT_COPY[answer.reason] ?? 'Something for this product is still in progress. Check again later.'}</Alert>}
+      {answer && answer.status !== 'wait' && (
+        <Alert severity={answer.status === 'matched' ? 'success' : 'warning'} role="status">
+          {`On hand in Shopify: ${answer.shopify_quantity}. Expected: ${answer.expected_quantity}. `}
+          {answer.status === 'matched' ? 'They match. Nothing more to do.'
+            : `In Shopify, adjust On hand by ${signed(answer.adjustment)} at your connected location, then check again.`}
+          {` Checked at ${new Date(answer.checked_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`}
+        </Alert>
+      )}
+      {expired && <Typography role="status" sx={{ fontSize: 13, color: 'var(--ink-2)' }}>The last answer is out of date. Check again.</Typography>}
+      {error && <Alert severity="error">{error}</Alert>}
+      {answer?.status !== 'matched' && (
+        <Button variant="outlined" color="inherit" disabled={busy} onClick={() => void check()} sx={{ textTransform: 'none', borderColor: 'var(--rule-2)' }}>
+          {busy ? 'Checking Shopify…' : answer || error || expired ? 'Check again' : 'Check Shopify quantity'}
+        </Button>
+      )}
+    </Box>
+  );
+}
+
 function isUncertain(error: unknown): boolean {
   const status = (error as { response?: { status?: number } })?.response?.status;
   return status === undefined || status >= 500;
 }
 
-export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine, onCommit, onDone, floorZones }: RecountReviewPanelProps) {
+export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine, onCommit, onDone, onCheckShopify, floorZones }: RecountReviewPanelProps) {
   const [lines, setLines] = useState<RecountReviewLine[] | null>(null);
   const [taskStatus, setTaskStatus] = useState<string | null>(null);
   const [correction, setCorrection] = useState(false);
@@ -199,7 +285,12 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
     setLineErrors({});
     try {
       const result = await onCommit(taskId);
-      setDone({ corrections: result.corrections, publication: publicationSummary(result.publication) });
+      // What was not sent, and why, is on the lines. Without them, the result itself says how many.
+      const after = onCheckShopify ? await load().catch(() => null) : null;
+      setDone({
+        corrections: result.corrections,
+        publication: publicationSummary(after?.lines.some((l) => l.shopify_check) ? publicationOf(after.lines) : result.publication),
+      });
       return;
     } catch (e) {
       if (isUncertain(e)) {
@@ -209,10 +300,7 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
             const applied = review.lines.filter((l) => l.correction_movement_id);
             setDone({
               corrections: applied.length,
-              publication: publicationSummary({
-                pending: applied.filter((l) => l.publication && l.publication.status !== 'held_no_baseline').length,
-                held: applied.filter((l) => l.publication?.status === 'held_no_baseline').length,
-              }),
+              publication: publicationSummary(publicationOf(review.lines)),
             });
             return;
           }
@@ -230,6 +318,12 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
     }
   });
 
+  const shopifyChecks = onCheckShopify
+    ? visible.filter((line) => line.shopify_check).map((line) => (
+      <ShopifyCheck key={line.recount_line_id} taskId={taskId} line={line} onCheck={onCheckShopify} />
+    ))
+    : null;
+
   if (done) {
     return (
       <Box sx={{ display: 'grid', gap: 1.5, ...TOUCH_SX }}>
@@ -240,6 +334,7 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
         {done.publication.map((text) => (
           <Typography key={text} sx={{ fontSize: 13, color: 'var(--ink-3)' }}>{text}</Typography>
         ))}
+        {shopifyChecks}
         <ReceiveCta onClick={onDone}>Done</ReceiveCta>
       </Box>
     );
@@ -258,6 +353,7 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
           : unresolved.length > 0
           ? `${plural(unresolved.length, 'item still needs', 'items still need')} counting.`
           : taskStatus === 'counting' ? 'Counting is still in progress.'
+            : taskStatus === 'committed' ? 'Corrections applied.'
             : open > 0 ? `Decide ${plural(open, 'item', 'items')} before applying corrections.` : 'Every item is decided.'}
       </Typography>
 
@@ -280,6 +376,8 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
           ))}
         </Box>
       )}
+
+      {shopifyChecks}
 
       {visible.map((line) => {
         const counted = line.counted_quantity !== null && line.counted_quantity !== undefined;
@@ -333,11 +431,11 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
             {counted && !correction && line.variance === 0 && !line.requires_disposition && !decided && (
               <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>Matched.</Typography>
             )}
-            {decided === 'accepted' && <Typography sx={{ fontSize: 13, color: 'var(--ink-2)' }}>Correction will be applied.</Typography>}
+            {decided === 'accepted' && <Typography sx={{ fontSize: 13, color: 'var(--ink-2)' }}>{taskStatus === 'committed' ? 'Correction applied.' : 'Correction will be applied.'}</Typography>}
             {decided === 'acknowledged' && <Typography sx={{ fontSize: 13, color: 'var(--ink-2)' }}>Skip recorded.</Typography>}
             {decided === 'escalated' && <Typography sx={{ fontSize: 13, color: 'var(--ink-2)' }}>With Problem Center.</Typography>}
 
-            {!correction && (counted || skipped) && line.requires_disposition && decided !== 'escalated' && (
+            {!correction && (counted || skipped) && line.requires_disposition && decided !== 'escalated' && taskStatus !== 'committed' && (
               <Box sx={{ display: 'grid', gap: 1 }}>
                 {!decided && (
                   <TextField
@@ -400,7 +498,8 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
         );
       })}
 
-      {!correction && (
+      {!correction && taskStatus === 'committed' && <ReceiveCta onClick={onDone}>Done</ReceiveCta>}
+      {!correction && taskStatus !== 'committed' && (
         <ReceiveCta disabled={busy || !canCommit} onClick={() => void commit()}>
           Apply corrections
         </ReceiveCta>

@@ -71,6 +71,8 @@ import {
   httpGetUnitLabels,
   httpIssueUnitLabels, httpGetIssuedUnitLabels, httpListPendingUnitLabels, httpGetUnitLabelStock, httpGetUnitLabelHistory, httpGetIssuedUnitLabelsPdf,
   httpAcknowledgeUnitLabelsPrinted,
+  httpPrintReceiveLineProductCode,
+  httpConfirmReceiveLineProductCode,
   httpGetUnitLabelCoverage,
   httpResolveProblemTask,
   httpResolvePackExceptionCycle,
@@ -147,6 +149,8 @@ import {
   httpReassignRecountTask,
   httpGetRecountLines,
   httpGetRecountReviewLines,
+  httpCountReconciliationReview,
+  httpCheckRecountShopifyQuantity,
   httpRecordRecountLine,
   httpCloseRecountTask,
   httpReviewRecountLine,
@@ -1117,6 +1121,13 @@ router.post(
   requireReceiveJobOwnerFromLine,
   httpAcknowledgeUnitLabelsPrinted
 );
+// GH-1396 — product code for barcode-less stock: print it, then confirm it is in place.
+router.post('/receive-job-lines/:lineId/product-code/labels', authenticateToken, requireFt2,
+  requireCapability('warehouse.operations'), requireAction('receive-job:inspect'),
+  requireReceiveJobOwnerFromLine, httpPrintReceiveLineProductCode);
+router.post('/receive-job-lines/:lineId/product-code/confirmed', authenticateToken, requireFt2,
+  requireCapability('warehouse.operations'), requireAction('receive-job:inspect'),
+  requireReceiveJobOwnerFromLine, httpConfirmReceiveLineProductCode);
 router.get(
   '/coverage',
   authenticateToken,
@@ -1302,6 +1313,25 @@ router.get(
   requireCapability('warehouse.operations'),
   requireAction('wms:recount:review'),
   httpGetRecountReviewLines
+);
+// D6 — settling a stock review: count its bins; then compare an unsent correction with Shopify (read-only).
+router.post(
+  '/reconciliation-reviews/:conflictId/count',
+  authenticateToken,
+  requireFt2,
+  requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
+  requireAction('wms:recount:create'),
+  httpCountReconciliationReview
+);
+router.post(
+  '/recount-tasks/:taskId/lines/:lineId/shopify-check',
+  authenticateToken,
+  requireFt2,
+  requireCapability('inventory.core'),
+  requireCapability('warehouse.operations'),
+  requireAction('wms:recount:review'),
+  httpCheckRecountShopifyQuantity
 );
 router.get(
   '/recount-tasks/:taskId/findings',

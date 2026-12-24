@@ -1,0 +1,558 @@
+[
+ {
+  "name": "[390x844] drawn frame lies on the scanned area (208, 144, 1072, 576)",
+  "ok": true,
+  "detail": {
+   "left": 207.1449136276391,
+   "top": 143.9827255278311,
+   "right": 1072.7687140115163,
+   "bottom": 575.9740882917466,
+   "seenLeft": 159.07869481765832
+  }
+ },
+ {
+  "name": "[390x844] outside the preview: not read, no message",
+  "ok": true,
+  "detail": "||"
+ },
+ {
+  "name": "[390x844] visible, below the frame: not read, no message",
+  "ok": true,
+  "detail": "||"
+ },
+ {
+  "name": "[390x844] in the frame, off the mark: told to aim, not read",
+  "ok": true,
+  "detail": "Aim at one barcode.||"
+ },
+ {
+  "name": "[390x844] grey: one barcode under the mark, read once with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 337,
+   "got": [
+    "QXAAZW"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] dark: one barcode under the mark, read once with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 365,
+   "got": [
+    "QXABZW"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] carton with tape: one barcode under the mark, read once with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 311,
+   "got": [
+    "QXACZW"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] white: one barcode under the mark, read once with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 337,
+   "got": [
+    "QXADZW"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] shelf: one barcode under the mark, read once with no tap",
+  "ok": false,
+  "detail": {
+   "ms": 3015,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] grey, one above the other: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] other taken away, phone still: not read, told to move closer",
+  "ok": true,
+  "detail": {
+   "said": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] grey, one above the other: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 390,
+   "got": [
+    "QXAGZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] grey, small, close: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] grey, small, close: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 351,
+   "got": [
+    "QXAIZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] grey, one under the mark: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] grey, one under the mark: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 331,
+   "got": [
+    "QXAKZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] grey, two sizes: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] grey, two sizes: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 347,
+   "got": [
+    "QXAMZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] dark, one above the other: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] dark, one above the other: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 332,
+   "got": [
+    "QXAOZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] dark, small, close: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] dark, small, close: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 290,
+   "got": [
+    "QXAQZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] dark, one under the mark: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] dark, one under the mark: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 314,
+   "got": [
+    "QXASZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] dark, two sizes: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] dark, two sizes: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 235,
+   "got": [
+    "QXAUZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, one above the other: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, one above the other: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 396,
+   "got": [
+    "QXAWZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, small, close: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, small, close: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 340,
+   "got": [
+    "QXAYZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, one under the mark: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, one under the mark: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 235,
+   "got": [
+    "QXBAZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, two sizes: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, two sizes: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 241,
+   "got": [
+    "QXBCZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] white, one above the other: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] white, one above the other: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 215,
+   "got": [
+    "QXBEZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] white, small, close: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] white, small, close: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 364,
+   "got": [
+    "QXBGZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] white, one under the mark: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] white, one under the mark: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 349,
+   "got": [
+    "QXBIZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] white, two sizes: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] white, two sizes: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 378,
+   "got": [
+    "QXBKZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] shelf, one above the other: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] shelf, one above the other: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 257,
+   "got": [
+    "QXBMZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] shelf, small, close: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] shelf, small, close: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 414,
+   "got": [
+    "QXBOZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] shelf, one under the mark: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] shelf, one under the mark: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 265,
+   "got": [
+    "QXBQZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] shelf, two sizes: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] shelf, two sizes: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 287,
+   "got": [
+    "QXBSZW"
+   ],
+   "says": "||Code not recognised\nTry another label, or type it."
+  }
+ },
+ {
+  "name": "[390x844] a third barcode waits for position, then is read",
+  "ok": false,
+  "detail": {
+   "held": false,
+   "says3": "||Code not recognised\nTry another label, or type it.",
+   "got": [
+    "QXBVZW"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] typing works with the camera on the shelf surface",
+  "ok": true,
+  "detail": [
+   "BIN007"
+  ]
+ },
+ {
+  "name": "[390x844] EAN-13 and QR read under the mark",
+  "ok": true,
+  "detail": [
+   "7350012340018",
+   "LSU-QR-1"
+  ]
+ },
+ {
+  "name": "[390x844] no errors, nothing left the page",
+  "ok": true,
+  "detail": {
+   "e": [],
+   "l": []
+  }
+ }
+]

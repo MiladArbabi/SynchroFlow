@@ -192,18 +192,18 @@ describe('BillingSettings provider routing', () => {
     expect(__billingSettingsTestHooks.navigateSameTab).not.toHaveBeenCalled();
   });
 
-  it('shows canonical processed-order usage and automatic overage copy below 100%', async () => {
+  it('shows canonical processed-order usage and says additional orders are not currently charged below 100%', async () => {
     mockBillingProvider = 'stripe';
     render(<BillingSettings />);
 
     expect(await screen.findByText(/1,500/i)).toBeInTheDocument();
     expect(screen.getByText(/500 included processed orders remaining/i)).toBeInTheDocument();
-    expect(screen.getByText(/Overage billing/i)).toBeInTheDocument();
-    expect(screen.getByText(/Automatic · \$0\.08 per additional processed order/i)).toBeInTheDocument();
+    expect(screen.getByText('Additional processed orders are counted, but not currently charged.')).toBeInTheDocument();
+    expect(screen.queryByText(/overage|automatic ·/i)).not.toBeInTheDocument();
     expect(screen.getByText(/Processing continues normally/i)).toBeInTheDocument();
   });
 
-  it('shows overage units and estimate above 100%', async () => {
+  it('shows additional units without an estimated charge above 100%', async () => {
     mockBillingProvider = 'stripe';
     mockUsage = {
       ...mockUsage,
@@ -218,7 +218,8 @@ describe('BillingSettings provider routing', () => {
     render(<BillingSettings />);
 
     expect(await screen.findByText(/Additional: 50/i)).toBeInTheDocument();
-    expect(screen.getByText(/Estimated overage: \$4\.00/i)).toBeInTheDocument();
+    expect(screen.getByText('Additional processed orders are counted, but not currently charged.')).toBeInTheDocument();
+    expect(screen.queryByText(/Estimated overage|\$4\.00/i)).not.toBeInTheDocument();
   });
 });
 

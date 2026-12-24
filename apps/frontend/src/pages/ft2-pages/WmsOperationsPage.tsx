@@ -2,6 +2,7 @@ import { startOpeningCorrections, describeCorrectionFailures } from './startOpen
 import { setWarehouseScannerBusy } from '../../utils/warehouseScannerOwnership';
 import { useFreeScanExecution } from '../../runtime/freeScan/freeScanExecutionContext';
 import CountSetupWithContext from '../wms/CountSetupWithContext';
+import { PhoneTaskGate } from '../../components/UsePhone/PhoneTaskGate';
 import { freeScanAffectedKeys } from '../../runtime/freeScan/operationRefreshKeys';
 import { QueryClientContext } from '@tanstack/react-query';
 import { originOwner, restoreFreeScanOrigin, takeFreeScanOrigin } from '../../runtime/freeScan/freeScanOrigin';
@@ -9,6 +10,8 @@ import { addReturnLine, completeReturnJob, fetchReturnJob, processReturnLine } f
 import { createRecountTask, fetchRecountAssignees, fetchRecountPreview } from '../wms/recountSetupApi';
 import { createRecountRecovery } from '../wms/recountRecoveryApi';
 import type { RecountRecovery } from '../../../../../modules/wms/src/ui/recountPendingRecovery';
+import { createStowQuantityRecovery } from '../../../../../modules/wms/src/ui/stowQuantityPendingRecovery';
+import type { WmsStowConfirmResult } from '../../../../../modules/wms/src/ui/pages/WmsModuleFT2';
 import { getSessionGeneration } from 'utils/authStore';
 import { readPendingPick, withPickPendingLock, savePendingPick, clearPendingPick, matchesPickReceipt, pickOutcomeSelector, isUncertainPickOutcome, type PickReceipt } from '@lasyncro/wms';
 /* eslint-disable @typescript-eslint/no-unused-vars */
@@ -893,12 +896,8 @@ export default function WmsOperationsPage() {
     return !!win;
   }, []);
 
-  const handlePrintUnitLabels = useCallback(async (receiveJobLineId: string) => {
-    const response = await axiosInstance.get(
-      `/api/v1/wms/receive-job-lines/${receiveJobLineId}/unit-labels`,
-      { responseType: 'blob' }
-    );
-    const blob = new Blob([response.data], { type: 'application/pdf' });
+  const printUnitLabelBlob = useCallback(async (data: BlobPart) => {
+    const blob = new Blob([data], { type: 'application/pdf' });
     // SHOP-REVIEW-BARCODE-PRINT-05: printViaQz now returns a structured result.
     // Behaviour here is unchanged — dispatched → done; anything else → browser tab.
     const dispatch = await printViaQz(blob, 'unit_label', axiosInstance);
@@ -908,15 +907,37 @@ export default function WmsOperationsPage() {
     }
   }, [openBlobInTab]);
 
+  const handlePrintUnitLabels = useCallback(async (receiveJobLineId: string, scope?: 'held') => {
+    const response = await axiosInstance.get(
+      `/api/v1/wms/receive-job-lines/${receiveJobLineId}/unit-labels`,
+      { responseType: 'blob', ...(scope ? { params: { scope } } : {}) }
+    );
+    await printUnitLabelBlob(response.data);
+  }, [printUnitLabelBlob]);
+
+  // GH-1396 — one laSyncro product code for barcode-less stock, on the same
+  // label stock. Printing records nothing; the confirmation below does.
+  const handlePrintProductCode = useCallback(async (receiveJobLineId: string) => {
+    const response = await axiosInstance.post(
+      `/api/v1/wms/receive-job-lines/${receiveJobLineId}/product-code/labels`, {}, { responseType: 'blob' }
+    );
+    await printUnitLabelBlob(response.data);
+  }, [printUnitLabelBlob]);
+
+  const handleConfirmProductCode = useCallback(async (receiveJobLineId: string) => {
+    const { data } = await axiosInstance.post(`/api/v1/wms/receive-job-lines/${receiveJobLineId}/product-code/confirmed`);
+    return data as { held_labels_outstanding: number };
+  }, []);
+
   /**
    * GH-1085 — records the operator's confirmation that this line's LSU- labels
    * were printed AND attached. Deliberately NOT folded into
    * handlePrintUnitLabels: fetching the PDF is not evidence the label reached
    * the box, and only this explicit action may unlock Stow.
    */
-  const handleConfirmUnitLabelsPrinted = useCallback(async (receiveJobLineId: string) => {
+  const handleConfirmUnitLabelsPrinted = useCallback(async (receiveJobLineId: string, scope?: 'held') => {
     await axiosInstance.post(
-      `/api/v1/wms/receive-job-lines/${receiveJobLineId}/unit-labels/printed`
+      `/api/v1/wms/receive-job-lines/${receiveJobLineId}/unit-labels/printed`, scope ? { scope } : undefined
     );
   }, []);
 
@@ -1335,6 +1356,12 @@ export default function WmsOperationsPage() {
     return data;
   }, []);
 
+  // GH-1396 — counted Stow with a stored operation, so a lost reply is retried, not repeated.
+  const countedStow = useMemo(() => createStowQuantityRecovery<WmsStowConfirmResult>(
+    { shopId: Number(user?.shop_id), userId: Number(currentUserId) },
+    async (taskId, body) => (await axiosInstance.post(`/api/v1/wms/stow-tasks/${taskId}/confirm`, body)).data,
+  ), [user?.shop_id, currentUserId]);
+
   const handleFetchStowTasks = useCallback(async () => {
     const { data } = await axiosInstance.get('/api/v1/wms/stow-tasks');
     return data.stow_tasks ?? [];
@@ -1358,9 +1385,10 @@ export default function WmsOperationsPage() {
   }, []);
 
   const handleAssignStowLocation = useCallback(async (taskId: string, locationCode: string) => {
-    await axiosInstance.patch(`/api/v1/wms/stow-tasks/${taskId}/location`, {
+    const { data } = await axiosInstance.patch(`/api/v1/wms/stow-tasks/${taskId}/location`, {
       location_code: locationCode,
     });
+    return data;
   }, []);
 
   // STOW-LIFECYCLE-02: owner/admin optional dispatch. null clears
@@ -1544,6 +1572,12 @@ export default function WmsOperationsPage() {
     }
   }, [refetch, refreshCommittedInventory]);
 
+  // D6: read-only comparison of an unsent correction with Shopify's quantity now.
+  const handleCheckShopifyQuantity = useCallback(async (taskId: string, lineId: string) => {
+    const { data } = await axiosInstance.post(`/api/v1/wms/recount-tasks/${taskId}/lines/${lineId}/shopify-check`, {});
+    return data;
+  }, []);
+
   // #1164: opening inventory discovery — the server anchors the line to the
   // task's frozen bin, so no location is sent.
   const handleCreateOpeningLine = useCallback(async (
@@ -1717,6 +1751,7 @@ export default function WmsOperationsPage() {
       freeStowRecoveryReady={freeScanAuthorities?.freeStowRecoveryReady ?? false}
       onStartFreeScanExecution={freeScan?.start}
       renderCountSetup={(countSetupProps) => <CountSetupWithContext {...countSetupProps} />}
+      renderTaskDevice={(task, session) => <PhoneTaskGate task={task}>{session}</PhoneTaskGate>}
       // FS-D47: entry modals own the scanner as well as executions.
       externalExecutionActive={Boolean(freeScan?.scannerOwned)}
       onScannerBusyChange={setWarehouseScannerBusy}
@@ -1771,6 +1806,14 @@ export default function WmsOperationsPage() {
       onFetchRecountReview={handleFetchRecountReview}
       onReviewRecountLine={handleReviewRecountLine}
       onCommitRecount={handleCommitRecount}
+      onCheckShopifyQuantity={handleCheckShopifyQuantity}
+      pendingReviewCountId={searchParams.get('reviewCountId')}
+      onReviewCountClosed={() => {
+        if (!searchParams.has('reviewCountId')) return;
+        const next = new URLSearchParams(searchParams);
+        next.delete('reviewCountId');
+        setSearchParams(next, { replace: true });
+      }}
       onSearchCountingProducts={handleSearchCountingProducts}
       onCreateOpeningLine={handleCreateOpeningLine}
       onRemoveOpeningLine={handleRemoveOpeningLine}
@@ -1913,6 +1956,8 @@ export default function WmsOperationsPage() {
       isScanInfoContextCurrent={() => problemHostMounted.current && problemScopeRef.current.key === problemScopeKey && getSessionGeneration() === problemAuthGeneration}
       operationsShell={operationsShell}
       onPrintUnitLabels={handlePrintUnitLabels}
+      onPrintProductCode={handlePrintProductCode}
+      onConfirmProductCode={handleConfirmProductCode}
       onConfirmUnitLabelsPrinted={handleConfirmUnitLabelsPrinted}
       onResolveReceiveProblemBin={handleResolveReceiveProblemBin}
       onPlaceReceiveHeldUnit={handlePlaceReceiveHeldUnit}
@@ -1970,6 +2015,7 @@ export default function WmsOperationsPage() {
       stowTasks={stowTasks}
       onClaimStowTask={handleClaimStowTask}
       onConfirmStow={handleConfirmStow}
+      countedStow={countedStow}
       onQuarantineStow={quarantineStowUnit}
       physicalPresence={freeScanAuthorities?.physicalPresence}
       problemBinRecovery={freeScanAuthorities?.problemBinRecovery}

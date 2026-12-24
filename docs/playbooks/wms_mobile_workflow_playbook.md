@@ -63,9 +63,27 @@ Mobile-specific phase requirements:
 
 This is the largest divergence from the webapp. The webapp assumes USB/Bluetooth keyboard-wedge scanners feeding `ScanInput`. Mobile must support three input methods, all resolving through the same dual-namespace resolver:
 
-1. **Camera scan (primary)** — `expo-camera` barcode scanning. Full-screen viewfinder opens from a scan button; on decode: haptic + decoded value injected into the same code path as manual entry; viewfinder closes automatically on single-target screens, stays open in free-scan (pack) mode for consecutive scans with a 1500ms duplicate-read debounce per value.
+1. **Camera scan (primary)** — the continuous interaction below, for the phone browser today and for native apps later (a native app would use `expo-camera` behind the same contract).
 2. **Bluetooth HID scanner** — appears as keyboard input. The scan TextInput must hold focus (`autoFocus` + refocus on blur while screen is active) so a paired scanner works with the phone in a pocket. Submit on Enter/newline terminator.
 3. **Manual entry (fallback)** — same TextInput, manual keyboard, explicit submit. Always available; never hide it behind the camera.
+
+### Canonical camera contract (SCAN-UX-01, owner ratified 2026-12-24)
+
+The binding interaction is SCAN-UX-01 in [product design principles](../agent_directives/product_design_principles.md). In the phone browser it is implemented once, in `apps/frontend/src/phone/PhoneScanner.tsx`; every phone screen uses that component. These rules replace the earlier one-tap-per-scan rules.
+
+| ID | Rule |
+|---|---|
+| CAM-1 | The camera starts only after a tap, once per scanning session, and is never used on a desktop page. |
+| CAM-2 | Readable codes are captured automatically. A code held in view is captured once; it is captured again only after the picture has shown for at least a second that it is gone, and it is shown again. Not being able to read it (focus, glare, a finger, darkness) is not leaving; in doubt it is still there. An unreadable code is retried silently. |
+| CAM-3 | A read always acts on the current step. |
+| CAM-4 | Leaving the screen, backgrounding and the end of the session stop the camera; after backgrounding it takes a tap. A denied, missing or insecure camera is explained, and typing still works. |
+| CAM-5 | Typed and camera values follow the same path. |
+| CAM-6 | Only the barcode under the mark in the middle of the scanning frame is captured, and only if it is alone in the frame; the area searched is exactly the frame drawn. Otherwise nothing is captured: "Aim at one barcode." After two different barcodes were in the frame, capture waits until position shows the other is outside it; an unreadable barcode, a different barcode or time never releases it. If it lasts: "Move closer or type." No tap skips this. Identical barcodes count as one. (Owner ratified 2026-12-24.) |
+| CAM-7 | Nothing is captured while an outcome is pending. A lost answer is settled first, and only an authoritative outcome rearms capture. |
+| CAM-8 | The green pulse, success sound and vibration follow only the server's acceptance; a rejection has the shared rejection signal and no pulse. The pulse marks the barcode, or the scanning frame when its position is unknown, and does not animate under reduced motion. |
+| CAM-9 | A lost connection pauses capture. |
+
+On phones the typed field does not take focus by itself (the keyboard would cover the camera), so a paired Bluetooth scanner needs one tap on the field. The Bluetooth focus rule above applies to native apps.
 
 Shared behaviors (all three methods):
 - **NodeTrack pattern** ports to mobile: two-node track (location → product) for Pick and Stow, pulse on active node, green flash on hit, red shake + auto-dismissing sad-path banner on miss. Same visual grammar as webapp, native components.
@@ -88,6 +106,8 @@ Operators discover work through push, not by polling the app.
 ---
 
 ## 5. Offline Resilience Contract (WM-24 — mobile-first)
+
+**Native app only.** The phone browser (GH-1392) has no offline queue: Pick and Count there need a connection, and a save without an answer is settled as described in 7.3 and 7.5.
 
 Warehouses have dead zones. This contract is mandatory for Pick first, then Stow, then Receive; pack stations are assumed connected (printer dependency) but still get the connection indicator and replay queue.
 
@@ -123,6 +143,15 @@ Warehouses have dead zones. This contract is mandatory for Pick first, then Stow
 - Bin capacity sad path surfaced as warning banner; does not block confirm (soft check, matches webapp).
 
 ### 7.3 Pick (MOB-PICK-01)
+- Phone browser (GH-1392): decisions D1 to D7, the lookup, the map and the recovery rule live in the [Pick playbook](pick_exception_workflow.md#15-picking-on-a-smartphone--gh-1392-m33-2026-12-24). It is online only: the offline layer below and in §5 does not apply to it.
+- Phone browser screen (`PhonePickPage.tsx`, M3.3b; not offered to merchants until the release gate opens):
+  1. **Taken-over work:** "Do you have these items?" comes first.
+  2. **Bin:** the map lights the bin; the server verifies the scan. Stock without a bin skips this step. A bin that cannot be picked from offers only "Report problem".
+  3. **Item:** the product image and quantity. For one unit, the accepted scan is the pick. Labelled units are scanned once each. Where the server allows a visual pick, a product scan is optional.
+  4. **Number:** starts at 0, or at the labels scanned. The full number is confirmed. Fewer asks to look once more, then reports the rest missing with the found units picked.
+  5. **Report problem:** not found, damaged, packaging damaged or wrong item. Nothing is picked.
+  6. **Finish:** a lost finish answer ends as finished.
+- Phone browser recovery: while a save is unconfirmed, scanning, the number and finishing are blocked. After reconnecting the phone asks the server by itself; only "Try again" can send again. If that keeps failing, the screen points to contact@laSyncro.com and keeps the save.
 - Parity target: WEB-PICK-UNIT-01 — two-scan pattern (location → product/LSU-), `resolvedUnitId` carried product-scan → confirm, cleared between items.
 - Offline layer lands here (§5).
 - Pick-complete guard: Summary CTA disabled until all lines confirmed or excepted.
@@ -131,6 +160,9 @@ Warehouses have dead zones. This contract is mandatory for Pick first, then Stow
 - Parity target: WEB-PACK-02 — free-scan, no Brief/Summary. Continuous camera or HID scan: LSU- → resolves to order + line item, large variant image, sibling thumbnail strip; first scan per order triggers auto-print of invoice + label; LSO- invoice scan confirms shipment + Shopify writeback; batch auto-completes.
 - Print is station-bound: mobile shows print-job status, never assumes the phone prints.
 - **[DECISION-3]** Whether MOB-PACK-01 is worth building at all, or pack remains a webapp/station surface (packer is at a bench with a printer and screen — the phone adds little). Default proposal: build a minimal mobile pack surface last, re-evaluate after MOB-PICK-01.
+
+### 7.5 Count (phone browser, GH-1392)
+- Decisions D1 to D6, Option 1, the screen's rules, the phone lookup and the recovery rule live in the [recount playbook](inventory_recount_playbook.md#counting-on-a-smartphone--gh-1392-m32-2026-12-24). Screens follow §3 for scanning.
 
 ---
 

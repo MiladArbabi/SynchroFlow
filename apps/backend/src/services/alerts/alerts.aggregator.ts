@@ -6,6 +6,7 @@ import { syncStockProtectionAlertsForShop } from './stockProtectionAlertSynchron
 import { readCurrentWaitingV1Records } from '../decision/interventionOutcome.service.js';
 import { readCurrentFulfillmentSlaSummary } from '../orders/fulfillmentSla.service.js';
 import { createNotificationsForAlertActivation } from '../notifications/notificationSourceAdapter.js';
+import { presentTotal } from '../shopify/shopifyOrderFinancials.service.js';
 
 /**
  * ALERTS AGGREGATOR SERVICE (AL-01)
@@ -247,7 +248,7 @@ async function aggregateConstraintAlerts(
     .select(
       'oc.constraint_type',
       trx.raw('COUNT(*) as order_count'),
-      trx.raw('SUM(o.total_price) as total_revenue')
+      trx.raw(`SUM(${presentTotal()}) as total_revenue`)
     );
 
   return rows.map((row: any) => {

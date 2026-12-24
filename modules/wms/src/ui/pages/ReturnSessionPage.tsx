@@ -7,6 +7,7 @@
 // WmsPage.tsx and threaded down as props, matching PackSessionPage/
 // StowSessionPage. No hooks, no axios, per the module/app boundary
 // (modules/wms's tsconfig rootDir excludes apps/frontend entirely).
+import { orderReference } from '@lasyncro/shared';
 import { useState, useEffect, type ReactNode } from 'react';
 import { Box, Typography, CircularProgress, Alert, Button, TextField, Paper } from '@mui/material';
 import { CheckCircle } from 'lucide-react';
@@ -31,6 +32,7 @@ export type ReturnJobDetail = {
   origin: 'customer_return' | 'undelivered_return';
   status: string;
   external_order_id: string | null;
+  external_order_name?: string | null;
   total_refund_amount: string;
   created_at: string;
   lines: ReturnJobLine[];
@@ -229,7 +231,7 @@ export default function ReturnSessionPage({
   return frame(
     <Box sx={{ py: 1, width: '100%', maxWidth: 600, mx: 'auto' }}>
       <Typography sx={{ fontSize: 22, fontWeight: 500, color: 'var(--ink)', mb: 0.5 }}>
-        Return job {job.external_order_id ? `— Order #${job.external_order_id}` : ''}
+        Return job {job.external_order_name || job.external_order_id ? `— Order ${orderReference(job.external_order_name, job.external_order_id, null)}` : ''}
       </Typography>
       <Typography sx={{ fontSize: 13, color: 'var(--ink-3)', mb: 3 }}>
         {job.origin === 'customer_return' ? 'Customer return' : 'Undelivered / return to sender'}
@@ -306,6 +308,6 @@ export default function ReturnSessionPage({
           Assess every line before completing.
         </Typography>
       )}
-    </Box>, job.external_order_id ? `Order #${job.external_order_id}` : 'Return intake'
+    </Box>, job.external_order_name || job.external_order_id ? `Order ${orderReference(job.external_order_name, job.external_order_id, null)}` : 'Return intake'
   );
 }

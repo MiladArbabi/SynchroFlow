@@ -1,4 +1,5 @@
 import type { Knex } from 'knex';
+import { hasPaidRevenue, outstandingPayment } from '../../../services/shopify/shopifyOrderFinancials.service.js';
 
 /**
  * REVENUE METRICS
@@ -39,7 +40,7 @@ export async function computeRevenueMetrics(
     .join('orders as o', 'o.lasyncro_order_id', 'runet.lasyncro_order_id')
     .where('o.shop_id', shopId)
     .andWhere('o.order_created_at', '<=', snapshotCutoff)
-    .andWhere('o.payment_state', 'paid')
+    .whereRaw(hasPaidRevenue())
     /**
      * CRITICAL: enforce single fulfillment truth via NOT EXISTS
      * Prevents row multiplication from multiple fulfillment records
@@ -57,11 +58,18 @@ export async function computeRevenueMetrics(
     requireRow(pendingRevenueRow as SumRow | undefined, 'pendingRevenueRow').sum ?? 0
   );
 
-  const atRiskRevenueRow = await trx('orders')
-    .where({ shop_id: shopId })
-    .andWhere('payment_state', 'unpaid')
-    .andWhere('order_created_at', '<=', snapshotCutoff)
-    .sum('total_price as sum')
+  // Money customers still owe. Not revenue exposed to operational delays: that is blocked_revenue (constraints) and
+  // sla_breach_24h_revenue (SLA). The persisted name at_risk_revenue is kept for schema and API compatibility.
+  const atRiskRevenueRow = await trx('orders as o')
+    .where('o.shop_id', shopId)
+    .andWhere('o.order_created_at', '<=', snapshotCutoff)
+    .whereNotExists(
+      trx('order_fulfillment_status as ofs')
+        .select(1)
+        .whereRaw('ofs.lasyncro_order_id = o.lasyncro_order_id')
+        .andWhere('ofs.status', 'cancelled')
+    )
+    .select(trx.raw(`SUM(${outstandingPayment()}) AS sum`))
     .first();
 
   const atRiskRevenue = Number(

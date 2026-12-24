@@ -458,3 +458,32 @@ apps/mobile/src/ui/ProblemSheet.tsx
 When another document conflicts with this playbook on the GH-1049 Pick-stage
 contract, this playbook is authoritative unless a later dated implementation
 explicitly supersedes it.
+
+---
+
+## 15. Picking on a smartphone — GH-1392 M3.3 (2026-12-24)
+
+The owner ratified D1 to D7 on 2026-12-24. The phone screen is built (`PhonePickPage`, M3.3b, accepted 2026-12-24); its steps are in the [mobile playbook, 7.3](wms_mobile_workflow_playbook.md). Merchant entry is closed.
+
+| Decision | Rule |
+|---|---|
+| D1 | A phone may read the warehouse map (`GET /floor-planning/grid`), and an unknown Pick save counts as unsaved. **Amended by the owner the same day:** the phone's map answer has no bin barcodes; the computer's answer keeps them |
+| D2 | A phone may look a code up only inside the Pick active on it (`POST /wms/barcode/resolve` with `pick_batch_id`). It learns the product and match method, and the unit only when that unit's own label was scanned. Every other code gets one and the same 404 |
+| D3 | The camera sits beside its text; the step rail hides on short phones |
+| D4 | One map renderer. When the whole floor would draw the bin too small, the same map is centred on it (`minDestinationWidth`). A bin that is a rack level lights its rack |
+| D5 | The number of picked units starts at zero |
+| D6 | Count gets the same visuals after Pick is accepted, and never shows recorded stock |
+| D7 | **Amended by the owner the same day.** One action, "Try again", for a lost connection or an unconfirmed save. It settles the original outcome before any safe repeat. If a safe repeat cannot be established, progress is kept and the worker is pointed to the existing support contact, contact@laSyncro.com. A stock discrepancy uses "Report problem", which is this playbook's exception report. No other support system, offline queue or recovery system. This replaces "Send again" and "Continue on computer" |
+
+### Saving and recovery
+
+`createPickRecoveryOver` in `modules/wms/src/ui/pickPendingRecovery.ts` is the only path for a phone's Pick saves.
+
+1. A save is stored before it is sent, and blocks the next one until its outcome is known.
+2. No usable answer: the phone asks `GET batch/:id/pick-session` for the committed record. It never repeats a save by itself.
+3. "Try again" asks first. Only if nothing is recorded does it send the stored request unchanged, event ID included. A refusal ends the wait only when the server also reports that nothing was recorded.
+4. It repeats only a line with a reservation allocation. When the server has answered but the save cannot be settled this way, the result says `needsHelp`: the save is kept, scanning stays blocked, and the screen points to support.
+5. When the claim is over, the save is let go and is not called saved.
+
+**Why repeating is safe.** Each allocation takes one result: a second pick answers `PICK_SCAN_ALREADY_RECORDED`, and a report with the same event ID returns the first one (section 10). Both run under the Pick's row lock, after the claim and device checks.
+Proof: `tests/integration/wms/phone-pick-1392.test.ts` (PR-1 to PR-5).

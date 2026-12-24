@@ -5,12 +5,13 @@ import {
   GET_PRODUCTS_QUERY,
   GET_PRODUCT_VARIANTS_QUERY,
   GET_ORDERS_QUERY,
+  GET_ORDER_FINANCIALS_QUERY,
   GET_ORDER_DELIVERY_QUERY,
   GET_OPENING_INVENTORY_PRODUCTS_QUERY,
   GET_OPENING_INVENTORY_VARIANTS_QUERY,
 } from './shopify/shopify.queries.js';
 import { collectShopifyCatalogProducts } from './shopify/shopifyCatalogPagination.service.js';
-import { paginateShopify } from './shopify/shopifyPagination.service.js';
+import { completeShopifyOrderLines, paginateShopify } from './shopify/shopifyPagination.service.js';
 import { registerWebhooksForShop } from './shopify/shopifyWebhook.service.js';
 import { syncShopifyProducts } from './shopify/shopifyProductSync.service.js';
 import {
@@ -250,6 +251,27 @@ export const performInitialSync = async (
       fetchPage: async cursor => (await client.request(ordersQuery, { variables: cursor ? { cursor } : {} })).data,
       handlePage: async page => { orderPages.push(page.orders.edges); },
     });
+    // A failure here fails the sync: an order stored with some of its lines would be picked and counted short.
+    for (const { node } of orderPages.flat()) await completeShopifyOrderLines(client, node);
+    /**
+     * AMD-2: collected, refunded and outstanding money for the same orders. Isolated: without it the orders are
+     * still synced, with Shopify's payment status, and their next update brings the figures.
+     */
+    try {
+      const nodes = new Map(orderPages.flat().map(({ node }) => [node.id, node]));
+      await paginateShopify({
+        shopId,
+        fetchPage: async cursor => (await client.request(GET_ORDER_FINANCIALS_QUERY, { variables: cursor ? { cursor } : {} })).data,
+        handlePage: async page => {
+          for (const { node } of page.orders.edges) {
+            const order = nodes.get(node.id);
+            if (order && order.updatedAt === node.updatedAt) Object.assign(order, node);
+          }
+        },
+      });
+    } catch (err) {
+      console.warn('[SHOPIFY_ORDER_FINANCIALS_SYNC_FAILED]', { shopId, error: err instanceof Error ? err.message : String(err) });
+    }
     await db.transaction(async trx => {
       await trx.raw(`SET LOCAL app.current_tenant = '${shopId}'`);
       await lockShopifyAdminCredentialRotation(trx, shopId);

@@ -24,7 +24,7 @@ import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo } fr
 import { Box, Typography } from '@mui/material';
 import { boundsOfPoints, unionViewportBounds, fitViewport, clampViewportOffset, preserveViewport, zoomViewportAtCenter } from './warehouseViewport.js';
 import { DEFAULT_COMPONENT_FOOTPRINT, floorObjects, projectWarehouseRoot } from './warehouseGeometry.js';
-import { rackLevelIndex } from '../contracts/rack-levels.js';
+import { rackLevelHostOf, rackLevelIndex } from '../contracts/rack-levels.js';
 import type { LocationPulse, WarehouseZone, OperationalMapState, OperationalMapPresentation, DestinationHighlight, DestinationHighlightTone } from './IsometricCanvas.types.js';
 
 // ── IsometricZoneView ─────────────────────────────────────────────────────────
@@ -952,6 +952,11 @@ export interface IsometricCanvasProps {
   autoFit?: boolean;
   fitPadding?: number;
   /**
+   * GH-1392: when fitting the whole floor would draw the highlighted destination narrower than this many pixels, the same
+   * map is centred on it at that width instead. For small screens; absent = the whole floor, as for every other caller.
+   */
+  minDestinationWidth?: number;
+  /**
    * Fit physical warehouse geometry independently from synthetic apron stations.
    * Used by Overview so workflow rail volume does not shrink the actual floor.
    */
@@ -1098,6 +1103,7 @@ export function IsometricCanvas({
     initialOffset = { x: 420, y: 120 },
     autoFit = true,
     fitPadding = 0.68,
+    minDestinationWidth,
     fitPhysicalFloorFirst = false,
     apronReserveRatio = 0.22,
     showLegend = true,
@@ -1461,6 +1467,21 @@ export function IsometricCanvas({
   const approvedFitBounds = useMemo(() => fitPhysicalFloorFirst ? physicalViewportBounds
     : unionViewportBounds(physicalViewportBounds, stationViewportBounds),
     [fitPhysicalFloorFirst, physicalViewportBounds, stationViewportBounds]);
+  const destinationCode = minDestinationWidth ? destinationHighlight?.locationCode : undefined;
+  const destinationBounds = useMemo(() => {
+    if (!destinationCode) return null;
+    const shown = [destinationCode, rackLevelHostOf(destinationCode, levelIndex)];
+    return projectedGeometryBounds(positionedZones.filter(z => shown.includes(z.location_code)), flipped);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [destinationCode, levelIndex, zoneSig, flipped]);
+  function fittedViewport(canvas: { w: number; h: number }) {
+    const floor = fitViewport(approvedFitBounds, canvas, 2.5, fitPadding, fitPhysicalFloorFirst ? apronReserveRatio : 0);
+    if (!floor || !destinationBounds || !minDestinationWidth) return floor;
+    const width = destinationBounds.maxX - destinationBounds.minX;
+    if (width * floor.zoom >= minDestinationWidth) return floor;
+    const near = fitViewport(destinationBounds, canvas, Math.min(2.5, minDestinationWidth / width), 1);
+    return near && { zoom: near.zoom, offset: clampViewportOffset(near.offset, near.zoom, navigationBounds, canvas, 80) };
+  }
 
   // Painter's algorithm: sort by (position_x + position_y) ascending — back zones first
   // Painter's algorithm: ascending = back-to-front for standard view.
@@ -1511,8 +1532,7 @@ export function IsometricCanvas({
   }
   function resetViewport() {
     automaticViewportRef.current = true; manuallyNavigatedRef.current = false;
-    const viewport = fitViewport(approvedFitBounds, sizeRef.current, 2.5, fitPadding,
-      fitPhysicalFloorFirst ? apronReserveRatio : 0);
+    const viewport = fittedViewport(sizeRef.current);
     if (viewport) applyViewport(viewport);
   }
   function zoomFromCenter(delta: number) {
@@ -1604,8 +1624,7 @@ export function IsometricCanvas({
   useLayoutEffect(() => {
     if (size.w <= 0 || size.h <= 0) return;
     if (automaticViewportRef.current || (disablePan && autoFit)) {
-      const viewport = fitViewport(approvedFitBounds, size, 2.5, fitPadding,
-        fitPhysicalFloorFirst ? apronReserveRatio : 0);
+      const viewport = fittedViewport(size);
       if (viewport) applyViewport(viewport);
     } else if (manuallyNavigatedRef.current) {
       applyViewport(preserveViewport({ zoom: zoomRef.current, offset: offsetRef.current },
@@ -1614,7 +1633,7 @@ export function IsometricCanvas({
     previousViewportSize.current = size;
     // Camera refs are the current state; operational rerenders must not refit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [size.w, size.h, approvedFitBounds, navigationBounds, fitPadding, apronReserveRatio, fitPhysicalFloorFirst, autoFit, disablePan]);
+  }, [size.w, size.h, approvedFitBounds, destinationBounds, minDestinationWidth, navigationBounds, fitPadding, apronReserveRatio, fitPhysicalFloorFirst, autoFit, disablePan]);
 
   return (
     <Box sx={{ display: 'flex', width: '100%', height: '100%', position: 'relative', overflow: 'hidden', bgcolor: 'var(--bg-2)' }}>

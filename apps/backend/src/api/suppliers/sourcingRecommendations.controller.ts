@@ -123,6 +123,7 @@ export async function httpGetSourcingRecommendations(req: Request, res: Response
     let blockingOrders: Array<{
       order_id: string;
       external_order_id: string | null;
+      external_order_name: string | null;
       units: number;
     }> = [];
 
@@ -253,16 +254,17 @@ export async function httpGetSourcingRecommendations(req: Request, res: Response
           )
           .where('o.shop_id', shopId)
           .andWhere('oru.lasyncro_variant_id', variantId)
-          .groupBy('o.lasyncro_order_id', 'eim.external_order_id')
+          .groupBy('o.lasyncro_order_id', 'eim.external_order_id', 'eim.external_order_name')
           .havingRaw('SUM(oru.quantity - oru.fulfilled_quantity) > 0')
           .select(
             'o.lasyncro_order_id as order_id',
-            'eim.external_order_id',
+            'eim.external_order_id', 'eim.external_order_name',
             trx.raw('SUM(oru.quantity - oru.fulfilled_quantity)::integer as units')
           )
-      ).map((r: { order_id: string; external_order_id: string | null; units: number }) => ({
+      ).map((r: { order_id: string; external_order_id: string | null; external_order_name: string | null; units: number }) => ({
         order_id:          r.order_id,
         external_order_id: r.external_order_id ?? null,
+        external_order_name: r.external_order_name ?? null,
         units:             Number(r.units),
       }));
 

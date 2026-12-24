@@ -14,6 +14,25 @@ type ShopifyFulfillmentPayload = {
   created_at?: string;
 };
 
+type ShopifyFulfilledOrderPayload = { id: string | number; fulfillments: unknown[] };
+
+/** Identifiers and shape only: fulfillment payloads carry the recipient and must never reach a log. */
+function describePayload(payload: unknown) {
+  const p = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {};
+  return {
+    fulfillmentId: p.id ?? null, orderId: p.order_id ?? null, status: p.fulfillment_status ?? p.status ?? null,
+    lineCount: Array.isArray(p.line_items) ? p.line_items.length : null,
+    hasCreatedAt: Boolean(p.created_at), hasUpdatedAt: Boolean(p.updated_at),
+  };
+}
+
+/** `orders/fulfilled` carries the order itself, with its fulfillments inside. */
+function isShopifyFulfilledOrder(payload: unknown): payload is ShopifyFulfilledOrderPayload {
+  if (typeof payload !== 'object' || payload === null || 'order_id' in payload) return false;
+  const { id, fulfillments } = payload as Record<string, unknown>;
+  return /^(gid:\/\/shopify\/Order\/)?[1-9][0-9]*$/.test(String(id ?? '')) && Array.isArray(fulfillments);
+}
+
 function isShopifyFulfillmentPayload(
   payload: unknown
 ): payload is ShopifyFulfillmentPayload {
@@ -31,9 +50,11 @@ export async function handleOrderFulfillment(
   trx: Knex.Transaction
 ): Promise<void> {
 
-  const rawPayload = envelope.rawPayload;
+  if (envelope.eventType === 'orders/fulfilled' && isShopifyFulfilledOrder(envelope.rawPayload)) {
+    return handleFulfilledOrder(envelope, envelope.rawPayload, trx);
+  }
 
-  console.log('[FULFILLMENT_RAW]', JSON.stringify(rawPayload));
+  const rawPayload = envelope.rawPayload;
 
   /**
    * INGESTION TRACE
@@ -150,7 +171,7 @@ export async function handleOrderFulfillment(
   if (!resolvedStatus) {
     console.error('[FULFILLMENT_STATUS_MISSING_INGESTION]', {
       eventId: envelope.eventId,
-      payload: normalizedPayload,
+      ...describePayload(normalizedPayload),
     });
 
     throw new Error('[FULFILLMENT_STATUS_MISSING]');
@@ -173,7 +194,7 @@ export async function handleOrderFulfillment(
   if (!normalizedPayload.order_id) {
     console.error('[FULFILLMENT_SCHEMA_VIOLATION][MISSING_ORDER_ID]', {
       eventId: envelope.eventId,
-      payload: normalizedPayload,
+      ...describePayload(normalizedPayload),
     });
 
     throw new Error('[FULFILLMENT_SCHEMA_INVALID]');
@@ -182,7 +203,7 @@ export async function handleOrderFulfillment(
   if (!normalizedPayload.id) {
     console.error('[FULFILLMENT_SCHEMA_VIOLATION][MISSING_FULFILLMENT_ID]', {
       eventId: envelope.eventId,
-      payload: normalizedPayload,
+      ...describePayload(normalizedPayload),
     });
 
     throw new Error('[FULFILLMENT_SCHEMA_INVALID]');
@@ -257,5 +278,39 @@ export async function handleOrderFulfillment(
     }
 
     throw error;
+  }
+}
+
+/**
+ * D6 — `orders/fulfilled` is the redundant topic: `fulfillments/create` and `fulfillments/update` report every
+ * fulfillment, and all three are registered and repaired as one required set. It says nothing about stock or status
+ * by itself, so nothing is derived from the order. Only a fulfillment in it that LaSyncro has not recorded is
+ * ingested, exactly as its own topic would have been: recording it twice changes nothing.
+ */
+async function handleFulfilledOrder(
+  envelope: WebhookEnvelope,
+  order: ShopifyFulfilledOrderPayload,
+  trx: Knex.Transaction
+): Promise<void> {
+  const orderId = String(order.id).split('/').pop()!;
+  const idOf = (fulfillment: any) => String(fulfillment?.id ?? '').split('/').pop()!;
+  const fulfillments = order.fulfillments.filter((f) => idOf(f)) as Array<Record<string, unknown>>;
+  const recorded = new Set((fulfillments.length === 0 || !envelope.shopId ? [] : await trx('order_line_shopify_fulfillments')
+    .where({ shop_id: envelope.shopId }).whereIn('shopify_fulfillment_id', fulfillments.map(idOf))
+    .distinct().pluck('shopify_fulfillment_id')).map(String));
+  const missing = fulfillments.filter((fulfillment) => !recorded.has(idOf(fulfillment)));
+
+  console.log('[ORDER_FULFILLED_RECEIVED]', {
+    eventId: envelope.eventId, shopDomain: envelope.shopDomain, orderId,
+    fulfillmentCount: fulfillments.length, notRecordedYet: missing.map(idOf),
+  });
+
+  for (const fulfillment of missing) {
+    await handleOrderFulfillment({
+      ...envelope,
+      eventType: 'fulfillments/create',
+      eventId: `orders_fulfilled:${idOf(fulfillment)}:${fulfillment.updated_at ?? fulfillment.created_at ?? ''}`,
+      rawPayload: { ...fulfillment, order_id: orderId },
+    }, trx);
   }
 }

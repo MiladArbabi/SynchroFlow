@@ -489,7 +489,8 @@ A shipped orders ledger. Every order that has left the warehouse, visible to own
 
 ### Data available now
 
-- `external_order_id` — Shopify order number
+- `external_order_name` — Shopify order name, exactly as Shopify states it (custom prefix and suffix included). This is how an order is named to the merchant on screens, in search, exports and notifications. It is never derived from the numeric ID and is filled once. While unknown, show `ID <external_order_id>`.
+- `external_order_id` — Shopify numeric order ID (technical identifier, not the order number)
 - `total_price` — order value
 - `order_created_at` — when ordered
 - `fulfilled_at` — when marked fulfilled

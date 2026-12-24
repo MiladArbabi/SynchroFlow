@@ -1,0 +1,125 @@
+[
+ {
+  "n": "c1-already-counted: no scrolling, fits, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "bottom": 8
+  }
+ },
+ {
+  "n": "c2-correct-number: no scrolling, fits, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "bottom": 8
+  }
+ },
+ {
+  "n": "unresolved save is not called saved",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "n": "c3-unconfirmed: no scrolling, fits, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "bottom": 36
+  }
+ },
+ {
+  "n": "correction sent once, replaces 1 with 2",
+  "ok": true,
+  "d": [
+   {
+    "action": "count",
+    "line_id": "11111111-1111-4111-8111-111111111111",
+    "counted_quantity": 1,
+    "count_method": "unit_scan",
+    "scan_count": 1
+   },
+   {
+    "action": "count",
+    "line_id": "11111111-1111-4111-8111-111111111111",
+    "counted_quantity": 2,
+    "count_method": "bin_quantity",
+    "correction": true,
+    "scan_count": null
+   },
+   {
+    "action": "count",
+    "line_id": "22222222-1111-4111-8111-111111111111",
+    "counted_quantity": 0,
+    "count_method": "bin_quantity",
+    "scan_count": null
+   },
+   {
+    "action": "count",
+    "line_id": "33333333-1111-4111-8111-111111111111",
+    "counted_quantity": 1,
+    "count_method": "unit_scan",
+    "scan_count": 1
+   },
+   {
+    "action": "finish"
+   }
+  ]
+ },
+ {
+  "n": "c4-computer: no scrolling, fits, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "bottom": 8
+  }
+ },
+ {
+  "n": "c5-finish: no scrolling, fits, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "bottom": 8
+  }
+ },
+ {
+  "n": "c6-choose-count: no scrolling, fits, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "bottom": 24
+  }
+ },
+ {
+  "n": "c7-bin: no scrolling, fits, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "bottom": 8
+  }
+ },
+ {
+  "n": "kept count unchanged, finished once",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "n": "no page errors",
+  "ok": true,
+  "d": []
+ }
+]

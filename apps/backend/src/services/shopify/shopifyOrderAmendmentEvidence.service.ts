@@ -3,11 +3,7 @@
  * authorizes a physical change.
  */
 import type { Knex } from 'knex';
-
-const lineGid = (value: unknown): string | null => {
-  const match = /^(?:gid:\/\/shopify\/LineItem\/)?([1-9]\d*)$/.exec(String(value ?? ''));
-  return match ? `gid://shopify/LineItem/${match[1]}` : null;
-};
+import { shopifyLineItemGid } from '../mappers/shopifyLineItemId.js';
 
 /** Creation-event lines that explicitly carried no variant identity (GraphQL or REST shape). */
 async function linesPlacedWithoutVariant(
@@ -27,7 +23,7 @@ async function linesPlacedWithoutVariant(
     for (const edge of lines) {
       const line = edge?.node ?? edge;
       const withoutVariant = line?.variant === null || line?.variant_id === null || line?.variantId === null;
-      const id = lineGid(line?.lineItemId ?? line?.id);
+      const id = shopifyLineItemGid(line?.lineItemId ?? line?.id);
       if (withoutVariant && id) found.add(id);
     }
   }

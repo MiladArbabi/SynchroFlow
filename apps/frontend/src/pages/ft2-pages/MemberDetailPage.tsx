@@ -58,6 +58,7 @@ const ACTIVITY_LABELS: Record<string, string> = {
   'recount_claim': 'Claimed inventory count',
   'recount_close': 'Closed inventory count',
   'recount_line_review': 'Reviewed inventory count',
+  'recount_shopify_check': 'Compared a counted quantity with Shopify',
   'recount_commit': 'Committed inventory count',
 };
 

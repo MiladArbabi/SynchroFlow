@@ -11,6 +11,8 @@ import { resolveCapabilityDecision } from '../../middleware/require-entitlement.
 export async function httpGetScanInfo(req: Request, res: Response) {
   const shopId = req.user?.shopId;
   if (!shopId || !req.user?.userId) return res.status(401).json({ error: 'Unauthorized' });
+  // A phone signed in for one task looks nothing else up.
+  if (req.user.phone?.scope.type === 'task') return res.status(403).json({ error: 'PHONE_ROUTE_FORBIDDEN' });
   const scan = typeof req.query.scan === 'string' ? req.query.scan.trim() : '';
   if (!scan || scan.length > 255 || /[\u0000-\u001f\u007f]/.test(scan)) {
     return res.status(400).json({ error: 'SCAN_INFO_INVALID_IDENTIFIER' });

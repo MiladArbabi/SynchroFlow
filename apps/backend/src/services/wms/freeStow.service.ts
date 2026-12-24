@@ -313,7 +313,7 @@ async function aggregateProof(trx: Knex.Transaction, shopId: number, variantId: 
   }
   return { local: anchor.recount_line_id as string, origin };
 }
-async function memberProof(trx: Knex.Transaction, shopId: number, variantId: string, members: any[]) {
+async function memberProof(trx: Knex.Transaction, shopId: number, variantId: string, members: any[], purpose: SourcePurpose) {
   if (members.some(u => u.identity_unverified !== false || u.held_placed_at != null || u.quarantined_from_location != null || u.label_printed_at != null || Number(u.reprint_count) !== 0)) refuse('FREE_STOW_COHORT_LABEL_OR_CUSTODY_REQUIRED');
   const ids = members.map(u => u.lasyncro_unit_id), uuids = members.map(u => u.id);
   if (await trx('inventory_movements').where({ shop_id: shopId, lasyncro_variant_id: variantId, reference_type: 'inventory_unit' }).whereIn('reference_id', uuids).first()
@@ -330,7 +330,13 @@ async function memberProof(trx: Knex.Transaction, shopId: number, variantId: str
     } else if (u.recount_line_id) {
       const origin = await trx('inventory_recount_lines as l').join('inventory_recount_tasks as t', function () {
         this.on('t.recount_task_id', 'l.recount_task_id').andOn('t.shop_id', 'l.shop_id');
-      }).where({ 'l.shop_id': shopId, 'l.recount_line_id': u.recount_line_id, 'l.lasyncro_variant_id': variantId, 't.purpose': 'opening_inventory', 't.status': 'committed' }).where('l.counted_quantity', '>', 0).first();
+      }).where({ 'l.shop_id': shopId, 'l.recount_line_id': u.recount_line_id, 'l.lasyncro_variant_id': variantId, 't.status': 'committed' }).where('l.counted_quantity', '>', 0)
+        .where(q => {
+          q.where('t.purpose', 'opening_inventory');
+          // D6: a count that settled a stock review replaced the opening records. Problem Bin registration keeps its own rule.
+          if (purpose === 'free_stow') q.orWhereExists(trx('opening_cohort_supersession_receipts as r').select(trx.raw('1'))
+            .whereRaw('r.shop_id = l.shop_id AND r.recount_line_id = l.recount_line_id'));
+        }).first();
       if (!origin) refuse('FREE_STOW_COHORT_ORIGIN_UNPROVEN');
     } else refuse('FREE_STOW_COHORT_ORIGIN_UNPROVEN');
   }
@@ -407,7 +413,7 @@ async function inspectQuantitySource(trx: Knex.Transaction, shopId: number, sour
     representation = 'aggregate_counted'; countAnchor = a.origin; proof = [a, b];
   } else {
     if (members.length !== h || !scanText(variant.barcode) || members.some(u => source.type === 'warehouse' ? u.status !== 'received' || u.current_location_code !== null : u.status !== 'stowed')) refuse('FREE_STOW_COHORT_CARDINALITY_OR_LABEL_REQUIRED');
-    await memberProof(trx, shopId, variantId, members);
+    await memberProof(trx, shopId, variantId, members, purpose);
     if (destination) {
       const destUnits = await trx('inventory_units').where({ shop_id: shopId, lasyncro_variant_id: variantId, current_location_code: codes[1] }).select('id', 'status', 'identity_unverified', 'held_placed_at');
       if (destUnits.length !== d || destUnits.some(u => u.status !== 'stowed' || u.identity_unverified !== false || u.held_placed_at != null)) refuse('FREE_STOW_DESTINATION_MIXED');

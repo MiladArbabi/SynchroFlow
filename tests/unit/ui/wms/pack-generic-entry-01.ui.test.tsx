@@ -55,13 +55,13 @@ const packLine = (order: string, qty: number, over: Record<string, unknown> = {}
   lsu_required_quantity: 0, lsu_outstanding_quantity: 0, generic_remaining_quantity: qty, ...over,
 });
 const batchOrders = [
-  { lasyncro_order_id: GENERIC, external_order_id: '1001', wms_barcode: 'LSO-1001', total_price: 10, currency: 'USD',
+  { lasyncro_order_id: GENERIC, external_order_id: '1001', external_order_name: '1001', wms_barcode: 'LSO-1001', total_price: 10, currency: 'USD',
     warehouse_status: 'picked', packable: true, pack_eligibility_status: 'full_pack', pack_evidence_complete: false,
     line_items: [packLine(GENERIC, 2)] },
-  { lasyncro_order_id: HELD, external_order_id: '1002', wms_barcode: 'LSO-1002', total_price: 10, currency: 'USD',
+  { lasyncro_order_id: HELD, external_order_id: '1002', external_order_name: '1002', wms_barcode: 'LSO-1002', total_price: 10, currency: 'USD',
     warehouse_status: 'picked', packable: false, pack_eligibility_status: 'authorization_required', pack_evidence_complete: false,
     line_items: [packLine(HELD, 1, { packable_quantity: 0, generic_remaining_quantity: 0 })] },
-  { lasyncro_order_id: PACKED, external_order_id: '1003', wms_barcode: 'LSO-1003', total_price: 10, currency: 'USD',
+  { lasyncro_order_id: PACKED, external_order_id: '1003', external_order_name: '1003', wms_barcode: 'LSO-1003', total_price: 10, currency: 'USD',
     warehouse_status: 'packed', packable: true, pack_eligibility_status: 'full_pack', pack_evidence_complete: true,
     line_items: [packLine(PACKED, 1, { packed_quantity: 1, pack_scanned: true, generic_remaining_quantity: 0 })] },
 ];
@@ -70,7 +70,7 @@ const opened = (over: Partial<PackFreeScanResult> = {}): PackFreeScanResult => (
   type: 'order_opened', pick_batch_id: BATCH, lasyncro_unit_id: null, lasyncro_order_id: GENERIC,
   order_complete: false, order_packed: false, batch_complete: false, auto_claimed: true, has_carrier_label: false,
   invoice_printed: false, variant: null,
-  order: { lasyncro_order_id: GENERIC, external_order_id: '1001', wms_barcode: 'LSO-1001', total_price: 10, currency: 'USD',
+  order: { lasyncro_order_id: GENERIC, external_order_id: '1001', external_order_name: '1001', wms_barcode: 'LSO-1001', total_price: 10, currency: 'USD',
     shipping_name: 'Ada', shipping_address1: null, shipping_city: 'Oslo', shipping_zip: null, shipping_country_code: 'NO' },
   line_items: [packLine(GENERIC, 2) as unknown as PackFreeScanResult['line_items'][number]],
   ...over,

@@ -1,0 +1,536 @@
+[
+ {
+  "name": "[390x844] drawn frame lies on the scanned area (208, 144, 1072, 576)",
+  "ok": true,
+  "detail": {
+   "left": 207.1449136276391,
+   "top": 143.9827255278311,
+   "right": 1072.7687140115163,
+   "bottom": 575.9740882917466,
+   "seenLeft": 159.07869481765832
+  }
+ },
+ {
+  "name": "[390x844] outside the preview: not read, no message",
+  "ok": true,
+  "detail": "||"
+ },
+ {
+  "name": "[390x844] visible, below the frame: not read, no message",
+  "ok": true,
+  "detail": "||"
+ },
+ {
+  "name": "[390x844] in the frame, off the mark: told to aim, not read",
+  "ok": false,
+  "detail": "||"
+ },
+ {
+  "name": "[390x844] grey: one barcode under the mark, read once with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 440,
+   "got": [
+    "MUG111"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] dark: one barcode under the mark, read once with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 340,
+   "got": [
+    "MUG111"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] carton with tape: one barcode under the mark, read once with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 232,
+   "got": [
+    "MUG111"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] white: one barcode under the mark, read once with no tap",
+  "ok": false,
+  "detail": {
+   "ms": 3018,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] shelf: one barcode under the mark, read once with no tap",
+  "ok": false,
+  "detail": {
+   "ms": 3013,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] grey, one above the other: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] other taken away, phone still: not read, told to move closer",
+  "ok": true,
+  "detail": {
+   "said": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] grey, one above the other: moving in on one reads it, with no tap",
+  "ok": false,
+  "detail": {
+   "ms": 3022,
+   "got": [],
+   "says": "Move closer or type.||"
+  }
+ },
+ {
+  "name": "[390x844] grey, small, close: told to aim, nothing read, also with either blurred",
+  "ok": false,
+  "detail": {
+   "aim": false,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] grey, small, close: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 238,
+   "got": [
+    "BIN007"
+   ],
+   "says": "||Found\nB-07"
+  }
+ },
+ {
+  "name": "[390x844] grey, one under the mark: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] grey, one under the mark: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 286,
+   "got": [
+    "BIN007"
+   ],
+   "says": "||Found\nB-07"
+  }
+ },
+ {
+  "name": "[390x844] grey, two sizes: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] grey, two sizes: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 285,
+   "got": [
+    "BIN007"
+   ],
+   "says": "||Found\nB-07"
+  }
+ },
+ {
+  "name": "[390x844] dark, one above the other: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] dark, one above the other: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 207,
+   "got": [
+    "BIN007"
+   ],
+   "says": "||Found\nB-07"
+  }
+ },
+ {
+  "name": "[390x844] dark, small, close: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] dark, small, close: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 261,
+   "got": [
+    "BIN007"
+   ],
+   "says": "||Found\nB-07"
+  }
+ },
+ {
+  "name": "[390x844] dark, one under the mark: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] dark, one under the mark: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 283,
+   "got": [
+    "BIN007"
+   ],
+   "says": "||Found\nB-07"
+  }
+ },
+ {
+  "name": "[390x844] dark, two sizes: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] dark, two sizes: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 210,
+   "got": [
+    "BIN007"
+   ],
+   "says": "||Found\nB-07"
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, one above the other: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, one above the other: moving in on one reads it, with no tap",
+  "ok": false,
+  "detail": {
+   "ms": 3077,
+   "got": [],
+   "says": "Move closer or type.||"
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, small, close: told to aim, nothing read, also with either blurred",
+  "ok": false,
+  "detail": {
+   "aim": false,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, small, close: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 313,
+   "got": [
+    "BIN007"
+   ],
+   "says": "||Found\nB-07"
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, one under the mark: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, one under the mark: moving in on one reads it, with no tap",
+  "ok": false,
+  "detail": {
+   "ms": 3025,
+   "got": [],
+   "says": "||"
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, two sizes: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] carton with tape, two sizes: moving in on one reads it, with no tap",
+  "ok": false,
+  "detail": {
+   "ms": 3024,
+   "got": [],
+   "says": "||"
+  }
+ },
+ {
+  "name": "[390x844] white, one above the other: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] white, one above the other: moving in on one reads it, with no tap",
+  "ok": false,
+  "detail": {
+   "ms": 3009,
+   "got": [],
+   "says": "Move closer or type.||"
+  }
+ },
+ {
+  "name": "[390x844] white, small, close: told to aim, nothing read, also with either blurred",
+  "ok": false,
+  "detail": {
+   "aim": false,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] white, small, close: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 289,
+   "got": [
+    "BIN007"
+   ],
+   "says": "||Found\nB-07"
+  }
+ },
+ {
+  "name": "[390x844] white, one under the mark: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] white, one under the mark: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 268,
+   "got": [
+    "BIN007"
+   ],
+   "says": "||Found\nB-07"
+  }
+ },
+ {
+  "name": "[390x844] white, two sizes: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] white, two sizes: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 325,
+   "got": [
+    "BIN007"
+   ],
+   "says": "||Found\nB-07"
+  }
+ },
+ {
+  "name": "[390x844] shelf, one above the other: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] shelf, one above the other: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 269,
+   "got": [
+    "BIN007"
+   ],
+   "says": "||Found\nB-07"
+  }
+ },
+ {
+  "name": "[390x844] shelf, small, close: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] shelf, small, close: moving in on one reads it, with no tap",
+  "ok": false,
+  "detail": {
+   "ms": 3026,
+   "got": [],
+   "says": "||"
+  }
+ },
+ {
+  "name": "[390x844] shelf, one under the mark: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] shelf, one under the mark: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 321,
+   "got": [
+    "BIN007"
+   ],
+   "says": "||Found\nB-07"
+  }
+ },
+ {
+  "name": "[390x844] shelf, two sizes: told to aim, nothing read, also with either blurred",
+  "ok": true,
+  "detail": {
+   "aim": true,
+   "q1": true,
+   "q2": true,
+   "q3": true,
+   "got": []
+  }
+ },
+ {
+  "name": "[390x844] shelf, two sizes: moving in on one reads it, with no tap",
+  "ok": true,
+  "detail": {
+   "ms": 376,
+   "got": [
+    "BIN007"
+   ],
+   "says": "||Found\nB-07"
+  }
+ },
+ {
+  "name": "[390x844] a third barcode waits for position, then is read",
+  "ok": true,
+  "detail": {
+   "held": true,
+   "got": [
+    "BIG888"
+   ]
+  }
+ },
+ {
+  "name": "[390x844] EAN-13 and QR read under the mark",
+  "ok": true,
+  "detail": [
+   "7350012340018",
+   "LSU-QR-1"
+  ]
+ },
+ {
+  "name": "[390x844] no errors, nothing left the page",
+  "ok": true,
+  "detail": {
+   "e": [],
+   "l": []
+  }
+ }
+]

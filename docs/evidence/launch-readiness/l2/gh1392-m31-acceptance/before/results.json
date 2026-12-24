@@ -1,0 +1,1524 @@
+{
+ "issue": "GH-1392 M3.1 acceptance before correction",
+ "date": "2026-12-24",
+ "head": "5dc58dd85 plus uncommitted work",
+ "evidence_class": "SIMULATED_TEST, SAME_SESSION_VERIFY: real Chromium and decoder, mocked API, drawn camera scene",
+ "note": "First-run failures caused by the harness (stretched QR image, browser build without camera, one check without a wait) are kept; the rerun files supersede them for their groups.",
+ "accept-390x844": [
+  {
+   "name": "[390x844] camera off until tapped",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] off: small targets",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[390x844] off: fit",
+   "ok": null,
+   "detail": {
+    "over": 0,
+    "bodyX": 0,
+    "mainH": 678
+   }
+  },
+  {
+   "name": "[390x844] off: axe",
+   "ok": null,
+   "detail": []
+  },
+  {
+   "name": "[390x844] on: axe",
+   "ok": null,
+   "detail": []
+  },
+  {
+   "name": "[390x844] on: fit",
+   "ok": null,
+   "detail": {
+    "over": 0,
+    "bodyX": 0,
+    "mainH": 678
+   }
+  },
+  {
+   "name": "[390x844] pending: no pulse, sound or vibration",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] accepted: pulse, message, one tone, one vibration after the answer",
+   "ok": true,
+   "detail": [
+    [
+     [
+      60
+     ]
+    ],
+    1
+   ]
+  },
+  {
+   "name": "[390x844] result visible without scrolling, camera on",
+   "ok": true,
+   "detail": {
+    "vis": {
+     "Camp Mug": true,
+     "Recorded physical quantity: 24": true,
+     "Recorded stock location: A-11 · 6 units": true
+    },
+    "over": 0,
+    "bodyX": 0,
+    "mainH": 678
+   }
+  },
+  {
+   "name": "[390x844] held 3 s: read once",
+   "ok": true,
+   "detail": [
+    "MUG111"
+   ]
+  },
+  {
+   "name": "[390x844] result: axe",
+   "ok": null,
+   "detail": []
+  },
+  {
+   "name": "[390x844] next code read with no tap",
+   "ok": true,
+   "detail": [
+    "MUG111",
+    "BIN007"
+   ]
+  },
+  {
+   "name": "[390x844] rejected: no pulse, rejection vibration",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] EAN-13 read",
+   "ok": true,
+   "detail": [
+    "MUG111",
+    "BIN007",
+    "NOPE99",
+    "7350012340018"
+   ]
+  },
+  {
+   "name": "[390x844] QR read",
+   "ok": false,
+   "detail": [
+    "MUG111",
+    "BIN007",
+    "NOPE99",
+    "7350012340018"
+   ]
+  },
+  {
+   "name": "[390x844] two barcodes: nothing read",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[390x844] choice: small targets",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[390x844] no write besides sign-in and activity",
+   "ok": true,
+   "detail": [
+    "/phone/codes/preview",
+    "/phone/sessions/start",
+    "/phone/session/activity"
+   ]
+  },
+  {
+   "name": "[390x844] layout and capture: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  },
+  {
+   "name": "[390x844] typed field not focused on open",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] typed works with camera off, trimmed, same route",
+   "ok": true,
+   "detail": [
+    "MUG111"
+   ]
+  },
+  {
+   "name": "[390x844] NOTE focus after typed submit",
+   "ok": null,
+   "detail": {
+    "focused": false,
+    "attrs": {
+     "enterkeyhint": "",
+     "inputmode": "",
+     "type": "text",
+     "font": "16px"
+    },
+    "submitButton": [
+     "Start camera"
+    ]
+   }
+  },
+  {
+   "name": "[390x844] empty Enter sends nothing",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] NOTE camera reads while typing",
+   "ok": null,
+   "detail": {
+    "scans": [
+     "MUG111",
+     "MUG111"
+    ],
+    "value": "BIN",
+    "stillFocused": false
+   }
+  },
+  {
+   "name": "[390x844] NOTE focus after keyboard Stop camera",
+   "ok": null,
+   "detail": "BODY"
+  },
+  {
+   "name": "[390x844] NOTE tab order and focus style",
+   "ok": null,
+   "detail": [
+    "Start camera [solid 2px ]",
+    "Type a code [none 0px ]",
+    "Tasks [solid 2px ]",
+    "Scan Info [solid 2px ]",
+    "You [solid 2px ]",
+    "Scan InfoOnlineView product details.Scan a product, bin or unitStart cameraListeningProduct / variantCamp MugEnamel, creamSKU: MUG-1 · Barcode: MUG111Recorded physical quantity: 24Recorded stock location: B-04 · 18 unitsRecorded stock location: A-11 · 6 unitsFoundCamp Mug · Enamel, creamTasksScan InfoYou [none 3px ]"
+   ]
+  },
+  {
+   "name": "[390x844] field reachable at 55% height",
+   "ok": true,
+   "detail": {
+    "x": 75,
+    "y": 176.71875,
+    "width": 258,
+    "height": 32
+   }
+  },
+  {
+   "name": "[390x844] typing: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  },
+  {
+   "name": "[390x844] Stop camera ends the track",
+   "ok": true,
+   "detail": [
+    "ended"
+   ]
+  },
+  {
+   "name": "[390x844] leaving the screen ends the track",
+   "ok": true,
+   "detail": [
+    "ended",
+    "ended"
+   ]
+  },
+  {
+   "name": "[390x844] coming back needs a tap",
+   "ok": false,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] backgrounding ends the track; return needs a tap",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[390x844] camera taken away: explained, Try again resumes",
+   "ok": true,
+   "detail": [
+    "BIN007"
+   ]
+  },
+  {
+   "name": "[390x844] session end stops the camera",
+   "ok": true,
+   "detail": [
+    "ended",
+    "ended",
+    "ended",
+    "ended",
+    "ended"
+   ]
+  },
+  {
+   "name": "[390x844] camera lifecycle: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [
+     "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+     "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    ],
+    "l": []
+   }
+  },
+  {
+   "name": "[390x844] paused: silent, no pulse, typing blocked",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] paused: fit/axe",
+   "ok": null,
+   "detail": {
+    "over": 0,
+    "bodyX": 0,
+    "mainH": 534,
+    "axe": []
+   }
+  },
+  {
+   "name": "[390x844] paused: new code not read",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] recovery settles MUG111 first, then reads BIN007",
+   "ok": true,
+   "detail": {
+    "s": [
+     "MUG111",
+     "BIN007"
+    ],
+    "ms": 634
+   }
+  },
+  {
+   "name": "[390x844] offline/online events pause and resume without a tap",
+   "ok": true,
+   "detail": [
+    "7350012340018"
+   ]
+  },
+  {
+   "name": "[390x844] connection: script",
+   "ok": false,
+   "detail": "TimeoutError: locator.waitFor: Timeout 30000ms exceeded.\nCall log:\n  - waiting for getByText('Paused, no connection') to be visible\n"
+  },
+  {
+   "name": "[390x844] reduced motion: highlight kept, no animation",
+   "ok": true,
+   "detail": {
+    "a": "none",
+    "o": "1"
+   }
+  },
+  {
+   "name": "[390x844] reduced motion: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  },
+  {
+   "name": "[390x844] real browser refusal explained; typing works",
+   "ok": false,
+   "detail": "The camera isn’t available. Close other camera apps, or type the code."
+  },
+  {
+   "name": "[390x844] denied: axe",
+   "ok": null,
+   "detail": []
+  },
+  {
+   "name": "[390x844] permission denied: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  },
+  {
+   "name": "[390x844] real getUserMedia (Chromium test device) plays",
+   "ok": false,
+   "detail": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "name": "[390x844] real device released",
+   "ok": false,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] native camera path: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  }
+ ],
+ "accept-390x844-rerun": [
+  {
+   "name": "[390x844] camera off until tapped",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] off: small targets",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[390x844] off: fit",
+   "ok": null,
+   "detail": {
+    "over": 0,
+    "bodyX": 0,
+    "mainH": 678
+   }
+  },
+  {
+   "name": "[390x844] off: axe",
+   "ok": null,
+   "detail": []
+  },
+  {
+   "name": "[390x844] on: axe",
+   "ok": null,
+   "detail": []
+  },
+  {
+   "name": "[390x844] on: fit",
+   "ok": null,
+   "detail": {
+    "over": 0,
+    "bodyX": 0,
+    "mainH": 678
+   }
+  },
+  {
+   "name": "[390x844] pending: no pulse, sound or vibration",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] accepted: pulse, message, one tone, one vibration after the answer",
+   "ok": true,
+   "detail": [
+    [
+     [
+      60
+     ]
+    ],
+    1
+   ]
+  },
+  {
+   "name": "[390x844] result visible without scrolling, camera on",
+   "ok": true,
+   "detail": {
+    "vis": {
+     "Camp Mug": true,
+     "Recorded physical quantity: 24": true,
+     "Recorded stock location: A-11 · 6 units": true
+    },
+    "over": 0,
+    "bodyX": 0,
+    "mainH": 678
+   }
+  },
+  {
+   "name": "[390x844] held 3 s: read once",
+   "ok": true,
+   "detail": [
+    "MUG111"
+   ]
+  },
+  {
+   "name": "[390x844] result: axe",
+   "ok": null,
+   "detail": []
+  },
+  {
+   "name": "[390x844] next code read with no tap",
+   "ok": true,
+   "detail": [
+    "MUG111",
+    "BIN007"
+   ]
+  },
+  {
+   "name": "[390x844] rejected: no pulse, rejection vibration",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] EAN-13 read",
+   "ok": true,
+   "detail": [
+    "MUG111",
+    "BIN007",
+    "NOPE99",
+    "7350012340018"
+   ]
+  },
+  {
+   "name": "[390x844] QR read",
+   "ok": true,
+   "detail": [
+    "MUG111",
+    "BIN007",
+    "NOPE99",
+    "7350012340018",
+    "LSU-QR-1"
+   ]
+  },
+  {
+   "name": "[390x844] two barcodes: nothing read",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[390x844] choices visible without scrolling",
+   "ok": false,
+   "detail": {
+    "over": 33,
+    "bodyX": 0,
+    "mainH": 607
+   }
+  },
+  {
+   "name": "[390x844] choice: small targets",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[390x844] no write besides sign-in and activity",
+   "ok": true,
+   "detail": [
+    "/phone/codes/preview",
+    "/phone/sessions/start",
+    "/phone/session/activity"
+   ]
+  },
+  {
+   "name": "[390x844] layout and capture: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  },
+  {
+   "name": "[390x844] Stop camera ends the track",
+   "ok": true,
+   "detail": [
+    "ended"
+   ]
+  },
+  {
+   "name": "[390x844] leaving the screen ends the track",
+   "ok": true,
+   "detail": [
+    "ended",
+    "ended"
+   ]
+  },
+  {
+   "name": "[390x844] coming back needs a tap",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] backgrounding ends the track; return needs a tap",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[390x844] camera taken away: explained, Try again resumes",
+   "ok": true,
+   "detail": [
+    "BIN007"
+   ]
+  },
+  {
+   "name": "[390x844] session end stops the camera",
+   "ok": true,
+   "detail": [
+    "ended",
+    "ended",
+    "ended",
+    "ended",
+    "ended"
+   ]
+  },
+  {
+   "name": "[390x844] camera lifecycle: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [
+     "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+     "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    ],
+    "l": []
+   }
+  },
+  {
+   "name": "[390x844] paused: silent, no pulse, typing blocked",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] paused: fit/axe",
+   "ok": null,
+   "detail": {
+    "over": 0,
+    "bodyX": 0,
+    "mainH": 534,
+    "axe": []
+   }
+  },
+  {
+   "name": "[390x844] paused: new code not read",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] recovery settles MUG111 first, then reads BIN007",
+   "ok": true,
+   "detail": {
+    "s": [
+     "MUG111",
+     "BIN007"
+    ],
+    "ms": 634
+   }
+  },
+  {
+   "name": "[390x844] offline/online events pause and resume without a tap",
+   "ok": true,
+   "detail": [
+    "7350012340018"
+   ]
+  },
+  {
+   "name": "[390x844] 503 look-up recovers",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] 403 explained",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] connection: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [
+     "Failed to load resource: net::ERR_CONNECTION_FAILED",
+     "Failed to load resource: net::ERR_CONNECTION_FAILED",
+     "Failed to load resource: net::ERR_CONNECTION_FAILED"
+    ],
+    "l": []
+   }
+  },
+  {
+   "name": "[390x844] real browser refusal explained; typing works",
+   "ok": true,
+   "detail": "Camera access is off. Allow it in your browser settings, or type the code."
+  },
+  {
+   "name": "[390x844] denied: axe",
+   "ok": null,
+   "detail": []
+  },
+  {
+   "name": "[390x844] permission denied: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  },
+  {
+   "name": "[390x844] real getUserMedia (Chromium test device) plays",
+   "ok": true,
+   "detail": [
+    1280,
+    720,
+    4
+   ]
+  },
+  {
+   "name": "[390x844] real device released",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] native camera path: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  }
+ ],
+ "accept-360x640": [
+  {
+   "name": "[360x640] camera off until tapped",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] off: small targets",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[360x640] off: fit",
+   "ok": null,
+   "detail": {
+    "over": 0,
+    "bodyX": 0,
+    "mainH": 474
+   }
+  },
+  {
+   "name": "[360x640] off: axe",
+   "ok": null,
+   "detail": []
+  },
+  {
+   "name": "[360x640] on: axe",
+   "ok": null,
+   "detail": []
+  },
+  {
+   "name": "[360x640] on: fit",
+   "ok": null,
+   "detail": {
+    "over": 0,
+    "bodyX": 0,
+    "mainH": 474
+   }
+  },
+  {
+   "name": "[360x640] pending: no pulse, sound or vibration",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] accepted: pulse, message, one tone, one vibration after the answer",
+   "ok": true,
+   "detail": [
+    [
+     [
+      60
+     ]
+    ],
+    1
+   ]
+  },
+  {
+   "name": "[360x640] result visible without scrolling, camera on",
+   "ok": false,
+   "detail": {
+    "vis": {
+     "Camp Mug": true,
+     "Recorded physical quantity: 24": false,
+     "Recorded stock location: A-11 · 6 units": false
+    },
+    "over": 107,
+    "bodyX": 0,
+    "mainH": 474
+   }
+  },
+  {
+   "name": "[360x640] held 3 s: read once",
+   "ok": true,
+   "detail": [
+    "MUG111"
+   ]
+  },
+  {
+   "name": "[360x640] result: axe",
+   "ok": null,
+   "detail": []
+  },
+  {
+   "name": "[360x640] next code read with no tap",
+   "ok": true,
+   "detail": [
+    "MUG111",
+    "BIN007"
+   ]
+  },
+  {
+   "name": "[360x640] rejected: no pulse, rejection vibration",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] EAN-13 read",
+   "ok": true,
+   "detail": [
+    "MUG111",
+    "BIN007",
+    "NOPE99",
+    "7350012340018"
+   ]
+  },
+  {
+   "name": "[360x640] QR read",
+   "ok": false,
+   "detail": [
+    "MUG111",
+    "BIN007",
+    "NOPE99",
+    "7350012340018"
+   ]
+  },
+  {
+   "name": "[360x640] two barcodes: nothing read",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[360x640] choice: small targets",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[360x640] no write besides sign-in and activity",
+   "ok": true,
+   "detail": [
+    "/phone/codes/preview",
+    "/phone/sessions/start",
+    "/phone/session/activity"
+   ]
+  },
+  {
+   "name": "[360x640] layout and capture: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  },
+  {
+   "name": "[360x640] typed field not focused on open",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] typed works with camera off, trimmed, same route",
+   "ok": true,
+   "detail": [
+    "MUG111"
+   ]
+  },
+  {
+   "name": "[360x640] NOTE focus after typed submit",
+   "ok": null,
+   "detail": {
+    "focused": false,
+    "attrs": {
+     "enterkeyhint": "",
+     "inputmode": "",
+     "type": "text",
+     "font": "16px"
+    },
+    "submitButton": [
+     "Start camera"
+    ]
+   }
+  },
+  {
+   "name": "[360x640] empty Enter sends nothing",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] NOTE camera reads while typing",
+   "ok": null,
+   "detail": {
+    "scans": [
+     "MUG111",
+     "MUG111"
+    ],
+    "value": "BIN",
+    "stillFocused": false
+   }
+  },
+  {
+   "name": "[360x640] NOTE focus after keyboard Stop camera",
+   "ok": null,
+   "detail": "BODY"
+  },
+  {
+   "name": "[360x640] NOTE tab order and focus style",
+   "ok": null,
+   "detail": [
+    "Start camera [solid 2px ]",
+    "Type a code [none 0px ]",
+    "Tasks [solid 2px ]",
+    "Scan Info [solid 2px ]",
+    "You [solid 2px ]",
+    "Scan InfoOnlineView product details.Scan a product, bin or unitStart cameraListeningProduct / variantCamp MugEnamel, creamSKU: MUG-1 · Barcode: MUG111Recorded physical quantity: 24Recorded stock location: B-04 · 18 unitsRecorded stock location: A-11 · 6 unitsFoundCamp Mug · Enamel, creamTasksScan InfoYou [none 3px ]"
+   ]
+  },
+  {
+   "name": "[360x640] field reachable at 55% height",
+   "ok": true,
+   "detail": {
+    "x": 75,
+    "y": 121.21875,
+    "width": 228,
+    "height": 32
+   }
+  },
+  {
+   "name": "[360x640] typing: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  },
+  {
+   "name": "[360x640] Stop camera ends the track",
+   "ok": true,
+   "detail": [
+    "ended"
+   ]
+  },
+  {
+   "name": "[360x640] leaving the screen ends the track",
+   "ok": true,
+   "detail": [
+    "ended",
+    "ended"
+   ]
+  },
+  {
+   "name": "[360x640] coming back needs a tap",
+   "ok": false,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] backgrounding ends the track; return needs a tap",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[360x640] camera taken away: explained, Try again resumes",
+   "ok": true,
+   "detail": [
+    "BIN007"
+   ]
+  },
+  {
+   "name": "[360x640] session end stops the camera",
+   "ok": true,
+   "detail": [
+    "ended",
+    "ended",
+    "ended",
+    "ended",
+    "ended"
+   ]
+  },
+  {
+   "name": "[360x640] camera lifecycle: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [
+     "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+     "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    ],
+    "l": []
+   }
+  },
+  {
+   "name": "[360x640] paused: silent, no pulse, typing blocked",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] paused: fit/axe",
+   "ok": null,
+   "detail": {
+    "over": 80,
+    "bodyX": 0,
+    "mainH": 330,
+    "axe": []
+   }
+  },
+  {
+   "name": "[360x640] paused: new code not read",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] recovery settles MUG111 first, then reads BIN007",
+   "ok": true,
+   "detail": {
+    "s": [
+     "MUG111",
+     "BIN007"
+    ],
+    "ms": 756
+   }
+  },
+  {
+   "name": "[360x640] offline/online events pause and resume without a tap",
+   "ok": true,
+   "detail": [
+    "7350012340018"
+   ]
+  },
+  {
+   "name": "[360x640] connection: script",
+   "ok": false,
+   "detail": "TimeoutError: locator.waitFor: Timeout 30000ms exceeded.\nCall log:\n  - waiting for getByText('Paused, no connection') to be visible\n"
+  },
+  {
+   "name": "[360x640] reduced motion: highlight kept, no animation",
+   "ok": true,
+   "detail": {
+    "a": "none",
+    "o": "1"
+   }
+  },
+  {
+   "name": "[360x640] reduced motion: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  },
+  {
+   "name": "[360x640] real browser refusal explained; typing works",
+   "ok": false,
+   "detail": "The camera isn’t available. Close other camera apps, or type the code."
+  },
+  {
+   "name": "[360x640] denied: axe",
+   "ok": null,
+   "detail": []
+  },
+  {
+   "name": "[360x640] permission denied: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  },
+  {
+   "name": "[360x640] real getUserMedia (Chromium test device) plays",
+   "ok": false,
+   "detail": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "name": "[360x640] real device released",
+   "ok": false,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] native camera path: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  }
+ ],
+ "accept-360x640-rerun": [
+  {
+   "name": "[360x640] camera off until tapped",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] off: small targets",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[360x640] off: fit",
+   "ok": null,
+   "detail": {
+    "over": 0,
+    "bodyX": 0,
+    "mainH": 474
+   }
+  },
+  {
+   "name": "[360x640] off: axe",
+   "ok": null,
+   "detail": []
+  },
+  {
+   "name": "[360x640] on: axe",
+   "ok": null,
+   "detail": []
+  },
+  {
+   "name": "[360x640] on: fit",
+   "ok": null,
+   "detail": {
+    "over": 0,
+    "bodyX": 0,
+    "mainH": 474
+   }
+  },
+  {
+   "name": "[360x640] pending: no pulse, sound or vibration",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] accepted: pulse, message, one tone, one vibration after the answer",
+   "ok": true,
+   "detail": [
+    [
+     [
+      60
+     ]
+    ],
+    1
+   ]
+  },
+  {
+   "name": "[360x640] result visible without scrolling, camera on",
+   "ok": false,
+   "detail": {
+    "vis": {
+     "Camp Mug": true,
+     "Recorded physical quantity: 24": false,
+     "Recorded stock location: A-11 · 6 units": false
+    },
+    "over": 107,
+    "bodyX": 0,
+    "mainH": 474
+   }
+  },
+  {
+   "name": "[360x640] held 3 s: read once",
+   "ok": true,
+   "detail": [
+    "MUG111"
+   ]
+  },
+  {
+   "name": "[360x640] result: axe",
+   "ok": null,
+   "detail": []
+  },
+  {
+   "name": "[360x640] next code read with no tap",
+   "ok": true,
+   "detail": [
+    "MUG111",
+    "BIN007"
+   ]
+  },
+  {
+   "name": "[360x640] rejected: no pulse, rejection vibration",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] EAN-13 read",
+   "ok": true,
+   "detail": [
+    "MUG111",
+    "BIN007",
+    "NOPE99",
+    "7350012340018"
+   ]
+  },
+  {
+   "name": "[360x640] QR read",
+   "ok": true,
+   "detail": [
+    "MUG111",
+    "BIN007",
+    "NOPE99",
+    "7350012340018",
+    "LSU-QR-1"
+   ]
+  },
+  {
+   "name": "[360x640] two barcodes: nothing read",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[360x640] choices visible without scrolling",
+   "ok": false,
+   "detail": {
+    "over": 228,
+    "bodyX": 0,
+    "mainH": 403
+   }
+  },
+  {
+   "name": "[360x640] choice: small targets",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[360x640] no write besides sign-in and activity",
+   "ok": true,
+   "detail": [
+    "/phone/codes/preview",
+    "/phone/sessions/start",
+    "/phone/session/activity"
+   ]
+  },
+  {
+   "name": "[360x640] layout and capture: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  },
+  {
+   "name": "[360x640] Stop camera ends the track",
+   "ok": true,
+   "detail": [
+    "ended"
+   ]
+  },
+  {
+   "name": "[360x640] leaving the screen ends the track",
+   "ok": true,
+   "detail": [
+    "ended",
+    "ended"
+   ]
+  },
+  {
+   "name": "[360x640] coming back needs a tap",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] backgrounding ends the track; return needs a tap",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[360x640] camera taken away: explained, Try again resumes",
+   "ok": true,
+   "detail": [
+    "BIN007"
+   ]
+  },
+  {
+   "name": "[360x640] session end stops the camera",
+   "ok": true,
+   "detail": [
+    "ended",
+    "ended",
+    "ended",
+    "ended",
+    "ended"
+   ]
+  },
+  {
+   "name": "[360x640] camera lifecycle: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [
+     "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+     "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    ],
+    "l": []
+   }
+  },
+  {
+   "name": "[360x640] paused: silent, no pulse, typing blocked",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] paused: fit/axe",
+   "ok": null,
+   "detail": {
+    "over": 80,
+    "bodyX": 0,
+    "mainH": 330,
+    "axe": []
+   }
+  },
+  {
+   "name": "[360x640] paused: new code not read",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] recovery settles MUG111 first, then reads BIN007",
+   "ok": true,
+   "detail": {
+    "s": [
+     "MUG111",
+     "BIN007"
+    ],
+    "ms": 651
+   }
+  },
+  {
+   "name": "[360x640] offline/online events pause and resume without a tap",
+   "ok": true,
+   "detail": [
+    "7350012340018"
+   ]
+  },
+  {
+   "name": "[360x640] 503 look-up recovers",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] 403 explained",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] connection: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [
+     "Failed to load resource: net::ERR_CONNECTION_FAILED",
+     "Failed to load resource: net::ERR_CONNECTION_FAILED",
+     "Failed to load resource: net::ERR_CONNECTION_FAILED"
+    ],
+    "l": []
+   }
+  },
+  {
+   "name": "[360x640] real browser refusal explained; typing works",
+   "ok": true,
+   "detail": "Camera access is off. Allow it in your browser settings, or type the code."
+  },
+  {
+   "name": "[360x640] denied: axe",
+   "ok": null,
+   "detail": []
+  },
+  {
+   "name": "[360x640] permission denied: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  },
+  {
+   "name": "[360x640] real getUserMedia (Chromium test device) plays",
+   "ok": true,
+   "detail": [
+    1280,
+    720,
+    4
+   ]
+  },
+  {
+   "name": "[360x640] real device released",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] native camera path: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  }
+ ],
+ "audit": [
+  {
+   "name": "stationary barcode, blur 500 ms: read once",
+   "ok": true,
+   "detail": {
+    "label": "still in place, unreadable 500 ms",
+    "reads": 1,
+    "signals": 1,
+    "all": [
+     "MUG111"
+    ]
+   }
+  },
+  {
+   "name": "stationary barcode, blur 1000 ms: read once",
+   "ok": true,
+   "detail": {
+    "label": "still in place, unreadable 1000 ms",
+    "reads": 1,
+    "signals": 1,
+    "all": [
+     "MUG111"
+    ]
+   }
+  },
+  {
+   "name": "stationary barcode, blur 1500 ms: read once",
+   "ok": false,
+   "detail": {
+    "label": "still in place, unreadable 1500 ms",
+    "reads": 2,
+    "signals": 2,
+    "all": [
+     "MUG111",
+     "MUG111"
+    ]
+   }
+  },
+  {
+   "name": "stationary barcode, blur 2500 ms: read once",
+   "ok": false,
+   "detail": {
+    "label": "still in place, unreadable 2500 ms",
+    "reads": 2,
+    "signals": 2,
+    "all": [
+     "MUG111",
+     "MUG111"
+    ]
+   }
+  },
+  {
+   "name": "stationary barcode, two others in view 2 s: read once",
+   "ok": true,
+   "detail": {
+    "label": "stays in view while two others join",
+    "reads": 1,
+    "signals": 1,
+    "all": [
+     "MUG111"
+    ]
+   }
+  },
+  {
+   "name": "deliberate re-presentation after 1.5 s: read twice",
+   "ok": true,
+   "detail": {
+    "label": "taken away 1.5 s and shown again",
+    "reads": 2,
+    "signals": 2,
+    "all": [
+     "MUG111",
+     "MUG111"
+    ]
+   }
+  },
+  {
+   "name": "NOTE quick re-presentation after 0.6 s",
+   "ok": null,
+   "detail": {
+    "label": "taken away 0.6 s",
+    "reads": 1,
+    "signals": 1,
+    "all": [
+     "MUG111"
+    ]
+   }
+  },
+  {
+   "name": "hands-free camera scanning every 5 min keeps the session",
+   "ok": false,
+   "detail": {
+    "min": 35,
+    "accepted": 5,
+    "activityPosts": 1,
+    "screen": "Your phone session ended"
+   }
+  },
+  {
+   "name": "polling, visibility and reconnect checks never record activity",
+   "ok": true,
+   "detail": {
+    "sessionReads": 9,
+    "activity": 0
+   }
+  },
+  {
+   "name": "unused phone still ends at 30 min",
+   "ok": true,
+   "detail": "Your phone session ended"
+  }
+ ],
+ "rearm": [
+  {
+   "name": "rearm repeat, blur 1200 ms: read once",
+   "ok": false,
+   "detail": [
+    "MUG111",
+    "MUG111"
+   ]
+  },
+  {
+   "name": "rearm repeat, blur 1500 ms: read once",
+   "ok": false,
+   "detail": [
+    "MUG111",
+    "MUG111"
+   ]
+  },
+  {
+   "name": "rearm repeat, blur 1500 ms: read once",
+   "ok": false,
+   "detail": [
+    "MUG111",
+    "MUG111"
+   ]
+  },
+  {
+   "name": "rearm repeat, blur 2000 ms: read once",
+   "ok": false,
+   "detail": [
+    "MUG111",
+    "MUG111"
+   ]
+  },
+  {
+   "name": "NOTE server back, browser never offline: still paused after 8 s without a tap",
+   "ok": null,
+   "detail": true
+  }
+ ]
+}

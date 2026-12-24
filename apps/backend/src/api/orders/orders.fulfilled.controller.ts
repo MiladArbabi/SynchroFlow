@@ -2,6 +2,7 @@
 
 import { Request, Response } from 'express';
 import db from '@lasyncro/backend-core/db.js';
+import { presentTotal } from '../../services/shopify/shopifyOrderFinancials.service.js';
 
 /**
  * GET /api/v1/orders/fulfilled
@@ -40,7 +41,7 @@ export const httpGetFulfilledOrders = async (
     const SORT_FIELDS: Record<string, string> = {
       fulfilled_at:      'ofs.fulfilled_at',
       order_created_at:  'o.order_created_at',
-      total_price:       'o.total_price',
+      total_price:       presentTotal(),
       hours_to_fulfil:   db.raw(`EXTRACT(EPOCH FROM (ofs.fulfilled_at - o.order_created_at))`).toString(),
     };
     const sortField = SORT_FIELDS[req.query.sort as string] ?? 'ofs.fulfilled_at';
@@ -83,7 +84,7 @@ export const httpGetFulfilledOrders = async (
         .select(
           'o.lasyncro_order_id',
           'eim.external_order_id',
-          'o.total_price',
+          trx.raw(`${presentTotal()} AS total_price`),
           'o.order_created_at',
           'ofs.fulfilled_at',
           'ost.tracking_number',

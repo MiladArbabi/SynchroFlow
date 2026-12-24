@@ -1,0 +1,183 @@
+Running one project: frontend
+FAIL frontend tests/unit/ui/phone/phone-scanner-1392.test.tsx (89.555 s)
+  ● two barcodes are never taken for one (CAM-6) › on a mid-grey surface: nothing is read until the worker moves in on one
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 3
+    + Received  + 1
+
+    - Array [
+    -   "BBB222",
+    - ]
+    + Array []
+
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+    > 211 |     expect(read()).toEqual([movedIn.value]);
+          |                    ^
+      212 |     expect(status()).toBeEmptyDOMElement();
+      213 |   });
+      214 |
+
+      at toEqual (tests/unit/ui/phone/phone-scanner-1392.test.tsx:211:20)
+
+  ● two barcodes are never taken for one (CAM-6) › on a mid-grey surface, close together: nothing is read until the worker moves in on one
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 3
+    + Received  + 1
+
+    - Array [
+    -   "BBB222",
+    - ]
+    + Array []
+
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+    > 211 |     expect(read()).toEqual([movedIn.value]);
+          |                    ^
+      212 |     expect(status()).toBeEmptyDOMElement();
+      213 |   });
+      214 |
+
+      at toEqual (tests/unit/ui/phone/phone-scanner-1392.test.tsx:211:20)
+
+  ● two barcodes are never taken for one (CAM-6) › on a dim surface: nothing is read until the worker moves in on one
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 3
+    + Received  + 1
+
+    - Array [
+    -   "BBB222",
+    - ]
+    + Array []
+
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+    > 211 |     expect(read()).toEqual([movedIn.value]);
+          |                    ^
+      212 |     expect(status()).toBeEmptyDOMElement();
+      213 |   });
+      214 |
+
+      at toEqual (tests/unit/ui/phone/phone-scanner-1392.test.tsx:211:20)
+
+  ● two barcodes are never taken for one (CAM-6) › on a dark surface: nothing is read until the worker moves in on one
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 3
+    + Received  + 1
+
+    - Array [
+    -   "BBB222",
+    - ]
+    + Array []
+
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+    > 211 |     expect(read()).toEqual([movedIn.value]);
+          |                    ^
+      212 |     expect(status()).toBeEmptyDOMElement();
+      213 |   });
+      214 |
+
+      at toEqual (tests/unit/ui/phone/phone-scanner-1392.test.tsx:211:20)
+
+  ● two barcodes are never taken for one (CAM-6) › on a carton with a strip of tape between them: nothing is read until the worker moves in on one
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 3
+    + Received  + 1
+
+    - Array [
+    -   "BBB222",
+    - ]
+    + Array []
+
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+    > 211 |     expect(read()).toEqual([movedIn.value]);
+          |                    ^
+      212 |     expect(status()).toBeEmptyDOMElement();
+      213 |   });
+      214 |
+
+      at toEqual (tests/unit/ui/phone/phone-scanner-1392.test.tsx:211:20)
+
+  ● two barcodes are never taken for one (CAM-6) › small, on a mid-grey surface: nothing is read until the worker moves in on one
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 3
+    + Received  + 1
+
+    - Array [
+    -   "BBB222",
+    - ]
+    + Array []
+
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+    > 211 |     expect(read()).toEqual([movedIn.value]);
+          |                    ^
+      212 |     expect(status()).toBeEmptyDOMElement();
+      213 |   });
+      214 |
+
+      at toEqual (tests/unit/ui/phone/phone-scanner-1392.test.tsx:211:20)
+
+  ● two barcodes are never taken for one (CAM-6) › large, one above the other: nothing is read until the worker moves in on one
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 3
+    + Received  + 1
+
+    - Array [
+    -   "BBB222",
+    - ]
+    + Array []
+
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+    > 211 |     expect(read()).toEqual([movedIn.value]);
+          |                    ^
+      212 |     expect(status()).toBeEmptyDOMElement();
+      213 |   });
+      214 |
+
+      at toEqual (tests/unit/ui/phone/phone-scanner-1392.test.tsx:211:20)
+
+  ● two barcodes are never taken for one (CAM-6) › with one turned on its side: nothing is read until the worker moves in on one
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 3
+    + Received  + 1
+
+    - Array [
+    -   "AAA111",
+    - ]
+    + Array []
+
+      209 |     camera.show(movedIn);
+      210 |     await run(600);
+    > 211 |     expect(read()).toEqual([movedIn.value]);
+          |                    ^
+      212 |     expect(status()).toBeEmptyDOMElement();
+      213 |   });
+      214 |
+
+      at toEqual (tests/unit/ui/phone/phone-scanner-1392.test.tsx:211:20)
+
+Test Suites: 1 failed, 1 total
+Tests:       8 failed, 43 passed, 51 total
+Snapshots:   0 total
+Time:        90.027 s
+Ran all test suites matching phone-scanner-1392.

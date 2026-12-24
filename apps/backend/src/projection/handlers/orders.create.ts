@@ -18,7 +18,10 @@ import { writeOrderRevenueUnits } from '../../workers/reconciliation/revenue-uni
 import { debugLog } from '../projection.utils.js';
 import { evaluateAlertRulesForOrder } from '../../services/alerts/alertRules.service.js';
 import { upsertOrderIntakeException } from '../orderIntakeException.js';
+import { shopifyLineItemGid } from '../../services/mappers/shopifyLineItemId.js';
+import { CanonicalContractError } from '../../services/mappers/canonicalContractError.js';
 import { commitmentFromRestOrder, recordDeliveryCommitment } from '../../services/shipping/deliveryCommitment.service.js';
+import { recordOrderFinancials } from '../../services/shopify/shopifyOrderFinancials.service.js';
 
 /**
  * S3-1: the customer-selected delivery commitment comes from the RAW provider payload (REST shipping_lines).
@@ -53,6 +56,69 @@ function requireMonetary(value: number | null, column: string): number {
     );
   }
   return value;
+}
+
+/**
+ * LINE ITEM EXTERNAL ID BACKFILL (REPLAY-SAFE, AMD-1)
+ * ---------------------------------------------------
+ * Runs for new and existing orders. A row is matched by its own line identity, never by variant: two
+ * lines of one variant are two rows. A row holding the bare number takes the GID in place (same row key).
+ * A row with no usable ID is filled only when its variant leaves exactly one row and one line to pair.
+ */
+async function backfillLineItemIds(
+  trx: Knex.Transaction, shopId: number, orderId: string, payload: any
+): Promise<void> {
+  const edges = Array.isArray(payload.lineItems)
+    ? payload.lineItems
+    : payload.lineItems?.edges
+    ?? payload.line_items
+    ?? [];
+
+  const rows: { lasyncro_line_item_id: string; lasyncro_variant_id: string; external_line_item_id: string | null }[] =
+    await trx('order_line_items')
+      .where({ lasyncro_order_id: orderId })
+      .select('lasyncro_line_item_id', 'lasyncro_variant_id', 'external_line_item_id');
+
+  const assign = (rowId: string, gid: string) => trx('order_line_items')
+    .where({ lasyncro_order_id: orderId, lasyncro_line_item_id: rowId })
+    .update({ external_line_item_id: gid, updated_at: trx.fn.now() });
+
+  const unmatched = new Map<string, string[]>();
+
+  for (const edge of edges) {
+    const li = edge.node ?? edge;
+    const gid = shopifyLineItemGid(li.lineItemId ?? li.id);
+    if (!gid) continue;
+
+    const own = rows.filter(row => shopifyLineItemGid(row.external_line_item_id) === gid);
+    if (own.length) {
+      // Two rows for one line are left alone: merging them is a repair, not ingestion.
+      if (own.length === 1 && own[0].external_line_item_id !== gid) await assign(own[0].lasyncro_line_item_id, gid);
+      continue;
+    }
+
+    const variantGid = String(li.variant?.id ?? li.variantId ?? li.variant_id ?? '');
+    if (!variantGid) continue;
+
+    const identity = await trx('external_product_identity_map')
+      .where({
+        shop_id: shopId,
+        platform: 'shopify',
+        external_variant_id: variantGid.startsWith('gid://')
+          ? variantGid
+          : `gid://shopify/ProductVariant/${variantGid}`,
+      })
+      .first('lasyncro_variant_id');
+    if (!identity) continue;
+
+    unmatched.set(identity.lasyncro_variant_id, [...(unmatched.get(identity.lasyncro_variant_id) ?? []), gid]);
+  }
+
+  for (const [variantId, gids] of unmatched) {
+    const blank = rows.filter(row =>
+      row.lasyncro_variant_id === variantId && !shopifyLineItemGid(row.external_line_item_id));
+    if (blank.length === 1 && gids.length === 1) await assign(blank[0].lasyncro_line_item_id, gids[0]);
+  }
 }
 
 export async function handleOrdersCreate({
@@ -133,8 +199,9 @@ export async function handleOrdersCreate({
    * PAYMENT STATE (SOURCE OF TRUTH FIX)
    * -----------------------------------
    * orders/create MUST NOT infer payment.
-   * Payment truth is established ONLY via:
+   * This operational flag is established ONLY via:
    * - orders/paid event
+   * What merchants see is Shopify's own status (projectFinancials, AMD-2).
    */
   const paymentState = 'unpaid';
 
@@ -273,8 +340,15 @@ export async function handleOrdersCreate({
       }
     }
 
+  // AMD-2: Shopify's own status and present totals, from the raw provider payload like the delivery commitment.
+  const projectFinancials = () => recordOrderFinancials(trx, {
+    shopId, orderId: lasyncroOrderId, source: domainEvent.event_payload,
+    sourceUpdatedAt: domainEvent.event_payload?.updatedAt ?? domainEvent.event_payload?.updated_at ?? canonicalEventTime,
+  });
+
   if (existingOrder) {
     await projectDeliveryCommitment(trx, shopId, lasyncroOrderId, domainEvent.event_payload);
+    await projectFinancials();
   }
 
   if (!existingOrder) {
@@ -409,6 +483,7 @@ export async function handleOrdersCreate({
     });
     debugLog('[ORDER_INSERTED]', { lasyncroOrderId });
     await projectDeliveryCommitment(trx, shopId, lasyncroOrderId, domainEvent.event_payload);
+    await projectFinancials();
 
     /**
      * ALERT RULES EVALUATION (PP3-01, PP3-02)
@@ -468,6 +543,7 @@ export async function handleOrdersCreate({
         shop_id: domainEvent.shop_id,
         platform: 'shopify',
         external_order_id: externalOrderId,
+        external_order_name: payload.platformOrderName ?? null,
       })
       /**
        * CONFLICT STRATEGY: MERGE (ORDER IDENTITY)
@@ -477,7 +553,9 @@ export async function handleOrdersCreate({
        */
       .onConflict(['shop_id', 'platform', 'external_order_id'])
       .merge({
-        updated_at: trx.fn.now()
+        updated_at: trx.fn.now(),
+        // A stored name is never replaced or cleared by a replay.
+        external_order_name: trx.raw('COALESCE(external_order_identity_map.external_order_name, excluded.external_order_name)'),
       });
 
     /**
@@ -598,14 +676,23 @@ export async function handleOrdersCreate({
           sku: li.sku ?? variantRow.sku ?? null,
           quantity,
           unit_price: unitPrice,
-          line_total: unitPrice * quantity,
+          // Exact after discounts; unit_price is its rounding when a discount does not divide evenly (AMD-2).
+          line_total: li.discountedTotal ?? unitPrice * quantity,
           platform: 'shopify',
           external_line_item_id: lineItemId,
           created_at: canonicalEventTime,
           updated_at: canonicalEventTime,
         })
         .onConflict('lasyncro_line_item_id')
-        .merge({ external_line_item_id: lineItemId, updated_at: trx.fn.now() });
+        .merge({ external_line_item_id: lineItemId, updated_at: trx.fn.now() })
+        .catch((error: any) => {
+          // Only this constraint is a data fault of the event itself; every other database error stays fatal.
+          if (error?.constraint !== 'order_line_items_platform_external_line_unique') throw error;
+          throw new CanonicalContractError(
+            'CANONICAL_ORDER_LINE_ID_CONFLICT',
+            '[CANONICAL_ORDER_LINE_ID_CONFLICT]'
+          );
+        });
 
         // USABLE WMS LINE == a persisted order_line_items row with quantity > 0
         // and a non-null lasyncro_variant_id (same contract as Slice A's
@@ -685,48 +772,7 @@ export async function handleOrdersCreate({
     }
   } // end if (!existingOrder)
 
-  /**
-   * LINE ITEM EXTERNAL ID BACKFILL (REPLAY-SAFE)
-   * ---------------------------------------------
-   * Runs for both new and existing orders.
-   * Ensures external_line_item_id is always populated
-   * even when order already existed at projection time.
-   * Idempotent — onConflict merge handles duplicates.
-   */
-  const lineEdgesForUpdate = Array.isArray(payload.lineItems)
-    ? payload.lineItems
-    : payload.lineItems?.edges
-    ?? payload.line_items
-    ?? [];
-
-  for (const edge of lineEdgesForUpdate) {
-    const li = edge.node ?? edge;
-    const lineItemId = li.lineItemId ?? li.id;
-    if (!lineItemId) continue;
-
-    let variantGid = li.variant?.id ?? li.variantId ?? li.variant_id ?? null;
-    if (!variantGid) continue;
-    variantGid = String(variantGid);
-    const variantId = variantGid.startsWith('gid://')
-      ? variantGid
-      : `gid://shopify/ProductVariant/${variantGid}`;
-
-    const variantIdentity = await trx('external_product_identity_map')
-      .where({ shop_id: domainEvent.shop_id, platform: 'shopify', external_variant_id: variantId })
-      .first();
-
-    if (!variantIdentity) continue;
-
-    await trx('order_line_items')
-      .where({
-        lasyncro_order_id: lasyncroOrderId,
-        lasyncro_variant_id: variantIdentity.lasyncro_variant_id,
-      })
-      .update({
-        external_line_item_id: lineItemId,
-        updated_at: canonicalEventTime,
-      });
-  }
+  await backfillLineItemIds(trx, shopId, lasyncroOrderId, payload);
 
     let baselineStatus:
       | 'pending'

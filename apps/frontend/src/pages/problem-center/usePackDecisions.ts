@@ -22,6 +22,7 @@ export type PackDecisionRequest = {
   note: string | null;
   // joined fields
   external_order_id: string | null;
+  external_order_name?: string | null;
   variant_title: string | null;
   sku: string | null;
 };

@@ -49,6 +49,7 @@
 //   - picking/packing counts are parked in the "today" column until
 //     per-batch deadlines exist.
 
+import { orderReference } from '@lasyncro/shared';
 import { type ChangeEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { SpotlightCoachMark } from '@lasyncro/shared/ui';
 import { useSpotlight } from '../../hooks/useSpotlight';
@@ -131,18 +132,14 @@ const ageHoursFrom = (iso: string): number =>
 
 /** Human label for an order skipped during release (shown in the success banner). */
 const formatSkippedOrder = (order: SkippedReleaseOrder): string => {
-  const orderLabel = order.external_order_id
-    ? `#${order.external_order_id}`
-    : order.order_id.slice(0, 8).toUpperCase();
+  const orderLabel = orderReference(order.external_order_name, order.external_order_id, order.order_id);
 
   return `${orderLabel} · ${order.label}`;
 };
 
 /** Order number for an order release moved to Blocked (FLOW-INVENTORY-TRIGGER-GAP-01). */
 const formatNewlyBlockedOrder = (order: NewlyBlockedOrder): string =>
-  order.external_order_id
-    ? `#${order.external_order_id}`
-    : order.order_id.slice(0, 8).toUpperCase();
+  orderReference(order.external_order_name, order.external_order_id, order.order_id);
 
 // ---------------------------------------------------------------------------
 // Page component
@@ -349,7 +346,8 @@ export default function OrderFlowPage() {
       // ISS-OP-02: search filter — matches external order id or internal id prefix.
       if (poolSearch.trim()) {
         const q = poolSearch.toLowerCase();
-        const matchesId = (o.external_order_id ?? '').toLowerCase().includes(q) ||
+        const matchesId = (o.external_order_name ?? '').toLowerCase().includes(q) ||
+        (o.external_order_id ?? '').toLowerCase().includes(q) ||
                           o.lasyncro_order_id.toLowerCase().includes(q);
         if (!matchesId) return false;
       }
@@ -1160,7 +1158,7 @@ export default function OrderFlowPage() {
                                   <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1 }}>
                                     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}>
                                       <Typography sx={{ fontSize: 13, fontWeight: 500, color: 'var(--ink)' }}>
-                                        {order.external_order_id ? `#${order.external_order_id}` : order.order_id.slice(0, 8).toUpperCase()}
+                                        {orderReference(order.external_order_name, order.external_order_id, order.order_id)}
                                       </Typography>
                                       <Typography sx={{ fontSize: 12, fontWeight: 300, color: 'var(--ink-3)' }}>
                                         {getBlockerReason(order)}
@@ -1563,7 +1561,7 @@ export default function OrderFlowPage() {
                                 whiteSpace: 'nowrap',
                               }}
                             >
-                              {order.external_order_id ? `#${order.external_order_id}` : order.lasyncro_order_id.slice(0, 8).toUpperCase()}
+                              {orderReference(order.external_order_name, order.external_order_id, order.lasyncro_order_id)}
                             </Typography>
 
                             <Typography sx={{ fontSize: 11.5, fontWeight:500, color: 'var(--ink-3)', mt: 0.125 }}>

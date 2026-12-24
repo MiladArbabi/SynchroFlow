@@ -12,6 +12,7 @@ export interface PackQueueOrder {
   pick_batch_id: string;
   lasyncro_order_id: string;
   external_order_id: string | null;
+  external_order_name?: string | null;
   warehouse_status: string;
   pack_state: 'ready' | 'decision_required' | 'held';
   packable: boolean;

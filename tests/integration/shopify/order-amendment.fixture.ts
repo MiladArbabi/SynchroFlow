@@ -135,7 +135,7 @@ export type Sale = {
 };
 /** `refundId`: the Refund a RefundAgreement belongs to. */
 export type Agreement = { reason: 'ORDER' | 'ORDER_EDIT' | 'REFUND' | 'RETURN'; sales: Sale[]; refundId?: number };
-export type Line = { gid: string; quantity: number; current?: number; unfulfilled?: number; variant?: null };
+export type Line = { gid: string; quantity: number; current?: number; unfulfilled?: number; variant?: null | { id: string } };
 export type State = {
   updatedAt: string; lines: Line[]; agreements: Agreement[]; total: number; address?: Record<string, string> | null;
 };
@@ -183,7 +183,7 @@ export function shopifyHas(mock: jest.Mock, o: Order, state: State) {
         lineItems: { pageInfo: { hasNextPage: false }, edges: state.lines.map((l) => ({ node: {
           id: l.gid, title: 'oar line', sku: null, quantity: l.quantity, currentQuantity: l.current ?? l.quantity,
           unfulfilledQuantity: l.unfulfilled ?? l.current ?? l.quantity,
-          ...(l.variant === null ? { variant: null } : {}),
+          ...(l.variant !== undefined ? { variant: l.variant } : {}),
         } })) },
       } } };
     }
@@ -200,7 +200,7 @@ export function shopifyHas(mock: jest.Mock, o: Order, state: State) {
 
 // ── signed ingress ───────────────────────────────────────────────────────────
 
-function post(o: Order, topic: string, payload: unknown, webhookId: string) {
+export function post(o: Pick<Order, 'domain'>, topic: string, payload: unknown, webhookId: string) {
   const body = JSON.stringify(payload);
   const hmac = crypto.createHmac('sha256', process.env.SHOPIFY_API_SECRET!).update(body).digest('base64');
   return request(app).post('/api/v1/shopify/webhooks')

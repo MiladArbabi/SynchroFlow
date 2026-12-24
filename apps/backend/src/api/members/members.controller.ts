@@ -608,6 +608,7 @@ export const getMemberDetail = async (req: Request, res: Response) => {
       return_job_complete: 'returns:job:complete', return_decision_set: 'returns:decision:write',
       recount_create: 'wms:recount:create', recount_claim: 'wms:recount:claim',
       recount_close: 'wms:recount:count', recount_line_review: 'wms:recount:review', recount_commit: 'wms:recount:commit',
+      recount_shopify_check: 'wms:recount:review',
     };
     const permissions = [...new Set([...Object.values(actionPermissions), 'wms:read'])];
     const roles = req.user?.roles ?? [];

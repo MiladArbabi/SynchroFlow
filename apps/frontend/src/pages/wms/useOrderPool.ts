@@ -24,6 +24,7 @@ import { axiosInstance } from 'api/axiosConfig';
 export interface PoolOrder {
   lasyncro_order_id: string;
   external_order_id: string | null;
+  external_order_name?: string | null;
   total_price: string;
   currency: string;
   order_created_at: string;
@@ -78,6 +79,7 @@ export type SkippedReleaseOrderReason =
 export interface SkippedReleaseOrder {
   order_id: string;
   external_order_id: string | null;
+  external_order_name?: string | null;
   reason: SkippedReleaseOrderReason;
   label: string;
 }
@@ -90,6 +92,7 @@ export interface SkippedReleaseOrder {
 export interface NewlyBlockedOrder {
   order_id: string;
   external_order_id: string | null;
+  external_order_name?: string | null;
   block_type: string;
   label: string;
 }

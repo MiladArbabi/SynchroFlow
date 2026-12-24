@@ -4,6 +4,7 @@ import db from "@lasyncro/backend-core/db.js";
 import { tierDataWindowSince } from "@lasyncro/backend-core/utils/tierDataWindow.js";
 import type { Tier } from "@lasyncro/backend-core/config/tiers.js";
 import { buildInventoryAssist } from "../../services/inventory/inventoryTreatmentAssist.service.js";
+import { presentPaymentStatus, presentTotal } from '../../services/shopify/shopifyOrderFinancials.service.js';
 
 interface OrderList {
   id: string; // lasyncro_order_id
@@ -24,12 +25,12 @@ interface OrderList {
  */
 export const getAllOrders = async (shopId: number, tier: Tier = 'starter'): Promise<OrderList[]> => {
   const since = tierDataWindowSince(tier);
-  const query = db('orders')
+  const query = db('orders as o')
     .select(
       'lasyncro_order_id as id',
-      'total_price as total',
+      db.raw(`${presentTotal()} AS total`),
       'currency',
-      'payment_state',
+      db.raw(`${presentPaymentStatus()} AS payment_state`),
       'order_created_at as created_at'
     )
     .where('shop_id', shopId)
@@ -66,7 +67,7 @@ export const getOrderProfitabilityById = async (
       'o.lasyncro_order_id'
     )
     .select(
-      'o.total_price',
+      db.raw(`${presentTotal()} AS total_price`),
       'oms.gross_margin'
     )
     .where({
@@ -315,13 +316,14 @@ export const getOrderDetailsById = async (
         platform: 'shopify',
         lasyncro_order_id: lasyncroOrderId,
       })
-      .select('external_order_id')
+      .select('external_order_id', 'external_order_name')
       .first();
 
     return {
       id: order.lasyncro_order_id,
       externalOrderId: externalIdentity?.external_order_id ?? null,
-      total: order.total_price,
+      externalOrderName: externalIdentity?.external_order_name ?? null,
+      total: order.current_total_price ?? order.total_price,
       /**
        * SUBTOTAL/TAX (VO-11, 2026-07-01)
        * ---------------------------------
@@ -336,10 +338,10 @@ export const getOrderDetailsById = async (
        * re-add a derived shipping figure without GH-1032's carrier
        * data audit first.
        */
-      subtotal: order.subtotal_price,
-      tax: order.total_tax,
+      subtotal: order.current_subtotal_price ?? order.subtotal_price,
+      tax: order.current_total_tax ?? order.total_tax,
       currency: order.currency,
-      paymentState: order.payment_state,
+      paymentState: order.shopify_financial_status ?? order.payment_state,
       createdAt: order.order_created_at,
       lineItems,
       fulfillment: fulfillment ?? null,

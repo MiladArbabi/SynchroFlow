@@ -2,8 +2,9 @@
 //
 // MON-REM-01B-4
 // Paid warehouse tiers continue execution above their included processed-order
-// allowance. This surface informs the merchant about usage and automatic
-// overage; it never presents the allowance as an execution stop.
+// allowance. This surface informs the merchant about usage; it never presents
+// the allowance as an execution stop. While overage delivery (D4) is deferred,
+// additional orders are counted but not charged, so it names no rate.
 
 import { useEffect, useState } from 'react';
 import { Box, Typography, useTheme, alpha } from '@mui/material';
@@ -64,7 +65,6 @@ export function ShippedOrderCapBanner() {
   const isOverAllowance = overageUnits > 0;
   const isNearAllowance = !isOverAllowance && ratio >= 0.9;
   const nextTier = NEXT_TIER[paidTier];
-  const overageRate = overageCents / 100;
 
   const tone =
     isOverAllowance || isNearAllowance
@@ -126,8 +126,8 @@ export function ShippedOrderCapBanner() {
           }}
         >
           {isOverAllowance
-            ? `Warehouse execution continues normally. Additional processed orders are billed at $${overageRate.toFixed(2)} each.`
-            : `Warehouse execution continues normally above the allowance at $${overageRate.toFixed(2)} per additional processed order.`}
+            ? 'Warehouse execution continues normally. Additional processed orders are counted, but not currently charged.'
+            : 'Warehouse execution continues normally above the allowance. Additional processed orders are counted, but not currently charged.'}
         </Typography>
 
         <Box

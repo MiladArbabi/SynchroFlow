@@ -153,7 +153,7 @@ Final Business Pulse rows:
 
 Canonical `Revenue today` contract:
 
-- Payment condition: `orders.payment_state = 'paid'`.
+- Payment condition (AMD-2, GH-1388, amended by the owner 2026-12-23): decided by payment status alone. Shopify `paid` or `partially_refunded` counts; `partially_paid`, or no stored status, counts only if the order was once paid (`payment_state`); unpaid, authorized, expired, voided and fully refunded count zero. A counted order contributes its net merchandise revenue. Collected money is a separate figure and neither decides nor limits that revenue. Shared rule: `hasPaidRevenue` in `shopifyOrderFinancials.service.ts`.
 - Business-date owner: `orders.order_created_at`.
 - Merchant timezone: `shops.timezone`.
 - Timezone fallback: `UTC`.
@@ -172,7 +172,7 @@ Implementation notes:
 
 Regression contracts:
 
-- `OV-REV-01` - Revenue today includes paid orders only.
+- `OV-REV-01` - Revenue today includes paid revenue only.
 - `OV-REV-02` - Revenue-day attribution belongs to `orders.order_created_at`, not the revenue-unit row timestamp.
 - `OV-REV-03` - Day bucketing uses `shops.timezone` / merchant-local calendar date.
 - `OV-REV-04` - Revenue today remains net of recorded refunds.

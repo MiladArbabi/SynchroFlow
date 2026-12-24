@@ -8,6 +8,7 @@ import knexFactory from 'knex';
 import { handleAppUninstalled } from 'api-src/api/shopify/handlers/handleAppUninstalled';
 import { executeShopRedaction, runShopifyPrivacyRecoveryCycle, sendPrivacyEscalation } from 'api-src/api/shopify/shopifyPrivacy.service';
 import { ERASURE_RETAINED_PROTECTED } from '../../../apps/backend/migrations/20261222120000_0266_shopify_customer_redaction';
+import * as m0289 from '../../../apps/backend/migrations/20270113120000_0289_privacy_erasure_session_authority';
 
 jest.setTimeout(180_000);
 const app = createApp();
@@ -309,5 +310,113 @@ describe('M3 shop/redact', () => {
       WHERE grantee = 'sf_privacy_executor' AND privilege_type = 'DELETE' AND table_name = ANY(?)`,
       [['shops', 'shopify_app_installations', 'shopify_admin_credentials', 'integrations', 'shopify_privacy_requests', 'shopify_privacy_shop_erasures']]);
     expect(rows).toEqual([]);
+  });
+
+  it('only the executor holds privileges on erasure sessions', async () => {
+    const a = await shop();
+    const statements = [
+      'SELECT * FROM shopify_privacy_erasure_sessions',
+      `INSERT INTO shopify_privacy_erasure_sessions (txid, erasing_tenant) VALUES (txid_current(), ${a.shopId})`,
+      `UPDATE shopify_privacy_erasure_sessions SET erasing_tenant = ${a.shopId}`,
+      'DELETE FROM shopify_privacy_erasure_sessions',
+      'TRUNCATE shopify_privacy_erasure_sessions',
+    ];
+    for (const sql of statements) {
+      await expect(withTenant(a.shopId, trx => trx.raw(sql))).rejects.toThrow(/permission denied for table/);
+    }
+    await expect(withTenant(a.shopId, trx => trx.raw('SET LOCAL ROLE sf_privacy_executor'))).rejects.toThrow(/permission denied to set role/);
+    expect((await withTenant(a.shopId, trx => trx.raw('SELECT public.privacy_erasure_active(?) AS active', [String(a.shopId)]))).rows)
+      .toEqual([{ active: false }]);
+  });
+
+  it('the runtime role only reads redaction and erasure records, and what they protect stays protected', async () => {
+    const a = await shop();
+    const hash = (id: number) => crypto.createHash('sha256').update(`${a.shopId}:${id}`).digest('hex');
+    const orderId = crypto.randomUUID();
+    const now = new Date();
+    await withTenant(a.shopId, async trx => {
+      await trx('customers').insert([1, 2].map(id => ({ shop_id: a.shopId, external_customer_id: hash(id), email: `c${id}@test.example` })));
+      await trx('orders').insert({ lasyncro_order_id: orderId, shop_id: a.shopId, currency: 'USD', total_price: '1.00',
+        subtotal_price: '1.00', total_tax: '0.00', payment_state: 'paid', customer_hashed_id: hash(1), shipping_name: 'Recipient',
+        order_created_at: now, order_updated_at: now, created_at: now, updated_at: now });
+    });
+    const payload = JSON.stringify({ shop_domain: a.domain, customer: { id: 1 } });
+    await request(app).post('/api/v1/shopify/webhooks').set('Content-Type', 'application/json')
+      .set('X-Shopify-Topic', 'customers/redact').set('X-Shopify-Shop-Domain', a.domain)
+      .set('X-Shopify-Webhook-Id', crypto.randomUUID()).set('X-Shopify-Triggered-At', now.toISOString())
+      .set('X-Shopify-Hmac-Sha256', crypto.createHmac('sha256', secret).update(payload).digest('base64')).send(payload).expect(200);
+    const redaction = await adminDb('shopify_privacy_requests').where({ shop_id: a.shopId, topic: 'customers/redact' }).first();
+    expect(redaction).toMatchObject({ error_code: 'EXTERNAL_ERASURE_OUTSTANDING', db_redacted_at: expect.any(Date) });
+
+    const rows: Record<string, Record<string, unknown>> = {
+      shopify_redacted_customers: { shop_id: a.shopId, customer_hash: hash(2), installation_id: a.installationId,
+        installation_epoch: 0, request_id: redaction.id },
+      shopify_redacted_order_links: { shop_id: a.shopId, lasyncro_order_id: orderId, customer_hash: hash(2), installation_id: a.installationId + 1 },
+      shopify_privacy_shop_erasures: { shop_id: a.shopId, installation_id: a.installationId, installation_epoch: 0,
+        request_id: redaction.id, evidence: '{}' },
+    };
+    const readOnly = async (expected: Record<string, number>) => {
+      for (const [table, row] of Object.entries(rows)) {
+        expect(await withTenant(a.shopId, trx => trx(table).select('*'))).toHaveLength(expected[table]);
+        for (const write of [
+          (trx: any) => trx(table).insert(row), (trx: any) => trx(table).update({ installation_id: 0 }),
+          (trx: any) => trx(table).delete(), (trx: any) => trx.raw(`TRUNCATE ${table}`),
+        ]) await expect(withTenant(a.shopId, write)).rejects.toThrow(`permission denied for table ${table}`);
+      }
+    };
+    await readOnly({ shopify_redacted_customers: 1, shopify_redacted_order_links: 1, shopify_privacy_shop_erasures: 0 });
+
+    // The fences still read them as the caller: the redacted customer and order stay blank, the other customer is untouched.
+    await withTenant(a.shopId, async trx => {
+      expect(await trx('customers').insert({ shop_id: a.shopId, external_customer_id: hash(1), email: 'back@test.example' }).returning('email'))
+        .toEqual([{ email: null }]);
+      expect(await trx('orders').where({ lasyncro_order_id: orderId }).update({ shipping_name: 'Back' }).returning('shipping_name'))
+        .toEqual([{ shipping_name: null }]);
+      expect(await trx('customers').where({ external_customer_id: hash(2) }).update({ first_name: 'Two' }).returning('email'))
+        .toEqual([{ email: 'c2@test.example' }]);
+    });
+
+    // A verified shop erasure completes, and its own record is read-only as well.
+    await uninstall(a);
+    expect((await shopRedact(a)).status).toBe(200);
+    expect(await receiptOf(a)).toMatchObject({ error_code: 'EXTERNAL_ERASURE_OUTSTANDING', db_redacted_at: expect.any(Date) });
+    expect(await residualTables(a.shopId)).toEqual([]);
+    await readOnly({ shopify_redacted_customers: 0, shopify_redacted_order_links: 0, shopify_privacy_shop_erasures: 1 });
+    await expect(withTenant(a.shopId, trx => trx('customers').insert({ shop_id: a.shopId, external_customer_id: hash(2), email: 'late@test.example' })))
+      .rejects.toThrow(/PRIVACY_SHOP_ERASED/);
+  });
+
+  it('0289 sets those privileges, refuses an unexpected writer, repeats safely, and DOWN keeps them', async () => {
+    const tables = ['shopify_privacy_erasure_sessions', 'shopify_privacy_shop_erasures', 'shopify_redacted_customers', 'shopify_redacted_order_links'];
+    const done = new Error('rollback-0289');
+    await adminDb.transaction(async trx => {
+      const held = async (role: string) => {
+        const { rows } = await trx.raw(`SELECT t, array(SELECT p FROM unnest(ARRAY['DELETE','INSERT','SELECT','TRUNCATE','UPDATE']) p
+          WHERE has_table_privilege(?, t, p)) AS privileges FROM unnest(?::text[]) t`, [role, tables]);
+        return Object.fromEntries((rows as Array<{ t: string; privileges: string[] }>).map(r => [r.t, r.privileges.join()]));
+      };
+      const [sessions, erasures, customers, links] = tables;
+      const app = { [sessions]: '', [erasures]: 'SELECT', [customers]: 'SELECT', [links]: 'SELECT' };
+      const executor = { [sessions]: 'DELETE,INSERT,SELECT', [erasures]: 'INSERT,SELECT', [customers]: 'DELETE,INSERT,SELECT', [links]: 'DELETE,INSERT,SELECT' };
+      const expectHeld = async () => expect([await held('sf_app'), await held('sf_privacy_executor')]).toEqual([app, executor]);
+      await expectHeld();
+      await trx.raw(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${tables.join(', ')} TO sf_app`);
+      expect(new Set(Object.values(await held('sf_app')))).toEqual(new Set(['DELETE,INSERT,SELECT,UPDATE']));
+      await m0289.up(trx);
+      await expectHeld();
+      await m0289.down();
+      await expectHeld();
+      await m0289.up(trx);
+      await expectHeld();
+
+      const role = `privacy_writer_${crypto.randomBytes(4).toString('hex')}`;
+      await trx.raw(`CREATE ROLE ${role} NOLOGIN`);
+      for (const change of [...tables.map(table => `GRANT INSERT ON ${table} TO ${role}`), 'GRANT sf_privacy_executor TO sf_app',
+        ...tables.map(table => `REVOKE INSERT ON ${table} FROM sf_privacy_executor`)]) {
+        await expect(trx.transaction(async sp => { await sp.raw(change); await m0289.up(sp); }))
+          .rejects.toThrow('PRIVACY_RECORD_GRANTS_INVALID');
+      }
+      throw done;
+    }).catch(e => { if (e !== done) throw e; });
   });
 });

@@ -21,6 +21,11 @@ export { default } from './ModuleEntry.js';
 export { useOfflineScanQueue } from './hooks/useOfflineScanQueue.js';
 export type { UseOfflineScanQueueResult, ScanQueueEntry } from './hooks/useOfflineScanQueue.js';
 export { WmsConnectionBadge } from './components/WmsConnectionBadge.js';
+// GH-1392: the phone app builds its screens from the warehouse session components.
+export { ExecutionDeviceAction, ExecutionSessionShell } from './components/ExecutionSessionShell.js';
+export type { ExecutionProgressTone } from './components/ExecutionSessionShell.js';
+export { ExecutionStageRail } from './components/ExecutionStageRail.js';
+export { ReceiveCta, ReceiveExitSheet, ReceiveFooterButton, ReceiveTaskHeading } from './components/receive/ReceiveSessionShell.js';
 export { WorkTally, isAllClear } from './components/WorkTally.js';
 export type { WorkTallyCounts, WorkTallyProps } from './components/WorkTally.js';
 export { OpeningInventoryCutoverCard } from './components/OpeningInventoryCutoverCard.js';
@@ -32,7 +37,14 @@ export type {
   OpeningInventoryCutoverStatus,
 } from './components/OpeningInventoryCutoverCard.js';
 export { useWebPush } from './hooks/useWebPush.js';
-export type { WmsBatch, WmsData, WmsStowTask, WmsModuleFT2Props, PickClaimResult } from './pages/WmsModuleFT2.js';
+export type { WmsBatch, WmsData, WmsStowTask, WmsModuleFT2Props, PickClaimResult, TaskDeviceSlot } from './pages/WmsModuleFT2.js';
+
+// SCAN-UX-01: the camera, typed-code field and scan result the phone's one scanner is built from.
+export { BarcodeScanSurface } from './components/BarcodeScanSurface.js';
+export type { BarcodeScanSurfaceProps, BarcodeType, CaptureOutcome } from './components/BarcodeScanSurface.js';
+export { ScannerField } from './components/ScannerField.js';
+export { ProductImage as ScanProductImage, ScanEntityPresentation, scanMatchName } from './components/ScanInfoDialog.js';
+export type { ScanInfoResponse } from './components/ScanInfoDialog.js';
 
 export * from './pickPendingRecovery.js';
 export { isUncertainPickOutcome } from './pages/PickSessionPage.js';

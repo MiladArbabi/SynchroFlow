@@ -4,6 +4,7 @@ import { currentFulfillmentSlaSql } from '../../services/orders/fulfillmentSla.s
 import { Request, Response } from 'express';
 import db from '@lasyncro/backend-core/db.js';
 import { isActionAllowed } from '../../services/permissions/permissionCache.service.js';
+import { presentTotal } from '../../services/shopify/shopifyOrderFinancials.service.js';
 
 /** Owner-ratified financial visibility: fails closed; same per-role check as requireAction. */
 async function canReadSensitiveFinances(req: Request): Promise<boolean> {
@@ -198,7 +199,7 @@ export const httpGetConstrainedOrders = async (
         .where('o.shop_id', shopId)
         .select(
           'oc.lasyncro_order_id as order_id',
-          'eim.external_order_id',
+          'eim.external_order_id', 'eim.external_order_name',
           'oc.constraint_type',
           'oc.block_type',
           'oc.started_at as constrained_since',
@@ -218,7 +219,7 @@ export const httpGetConstrainedOrders = async (
               ARRAY[]::text[]
             ) as other_blocker_types
           `),
-          'o.total_price as revenue',
+          trx.raw(`${presentTotal()} AS revenue`),
           'o.promised_ship_by',
           'd.recommended_action',
           'd.priority',

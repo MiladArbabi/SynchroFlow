@@ -104,7 +104,8 @@ export function ExecutionStageRail({
                 fontSize: 12,
                 fontWeight: 700,
                 lineHeight: 1,
-                color: isComplete ? 'var(--bg)' : tone,
+                // The outline of a step still to come is too faint for its number, which uses the label's colour.
+                color: isComplete ? 'var(--bg)' : isActive ? tone : 'var(--ink-3)',
                 bgcolor: isComplete ? 'var(--good-ink)' : isActive ? 'var(--accent-ghost)' : 'transparent',
                 border: '2px solid',
                 borderColor: tone,

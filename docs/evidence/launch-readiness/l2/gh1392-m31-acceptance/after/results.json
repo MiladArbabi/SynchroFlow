@@ -1,0 +1,758 @@
+{
+ "issue": "GH-1392 M3.1 after the consolidated correction",
+ "date": "2026-12-24",
+ "head": "5dc58dd85 plus uncommitted work",
+ "evidence_class": "SIMULATED_TEST, SAME_SESSION_VERIFY: real Chromium and decoder, mocked API, drawn camera scene",
+ "note": "An earlier idle run failed because the harness looked for the heading by role while an open sheet hides it from assistive technology. An earlier long-result run failed axe scrollable-region-focusable; the sheet was corrected. Both were rerun.",
+ "after-390x844-a": [
+  {
+   "name": "[390x844] pending: silent, no pulse, no sheet",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] accepted: one tone, one vibration",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] result essentials and action in view",
+   "ok": true,
+   "detail": {
+    "miss": [],
+    "bodyOver": 0,
+    "sideways": 0,
+    "sheetTop": 407,
+    "bottomGap": 0
+   }
+  },
+  {
+   "name": "[390x844] result: touch targets, axe",
+   "ok": true,
+   "detail": {
+    "small": [],
+    "axe": []
+   }
+  },
+  {
+   "name": "[390x844] held with the sheet open: read once",
+   "ok": true,
+   "detail": [
+    "MUG111"
+   ]
+  },
+  {
+   "name": "[390x844] focus is inside the sheet",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] next code read with no tap, replaces the sheet",
+   "ok": true,
+   "detail": [
+    "MUG111",
+    "BIN007"
+   ]
+  },
+  {
+   "name": "[390x844] Scan next: camera still on, field usable",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] rejected with a sheet open: sheet gone, message in view",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] long result: scrolls inside the sheet, action stays, end reachable",
+   "ok": true,
+   "detail": {
+    "miss": [],
+    "bodyOver": 47,
+    "sideways": 0,
+    "sheetTop": 48,
+    "bottomGap": 0,
+    "reach": true
+   }
+  },
+  {
+   "name": "[390x844] long result: axe",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[390x844] EAN-13 and QR read",
+   "ok": true,
+   "detail": [
+    "MUG111",
+    "BIN007",
+    "MUG111",
+    "NOPE99",
+    "BIG888",
+    "7350012340018",
+    "LSU-QR-1"
+   ]
+  },
+  {
+   "name": "[390x844] two barcodes: nothing read",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[390x844] no write besides sign-in and activity",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] result sheet: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  },
+  {
+   "name": "[390x844] both choices in view",
+   "ok": true,
+   "detail": [
+    true,
+    true
+   ]
+  },
+  {
+   "name": "[390x844] choice: touch targets, axe",
+   "ok": true,
+   "detail": {
+    "small": [],
+    "axe": []
+   }
+  },
+  {
+   "name": "[390x844] nothing read while choosing",
+   "ok": true,
+   "detail": [
+    "TWO222"
+   ]
+  },
+  {
+   "name": "[390x844] reading resumes after the choice",
+   "ok": true,
+   "detail": [
+    "TWO222",
+    "BIN007"
+   ]
+  },
+  {
+   "name": "[390x844] closing without choosing resumes reading; no stale message",
+   "ok": true,
+   "detail": [
+    "TWO222",
+    "BIN007",
+    "TWO222",
+    "MUG111"
+   ]
+  },
+  {
+   "name": "[390x844] choice: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  }
+ ],
+ "after-390x844-b": [
+  {
+   "name": "[390x844] field not focused on open",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] typing works twice in a row, camera off, trimmed",
+   "ok": true,
+   "detail": [
+    "MUG111",
+    "BIN007"
+   ]
+  },
+  {
+   "name": "[390x844] field reachable at 55% height",
+   "ok": true,
+   "detail": {
+    "x": 75,
+    "y": 321.71875,
+    "width": 258,
+    "height": 32
+   }
+  },
+  {
+   "name": "[390x844] typing: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  },
+  {
+   "name": "[390x844] Stop camera ends the track",
+   "ok": true,
+   "detail": [
+    "ended"
+   ]
+  },
+  {
+   "name": "[390x844] leaving the screen ends the track",
+   "ok": true,
+   "detail": [
+    "ended",
+    "ended"
+   ]
+  },
+  {
+   "name": "[390x844] coming back needs a tap",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] backgrounding ends the track; return needs a tap",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[390x844] camera taken away: explained, Try again resumes",
+   "ok": true,
+   "detail": [
+    "BIN007"
+   ]
+  },
+  {
+   "name": "[390x844] session end stops the camera",
+   "ok": true,
+   "detail": [
+    "ended",
+    "ended",
+    "ended",
+    "ended",
+    "ended"
+   ]
+  },
+  {
+   "name": "[390x844] camera lifecycle: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [
+     "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+     "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    ],
+    "l": []
+   }
+  },
+  {
+   "name": "[390x844] paused: silent, no pulse, typing blocked",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] paused: fit/axe",
+   "ok": null,
+   "detail": {
+    "over": 0,
+    "bodyX": 0,
+    "mainH": 534,
+    "axe": []
+   }
+  },
+  {
+   "name": "[390x844] paused: new code not read",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] recovery settles MUG111 first, then reads BIN007",
+   "ok": true,
+   "detail": {
+    "s": [
+     "MUG111",
+     "BIN007"
+    ],
+    "ms": 1183
+   }
+  },
+  {
+   "name": "[390x844] offline/online events pause and resume without a tap",
+   "ok": true,
+   "detail": [
+    "7350012340018"
+   ]
+  },
+  {
+   "name": "[390x844] 503 look-up recovers",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] 403 explained",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[390x844] connection: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [
+     "Failed to load resource: net::ERR_CONNECTION_FAILED",
+     "Failed to load resource: net::ERR_CONNECTION_FAILED",
+     "Failed to load resource: net::ERR_CONNECTION_FAILED"
+    ],
+    "l": []
+   }
+  },
+  {
+   "name": "[390x844] reduced motion: highlight kept, no animation",
+   "ok": true,
+   "detail": {
+    "a": "none",
+    "o": "1"
+   }
+  },
+  {
+   "name": "[390x844] reduced motion: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  }
+ ],
+ "after-360x640-a": [
+  {
+   "name": "[360x640] pending: silent, no pulse, no sheet",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] accepted: one tone, one vibration",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] result essentials and action in view",
+   "ok": true,
+   "detail": {
+    "miss": [],
+    "bodyOver": 0,
+    "sideways": 0,
+    "sheetTop": 203,
+    "bottomGap": 0
+   }
+  },
+  {
+   "name": "[360x640] result: touch targets, axe",
+   "ok": true,
+   "detail": {
+    "small": [],
+    "axe": []
+   }
+  },
+  {
+   "name": "[360x640] held with the sheet open: read once",
+   "ok": true,
+   "detail": [
+    "MUG111"
+   ]
+  },
+  {
+   "name": "[360x640] focus is inside the sheet",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] next code read with no tap, replaces the sheet",
+   "ok": true,
+   "detail": [
+    "MUG111",
+    "BIN007"
+   ]
+  },
+  {
+   "name": "[360x640] Scan next: camera still on, field usable",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] rejected with a sheet open: sheet gone, message in view",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] long result: scrolls inside the sheet, action stays, end reachable",
+   "ok": true,
+   "detail": {
+    "miss": [],
+    "bodyOver": 251,
+    "sideways": 0,
+    "sheetTop": 48,
+    "bottomGap": 0,
+    "reach": true
+   }
+  },
+  {
+   "name": "[360x640] long result: axe",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[360x640] EAN-13 and QR read",
+   "ok": true,
+   "detail": [
+    "MUG111",
+    "BIN007",
+    "MUG111",
+    "NOPE99",
+    "BIG888",
+    "7350012340018",
+    "LSU-QR-1"
+   ]
+  },
+  {
+   "name": "[360x640] two barcodes: nothing read",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[360x640] no write besides sign-in and activity",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] result sheet: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  },
+  {
+   "name": "[360x640] both choices in view",
+   "ok": true,
+   "detail": [
+    true,
+    true
+   ]
+  },
+  {
+   "name": "[360x640] choice: touch targets, axe",
+   "ok": true,
+   "detail": {
+    "small": [],
+    "axe": []
+   }
+  },
+  {
+   "name": "[360x640] nothing read while choosing",
+   "ok": true,
+   "detail": [
+    "TWO222"
+   ]
+  },
+  {
+   "name": "[360x640] reading resumes after the choice",
+   "ok": true,
+   "detail": [
+    "TWO222",
+    "BIN007"
+   ]
+  },
+  {
+   "name": "[360x640] closing without choosing resumes reading; no stale message",
+   "ok": true,
+   "detail": [
+    "TWO222",
+    "BIN007",
+    "TWO222",
+    "MUG111"
+   ]
+  },
+  {
+   "name": "[360x640] choice: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  }
+ ],
+ "after-360x640-b": [
+  {
+   "name": "[360x640] field not focused on open",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] typing works twice in a row, camera off, trimmed",
+   "ok": true,
+   "detail": [
+    "MUG111",
+    "BIN007"
+   ]
+  },
+  {
+   "name": "[360x640] field reachable at 55% height",
+   "ok": true,
+   "detail": {
+    "x": 75,
+    "y": 209.21875,
+    "width": 228,
+    "height": 32
+   }
+  },
+  {
+   "name": "[360x640] typing: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  },
+  {
+   "name": "[360x640] Stop camera ends the track",
+   "ok": true,
+   "detail": [
+    "ended"
+   ]
+  },
+  {
+   "name": "[360x640] leaving the screen ends the track",
+   "ok": true,
+   "detail": [
+    "ended",
+    "ended"
+   ]
+  },
+  {
+   "name": "[360x640] coming back needs a tap",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] backgrounding ends the track; return needs a tap",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "[360x640] camera taken away: explained, Try again resumes",
+   "ok": true,
+   "detail": [
+    "BIN007"
+   ]
+  },
+  {
+   "name": "[360x640] session end stops the camera",
+   "ok": true,
+   "detail": [
+    "ended",
+    "ended",
+    "ended",
+    "ended",
+    "ended"
+   ]
+  },
+  {
+   "name": "[360x640] camera lifecycle: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [
+     "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+     "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    ],
+    "l": []
+   }
+  },
+  {
+   "name": "[360x640] paused: silent, no pulse, typing blocked",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] paused: fit/axe",
+   "ok": null,
+   "detail": {
+    "over": 80,
+    "bodyX": 0,
+    "mainH": 330,
+    "axe": []
+   }
+  },
+  {
+   "name": "[360x640] paused: new code not read",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] recovery settles MUG111 first, then reads BIN007",
+   "ok": true,
+   "detail": {
+    "s": [
+     "MUG111",
+     "BIN007"
+    ],
+    "ms": 839
+   }
+  },
+  {
+   "name": "[360x640] offline/online events pause and resume without a tap",
+   "ok": true,
+   "detail": [
+    "7350012340018"
+   ]
+  },
+  {
+   "name": "[360x640] 503 look-up recovers",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] 403 explained",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "[360x640] connection: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [
+     "Failed to load resource: net::ERR_CONNECTION_FAILED",
+     "Failed to load resource: net::ERR_CONNECTION_FAILED",
+     "Failed to load resource: net::ERR_CONNECTION_FAILED"
+    ],
+    "l": []
+   }
+  },
+  {
+   "name": "[360x640] reduced motion: highlight kept, no animation",
+   "ok": true,
+   "detail": {
+    "a": "none",
+    "o": "1"
+   }
+  },
+  {
+   "name": "[360x640] reduced motion: no page errors, unmocked calls or foreign hosts",
+   "ok": true,
+   "detail": {
+    "e": [],
+    "l": []
+   }
+  }
+ ],
+ "after-blur-a": [
+  {
+   "name": "stationary barcode, blur 1500 ms: read once",
+   "ok": true,
+   "detail": {
+    "label": "still in place, unreadable 1500 ms",
+    "reads": 1,
+    "signals": 1,
+    "all": [
+     "MUG111"
+    ]
+   }
+  },
+  {
+   "name": "stationary barcode, blur 2500 ms: read once",
+   "ok": true,
+   "detail": {
+    "label": "still in place, unreadable 2500 ms",
+    "reads": 1,
+    "signals": 1,
+    "all": [
+     "MUG111"
+    ]
+   }
+  },
+  {
+   "name": "stationary barcode, blur 4000 ms: read once",
+   "ok": true,
+   "detail": {
+    "label": "still in place, unreadable 4000 ms",
+    "reads": 1,
+    "signals": 1,
+    "all": [
+     "MUG111"
+    ]
+   }
+  }
+ ],
+ "after-present": [
+  {
+   "name": "stationary barcode, two others in view 2 s: read once",
+   "ok": true,
+   "detail": {
+    "label": "stays in view while two others join",
+    "reads": 1,
+    "signals": 1,
+    "all": [
+     "MUG111"
+    ]
+   }
+  },
+  {
+   "name": "deliberate re-presentation after 1.5 s: read twice",
+   "ok": true,
+   "detail": {
+    "label": "taken away 1.5 s and shown again",
+    "reads": 2,
+    "signals": 2,
+    "all": [
+     "MUG111",
+     "MUG111"
+    ]
+   }
+  },
+  {
+   "name": "NOTE quick re-presentation after 0.6 s",
+   "ok": null,
+   "detail": {
+    "label": "taken away 0.6 s",
+    "reads": 1,
+    "signals": 1,
+    "all": [
+     "MUG111"
+    ]
+   }
+  },
+  {
+   "name": "drifting and pulling back while blurred: read once",
+   "ok": true,
+   "detail": [
+    "MUG111"
+   ]
+  }
+ ],
+ "after-idle": [
+  {
+   "name": "hands-free camera scanning every 5 min keeps the session",
+   "ok": true,
+   "detail": {
+    "min": 35,
+    "accepted": 7,
+    "activityPosts": 8,
+    "screen": "Scan Info"
+   }
+  },
+  {
+   "name": "polling, visibility and reconnect checks never record activity",
+   "ok": true,
+   "detail": {
+    "sessionReads": 9,
+    "activity": 0
+   }
+  },
+  {
+   "name": "unused phone still ends at 30 min",
+   "ok": true,
+   "detail": "Your phone session ended"
+  }
+ ]
+}

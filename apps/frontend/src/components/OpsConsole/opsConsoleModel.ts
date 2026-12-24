@@ -226,6 +226,8 @@ export const NOW_ACTIONABLE_ALERT_TYPES: ReadonlySet<string> = new Set([
   'carrier_stalled',
   'carrier_unknown_status',
   'carrier_return',
+  // D6: a counted correction the merchant must compare with Shopify
+  'shopify_stock_check',
   // DELIBERATELY ABSENT (NOW V1): 'operational', 'revenue_at_risk',
   // 'missing_cogs', 'reorder_warning' — duplicate/summary signals, not a new
   // decision. 'wms_stow_pending', 'wms_receive_arrived',

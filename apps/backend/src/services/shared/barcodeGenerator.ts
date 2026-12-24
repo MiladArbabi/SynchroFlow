@@ -29,3 +29,8 @@ export async function generateCode128Png(value: string): Promise<Buffer> {
     );
   });
 }
+
+/** GH-1392: a QR code black on white in either theme, with the white border of 4 squares (10 px each) that cameras need. */
+export async function generateQrPng(value: string): Promise<Buffer> {
+  return bwipjs.toBuffer({ bcid: 'qrcode', text: value, scale: 5, paddingwidth: 8, paddingheight: 8, backgroundcolor: 'FFFFFF' });
+}

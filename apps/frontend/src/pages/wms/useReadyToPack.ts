@@ -27,6 +27,7 @@ export interface ReadyToPackOrder {
   pick_batch_id: string;
   lasyncro_order_id: string;
   external_order_id: string;
+  external_order_name?: string | null;
   /** LSO- invoice barcode. */
   wms_barcode: string | null;
   line_items: ReadyToPackLineItem[];

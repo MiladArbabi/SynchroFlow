@@ -209,7 +209,7 @@ beforeAll(async () => {
       name: `GH1238 W2 ${w2Id.slice(0, 8)}`,
       root_location_code: w2Root,
       is_default: false,
-      active: false,
+      active: true,
     });
     await trx('warehouse_locations').insert([
       {
@@ -1108,6 +1108,8 @@ async function seedResidualIncident(c: ResidualCase) {
       quantity_required: ALLOCATION_QTY,
       quantity_found: c.quantityFound,
       device_event_id: crypto.randomUUID(),
+      // Found units need a product scan (this fixture's stock carries no unit labels); its SKU is the scan value.
+      ...(c.quantityFound > 0 ? { scanned_product_value: `GH1238-${v.variantId.slice(0, 8)}` } : {}),
       pick_claim_generation: claim.body.pick_claim_generation,
     });
   expect({ status: report.status, body: report.body }).toMatchObject({ status: 201 });

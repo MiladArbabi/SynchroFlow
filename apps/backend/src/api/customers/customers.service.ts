@@ -2,6 +2,7 @@
 import { CustomerOrder, SupportTicket } from './customers.types.js';
 import { CustomerResolutionService, UnifiedCustomerProfile } from '../../services/customer-resolution.service.js';
 import db from '@lasyncro/backend-core/db.js';
+import { presentPaymentStatus, presentTotal } from '../../services/shopify/shopifyOrderFinancials.service.js';
 
 export interface CustomerProfileData {
   name: string;
@@ -65,7 +66,7 @@ export class CustomersService {
           'c.created_at',
           'c.updated_at',
           db.raw('COUNT(o.lasyncro_order_id) as total_orders'),
-          db.raw('COALESCE(SUM(o.total_price), 0) as total_spent'),
+          db.raw(`COALESCE(SUM(${presentTotal()}), 0) as total_spent`),
         );
 
       return customers;
@@ -97,9 +98,9 @@ export class CustomersService {
         .limit(20)
         .select(
           'o.lasyncro_order_id',
-          'o.total_price',
+          db.raw(`${presentTotal()} AS total_price`),
           'o.currency',
-          'o.payment_state',
+          db.raw(`${presentPaymentStatus()} AS payment_state`),
           'o.order_created_at',
           'ofs.status as fulfillment_status',
         );

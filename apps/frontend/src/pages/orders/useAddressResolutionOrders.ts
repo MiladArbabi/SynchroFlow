@@ -16,6 +16,7 @@
 // invalidate through useShippingAddress's existing onSettled keys; this query is
 // invalidated alongside them rather than being patched locally.
 
+import { orderReference } from '@lasyncro/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { axiosInstance } from 'api/axiosConfig';
@@ -32,6 +33,7 @@ export const ADDRESS_RESOLUTION_QUERY_KEY = ['orders', 'address-resolution'] as 
 interface AddressResolutionRow {
   lasyncro_order_id: string;
   external_order_id: string | null;
+  external_order_name?: string | null;
   currency: string | null;
   total_price: string | number | null;
   blocked_since: string | null;
@@ -58,7 +60,8 @@ interface AddressResolutionResponse {
 function toCandidate(row: AddressResolutionRow): AddressResolutionCandidate {
   return {
     lasyncroOrderId: row.lasyncro_order_id,
-    orderNumber: row.external_order_id ? `#${row.external_order_id}` : null,
+    orderNumber: row.external_order_name || row.external_order_id
+      ? orderReference(row.external_order_name, row.external_order_id, null) : null,
   };
 }
 

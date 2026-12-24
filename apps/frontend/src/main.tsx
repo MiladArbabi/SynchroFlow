@@ -1,6 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-unused-vars */
 // apps/frontend/src/main.tsx
+// First on purpose: it takes a phone code out of the address before anything else runs (GH-1392).
+import { onPhonePage } from './phone/phoneLinkSecret';
+import PhoneApp from './phone/PhoneApp';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App.tsx';
@@ -139,8 +142,12 @@ if (!analyticsEnabled) {
 }
 }
 
-initializePostHog();
-window.addEventListener('lasyncro:analytics-consent', initializePostHog);
+// The phone app is separate: no analytics, no computer sign-in, no modules.
+const phonePage = onPhonePage();
+if (!phonePage) {
+  initializePostHog();
+  window.addEventListener('lasyncro:analytics-consent', initializePostHog);
+}
 
 const container = document.getElementById("root");
 
@@ -170,7 +177,7 @@ const isE2ETest = import.meta.env.MODE === 'e2e';
  * Registers sw.js for Background Sync (offline pick scan queue).
  * Skipped in E2E test mode — SW interferes with Playwright request interception.
  */
-if ('serviceWorker' in navigator && !isE2ETest) {
+if ('serviceWorker' in navigator && !isE2ETest && !phonePage) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch((err) => {
       console.warn('[SW] Registration failed:', err);
@@ -188,7 +195,7 @@ const queryClient = new QueryClient({
   },
 });
 
-root.render(
+root.render(phonePage ? <PhoneApp /> : (
   <PostHogProvider client={posthog}>
       {/* 2. ConfigProvider (Berry Theme) */}
       <ConfigProvider>
@@ -223,7 +230,7 @@ root.render(
         </QueryClientProvider>
       </ConfigProvider>
     </PostHogProvider>
-);
+));
 
 (window as any)._lasyncroHost = {
   addNavItem: (n: any) => console.debug('[lasyncro-host] addNavItem', n),
@@ -231,12 +238,14 @@ root.render(
   // ...other host functions modules expect
 };
 
-bootstrapNavGroups();
+if (!phonePage) {
+  bootstrapNavGroups();
 
-loadAllModules()
-  .then((loaded) => {
-    /* console.info('[lasyncro] loaded modules:', Object.keys(loaded)); */
-  })
-  .catch((err) => {
-    /* console.error('[lasyncro] failed to load modules', err); */
-  });
+  loadAllModules()
+    .then((loaded) => {
+      /* console.info('[lasyncro] loaded modules:', Object.keys(loaded)); */
+    })
+    .catch((err) => {
+      /* console.error('[lasyncro] failed to load modules', err); */
+    });
+}

@@ -51,7 +51,7 @@ Brief → location_scan → item_scan loop → complete
 
 ### The Rule
 
-**NEVER use `BarcodeScanSurface` (camera component) on the webapp.** It is mobile-only.
+**NEVER use `BarcodeScanSurface` (camera component) on a desktop page.** Its only user is the phone scanner, `apps/frontend/src/phone/PhoneScanner.tsx` (SCAN-UX-01; camera contract in the [mobile playbook](wms_mobile_workflow_playbook.md) §3).
 
 ### Webapp scan input pattern — `ScanInput`
 
@@ -755,8 +755,8 @@ Use `alpha(theme.palette.success.main, 0.15)` as `bgcolor` directly. Container o
 **Never pre-fill exception qty fields**
 Playbook §3 is absolute: qty field in shortfall/exception modal always starts blank. Pre-filling removes operator accountability.
 
-**Never use `BarcodeScanSurface` on webapp**
-It opens the device camera. Webapp scan input is always the `ScanInput` TextField pattern from Playbook §2.
+**Never use `BarcodeScanSurface` on a desktop page**
+It opens the device camera. Desktop scan input is always the `ScanInput` TextField pattern from Playbook §2. Phone pages use the shared phone scanner (SCAN-UX-01).
 
 **Chip labels must match phase exactly**
 Always verify chip label, chip color, and `ScanInput` hint are consistent with the active phase:

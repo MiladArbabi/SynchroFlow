@@ -54,8 +54,10 @@ async function recoverFulfillmentIdentityAfterFailure(
 
   const shopId = envelope.shopId;
   const payload = envelope.rawPayload;
-  const orderId = payload && typeof payload === 'object' && 'order_id' in payload
-    ? payload.order_id : undefined;
+  // orders/fulfilled carries the order itself; the fulfillment topics name it.
+  const orderId = !payload || typeof payload !== 'object' ? undefined
+    : 'order_id' in payload ? payload.order_id
+      : envelope.eventType === 'orders/fulfilled' && 'id' in payload ? payload.id : undefined;
   const text = typeof orderId === 'string' ? orderId
     : typeof orderId === 'number' && Number.isSafeInteger(orderId) && orderId > 0 ? String(orderId) : '';
   const match = /^(?:gid:\/\/shopify\/Order\/)?([1-9][0-9]*)$/.exec(text);
@@ -90,7 +92,7 @@ WebhookRouter.register({
   handle: handleOrderCreated,
 });
 
-// Legacy / fallback (defensive, not semantic)
+// Redundant with the fulfillments/* topics: ingests only a fulfillment they have not delivered (D6).
 WebhookRouter.register({
   integration: 'shopify',
   eventType: 'orders/fulfilled',

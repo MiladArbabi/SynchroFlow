@@ -4,6 +4,7 @@ import { resolveBarcode } from './barcodeResolution.service.js';
 import { isRootLocation, PICK_DESTINATION_SQL, pickDestinationProblem } from './pickLocationTruth.service.js';
 import { discoverPackReplacementCandidates } from './packReplacement.service.js';
 import { packExceptionError } from './packExceptionEvidence.service.js';
+import { orderReference } from '../orders/orderReference.js';
 
 /**
  * SF-S8-FIND-REPLACEMENT-001 — canonical Replacement Finder support.
@@ -333,7 +334,7 @@ export async function discoverReplacementContexts(
       'dr.pick_batch_id', 'dr.lasyncro_order_id', 'dr.lasyncro_line_item_id',
       'dr.exception_cycle_id', 'dr.status', 'dr.exception_type',
       'oli.lasyncro_variant_id', 'pb.status as batch_status',
-      'eim.external_order_id',
+      'eim.external_order_id', 'eim.external_order_name',
     );
 
   // Authoritative outstanding, per context, from the certified read-only engine.
@@ -356,9 +357,7 @@ export async function discoverReplacementContexts(
     measured.push({
       ...r,
       outstanding,
-      order_name: r.external_order_id
-        ? `#${r.external_order_id}`
-        : String(r.lasyncro_order_id).slice(0, 8).toUpperCase(),
+      order_name: orderReference(r.external_order_name, r.external_order_id, String(r.lasyncro_order_id)),
     });
   }
 

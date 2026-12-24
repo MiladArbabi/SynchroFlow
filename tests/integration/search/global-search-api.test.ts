@@ -111,6 +111,7 @@ async function seedOrder(shopId: number, externalOrderId: string): Promise<strin
       shop_id: shopId,
       platform: 'shopify',
       external_order_id: externalOrderId,
+      external_order_name: externalOrderId,
     });
   });
 

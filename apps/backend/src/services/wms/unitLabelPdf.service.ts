@@ -193,10 +193,13 @@ export async function generateUnitLabelsForUnits(
 export async function generateUnitLabelsForLine(
   trx: Knex | Knex.Transaction,
   shopId: number,
-  receiveJobLineId: string
+  receiveJobLineId: string,
+  /** GH-1396 — held units only, when the accepted stock uses the product code. */
+  heldOnly = false
 ): Promise<Uint8Array | null> {
   const units = await trx('inventory_units as iu')
     .where({ 'iu.shop_id': shopId, 'iu.receive_job_line_id': receiveJobLineId })
+    .modify((query) => { if (heldOnly) void query.where('iu.status', 'held'); })
     .orderBy('iu.receive_sequence', 'asc')
     .pluck('iu.lasyncro_unit_id');
 

@@ -214,7 +214,7 @@ const STAGES = ['Receive', 'Put away', 'Pick', 'Pack', 'Ship'] as const;
 const readyOrders = ['order-ready-1', 'order-ready-2', 'order-ready-3'].map((id, index) => ({
   pick_batch_id: READY_ID,
   lasyncro_order_id: id,
-  external_order_id: `READY-${index + 1}`,
+  external_order_id: `READY-${index + 1}`, external_order_name: `#READY-${index + 1}`,
   wms_barcode: `LSO-READY${index + 1}`,
   line_items: [{
     lasyncro_line_item_id: `line-ready-${index + 1}`,
@@ -790,7 +790,7 @@ describe('QUICK-SCAN-AUTHORITY-01 — overview Quick Scan identifies read-only v
   ])('renders an exact LSU in the canonical Product detail and waits for explicit navigation to $route', async ({ action, button, route, id, status, label }) => {
     const post = jest.mocked(axiosInstance.post);
     post.mockResolvedValueOnce({ data: { status: 'found', matches: [lsuMatch({
-      status, location_code: 'A-1', order: action.type === 'pack' ? { lasyncro_order_id: 'order-ready-1', external_order_id: '801', pick_batch_id: READY_ID } : null,
+      status, location_code: 'A-1', order: action.type === 'pack' ? { lasyncro_order_id: 'order-ready-1', external_order_id: '801', external_order_name: '#801', pick_batch_id: READY_ID } : null,
     }, action)] } });
     renderOperationsAs('operator', lifecycleWms(), readyOrders);
     await act(async () => {
@@ -924,7 +924,7 @@ describe('SF-QUICK-SCAN-ENTITY-MODAL-001 — Quick Scan results open the canonic
   });
 
   it('order opens the canonical Order detail title without internal ids', async () => {
-    const dialog = await scan('801', { status: 'found', matches: [{ kind: 'order', lasyncro_order_id: '7f3c1a2b-0000-4000-8000-000000000001', external_order_id: '801', via: 'external_order', wms_barcode: null, fulfillment_status: 'unfulfilled' }] });
+    const dialog = await scan('801', { status: 'found', matches: [{ kind: 'order', lasyncro_order_id: '7f3c1a2b-0000-4000-8000-000000000001', external_order_id: '801', external_order_name: '#801', via: 'external_order', wms_barcode: null, fulfillment_status: 'unfulfilled' }] });
     expect(within(dialog).getByText('Order #801')).toBeInTheDocument();
     const order = within(dialog).getByTestId('canonical-order');
     expect(order).toHaveAttribute('data-order-id', '7f3c1a2b-0000-4000-8000-000000000001');

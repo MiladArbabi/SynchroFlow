@@ -7,6 +7,8 @@ import {
   SearchResult,
   SearchResultType,
 } from './searchRanking.js';
+import { presentPaymentStatus, presentTotal } from '../../services/shopify/shopifyOrderFinancials.service.js';
+import { orderReference } from '../../services/orders/orderReference.js';
 
 const SOURCE_LIMIT = 12;
 const RESULT_LIMIT = 6;
@@ -66,23 +68,25 @@ export async function searchOperationalEntities(
     .leftJoin('order_fulfillment_status as ofs', 'ofs.lasyncro_order_id', 'o.lasyncro_order_id')
     .where('eim.shop_id', shopId)
     .andWhere(function orderMatches() {
-      this.whereILike('eim.external_order_id', like);
+      this.whereILike('eim.external_order_name', like)
+        .orWhereILike('eim.external_order_id', like);
     })
     .select(
       'eim.lasyncro_order_id',
       'eim.external_order_id',
-      'o.payment_state',
+      'eim.external_order_name',
+      trx.raw(`${presentPaymentStatus()} AS payment_state`),
       'ofs.status as fulfillment_status',
-      'o.total_price',
+      trx.raw(`${presentTotal()} AS total_price`),
       'o.currency'
     )
     .orderByRaw(
       `CASE
-        WHEN eim.external_order_id = ? THEN 0
-        WHEN eim.external_order_id ILIKE ? THEN 1
+        WHEN ltrim(eim.external_order_name, '#') ILIKE ? OR eim.external_order_id = ? THEN 0
+        WHEN ltrim(eim.external_order_name, '#') ILIKE ? OR eim.external_order_id ILIKE ? THEN 1
         ELSE 2
       END`,
-      [q, prefix]
+      [q, q, prefix, prefix]
     )
     .orderBy('eim.external_order_id', 'asc')
     .limit(SOURCE_LIMIT);
@@ -209,10 +213,11 @@ export async function searchOperationalEntities(
     ...orders.map((row) => ({
       type: 'order' as const,
       id: row.lasyncro_order_id as string,
-      label: row.external_order_id as string,
+      label: orderReference(row.external_order_name, row.external_order_id, row.lasyncro_order_id),
       secondary: row.payment_state ?? null,
       meta: row.currency && row.total_price ? `${row.currency} ${row.total_price}` : row.fulfillment_status ?? null,
-      identifiers: [row.external_order_id],
+      // The query is matched without its leading '#', so the name is listed in both forms.
+      identifiers: [row.external_order_name, row.external_order_name?.replace(/^#/, ''), row.external_order_id].filter(Boolean),
       text: [row.payment_state, row.fulfillment_status].filter(Boolean),
       match: 'text' as const,
     })),

@@ -9,6 +9,10 @@ jest.mock('axios', () => {
     isAxiosError: (p: unknown) => !!(p && typeof p === 'object' && (p as { isAxiosError?: unknown }).isAxiosError === true) });
   return { __esModule: true, default: callable };
 });
+const mockOrderFetch = jest.fn();
+jest.mock('api-src/services/shopify-client.factory', () => ({
+  createShopifyGraphQLClient: () => ({ request: (...args: unknown[]) => mockOrderFetch(...args) }),
+}));
 jest.mock('@lasyncro/backend-core/services/redis.client.js', () => ({
   getRedisClient: () => ({ get: async () => null, set: async () => 'OK', del: async () => 1 }),
 }));
@@ -283,4 +287,90 @@ describe('C1 shop-row serialization', () => {
     expect(after).toBe(before);
   });
 
+  it('an order longer than one line page is synced with every line, or the sync stores no order', async () => {
+    const line = (n: number) => ({ node: { id: `gid://shopify/LineItem/${7800000 + n}`, quantity: 1,
+      variant: null, originalUnitPriceSet: { shopMoney: { amount: '1.00' } } } });
+    const lines = Array.from({ length: 23 }, (_, i) => line(i + 1));
+    const updatedAt = new Date().toISOString();
+    const run = async (changedMidSync: boolean) => {
+      const w = await installedWorkspace();
+      const installation = await admin('shopify_app_installations as i')
+        .join('shopify_admin_credentials as c', 'c.installation_id', 'i.id')
+        .where('i.shop_id', w.shopId).first('i.id', 'c.credential_generation');
+      const integration = await admin('integrations').where({ shop_id: w.shopId, platform: 'shopify' }).first('id');
+      const done = { hasNextPage: false, endCursor: null };
+      const client = { request: jest.fn(async (query: string, options?: any) => {
+        if (query.includes('query getOrderLines')) {
+          const rest = options.variables.cursor === 'page-2';
+          return { data: { order: { updatedAt: changedMidSync && rest ? new Date(0).toISOString() : updatedAt,
+            lineItems: { edges: rest ? lines.slice(20) : lines.slice(0, 20),
+              pageInfo: rest ? done : { hasNextPage: true, endCursor: 'page-2' } } } } };
+        }
+        if (query.includes('query getOrders')) return { data: { orders: { edges: [{ node: {
+          id: 'gid://shopify/Order/7800000', createdAt: updatedAt, updatedAt,
+          lineItems: { edges: lines.slice(0, 20), pageInfo: { hasNextPage: true } },
+        } }], pageInfo: done } } };
+        return { data: { orders: { edges: [], pageInfo: done }, products: { edges: [], pageInfo: done } } };
+      }) };
+      const failure = await performInitialSync('synthetic-token', w.domain, w.shopId, Number(integration.id), {
+        shopifyClient: client, executionAuthority: { installationId: Number(installation.id),
+          shopDomain: w.domain, generation: String(installation.credential_generation) },
+      }).then(() => null, (error: Error) => error.message);
+      const stored = await admin('domain_events').where({ shop_id: w.shopId, event_type: 'orders/sync' })
+        .select('event_payload');
+      return { failure, stored: stored.map((e: any) => e.event_payload.lineItems) };
+    };
+
+    const whole = await run(false);
+    expect(whole.stored).toHaveLength(1);
+    expect(whole.stored[0].edges.map((e: any) => e.node.id)).toEqual(lines.map((l) => l.node.id));
+    expect(whole.stored[0]).not.toHaveProperty('pageInfo');
+
+    const torn = await run(true);
+    expect(torn).toEqual({ failure: 'SHOPIFY_ORDER_LINES_INCOMPLETE', stored: [] });
+  });
+
+  it('a fulfilment that arrives before its order fetches every line, or stores no order until a retry can', async () => {
+    const w = await installedWorkspace();
+    const lines = Array.from({ length: 103 }, (_, i) => ({ node: { id: `gid://shopify/LineItem/${7900000 + i}`, quantity: 1 } }));
+    const updatedAt = new Date().toISOString();
+    const stored = async (order: string) => (await admin('domain_events')
+      .where({ shop_id: w.shopId, event_type: 'orders/sync', external_event_id: order }).select('event_payload'))
+      .map((e: any) => e.event_payload.lineItems);
+    // The provider answers 100 lines and says there are more; the line query then pages through all of them.
+    const provider = (order: string, secondPage: 'ok' | 'error') => mockOrderFetch.mockImplementation(
+      async (query: string, options: any) => {
+        const node = { id: `gid://shopify/Order/${order}`, createdAt: updatedAt, updatedAt };
+        if (!query.includes('query getOrderLines')) {
+          return { data: { order: { ...node, lineItems: { edges: lines.slice(0, 100), pageInfo: { hasNextPage: true } } } } };
+        }
+        const rest = options.variables.cursor === 'page-2';
+        if (rest && secondPage === 'error') return { errors: [{ message: 'Throttled' }], data: null };
+        return { data: { order: { updatedAt, lineItems: { edges: rest ? lines.slice(100) : lines.slice(0, 100),
+          pageInfo: rest ? { hasNextPage: false, endCursor: null } : { hasNextPage: true, endCursor: 'page-2' } } } } };
+      });
+    const fulfilment = (order: string, eventId: string) => {
+      const payload = JSON.stringify({ id: Number(order) + 1, order_id: Number(order), status: 'success',
+        created_at: updatedAt, updated_at: updatedAt, line_items: [] });
+      return request(app).post('/api/v1/shopify/webhooks')
+        .set('Content-Type', 'application/json').set('X-Shopify-Topic', 'fulfillments/create')
+        .set('X-Shopify-Shop-Domain', w.domain).set('X-Shopify-Webhook-Id', eventId)
+        .set('X-Shopify-Hmac-Sha256', crypto.createHmac('sha256', process.env.SHOPIFY_WEBHOOK_SECRET!)
+          .update(payload).digest('base64')).send(payload);
+    };
+
+    const order = '7900000001';
+    const eventId = crypto.randomUUID();
+    provider(order, 'error');
+    expect((await fulfilment(order, eventId)).status).toBe(500);
+    expect(mockOrderFetch).toHaveBeenCalledTimes(3);
+    expect(await stored(order)).toEqual([]);
+
+    provider(order, 'ok');
+    await fulfilment(order, eventId);
+    const [kept, ...others] = await stored(order);
+    expect(others).toEqual([]);
+    expect(kept.edges.map((e: any) => e.node.id)).toEqual(lines.map((l) => l.node.id));
+    expect(kept).not.toHaveProperty('pageInfo');
+  });
 });

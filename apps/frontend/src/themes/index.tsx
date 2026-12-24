@@ -22,9 +22,14 @@ import { tokenCssVars } from './tokens';
 
 type ThemeCustomizationProps = {
   children: React.ReactNode;
+  /** The phone app starts dark and keeps its own choice, apart from the computer app in the same browser (GH-1392). */
+  modeStorageKey?: string;
+  defaultMode?: ThemeMode;
 };
 
-export default function ThemeCustomization({ children }: ThemeCustomizationProps) {
+export default function ThemeCustomization({
+  children, modeStorageKey = 'theme-mode', defaultMode = DEFAULT_THEME_MODE,
+}: ThemeCustomizationProps) {
   const {
     state: { borderRadius, fontFamily, outlinedFilled, themeDirection },
   } = useConfig();
@@ -112,8 +117,8 @@ export default function ThemeCustomization({ children }: ThemeCustomizationProps
       <ThemeProvider
         theme={theme}
         disableTransitionOnChange
-        modeStorageKey="theme-mode"
-        defaultMode={DEFAULT_THEME_MODE}
+        modeStorageKey={modeStorageKey}
+        defaultMode={defaultMode}
       >
         <CssBaseline enableColorScheme />
         {children}

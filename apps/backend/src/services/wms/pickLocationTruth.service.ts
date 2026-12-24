@@ -484,7 +484,7 @@ async function reverifySettledUnit(
   trx: Knex.Transaction,
   input: {
     shopId: number; lasyncroVariantId: string; locationCode: string; unitId: string;
-    candidates: EligibleUnitRow[]; operatorId: number | null;
+    candidates: EligibleUnitRow[]; operatorId: number | null; via?: 'count_scan';
   }
 ): Promise<{ replacedUnitId: string; restored: EligibleUnitRow } | null> {
   const { shopId, lasyncroVariantId, locationCode, unitId } = input;
@@ -509,7 +509,7 @@ async function reverifySettledUnit(
   await exchangeSettledUnit(trx, {
     shopId, at, scanId: settlement.scan_id, unitId, siblingId: sibling.lasyncro_unit_id,
     originStatus: settlement.origin_status, originLocationCode: settlement.origin_location_code,
-    operatorId: input.operatorId, via: 'pick_scan',
+    operatorId: input.operatorId, via: input.via ?? 'pick_scan',
   });
   return {
     replacedUnitId: sibling.lasyncro_unit_id,
@@ -525,12 +525,36 @@ async function reverifySettledUnit(
   };
 }
 
+/**
+ * D6: the same exchange for a unit scanned while counting its bin. The sibling is an unverified, unlabelled unit there
+ * that this count has not scanned. False when there is none: the scan is then refused.
+ */
+export async function exchangePickedUnitPresentAtBin(
+  trx: Knex.Transaction,
+  input: { shopId: number; lasyncroVariantId: string; locationCode: string; unitId: string; operatorId: number; recountLineId: string }
+): Promise<boolean> {
+  const candidates: EligibleUnitRow[] = await trx('inventory_units as u')
+    .where({
+      'u.shop_id': input.shopId, 'u.lasyncro_variant_id': input.lasyncroVariantId, 'u.current_location_code': input.locationCode,
+      'u.status': 'stowed', 'u.identity_unverified': true,
+    })
+    .whereNull('u.label_printed_at').whereNull('u.held_placed_at').whereNull('u.quarantined_from_location')
+    .whereNotExists(function scannedHere() {
+      this.select(trx.raw('1')).from('opening_supplement_identity_scans as s')
+        .whereRaw('s.shop_id = u.shop_id AND s.unit_id = u.id').where('s.recount_line_id', input.recountLineId);
+    })
+    .orderBy('u.id').forUpdate()
+    .select('u.lasyncro_unit_id', 'u.status', 'u.receive_job_line_id', 'u.identity_unverified', 'u.label_printed_at',
+      'u.held_placed_at', 'u.quarantined_from_location');
+  return Boolean(await reverifySettledUnit(trx, { ...input, candidates, via: 'count_scan' }));
+}
+
 async function exchangeSettledUnit(
   trx: Knex.Transaction,
   input: {
     shopId: number; at: Date; scanId: string; unitId: string; siblingId: string;
     originStatus: 'received' | 'stowed'; originLocationCode: string;
-    operatorId: number | null; via: 'pick_scan' | 'stow_confirm';
+    operatorId: number | null; via: 'pick_scan' | 'stow_confirm' | 'count_scan';
   }
 ): Promise<void> {
   const { shopId, at, scanId, unitId, siblingId } = input;

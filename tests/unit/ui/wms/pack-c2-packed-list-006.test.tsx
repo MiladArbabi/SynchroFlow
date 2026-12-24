@@ -12,7 +12,7 @@ const BASE = Date.parse('2026-11-24T08:00:00Z');
 /** Server shape and order: packed_at ascending (oldest first), as the endpoint returns it. */
 const packed = (n: number): PackedOrderSummary[] => Array.from({ length: n }, (_, i) => ({
   lasyncro_order_id: `order-${String(i).padStart(3, '0')}`,
-  external_order_id: `#${1000 + i}`,
+  external_order_id: `#${1000 + i}`, external_order_name: `#${1000 + i}`,
   packed_at: new Date(BASE + i * 60_000).toISOString(),
 }));
 
@@ -103,11 +103,11 @@ describe('C2-006 packed-order list completeness, ordering and search', () => {
   it('timestamp ties order deterministically by order id regardless of server row order; missing timestamps last', async () => {
     const t = '2026-11-24T12:00:00Z';
     const rows: PackedOrderSummary[] = [
-      { lasyncro_order_id: 'order-c', external_order_id: '#C', packed_at: t },
-      { lasyncro_order_id: 'order-x', external_order_id: '#X', packed_at: null },
-      { lasyncro_order_id: 'order-a', external_order_id: '#A', packed_at: t },
-      { lasyncro_order_id: 'order-old', external_order_id: '#OLD', packed_at: '2026-11-23T12:00:00Z' },
-      { lasyncro_order_id: 'order-b', external_order_id: '#B', packed_at: t },
+      { lasyncro_order_id: 'order-c', external_order_id: '#C', external_order_name: '#C', packed_at: t },
+      { lasyncro_order_id: 'order-x', external_order_id: '#X', external_order_name: '#X', packed_at: null },
+      { lasyncro_order_id: 'order-a', external_order_id: '#A', external_order_name: '#A', packed_at: t },
+      { lasyncro_order_id: 'order-old', external_order_id: '#OLD', external_order_name: '#OLD', packed_at: '2026-11-23T12:00:00Z' },
+      { lasyncro_order_id: 'order-b', external_order_id: '#B', external_order_name: '#B', packed_at: t },
       ...packed(50),
     ];
     const expected = ['order-a', 'order-b', 'order-c', ...packed(50).map((o) => o.lasyncro_order_id).reverse(), 'order-old', 'order-x'];
@@ -120,11 +120,11 @@ describe('C2-006 packed-order list completeness, ordering and search', () => {
     const t = '2026-11-24T12:00:00Z';
     setup([
       ...packed(50),
-      { lasyncro_order_id: 'order-b', external_order_id: '#B', packed_at: t },
-      { lasyncro_order_id: 'order-old', external_order_id: '#OLD', packed_at: '2026-11-23T12:00:00Z' },
-      { lasyncro_order_id: 'order-a', external_order_id: '#A', packed_at: t },
-      { lasyncro_order_id: 'order-x', external_order_id: '#X', packed_at: null },
-      { lasyncro_order_id: 'order-c', external_order_id: '#C', packed_at: t },
+      { lasyncro_order_id: 'order-b', external_order_id: '#B', external_order_name: '#B', packed_at: t },
+      { lasyncro_order_id: 'order-old', external_order_id: '#OLD', external_order_name: '#OLD', packed_at: '2026-11-23T12:00:00Z' },
+      { lasyncro_order_id: 'order-a', external_order_id: '#A', external_order_name: '#A', packed_at: t },
+      { lasyncro_order_id: 'order-x', external_order_id: '#X', external_order_name: '#X', packed_at: null },
+      { lasyncro_order_id: 'order-c', external_order_id: '#C', external_order_name: '#C', packed_at: t },
     ]);
     await screen.findByText('Order #A');
     expect(renderedIds()).toEqual(['order-a', 'order-b', 'order-c', ...packed(50).map((o) => o.lasyncro_order_id).reverse(), 'order-old', 'order-x']);

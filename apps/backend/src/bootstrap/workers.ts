@@ -34,7 +34,8 @@ function superviseWorker(name: string, start: () => unknown): void {
 
 async function startWorkersInternal(): Promise<void> {
   // worker-entry owns the combined outbox loop. HTTP app processes must own
-  // only Shopify delivery, leaving historical generic/billing rows untouched.
+  // only Shopify delivery and webhook-registration recovery, leaving historical
+  // generic/billing rows untouched.
   if (process.env.WORKER_RUNTIME !== 'true') {
     const dispatcher = await import('../workers/domain-event-outbox.dispatcher.js');
     if (stopRequested) return;
@@ -42,11 +43,17 @@ async function startWorkersInternal(): Promise<void> {
     // registered stop inventory, even if other worker startup is still pending.
     let drain: Promise<void> | null = null;
     stopShopifySyncDispatcher = () => {
-      if (!drain) drain = Promise.resolve(dispatcher.stopShopifySyncIntentDispatcher());
+      if (!drain) {
+        drain = Promise.all([
+          dispatcher.stopShopifySyncIntentDispatcher(),
+          dispatcher.stopShopifyWebhookRecoveryDispatcher(),
+        ]).then(() => undefined);
+      }
       return drain;
     };
     workerStopFns.push(stopShopifySyncDispatcher);
     superviseWorker('shopify-sync-dispatch', () => dispatcher.startShopifySyncIntentDispatcher());
+    superviseWorker('shopify-webhook-recovery', () => dispatcher.startShopifyWebhookRecoveryDispatcher());
   }
 
   // start api worker

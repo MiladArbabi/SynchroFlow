@@ -407,8 +407,7 @@ export async function projectDomainEventCore({
           console.error('[ORDER_EXTERNAL_ID_INVALID_FATAL]', {
             eventId: domain_event_id,
             eventType: normalizedEventType,
-            payload
-          }); 
+          });
 
           throw new Error(`[ORDER_EXTERNAL_ID_INVALID] event ${domain_event_id}`);
         }

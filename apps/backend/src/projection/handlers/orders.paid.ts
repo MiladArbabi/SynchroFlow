@@ -1,5 +1,6 @@
 import { Knex } from 'knex';
 import { resolveExternalOrderId } from '../../services/identity/resolveExternalOrder.service.js';
+import { recordOrderFinancials } from '../../services/shopify/shopifyOrderFinancials.service.js';
 
 const ORDERS_PROJECTION = 'orders_projection';
 
@@ -67,6 +68,14 @@ export async function handleOrdersPaid({
 
         aggregate_version: trx.raw('aggregate_version + 1'),
       });
+
+    // AMD-2: payment_state above is the operational "was paid" flag. What merchants see is Shopify's present
+    // status, so this event only sets that when it is newer than what is stored.
+    await recordOrderFinancials(trx, {
+      shopId: domainEvent.shop_id, orderId: lasyncroOrderId,
+      source: { ...payload, financial_status: payload.financial_status ?? 'paid' },
+      sourceUpdatedAt: payload.updated_at ?? canonicalEventTime,
+    });
 
       /**
        * CURSOR ADVANCEMENT REMOVED

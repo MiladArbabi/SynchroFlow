@@ -11,6 +11,7 @@ import customerRoutes from '../api/customers/customers.routes.js';
 import integrationRoutes from '../api/integrations/integration.routes.js';
 import productsRoutes from '../api/products/products.routes.js';
 import authRoutes from '../api/auth/auth.routes.js';
+import phoneRoutes from '../api/phone/phone.routes.js';
 import userStateRoutes from '../api/user-state/user-state.routes.js';
 import shopifyRoutes from '../api/shopify/shopify.routes.js';
 import onboardingReadinessRouter from '../onboarding/readiness.router.js';
@@ -105,6 +106,7 @@ export function createApp(): Express {
   app.use('/api/v1/integrations', integrationRoutes);
   app.use('/api/v1/products', productsRoutes);
   app.use('/api/v1/auth', authRoutes);
+  app.use('/api/v1/phone', phoneRoutes);
   app.use('/api/v1/user-state', userStateRoutes);
   app.use('/api/v1/shopify', shopifyRoutes);
 /*   app.use('/api/v1/shopify', shopifyDevRoutes); */

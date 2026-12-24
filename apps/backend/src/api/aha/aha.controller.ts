@@ -316,7 +316,7 @@ export async function getAhaSignal(req: Request, res: Response) {
           'aging_72h_plus',
           'queue_ready_to_ship',
           'constrained_orders',
-          'at_risk_revenue'
+          'sla_breach_24h_revenue'
         )
     );
 
@@ -328,7 +328,8 @@ export async function getAhaSignal(req: Request, res: Response) {
         priority: 4,
         headline: `${aging} order${aging === 1 ? '' : 's'} ${aging === 1 ? 'has' : 'have'} been waiting over 72 hours`,
         detail: 'Your fastest orders ship in under a day. LaSyncro can show you why these are stuck.',
-        revenueImpact: opControl.at_risk_revenue ? Number(opControl.at_risk_revenue) : null,
+        // Orders kept waiting too long, not unpaid money (AMD-2).
+        revenueImpact: Number(opControl.sla_breach_24h_revenue ?? 0) || null,
         cards: [
           {
             label: 'Aging 72h+',

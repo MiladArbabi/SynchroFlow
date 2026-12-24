@@ -5,6 +5,7 @@ import { isActionAllowed } from '../permissions/permissionCache.service.js';
 import { dispatchNotification } from '../notifications/notificationDispatch.service.js';
 import { getOrderPackEligibility } from './packEligibility.service.js';
 import { resolvePickRecoveryThresholdMinutes } from './pickAssignment.service.js';
+import { readOrderReference } from '../orders/orderReference.js';
 
 /**
  * SF-PACK-B2-1-ORDER-SESSION — order-scoped Pack sessions (decision contract r5 §L2.11).
@@ -682,7 +683,7 @@ export async function takeOverPackOrderSession(
     notifications: [{
       userId: active.operator_id, batchId, orderId,
       title: 'Pack order taken over',
-      body: `Order ${short(orderId)} is now packed by another operator. Hand the items over; your verified scans are kept.`,
+      body: `Order ${await readOrderReference(trx, shopId, orderId)} is now packed by another operator. Hand the items over; your verified scans are kept.`,
     }],
   };
 }
@@ -733,7 +734,7 @@ export async function authorizePackOrderTakeover(
     notifications: assignee === null ? [] : [{
       userId: assignee, batchId, orderId,
       title: 'Pack order ready to take over',
-      body: `You may take over order ${short(orderId)}. Confirm you have its items when you start.`,
+      body: `You may take over order ${await readOrderReference(trx, shopId, orderId)}. Confirm you have its items when you start.`,
     }],
   };
 }

@@ -434,6 +434,9 @@ The local migration script:
 2. Rebuilds the migration output.
 3. Runs the checksum-aware migration runner.
 
+To rehearse on a restored copy of production, follow [`prod_scratch` in the migration drift playbook](migration_drift_playbook.md#4-dev-vs-prod-the-two-databases-you-actually-need). The copy must keep
+its owners and grants, or the runner refuses it.
+
 ## 8.6 Verify the migration result directly
 
 Inspect:
@@ -488,20 +491,20 @@ WHERE polrelid = 'public.<table>'::regclass;
 
 ## 9.1 Normal trigger
 
-The standard production path is:
+Production deployment is manual only (DEPLOY-GATE-01). A push to `main` never deploys.
 
 ```text
 Commit reaches main
-→ GitHub Actions starts Fly Deploy automatically
+→ Certification passes on that exact SHA
+→ The owner authorizes the release and its migrations
+→ Fly Deploy is dispatched from main with the full SHA
 ```
 
-Do not also trigger the workflow manually after pushing the same commit.
+The workflow refuses before any migration unless it runs from `main`, the commit is exactly that SHA and the release gate passes. Its concurrency group serializes runs.
 
-The current workflow supports both push and manual dispatch, but duplicate triggering is unnecessary. Its concurrency group serializes runs rather than making duplicate releases useful.
+## 9.2 Dispatch
 
-## 9.2 Manual dispatch use cases
-
-Use manual dispatch only when:
+Dispatch once for an authorized release. Dispatch the same commit again only when:
 
 * The previous run failed because of a transient Fly or GitHub infrastructure problem.
 * A GitHub secret was corrected and no code change is required.
@@ -509,7 +512,7 @@ Use manual dispatch only when:
 * A failed runtime deployment must be retried against the same commit.
 * An operator explicitly needs to rerun the idempotent migration/deploy sequence.
 
-Before manual dispatch:
+Before each dispatch:
 
 ```bash
 gh run list \
@@ -524,7 +527,9 @@ Then:
 
 ```bash
 gh workflow run fly-deploy.yml \
-  --repo MiladArbabi/SynchroFlow
+  --repo MiladArbabi/SynchroFlow \
+  --ref main \
+  -f expected_sha=<full-40-character-certified-main-sha>
 ```
 
 ---

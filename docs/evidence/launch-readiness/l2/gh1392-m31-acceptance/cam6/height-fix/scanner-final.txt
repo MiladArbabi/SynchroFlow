@@ -1,0 +1,6 @@
+Running one project: frontend
+Test Suites: 1 passed, 1 total
+Tests:       55 passed, 55 total
+Snapshots:   0 total
+Time:        87.211 s
+Ran all test suites matching phone-scanner-1392.

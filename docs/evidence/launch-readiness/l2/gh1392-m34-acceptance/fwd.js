@@ -1,0 +1,1 @@
+const net=require('net');for(const p of [13992,13993])net.createServer(a=>{const b=net.connect(p,'sf-m34-gh1392m34acc-runner');a.pipe(b).pipe(a);a.on('error',()=>b.destroy());b.on('error',()=>a.destroy())}).listen(p,'0.0.0.0');

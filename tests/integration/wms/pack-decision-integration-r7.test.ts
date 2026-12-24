@@ -76,19 +76,20 @@ async function deficitBatch(opts: { shortQty?: number; shortFound?: number; fx?:
     pick_claim_generation: gen,
   });
   expect({ status: pick.status, body: pick.body }).toMatchObject({ status: 201 });
-  const ex = await request(app).post(`/api/v1/wms/batch/${batchId}/exception`).set(bearer(fx.A.token)).send({
-    lasyncro_line_item_id: as.lasyncro_line_item_id, lasyncro_variant_id: as.lasyncro_variant_id,
-    reservation_allocation_id: as.allocation_id, location_code: as.location_code, exception_type: 'short_pick',
-    stage: 'pick', quantity_required: Number(as.quantity), quantity_found: shortFound,
-    device_event_id: crypto.randomUUID(), pick_claim_generation: gen,
-  });
-  expect({ status: ex.status, body: ex.body }).toMatchObject({ status: 201 });
-  expect((await complete(fx.A.token, batchId, gen)).status).toBe(200);
   const barcodeOf = async (variantId: string) => (await withTenant(shopId, (trx) =>
     trx('variants').where({ shop_id: shopId, lasyncro_variant_id: variantId }).first('barcode')))?.barcode as string;
   const barcode = await barcodeOf(v.lasyncro_variant_id);
   const otherBarcode = await barcodeOf(v2.lasyncro_variant_id);
   expect(barcode && otherBarcode).toBeTruthy();
+  const ex = await request(app).post(`/api/v1/wms/batch/${batchId}/exception`).set(bearer(fx.A.token)).send({
+    lasyncro_line_item_id: as.lasyncro_line_item_id, lasyncro_variant_id: as.lasyncro_variant_id,
+    reservation_allocation_id: as.allocation_id, location_code: as.location_code, exception_type: 'short_pick',
+    stage: 'pick', quantity_required: Number(as.quantity), quantity_found: shortFound,
+    device_event_id: crypto.randomUUID(), pick_claim_generation: gen,
+    scanned_product_value: barcode, // found units need a real product scan
+  });
+  expect({ status: ex.status, body: ex.body }).toMatchObject({ status: 201 });
+  expect((await complete(fx.A.token, batchId, gen)).status).toBe(200);
   return {
     fx, shopId, batchId, barcode, otherBarcode, usagePeriodId,
     healthy: { orderId: healthyId, lineItemId: ah.lasyncro_line_item_id },

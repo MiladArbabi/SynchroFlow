@@ -28,6 +28,8 @@ import crypto from 'crypto';
 import type { Knex } from 'knex';
 import { withTenant } from '@lasyncro/backend-core/db.js';
 import { resolveTierForShop } from '@lasyncro/backend-core/services/shop-resolution.service.js';
+import { PHONE_ACTOR_TYPE } from '@lasyncro/backend-core/services/phone-session.service.js';
+import bcrypt from 'bcrypt';
 
 console.log('[AUTH][ENV_CHECK]', {
   JWT_SECRET: !!process.env.JWT_SECRET,
@@ -70,8 +72,16 @@ export interface IssueAuthTokensParams {
    * Access and refresh validity never extend past it.
    */
   verifiedUntil?: Date;
+  /**
+   * GH-1392: tokens for the phone session named by sessionId. They end with it, and carry claims the
+   * computer refresh and any code without phone support refuse.
+   */
+  phone?: { generation: number; endsAt: Date };
 }
 
+/** The one password check, shared by sign-in and the phone identity check. */
+export const passwordMatches = (password: string, passwordHash: string): Promise<boolean> =>
+  bcrypt.compare(password, passwordHash);
 
 // ─────────────────────────────────────────────────────────────
 // 🔌 Persistence boundary (TESTABLE SEAM)
@@ -207,8 +217,12 @@ export async function issueAuthTokens(
     }
     verifiedUntil = until;
   }
-  const remainingSeconds = verifiedUntil
-    ? Math.floor((verifiedUntil.getTime() - Date.now()) / 1000) : null;
+  const limits = [verifiedUntil, params.phone?.endsAt].filter((limit): limit is Date => !!limit);
+  const remainingSeconds = limits.length
+    ? Math.floor((Math.min(...limits.map(limit => limit.getTime())) - Date.now()) / 1000) : null;
+  if (params.phone && (!params.sessionId || remainingSeconds! < 1)) {
+    throw new Error('AUTH_INVARIANT_VIOLATION: phone session is over');
+  }
   const accessTtl = remainingSeconds === null ? ACCESS_TTL_SECONDS : Math.min(ACCESS_TTL_SECONDS, remainingSeconds);
   const refreshTtl = remainingSeconds === null ? REFRESH_TTL_SECONDS : Math.min(REFRESH_TTL_SECONDS, remainingSeconds);
 
@@ -233,7 +247,8 @@ export async function issueAuthTokens(
       iss: 'auth.lasyncro.com',
       aud: 'api.lasyncro.com',
 
-      actor_type: actorType,
+      actor_type: params.phone ? PHONE_ACTOR_TYPE : actorType,
+      ...(params.phone ? { phone_generation: params.phone.generation } : {}),
       user_id: userId,
       shop_id: shopId,
 
@@ -268,7 +283,7 @@ export async function issueAuthTokens(
       user_id: userId,
       shop_id: shopId,
       jti: crypto.randomUUID(),
-      session_id: sessionId,
+      ...(params.phone ? { phone_session_id: sessionId } : { session_id: sessionId }),
       token_version: tokenVersion,
     },
     jwtRefreshSecret,

@@ -1,0 +1,59 @@
+/** Temporary GH-1392 M3.4 acceptance host. Real createApp(), disposable PostgreSQL, network without internet. Never in the worktree. */
+import crypto from 'crypto';
+import http from 'http';
+import bcrypt from 'bcrypt';
+import db, { withTenant } from '@lasyncro/backend-core/db.js';
+import { app, claim, evidence, fixture, seedOrder, assign, pumpEvents } from './pick-assign-sf-01.fixture';
+import request from 'supertest';
+process.env.FRONTEND_URL = 'http://127.0.0.1:5491';
+jest.setTimeout(45 * 60_000);
+it('serves the acceptance shop until told to stop', async () => {
+  const fx: any = await fixture();
+  const shop = { shop_id: fx.shop.shopId };
+  const T = (fn: (trx: any) => Promise<any>) => withTenant(fx.shop.shopId, fn) as Promise<any>;
+  const people: any = {};
+  for (const [name, who] of [['Sam', fx.A], ['Alex', fx.B], ['Kim', fx.C]] as any) {
+    const password = crypto.randomBytes(12).toString('base64url');
+    await T(async trx => { await trx('users').where({ id: who.userId, ...shop }).update({ first_name: name, password_hash: await bcrypt.hash(password, 10) });
+      people[name] = { ...who, password, email: (await trx('users').where({ id: who.userId }).first('email')).email }; });
+  }
+  const setup = await T(async trx => {
+    const all = await trx('variants').where(shop).orderBy('sku').select('*');
+    const truth = await trx('inventory_truth').where(shop).select('*');
+    const warehouse = await trx('warehouses').where(shop).first('*');
+    return { all, truth, warehouse };
+  });
+  const root = setup.warehouse.root_location_code;
+  await T(async trx => {
+    const at = (location_code: string, x: number, y: number, more = {}) => ({ ...shop, warehouse_id: setup.warehouse.warehouse_id, location_code, type: 'bin',
+      parent_location_code: root, zone_type: 'pick', active: true, position_x: x, position_y: y, width: 1, depth: 1, rack_levels: 1, ...more });
+    const rows = [at('A-01', 0, 0), at('B-07', 6, 4), at('C-03', 10, 2, { zone_type: 'storage' })];
+    for (let x = 0; x < 12; x += 2) for (let y = 0; y < 8; y += 2) if (!rows.some(r => r.position_x === x && r.position_y === y)) rows.push(at(`S-${x}-${y}`, x, y, { zone_type: 'storage' }));
+    await trx('warehouse_locations').insert(rows);
+  });
+  /** Moves stock from the root to a bin, as pick-quantity-custody-001 does. */
+  const stock = (variant: string, bin: string, qty: number) => T(async trx => {
+    const n = await trx('inventory_truth').where({ ...shop, lasyncro_variant_id: variant, location_code: root }).where('available_quantity', '>=', qty)
+      .update({ on_hand_quantity: trx.raw('on_hand_quantity - ?', [qty]), available_quantity: trx.raw('available_quantity - ?', [qty]) });
+    if (n !== 1) throw new Error(`no root stock for ${variant}`);
+    await trx('inventory_truth').insert({ ...shop, lasyncro_variant_id: variant, location_code: bin, on_hand_quantity: qty, reserved_quantity: 0, committed_quantity: 0,
+      available_quantity: qty, last_evaluated_at: new Date() }).onConflict(['shop_id', 'lasyncro_variant_id', 'location_code'])
+      .merge({ on_hand_quantity: trx.raw('inventory_truth.on_hand_quantity + ?', [qty]), available_quantity: trx.raw('inventory_truth.available_quantity + ?', [qty]) });
+  });
+  const ctx: any = { fx, shop, T, people, setup, root, stock, db, app, request, claim, assign, evidence, seedOrder, pumpEvents, crypto };
+  const log: any[] = [];
+  const api = http.createServer((req, res) => { const t = Date.now(); res.on('finish', () => log.push([req.method, req.url, res.statusCode, Date.now() - t])); (app as any)(req, res); }).listen(13992, '0.0.0.0');
+  ctx.log = log;
+  let stop!: () => void; const stopped = new Promise<void>(r => { stop = r; });
+  const control = http.createServer((req, res) => {
+    if (req.url === '/stop') { res.end('bye'); stop(); return; }
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', async () => {
+      try { const out = await new Function('ctx', `return (async () => { const { ${Object.keys(ctx).join(', ')} } = ctx; ${body} })()`)(ctx);
+        res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(out ?? null)); }
+      catch (e: any) { res.statusCode = 500; res.end(JSON.stringify({ error: String(e?.stack ?? e).slice(0, 1500) })); }
+    });
+  }).listen(13993, '0.0.0.0');
+  console.info('M34_READY');
+  await stopped;
+  api.closeAllConnections?.(); api.close(); setTimeout(() => control.closeAllConnections?.(), 200); control.close();
+});

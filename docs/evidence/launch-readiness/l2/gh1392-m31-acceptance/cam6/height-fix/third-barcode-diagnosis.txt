@@ -1,0 +1,7 @@
+pair: read none | whole picture NONE | guard off
+pair: read none | whole picture NONE | guard off
+third: read QXBVZW 386,226,184,88 UNDER MARK | whole picture QXBVZW | guard off
+third: read QXBVZW 386,226,184,88 UNDER MARK | whole picture QXBVZW | guard off
+QXBTZW alone at the mark: NONE
+QXBUZW alone at the mark: QXBUZW
+shelf single: frame NONE, whole picture NONE

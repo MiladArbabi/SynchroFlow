@@ -1,4 +1,5 @@
 // modules/suppliers-portal/src/ui/pages/SuppliersPortalModuleFT2.tsx
+import { orderReference } from '@lasyncro/shared';
 import { Fragment, useState, useCallback, useRef, useEffect, useLayoutEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -201,6 +202,7 @@ export type SourcingResult = {
   blocking_orders?: Array<{
     order_id: string;
     external_order_id: string | null;
+    external_order_name?: string | null;
     units: number;
   }>;
   /** Echoed only when it is genuinely one of this variant's blocking orders. */
@@ -5488,7 +5490,7 @@ function PurchasingSourcingView({
                     <Typography sx={{ fontSize: 11.5, fontWeight: 300, color: 'var(--ink-3)', mt: 1.25 }}>
                       {count} {count === 1 ? 'order' : 'orders'} blocked
                       {originating && (
-                        <> · you came from order {originating.external_order_id ?? originating.order_id}</>
+                        <> · you came from order {orderReference(originating.external_order_name, originating.external_order_id, originating.order_id)}</>
                       )}
                     </Typography>
                   );

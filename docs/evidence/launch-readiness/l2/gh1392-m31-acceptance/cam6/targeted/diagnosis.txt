@@ -1,0 +1,34 @@
+== scenes
+grey: single MUG111; taken away, still held: false
+   one above the other: pair BIN007+MUG111 | moved in BIN007, guard 2 | then empty, held: false | whole picture pair BIN007+MUG111
+   small, close: pair BIN007+MUG111 | moved in BIN007, guard 0 | then empty, held: false | whole picture pair MUG111+BIN007
+   one under the mark: pair BIN007+MUG111 | moved in BIN007, guard 0 | then empty, held: false | whole picture pair BIN007+MUG111
+   two sizes: pair MUG111 | moved in BIN007, guard 0 | then empty, held: false | whole picture pair MUG111
+dark: single MUG111; taken away, still held: false
+   one above the other: pair MUG111 | moved in BIN007, guard 0 | then empty, held: false | whole picture pair MUG111
+   small, close: pair MUG111+BIN007 | moved in BIN007, guard 0 | then empty, held: false | whole picture pair MUG111+BIN007
+   one under the mark: pair BIN007+MUG111 | moved in BIN007, guard 0 | then empty, held: false | whole picture pair BIN007+MUG111
+   two sizes: pair MUG111+BIN007 | moved in BIN007, guard 0 | then empty, held: false | whole picture pair MUG111+BIN007
+carton with tape: single MUG111; taken away, still held: true
+   one above the other: pair BIN007+MUG111 | moved in BIN007, guard 2 | then empty, held: false | whole picture pair BIN007+MUG111
+   small, close: pair MUG111+BIN007 | moved in BIN007, guard 0 | then empty, held: true | whole picture pair MUG111+BIN007
+   one under the mark: pair BIN007+MUG111 | moved in BIN007, guard 0 | then empty, held: true | whole picture pair BIN007+MUG111
+   two sizes: pair MUG111 | moved in BIN007, guard 0 | then empty, held: false | whole picture pair MUG111
+white: single MUG111; taken away, still held: false
+   one above the other: pair MUG111+BIN007 | moved in BIN007, guard 2 | then empty, held: false | whole picture pair MUG111+BIN007
+   small, close: pair MUG111+BIN007 | moved in BIN007, guard 0 | then empty, held: false | whole picture pair MUG111+BIN007
+   one under the mark: pair BIN007+MUG111 | moved in BIN007, guard 0 | then empty, held: false | whole picture pair BIN007+MUG111
+   two sizes: pair MUG111 | moved in BIN007, guard 0 | then empty, held: false | whole picture pair MUG111
+shelf: single NONE; taken away, still held: -
+   one above the other: pair MUG111 | moved in BIN007, guard 0 | then empty, held: true | whole picture pair MUG111
+   small, close: pair BIN007+MUG111 | moved in BIN007, guard 0 | then empty, held: false | whole picture pair BIN007+MUG111
+   one under the mark: pair MUG111+BIN007 | moved in BIN007, guard 0 | then empty, held: false | whole picture pair MUG111+BIN007
+   two sizes: pair MUG111 | moved in BIN007, guard 0 | then empty, held: true | whole picture pair MUG111
+small off mark s .5: NONE, s .8: BIN007
+
+== positions, one above the other (true bars: MUG111 128-232, BIN007 300-404)
+grey frame 156,108,648,324 | pair BIN007 place 368,300,221,1 guess 368,265,221,69 ; MUG111 place 368,128,221,103 guess 368,147,221,69 | now BIN007 place 266,172,420,196 | left BIN007 266,172,420,196 ; MUG111 266,-58,420,196
+dark frame 156,108,648,324 | pair MUG111 place 368,129,221,103 guess 368,193,221,69 | now BIN007 place 266,172,420,196 | left 
+carton with tape frame 156,108,648,324 | pair BIN007 place 368,300,221,1 guess 368,265,221,69 ; MUG111 place 368,128,221,103 guess 368,147,221,69 | now BIN007 place 266,172,420,196 | left BIN007 266,172,420,196 ; MUG111 266,-58,420,196
+white frame 156,108,648,324 | pair MUG111 place 368,232,221,67 guess 368,197,221,69 ; BIN007 place 368,301,221,103 guess 368,320,221,69 | now BIN007 place 266,172,420,196 | left BIN007 266,172,420,196 ; MUG111 266,41,420,127
+shelf frame 156,108,648,324 | pair MUG111 place 368,130,221,100 guess 368,149,221,69 | now BIN007 place 266,172,420,196 | left 

@@ -299,8 +299,8 @@ export default function PricingPlans() {
       >
         <strong style={{ color: 'var(--ink-2)' }}>How usage is counted:</strong>{' '}
         Shopify orders sync without counting toward your plan. Orders count
-        when packing is complete. Paid plans charge for extra orders at the
-        rates shown above.
+        when packing is complete. Additional processed orders are counted, but
+        not currently charged. The rates above are plan pricing.
       </div>
 
       <div

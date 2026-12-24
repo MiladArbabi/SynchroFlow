@@ -28,7 +28,7 @@ const returnItemsResponse = {
   data: [
     {
       return_job_id: 'return-job-1',
-      external_order_id: '1001',
+      external_order_id: '1001', external_order_name: '#1001',
       created_at: '2026-09-01T12:00:00.000Z',
       total_refund_amount: 100,
       lines: [

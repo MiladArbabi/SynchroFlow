@@ -3,6 +3,7 @@ import { createHash } from 'crypto';
 
 import { createProblemCenterTask }
   from '../wms/problemCenterTask.service.js';
+import { shopifyLineItemGid, storedLineItemIdForms } from '../mappers/shopifyLineItemId.js';
 
 /**
  * SHOPIFY PER-LINE FULFILLMENT LEDGER (SF-PACK-B2-1-FULFILLMENT-INTEGRITY, contract 031 C1-C6)
@@ -112,11 +113,17 @@ export async function upsertShopifyFulfillmentLedger(
       ? []
       : await trx('order_line_items')
           .where({ lasyncro_order_id: lasyncroOrderId, platform: 'shopify' })
-          .whereIn('external_line_item_id', gids)
+          .whereIn('external_line_item_id', gids.flatMap(storedLineItemIdForms))
           .select('lasyncro_line_item_id', 'external_line_item_id');
 
+  // An exact GID row outranks a numeric one for the same line.
   const lineByGid = new Map(
-    orderLines.map((row) => [String(row.external_line_item_id), String(row.lasyncro_line_item_id)])
+    [...orderLines]
+      .sort((a, b) => Number(a.external_line_item_id.startsWith('gid://')) - Number(b.external_line_item_id.startsWith('gid://')))
+      .map((row) => [
+        shopifyLineItemGid(row.external_line_item_id) ?? String(row.external_line_item_id),
+        String(row.lasyncro_line_item_id),
+      ])
   );
 
   const unmapped: LedgerUpsertResult['unmapped'] = [];

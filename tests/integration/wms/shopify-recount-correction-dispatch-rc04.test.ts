@@ -21,6 +21,9 @@ import { syncProducts } from 'api-src/services/shopify/shopifyProducts.core';
 import { createRecountTask, claimRecountTask, recordCount, closeCount, reviewLine, commitRecount, getReviewLines } from 'api-src/services/wms/inventoryRecount.service';
 import { rebuildInventoryProjectionForVariants } from 'api-src/services/inventory/rebuildInventoryProjection';
 import { dispatchNextRecountCorrection, readCorrectionPublicationBaseline, recountRequestSha256, RECOUNT_CORRECTION_SYNCS as TABLE } from 'api-src/services/wms/shopifyRecountCorrectionSync.service';
+import { createFulfillmentReconciliationConflict } from 'api-src/services/wms/fulfillmentReconciliationConflict.service';
+import { FulfillmentPhysicalLocationConflict } from 'api-src/services/wms/fulfillmentPhysicalRemoval.service';
+import { seedOrder } from './pick-assign-sf-01.fixture';
 import { issueTestToken } from '../../unit/helpers/auth';
 import { makeRecoverySyncEligible, provisionLinkedShopifyIntegration } from './receive-recovery-sync-eligibility.fixture';
 const app = createApp();
@@ -148,7 +151,10 @@ async function seedMappedVariant(shopId: number): Promise<string> {
 
 
 /** A real RC04-A count -> review -> commit creates this dispatchable intent. */
-async function correction(quantity = 8, held: boolean | 'boundary_after_commit' = false) {
+async function correction(
+  quantity = 8, held: boolean | 'boundary_after_commit' | 'review' = false,
+  beforeCommit: (shop: Shop, variantId: string) => Promise<unknown> = async () => {},
+) {
   // 'boundary_after_commit' reproduces the real GH-1372 F6 sequence: a REAL
   // converged cutover exists, but the correction is committed while the
   // before/after marker is absent, so it is classified held_no_baseline; the
@@ -184,6 +190,7 @@ async function correction(quantity = 8, held: boolean | 'boundary_after_commit' 
     await withTenant(shopId, trx => trx('shop_wms_settings')
       .where({ shop_id: shopId }).update({ opening_inventory_shopify_synced_at: null }));
   }
+  await beforeCommit(shop, variantId);
   await withTenant(shopId, trx => commitRecount(trx, shopId, taskId, userId));
   if (sequenced) {
     await withTenant(shopId, trx => trx('shop_wms_settings')
@@ -224,6 +231,84 @@ async function crashed(fx: Fx, hours: number, existing?: Knex.Transaction, headr
   }));
   return variables;
 }
+
+/** An unpicked order for one unit, placed an hour ago: Shopify lowered its own available quantity then. */
+async function placedOrder(shopId: number, variantId: string) {
+  const variant = await withTenant(shopId, trx => trx('variants').where({ lasyncro_variant_id: variantId }).first('lasyncro_variant_id', 'lasyncro_product_id'));
+  const orderId = await seedOrder(shopId, variant, 1);
+  return withTenant(shopId, async trx => {
+    await trx('orders').where({ lasyncro_order_id: orderId }).update({ order_created_at: trx.raw("now() - interval '1 hour'") });
+    const line = await trx('order_line_items').where({ lasyncro_order_id: orderId }).first('*');
+    await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+    await trx('order_revenue_units').insert({ lasyncro_revenue_unit_id: crypto.randomUUID(), lasyncro_order_id: orderId,
+      lasyncro_product_id: line.lasyncro_product_id, lasyncro_variant_id: variantId, sku: null, title: 'D6', quantity: 1,
+      fulfilled_quantity: 0, unit_price: '10.00', line_total: '10.00', estimated_unit_cost: '1.00' });
+    return { orderId, lineId: String(line.lasyncro_line_item_id) };
+  });
+}
+const orderStatus = (shopId: number, orderId: string, status: string) => withTenant(shopId, async trx => {
+  await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+  await trx('order_fulfillment_status').where({ lasyncro_order_id: orderId }).update({ status });
+});
+/** The order's fulfilment could not be deducted safely. */
+async function underReview(shopId: number, variantId: string, order: { orderId: string; lineId: string }) {
+  await withTenant(shopId, async trx => {
+    const [event] = await trx('domain_events').insert({ shop_id: shopId, event_type: 'test/fulfillment_review', event_version: 1,
+      event_time: new Date(), external_event_id: `d6-${crypto.randomUUID()}`, event_payload: { id: 1 } }).returning('id');
+    await createFulfillmentReconciliationConflict(trx, { shopId, sourceDomainEventId: Number(event.id), lasyncroOrderId: order.orderId,
+      occurredAt: new Date(), conflict: new FulfillmentPhysicalLocationConflict({ code: 'STOCK_COUNTED_SINCE',
+        lasyncroLineItemId: order.lineId, lasyncroVariantId: variantId, quantity: 1, candidateLocations: [] }) });
+  });
+}
+
+describe('D6 a count never repeats a reduction Shopify already made', () => {
+  it('waits while an order placed before the count is not settled, then publishes once', async () => {
+    const fx = await correction(8); const { shopId } = fx.shop; const provider: jest.Mock = jest.fn().mockResolvedValue(success);
+    const order = await placedOrder(shopId, fx.variantId);
+    await dispatch(fx, provider);
+    expect(await saved(fx)).toMatchObject({ status: 'pending', attempt_count: 0, last_error: 'ORDER_NOT_SETTLED' });
+    expect(provider).not.toHaveBeenCalled();
+    await orderStatus(shopId, order.orderId, 'cancelled'); await readyAgain(fx);
+    expect((await dispatch(fx, provider)).kind).toBe('SUCCEEDED');
+    expect(provider).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not published once that order ends in a review, even after the review is settled', async () => {
+    const fx = await correction(8); const { shopId } = fx.shop; const provider: jest.Mock = jest.fn().mockResolvedValue(success);
+    const order = await placedOrder(shopId, fx.variantId);
+    await underReview(shopId, fx.variantId, order); await orderStatus(shopId, order.orderId, 'cancelled');
+    await dispatch(fx, provider);
+    expect(await saved(fx)).toMatchObject({ status: 'pending', last_error: 'FULFILLMENT_REVIEW' });
+    await withTenant(shopId, trx => trx('inventory_reconciliation_conflicts').where({ lasyncro_order_id: order.orderId })
+      .update({ status: 'resolved', resolution_action: 'physical_recount_verified', resolved_at: new Date() }));
+    await readyAgain(fx); await dispatch(fx, provider);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it('is held at commit while the product has an open review', async () => {
+    const fx = await correction(8, 'review', async (shop, variantId) =>
+      underReview(shop.shopId, variantId, await placedOrder(shop.shopId, variantId)));
+    expect(fx.row).toMatchObject({ status: 'held_no_baseline', hold_reason: 'FULFILLMENT_REVIEW' });
+    const provider: jest.Mock = jest.fn().mockResolvedValue(success);
+    expect((await dispatch(fx, provider)).kind).toBe('IDLE'); expect(provider).not.toHaveBeenCalled();
+  });
+
+  it('waits for an order event received but not projected yet', async () => {
+    const fx = await correction(8); const { shopId } = fx.shop; const provider: jest.Mock = jest.fn().mockResolvedValue(success);
+    await withTenant(shopId, trx => trx('domain_events').insert({ shop_id: shopId, event_type: 'orders/create', event_version: 1,
+      event_time: new Date(), external_event_id: `d6-${crypto.randomUUID()}`, event_payload: { id: 1 } }));
+    await dispatch(fx, provider);
+    expect(await saved(fx)).toMatchObject({ status: 'pending', last_error: 'ORDER_NOT_SETTLED' });
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it('control: units found by a count are published although an order is open', async () => {
+    const fx = await correction(12); await placedOrder(fx.shop.shopId, fx.variantId);
+    const provider: jest.Mock = jest.fn().mockResolvedValue(success);
+    expect((await dispatch(fx, provider)).kind).toBe('SUCCEEDED');
+    expect(provider.mock.calls[0][1].variables.input.changes[0].delta).toBe(2);
+  });
+});
 
 describe('RC04-B PostgreSQL and fake-provider fault injection — AUTHORED NOT EXECUTED', () => {
   it.each([0, 8, 12])('committed quantity %i publishes its signed correction, once, and review reads authoritative status', async quantity => {

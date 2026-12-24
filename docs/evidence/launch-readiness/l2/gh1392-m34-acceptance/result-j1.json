@@ -1,0 +1,444 @@
+[
+ {
+  "area": "1 all-work pairing",
+  "n": "the QR picture on the computer decodes to the phone page with the code after #",
+  "ok": true,
+  "d": "http://127.0.0.1:5491/phone#…"
+ },
+ {
+  "area": "1 all-work pairing",
+  "n": "the code leaves the address bar",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "1 all-work pairing",
+  "n": "says all work",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "1 all-work pairing",
+  "n": "start 390x844 light: no scrolling, nothing cut off, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "overlap": [],
+   "visual": null,
+   "lit": 0,
+   "bin": null,
+   "camera": null,
+   "bg": "rgb(250, 250, 248)"
+  }
+ },
+ {
+  "area": "1 all-work pairing",
+  "n": "the computer closes its code once the phone starts",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "1 all-work pairing",
+  "n": "one Pick and one Count wait",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "1 all-work pairing",
+  "n": "tasks 390x844 light: no scrolling, nothing cut off, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "overlap": [],
+   "visual": null,
+   "lit": 0,
+   "bin": null,
+   "camera": null,
+   "bg": "rgb(250, 250, 248)"
+  }
+ },
+ {
+  "area": "1 all-work pairing",
+  "n": "a used code is refused on a second phone",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick",
+  "n": "pick-bin 390x844 light: no scrolling, nothing cut off, 44px targets, map shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "overlap": [],
+   "visual": [
+    "map",
+    358,
+    248
+   ],
+   "lit": 1,
+   "bin": [
+    38,
+    19
+   ],
+   "camera": null,
+   "bg": "rgb(250, 250, 248)"
+  }
+ },
+ {
+  "area": "2 Pick",
+  "n": "pick-bin-camera 390x844 light: no scrolling, nothing cut off, 44px targets, map shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "overlap": [],
+   "visual": [
+    "map",
+    358,
+    248
+   ],
+   "lit": 1,
+   "bin": [
+    38,
+    19
+   ],
+   "camera": [
+    172,
+    129
+   ],
+   "bg": "rgb(250, 250, 248)"
+  }
+ },
+ {
+  "area": "2 Pick",
+  "n": "wrong bin refused (B-07 for A-01)",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick",
+  "n": "A-01: accepted bin lights as confirmed",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick",
+  "n": "pick-item-Bag 390x844 light: no scrolling, nothing cut off, 44px targets, product shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "overlap": [],
+   "visual": [
+    "product",
+    358,
+    128
+   ],
+   "lit": 0,
+   "bin": null,
+   "camera": [
+    172,
+    129
+   ],
+   "bg": "rgb(250, 250, 248)"
+  }
+ },
+ {
+  "area": "2 Pick",
+  "n": "wrong item refused",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick",
+  "n": "unknown code refused",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick",
+  "n": "pick-number 390x844 light: no scrolling, nothing cut off, 44px targets, product shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "overlap": [],
+   "visual": [
+    "product",
+    358,
+    190
+   ],
+   "lit": 0,
+   "bin": null,
+   "camera": [
+    172,
+    129
+   ],
+   "bg": "rgb(250, 250, 248)"
+  }
+ },
+ {
+  "area": "2 Pick",
+  "n": "offline screen says the save is not confirmed",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick",
+  "n": "pick-offline 390x844 light: no scrolling, nothing cut off, 44px targets",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "overlap": [],
+   "visual": [
+    "product",
+    358,
+    181
+   ],
+   "lit": 0,
+   "bin": null,
+   "camera": [
+    172,
+    129
+   ],
+   "bg": "rgb(250, 250, 248)"
+  }
+ },
+ {
+  "area": "2 Pick",
+  "n": "nothing can be scanned or confirmed while it is unknown",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick",
+  "n": "answer lost after the server saved: settled as picked, sent once",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick",
+  "n": "wrong bin refused (B-07 for A-01)",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick",
+  "n": "A-01: accepted bin lights as confirmed",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick",
+  "n": "pick-item-Beanie 390x844 light: no scrolling, nothing cut off, 44px targets, product shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "overlap": [],
+   "visual": [
+    "product",
+    358,
+    196
+   ],
+   "lit": 0,
+   "bin": null,
+   "camera": [
+    172,
+    129
+   ],
+   "bg": "rgb(250, 250, 248)"
+  }
+ },
+ {
+  "area": "2 Pick",
+  "n": "one unit: its scan is the pick",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick",
+  "n": "wrong bin refused (A-01 for B-07)",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick",
+  "n": "B-07: accepted bin lights as confirmed",
+  "ok": true,
+  "d": ""
+ },
+ {
+  "area": "2 Pick",
+  "n": "pick-item-Sweater 390x844 light: no scrolling, nothing cut off, 44px targets, product shown",
+  "ok": true,
+  "d": {
+   "over": [],
+   "wide": false,
+   "small": [],
+   "cut": [],
+   "overlap": [],
+   "visual": [
+    "product",
+    358,
+    128
+   ],
+   "lit": 0,
+   "bin": null,
+   "camera": [
+    172,
+    129
+   ],
+   "bg": "rgb(250, 250, 248)"
+  }
+ },
+ {
+  "area": "2 Pick",
+  "n": "2 Pick: stopped",
+  "ok": false,
+  "d": "TimeoutError: locator.waitFor: Timeout 8000ms exceeded. | Call log: |   - waiting for getByText('Scan the label on the item', { exact: true }).first() to be visible | "
+ },
+ {
+  "area": "5 Pick inventory truth",
+  "n": "stock lower by exactly the picked units",
+  "ok": false,
+  "d": {
+   "bag@A-01": [
+    23,
+    0
+   ],
+   "sweater@B-07": [
+    40,
+    2
+   ],
+   "beanie@A-01": [
+    59,
+    0
+   ]
+  }
+ },
+ {
+  "area": "5 Pick inventory truth",
+  "n": "three picks, no exception, one removal each",
+  "ok": false,
+  "d": {
+   "scans": [
+    [
+     "f3f10919-9ed5-4751-b063-426ece240ec2",
+     1
+    ],
+    [
+     "05ea0567-6aaa-410d-b174-ac611be2e6e7",
+     2
+    ]
+   ],
+   "exceptions": [],
+   "picked": 3,
+   "removed": [
+    [
+     "f3f10919-9ed5-4751-b063-426ece240ec2",
+     "A-01",
+     -1
+    ],
+    [
+     "05ea0567-6aaa-410d-b174-ac611be2e6e7",
+     "A-01",
+     -2
+    ]
+   ],
+   "stock": {
+    "bag@A-01": [
+     23,
+     0
+    ],
+    "sweater@B-07": [
+     40,
+     2
+    ],
+    "beanie@A-01": [
+     59,
+     0
+    ]
+   },
+   "unitStatus": {
+    "LSU-SWEATER003": [
+     "stowed",
+     "B-07"
+    ],
+    "LSU-SWEATER001": [
+     "stowed",
+     "B-07"
+    ],
+    "LSU-SWEATER002": [
+     "stowed",
+     "B-07"
+    ]
+   },
+   "batch": {
+    "status": "picking",
+    "picked_by": 2,
+    "units_picked": 3,
+    "total_units": 5
+   }
+  }
+ },
+ {
+  "area": "5 Pick inventory truth",
+  "n": "batch complete with 5 of 5",
+  "ok": false,
+  "d": {
+   "status": "picking",
+   "picked_by": 2,
+   "units_picked": 3,
+   "total_units": 5
+  }
+ },
+ {
+  "area": "5 Pick inventory truth",
+  "n": "scanned labels left the shelf, the third stayed",
+  "ok": false,
+  "d": {
+   "LSU-SWEATER003": [
+    "stowed",
+    "B-07"
+   ],
+   "LSU-SWEATER001": [
+    "stowed",
+    "B-07"
+   ],
+   "LSU-SWEATER002": [
+    "stowed",
+    "B-07"
+   ]
+  }
+ },
+ {
+  "area": "5 Pick inventory truth",
+  "n": "no page errors",
+  "ok": true,
+  "d": [
+   [],
+   []
+  ]
+ }
+]

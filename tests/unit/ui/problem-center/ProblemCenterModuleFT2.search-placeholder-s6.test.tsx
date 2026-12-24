@@ -10,7 +10,7 @@ import type { ShippingProblem } from '../../../../modules/problem-center/src/ui/
 
 const SHIPPING: ShippingProblem = {
   kind: 'carrier_attention', lasyncro_order_id: '11111111-1111-1111-1111-111111111111',
-  external_order_id: '800001', since: new Date().toISOString(),
+  external_order_id: '800001', external_order_name: '800001', since: new Date().toISOString(),
   title: 'Shipment needs attention', message: 'Packages are awaiting carrier collection.',
   actions: ['handover'],
 };

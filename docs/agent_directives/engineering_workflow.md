@@ -1,6 +1,6 @@
 # ENGINEERING WORKFLOW v5.3
 
-- Status: **v5.3, accepted by the owner 2026-12-22.** Previous baseline: v5.2 (2026-12-04) and its dated owner amendments. Earlier history is in Git.
+- Status: **v5.3, accepted by the owner 2026-12-22; TIME-ECONOMY-01 ratified 2026-12-24; CONTEXT-ECONOMY-01 and RESOURCE-ECONOMY-01, ratified 2026-12-23, codified 2026-12-24.** Previous baseline: v5.2 (2026-12-04) and its dated owner amendments. Earlier history is in Git.
 - Repository: SynchroFlow. Mode: solo developer, one integration branch, PR-based releases (SOLO-MAIN-01).
 - Companions: [agent operating instructions](agent_operation_guidelines.md) (how an agent executes), [product design principles](product_design_principles.md) (product and UX criteria), [CI/CD decision contract](../blueprints/ci_cd_decision_contract.md) (CI architecture and release verification).
 - Operating principle: strongest evidence with the least coordination overhead.
@@ -335,7 +335,7 @@ Use an agent only when its leverage exceeds the coordination cost: multi-file im
 Every prompt is minimal and self-contained: it carries what the executor cannot find in the repository, cites rules and prior decisions by ID or path instead of repeating them, and uses one complete brief per bounded task.
 
 ```
-RECOMMENDED: <model> / <reasoning effort> — <one-line reason> (COST-01; stated before the prompt)
+RECOMMENDED: <model> / <thinking> / <window: this session or a new one> / <time budget: target/hard limit> — <one-line reason> (COST-01, TIME-ECONOMY-01; stated before the prompt)
 BASELINE: <worktree, branch, revision, WIP to preserve>
 CONTEXT: <only facts the task needs, with references>
 OBJECTIVE: <one outcome>
@@ -591,7 +591,7 @@ Within an approved execution, run:
 
 APPROVED CONTRACT → IMPLEMENT → TARGETED VERIFY → CLASSIFY FAILURES → CORRECT WITHIN BOUNDARY → VERIFY AFFECTED CONTRACTS → PERSIST EVIDENCE → REPORT
 
-Complete **all** authorized work in one execution. Do not stop at a slice, a passing test or a progress report while authorized work remains, and do not ask for approval the brief already gives. Pause only for a STOP condition, a decision that belongs to the owner or lead, or a privilege you lack; continue every independent part meanwhile. This grants no new scope, test-layer choice, privilege, evidence-write permission or production authority.
+Complete **all** authorized work in one execution. Do not stop at a slice, a passing test or a progress report while authorized work remains, and do not ask for approval the brief already gives. Pause only for a STOP condition, the hard limit (TIME-ECONOMY-01), a decision that belongs to the owner or lead, or a privilege you lack; continue every independent part meanwhile. This grants no new scope, test-layer choice, privilege, evidence-write permission or production authority.
 
 **Static runner preflight** (before expensive execution, reusing the established infrastructure). Verify:
 
@@ -630,7 +630,7 @@ An approved brief (`MODE: CLOSED_LOOP_IMPLEMENT_AND_VERIFY`, or an explicitly eq
 - correct a configured timeout only when an approved bounded longer window is evidenced;
 - verify the affected contracts.
 
-**Correction budget:** at most three correction cycles per delegated slice. A new failure class, runner version or agent session does not reset it. Never rerun until a flaky PASS appears. On exhaustion, STOP.
+**Correction budget:** at most three correction cycles per delegated slice, inside its time budget (TIME-ECONOMY-01). A new failure class, runner version or agent session does not reset it. Never rerun until a flaky PASS appears. On exhaustion, STOP.
 
 **Expected TDD RED** is recorded as RED. Continue to GREEN only when the same brief authorizes the implementation.
 
@@ -648,7 +648,7 @@ An approved brief (`MODE: CLOSED_LOOP_IMPLEMENT_AND_VERIFY`, or an explicitly eq
 - WIP or parallel ownership conflicts;
 - the environment is unsafe or cleanup cannot be assured;
 - material unexpected behaviour appears;
-- the budget is exhausted.
+- the correction budget or the hard time limit is exhausted.
 
 Agent-owned verification is preliminary evidence; review, certification and ship decisions stay with the lead and owner. The implementing session's tests and self-review form a SAME_SESSION_VERIFY record (REVIEW-ROUTE-01); they are never described as independent review.
 
@@ -845,6 +845,43 @@ State the current lifecycle position and next action when they help the decision
 Raise the level when evidence shows the task is harder; lower it once the hard decision is settled. A recommendation never changes scope or authority. This supersedes provider-specific routing advice; any approved provider may use local files and authenticated GitHub CLI. Never expose secrets or sensitive merchant data to one.
 
 **Guide the owner through terminal steps.** Give the exact command, expected result, PASS/FAIL criteria and the next, stop or recovery action; the owner need not interpret raw output. Manual execution of a verified command costs no tokens and remains available when AI usage is not. An unexpected result stops only the affected operation. Keep uncommitted local state distinct from GitHub main.
+
+### TIME-ECONOMY-01 — Every execution has a time budget
+
+Every execution MUST specify its model, thinking, window and time budget before it starts (ROUTE-03). Owner-ratified defaults:
+
+| Execution | Target | Hard limit |
+|---|---|---|
+| Audit | 5 min | 10 min |
+| Regression contract | 5 min | 10 min |
+| Bounded correction | 10 min | 15 min |
+| Implementation milestone | 20 min | 30 min |
+| Targeted verification | 5 min | 8 min |
+| Independent review | 15 min | 25 min |
+| Housekeeping | 5 min | 10 min |
+
+- The budget covers the entire execution, including tool and test runs, corrections, documentation and the report. A brief may set another budget; without one, the default applies.
+- **At 75% of the hard limit,** reassess: finish only what still fits, and leave time to preserve evidence and report.
+- **At the hard limit, STOP.** Start nothing new, preserve the work and evidence, and report what is unfinished. Only the owner extends a budget. An agent MUST NOT extend its own or start an optimization loop.
+- Never weaken, skip or shorten verification or security to meet the time. Required work that does not fit is reported as unfinished.
+- End with one status: **COMPLETE** (all required work done and verified), **BLOCKED** (a failure, STOP condition or decision prevents completion) or **INTERRUPTED** (stopped by the time limit or the owner).
+
+### CONTEXT-ECONOMY-01 — Read only what the task needs
+
+- Search first; use bounded, task-specific reads.
+- Reuse verified evidence and existing authoritative documentation.
+- Save verbose logs to disk; inspect summaries and relevant failures.
+- Avoid redundant audits, reads, tool calls and regression runs. Do not repeat a broad audit or regression run without causal justification.
+- Record observable execution time, context use, compactions and repeated reads where available. Do not invent unavailable measurements.
+- Preserve autonomous completion and mandatory verification.
+
+### RESOURCE-ECONOMY-01 — Never overload the workstation
+
+- Run at most one local integration shard at a time, and frontend tests with one worker.
+- Do not overlap heavy builds or test workloads.
+- Monitor resource pressure and execution progress early and periodically. Reduce the workload before the workstation degrades.
+- Investigate contention before attributing timeouts or failures to product defects.
+- If contention is established, gracefully stop only your own unfinished test processes. Preserve completed evidence and resume only the outstanding verification.
 
 ### EXCEPT-01 — Exceptions
 

@@ -235,8 +235,8 @@ describe('B3 / partially-mapped order → intake exception + NOT READY (fail clo
     const { shopId, token } = await provisionFt2Shop('b3');
     const variantId = await seededVariantNumericId(shopId);
     const { eventId, externalOrderId } = await insertOrdersCreateEvent(shopId, [
-      { id: '333a', variant_id: variantId, quantity: 1, price: '20.00' }, // mapped
-      { id: '333b', quantity: 1, price: '22.00' },                        // null variant
+      { id: '3331', variant_id: variantId, quantity: 1, price: '20.00' }, // mapped
+      { id: '3332', quantity: 1, price: '22.00' },                        // null variant
     ]);
     await projectEvent(shopId, eventId);
     const orderId = lasyncroOrderIdFor(shopId, externalOrderId);
@@ -412,9 +412,9 @@ describe('B8 / intake exceptions are tenant scoped', () => {
     const b = await provisionSeededShop('b8b');
     const shared = `900${Date.now()}`;
 
-    const ea = await insertOrdersCreateEvent(a.shopId, [{ id: 'x', quantity: 1, price: '10.00' }], shared);
+    const ea = await insertOrdersCreateEvent(a.shopId, [{ id: '888', quantity: 1, price: '10.00' }], shared);
     await projectEvent(a.shopId, ea.eventId);
-    const eb = await insertOrdersCreateEvent(b.shopId, [{ id: 'x', quantity: 1, price: '10.00' }], shared);
+    const eb = await insertOrdersCreateEvent(b.shopId, [{ id: '888', quantity: 1, price: '10.00' }], shared);
     await projectEvent(b.shopId, eb.eventId);
 
     const aId = lasyncroOrderIdFor(a.shopId, shared);

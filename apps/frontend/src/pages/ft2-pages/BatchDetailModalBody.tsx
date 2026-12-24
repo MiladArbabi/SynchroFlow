@@ -1,3 +1,4 @@
+import { orderReference } from '@lasyncro/shared';
 import { useId, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -342,10 +343,11 @@ export function BatchDetailModalBody({
     ? orders
     : orders.slice(0, DEFAULT_VISIBLE_ORDERS);
   const hiddenOrderCount = Math.max(orders.length - visibleOrders.length, 0);
-  const externalOrderIds = useMemo(
+  const orderReferences = useMemo(
     () =>
       new Map(
-        orders.map((order) => [order.lasyncro_order_id, order.external_order_id]),
+        orders.map((order) => [order.lasyncro_order_id,
+          orderReference(order.external_order_name, order.external_order_id, order.lasyncro_order_id)]),
       ),
     [orders],
   );
@@ -660,7 +662,7 @@ export function BatchDetailModalBody({
 
               <Box sx={{ maxHeight: 240, overflowY: 'auto' }}>
                 {lineItems.map((item) => {
-                  const externalOrderId = externalOrderIds.get(item.lasyncro_order_id);
+                  const itemOrderReference = orderReferences.get(item.lasyncro_order_id);
                   const location = item.location_code?.trim();
 
                   return (
@@ -707,7 +709,7 @@ export function BatchDetailModalBody({
                         {item.quantity}
                       </Typography>
                       <Typography sx={{ fontSize: 11, fontWeight: 300, color: 'var(--ink-3)' }}>
-                        {externalOrderId ? `#${externalOrderId}` : '—'}
+                        {itemOrderReference ?? '—'}
                       </Typography>
                     </Box>
                   );
@@ -793,7 +795,7 @@ export function BatchDetailModalBody({
                       color: 'var(--ink)',
                     }}
                   >
-                    Order #{order.external_order_id}
+                    Order {orderReference(order.external_order_name, order.external_order_id, order.lasyncro_order_id)}
                   </Typography>
 
                   <Typography
@@ -829,7 +831,7 @@ export function BatchDetailModalBody({
                 <Box
                   component="button"
                   type="button"
-                  aria-label={`View order #${order.external_order_id}`}
+                  aria-label={`View order ${orderReference(order.external_order_name, order.external_order_id, order.lasyncro_order_id)}`}
                   onClick={() => onNavigateToOrder(order.lasyncro_order_id)}
                   sx={{
                     display: 'inline-flex',

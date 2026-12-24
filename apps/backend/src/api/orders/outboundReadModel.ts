@@ -1,3 +1,5 @@
+import { presentTotal } from '../../services/shopify/shopifyOrderFinancials.service.js';
+
 // apps/backend/src/api/orders/outboundReadModel.ts
 //
 // CANONICAL OUTBOUND READ MODEL — the single definition of what Outbound IS.
@@ -72,7 +74,7 @@ export function outboundMembersSql(period: OutboundPeriod, includePreparation = 
   return `
       SELECT
         o.lasyncro_order_id,
-        o.total_price,
+        ${presentTotal()} AS total_price,
         o.currency,
         o.order_created_at,
         o.shipping_name,
@@ -98,6 +100,16 @@ export function outboundMembersSql(period: OutboundPeriod, includePreparation = 
           ORDER BY eim.id ASC
           LIMIT 1
         ) AS external_order_id,
+        (
+          SELECT eim.external_order_name
+          FROM external_order_identity_map AS eim
+          WHERE eim.lasyncro_order_id = o.lasyncro_order_id
+            AND eim.shop_id = o.shop_id
+          -- Canonical identity when an order has several mappings: the
+          -- earliest by id (same rule as the Outbound export).
+          ORDER BY eim.id ASC
+          LIMIT 1
+        ) AS external_order_name,
         CASE WHEN ps.parcel_count > 0
           THEN ps.tracking_number ELSE ost.tracking_number END AS tracking_number,
         CASE WHEN ps.parcel_count > 0
@@ -307,6 +319,7 @@ export function outboundLedgerWhere(state: OutboundState, q: string): string {
   const searchPredicate = q
         ? `AND (
             m.external_order_id ILIKE :like
+            OR m.external_order_name ILIKE :like
             OR m.shipping_name ILIKE :like
             OR EXISTS (
               SELECT 1

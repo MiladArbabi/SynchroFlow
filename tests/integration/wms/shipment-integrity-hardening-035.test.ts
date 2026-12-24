@@ -56,6 +56,8 @@ const settle = () => new Promise((r) => setTimeout(r, 400));
 let seq = 0;
 const shopifyId = () => Number(`${Date.now() % 1_000_000_000}${String(++seq).padStart(3, '0')}`);
 
+/** The Shopify Location the fixture warehouse is mapped to; these fulfilments ship from it. */
+const LOCATION = 7001;
 async function shop() {
   const fx = await fixture();
   const shopId = fx.shop.shopId;
@@ -64,6 +66,7 @@ async function shop() {
     if (!(await trx('shopify_app_installations').where({ shop_domain: shopDomain }).first('shop_id'))) {
       await trx('shopify_app_installations').insert({ shop_id: shopId, shop_domain: shopDomain, scopes: 'read_orders' });
     }
+    await trx('warehouses').where({ shop_id: shopId }).update({ external_location_id: String(LOCATION) });
   });
   return { fx, shopId, shopDomain };
 }
@@ -153,7 +156,7 @@ async function fulfill(s: S, o: O, f: { id: number; status?: string; topic?: str
   const lastEventId = Number((await withTenant(s.shopId, (trx) => trx('domain_events').where({ shop_id: s.shopId }).max<{ m: string }>('id as m').first()))?.m ?? 0);
   const iso = new Date().toISOString();
   const rawBody = JSON.stringify({
-    id: f.id, order_id: Number(o.externalOrderId), status: f.status ?? 'success', created_at: iso, updated_at: iso,
+    id: f.id, order_id: Number(o.externalOrderId), status: f.status ?? 'success', created_at: iso, updated_at: iso, location_id: LOCATION,
     line_items: f.lines.map((x) => ({ id: o.lines[x.i].shopifyLineId, quantity: x.q, variant_id: null })),
   });
   const hmac = crypto.createHmac('sha256', process.env.SHOPIFY_API_SECRET!).update(Buffer.from(rawBody, 'utf8')).digest('base64');

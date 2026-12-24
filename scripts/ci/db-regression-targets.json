@@ -23,6 +23,7 @@
     "orders",
     "overview",
     "pages",
+    "phone",
     "problem-center",
     "products",
     "returns",
@@ -599,7 +600,7 @@
           "test:integration",
           "--",
           "--testPathPatterns",
-          "wms/stow-location-capacity-s1\\.test\\.ts$|wms/problem-bin-quarantine\\.test\\.ts$|wms/problem-bin-visibility-recount-b-s1\\.test\\.ts$|wms/problem-bin-resolution-b-s2\\.test\\.ts$"
+          "wms/stow-location-capacity-s1\\.test\\.ts$|wms/problem-bin-quarantine\\.test\\.ts$|wms/problem-bin-visibility-recount-b-s1\\.test\\.ts$|wms/problem-bin-resolution-b-s2\\.test\\.ts$|wms/problem-center-physical-resolution-safety-1202\\.test\\.ts$|wms/problem-center-resolution-safety-gh1238\\.test\\.ts$"
         ]
       ],
       "domain": "wms-custody",
@@ -608,6 +609,8 @@
         "tests/integration/wms/problem-bin-quarantine.test.ts",
         "tests/integration/wms/problem-bin-resolution-b-s2.test.ts",
         "tests/integration/wms/problem-bin-visibility-recount-b-s1.test.ts",
+        "tests/integration/wms/problem-center-physical-resolution-safety-1202.test.ts",
+        "tests/integration/wms/problem-center-resolution-safety-gh1238.test.ts",
         "tests/integration/wms/stow-location-capacity-s1.test.ts"
       ],
       "consumers": [
@@ -641,7 +644,7 @@
           "test:integration",
           "--",
           "--testPathPatterns",
-          "(wms/(pack-commercial-b1-order-metering|pack-recovery-certification|problem-bin-registration)|orders/inventory-outcome-attribution|overview/business-pulse-revenue-semantics|webhooks/webhook-redelivery-gh1224|shopify/order-update-receipt-recovery|shopify/order-updated-webhook-activation)\\.test\\.ts$|(tests/integration/shopify/order\\-amendment\\-commercial\\-reconciliation\\.test\\.ts|tests/integration/shopify/order\\-amendment\\-follow\\-up\\.test\\.ts|tests/integration/wms/order\\-amendment\\-after\\-shipment\\.test\\.ts)$"
+          "(wms/(pack-commercial-b1-order-metering|pack-recovery-certification|problem-bin-registration)|orders/inventory-outcome-attribution|overview/business-pulse-revenue-semantics|webhooks/webhook-redelivery-gh1224|shopify/order-update-receipt-recovery|shopify/order-updated-webhook-activation)\\.test\\.ts$|(tests/integration/shopify/order\\-amendment\\-commercial\\-reconciliation\\.test\\.ts|tests/integration/shopify/order\\-amendment\\-follow\\-up\\.test\\.ts|tests/integration/shopify/order\\-fulfillment\\-link\\-repair\\-amd1\\.test\\.ts|tests/integration/shopify/order\\-line\\-identity\\-amd1\\.test\\.ts|tests/integration/shopify/order\\-line\\-identity\\-repair\\-amd1\\.test\\.ts|tests/integration/shopify/order\\-name\\-identity\\.test\\.ts|tests/integration/wms/order\\-amendment\\-after\\-shipment\\.test\\.ts|tests/integration/shopify/order\\-fulfillment\\-webhook\\-d6\\.test\\.ts|tests/integration/shopify/d6\\-review\\-settlement\\.test\\.ts|tests/integration/shopify/order\\-financial\\-truth\\-amd2\\.test\\.ts|tests/integration/wms/fulfillment\\-physical\\-removal\\-temporal\\-contract\\.test\\.ts|tests/integration/wms/fulfillment\\-reconciliation\\-conflict\\.test\\.ts|tests/integration/lifecycle/order\\-intake\\-classification\\.test\\.ts|tests/integration/lifecycle/projection\\-worker\\-canonical\\-quarantine\\.test\\.ts|tests/integration/wms/shipment\\-integrity\\-hardening\\-035\\.test\\.ts|tests/integration/wms/shopify\\-fulfillment\\-line\\-integrity\\-033\\.test\\.ts)$"
         ]
       ],
       "domain": "cross-domain",
@@ -649,11 +652,24 @@
       "sources": [
         "tests/integration/orders/inventory-outcome-attribution.test.ts",
         "tests/integration/overview/business-pulse-revenue-semantics.test.ts",
+        "tests/integration/shopify/d6-review-settlement.test.ts",
         "tests/integration/shopify/order-amendment-commercial-reconciliation.test.ts",
         "tests/integration/shopify/order-amendment-follow-up.test.ts",
+        "tests/integration/shopify/order-financial-truth-amd2.test.ts",
+        "tests/integration/shopify/order-fulfillment-link-repair-amd1.test.ts",
+        "tests/integration/shopify/order-fulfillment-webhook-d6.test.ts",
+        "tests/integration/shopify/order-line-identity-amd1.test.ts",
+        "tests/integration/shopify/order-line-identity-repair-amd1.test.ts",
+        "tests/integration/shopify/order-name-identity.test.ts",
         "tests/integration/shopify/order-update-receipt-recovery.test.ts",
         "tests/integration/shopify/order-updated-webhook-activation.test.ts",
         "tests/integration/webhooks/webhook-redelivery-gh1224.test.ts",
+        "tests/integration/wms/fulfillment-physical-removal-temporal-contract.test.ts",
+        "tests/integration/wms/fulfillment-reconciliation-conflict.test.ts",
+        "tests/integration/lifecycle/order-intake-classification.test.ts",
+        "tests/integration/lifecycle/projection-worker-canonical-quarantine.test.ts",
+        "tests/integration/wms/shipment-integrity-hardening-035.test.ts",
+        "tests/integration/wms/shopify-fulfillment-line-integrity-033.test.ts",
         "tests/integration/wms/order-amendment-after-shipment.test.ts",
         "tests/integration/wms/pack-commercial-b1-order-metering.test.ts",
         "tests/integration/wms/pack-recovery-certification.test.ts",
@@ -729,6 +745,7 @@
           "tests/integration/wms/pick-actionable-id-001.test.ts",
           "tests/integration/wms/pick-line-items-sku-001.test.ts",
           "tests/integration/wms/pick-unit-lineage.test.ts",
+          "tests/integration/wms/pack-line-identity-f10.test.ts",
           "tests/integration/wms/pack-lsu-enforcement-01.test.ts",
           "tests/integration/wms/free-stow-concurrency.rc02.test.ts"
         ]
@@ -738,6 +755,7 @@
       "sources": [
         "tests/integration/wms/bulk-unit-label-issuance-l2.test.ts",
         "tests/integration/wms/free-stow-concurrency.rc02.test.ts",
+        "tests/integration/wms/pack-line-identity-f10.test.ts",
         "tests/integration/wms/pack-lsu-enforcement-01.test.ts",
         "tests/integration/wms/pick-actionable-id-001.test.ts",
         "tests/integration/wms/pick-line-items-sku-001.test.ts",
@@ -899,20 +917,45 @@
           "test:integration",
           "--",
           "--testPathPatterns",
-          "(tests/integration/wms/free-stow\\.rc02\\.test\\.ts|tests/integration/wms/pack-ui-integration-001\\.test\\.ts|tests/integration/wms/recount-multi-location\\.test\\.ts|tests/integration/wms/shopify-recount-correction-dispatch-rc04\\.test\\.ts|tests/integration/wms/warehouse-role-boundaries-gh1222\\.test\\.ts|tests/integration/wms/opening-inventory-replay-lifecycle-s4a\\.test\\.ts|tests/integration/wms/recount-integrity-rc04\\.test\\.ts|tests/integration/wms/recount-operation-recovery-rc1330\\.test\\.ts)$"
+          "(tests/integration/shopify/d6-shopify-stock-check\\.test\\.ts|tests/integration/wms/barcode-execution-invariant-1085\\.test\\.ts|tests/integration/wms/free-stow\\.rc02\\.test\\.ts|tests/integration/wms/pack-decision-access-correction-001\\.test\\.ts|tests/integration/wms/pack-decision-integration-r7\\.test\\.ts|tests/integration/wms/pack-gate-1086\\.test\\.ts|tests/integration/wms/pack-line-authorization-1234\\.test\\.ts|tests/integration/wms/pack-ui-integration-001\\.test\\.ts|tests/integration/wms/recount-multi-location\\.test\\.ts|tests/integration/wms/shopify-recount-correction-dispatch-rc04\\.test\\.ts|tests/integration/wms/warehouse-role-boundaries-gh1222\\.test\\.ts|tests/integration/wms/opening-inventory-replay-lifecycle-s4a\\.test\\.ts|tests/integration/wms/recount-integrity-rc04\\.test\\.ts|tests/integration/wms/recount-operation-recovery-rc1330\\.test\\.ts|tests/integration/wms/batch-cancel-owned-reservation-r0-1\\.test\\.ts|tests/integration/wms/reservation-unwind-batch-cancel-concurrency-r0v1\\.test\\.ts)$"
+        ],
+        [
+          "npm",
+          "run",
+          "test:integration",
+          "--",
+          "--testPathPatterns",
+          "(tests/integration/auth/phone\\-session\\-1392\\.test\\.ts|tests/integration/migrations/phone\\-sessions\\-0291\\.migration\\.test\\.ts|tests/integration/migrations/task\\-device\\-lock\\-0292\\.migration\\.test\\.ts|tests/integration/wms/phone\\-count\\-1392\\.test\\.ts|tests/integration/wms/phone\\-handover\\-1392\\.test\\.ts|tests/integration/wms/phone\\-pick\\-1392\\.test\\.ts|tests/integration/wms/phone\\-scan\\-info\\-1392\\.test\\.ts|tests/integration/wms/phone\\-task\\-list\\-1392\\.test\\.ts|tests/integration/wms/task\\-device\\-lock\\-1392\\.test\\.ts)$"
         ]
       ],
       "domain": "wms-custody",
       "layer": "L4",
       "sources": [
+        "tests/integration/auth/phone-session-1392.test.ts",
+        "tests/integration/migrations/phone-sessions-0291.migration.test.ts",
+        "tests/integration/migrations/task-device-lock-0292.migration.test.ts",
+        "tests/integration/shopify/d6-shopify-stock-check.test.ts",
+        "tests/integration/wms/barcode-execution-invariant-1085.test.ts",
         "tests/integration/wms/free-stow.rc02.test.ts",
+        "tests/integration/wms/pack-decision-access-correction-001.test.ts",
+        "tests/integration/wms/pack-decision-integration-r7.test.ts",
+        "tests/integration/wms/pack-gate-1086.test.ts",
+        "tests/integration/wms/pack-line-authorization-1234.test.ts",
         "tests/integration/wms/pack-ui-integration-001.test.ts",
+        "tests/integration/wms/phone-count-1392.test.ts",
+        "tests/integration/wms/phone-handover-1392.test.ts",
+        "tests/integration/wms/phone-pick-1392.test.ts",
+        "tests/integration/wms/phone-scan-info-1392.test.ts",
+        "tests/integration/wms/phone-task-list-1392.test.ts",
         "tests/integration/wms/recount-multi-location.test.ts",
         "tests/integration/wms/shopify-recount-correction-dispatch-rc04.test.ts",
+        "tests/integration/wms/task-device-lock-1392.test.ts",
         "tests/integration/wms/warehouse-role-boundaries-gh1222.test.ts",
         "tests/integration/wms/opening-inventory-replay-lifecycle-s4a.test.ts",
         "tests/integration/wms/recount-integrity-rc04.test.ts",
         "tests/integration/wms/recount-operation-recovery-rc1330.test.ts",
+        "tests/integration/wms/batch-cancel-owned-reservation-r0-1.test.ts",
+        "tests/integration/wms/reservation-unwind-batch-cancel-concurrency-r0v1.test.ts",
         "tests/unit/backend/wms/pack-exception-cycle-foundation.test.ts",
         "tests/unit/backend/wms/problem-bin-quarantine-gate.test.ts",
         "tests/unit/backend/wms/problem-bin-registration-boundaries.test.ts",
@@ -1216,6 +1259,8 @@
           "tests/integration/wms/problem-bin-quarantine.test.ts",
           "tests/integration/wms/problem-bin-resolution-b-s2.test.ts",
           "tests/integration/wms/problem-bin-visibility-recount-b-s1.test.ts",
+          "tests/integration/wms/problem-center-physical-resolution-safety-1202.test.ts",
+          "tests/integration/wms/problem-center-resolution-safety-gh1238.test.ts",
           "tests/integration/wms/stow-location-capacity-s1.test.ts"
         ]
       }
@@ -1228,6 +1273,7 @@
         "tests": [
           "tests/integration/wms/bulk-unit-label-issuance-l2.test.ts",
           "tests/integration/wms/free-stow-concurrency.rc02.test.ts",
+          "tests/integration/wms/pack-line-identity-f10.test.ts",
           "tests/integration/wms/pack-lsu-enforcement-01.test.ts",
           "tests/integration/wms/pick-actionable-id-001.test.ts",
           "tests/integration/wms/pick-line-items-sku-001.test.ts",
@@ -1284,11 +1330,24 @@
         "tests": [
           "tests/integration/orders/inventory-outcome-attribution.test.ts",
           "tests/integration/overview/business-pulse-revenue-semantics.test.ts",
+          "tests/integration/shopify/d6-review-settlement.test.ts",
           "tests/integration/shopify/order-amendment-commercial-reconciliation.test.ts",
           "tests/integration/shopify/order-amendment-follow-up.test.ts",
+          "tests/integration/shopify/order-financial-truth-amd2.test.ts",
+          "tests/integration/shopify/order-fulfillment-link-repair-amd1.test.ts",
+          "tests/integration/shopify/order-fulfillment-webhook-d6.test.ts",
+          "tests/integration/shopify/order-line-identity-amd1.test.ts",
+          "tests/integration/shopify/order-line-identity-repair-amd1.test.ts",
+          "tests/integration/shopify/order-name-identity.test.ts",
           "tests/integration/shopify/order-update-receipt-recovery.test.ts",
           "tests/integration/shopify/order-updated-webhook-activation.test.ts",
           "tests/integration/webhooks/webhook-redelivery-gh1224.test.ts",
+          "tests/integration/wms/fulfillment-physical-removal-temporal-contract.test.ts",
+          "tests/integration/wms/fulfillment-reconciliation-conflict.test.ts",
+          "tests/integration/lifecycle/order-intake-classification.test.ts",
+          "tests/integration/lifecycle/projection-worker-canonical-quarantine.test.ts",
+          "tests/integration/wms/shipment-integrity-hardening-035.test.ts",
+          "tests/integration/wms/shopify-fulfillment-line-integrity-033.test.ts",
           "tests/integration/wms/order-amendment-after-shipment.test.ts",
           "tests/integration/wms/pack-commercial-b1-order-metering.test.ts",
           "tests/integration/wms/pack-recovery-certification.test.ts",
@@ -1440,14 +1499,38 @@
           "backend-integration"
         ],
         "tests": [
+          "tests/integration/shopify/d6-shopify-stock-check.test.ts",
+          "tests/integration/wms/barcode-execution-invariant-1085.test.ts",
           "tests/integration/wms/free-stow.rc02.test.ts",
+          "tests/integration/wms/pack-decision-access-correction-001.test.ts",
+          "tests/integration/wms/pack-decision-integration-r7.test.ts",
+          "tests/integration/wms/pack-gate-1086.test.ts",
+          "tests/integration/wms/pack-line-authorization-1234.test.ts",
           "tests/integration/wms/pack-ui-integration-001.test.ts",
           "tests/integration/wms/recount-multi-location.test.ts",
           "tests/integration/wms/shopify-recount-correction-dispatch-rc04.test.ts",
           "tests/integration/wms/warehouse-role-boundaries-gh1222.test.ts",
           "tests/integration/wms/opening-inventory-replay-lifecycle-s4a.test.ts",
           "tests/integration/wms/recount-integrity-rc04.test.ts",
-          "tests/integration/wms/recount-operation-recovery-rc1330.test.ts"
+          "tests/integration/wms/recount-operation-recovery-rc1330.test.ts",
+          "tests/integration/wms/batch-cancel-owned-reservation-r0-1.test.ts",
+          "tests/integration/wms/reservation-unwind-batch-cancel-concurrency-r0v1.test.ts"
+        ]
+      },
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/auth/phone-session-1392.test.ts",
+          "tests/integration/migrations/phone-sessions-0291.migration.test.ts",
+          "tests/integration/migrations/task-device-lock-0292.migration.test.ts",
+          "tests/integration/wms/phone-count-1392.test.ts",
+          "tests/integration/wms/phone-handover-1392.test.ts",
+          "tests/integration/wms/phone-pick-1392.test.ts",
+          "tests/integration/wms/phone-scan-info-1392.test.ts",
+          "tests/integration/wms/phone-task-list-1392.test.ts",
+          "tests/integration/wms/task-device-lock-1392.test.ts"
         ]
       }
     ]
@@ -1687,7 +1770,7 @@
     "Run warehouse execution integrity regressions": {
       "domain": "wms-custody",
       "layer": "L4",
-      "protectedContract": "Custody, recount, role boundaries and correction dispatch",
+      "protectedContract": "Custody, recount, role boundaries, correction dispatch, and phone sign-in and device authority",
       "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
       "fixtureDependencies": [
         "./pick-assign-sf-01.fixture",

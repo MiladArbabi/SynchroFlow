@@ -1,242 +1,95 @@
-// modules/wms/src/ui/components/BarcodeScanSurface.tsx
-import { Box, Typography, IconButton, Alert, Button, CircularProgress } from '@mui/material';
-import { Flashlight, FlashlightOff, RefreshCw } from 'lucide-react';
-import { useBarcodeScanner } from '../hooks/useBarcodeScanner.js';
-
 /**
- * BARCODE SCAN SURFACE
- * ---------------------
- * Mobile-optimized camera viewfinder for warehouse scanning.
- *
- * Features:
- * - Full-width camera feed
- * - Targeting reticle overlay
- * - Torch toggle (low-light warehouse support)
- * - Permission/device error states with recovery
- * - Disabled state (between scans, awaiting confirmation)
- *
- * Props:
- * - onScan: called with raw scanned string value
- * - enabled: pause scanning while processing confirmation
- * - hint: instruction shown below reticle (e.g. "Scan item barcode")
+ * SCAN-UX-01 — the camera view of the phone scanner: preview, scanning frame, the confirmation pulse, and what the
+ * camera needs from the worker. It gives no sound or vibration and holds no workflow rules; the phone's scanner does the
+ * former and the workflow the latter. Never used on desktop pages.
  */
+import { Alert, Box, Button, CircularProgress, IconButton, Typography } from '@mui/material';
+import { Flashlight, FlashlightOff } from 'lucide-react';
+import { SCAN_FRAME, useBarcodeScanner, type BarcodeScannerOptions, type CameraProblem, type Guidance, type ScanPulse } from '../hooks/useBarcodeScanner.js';
 
-/**
- * SCAN SOURCE TYPE
- * ----------------
- * Physical input method that produced a scan event.
- * Declared here as the authoritative UI-layer definition.
- * Mirrors scan_source column in inventory_movements.
- */
-export type ScanSource = 'camera' | 'nfc' | 'usb' | 'bt' | 'manual';
+export type { CaptureOutcome } from '../hooks/useBarcodeScanner.js';
+export type { BarcodeType } from '../hooks/barcodeFrame.js';
+export type BarcodeScanSurfaceProps = BarcodeScannerOptions;
 
-export interface BarcodeScanSurfaceProps {
-  onScan: (value: string, source: ScanSource) => void;
-  enabled?: boolean;
-  hint?: string;
+const PROBLEMS: Record<CameraProblem, string> = {
+  denied: 'Camera access is off. Allow it in your browser settings, or type the code.',
+  no_camera: 'This phone has no camera we can use. Type the code.',
+  unsupported: 'This browser can’t use the camera here. Type the code.',
+  unavailable: 'The camera isn’t available. Close other camera apps, or type the code.',
+};
+
+const PULSE = {
+  '@keyframes sfScanPulse': { '0%': { opacity: 0.2 }, '35%': { opacity: 1 }, '65%': { opacity: 0.55 }, '100%': { opacity: 1 } },
+  animation: 'sfScanPulse 0.8s ease-out',
+  '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+};
+const GUIDANCE: Record<Guidance, string> = { aim: 'Aim at one barcode.', closer: 'Move closer or type.' };
+const CORNERS = [{ top: 0, left: 0, borderWidth: '3px 0 0 3px' }, { top: 0, right: 0, borderWidth: '3px 3px 0 0' },
+  { bottom: 0, left: 0, borderWidth: '0 0 3px 3px' }, { bottom: 0, right: 0, borderWidth: '0 3px 3px 0' }];
+const share = (part: number) => `${part * 100}%`;
+
+/** The scanning frame and its mark. Only what is inside it is searched, and only a barcode under the mark is read. */
+function ScanFrame() {
+  return (
+    <Box data-testid="scan-frame" aria-hidden="true" sx={{ position: 'absolute', pointerEvents: 'none', width: share(SCAN_FRAME.wide), height: share(SCAN_FRAME.tall),
+      left: share((1 - SCAN_FRAME.wide) / 2), top: share((1 - SCAN_FRAME.tall) / 2) }}>
+      {CORNERS.map((corner, index) => (
+        <Box key={index} sx={{ position: 'absolute', width: 24, height: 24, borderStyle: 'solid', borderColor: 'var(--ink)', ...corner }} />
+      ))}
+      <Box sx={{ position: 'absolute', top: '50%', left: '50%', width: 12, height: 12, transform: 'translate(-50%, -50%)', borderRadius: '50%',
+        bgcolor: 'var(--accent)', border: '2px solid var(--bg-2)' }} />
+    </Box>
+  );
 }
 
-export function BarcodeScanSurface({
-  onScan,
-  enabled = true,
-  hint = 'Point camera at barcode',
-}: BarcodeScanSurfaceProps) {
-  const {
-    videoRef,
-    isScanning,
-    torchSupported,
-    torchOn,
-    toggleTorch,
-    error,
-    restart,
-  } = useBarcodeScanner({
-    // Wrap to always tag camera as source — this surface owns camera identity
-    onScan: (value) => onScan(value, 'camera'),
-    enabled,
-  });
+/** Drawn in frame coordinates, cropped exactly as the video is. */
+function Pulse({ pulse }: { pulse: ScanPulse }) {
+  if (!pulse.box) {
+    return <Box key={pulse.id} data-testid="scan-pulse" data-shape="frame" aria-hidden="true"
+      sx={{ position: 'absolute', inset: 8, borderRadius: '10px', border: '4px solid var(--confirm-ink)', pointerEvents: 'none', ...PULSE }} />;
+  }
+  return (
+    <Box component="svg" key={pulse.id} data-testid="scan-pulse" data-shape="barcode" aria-hidden="true"
+      viewBox={`0 0 ${pulse.frame.width} ${pulse.frame.height}`} preserveAspectRatio="xMidYMid slice"
+      sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', ...PULSE }}>
+      <rect {...pulse.box} rx={12} fill="none" stroke="var(--confirm-ink)" strokeWidth={6} vectorEffect="non-scaling-stroke" />
+    </Box>
+  );
+}
+
+export function BarcodeScanSurface(options: BarcodeScanSurfaceProps) {
+  const { videoRef, isScanning, problem, restart, torchSupported, torchOn, toggleTorch, waiting, guidance, pulse } = useBarcodeScanner(options);
+  const message = !isScanning || problem ? '' : guidance ? GUIDANCE[guidance] : waiting ? 'Checking…' : '';
 
   return (
-    <Box
-      sx={{
-        position: 'relative',
-        width: '100%',
-        borderRadius: 3,
-        overflow: 'hidden',
-        bgcolor: 'black',
-        aspectRatio: '4/3',
-      }}
-    >
-      {/* CAMERA FEED */}
-      <video
-        ref={videoRef}
-        style={{
-          width: '100%',
-          height: '100%',
-          objectFit: 'cover',
-          display: 'block',
-        }}
-        muted
-        playsInline // critical for iOS Safari autoplay
-      />
-
-      {/* LOADING STATE */}
-      {!isScanning && !error && (
-        <Box
-          sx={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            bgcolor: 'rgba(0,0,0,0.7)',
-            gap: 2,
-          }}
-        >
-          <CircularProgress size={32} sx={{ color: 'white' }} />
-          <Typography variant="caption" sx={{ color: 'white' }}>
-            Starting camera...
-          </Typography>
+    <Box sx={{ position: 'relative', width: '100%', aspectRatio: '4 / 3', borderRadius: '12px', overflow: 'hidden', bgcolor: 'var(--bg-2)',
+      border: '1px solid var(--rule)' }}>
+      <Box component="video" ref={videoRef} aria-label="Camera view" muted playsInline
+        sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+      {!isScanning && !problem && (
+        <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
+          <CircularProgress size={28} aria-label="Starting camera" sx={{ color: 'var(--ink-3)' }} />
         </Box>
       )}
-
-      {/* DISABLED OVERLAY — between scans */}
-      {!enabled && isScanning && (
-        <Box
-          sx={{
-            position: 'absolute',
-            inset: 0,
-            bgcolor: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <CircularProgress size={28} sx={{ color: 'white' }} />
-        </Box>
+      {isScanning && !problem && <ScanFrame />}
+      {pulse && !problem && <Pulse pulse={pulse} />}
+      <Box role="status" sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, textAlign: 'center' }}>
+        {message && <Typography variant="body1" component="span" sx={{ display: 'block', py: 0.75, px: 1.5, bgcolor: 'var(--bg-2)', color: 'var(--ink)' }}>{message}</Typography>}
+      </Box>
+      {torchSupported && !problem && (
+        <IconButton aria-label="Torch" aria-pressed={torchOn} onClick={() => { void toggleTorch(); }}
+          sx={{ position: 'absolute', top: 8, right: 8, width: 44, height: 44, bgcolor: 'var(--bg-2)', color: torchOn ? 'var(--accent)' : 'var(--ink)' }}>
+          {torchOn ? <FlashlightOff size={20} aria-hidden="true" /> : <Flashlight size={20} aria-hidden="true" />}
+        </IconButton>
       )}
-
-      {/* TARGETING RETICLE */}
-      {isScanning && enabled && (
-        <Box
-          sx={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            pointerEvents: 'none',
-          }}
-        >
-          {/* Corner markers */}
-          {['topleft', 'topright', 'bottomleft', 'bottomright'].map((pos) => (
-            <Box
-              key={pos}
-              sx={{
-                position: 'absolute',
-                width: 28,
-                height: 28,
-                borderColor: 'white',
-                borderStyle: 'solid',
-                borderWidth: 0,
-                ...(pos === 'topleft' && {
-                  top: '25%', left: '15%',
-                  borderTopWidth: 3, borderLeftWidth: 3,
-                  borderTopLeftRadius: 4,
-                }),
-                ...(pos === 'topright' && {
-                  top: '25%', right: '15%',
-                  borderTopWidth: 3, borderRightWidth: 3,
-                  borderTopRightRadius: 4,
-                }),
-                ...(pos === 'bottomleft' && {
-                  bottom: '25%', left: '15%',
-                  borderBottomWidth: 3, borderLeftWidth: 3,
-                  borderBottomLeftRadius: 4,
-                }),
-                ...(pos === 'bottomright' && {
-                  bottom: '25%', right: '15%',
-                  borderBottomWidth: 3, borderRightWidth: 3,
-                  borderBottomRightRadius: 4,
-                }),
-              }}
-            />
-          ))}
-
-          {/* Scan line */}
-          <Box
-            sx={{
-              position: 'absolute',
-              left: '15%',
-              right: '15%',
-              height: 2,
-              bgcolor: 'rgba(255,255,255,0.6)',
-              boxShadow: '0 0 6px rgba(255,255,255,0.8)',
-            }}
-          />
-        </Box>
-      )}
-
-      {/* HINT TEXT */}
-      {isScanning && enabled && (
-        <Box
-          sx={{
-            position: 'absolute',
-            bottom: 0,
-            left: 0,
-            right: 0,
-            py: 1.5,
-            px: 2,
-            bgcolor: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-        >
-          <Typography variant="caption" sx={{ color: 'white' }}>
-            {hint}
-          </Typography>
-
-          {/* TORCH TOGGLE */}
-          {torchSupported && (
-            <IconButton
-              size="small"
-              onClick={toggleTorch}
-              sx={{ color: torchOn ? 'yellow' : 'white' }}
-            >
-              {torchOn ? <FlashlightOff size={18} /> : <Flashlight size={18} />}
-            </IconButton>
-          )}
-        </Box>
-      )}
-
-      {/* ERROR STATE */}
-      {error && (
-        <Box
-          sx={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            bgcolor: 'rgba(0,0,0,0.85)',
-            p: 3,
-            gap: 2,
-          }}
-        >
-          <Alert severity="error" sx={{ width: '100%' }}>
-            {error}
+      {problem && (
+        <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+          gap: 1.5, p: 2, bgcolor: 'var(--bg-2)' }}>
+          <Alert severity="warning" sx={{ bgcolor: 'var(--warning-ghost)', color: 'var(--ink)', border: '1px solid var(--warning-border)',
+            '& .MuiAlert-icon': { color: 'var(--warning-text)' } }}>
+            {PROBLEMS[problem]}
           </Alert>
-          <Button
-            variant="outlined"
-            size="small"
-            startIcon={<RefreshCw size={14} />}
-            onClick={restart}
-            sx={{ color: 'white', borderColor: 'white' }}
-          >
-            Retry
-          </Button>
+          <Button onClick={restart} sx={{ minHeight: 44, textTransform: 'none', color: 'var(--ink)' }}>Try again</Button>
         </Box>
       )}
     </Box>

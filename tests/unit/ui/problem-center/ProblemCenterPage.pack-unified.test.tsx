@@ -41,7 +41,7 @@ const OWNED = { problem_task_id: 'e1e704c4-37b2-4fce-9e17-5be86759e986', status:
 const UNRELATED = { ...OWNED, problem_task_id: '85656e11-3b38-4e33-b049-ee497a818d13', source: 'pick', recorded_source: 'pick',
   exception_type: 'short_pick', quantity: 2, sku: 'OTHER-1', variant_title: 'Blue Kettle', problem_bin_location: null };
 const S3 = {
-  exception_cycle_id: CYCLE, lasyncro_order_id: 'a89bbac4-f22b-4586-85da-c569320abb2e', external_order_id: '1796064603427162586',
+  exception_cycle_id: CYCLE, lasyncro_order_id: 'a89bbac4-f22b-4586-85da-c569320abb2e', external_order_id: '1796064603427162586', external_order_name: '#1796064603427162586',
   pick_batch_id: BATCH, raised_at: '2026-11-30T19:51:43Z', cancelled: false, claimed_problem_task_ids: [OWNED.problem_task_id],
   outbound_registrations: [{ registration_id: '326d40ac-3ba5-4cbc-8d20-9490dbb7e1a9', lasyncro_unit_id: 'LSU-992d44a0',
     problem_bin_location: 'CERT-PB-74314e', lasyncro_line_item_id: 'line-s3' }],

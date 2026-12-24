@@ -48,6 +48,7 @@ declare module 'shared-src/contracts/canonical-commerce' {
     referrerMedium: string | null;
     platform: CanonicalPlatform;
     platformOrderId: string;
+    platformOrderName: string | null;
   }
 }
 

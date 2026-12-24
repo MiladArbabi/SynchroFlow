@@ -59,7 +59,7 @@ test('maps REST orders/create shipping address and line items', () => {
   assert.equal(canonical.lineItems.length, 1);
 
   assert.deepEqual(canonical.lineItems[0], {
-    lineItemId: '45853735682418',
+    lineItemId: 'gid://shopify/LineItem/45853735682418',
     orderId: '17041162174834',
     productId: '14838669181298',
     variantId: '60837615501682',
@@ -67,10 +67,11 @@ test('maps REST orders/create shipping address and line items', () => {
     sku: 'sku-managed-1',
     quantity: 3,
     unitPrice: 598.45,
+    discountedTotal: null,
     totalPrice: null,
     estimatedUnitCost: null,
     platform: 'shopify',
-    platformLineItemId: '45853735682418',
+    platformLineItemId: 'gid://shopify/LineItem/45853735682418',
   });
 });
 

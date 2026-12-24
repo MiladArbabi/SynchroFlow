@@ -2,7 +2,7 @@
 
 Date: 2026-12-16
 Branch: feat/launch-readiness-l2
-Status: Release A deployed 2026-12-21 (`b87cb3954`); production acceptance in progress. Current obligations: see the 2026-12-22 reconciliation at the end.
+Status: Release A deployed 2026-12-21 (`b87cb3954`); production acceptance in progress. Current obligations: Release A, see the 2026-12-22 closure; Release B, see "Release B: certification readiness" at the end.
 
 ## 2026-12-17 owner release waiver
 
@@ -3807,8 +3807,8 @@ earlier issue covered AMD-2. Neither correction has been started.
 - **Financial truth:** net revenue is never derived from the order total.
   Creation-time totals are kept, because finance facts define gross revenue that
   way; current values are stored separately. Refreshing totals must not mark an
-  order as amended. **Not ratified:** how partly paid, refunded or voided orders
-  count in paid-revenue metrics. The owner decides before AMD-2 implementation.
+  order as amended. How partly paid, refunded or voided orders
+  count in paid-revenue metrics was ratified on 2026-12-23 (AMD-2 section below).
 - **Failure isolation:** invalid or conflicting line identity is recorded as a failed
   event for that shop while others continue. Temporary or unknown database errors
   still stop and retry.
@@ -3849,9 +3849,10 @@ Shopify app configuration.
 
 **Next executable action:** superseded by the privacy investigation below.
 
-## Owner-ratified roadmap (2026-12-22, latest revision)
+## Owner-ratified roadmap (2026-12-22, latest revision; items 5 to 8 amended 2026-12-24)
 
-This sequence replaces the earlier orders of the same day.
+This sequence replaces the earlier orders of the same day. Item 5 carries the owner's later
+Release B amendments, also ratified 2026-12-22.
 
 1. Governance consolidation (committed `e199bfe05`, in PR #1389).
 2. CI/CD Milestone A (committed `43b5a4296`, in PR #1389; accepted in hosted runs and frozen).
@@ -3862,9 +3863,40 @@ This sequence replaces the earlier orders of the same day.
    2026-12-22): one merge, exact-SHA certification, then production deployment.
 4. Benchmarking and housekeeping, including Release A and A.1 closure and the first
    `RELEASE-OPT-01` assessment.
-5. Release B (frozen): D1, D2, D4, D5, D6, AMD-1 (GH-1387), AMD-2 (GH-1388).
-6. Release C.
-7. Shopify App Store submission.
+5. Release B, in this order (amended; replaces the frozen D1, D2, D4, D5, D6, AMD-1, AMD-2 list):
+   AMD-1 (GH-1387) → D6 → AMD-2 (GH-1388) → Shopify order names → confirmed order and approval blockers → D1, D2, D4 →
+   essential smartphone functionality → certification and release. Candidates for the blockers are in
+   [the scope proposal](release-b-scope-proposal.md); only confirmed ones enter Release B.
+   Deferred: D5, non-material defects, activation instrumentation and CI/CD Milestone B.
+   A new finding is assessed for materiality and Shopify App Review blocking; non-blocking findings are
+   logged and deferred, and scope expansion needs owner approval.
+   GH-1024 is not a confirmed blocker; a controlled paid-draft webhook acceptance is mandatory before Release B
+   certification (owner, 2026-12-23; see "Release B: GH-1024 paid draft orders").
+   GH-1234 is a confirmed blocker, corrected 2026-12-23 and frozen pending independent review
+   (see "Release B: GH-1234 line-level shortage approval").
+
+   **Identity requirements across Release B (owner-ratified 2026-12-22).** Correct material inconsistencies
+   only; log and defer cosmetic ones.
+
+   | Requirement | Where it is met |
+   |---|---|
+   | Inbound: every Shopify order, line, refund and fulfilment is stored and matched by one canonical identity | AMD-1 |
+   | Outbound: audit that every identity LaSyncro sends to Shopify, and every change it makes there, targets the right shop, order, line, fulfilment and inventory item, once | Audit within D6 and AMD-2 |
+   | Merchant-facing Shopify order name, with the shop's own prefix or suffix, shown consistently, searchable and tenant-isolated on desktop, smartphone, reports, exports and notifications | Its own package after AMD-2 (owner, 2026-12-22): persistence, backfill of existing orders, search and consistent display |
+   | Live verification in both directions, Shopify to LaSyncro and LaSyncro to Shopify | Release D (was Release C until 2026-12-24) |
+
+   Known at ratification: no migration defines a column for the Shopify order name, and the canonical order mapper
+   does not read it. Order screens show the long numeric Shopify order ID.
+
+   **Boundary (owner-ratified 2026-12-24).** Release B is the current engineering scope plus the smartphone foundations.
+   Smartphone merchant entry stays closed in this release.
+6. **Release C** (owner-ratified 2026-12-24): Isometric Map and Floor Plan UX refinement, exclusively.
+7. **Release D** (owner-ratified 2026-12-24): customer-led feature viability; every earlier Release C obligation except map
+   refinement; printer connectivity; physical smartphone acceptance (GH-1392; deferred from Release B, **not waived**); and final
+   launch readiness. "Release C" in text written before 2026-12-24, here and in the scope proposal, now means Release D.
+8. Shopify App Store submission.
+
+GTM strategy is outside this pre-launch roadmap (owner, 2026-12-24).
 
 CI/CD Milestone B is **not required for Shopify App Review** and is deferred until after the App Store
 launch (owner amendment 2026-12-22); its scope and evidence stay in GH-1347. Milestone A release
@@ -4151,3 +4183,2209 @@ and push to PR #1389. Release B and CI/CD Milestone B remain frozen.
 **Historical erasures** stay unauthorized until shop 59's genuine erasure is verified and accepted, the
 evidence is encrypted off the machine, the external erasure register exists and each shop has its own
 manifest and owner authorization. Order: 24, then 14, then 15.
+
+## L2 — Release A closure (2026-12-22)
+
+**Status: ENGINEERING RELEASE COMPLETE; PRODUCTION ACCEPTANCE OPEN.** Release A is not closed.
+
+- **Released:** `5dc58dd854b6b924c36a6c282addc4ea5f5217aa` (PR #1389). Certification 51128558933 and
+  Fly Deploy 51133409723 passed; migration 0284 applied on PostgreSQL 17.2.
+- **Verified 18:43 UTC:** both machines report that revision; backend and app health are OK; the alert
+  address in both runtimes matches `contact@lasyncro.com`; inventory unchanged (no privacy request or
+  erasure). **Alert delivery is not verified:** nothing has escalated.
+- **CI/CD:** certification 17.9 minutes against 41.8. Full table and the `RELEASE-OPT-01` assessment:
+  GH-1347. GH-1282 closed.
+- **Help:** published connection, billing and team articles already describe reinstall, trial and account
+  deletion; Release A.1 changes no merchant control, so no change. The billing article states that usage
+  above plan volume is billed, which is not true until Release B D4. L1 Help stays in GH-1369.
+- **Housekeeping:** the disposable retry branch is already gone. Worktrees, branches and containers were
+  left in place; other workstreams own them.
+- **Shop 59, owner decision 2026-12-24:** production erasure accepted on Fly 887. Genuine
+  `shop/redact` at 13:25:05 UTC, one matched erasure, zero residual rows across 167 tables,
+  credentials and sessions fenced, 11 write fences enabled, isolation verified within IDs 1–64.
+  Disposable acceptance shop. Reinstallation is waived and unauthorized. Carrier erasure is
+  `NOT_APPLICABLE` (owner confirms no purchases, zero external label references).
+- **External closure remains open** (`ESCALATED / EXTERNAL_ERASURE_OUTSTANDING`). Restricted
+  case SF-59-20261224 records the original period and preliminary retained identifier review.
+  Confirm inbox delivery of the recorded send, full Fly log coverage and drain absence, founder
+  review of retention basis and expiry, and independent encrypted evidence preservation. Recheck
+  backups after 2026-12-28 21:50:29 UTC. Require a listing with no pre-erasure snapshots and
+  all four evidence entries before founder completion. See the Shopify privacy decision contract.
+- **Open acceptance:** shop 64 privacy re-read, reminders, expiry and paid billing; CR-4, CR-6
+  and rejected-credential dispositions; off-machine evidence copy and external erasure register;
+  live team case C8 (L4). Historical shops 24, 14 and 15 retain all separate authorization gates.
+- **Blocking Release B:** none of the dated checks blocks audit, design or local implementation. A failed
+  shop 59 erasure or a failed trial expiry would take priority. Release B's billing acceptance on shop 64
+  must wait for the trial to expire after 2027-01-02.
+
+**Next executable action:** superseded. The owner ratified the amended Release B roadmap on 2026-12-22
+(see Owner-ratified roadmap, item 5); AMD-1 is authorized first.
+
+## L2 — Release B: AMD-1 implementation (2026-12-22)
+
+**Status: IMPLEMENTED AND LOCALLY VERIFIED; uncommitted; independent review outstanding.** GH-1387.
+Branch `feat/release-b` from deployed main `5dc58dd854b6b924c36a6c282addc4ea5f5217aa`. The correction itself needs no
+migration; fulfilment recovery below adds 0285. No production write, provider call or deployment. #1011 untouched.
+
+- **Correction:** one normalizer (`services/mappers/shopifyLineItemId.ts`), applied at the canonical
+  mapper and at every matcher, so stored numeric rows work without repair. Intake backfill matches the
+  line, not the variant. A refund sums lines that share a revenue unit. Invalid, missing, repeated or
+  already-held line IDs raise the existing contract error and are quarantined.
+- **Evidence (`SIMULATED_TEST`):** RED 20 of 21 before the fix; new suite
+  `order-line-identity-amd1.test.ts` and 17 neighbouring integration suites pass on disposable
+  PostgreSQL; amendment planner unit tests 14/14; backend `tsc` 0 errors. In the DB-free contract
+  project one GH-1131-B process-tree test failed once in a full run and passed with its file alone.
+  The full integration suite and CI were not run.
+- **Fixture corrections:** made-up or missing line IDs in two lifecycle suites became numeric IDs;
+  assertions unchanged.
+- **Review:** `SAME_SESSION_VERIFY` only. Inventory and financial truth require a separate independent
+  review before certification (REVIEW-01).
+- **Logged, not blocking App Review:** a quarantined order is recorded for operators only and a repeated
+  sync does not re-create its event, so recovery needs a rebuild. It takes malformed provider data to
+  occur. The GH-1131-B failure is classified below.
+
+### AMD-1 recovery operation (2026-12-22)
+
+**Status: all recovery (numeric lines, duplicated lines, refund lines, unmapped fulfilments) BUILT AND LOCALLY
+VERIFIED; uncommitted; independent review outstanding.** Never run on production; #1011 untouched.
+
+- **Operation:** `npm run repair:shopify-line-identity` (`apps/backend`), service
+  `services/shopify/shopifyLineIdentityRepair.service.ts`. Scopes `lines`, `refunds` and `fulfillments` each
+  have their own dry run. Execution needs named orders, the dry run's plan digest and `--confirm=GH-1387`.
+  It takes the order lock that batch release takes, re-plans, and rolls back every named order if one is
+  blocked or the plan changed.
+- **Reused:** the shared line normalizer, amendment planner and evidence, Shopify collectors and credential
+  fences, and the `orders/canonical_data_repaired` event as audit record (it holds the removed row's values;
+  its handler changes no data). Refund-line arithmetic moved to `refundLineRecord.ts`, shared with the webhook handler.
+- **Rules:** a numeric ID changes in place, also during picking. A duplicate merges into the older row only when
+  Shopify confirms quantity and amount, the order is not in the warehouse, no table references the duplicate
+  (read from the database catalog) and Shopify has not changed since the recorded amendment. A refund line is
+  added only when Shopify's agreement for that refund shows the same lines, units and amounts. No inventory
+  movement, reservation, revenue unit or return job is written; a line repair that would move net revenue aborts.
+- **Line and refund evidence (`SIMULATED_TEST`, disposable PostgreSQL, provider mocked):**
+  `order-line-identity-repair-amd1.test.ts` 24/24 (recovery, replay, concurrency, ambiguity, active picking,
+  rollback, tenant isolation, inventory and revenue preservation); 15 other affected integration suites pass; backend
+  `tsc` 0 errors; test ownership check passes; contract project 1970/1971 (GH-1131-B below).
+- **Fulfilment recovery (owner-approved, GH-1387 amended):** 0238 made the link immutable for every role, so
+  additive migration `20270109120000_0285_shopify_fulfillment_link_recovery.ts` permits NULL to one line only. The
+  trigger requires the table owner's context, no other change in the row, and that the target is the single line of the
+  same order and shop with the row's Shopify line ID. `sf_app` reaches it only through the definer function
+  `link_unmapped_shopify_fulfillment()`, which needs the repair's audit event for that exact row and line from the
+  same transaction and takes the order lock. `sf_app` gets no column privilege. DOWN restores the deployed guard
+  (corrected 2026-12-23, see "Release B: migration 0285 keeps shop erasure").
+  The command also requires Shopify to show the line on the order with enough units.
+- **Fulfilment evidence (`SIMULATED_TEST`):** `order-fulfillment-link-repair-amd1.test.ts` 18/18 (24/24 with the convergence tests below); 15 of its
+  first 16 cases failed before the migration. It covers permitted recovery, unauthorized change, other order or tenant, ambiguity,
+  concurrency, replay, later cancellation, migration UP/DOWN, a non-superuser table owner, and
+  `npm run repair:shopify-line-identity` as its own process for all three scopes with Shopify answered locally. That
+  run found that the npm script could not start under `ts-node`; it now runs the compiled backend.
+  With it, 17 affected suites pass together: 298/298 (identity, repair, amendments, ledger 033, packed 029, labels,
+  dispatch, intake, quarantine, privacy); backend `tsc` 0 errors; contract project 1970/1971 (GH-1131-B).
+- **Unexplained single failure:** in the first of two combined runs `order-intake-classification` case B3 failed with
+  no error message; it passed in the two later runs. Cause not established; recheck in CI.
+- **Link only; stock, demand and status do not follow by themselves.** Order status, fulfilled quantity and stock stay
+  unchanged at recovery (an edited order's demand is corrected at once). The operator alert for the unmapped line stays open.
+- **Convergence without a new Shopify event (assessed 2026-12-22, `SIMULATED_TEST`):** possible by projecting the
+  fulfilment's own recorded `orders/fulfilled` event again through the existing engine. Six tests in the fulfilment
+  suite show stock removed exactly once and demand and status correct after one, repeated and concurrent replays, for
+  partial and complete orders, a race with the live event, picked and reserved units, and a later cancellation. A fulfilment
+  older than any matching stock raises the existing conflict instead of guessing.
+  - **No safe production path calls it today.** Shopify redelivery of the same webhook is deduplicated; reconciliation does not
+    read the fulfilment ledger; the repair's audit event changes no data; `rebuild` truncates projections for every shop.
+  - **Stock can be deducted twice after a recount**, with or without AMD-1 (probe: 125, recount 124, replay 123, no conflict).
+    Convergence and this defect are one correction, moved into D6 (owner, 2026-12-22; see the D6 section). Until it is
+    in place, do not run fulfilment recovery in production.
+- **Limit:** a duplicated order that is edited in Shopify again before its repair is refused
+  (`SHOPIFY_CHANGE_NOT_RECORDED`), and the duplicate also stops that edit from syncing. Recheck #1011 by dry run.
+- **GH-1131-B: demonstrated development-environment flake (owner, 2026-12-22); no correction now.** `kill EPERM` in the
+  development-only compiler supervisor. macOS returns EPERM when a process group holds only dead, unreaped processes. Reproduced in 1 of 20
+  idle and 5 of 64 loaded runs; in a direct probe 7 of 120 second kills returned EPERM and no process survived.
+  Not product code and not touched by AMD-1.
+- **Pre-existing failures, confirmed on clean deployed main `5dc58dd85`:** `returns-schema-drift-01` (1; expects one
+  repair migration, two exist), `problem-center-physical-resolution-safety-1202` (1) and
+  `problem-center-resolution-safety-gh1238` (56), both from fixture locations rejected as `LOCATION_WAREHOUSE_INVALID`.
+  A clean clone gave the same 58 failing and 22 passing tests, name for name. Not caused by AMD-1; not changed.
+  **Problem Center safety suites corrected (owner-authorized 2026-12-22): 69/69 pass.** Fixture changes only: the second warehouse is
+  active, because 0251 refuses locations in an inactive one, and a short pick with found units sends the product scan now
+  required. No assertion changed. Both suites are registered in the existing group "Run Stow location capacity S1 and Problem
+  Bin integration" (job `regression-receiving`); its six suites pass together locally, 163/163. GH-1202 is still open.
+  **Deferred, not material (owner):** the returns test counts migration 0186's comment, which quotes 0165's marker, as a second repair.
+- **CI (owner-authorized 2026-12-22):** the three AMD-1 suites are registered in the existing group "Run SMB merchant stress
+  regressions" (job `regression-fulfilment`), which already owns the order amendment suites. The group's 14
+  integration suites ran together locally by exact file and passed; the CI registry contract tests pass. GitHub CI has not run.
+- **For the independent inventory and financial review:** merge eligibility and adopted values (`planMerge`),
+  catalog reference check (`operationalReferences`), refund confirmation (`confirmedByShopify`), refundable
+  limit, in-place change during picking, and the shared refund arithmetic. For fulfilments: migration 0285 (trigger,
+  definer function, audit check, DOWN), `planFulfillments`, and the convergence decision above.
+  0285 boundary to review: the database proves the link is the row's one correct line and that a matching audit event exists in
+  the same transaction; it cannot prove the repair command wrote that event. Other `sf_app` code could forge it, but could only
+  set an empty link to its correct line.
+  This review is consolidated after D6 and AMD-2 (owner, 2026-12-22). Same-session verification only.
+
+## L2 — Release B: D6 audit and regression contract (2026-12-22)
+
+**State: audit complete; the correction was approved with amendments and is implemented locally, see "D6 correction" below.** This section
+records the audit as it stood before the correction. Risk tier: high (stock truth, concurrency). Issue: GH-1391; GH-1387 and GH-1377 are related.
+
+### Findings
+
+| # | Finding | Evidence | Blocks Shopify submission (agent assessment) |
+|---|---|---|---|
+| 1 | Every `orders/fulfilled` delivery fails. Shopify sends the order; the handler requires a fulfilment with `order_id` and throws `FULFILLMENT_INVALID_PAYLOAD` | Signed delivery through the real route returns 500 | Yes: a webhook the app subscribes to always fails |
+| 2 | Fulfilment webhook logging must be reduced to sanitized diagnostics | Same route, captured output | Treat as yes |
+| 3 | A fulfilment processed after the stock was counted, corrected or written off is deducted again, silently | Six cases, one with the two transactions overlapping | No, but material: wrong stock |
+| 4 | A fulfilment that LaSyncro raises for review is raised again by each later Shopify update of it | Two bins, one update: two reviews | No; fixed by the same rule |
+| 5 | Such a review cannot be completed. Problem Center allows no action on it, nothing calls the function that requests its count, and while it is open every stock correction for that product is refused (`RECOUNT_CUSTODY_ACTIVE_PROBLEM`) | Real count and commit services; source search | No, but material: a dead end, and the correction for 3 depends on it |
+| 6 | After an AMD-1 fulfilment repair, order status, demand and stock stay wrong | Repair, then processing of everything it recorded | No; blocks using the repair |
+
+Finding 5 was hidden: `fulfillment-reconciliation-conflict.test.ts` is not in CI, and its three tests of this route stop at
+`RECOUNT_OPERATION_IDENTITY_REQUIRED`, a later rule their setup does not meet. Correct and register it with D6.
+Finding 1 proves a cause of failed deliveries. It does not prove that all 63 failures Shopify reported were `orders/fulfilled`.
+
+### Regression contract
+
+`tests/integration/shopify/order-fulfillment-webhook-d6.test.ts`: 18 tests, 14 failing for the causes above, 4 controls passing.
+Evidence class `SIMULATED_TEST`: signed ingress, real projection and real recount services on a disposable database. The write-off case
+inserts its movement directly, and events are projected directly, not by the polling worker. **Not registered in CI while it fails**;
+register it with the correction.
+
+Four facts stay separate: what Shopify fulfilled (status), what is left to pick (demand), what is on the shelf (stock), and what
+was recorded (movements, never rewritten). Status and demand always follow Shopify. Only stock waits for a person when a count or
+correction of the same product and bin is dated after the fulfilment. The count is not assumed to include the fulfilment, nor to exclude it.
+
+### Outbound audit
+
+LaSyncro makes one fulfilment change in Shopify, `fulfillmentCreateV2`. No fulfilment cancellation, tracking update, order or refund
+change exists. No defect was shown in shop, order, line or quantity targeting:
+
+- the shop's own credential; exact line quantities compared with Shopify's open fulfilment orders, and any difference or incomplete page refused;
+- one active attempt per order, stored with the shipment; an unknown outcome is never sent again without evidence or owner authorization;
+- numeric and GID line IDs both resolve, so AMD-1 lines work;
+- Shopify reporting our shipment before its result is recorded removes nothing more (control test).
+
+Logged, not blocking: `fulfillmentCreateV2` is deprecated but still listed in the pinned 2026-04 version; replace it with
+`fulfillmentCreate` before a version that drops it. Whether a Shopify Shipping label also creates a fulfilment is undocumented and
+needs live verification (Release C). Inventory changes were listed, not re-audited: opening cutover, recovery and recount publishing.
+A recount that already included an unprocessed fulfilment would also publish that unit to Shopify. **Corrected 2026-12-22:** the audit called
+that worker opt-in. It is not: it always starts (`bootstrap/workers.ts`). The D6 correction covers it.
+
+### Proposed correction (approved with amendments; the amended rules are in "D6 correction")
+
+1. **Webhook.** `orders/fulfilled` gets its own handling: a valid order is accepted and recorded, and changes nothing, because
+   `fulfillments/create` and `fulfillments/update` carry the per-line truth. Unidentifiable payloads stay refused. Remove payload logging.
+2. **One stock rule in the shared removal service.** Lock the stock row, then compare the fulfilment's creation time with later counts,
+   corrections and write-offs of that product and bin. If there is one: no deduction, the order's reservation ends, one review is raised.
+   Units already under review, or settled by its count, are neither deducted nor raised again.
+3. **A review can be completed.** A count of its bins is accepted while the review is open, and committing it closes the review.
+4. **AMD-1 convergence.** The repair appends one copy of the recorded event in the link's transaction, with a fixed identity; the normal
+   worker applies it under rule 2. AMD-1 tests that expect no new event after a repair change with it.
+
+No migration, new table, worker or screen. Rejected: subtracting only when the count "looks" as if it missed the unit (a guess); dropping the
+`orders/fulfilled` subscription alone (existing shops keep theirs); creating fulfilments from the order payload (duplicates another topic).
+
+Limits: a unit that left the shelf before Shopify recorded its fulfilment, and was counted in between, is still deducted twice. A review
+with no candidate bin stays open, but no longer blocks corrections. If stock moved to another bin after the fulfilment, the total is
+right and the bin is not; logged, existing behaviour.
+
+**Independent review stays outstanding**, consolidated after D6 and AMD-2, with all AMD-1 obligations including migration 0285's boundary.
+
+## L2 — Release B: D6 correction (2026-12-22)
+
+**State: implemented and verified locally, uncommitted. Not deployed.** Approved by the owner with amendments. Issue GH-1391. No migration.
+Evidence class `SAME_SESSION_VERIFY` / `SIMULATED_TEST`. Independent review (REVIEW-01) is outstanding.
+
+### What changed
+
+1. **Webhook.** `orders/fulfilled` is accepted and derives nothing from the order. A fulfilment inside it that LaSyncro has not recorded is
+   ingested as its own topic would have been, so a missed `fulfillments/create` is covered. All three topics are registered and repaired as
+   one required set. Shopify documents `fulfillments/create` for every fulfilment created. Fulfilment logs carry identifiers and shape only.
+2. **One stock rule** (`removeFulfilledUnits`, evidence in `fulfillmentStockEvidence.service.ts`) for ordinary, late, concurrent and recovered
+   fulfilments. The remainder of a line goes to one review, and nothing is deducted, when its bin was counted after Shopify created the
+   fulfilment (committed or not, whatever it found), or when units of the product went missing while the order was open. Counts in progress
+   are locked first. Each missing unit is explained by one review only. One undecided line no longer undoes the others.
+3. **Withheld stock.** A review holds its units through an ordinary ledger reservation, so ending the order's own reservation does not offer them.
+4. **Reviews can be completed.** Any committed count of all bins concerned, taken after the review was raised, settles it. A review without a
+   bin is settled by counting the product where it is recorded, or in any bin through `discovered_variant_ids` on the existing create-count
+   endpoint. Reviews no longer block the correction they ask for. Other incidents still do (tested).
+5. **AMD-1 convergence.** The repair records each linked, successful fulfilment once more, without recipient data, in the link's transaction.
+   The existing worker projects it under rule 2.
+6. **Recount publishing.** See below.
+
+### Outbound inventory changes
+
+| Change | Direction | Can it repeat a reduction Shopify made for an order? |
+|---|---|---|
+| Stow (`shopifyInventorySync`) | adds only | No |
+| Recovery (`shopifyRecoveryInventorySync`) | +1 only | No |
+| Opening cutover (`openingInventoryCutover*`) | sets the opening quantity, or adds | Not a reduction path for later orders; its own baseline contract applies |
+| Recount correction (`shopifyRecountCorrectionSync`) | signed | **It could. Now prevented for every order LaSyncro knows** |
+
+*Superseded in part 2026-12-23: a later fulfilment of the same line could still be deducted twice, and held corrections had no ending. See "Release B: D6 review settlement".*
+
+A recount reduction is held at commit while the product has an open review. Otherwise it waits while an order placed before the count is
+neither picked nor settled, or an order event is received but not projected; it is never sent once such an order ends in a review. This is
+checked at claim and again before dispatch. An interrupted dispatch still repeats only its own identical request.
+
+### Verification
+
+- `order-fulfillment-webhook-d6.test.ts`: 30/30 (14 of the original 18 failed before the correction). New: a missed create, withheld and
+  released stock, loss while the order was open, counted but uncommitted, one undecided line of two, simultaneous deliveries, cancelled and
+  fulfilled again, no known bin (through the API), another incident still blocking, one of two bins counted, the opening baseline, and the
+  AMD-1 repair through `processNextProjectionEventOnce` with concurrent replay.
+- `shopify-recount-correction-dispatch-rc04.test.ts`: 30/30, five new. `fulfillment-reconciliation-conflict.test.ts` passes, its three stale tests included.
+- 41 affected integration suites pass on disposable databases, among them all AMD-1, amendment, Problem Center, Problem Bin and recount suites run.
+- **Six failures remain, the same six on a clean copy of deployed main `5dc58dd85`:** `recount-reassignment` (3),
+  `cancellation-unwind-pick-concurrency-r0-1` PS2, `recount-enqueue-ordering`, `problem-bin-registration-concurrency` (assigned-stow case).
+  Not caused by D6; not changed. The last one leaves a transaction open, which made a later suite in the same run hang; that suite passes alone.
+- Found while rereading the finished rule, with a failing test first: units fulfilled before the opening baseline were counted again by
+  the line's next fulfilment. They are now left out.
+- Contract tests 1971/1971; backend `tsc` 0 errors; `test:config` UNOWNED=0, MULTI_OWNED=0.
+- **CI:** the D6 suite, the reconciliation-conflict suite and the physical-removal temporal contract are registered in the existing group "Run SMB
+  merchant stress regressions" (job `regression-fulfilment`). Selection checked by listing; GitHub CI has not run.
+- Run method: shards at the same time in the harness's own runner, each through `scripts/with-test-db.js` with its own database. The per-shard
+  "no other test database" check then sees the sibling shards and reports a cleanup error; zero databases remained after every run.
+
+### Changed expectations (deviations from the audit's tests)
+
+- "A count made before the fulfilment does not stop its deduction" used a count that found a unit missing while the order was open. Under
+  amendment 3 that is doubtful, so it is now a review. The control uses a count that found every unit, and a second control covers a loss before the order.
+- Cases with an open review expect one withheld unit (`reserved: 1`), not zero.
+- AMD-1 repair tests: the added event is asserted, and excluded from "nothing else changed".
+- `fulfillment-reconciliation-conflict.test.ts`: operation identity added, a clean count precedes corrections (RC04 rule), and variances are
+  read from the recorded lines because the counting API no longer returns them.
+
+### Limits
+
+- A reduction for an order LaSyncro has never received cannot be recognised before it is published.
+- A held or waiting reduction may also withhold a genuine loss. It stays visible; long-open orders delay it.
+- A write-off or missing unit makes the next external fulfilment of that product a review, even when the two are unrelated.
+- A bin with unlabelled stock that no clean count ever verified still refuses corrections (existing RC04 rule), so a review there closes only
+  when the count matches the record. Counting a product in a bin with no record of it has no screen yet, only the endpoint.
+- If a fulfilment is cancelled and made again, both reviews withhold a unit until counted.
+
+**Independent review stays outstanding**, consolidated after D6 and AMD-2, with all AMD-1 obligations including migration 0285's boundary.
+
+## L2 — Release B: AMD-2 financial integrity (2026-12-23)
+
+**State: implemented and verified locally; not committed. Independent review outstanding.** Issue GH-1388.
+
+### Ratified contract
+
+**Ratified by the owner 2026-12-23** after the AMD-2 audit, with amendments. It replaces "Open owner decision: paid-revenue rule" in GH-1388.
+
+1. Shopify is the authority. LaSyncro stores its figures and does not calculate its own.
+2. Six figures stay distinct: current order value, collected payments, successful refunds, net collected payments, outstanding balance and net merchandise revenue. None stands in for another.
+3. Creation-time totals are never changed.
+4. Shopify's payment status is stored as Shopify states it. Authorized money is not collected.
+5. Figures refresh on every accepted order update, payment event and sync, including after packing starts. Stale or inconsistent figures are refused and the last good ones kept.
+6. A financial refresh never marks an order as amended and never changes lines, stock, batches or fulfilment.
+7. Existing operational fulfilment eligibility is preserved.
+8. Outstanding payments and revenue exposed to operational delays are separate figures.
+9. ~~Paid revenue is the lower of net merchandise revenue and net collected payments. A refund that names no line lowers it only through that cap.~~
+   **Superseded by the owner 2026-12-23**, see "Bounded correction" below.
+10. A refund's amount is the money returned by its successful transactions, tax and shipping included.
+11. Discounts and same-variant lines are corrected at their source, with demand and inventory regression coverage.
+12. Historical recovery is dry-run-first. No production execution, and Shopify test order 1011 is untouched.
+
+**Shopify's received-payment semantics (Admin GraphQL 2026-04 and Help, read 2026-12-23).** `totalReceivedSet` is "the total amount received from the customer before returns". An AUTHORIZATION reserves an amount and "Money does not change hands until the authorization is captured". `totalCapturableSet` holds uncaptured authorizations separately. No page states in one sentence that received excludes them, so the writer also refuses figures that report money held on an authorized, expired or voided order.
+
+### What changed
+
+1. **Migration 0286** (additive). `orders` gets Shopify's payment status, present total, subtotal and tax, received, refunded and outstanding money, and
+   their source time. `refund_executions` gets returned and pending money. A database check refuses impossible combinations. `payment_state` keeps
+   its one meaning, "was paid", so every fulfilment eligibility query is unchanged.
+2. **One writer** (`shopifyOrderFinancials.service.ts`), called by order updates, `orders/create`, `orders/paid` and sync. It ignores older figures. It
+   refuses, and logs by reason only, a wrong currency, malformed money, a net payment that does not add up, more refunded than received, an unknown
+   status, and money held on an authorized, expired or voided order. A refusal never stops the operational part of the update.
+3. **Sync** reads the same figures in a separate query and also refreshes orders it already knows. If that query fails, orders still sync.
+4. **Refunds** (`refundMoney`) record successful transactions, tax and shipping included. A pending refund counts zero until Shopify's order total includes
+   it. Without transactions, the refund's lines are used as before.
+5. **Discounts.** A line is worth its price less every discount allocated to it, for webhook and synced orders. The revenue view returns the exact line
+   total when the unit price is only its rounding. Rows without such a difference keep their value (tested against both view definitions).
+6. **Same variant on several lines** is one revenue unit with all quantities and totals, so demand and the sale movement count every unit.
+7. **Metrics.** Paid revenue (operational snapshot and "Revenue today") follows rule 9 per order. The daily figure is also recomputed with the shop
+   snapshot, and a day left without paid orders returns to zero. `at_risk_revenue` keeps its name and is what customers still owe, cancelled orders
+   excluded. Operational exposure stays in `blocked_revenue` and the SLA figure; the "waiting over 72 hours" insight now uses the SLA figure.
+8. **Present values shown** on the order page and list, order, finance and outbound exports, search, customers, blocked, shipped and address-resolution lists,
+   Pack, dispatch, scan results, the invoice, SLA value and alerts. **Kept at creation value:** finance facts, order facts, the daily brief.
+9. **Recovery** (`npm run repair:shopify-order-financials`, confirmation GH-1388). Dry run by default. Execution needs named orders and the digest of an
+   unchanged plan. It restores figures, refund money, discounted line prices and same-variant units. A change of demand after work started is blocked,
+   and a sale movement that counted too few units is only reported. **Not executed anywhere outside tests.**
+
+### Decisions made during implementation (for the reviewer)
+
+- A shop's unpaid orders now read `pending` or `authorized`, Shopify's words, once figures arrive. The export filter `unpaid` includes them.
+- A newer webhook that states a status without collected money leaves the collected figures unknown until the next update. A `paid` order then counts
+  its net merchandise revenue; any other status counts zero.
+- Existing behaviour, unchanged: each accepted update of an order nobody has worked on records a revision, because the revision fingerprint includes
+  Shopify's update time. The financial writer adds none.
+- Orders are created from three sources: the webhook, sync, and the order fetched when a fulfilment arrives before its order. All three read line
+  discounts; the last two queries had not asked for them.
+
+### Verification (local, 2026-12-23; `SAME_SESSION_VERIFY`, simulated Shopify)
+
+| Check | Result |
+|---|---|
+| AMD-2 suite before implementation | 20 failed, 7 passed |
+| AMD-2 suite, final code | **71/71**, including migration 0286 up, down and view comparison |
+| AMD-1, D6, amendment and pulse suites | 172/172, before the last discount change. D6 webhook and AMD-1 line identity rerun after it: passed |
+| 93 affected integration suites and the outbound export contract | 80 pass. **14 fail with exactly the same tests on deployed main** (`5dc58dd85`); none fails only here |
+| Contract tests, backend typecheck, test ownership | 1971/1971, 0 errors, UNOWNED=0 and MULTI_OWNED=0 |
+
+- **The 14 suites failing on main too:** `opening-balance-physical-capacity-1145a`, `stock-protection-monitoring-evidence`, `first-entry-readiness`, `sla-treatment`,
+  `returns-schema-drift-01`, `catalog-lifecycle-gh1262`, `sourcing-targeted-contract`, `sourcing-worklist-contract`, `cancellation-unwind-pick-concurrency-r0-1`,
+  `live-activity-spatial-truth-c2e`, `pack-commercial-b1-claim-race`, `pack-gate-1086`, `pick-exception-allocation-1049`, `release-regression-completion`.
+  The two sourcing suites passed in main's CI run 51128558933, so their local failure has a local cause that was not identified.
+- **CI registration:** the AMD-2 suite is in "Run SMB merchant stress regressions" (job `regression-fulfilment`), checked by listing. GitHub CI has not run.
+- **Test changes:** the F4 isolating case now arranges Shopify's status instead of `payment_state`. Four new tests were corrected while being written, after wrong
+  assumptions of mine. No existing suite was changed for AMD-2.
+
+### Findings outside AMD-2 (reported, not changed)
+
+- **CI blocker, from D6:** 33 tests in `tests/unit/backend/workers/registered-worker-lifecycle.test.ts` fail because its database mock lacks `orderByRaw`, which D6
+  added in `shopifyRecountCorrectionSync.service.ts`. CI runs this file. D6's report missed it.
+- **Two script tests outside CI:** `test:shopify-canonical-repair` and `test:shopify-canonical-rest` each fail one case. Both expect line IDs in the format AMD-1 replaced;
+  the second also lacks AMD-2's new `discountedTotal` field.
+
+### Limits
+
+- Orders and refunds from before AMD-2 keep their old values until an update, a sync (order figures only) or recovery. A rebuild from events restores only what events carry.
+- That `totalReceivedSet` excludes authorizations is inferred from Shopify's definitions. The writer refuses held money on an authorized order in case it does not.
+- Sync reads at most 20 lines per order (existing). Tax-inclusive prices are untested. The customer privacy export does not include the new columns.
+
+### Recovery (needs separate production authorization; order 1011 last)
+
+Dry run: `npm run repair:shopify-order-financials`. Execution adds `--apply --order-ids=… --plan=<digest> --confirm=GH-1388`.
+
+### Efficiency record (for CONTEXT-ECONOMY-01)
+
+- **Resource contention, my error.** Five integration shards ran together from about 10:15 to 11:01, with a dependency copy and backend build beside them. The laptop became
+  unresponsive: load average 17.9 on 8 cores, 9.2 of 10 GB swap used, test container at 757% CPU, and the build killed for lack of memory.
+- **It was slower and less reliable.** `shopify-fulfillment-line-integrity-033` took 1,073 s in five shards and 44 s alone; the quarantine suite 268 s and 23 s. Seven suites
+  failed only through contention and passed alone. One shard then ran 19 suites in under 5 minutes and 10 baseline suites in under 2.
+- **Recovered without repeating finished work.** Three unfinished runs were stopped after their logs were saved, and their databases were dropped by the harness.
+- **Rule of thumb for this laptop (proposal):** one integration shard at a time, and no build beside it.
+- **Elapsed:** 85 minutes from start to final verification, about 46 of them in the contended run. Two context compactions, after which reader and metric files were read again.
+
+### Outstanding before Release B certification
+
+Independent review of AMD-1, D6 and AMD-2 together, including migrations 0285 and 0286; the D6 CI fix above; merchant-accessible reconciliation and private data in logs
+(both from D6); mandatory governance updates; GitHub CI; order 1011.
+
+## L2 — Release B: bounded correction and regression reconciliation (2026-12-23)
+
+**State: implemented and verified locally; not committed. Independent review outstanding.** `SAME_SESSION_VERIFY`, simulated Shopify.
+
+### Paid revenue (GH-1388, rule 9 superseded)
+
+The owner removed the minimum-value formula as a contract deviation and directed that no replacement definition be invented.
+
+- Paid revenue is **net merchandise revenue** of the orders that count. Collected money neither decides nor limits it. `paidRevenue` is deleted.
+- Which orders count is decided by payment status alone (`hasPaidRevenue`): `paid` and `partially_refunded` count; `partially_paid`, or no
+  stored status, counts if the order was once paid; unpaid, authorized, expired, voided and fully refunded count zero.
+- **Agent reading, for owner confirmation:** the two partial statuses. Under the removed rule collected money settled them.
+- Affected outputs, verified: "Revenue today" and its change from yesterday, the daily revenue figure, and `pending_revenue` in the
+  operational snapshot (read by Order Nexus). Collected, refunded and outstanding figures are unchanged.
+- **Consequences:** a refund that names no line no longer lowers paid revenue unless it refunds everything. A paid order edited upwards counts
+  its new merchandise value although part is uncollected, and that part also appears as outstanding (the #1011 shape). A deposit counts zero.
+
+### Regression reconciliation
+
+- `registered-worker-lifecycle.test.ts`, 33 failures: **the mock was defective.** `orderByRaw` is valid Knex and the real-database RC04 suite
+  runs that path. The mock now supports what the D6 guard uses, with the real guard running. 65/65.
+- `test:shopify-canonical-repair` and `test:shopify-canonical-rest`: **stale expectations.** Line IDs are canonical GIDs (AMD-1) and a line
+  carries `discountedTotal` (AMD-2). Expectations updated, coverage unchanged: 12/12 and 2/2. Both stay outside CI, as on main.
+
+### Materiality assessment
+
+| Item | Finding | Disposition |
+|---|---|---|
+| Privacy export | Confirmed omission: it exported creation total and "was paid" only | **Corrected** under D09: present status and figures, and a `refunds` list (`refund_executions`) |
+| 20-line sync limit | Confirmed, also on main: sync took 20 lines, the early-fulfilment fetch 100, neither checked for more. Lost lines meant missing demand, picks, stock deduction and net revenue. Shopify's money figures were unaffected | **Corrected:** further pages are read; if that fails or the order changes meanwhile, the sync fails and stores no order |
+| Tax-inclusive prices | Shopify's total, tax and money figures are stored as stated and nothing adds tax on top. Net merchandise revenue and margin **include VAT** for tax-inclusive shops and exclude it otherwise (existing, also on main) | Owner decision needed on the revenue basis; deferred to GH-1117. Not an AMD-2 defect |
+
+**Unverified:** whether a tax-inclusive refund line `subtotal` includes tax. If it does not, netting a refunded line leaves its VAT in revenue.
+Shopify's pages found did not say, and no provider call was authorized.
+
+### Verification
+
+- 12 affected integration suites, one shard, `scripts/ci/local-integration.sh`: **178/178**, including AMD-2, the privacy export and the sync suites.
+- Contract tests 1971/1971; backend typecheck 0 errors; `test:config` UNOWNED=0, MULTI_OWNED=0.
+- **CI registration:** no suite added. New cases went into registered suites. GitHub CI has not run.
+- Changed expectations: the deposit and amount-only refund cases now expect the rule above; one upward-edit case added.
+- Not proven: the paging of the early-fulfilment fetch has no end-to-end test (shared helper and query text only). The new paging and export
+  cases were not run against the old code.
+
+### Limits and recovery (production, separate authorization)
+
+- Orders already stored short stay short: a repeated sync refreshes only their figures. Read-only candidates are `orders/sync` events with
+  exactly 20 line edges (or 100, from the early-fulfilment fetch); only a provider read can confirm one.
+- Line collection is one extra request per 100 lines for each order over the first page.
+
+### Efficiency record
+
+- About 15 minutes elapsed. One integration run, no rerun: 116 s (build 56 s, migrations and tests 55 s). No heavy runs overlapped.
+- Load average peaked near 6 (10.5 at start, before any run). Swap was already 7.6 GB used at start; free swap fell to 0.9 GB during the shard.
+- Unit file run twice (red, green); contract tests and typecheck once each.
+
+### Outstanding before Release B certification
+
+Independent review of AMD-1, D6, AMD-2 and this correction, including migrations 0285 and 0286; merchant-accessible reconciliation and private data
+in logs (both from D6); mandatory governance updates; GitHub CI; owner confirmation of the partial statuses; order 1011.
+
+## L2 — Release B: AMD-2 closure and freeze (2026-12-23)
+
+**State: AMD-2 implementation frozen; not committed; not certified (independent review outstanding).** It reopens only for a defect found by that
+review or CI, or a confirmed launch blocker.
+
+### Order ingestion and fulfilment eligibility: preserved
+
+Source comparison with deployed main `5dc58dd85`. AMD-2 adds no writer of `payment_state` and changes no query that decides eligibility.
+
+| Order in Shopify | Ingested | Reserve, pick, pack, ship | Counted in "ready to ship" |
+|---|---|---|---|
+| Unpaid, authorized, partially paid (never fully paid) | Yes, before and after | Not gated on payment, before and after | No, before and after (`payment_state` stays `unpaid`) |
+| Paid | Yes | Yes | Yes (`orders/paid` sets `payment_state`) |
+| Draft | No: no draft subscription or query; only a completed draft becomes an order | — | — |
+
+The one visible change: payment status now shows Shopify's word (for example `partially_paid`) where it showed `paid` or `unpaid`. No screen
+branches on it.
+
+### Financial figures a merchant can see
+
+| Surface | Figures | Verdict |
+|---|---|---|
+| Order flow, detail, outbound, search, Pack, dispatch, scan, invoice | Shopify's present total, subtotal, tax, payment status | Correct (AMD-2 suite) |
+| Order flow summary | Held and releasable sums | Sums correct; currency symbol finding below |
+| Overview, first-run Overview | Blocked, past-SLA and awaiting-inventory values; "potential impact" (SLA value) | No AMD-2 inaccuracy |
+| Returns | Money refunded, revenue and margin lost | Follows ratified rule 10 |
+| Exports: orders, outbound, returns, products | Present totals and status, refund money, stock cost | Correct |
+
+**Computed but not drawn anywhere:** "Revenue today" and its change, outstanding payments, and pending (paid) revenue. `FirstInsightBanner` is not
+used; Finances, Cash Flow and the post-activation Customers routes are off. The paid-revenue rule, including the two partial statuses the owner has
+not confirmed, therefore has no merchant-visible effect today. It stays as built; deferred to GH-1117.
+
+**No confirmed launch-blocking inaccuracy.** No production source changed in this closure.
+
+### Early-fulfilment pagination: verified
+
+New case in `c1-shop-row-serialization.test.ts`, through the signed `fulfillments/create` route with a faked provider: 103 lines are all stored; a
+failed second page returns 500 and stores no order; the redelivery then stores all lines. **13/13.** CI: the suite already runs in "Run Shopify privacy
+lifecycle and erasure integration". This closes the gap recorded under "Bounded correction".
+
+### Deferred
+
+| Finding | Where | Reason not blocking (agent assessment) |
+|---|---|---|
+| Held and releasable sums, Returns amounts and first-run "potential impact" show `$` whatever the shop currency (also on main) | GH-1341 | Amounts are right, order rows show their own currency, and USD review stores are unaffected. No confirmed App Review requirement in hand |
+| Revenue and margin tax basis | GH-1117 | Owner decision; predates AMD-2 |
+| Paid-revenue treatment of partial statuses; unrendered revenue figures; dormant Finances | GH-1117 | Not visible |
+
+### Efficiency record
+
+About 10 minutes. One integration run of one suite, 42 s with the build cache, no rerun; contract tests and typecheck not repeated because no
+production source changed. Load average peaked near 5; swap stayed at about 7.5 GB used, as before the run.
+
+### Outstanding
+
+Unchanged from "Bounded correction", less the pagination gap and the partial-status confirmation (deferred): consolidated independent review of
+AMD-1, D6, AMD-2 and the correction, including migrations 0285 and 0286; D6 merchant-accessible reconciliation and private data in logs; mandatory
+governance updates; GitHub CI; separately authorized production recovery; order 1011.
+
+## Release B: merchant-facing order identity (2026-12-23)
+
+Status: implemented locally on `feat/release-b` (base `5dc58dd85`), uncommitted. Same-session verification only. Not independently reviewed, not in CI,
+not deployed. No production access.
+
+### What changed
+
+- `external_order_identity_map.external_order_name`: nullable, filled once from Shopify, never replaced or cleared, never derived from the numeric ID.
+  Migration `20270111120000_0287_shopify_order_name.ts` (additive).
+- Filled by order webhooks, sync and repeated sync, early-fulfilment fetch, and `orders/updated`.
+- Shown and searchable through one display rule: the name as Shopify states it; while unknown, `ID <numeric id>`; with neither, the internal reference.
+  The owner accepted the `ID` wording on 2026-12-23.
+- Surfaces: order lists and details, global and outbound search, scan resolution, picking, batches, packing, packed orders, shipping problems,
+  returns, Problem Center, sourcing, CSV exports (`order_number`), invoice PDF, new-order alerts, carrier label order number, mobile scanner.
+  Unrouted or dormant screens were left unchanged.
+
+Documentation: one Help note (`understand-shopify-sync-and-resync`) and the order identity fields in `docs/blueprints/OrdersModule.md`.
+
+### Recovery for existing orders (not run)
+
+0287 backfills from stored `orders/create`, `orders/sync` and `orders/paid` payloads, newest first, matched per shop, only where the name is empty. It
+lifts forced RLS on the two tables inside the migration transaction and restores it. No provider call. Orders whose stored payloads carry no name stay
+`ID …` until a later sync or update. Running it in production needs separate authorization.
+
+**Kept for the consolidated independent review:** migration 0287, `tests/integration/shopify/order-name-identity.test.ts` (backfill per shop, two shops
+with the same name), and the privacy effect: the name is not treated as personal data, so it survives customer redaction; shop erasure removes the row.
+
+### Deferred
+
+| Finding | Where | Reason not blocking (agent assessment) |
+|---|---|---|
+| Invoice PDF may fail on names or addresses outside Latin-1 (unverified, predates) | GH-1393 | Post-launch by owner direction |
+| Privacy review download lists orders by numeric ID only | GH-1394 | Shopify's data request identifies orders by that ID |
+| Pack session V17 expects `printed`; the route only writes `printing` (predates; suite not in `db-regression-targets.json`) | GH-1395 | Deliberate route behaviour, unchanged by Release B |
+| 17 web type errors, none in files changed here | — | Owner determination: established pre-existing. No baseline comparison was run |
+
+### Verification
+
+| Check | Result |
+|---|---|
+| New integration suite | RED 7/7 failed, then 7/7 passed |
+| 22 affected integration suites, one shard | 20 suites, 373/375 tests. Search failure was an old fixture without a name (fixed, 4/4 on rerun); the other is GH-1395 |
+| Frontend | First run: 27 of 196 suites failed. All 27 then passed (21 needed the new field in fixtures, 5 were load only, 1 was a dropped `#` fallback in the pack screen, restored) Pack suites 31/31, 252 tests |
+| Contract | 114/116, two CI inventory failures from the incomplete registration; both pass after it was completed (53/53) |
+| Invoice unit suite | 5/5 |
+| Types | backend 0, migrations 0, mobile 0, web 17 (none in files changed) |
+| CI ownership | `UNOWNED=0`, `MULTI_OWNED=0`; suite registered in `db-regression-targets.json` and `ci-security.yml` |
+
+Existing tests changed only by adding the order name to fixtures (21 web files, one search file); assertions unchanged. Corrections made between RED and
+GREEN: one missing provider mock added, one wrong expected label and one wrong CSV column name fixed in the new suite.
+
+Not covered: no browser or device walkthrough; the full integration and unit inventories are left to CI.
+
+### Efficiency record
+
+About 45 minutes of work to this point, one context compaction. Integration: four runs of the new suite, one 22-suite run (7 min), one single-suite
+rerun. The first web run used four Jest workers and made the workstation unresponsive (load average about 24, swap 8.3 of 9.2 GB); it was followed by
+single-worker runs only.
+
+### Outstanding
+
+Consolidated independent review (AMD-1, D6, AMD-2, correction, Release B; migrations 0285, 0286, 0287); GitHub CI; D6 merchant-accessible
+reconciliation and private data in logs; mandatory governance updates; separately authorized production migration and recovery; order 1011.
+
+## Release B: GH-1024 paid draft orders (2026-12-23)
+
+Status: audit accepted by the owner. No code change. Pre-certification acceptance **passed 2026-12-24** (last section); GH-1024 stays open for the post-deployment part.
+
+### Owner decisions
+
+1. The original draft-specific ingestion defect is **not established**.
+2. A controlled paid-draft webhook acceptance is **mandatory before Release B certification**.
+3. The full lifecycle is verified by reusing the planned post-deployment fulfilment acceptance (the "one fulfilled order" of the L2 schedule,
+   step 8), with a completed draft as that order. No separate exercise.
+4. The confirmed missing-create recovery weakness is reconciled against existing issues, and logged separately only if necessary.
+5. No recovery implementation is authorized unless material pre-launch necessity is established.
+
+### Basis (`SOURCE_FINDING` unless stated)
+
+- The June count (63 `orders/paid`, 1 `orders/create`) does not isolate drafts: initial sync writes `orders/sync` plus `orders/paid`, each unresolved
+  payment adds up to three deferred copies, and the handler then dropped `orders/create` at the plan cap (fixed in `c0b03d79c`). Which of these, or a
+  missing subscription, affected the three June orders is unknown.
+- Order 1011, with a custom line and manually marked paid, had `orders/create`, `orders/paid` and `orders/updated` processed in production on
+  2026-12-22. Its draft origin is not recorded, so this is strong evidence, not proof.
+- Shopify documents that completing a draft creates an order and that `ORDERS_CREATE` occurs whenever an order is created. The pages read do not link the two.
+- Once `orders/create` arrives there is no draft-specific path. Custom lines keep the order out of warehouse release (`PARTIALLY_MAPPED`), as designed.
+
+### Missing-create recovery weakness
+
+For any order, if `orders/create` never arrives, `orders/paid` is deferred three times and then skipped, so the order is absent until a full sync or a
+fulfilment webhook recovers it. **Reconciliation:** GH-1024 already describes this gap and its fix idea, so it stays the owner and no new issue was
+opened. GH-1102 covers a different cause (stale or missing subscriptions), not recovery of an order already missed; GH-1100 is closed. When GH-1024 is
+ready to close, this weakness needs its own disposition first.
+
+### Acceptance still required
+
+| When | Check | Pass |
+|---|---|---|
+| Before Release B certification | Complete one controlled draft as paid, stocked product, no custom line, not order 1011 | `orders/create` and `orders/paid` processed; one order with correct lines, shown paid |
+| After Release B deployment | The planned fulfilment acceptance, on a completed draft | Demand and stock change once; fulfilled in both systems |
+
+Both need separate execution authorization. If `orders/create` does not arrive, return the materiality decision to the owner.
+
+## Release B: GH-1234 line-level shortage approval (2026-12-23)
+
+Status: corrected and locally verified (`SAME_SESSION_VERIFY`), uncommitted. **Frozen for the consolidated independent review.** GH-1234 stays
+open until that review and release. Risk tier HIGH; not claimed ready for certification.
+
+### Defect and correction
+
+Pack eligibility read the approvals of an order without their line, so one approved line released every short line of that order. Approving a line that
+was not short did the same. The picked-quantity limit still held, so no missing unit could be packed, but a short order could ship without the owner's decision.
+
+Correction, in `packEligibility.service.ts` only: every short line needs its own approved partial-shipment decision. A hold on any line still holds the
+order. Orders already packed keep the former rule, so their batches can still complete. Quantity limits, exception cycles and amendment holds are
+unchanged. No migration, API or UI change.
+
+### Evidence (real PostgreSQL, one shard)
+
+| Run | Result |
+|---|---|
+| RED: new suite, old service | 2 failed as intended (A approved with B missing or pending; healthy line approved), 4 controls passed |
+| Three neighbour suites, old service | 29 of 29 passed |
+| GREEN: the identical new suite and the three neighbours, corrected service | 35 of 35 passed |
+| Pack exception-cycle unit suite; CI contract suites | 21 of 21; 368 of 368 |
+| Backend type check; test ownership | 0 errors; `UNOWNED=0`, `MULTI_OWNED=0` |
+
+The new suite and the three neighbours (`pack-gate-1086`, `pack-decision-access-correction-001`, `pack-decision-integration-r7`) are registered in CI
+target `warehouse-execution-integrity`, each exactly once. After that registration: affected CI contracts 223 of 223, `UNOWNED=0`, `MULTI_OWNED=0`; the
+integration evidence above was reused, not rerun. GitHub CI has not run.
+
+### Can a shortage change after it was approved?
+
+No material gap found. Pick writes and Pick exceptions are refused once Pick is complete (tested). A Pack-stage missing-item report changes no approval or
+quantity limit (tested). Shopify quantity changes hold the order, and a new exception cycle ignores earlier approvals (`SOURCE_FINDING`). Approvals store
+no quantity, so this protection rests on those fences.
+
+### Superseded claims
+
+The October 2026 comments on GH-1234 certify a correction that was never committed; it is in no Git ref. They are historical only and are not evidence for Release B.
+
+### Findings and where they belong
+
+| Finding | Disposition |
+|---|---|
+| The three neighbour suites were in no CI target, and their short-pick setup had silently broken | Resolved: setup repaired, assertions unchanged, suites registered |
+| A hold recorded on an order with no Pick deficit does not block it (pre-existing) | Deferred to GH-1235, which already asks whether such holds are allowed |
+| `/pack-complete` expects full ordered quantity, so an approved partial order completes its batch only by automatic closing (pre-existing) | Deferred to GH-1335, which owns authorized partial fulfilment |
+| Approvals store no quantity | Deferred to GH-1335 (quantity-aware evidence); safeguards below go to the independent review |
+| Governance update for GATE-ECONOMY-01, CONTEXT-ECONOMY-01 and RESOURCE-ECONOMY-01 | Done 2026-12-24; all three are in the workflow |
+
+No new issues were opened.
+
+### For the consolidated independent review: approval validity
+
+An approval names a line, not a quantity. It stays valid only because the shortage cannot change afterwards. Please confirm each safeguard:
+
+1. Pick scans and exceptions are refused once Pick is complete (tested for exceptions).
+2. A Pack-stage missing-item report changes no approval or quantity limit (tested).
+3. A Shopify quantity change puts the order on hold (`SOURCE_FINDING`).
+4. A new exception cycle ignores earlier approvals (`SOURCE_FINDING` for this path; the cycle's own unit suite passes).
+5. Every released batch has allocations, so Pick completion accounts for every unit (`SOURCE_FINDING`); batches without allocations are legacy only.
+6. Already-packed orders keep the former any-approval rule, only so their batches can complete (tested).
+
+Customer-led shortage handling is post-launch and recorded on GH-1385.
+
+## Release B: D6 review settlement (2026-12-23)
+
+Status: implemented and locally verified (`SAME_SESSION_VERIFY`), uncommitted. **Frozen for the consolidated independent review.** Risk tier HIGH; not
+claimed ready for certification. Issue GH-1391. Migration 0288. Rules in use: `docs/playbooks/inventory_recount_playbook.md`, "Counts under an open stock review".
+
+### Ratified contract and what it supersedes
+
+The owner ratified D01–D08, Q1–Q4, R17 and the regression contract R01–R24 on 2026-12-23. While a product has an open stock review:
+
+| Earlier rule | Now |
+|---|---|
+| RC04 / OD2: a count that differs on stock tracked by unit, or on stock no clean count verified, is refused | A shortage is settled with proof: whole-set replacement of opening records, an exact sealed scan, or two matching counts of stock never tracked by unit |
+| GH-1372 D2: cohort supersession and scan retirement only for an opening-inventory correction | Also for a count under an open stock review. The receipt or capture then names no opening correction, and the database checks the review |
+| 0239 clarification 2: a held correction never leaves its state automatically | Unchanged. It may now end as `reconciled`, by a person's matching comparison, and can then never be published |
+| Frozen D6: a later fulfilment of a line whose earlier units went to review could be deducted twice (Q4) | Corrected in `unexplainedLosses` (`fulfillmentStockEvidence.service.ts`); a matching count closes the review |
+| Free Stow accepts unit sets from opening counts only | Also sets reissued by this settlement. Registering such a set in a Problem Bin is still refused by the database |
+
+Without an open stock review every earlier refusal is unchanged (tested). Surpluses on unit-tracked stock stay refused.
+
+### Merchant journey
+
+Problem Center "Count these bins" → count, with a unit scan when labels identify the units → review and Apply → "Check Shopify quantity" → "Check again" until it
+matches. The reminder stays in the Ops Console until then. LaSyncro reads Shopify and never writes to it here.
+
+### Evidence (real PostgreSQL, one shard)
+
+| Run | Result |
+|---|---|
+| RED, unchanged logic: R18 first | Failed as intended (stock 8, not 9) |
+| RED, unchanged logic: settlement suite | 17 of 22 failed: 14 causal, 3 fixture faults (R20 and both R17 cases have no clean causal RED) |
+| GREEN: `d6-review-settlement` 25, `d6-shopify-stock-check` 13 | 38 of 38 |
+| 11 neighbour suites (D6 webhook, conflict, RC04, GH-1372, line integrity, C2 erasure interlock) | 238 of 238 |
+| Free Stow, member activity, M3 privacy | All passed |
+| Frontend: 90 affected suites; after the browser findings, 81 suites | 1,070 of 1,070; 970 of 973, then the 3 corrected and the affected 319 of 319 |
+| Contract suites | 1,970 of 1,971, then the CI suites 187 of 187 after moving one registration |
+| Types; test ownership | Backend 0; frontend 17, all present before; `UNOWNED=0`, `MULTI_OWNED=0` |
+
+The Shopify comparison had no RED run: its routes did not exist. GitHub CI has not run.
+
+**Migration 0288.** Refuses to roll back once a count has settled a review or a correction was reconciled, and leaves row security forced. With no such evidence
+it rolls back and applies again (tested as the migration role, always undone).
+
+**Browser** (real frontend and API, disposable database, Shopify reads simulated). Unlabelled, desktop: 10 → 9, ten records replaced by nine, Shopify 11 then 9.
+Labelled, phone width: 3 → 2, only the unscanned unit retired. Three Shopify reads, no write. It found two defects tests had missed, both corrected: the reminder
+was missing from the Ops Console, and an internal reference was shown as a problem label. Not covered: a real Shopify store, a camera or a hand scanner.
+
+### Changed expectations
+
+- `ops-console-model.test.ts`: the exact list of console alert types gains `shopify_stock_check` (22 types), as Q3 requires a lasting reminder.
+- Two new fixtures used a negative `manual_adjustment`, and one counted untracked stock once; both contradicted existing rules and were corrected before GREEN.
+
+### Findings for separate disposition (not changed here)
+
+| Finding | Evidence | Proposal |
+|---|---|---|
+| **Shop erasure is incomplete once a shop has a fulfilment.** Migration 0285 (AMD-1, uncommitted) replaces the guard of `order_line_shopify_fulfillments` without the erasure exception 0266 gave it. Those rows, their orders, products and variants stay, and the request ends in `SHOP_ERASURE_RESIDUAL` | Reproduced. It is the only in-scope delete guard without the exception. Deployed code is not affected | **Corrected 2026-12-23**, see the next section |
+| **A fulfilment from any Shopify location deducts warehouse stock.** Nothing on that path reads `location_id` | Reproduced with an unrelated location, same result as the control | Owner decision: matters for shops that also ship from another location |
+| GH-1082 (G3), GH-1377 (G4) | A product recorded in no bin has no count to offer; an unrelated open task still blocks a count | Deferred by the owner |
+
+### Limits
+
+- A held correction the merchant never compares stays open, and visible.
+- Orders LaSyncro never received cannot be allowed for in the comparison.
+- The comparison is correct at the moment it is made; the screen withdraws it after five minutes.
+- The comparison needs the correction's warehouse to be the connected Shopify location.
+
+## Release B: migration 0285 keeps shop erasure (2026-12-23)
+
+Status: corrected and locally verified (`SAME_SESSION_VERIFY`), uncommitted. The owner reopened only this AMD-1 guard; it is **frozen again for the
+consolidated independent review**. Risk tier HIGH (privacy). Owner issue GH-1387. GH-1076 stays closed: its deployed contract is unchanged.
+
+**Cause.** 0266 adds a shop-erasure exception to every delete guard. 0285 replaced the guard of `order_line_shopify_fulfillments` from its 0238 text,
+without that exception, in UP and in DOWN. 0285 was never deployed.
+
+| | Deployed (0238 + 0266) | 0285 before | 0285 now |
+|---|---|---|---|
+| Delete, ordinary | Refused | Refused | Refused |
+| Delete, inside a verified erasure of the row's own shop | Admitted | **Refused** | Admitted |
+| Update, inside such an erasure | Admitted without checks | Identity and link checks apply | Identity and link checks apply |
+| DOWN | n/a | 0238 without the exception | The deployed text, exactly |
+
+The exception admits deletion only, unlike 0266's general text. No foreign key of this table sets a column to NULL, so erasure never updates these rows,
+and the checks 0285 adds can never be skipped.
+
+**Evidence (real PostgreSQL, one shard).**
+
+- RED on the unchanged migration: the erasure ended in `SHOP_ERASURE_RESIDUAL`, first in the D6 suite and again in the new AMD-1 test.
+- GREEN: 121 of 121 in six suites (three AMD-1, ledger 033, M3 privacy, D6 Shopify comparison). Backend types 0 errors.
+- New in `order-fulfillment-link-repair-amd1.test.ts`: a verified `shop/redact` erases a shop with linked and unlinked fulfilments and leaves another shop
+  unchanged; the runtime role and the table owner cannot delete a row outside its own shop's erasure; identity and link checks hold inside one; DOWN gives
+  the deployed guard text exactly and UP returns.
+- The D6 suite again asserts that the whole erasure finishes. Test only; D6 code is unchanged.
+- The historical-erasure and interlock suites do not use this guard. They passed the same day, before the correction, and were not repeated.
+- CI: the suite was already registered once ("Run SMB merchant stress regressions"). A change to a migration selects full certification. GitHub CI has not run.
+
+**Added to the independent review:** the guard's erasure exception in 0285 (UP and DOWN), its deletion-only scope, and migration 0289 (below).
+
+## Release B: migration 0289, privacy-record privileges (2026-12-23)
+
+Status: implemented and locally verified (`SAME_SESSION_VERIFY`), uncommitted, **frozen for the consolidated independent review**. Risk tier HIGH (privacy).
+
+0289 states the 0266 contract as explicit table privileges, and stops the migration if they do not hold: only the redaction executor writes erasure
+sessions, erasure records, redacted-customer records and redacted-order links; the application role reads the last three. Grants only: no table, function,
+policy or row changes. DOWN keeps the privileges; no release writes these tables as the application role.
+
+Evidence (real PostgreSQL): 178 of 178 in seven suites on the final migration (M3, D03, lifecycle, completion and historical privacy, erasure interlock,
+post-erasure reinstall). Earlier the same day, before the last three tables were added: 225 of 225 in eight suites, including AMD-1 repair with 0285, D6
+settlement with 0288 and the opening-supplement migration. Backend types 0 errors. New tests are in `shopify-privacy-m3-1076.test.ts`, already registered in
+CI. GitHub CI has not run. The owner holds the supporting review notes.
+
+## Release B: fulfilment-location authority (2026-12-23)
+
+**State: engineering frozen, uncommitted; independent review pending.** Final results are in "Final checkpoint" below, which supersedes the BLOCKED states and counts recorded on the way. Risk tier HIGH (inventory).
+Issue GH-1391. No migration. Evidence class `SAME_SESSION_VERIFY` / `SIMULATED_TEST`. Independent review outstanding.
+
+### Rule (owner-ratified)
+
+Shopify decides what was fulfilled; order status and demand follow it. Warehouse stock is deducted only for units Shopify fulfilled from a mapped warehouse's
+Shopify Location. Units fulfilled from another Location give up their reservation and leave stock alone. Units without location authority (no mapping, no
+location, two Locations for one fulfilment, or no fulfilment record, as in a sync backfill) are not deducted and go to the existing stock review.
+The rule is applied in `removeFulfilledUnits`, which every deduction path uses. The location is read from all events received for a fulfilment, so the
+line-repair replay needed no change.
+
+### Evidence (real PostgreSQL, one shard)
+
+| Run | Result |
+|---|---|
+| `order-fulfillment-webhook-d6`, final tests, earlier service | 13 of 47 failed, the location cases |
+| `order-fulfillment-webhook-d6`, corrected | 47 of 47 |
+| Backend types; test ownership | 0 errors; `UNOWNED=0`, `MULTI_OWNED=0` |
+| 14 neighbour suites, corrected | 34 of 249 tests failed, in 8 suites |
+| Those 8 suites, earlier service | 128 of 128 |
+| Those 8 suites, diagnostic: units without authority deducted as before (temporary, reverted) | 128 of 128 |
+
+The diagnostic shows the 34 failures come only from fixtures that supply no location authority. GitHub CI has not run.
+
+### Outstanding
+
+Fixtures in these suites need a mapped warehouse and a fulfilment location, or a fulfilment record for direct calls. Needs approval to edit them.
+
+- In CI: `order-fulfillment-link-repair-amd1`, `d6-review-settlement`, `fulfillment-reconciliation-conflict`, `fulfillment-physical-removal-temporal-contract`.
+- Not in CI: `shopify-fulfillment-line-integrity-033`, `shipment-integrity-hardening-035`, `batch-cancel-owned-reservation-r0-1`,
+  `reservation-unwind-batch-cancel-concurrency-r0v1`.
+
+### For the independent review
+
+- A shop with no mapped warehouse now gets a review for every fulfilment of unpicked units. Check which installed shops are unmapped before release.
+- A line reserved as one allocation and partly fulfilled from a mapped Location still raises the existing partial-allocation review.
+- Deductions made before this rule are not repaired.
+- Confirm that privacy redaction keeps `location_id` in stored events (not tested).
+- The Shopify stock comparison for units picked here but fulfilled elsewhere was not examined.
+
+### Fixture correction (2026-12-23)
+
+**State: BLOCKED on one contract decision.** Fixtures only in the 8 suites above; no production change, no assertion changed or removed.
+Webhook suites now map their warehouse and send the fulfilment's Location; suites that call the service directly now record the Shopify
+fulfilment first. One shard: **127 of 128**. This supersedes the failing count above.
+
+The remaining case is `shopify-fulfillment-line-integrity-033` S14 (not in CI). It expects an order-level sync backfill with no fulfilment record to
+deduct every line. The ratified rule forbids that: such a backfill has no location authority. No legitimate fixture can supply one, so S14 is unchanged.
+
+Local custody is covered by the earlier `order-fulfillment-webhook-d6` run (47 of 47, case L9: fulfilled elsewhere after a local pick); that suite
+and the service are unchanged since.
+
+### Final checkpoint (2026-12-23)
+
+Recorded from the owner's checkpoint; nothing was rerun when this was written.
+
+| Contract | Final result |
+|---|---|
+| `order-fulfillment-webhook-d6` | 47 of 47 |
+| Eight neighbour suites | 128 of 128, cumulative across runs, not one run |
+| `shopify-fulfillment-line-integrity-033`, final run | 27 of 27 |
+
+S14 changed after the fixture correction: it now covers only the partial historical backfill. Its assertion that a complete backfill deducts every line was
+removed, because the ratified location rule forbids it. Engineering is frozen. Independent review is outstanding; GitHub CI has not run.
+
+## Release B: D1 deferral, D2 gate and GH-1102 reconciliation (2026-12-23)
+
+Audit only. No source, test, production or GitHub change.
+
+### D1
+
+**Deferred by the owner** (recorded from the owner's brief of 2026-12-23). D1, the false registration failure, leaves Release B and is not
+reopened without a demonstrated release blocker. It supersedes D1 in roadmap item 5 and in the scope proposal (B3), and the "no false
+registration failure" pass condition in acceptance step 8. The cause of D1 is not recorded in this ledger.
+
+### D2 gate (recommendation; owner decision outstanding)
+
+- **Finding (`SOURCE_FINDING`):** durable registration retries are not executed in production. Only `startDomainEventOutboxDispatcher` calls
+  `dispatchShopifyWebhookRegistrationRecoveryOnce`; only `worker-entry.ts` starts it; production runs `server.js` alone (`Dockerfile`,
+  `fly.toml`), whose bootstrap starts the Shopify sync-intent loop only.
+- **Consequence:** reconciliation still runs inline at OAuth and after a successful sync. A retryable failure in both leaves subscriptions
+  missing until a later reconnect or sync, with an `OPEN` row, a failure log and no `UNRESOLVED` alert. Permanent failures are escalated
+  without the worker.
+- **Materiality:** consequence substantiated (a missing `orders/create` subscription loses order intake). **Pre-launch necessity:** not
+  substantiated. No occurrence is recorded; the last production reconnect showed 13/13 webhooks (B3). **Recommendation: defer D2.**
+- **If deferred:** watch for `[SHOPIFY_WEBHOOK_REGISTRATION_FAILED_NON_FATAL]` and reconnect the affected shop. `OPEN` rows persist, because
+  a later inline success closes only `UNRESOLVED` rows; count them read-only before any future activation, which would claim them.
+- **If required:** run only the registration recovery in its own loop in the HTTP runtime; do not start the combined dispatcher.
+
+### GH-1102 (stays open)
+
+This corrects the scope proposal's "likely already fixed: verify acceptance and close".
+
+| Acceptance item | Source state at `5dc58dd85` |
+|---|---|
+| Canonical topic and callback set | Present |
+| Reconcile at OAuth and sync; create missing idempotently | Present |
+| Repair stale callbacks and duplicates, preserving unknown topics | Present; contract suite covers an outdated address (not rerun) |
+| Drift observable before ingestion stops | **Partial:** logged only when a reconciliation runs |
+| No indefinite subscription to an obsolete callback | **Not met:** converges only at OAuth or sync; failed attempts are not retried (D2) |
+| Delivery idempotency during overlap | Ledger deduplication exists; not re-verified |
+
+No live stale-callback acceptance has been run since the reconciliation was released.
+
+## Release B: D2 webhook-registration recovery (2026-12-23)
+
+**Owner authorized D2**, overriding the deferral recommended in the D2 gate above. Uncommitted and frozen for independent review.
+
+### What changed
+
+- `domain-event-outbox.dispatcher.ts`: a recovery-only loop (30 s interval, first run after one interval, no overlap, survives a failed cycle,
+  stop waits for the active cycle). It calls only `dispatchShopifyWebhookRegistrationRecoveryOnce`.
+- `bootstrap/workers.ts`: the HTTP runtime starts it under the existing `WORKER_RUNTIME` guard and drains it with the sync-intent loop.
+- `registered-worker-lifecycle.test.ts`: five "webhook recovery" cases. No existing assertion changed.
+
+Claim, lease, retry and backoff (migration 0271 and the recovery service) are unchanged, so the WR-D02 evidence is reused, not rerun.
+
+### Verification (local, `SAME_SESSION_VERIFY`, mocked database and providers)
+
+- RED, whole lifecycle file: 3 failed, 66 passed. The `WORKER_RUNTIME` guard case passed before the change, as a guard should. The scope case
+  was then split from the loop case that had failed, so it has no separate RED.
+- GREEN by name: 5 passed, 65 skipped.
+- Six suites (lifecycle, process shutdown, GH-1068 sync dispatch, three bootstrap contracts): 131 passed, run before the split.
+- Backend typecheck: exit 0.
+
+### For the independent review
+
+- A recovery run can overlap an inline OAuth or sync registration for the same shop. A duplicate create would then be rejected, which recovery
+  records as permanent: a possible false `UNRESOLVED` alert, cleared by the next successful registration (`SOURCE_FINDING`, not reproduced).
+- Shopify Admin requests have no timeout. A hung call stops this loop and delays shutdown until the process deadline; the lease then expires.
+
+### Before deployment
+
+Obtain separately authorized read-only counts of `OPEN` rows in `shopify_webhook_registration_recoveries`. Every due row is claimed after
+activation, and reconciliation can create, update and delete subscriptions at Shopify.
+
+## Release B: D4 conditional deferral (2026-12-23)
+
+Record only. No source, test, production or GitHub change.
+
+**D4 (overage delivery) is conditionally deferred by the owner** (recorded from the owner's GH-1396 briefs of 2026-12-23, which state that
+the deferral and its conditions are ratified).
+
+**Conditions, taken from the D4 audit of 2026-12-23.** D4 must be delivered:
+
+1. before the first non-test merchant's first paid billing cycle ends; and
+2. in any case before any paid shop reaches its included allowance.
+
+Nothing alerts the operator to either event, so someone has to check for them while D4 is deferred.
+
+**Confirmed by the owner 2026-12-24:** D4 is deferred until the earliest of these two events. The monitoring obligation is in "Release B: owner decisions
+and governance closure" at the end.
+
+- This supersedes D4's place in the Release B order (roadmap item 5 and scope proposal B3) only to the extent of that condition.
+- Unchanged facts: over-allowance units are recorded by source design, the dispatcher that sends them does not run in production, and the
+  earlier note that billing above plan volume is not true until D4 ships still stands.
+
+## Release B: GH-1396 product-code warehouse route (2026-12-23)
+
+Ordinary barcode-less stock can go Receive → Stow → Pick → Pack on the web without a label on every unit and without an owner override.
+Uncommitted on `feat/release-b` at `5dc58dd85`. Not deployed.
+
+- **Receive:** the hold leads with one `LSP-` product code (two copies). The operator confirms that it is in place, and the line records who
+  and when. Printing alone records nothing. No unit is marked as labelled. Held units still need their own label. "Label each unit instead"
+  stays available.
+- **Stow:** scan the bin, scan the product code, enter a count, confirm. Only unlabelled, never-held units of that line move. The evidence is an
+  operator count with no scanned unit IDs, and identity flags keep their values.
+- **Retry:** each count has an operation ID, stored in the browser before it is sent. The receipt in `free_stow_operations` is bound to tenant,
+  task, operator and exact payload. A repeat returns the recorded result, also after the task completes.
+- **Bin warning:** a bin that already holds another barcode-less product gives a warning, never a refusal.
+- **Migration 0290** adds `receive_job_lines.product_code_confirmed_at` and `_by`. DOWN refuses while a confirmation exists. 0289 is unchanged.
+- **Documentation corrected:** Release does not require unit labels; the check the contract cited has no caller.
+
+Evidence (SAME_SESSION_VERIFY, local and disposable databases only):
+
+| Check | Result |
+|---|---|
+| RED before the change | R1–R10 and U1–U2 all failed (10 integration, 10 UI cases). U2 failed on the missing module, a weaker RED |
+| GREEN, R1–R10 with 12 related suites | 238 of 238 |
+| Six further Stow, Receive, label and Pack integration suites | 56 of 56 |
+| GREEN, U1–U2 with the affected Receive, Stow and Operations UI | 716 of 716; after a last one-line change to the retry module, its 8 Receive and Stow suites again passed 147 of 147 |
+| Related contract suites | 345 of 345 |
+| Migration 0290: head, exact DOWN/UP, guarded DOWN, `sf_app` isolation | 4 of 4 (scratch proof, not kept in the repository) |
+
+**Update 2026-12-24:** the visual check was done on 2026-12-23 and led to a Stow correction; see "Release B: owner decisions and governance closure".
+
+**Outstanding:** independent review; acceptance with real printed bin and product labels (GH-1099); a visual check of the new screens and a real print in the
+running app (label printing in the host page has no automated test). Mobile Stow keeps one scan per unit and has no stored retry. Slice 2 is not started.
+
+## Release B: GH-1392 S2.1 phone sign-in foundation (2026-12-23)
+
+A phone can sign in from a single-use QR code and hold its own session, separate from the computer. It has no authority over any task and
+there is no merchant-facing entry point. S2.1 is frozen, uncommitted on `feat/release-b` at `5dc58dd85`. Not deployed. This supersedes
+"Slice 2 is not started" above; S2.2–S2.4 are not started.
+
+- **Codes and sessions:** 2-minute code; 30 minutes idle, 12 hours in total. The session row is checked on every request. A phone session can
+  reach three phone routes and nothing else. Computer refresh and logout code is unchanged.
+- **Identity:** the worker's own computer session, or for a code made by someone else, the worker's existing sign-in on that phone or their
+  password. A Shopify founder without a password uses their own code, and the session never outlives the Shopify limit.
+- **Lost answers:** the same request may be repeated for 60 seconds, only while the credentials it issued are unused. That covers one timed-out
+  request and its automatic retries. Recovering does not extend the window, and at most one credential is valid.
+- **Removal is permanent:** removing a member ends their phone sessions and waiting codes in the same transaction, through a trigger on
+  `shop_memberships.revoked_at`, so every removal path is covered. Adding them back cannot revive one.
+- **Migration 0291** adds `phone_sessions` and `task_device_locks`. The app role can only read the locks. DOWN also revokes phone sign-ins.
+
+**Owner-approved decisions:** a different phone that reuses a started code is refused without ending the real session; idle time is extended
+only by an explicit activity call; wrong passwords are limited to 5 per code and 10 per worker in 15 minutes.
+
+Evidence (`SAME_SESSION_VERIFY`, disposable PostgreSQL, one shard at a time):
+
+| Check | Result |
+|---|---|
+| RED before S2.1 | 46 of 46 failed: routes and tables missing |
+| GREEN with sign-in, reset and personal-erasure neighbours | 97 of 97 |
+| Admission, shop erasure and privacy suites | 75 of 75 |
+| Selected contract suites; tenant-isolation script | 142 of 142; 9 of 9 |
+| RED for removal: removed, then added back | the old session answered 200; the racing Start case also failed |
+| GREEN for removal: S2.1, migration, admission, shop and personal erasure | 82 of 82 |
+| Member removal and seat suite | 17 of 17 |
+| Backend typecheck | 0 errors |
+
+Ratified cases covered: R1–R11, R16, R21–R28. For R11 every task route is refused; matching a session to its own task belongs to S2.2.
+The removal correction changed only migration 0291 and the two S2.1 test files, so the other results above are reused.
+
+**Seven sign-in suites that cannot load** (`STALE_CONTRACT` harness, existing before S2.1): importing `server.ts` under Jest fails on
+`import.meta`. They also clear whole tables without a tenant. `server.ts` is unchanged. Their invariants are covered by loadable tests:
+
+| Suite | Covered by |
+|---|---|
+| `refresh-token-rotation` | `auth-session-01` D02-6, D02-7a |
+| `refresh-token-transient-failure` | `auth-session-01` D02-2, D02-7c |
+| `login-resets-stale-session` | `auth-login-reset-race` R3; `auth-session-01` D05-14 |
+| `login-membership-invariants`, `auth-shop-membership.invariants`, `refresh-token-user-existence`, `middleware-login-bypass` | five cases added to `phone-session-1392`, which passed before and after the removal correction |
+
+Repairing or retiring the seven files is separate work.
+
+**Runner exit 1** (`ENVIRONMENT_FAILURE`, not a test failure): the harness requires that no `synchroflow_test_*` database remains. One does: the
+GH-1396 local acceptance fixture, still running in the same runner container. Every run here dropped its own database, then stopped at that
+check. No exit 0 was obtained; it needs that fixture to be stopped by its owner.
+
+**Outstanding:** independent security review (HIGH risk) before certification; cleanup of old `phone_sessions` rows; the phone client must send
+one refresh at a time, because two with different keys end the session. The development database does not have 0291.
+
+**S2.2 needs:** explicit activation with write access to `task_device_locks`; the task types and a check that a task exists and belongs to the
+worker; specific task routes opened with scope and lock checks; task actions that extend the idle limit.
+
+## Release B: GH-1392 S2.2 device authority for Pick and Count (2026-12-23)
+
+A phone can take over one Pick or Count from the computer, and the backend allows only one of them to write. There is still no merchant-facing
+entry point. S2.2 is frozen, uncommitted on `feat/release-b` at `5dc58dd85`. Not deployed. This supersedes "S2.2–S2.4 are not started" above;
+S2.3 and S2.4 are not started.
+
+- **Activation is explicit and atomic** (`POST /api/v1/phone/tasks/activate`). It locks the task and checks shop, worker, ownership, state, role
+  and session scope. Signing in, reading or a refused write never moves a task. Repeating a lost activation is harmless.
+- **One device writes.** Every Pick and Count write checks the holder after locking the task row. The computer gets `TASK_ON_PHONE`; a phone
+  without the task gets `PHONE_TASK_NOT_ACTIVE`. An all-work session activates each task separately.
+- **Take back** (`POST /api/v1/phone/tasks/take-back`) is open to the task's worker and to anyone who may already reassign it. A phone write
+  already in progress is kept; later ones are refused. Nothing is settled or reassigned.
+- **Uncertain writes:** a repeated committed Count returns its one receipt. A repeated Pick is refused, and the existing outcome read shows it was
+  recorded. The phone can still read outcomes after a take back.
+- **Finishing** ends the hold and a one-task session. If that answer was lost, the phone's next refresh says `task_completed`. All-work sessions stay.
+- **Idle limit:** saved work and activation extend it. Reads, repeats and refused writes do not. An idle phone cannot write, and the task waits for a take back.
+- **Ownership changes** (Count reassignment, idle Pick takeover) end the hold.
+- **Cancellation:** when the last order leaves a phone-held Pick, the same transaction ends the hold and a one-task session. The phone's next
+  refresh says `task_cancelled`. An all-work session stays signed in; its Pick resume read answers `PICK_BATCH_NOT_PICKING` with
+  `status: cancelled`, which is its cue to return to Home. While any order is left, the phone keeps the task.
+- **Migration 0292** lets the app role add a hold and release it once, nothing else. Database policies repeat the shop, worker, ownership, state and
+  scope checks. DOWN restores read only.
+- **Phone routes:** only the Pick and Count routes needed to do a task. Opening inventory, Stow, Receive and Pack stay closed.
+
+**Ratified by the owner on 2026-12-23** (proposed during implementation):
+
+1. After a take back, the same phone session cannot activate that task again; it needs a new code. Otherwise a delayed activation could undo the take back.
+2. A take back ends the phone's hold, not its session, so the phone can still find out what was saved.
+3. A new phone cannot replace an ended phone's hold directly; the computer takes the task back first.
+4. A phone may claim work before activating it, under the existing claim rules.
+
+Evidence (`SAME_SESSION_VERIFY`, disposable PostgreSQL, one shard at a time):
+
+| Check | Result |
+|---|---|
+| RED before S2.2 | 26 of 26 failed: activation, phone task routes and lock writes missing |
+| GREEN: S2.2, 0292, and the unchanged S2.1 and 0291 suites | 80 of 80 |
+| Guards removed on purpose | the revocation and deadlock tests failed as they should; the deadlock test first had to cover both orders |
+| R18: Pick, Count, cancellation and opening-inventory suites, unchanged, with the S2.2 suite | 317 of 322 |
+| Selected contract suites; test ownership | 205 of 205; UNOWNED=0, MULTI_OWNED=0 |
+| Backend typecheck | 0 errors |
+
+Cases covered: R12–R15, R17, R18, the S2.2 part of R11 and amended R20 (backend). The first RED run had two fixture mistakes and was repeated.
+
+**The five R18 failures are not from S2.2.** `recount-reassignment` (3), `cancellation-unwind-pick-concurrency-r0-1` PS2 and
+`pick-exception-allocation-1049` (1) are recorded above as failing the same way on a clean copy of deployed main `5dc58dd85`. That record is reused, not
+rerun. Two of the `recount-reassignment` cases still leave the old and new claimant paths unproven there; the S2.2 suite covers both with current requests.
+
+**Runner exit 1** has the same cause as in S2.1 (`ENVIRONMENT_FAILURE`, the GH-1396 fixture database). No exit 0 was obtained.
+
+**Outstanding:** independent security review of S2.1 and S2.2 (HIGH risk) before certification. The S2.1 and S2.2 suites are not yet in
+`scripts/ci/db-regression-targets.json`. The development database has neither 0291 nor 0292.
+
+**Cancellation correction (2026-12-23).** S2.2 first left the hold and a one-task session in place after every order was cancelled. The fix is one call
+in `cancellationUnwind.service.ts`, where the empty batch is marked cancelled under its row lock. That file is not on the Step 2 list; the owner's
+correction brief requires it. An amendment that removes the last order takes the same path. No migration and no route changed.
+
+| Check (`SAME_SESSION_VERIFY`) | Result |
+|---|---|
+| RED: the four new cases | 4 of 4 failed because the hold was never released; the 23 existing cases passed |
+| GREEN: S2.2 suite, tests unchanged since RED | 27 of 27 |
+| Five cancellation and reservation suites, unchanged | 16 of 17; the failure is PS2, listed above |
+| Cancellation unit suite; four related contract suites | 14 of 14; 49 of 49 |
+| Backend typecheck | 0 errors |
+
+The new cases compare stock movements, Problem Center tasks, line states and allocations with the same cancellation on a computer, replay the
+cancellation, and race the last cancellation against a phone scan and a refresh in both orders. The other S2.2 results above are reused, not rerun.
+
+**S2.3 needs:** the phone and computer screens; phone access to task lists, barcode lookup and Count findings; a client that handles
+`TASK_ON_PHONE`, `PHONE_TASK_NOT_ACTIVE`, `PHONE_TASK_MOVED` and a cancelled Pick, and reads the outcome of a Pick it is unsure about.
+
+## Release B: GH-1392 S2.3 smartphone foundation (2026-12-23)
+
+**State:** implemented and frozen on `feat/release-b` from `5dc58dd85`, uncommitted. This supersedes "S2.3 and S2.4 are not started" above; S2.4 is not
+started. Nothing links to the phone app, and it has no Pick or Count screen yet (Slice 3).
+
+**What exists now**
+
+- **`/phone`** is its own small app: own sign-in, cache and routes; no analytics, no computer sign-in, no modules, no service worker. It uses the
+  LaSyncro theme (dark) and the warehouse session components.
+- **Pairing:** the code sits after `#` and leaves the address before anything else runs. It is never stored. Opening the link only looks; **Start** signs in.
+  A code someone else made asks for the password first.
+- **Session:** the access token is in memory only. One refresh at a time, also across tabs. A lost answer is asked again with the same request key.
+  Only touches and saved work count as use, at most one call a minute.
+- **Tasks:** `GET /wms/batches` and `GET /wms/recount-tasks` now answer phones, only with work the worker is doing or may claim. A one-task phone gets only
+  its task. Opening inventory and count variances never appear, whatever the role. Computers get the same answers as before.
+- **Screens:** offline, taken back on the computer, cancelled, ended, access removed, signed out, used or wrong code, too many attempts.
+- **`MobileWorkflowShell`** fills the existing `ExecutionSessionShell` for a phone. Slice 3 registers a task screen with `PhoneApp`; until then a task can be
+  opened but has no Start button.
+- **Feedback:** one helper for message, tone and vibration. The same action is signalled once. Lost answers and processing are silent. The Sound switch
+  shows only where the browser can play sound; there is no Vibrate switch.
+
+**Differences from the prototype and contract**
+
+1. The two list routes are in files frozen with S2.1 and S2.2. The change is additive; "S2.3 needs" above asked for it.
+2. The sign-in answers hold no shop name or name of the person who made the code, so the start screen shows neither. The wrong-person screen names nobody.
+3. Navigation has only Tasks and You. Search, Scan and Problems are not built.
+4. Barcode lookup stays closed to phones until Slice 3 uses it.
+5. The phone sets `viewport-fit=cover` itself, so `index.html` is unchanged.
+
+**Design system:** no new tokens or colour values. Gaps, none filled here: no information colour, no motion durations, no type size above 34px for bin codes, and
+the theme's Alert and `WmsConnectionBadge` ignore the dark theme (the phone sets existing tokens on them). The warehouse session components use fixed
+pixel text, so they do not grow with the phone's text size, and the step rail's pending number has 1.5:1 contrast (its label is readable).
+
+Evidence (`SAME_SESSION_VERIFY`):
+
+| Check | Result |
+|---|---|
+| RED, backend lists | 4 of 5 failed with 403; the fifth describes what must stay closed and passed before the change |
+| RED, phone app | the suite could not load: no app existed |
+| GREEN, backend: new list suite with the unchanged S2.1 and S2.2 suites | 80 of 80 |
+| Six neighbouring list, count, Stow and entitlement suites, unchanged | 187 of 187 |
+| GREEN, phone app | 40 of 40 |
+| Affected frontend suites (phone, WMS, auth, free scan, commercial access, layouts) | 214 suites, 2,342 tests; later edits rerun in the phone, Pick, shell and queue suites |
+| Contract suites; test ownership | 544 of 544, the analytics ones again after the last edit; UNOWNED=0, MULTI_OWNED=0 |
+| `TSC_ERROR_COUNT` | backend 0, migrations 0, web 19. `TARGET_ERROR_COUNT` 0 |
+| Visual, 390x844 and 360x640, mock API | 11 states each, plus pairing, password and stop at 360x640: no clipping, no target under 44px, no scrolling except a long task list |
+| Text at 130% and 200%, 360x640 | nothing clipped; the offline task list scrolls at 200% |
+
+Web types were 17 at S2.2. The other two are in `StowSessionPage.tsx`, uncommitted work that S2.3 did not touch.
+
+Test corrections after RED: one backend path that is not a route, and in the phone suite the mock's one-time failures, the timeout setting and unmounting.
+No assertion changed. The visual check found one bug, fixed test first: a new code opened over an old task's address stayed on that task.
+
+The integration runner exits 1 for the reason recorded in S2.1 (GH-1396 fixture database).
+
+**To check on real phones in L4** (one iPhone with Safari, one Android with Chrome):
+
+- open the code from the camera app; reopen the page after the phone locks, sleeps or drops it from memory
+- lose the connection during Start, a refresh and a scan
+- sound after the first touch, with the mute switch, and beside a Bluetooth scanner; vibration on Android (iPhone Safari has none)
+- notch and home bar, on-screen keyboard over the password, one-handed reach, gloves, bright light
+- VoiceOver and TalkBack, larger system text, reduced motion
+- two tabs, and several phones on one warehouse network
+
+**Known limits**
+
+- Start and refresh are limited to 10 a minute per network address. Many phones behind one address can be told to wait.
+- The request key is in memory only. Reloading the page while a refresh is unanswered can end the session; the worker scans a new code.
+- The phone downloads the computer app's code too. Loading order was checked in development, not in a production build.
+
+**Outstanding:** independent security review of S2.1 to S2.3 (HIGH risk) before certification. The new integration suite is not yet in
+`scripts/ci/db-regression-targets.json`.
+
+**S2.4 needs:** the "Use phone" dialog, which opens `/phone#<code>`, and the computer's notice and take back while a phone holds a task.
+
+## Release B: GH-1392 S2.4 desktop-to-phone handover (2026-12-23)
+
+**State:** implemented and frozen on `feat/release-b` from `5dc58dd85`, uncommitted. This supersedes "S2.4 is not started" and "the start screen shows
+neither" (shop name) in S2.3. Slice 3 is not started. Merchants see nothing new: no phone task screen exists yet (R30).
+
+**What exists now**
+
+- **One release gate:** `apps/frontend/src/phone/phoneWorkflows.ts` lists the phone's task screens. It is empty. While it is, there are no buttons and no
+  phone requests on the computer. Slice 3 adds a screen there, and the entries for that kind of work appear.
+- **Use phone:** in the top bar for owners and admins, and next to Log out for operators. **Continue on phone:** in the header of a running Pick or Count,
+  for the person doing it. Not for opening inventory, and not on a phone-sized screen.
+- **One dialog** for both, built on `DecisionConfirmationModal`: who will use the phone (owners and admins only), the QR code with its countdown,
+  confirmed on the phone, expired with New code, and could not be made. Closing it stops an unused code, also one that was still being made.
+- **On the computer while a phone has the task:** who is working, when they were last active, progress and what is next. The only actions are Exit and
+  Continue here. Losing the connection never gives the controls back.
+- **Continue here:** ends the phone's hold, reads what was saved, then shows the controls. If the task ended meanwhile, the computer returns to the board.
+- **Phone Start screen** names the warehouse. **Step rail:** the number of a step still to come uses `--ink-3`, the colour of its label
+  (1.6:1 before, 6.9:1 now on white; 7.4:1 in dark).
+
+**API, added to S2.1 and S2.2 without changing existing answers:** `GET /phone/workers`, `GET /phone/codes/:id` and `POST /phone/codes/:id/cancel` (both only for
+whoever made the code), the QR picture, worker, shop and seconds left on a new code, the shop on the preview, and the worker on a held task. Cancel and Start
+wait for each other: exactly one wins, and both hear the truth. A founder without a password is offered only to themself (R25).
+
+**Differences from the wireframes and brief**
+
+1. While a phone picks, the computer lists only what is left. The existing list drops picked lines; the counter shows them.
+2. Progress says "units picked" and "items counted". The Pick session's own header counts lines, so a bare number seemed to change at handover.
+3. Continue on phone is not on a task's Brief: nothing is running there yet. Use phone covers it.
+4. Added wording: "Confirmed on the phone. Tap Start there.", "Active now", "Signed out.", and the two messages for a code that could not be made.
+5. `DecisionConfirmationModal` can hold content and can have no confirm button. Every dialog using it now has a name for screen readers.
+6. **Outside the listed scope, needed for take back:** a Pick opened with everything already picked showed an empty page. It now goes to the existing
+   finishing step (`PickSessionPage`), after the existing ownership and custody checks. This also applies without a phone.
+
+**Found in S2.3, not changed because it is frozen:** the phone's Pick page shows no product names with the real server. `phoneTasks.ts` reads `title`; the server
+sends `product_title`. The S2.3 tests used a mock with `title`. Fix it before or with Slice 3.
+
+**Blocks CI until fixed, also from S2.3:** `tests/unit/ui/phone` is not registered as a frontend group in the CI selector (`scripts/ci/ui-impact.js` stops
+with "unregistered frontend group: phone"), so 5 tests in `ci-efficiency-1360` and `ci-impact-selection-rc2` fail. S2.3 ran a selection of the contract suites and
+missed it. CI configuration was not in this brief. The sixth contract failure is GH-1131-B, already known.
+
+Evidence (`SAME_SESSION_VERIFY`):
+
+| Check | Result |
+|---|---|
+| RED, backend | 11 of 11 failed on the missing fields and routes |
+| RED, screens | entries 14 of 19 failed; the task suite could not load. Old rail colour and empty finished Pick: each failed its test before the change |
+| GREEN, backend: new suite with the unchanged S2.1, S2.2 and S2.3 suites | 91 of 91 |
+| Migration suites 0291 and 0292, unchanged | passed in the run before the last edit (100 of 100 with the above) |
+| GREEN, screens | entries 20 of 20, task 23 of 23 |
+| Affected frontend suites (WMS, phone, layouts, shared), final code | 2,236 of 2,243 in one parallel run. The other 7, in 4 WMS files, hit the 5-second limit or scanner timing; alone, those files passed 86 of 86 three times in a row |
+| Contract suites; test ownership | 1,965 of 1,971; UNOWNED=0, MULTI_OWNED=0. The 6 failures are not from S2.4, see below |
+| `TSC_ERROR_COUNT` | backend 0, migrations 0, web 19 (same as S2.3). `TARGET_ERROR_COUNT` 0 |
+| Browser, real server and database, stub phone task | both entries, operator and owner, own and delegated pairing, wrong password, used and cancelled code, activation, read-only computer, reload, take back, late phone work refused, a phone that vanished, Pick and Count: every check passed, over several runs. Layout at 1024 px was checked for Count only |
+| Browser, real two minutes | expired after 120.0 s; old code refused; New code worked |
+| Browser, as shipped | no entry on Operations or Overview |
+| Quantities after four moves between devices | 6 units in 4 scans; both batches complete, 3 of 3 |
+| QR code | 340 of 340 decode when read exactly; Apple's detector read 40 of 40 at 208 px on a dark background |
+
+The phone task in the browser run was a stub that sent real scans and counts. It proves the handover, not a phone Pick or Count screen.
+
+First failures, kept: in an earlier parallel run, with browsers beside it, 14 WMS suites (21 tests) failed; alone, unchanged, all 221 tests passed.
+Browser runs stopped on script mistakes (a count not claimed first, a button matched too loosely, a decoder that misses 1 code in 20) and on two product bugs,
+now fixed: a QR border of 2 squares instead of 4, and the empty finished Pick.
+
+Test changes after RED: the fixture's owner has no password, so a second owner was added; the lock in the race test is always released; the module under test
+is not taken from its old build; waiting is done in steps, or by moving the clock; the border colour is read from the style rule; the two progress wordings above;
+the QR reader is exact and checks the white border. No check was removed.
+
+The integration runner exits 1 for the reason recorded in S2.1 (GH-1396 fixture database).
+
+**To check on real phones in L4**, besides the S2.3 list (one iPhone with Safari, one Android with Chrome):
+
+- scan the code from the computer's screen with the camera app: light and dark, dim and bright screen, at arm's length
+- pair, move a Pick and a Count over, take them back, on the warehouse network
+- lock the phone, lose its connection or let its battery run out while it has a task, then continue on the computer
+- a supervisor makes a code, the worker types the password with the on-screen keyboard and starts just before the code runs out
+
+**Known limits**
+
+- The computer asks every 5 seconds, so its controls can stay visible that long after the phone takes over. The server refuses anything sent meanwhile (S2.2).
+- A bin count typed but not yet saved stays in that computer's browser and does not move to the phone.
+- Loading order was checked in development, not in a production build. Slice 3 should load its screens on demand, or the computer app downloads them too.
+
+**Outstanding:** independent security review of S2.1 to S2.4 (HIGH risk) before certification. The new integration suite is not yet in
+`scripts/ci/db-regression-targets.json`.
+
+## Release B: GH-1392 foundation correction (2026-12-24)
+
+**State:** both owner-authorized corrections are implemented on `feat/release-b` from `5dc58dd85`, uncommitted, not deployed. Slice 3 is not started and
+merchants see nothing new. This supersedes "Found in S2.3, not changed", "Blocks CI until fixed" and the two "not yet in
+`scripts/ci/db-regression-targets.json`" notes above.
+
+**Product names on the phone's Pick.** `phoneTasks.ts` read `title`; `/wms/batch/:id/line-items` sends `product_title`, and the phone's mock had copied the
+phone's mistake. The phone reads `product_title`. The mock now uses the server's field, and a backend case pins that field on the real route.
+
+**CI registration.** `phone` is a frontend group. Six integration suites (`phone-session-1392`, `phone-sessions-0291`, `task-device-lock-0292`,
+`phone-handover-1392`, `phone-task-list-1392`, `task-device-lock-1392`) are in the step "Run warehouse execution integrity regressions" and its target, as
+their own command with their own database. The other two S2.4 screen suites were already in registered groups. No suite, step or assertion was removed.
+The sign-in suite is security coverage and could move to `rls-security` if the lead prefers.
+
+Evidence (`SAME_SESSION_VERIFY`):
+
+| Check | Result |
+|---|---|
+| RED, CI contracts before any change | 5 of 84 failed: `unregistered frontend group: phone` |
+| RED, phone suite with the server's field name, code unchanged | 1 of 40 failed: the product name was not on screen |
+| GREEN, phone suite | 40 of 40 |
+| Backend route contract (protects existing behaviour, no RED expected) | `phone-task-list-1392` 6 of 6 |
+| GREEN, the 8 contract suites that read the CI registry, scripts or workflows | 433 of 433 |
+| Test ownership | UNOWNED=0, MULTI_OWNED=0, TRACKED_WORKSPACE_DIST=0 |
+| `TSC_ERROR_COUNT` | web 19 (unchanged). `TARGET_ERROR_COUNT` 0 |
+
+Reused, not rerun: the six suites passing together in one database (S2.4, 100 of 100; one case has been added since). The new CI command itself has not run
+in CI.
+
+First attempt, kept: the backend case first imported the phone's `taskLines`, and the suite could not load, because the local runner does not copy
+`apps/frontend`. The case now checks the route's fields only.
+
+The integration runner exits 1 for the reason recorded in S2.1. Before running it, container specs and both cache keys were checked to match, so nothing was
+replaced, reinstalled or rebuilt under the GH-1396 fixture; its processes were still running afterwards. GH-1131-B was not run or changed.
+
+**Outstanding:** independent security review of S2.1 to S2.4 (HIGH risk) before certification.
+
+## Release B: GH-1392 M3.1 — one phone scanner and read-only Scan Info (2026-12-24)
+
+Owner-ratified D1 amendment (continuous automatic scanning replaces one tap per scan) and SCAN-UX-01 (one shared phone scanner). Worktree on `feat/release-b` at
+`5dc58dd85`, nothing staged or committed. No migration. `PHONE_WORKFLOWS` is still empty, so no merchant can reach any phone screen yet.
+
+**Built.** `PhoneScanner` (the only phone scanner), `BarcodeScanSurface` and `useBarcodeScanner` rewritten for continuous capture, `barcodeFrame.ts` (decoding,
+loaded only when the camera starts), Scan Info at `/phone/scan-info` for all-work sessions. The old scanner behaviour and its `ScanSource` type are removed; the
+component had no other user. `GET /api/v1/wms/scan-info` is the one route added to the phone allowlist; the controller refuses one-task sessions.
+Rules: `product_design_principles.md` (SCAN-UX-01), mobile playbook §3 (CAM-1 to CAM-9), webapp and barcode playbooks.
+
+**Choices made here, for the owner to overrule.** Backgrounding stops the camera and takes a new tap. A code rearms after one second out of view (tightened by the correction below). A code is taken
+after two matching frames. The phone's typed field does not take focus by itself. Barcodes are searched on every fourth row (2D codes on every row).
+
+**RED.** Phone UI: 29 of 71 failed. Backend: 2 of 4 failed (403 instead of 200); the two refusal cases passed before the change, as guards should.
+
+**GREEN (`SIMULATED_TEST`, `SAME_SESSION_VERIFY`).** Phone UI 72 of 72. The web UI suites that import the warehouse module or the changed field: 40 suites (358 tests) and
+132 suites (1,644 tests), all passing with two workers. Integration 78 of 78: the new suite, phone session, phone task list and Scan Info.
+`test:foundation` 1,971 of 1,971 contract tests. Type check: web 19 errors (baseline), 0 in changed files; wms module, backend and backend-core 0.
+
+**Corrections.** (1) Two barcodes side by side were read as one: the blanked area was narrower than the code. (2) The reduced-motion case read the style tag's
+text, which is empty in this environment; it now reads the style sheet. (3) The permission case registered two mocks and the second took over. Assertions unchanged.
+(4) Self-review: on `pagehide` the camera stopped but the screen still showed it on; one failing case added, then fixed, and a camera that opens before the decoder fails to
+load is now released. One existing expectation changed with the contract: phone navigation is now Tasks, Scan Info, You.
+
+A run of the whole web UI project at default workers was stopped unfinished: the laptop was at load average 23 and most of its failures were 5-second timeouts.
+It is not a result.
+
+**Runner.** The GH-1396 fixture is running in the usual local runner, so integration ran in a second, disposable runner (a copied work volume, its own network
+`10.231.57.0/24` because Docker's default pools were full, through a copy of `local-integration.sh` whose container id differs). The fixture was not touched.
+
+**Not verified.** No real camera: physical iPhone and Android certification is pending and needs HTTPS. No browser check of the screen (`dev` was not authorized).
+Decode speed on a phone is unmeasured (about 90 to 210 ms a frame on this laptop). No production bundle was built, so the separate decoder chunk is unchecked.
+CI has not run. Independent security review is outstanding for S2.1 to S2.4 and now also for this allowlist change.
+
+### M3.1 acceptance and consolidated correction (2026-12-24)
+
+Acceptance in a mocked browser found three defects; the owner approved one correction for all three. Evidence, before and after, with the browser harness:
+`gh1392-m31-acceptance/`. Same worktree and HEAD, nothing staged. No migration, dependency, backend or allowlist change.
+
+| Defect | Cause | Correction | RED to GREEN |
+|---|---|---|---|
+| A code that blurred in place for over a second was read twice | Not decoding a code counted as the code leaving | The scanner remembers how the code looked and where. It rearms only when the picture shows, for four looks over one second, that nothing resembles it and its place can be seen. In doubt it stays held. The one second is unchanged | 7 cases |
+| Scanning without touching the phone ended the session at 30 minutes | Only touches and keys recorded use | An accepted camera scan calls the same once-a-minute activity recorder. Rejections, held codes, session checks and lost answers do not | 3 cases |
+| Result and choices fell below the fold | The result was drawn under the scanner | The prototype's bottom sheet, as a `placement` option of the canonical `EntityDetailModal`. Capture pauses while a choice is open; otherwise the next code replaces the result with no tap | 8 cases, plus 1 for keyboard scrolling |
+
+**GREEN (`SIMULATED_TEST`, `SAME_SESSION_VERIFY`).** Phone UI 132 of 132 in 5 suites (scanner 30, Scan Info 19, the rest 83). Suites that use the shared modal, Scan Info
+or the scanner: 38 files, 663 tests. Web types 19 errors (baseline), 0 in changed files; wms and shared 0. Browser at 390x844 and 360x640: every check passes
+(`after/results.json`), including blur for 1.5, 2.5 and 4 s, scanning every 5 minutes for 35 minutes, and an unused phone still ending at 30. Backend, integration and
+`test:foundation` results above are reused: nothing they cover changed.
+
+**Tests changed.** The camera scene now draws codes on white labels on a light surface: on a pure white picture, removal and glare look the same. Three Scan Info cases moved from
+the inline result to the sheet. One case waits 3 s instead of 1.6 s, because it uses real time and failed only with five processes running. No assertion was weakened.
+
+**Runner.** The phone suites load `@lasyncro/wms` from its built output, which predates this correction, and no module build was authorized. They ran through a scratch Jest config that
+reads the module's source. The repository's own `npm test` builds first, so CI needs no change. A mistaken file list started the whole frontend project three times at once;
+it was stopped unfinished and is not a result.
+
+**Found, not corrected in this step (owner decision; see the CAM-6 section below).** With two different labels in view the decoder sometimes sees only one, and captures it: 15 of 54 drawn scenes. Its threshold can take a
+mid-grey surface for black. This breaks CAM-6 in those scenes and predates this correction.
+
+**Limits.** On busy backgrounds, or when the next item fills the same place, the scanner can stay held; moving the phone away, another code, or Stop and Start releases it.
+One sudden large jump while blurred can look like leaving in a single look. At 360x640 the sheet covers most of the green pulse; the tone, vibration and sheet still signal acceptance.
+The presence check adds 10 to 25 ms to a look of about 150 to 200 ms on this laptop. All of it needs tuning against real cameras. Physical iPhone and Android, the production
+bundle, CI and the independent security review remain outstanding.
+
+### M3.1 CAM-6 two-barcode correction (2026-12-24): BLOCKED, do not freeze
+
+Approved by the owner before the M3.1 freeze, inside the shared scanner only. The final verification failed in the browser. The code is left as verified: no fix was attempted
+after the failure. Evidence: `gh1392-m31-acceptance/cam6/`. Same worktree and HEAD, nothing staged.
+
+**Cause.** The decoder uses one black/white threshold per row of the picture. Painting the first label white, to look for a second, could turn a grey, dark or carton surface black and
+hide the second label. Separately, a second label that was unreadable for a moment made the first one count as the only one.
+
+**Correction.** `barcodeFrame.ts` reads the areas around the first label on their own. `useBarcodeScanner.ts` remembers the last two codes seen together; when only one is readable, it
+works out where the other must be and reads nothing until that place is out of view or looks different.
+
+| Check on the final code (`SIMULATED_TEST`, `SAME_SESSION_VERIFY`) | Result |
+|---|---|
+| Scanner suite | 42 of 42. 12 cases are new: 7 failed before the correction, 4 already passed, 1 was added after it |
+| Types | wms 0; web 19 (baseline), 0 in changed files |
+| Browser, 390x844 and 360x640, 15 two-label scenes each | **Failed**, 24 of 31 checks at each size, the same 7 failures at both |
+| Drawn scenes, both labels seen | 54 of 54 (was 39); varied size and spacing 72 of 84 (was 60), nothing read in the other 12 |
+| Drawn scenes, single label | 30 of 30 read, no false reads |
+
+**Browser failures, at each size.**
+
+- *Ambiguous capture, 2 of 15 scenes* (small labels close together, on white and on carton with tape). With both sharp, nothing is read and the prompt shows. With one blurred, the
+  other is read, and then the reverse: both codes were captured. The version before the last edits had none of these (390x844 only).
+- *Blocked single capture, 3 of 15 scenes* (carton with tape, two sizes; shelf, small and close; shelf, two sizes). After both labels are replaced by one larger label, it is not read within
+  15 s. The version before the last edits had 5 of 15.
+
+**Known failures in drawn scenes, both open.**
+
+- *7 of 252:* one of two labels blurred in place is taken for gone, so the other could be captured. In 6 of them the labels almost touch.
+- *13 of 252:* one label is removed while the phone stays still, and the scanner still waits for it. It fails safe, but blocks a valid capture.
+
+CAM-6 is therefore **not** met unconditionally. A second label that is never readable is also not recognised as a second one.
+
+**Performance.** Decoding per look, in Chromium on this laptop: one label about 115 ms to 10 ms, two about 48 ms to 10 ms, no label about 15% slower. Where single capture recovered in
+the browser it took 0.2 to 0.4 s.
+
+**Deviations.** Two Jest runs overlapped once for about 80 s, against the rule on concurrent heavy work. The rule for a label that drops out was revised three times, which uses the correction
+budget. The scenes with tilt, dim light, glare and moving in were not completed on the final setting and are not claimed. Scan Info (19 of 19) ran before the last scanner edits and was not repeated.
+
+**Outstanding.** An owner decision on the two failures above. Release gates are unchanged: physical iPhone and Android, production bundle, CI and the independent security review.
+Merchant entry stays disabled.
+
+### M3.1 CAM-6 targeted scanning frame (2026-12-24): BLOCKED, do not freeze
+
+Owner-ratified replacement (D1 to D4, with two amendments) for the approach that failed above. Built test-first, then stopped at a material failure in the browser. The code is left as it
+failed. Evidence: `gh1392-m31-acceptance/cam6/targeted/`. Same HEAD, nothing staged.
+
+**Built.** The scanner searches only the drawn scanning frame and captures only the barcode under its mark. After two were in the frame, position alone decides when the other has left; a
+different code does not release it. Comparing pictures to find the second label is retired. The "read once while in view" check is the earlier accepted one, unchanged.
+
+| Check (`SIMULATED_TEST`, `SAME_SESSION_VERIFY`) | Result |
+|---|---|
+| RED | 22 of 23 new or changed cases failed before the build, several only on the new wording; 1 already passed |
+| Scanner suite | 51 of 51 |
+| Scan Info suite | 19 of 19 |
+| Types | wms 0; web 19 (baseline), 0 in changed files |
+| Browser 390x844 | **Failed**, 41 of 53 checks. No ambiguous capture in 20 two-label scenes. The drawn frame matches the scanned area |
+| Browser 360x640 | Not run: stopped after the failure |
+
+**The defect (open).** `measured()` finds a barcode's height from the line the decoder read. When that line is the very edge of the bars, the height is wrong: 1 pixel instead of 104 in two
+scenes, 67 instead of 104 in a third. The guard then has the wrong place for the other label. In the browser this kept capture closed after moving in, for two labels one above the other on grey, carton and
+white. A wrong height could also release too early; that was not seen, and is not ruled out. The Jest cases did not catch it.
+
+**The 12 failed checks.** 3 are this defect, and 3 more follow from it, because the next scene starts still guarded. 4 come from the harness reusing labels the scanner still held (the known limit
+on busy surfaces). 1 used a label too small to decode. 1 is a decoding miss: a single label under the mark on the shelf surface is not read. These causes come from one diagnosis, not from a clean rerun.
+
+**Deviations.** `measured()` was listed for removal but kept, to work out positions. The test labels had too little white around enlarged bars to be valid Code 128; the margin was
+corrected after the first run (8 failures), with no assertion changed. Per R7, cases that used to read the remaining label with the phone still now move in first.
+
+**Limits.** Nothing tells the scanner about a second label it never reads. If a pair is left unresolved and a different code is aimed at, moving closer may not always be enough; typing, or
+stopping and starting the camera, works. The tall camera picture is covered by calculation only.
+
+**Outstanding.** Correct `measured()` with a failing case first, use fresh labels in the harness, and rerun the suites and both browser sizes. The earlier 7 of 252 and 13 of 252 results belong to the
+retired approach and were not remeasured. Release gates are unchanged, and merchant entry stays disabled.
+
+### M3.1 CAM-6 height-measurement correction (2026-12-24): defect fixed; BLOCKED on one unproven browser check
+
+Owner-approved correction of the defect in the section above, and nothing else in the decoder. Evidence: `gh1392-m31-acceptance/cam6/height-fix/`. Same HEAD, nothing staged.
+
+**The defect was worse than recorded above.** A wrong height could also release the guard too early: a new case captured one barcode while the other was still partly in the frame. The section above said this
+had not been seen.
+
+**Correction.** `measured()` compared the brightness of neighbouring lines, so a pale line at the edge of the bars matched nothing or matched blank space. It now compares the pattern of light and dark. The scenes that
+measured 1 and 67 pixels now measure 103 to 106, against a true 104.
+
+| Check (`SIMULATED_TEST`, `SAME_SESSION_VERIFY`) | Result |
+|---|---|
+| RED | 4 of 4 new cases failed before the correction: height read from the first and last line, capture blocked, capture released too early |
+| Scanner suite | 55 of 55 |
+| Scan Info suite | 19 of 19 |
+| Types | wms 0; web 19 (baseline), 0 in changed files |
+| Browser 390x844 | 52 of 54 checks |
+| Browser 360x640 | 52 of 54 checks, the same 2 failed |
+
+At both sizes, all 20 two-label scenes captured nothing while ambiguous, also with either label blurred, and all 20 captured the right one after moving in. The drawn frame matches the scanned area.
+
+**The 2 failed checks, at both sizes.**
+1. *A third barcode waits for position (R8).* Not a valid test: a replay showed that neither label of the pair was read in that scene, so the guard never started. The scanner then read the only barcode under the
+   mark. R8 passes in the scanner suite but is **not proven in the browser**. The script was not corrected again, because the approval allowed no further correction loops.
+2. *A single label on the shelf surface is not read.* The known miss. It captured nothing, and typing worked with the camera on that surface. The owner allowed deferral on those terms: **deferred**.
+
+**Also seen.** In that replay, one small label alone under the mark on plain grey was not read. It captures nothing; larger labels on grey were read.
+
+**Deviations.** The early-release case was added after the first RED run, before any product change. The browser script's off-mark and side-by-side labels were made larger, as well as fresh.
+
+**Limits.** A second label the scanner never reads is not detected, so the one under the mark is captured. The tall camera picture is covered by calculation only.
+
+**Outstanding.** One valid browser run of the R8 scene at both sizes, with labels checked as readable first. Release gates are unchanged (physical iPhone and Android, production bundle, CI, independent security review), and
+merchant entry stays disabled.
+
+### M3.1 CAM-6 third-barcode rule in the browser (2026-12-24): COMPLETE, freeze recommended
+
+Owner-approved rerun of the one scene left unproven above. No product change: the product and test files match the hashes taken before the verified run. Evidence:
+`gh1392-m31-acceptance/cam6/r8-browser/`. The suites, types and other browser checks above were reused, not rerun.
+
+| Check (`SIMULATED_TEST`, `SAME_SESSION_VERIFY`) | 390x844 | 360x640 |
+|---|---|---|
+| The pair is read together, the worker is told to aim, nothing captured | PASS | PASS |
+| A different barcode under the mark does not release the guard | PASS | PASS |
+| Moving in until the other must be outside the frame reads it once, no tap | PASS, 206 ms | PASS, 236 ms |
+
+The labels were checked as readable first; the first pair tried was used. The scene differs from the failed one: new labels, spacing kept, and moving in to 2.9 times instead of 2.6, so that the other label is clearly outside the
+frame. It was seen on plain grey only.
+
+**Known limit, deferred by the owner.** On the busy shelf surface a single label under the mark was not read, at both sizes. It fails safely: nothing is captured, and typing works with the camera on that surface.
+
+**Other limits.** A second label the scanner never reads is not detected, so the one under the mark is captured; ambiguity prevention is therefore not unconditional. Some small labels are not read, which captures nothing. The tall camera
+picture is covered by calculation only.
+
+**Freeze.** M3.1 is recommended for freeze; the decision is the owner's. Still mandatory before release: acceptance on a physical iPhone and Android phone, production bundle, CI, and the independent security review. Merchant entry
+stays disabled.
+
+### M3.1 freeze (owner, 2026-12-24)
+
+**State: implementation frozen by the owner; uncommitted on `feat/release-b` at `5dc58dd85`; not certified (independent security review outstanding).** This supersedes the BLOCKED states of the CAM-6 sections
+above, which stay as history. It reopens only for a defect found by that review, CI or physical-phone acceptance.
+
+**Scope.** The one phone scanner (SCAN-UX-01, CAM-1 to CAM-9) and read-only Scan Info. Pick and Count are not part of it.
+
+**Accepted with the freeze.** The deferred shelf-surface miss, which fails safely, and the limits listed in the sections above.
+
+**Still mandatory before release.** Acceptance on a physical iPhone and a physical Android phone, production bundle verification, CI, and the independent security review. Merchant entry stays disabled.
+
+| Frozen file | SHA-256 |
+|---|---|
+| `modules/wms/src/ui/hooks/barcodeFrame.ts` | `48f84650787158dd1929370d1fc076e5fe44938d9c13598ce5323d681a5abace` |
+| `modules/wms/src/ui/hooks/useBarcodeScanner.ts` | `5639c0f7c1379c8d7f11e6e8416a39647791356d975c9d5b203dde7f17145a62` |
+| `modules/wms/src/ui/components/BarcodeScanSurface.tsx` | `ac593b140b4c80d1915e15aaaeb97e06fbeb1decbd18b6fd69937111761ea299` |
+| `apps/frontend/src/phone/PhoneScanner.tsx` | `d52ff0551b5d52fc095fb7789e711fd5ded6c7ec38a25131ca28abcb45dba881` |
+| `apps/frontend/src/phone/PhoneScanInfoPage.tsx` | `ccfaf74897acdcacc0b1527c9525856fb6a716a1392554d75a593949591d19b5` |
+| `apps/backend/src/api/wms/scanInfo.controller.ts` | `75f8f0b1466338508a16c7bc871a1d7c38ff47c56ed841d52f78b552a27e27e5` |
+| `tests/unit/ui/phone/cameraScene.ts` | `588c0a31002870cedf1598d0bb782117e56430ba7c546e03b6ecce6f198f258e` |
+| `tests/unit/ui/phone/phone-scanner-1392.test.tsx` | `590a0a954d3c3f7ecaa658aa7426a4143993dde60a2761995854e936bd53c4dd` |
+| `tests/unit/ui/phone/phone-scan-info-1392.test.tsx` | `bb0964728b3e16c39739daaba4c4a9ccf0b4954780755376363915c5126060ec` |
+
+Files M3.1 shares with other Release B work (the phone app shell, the phone allowlist, the shared detail modal) are in scope but not fingerprinted here.
+
+### M3.2a Count backend and shared foundations (2026-12-24): COMPLETE, frozen by the owner
+
+**State: built and tested locally, uncommitted on `feat/release-b` at `5dc58dd85`; not certified.** HIGH risk: the independent security review is outstanding and now also covers this change.
+
+**Owner decision.** D1 to D6 and the split into M3.2a and M3.2b were ratified on 2026-12-24. They are recorded in the
+[recount playbook](../../../playbooks/inventory_recount_playbook.md#counting-on-a-smartphone--gh-1392-m32-2026-12-24). The amendments recorded there are the ones the M3.2a brief states; no separate amendment text was supplied.
+
+| Item | Defect or gap | Now |
+|---|---|---|
+| G3 | While a phone had a Count, the computer could still record unit label scans (reproduced: 200) and seal them | Both answer 409 `TASK_ON_PHONE` and write nothing |
+| D2 | A phone had no barcode lookup; the computer's answer includes the unit, its status and its location | A phone may look up a code inside its active Count and gets the product and match method only |
+| G2 | Count recovery was tied to the computer's client, and the phone session did not name its shop | One recovery takes either client; `GET /phone/session` returns `shopId` |
+
+| Check (`SAME_SESSION_VERIFY`) | Result |
+|---|---|
+| RED, server | 6 of 10 new cases failed. The other 4 protect existing behaviour |
+| RED, recovery | 5 of 5 new cases failed (shared entry point absent) |
+| New server suite and 9 neighbours, disposable PostgreSQL | 228 of 228, exit 0, database removed |
+| Recovery and computer Count screens, run serially | 136 of 136 |
+| Types | backend builds; wms 0; web 19 (baseline), 0 in changed files |
+| CI registration contracts | pass, after one correction |
+| M3.1 frozen files | all 9 hashes match |
+
+**First failures, kept.** The seal was not reached separately in RED, because the scan case failed first. One computer Count test (`opening-acceptance-l28`, scanner-speed submission) failed once in a parallel run. It passed alone twice,
+alone on the previous recovery code once, and in the serial run. The first CI registration missed the targeted command list; the contract tests caught it.
+
+**Limits.** No phone screen uses the lookup or the recovery yet. A unit label scan racing a phone's activation was not tested; it relies on the task row lock that the device-lock suite proves for other writes. The recovery is proven against a simulated server on the client side. The computer's Count page has no wording of its own for `TASK_ON_PHONE` on a unit label scan.
+
+**Open for M3.2b.** How a phone reports an unexpected item: the lookup does not name a product outside the Count.
+
+**Outstanding before release.** Independent security review, physical iPhone and Android acceptance, production bundle, CI. Merchant entry stays disabled.
+
+### M3.2a freeze (owner, 2026-12-24)
+
+**State: frozen by the owner; uncommitted on `feat/release-b` at `5dc58dd85`; not certified (independent security review outstanding).** It reopens only for a defect found by that review, CI or physical-phone acceptance.
+
+**Ratified with it.** Option 1 for unexpected products: the phone names the shop's product, never its stock. This closes "Open for M3.2b" above.
+
+| Frozen file, unchanged by M3.2b | SHA-256 |
+|---|---|
+| `packages/backend-core/src/services/phone-session.service.ts` | `32a6b98b6ac81a218c3133ba61e4636df6cea8464322862b1e04cc1f8530aad0` |
+| `apps/backend/src/services/wms/inventoryRecount.service.ts` | `269d2096ccd52bd959bf1f05ab1676fa1972d80d0abcda5ac414dd0e397523f5` |
+| `apps/backend/src/services/phone/phoneSession.service.ts` | `2f9fc012fa28ab03acccdcc5f04fc2e225a332ae0d19f8ed35995bbe4bd0bbab` |
+| `modules/wms/src/ui/recountPendingRecovery.ts` | `3b4ee2cea57ff07b53a66a1eeaec126925a3bd39bd18ddd11b6f95d8ae6695b7` |
+| `apps/frontend/src/pages/wms/recountRecoveryApi.ts` | `f318e51a5c169f77d1a9e91e259cd6290d17d2c3e8b830cdfa56d62ae5078dbd` |
+| `tests/unit/ui/phone/phone-count-1392.test.tsx` | `7dd186250712a46c907d083d67d619c179bb65db1896fd83fc66bdeae7acdae0` |
+
+M3.2b extended the phone lookup in `wms.controller.ts` and added one case to `phone-count-1392.test.ts`, as Option 1 requires. Those two files are not fingerprinted.
+
+### M3.2b Smartphone Count UX (2026-12-24): COMPLETE, frozen by the owner
+
+**State: built and tested locally, uncommitted on `feat/release-b` at `5dc58dd85`; not certified.** HIGH risk: the independent security review is outstanding and now also covers the Option 1 lookup.
+
+**Built.** The Count screen `PhoneCountPage.tsx`, the lookup's `purpose: "unexpected_item"`, and the computer's `TASK_ON_PHONE` wording. The rules are in the
+[recount playbook](../../../playbooks/inventory_recount_playbook.md#the-count-screen). No migration, no new settlement, no batch scanning. `PHONE_WORKFLOWS` stays empty.
+
+| Check (`SAME_SESSION_VERIFY`) | Result |
+|---|---|
+| RED, server | the new case CR-7 failed (404); the 10 existing cases passed |
+| RED, screen | the suite could not load (no screen). PC-7b was added later and failed before its fix |
+| Server, disposable PostgreSQL | 117 of 117 over 8 suites in two runs, database removed. The first run had 1 failure, see below |
+| Phone screens, computer phone gate and Count recovery, run serially from module source | 178 of 178 (17 new) |
+| Browser, mocked API, 390x844 and 360x640 | 21 of 21 at each size: camera scans, no scrolling, 44 px targets, lost answer, reload, finish |
+| Types | wms 0; web 19 (baseline), 0 in changed files; backend builds in the runner |
+| M3.1 frozen files | all 9 hashes match |
+
+Evidence: `gh1392-m32b-acceptance/`.
+
+**First failures, kept.** (1) CR-7 failed in the first GREEN run because the test's default argument replaced a missing task id; the test now sends `null`. The product code did not change between the runs.
+(2) Three screen cases failed at first: two needed a second tap after reconnecting, which was fixed in the screen, and one named the exit button wrongly in the test.
+(3) The number step scrolled at both sizes and was made compact. (4) Self-review: a product of the Count found in the wrong bin was reported without its name, and padding moved the small camera's scan frame. Both are fixed.
+(5) In the browser a unit label shown again after 0.9 s out of view was not read; after 1.5 s it was. The frozen scanner was not changed.
+
+**Scope exception.** `OpeningIdentityScanStep.tsx` was not on the audit allowlist. One line was added to its wording table, because the brief asks for the `TASK_ON_PHONE` message.
+
+**Limits.** No real phone or camera. The browser used a mocked API and opened the merchant gate only inside the test browser. The shared "Paused" notice says "What you confirmed is saved" even while the last save is unknown; the screen settles it on reconnection.
+A computer label scan refused with `TASK_ON_PHONE` was tested as wording only. A saved count cannot be corrected on the phone.
+
+**Outstanding before release.** Independent security review, physical iPhone and Android acceptance, production bundle, CI. Merchant entry stays disabled.
+
+### M3.2b bounded closure (2026-12-24): COMPLETE, frozen by the owner
+
+**State: built and tested locally, uncommitted on `feat/release-b` at `5dc58dd85`; not certified.** It closes two limits listed above: correcting a saved count, and the "Paused" notice that called an unknown save confirmed.
+
+| Gap | Now |
+|---|---|
+| A saved count could not be corrected on the phone | "Correct this count" and "Correct a count", until the Count is finished. Phone screen only: the server's existing `correction` already accepted it |
+| An unresolved save could be shown as saved | The pause, sign-out, session-ended, cancelled and moved-task screens check for an unresolved save first. An unresolved save of another Count is pointed out before the phone lets it go |
+
+| Check (`SAME_SESSION_VERIFY`) | Result |
+|---|---|
+| RED, screen | 9 of 9 new cases failed. One was a duplicate (the same "session ended" answer) and was removed before the first GREEN run |
+| GREEN, screen | Count screen 25 of 25 (8 new); phone session and Scan Info 59 of 59 |
+| Server, disposable PostgreSQL | `phone-count-1392` 12 of 12, database removed. The new case CC-1 passed without a server change, so it guards and is not a RED: the phone may correct, the computer gets `TASK_ON_PHONE`, stock is unchanged |
+| Browser, mocked API, 390x844 and 360x640 | 11 of 11 at each size |
+| Types | web 19 (baseline), 0 in changed files. wms and backend sources did not change |
+| Frozen files | M3.1 9 of 9 and M3.2a 6 of 6 hashes match |
+
+Evidence: `gh1392-m32b-acceptance/` (`correct.mjs`, `correction-result-*.json`, `screens-corrections.png`).
+
+**Limits.** After the server has said a save was not recorded, the notices still say "isn't confirmed" until the next save. At 360 px wide "Start camera" breaks over two lines at the number step; not corrected, outside this brief.
+The outstanding release items above are unchanged.
+
+### M3.2b freeze (owner, 2026-12-24)
+
+**State: implementation frozen by the owner; uncommitted on `feat/release-b` at `5dc58dd85`; not certified (independent security review outstanding).** It reopens only for a defect found by that review, CI or physical-phone acceptance.
+
+**Scope.** The smartphone Count screen, reporting an unexpected product (Option 1), correcting a saved count, the wording for an unresolved save, and the computer's `TASK_ON_PHONE` wording.
+
+**Accepted with the freeze.** The limits listed in the M3.2b and bounded closure sections above.
+
+**Still mandatory before release.** Independent security review (HIGH), acceptance on a physical iPhone and a physical Android phone, production bundle verification, and CI. Merchant entry stays disabled.
+
+| Frozen file | SHA-256 |
+|---|---|
+| `apps/frontend/src/phone/PhoneCountPage.tsx` | `6b7ef2390c643fcc96aec0fecda51226c82b564f17f85e9a98821c21696be6fa` |
+| `apps/frontend/src/phone/savedWork.ts` | `c63ad7c873001980c9793a5dafd2526940f1572093ee52b3591e0a3d67480d49` |
+| `modules/wms/src/ui/components/OpeningIdentityScanStep.tsx` | `28528f0cadb48a763f46ce8188bbf5a2c6c1988b7f41b536ed69f0e9763a2079` |
+| `tests/unit/ui/phone/phone-count-page-1392.test.tsx` | `af10e3bd3bc7d2cb0fd54f3a1f8c66555a314d39b1686d0928a528083d62e91e` |
+| `tests/integration/wms/phone-count-1392.test.ts` | `37eeccb7029d0cec7551568579f96a0dab357b630f50dece98395fe0e75e8654` |
+
+Files M3.2b shares with other Release B work are in scope but not fingerprinted here: the phone lookup in `wms.controller.ts`, and the phone app shell (`phoneApi.ts`, `phoneTasks.ts`, `PhoneTaskPage.tsx`, `MobileAppLayout.tsx`, `PhoneSessionEnded.tsx`, `PhoneStartPage.tsx`, `PhoneHomePage.tsx`).
+
+### M3.3a Pick server and shared parts (2026-12-24): COMPLETE, accepted by the owner 2026-12-24
+
+**State: built and tested locally, uncommitted on `feat/release-b` at `5dc58dd85`; not certified.** HIGH risk: the independent security review is outstanding and now also covers the phone's Pick lookup and map route. No phone screen uses this yet.
+
+**Owner decision.** D1 to D7 were ratified on 2026-12-24 and amended twice that day: no bin barcodes in the phone's map answer; and one "Try again" action, with contact@laSyncro.com for failures it cannot settle. The rules live in the
+[Pick playbook](../../../playbooks/pick_exception_workflow.md#15-picking-on-a-smartphone--gh-1392-m33-2026-12-24).
+
+| Gap | Now |
+|---|---|
+| A phone could look codes up only in a Count | Also inside its active Pick: product and match method, and the unit only for a scanned unit label |
+| The map was closed to phones | `GET /floor-planning/grid` is open, without bin barcodes. The computer's answer is unchanged. Everything else there stays closed |
+| An unknown Pick save counted as saved, and could stay unknown for good | It counts as unsaved. "Try again" settles it, and repeats the identical request only when nothing is recorded |
+| A small screen drew bins a few pixels wide; rack-level bins were not on the map | `minDestinationWidth` centres the same map on the bin; `rack_level` is passed through, also for the computer's maps |
+
+| Check (`SAME_SESSION_VERIFY`) | Result |
+|---|---|
+| RED, server | 10 of 17 failed. 7 were the missing lookup and map route; 3 were wrong expectations in the new test, corrected below |
+| RED, phone and map | 25 of 35 failed. The map cases were repeated on the original canvas: bin 8.3 px wide, 24 asked |
+| Server, disposable PostgreSQL | new suite and 6 neighbours: 134 of 134. The harness itself exited 1, see below |
+| Phone and computer Pick screens, current sources | 342 of 342 |
+| Wider screen and map run | 842 of 856. The 14 are one suite on an outdated local build, see below |
+| Types | web 19 (baseline), 0 in changed files; wms 0; backend 0 |
+| CI registration contracts | 48 of 48, after two corrections |
+| Frozen files | all match except the two D1 reopened |
+
+**Duplicate prevention.** For a pick, a shortage and a nothing-found report, sent twice in turn and overlapping: one record, one stock removal, stock lower by exactly the units picked. A delayed pick after a shortage, and a repeat after take back, are refused.
+
+**First failures, kept.** The new server test expected one stock row for a pick (there are two: removal and reservation release) and expected a phone to reclaim a Pick that was taken back (only a newly started phone can); it also used up one shop's stock and named two routes that do not exist. The first two CI registrations missed the workflow command and the targeted command list; the contract tests caught both.
+
+**Open, not caused by this change.**
+- The harness exits 1 after dropping its own database, because an older test database (`synchroflow_test_1utt_...`, 2026-12-23 18:05 UTC) is still there with two connections. It was left alone.
+- `phone-scan-info-1392` fails here under the normal test configuration: it loads `@lasyncro/wms` from a build older than its sources. With current sources it passes. A dependency build fixes it.
+
+**Limits.** The recovery is proven against a simulated server on the client side. The map is measured in a simulated browser, not on a phone. A bin on a rack level lights its whole rack.
+
+| Reopened file | New SHA-256 |
+|---|---|
+| `packages/backend-core/src/services/phone-session.service.ts` | `ed85c75c3ede9af3903ad118bdec8158e15e0d29434dfde39020612341760b4c` |
+| `apps/frontend/src/phone/savedWork.ts` | `9f5f2afdcefd5ff9d5719b14c19727f695a94f00b072c1da6486444c1a659e50` |
+
+### M3.3b Pick on the phone (2026-12-24): COMPLETE, accepted by the owner 2026-12-24
+
+**State: built and tested locally, uncommitted on `feat/release-b` at `5dc58dd85`; not certified.** HIGH risk: the independent security review is outstanding and also covers this screen. Merchant entry stays closed: `PHONE_WORKFLOWS` is empty.
+
+**Built.** `PhonePickPage` (the whole Pick), `PhoneTaskVisual` (map, then product; reusable for Count and Stow), and an optional visual in `MobileWorkflowShell`. The behaviour is in the
+[mobile playbook 7.3](../../../playbooks/wms_mobile_workflow_playbook.md), the display standard in [CONTEXT-VISUAL-01](../../../agent_directives/product_design_principles.md). No server, scanner, Count or computer file was changed.
+
+| Check (`SAME_SESSION_VERIFY`) | Result |
+|---|---|
+| CI selection | the workflow's own pattern lists `phone-pick-1392` |
+| WMS build refreshed | `phone-scan-info-1392` 19 of 19 under the normal configuration; the 14 failures recorded in M3.3a are gone |
+| RED | the new suite failed because the screen did not exist |
+| Pick screen | 27 of 27 |
+| Count screen, same shell | 25 of 25, file unchanged |
+| Types | web 19 (baseline), 0 in phone files; wms builds clean |
+| Browser, mocked API | 84 of 84: 360x640 and 390x844, each in light and dark, with a small and a large floor between them |
+| Frozen files | all 20 fingerprints match |
+
+**Measured in the browser.** Smallest highlighted bin 24 px wide (large floor), 32 px (small floor, short phone). Smallest camera 126 x 94 px (number step, short phone), 157 x 117 px at the other steps. Smallest product image 64 px high.
+Evidence: [`gh1392-m33-acceptance/`](gh1392-m33-acceptance/) (script, results, one sheet of screens for each run).
+
+**First failures, kept.** One of the first 26 tests expected an unconfirmed save after the server had already confirmed it; the test was corrected. The first browser run stopped when the development server reloaded itself, and rendered dark instead of light; a later one looked for a sheet title by the wrong role. All three were faults in the script.
+
+**Open.**
+- A rack level whose rack is stored as a **shelf** is centred on the map but not lit, because the shared map draws shelves flat. A level on a rack stored as a bin is lit. This is the shared map's existing behaviour, and the bin code is always shown in text.
+- The scanner layout and the number control exist twice until M3.3c moves the frozen Count screen to the shared ones.
+- The Pick playbook, section 15, still says that no phone screen uses the contract. It was outside this brief's files.
+
+**Limits.** Not tried on a real phone or with a real camera, nor against a real server from the browser. Enlarged text was not tested. The storage guard added last was tested in the unit suite, after the browser runs.
+
+| File | SHA-256 |
+|---|---|
+| `apps/frontend/src/phone/PhonePickPage.tsx` | `75095b46d1593f1b3c1441c8efbe2e9f76a910e8cd7c1a59698e3f9b57b673db` |
+| `apps/frontend/src/phone/PhoneTaskVisual.tsx` | `357edb14b7c8771bdbdb0177d21e1881ecbf58cf2503ecaa046065afa1b2b49f` |
+| `apps/frontend/src/phone/MobileWorkflowShell.tsx` | `7c7ea6c8d1dbe002c7cbdb80e39d13d81299801a2ecabe64d92d12ffb6d60fcf` |
+| `tests/unit/ui/phone/phone-pick-page-1392.test.tsx` | `610823459bec034ab70ca3af1378f2c264ce8d7afe46f62f857845177e1b8df6` |
+
+### M3.3c Count visuals (2026-12-24): COMPLETE, frozen by the owner
+
+**State: built and tested locally, uncommitted on `feat/release-b` at `5dc58dd85`; not certified.** Display only. The independent security review stays outstanding, and merchant entry stays closed.
+
+**Changed.** Count shows the map at the bin and product steps and the product image at the number step, through `PhoneTaskVisual`. It uses the shared scanner layout and number control; its own copies are gone. Its rules, saves, corrections and recovery were not edited. The only new request is the read of the warehouse map.
+The shared number control now also takes "no number yet" and no upper limit, which Count needs. A visual now hides below 44 px instead of 56 px.
+
+| Check (`SAME_SESSION_VERIFY`) | Result |
+|---|---|
+| RED | 3 of 5 new tests failed. The other 2 guard blind counting and the number control, and passed before and after |
+| Existing Count screen tests | 25 of 25, file unchanged |
+| New Count visual tests | 5 of 5 |
+| Pick screen tests, same shared parts | 27 of 27 |
+| Types | web 19 (baseline), 0 in phone files |
+| Browser, Count, mocked API | 88 of 88: both sizes, each in light and dark |
+| Browser, Pick again, 360x640 | 21 of 21 |
+
+**Measured.** Smallest highlighted bin 24 px wide. Smallest camera 126 x 94 px, the same as in M3.2b's short layout. Smallest product image 49 px (a two-line name on the short phone).
+
+**First failure, kept.** On the short phone a two-line product name left 49 px, and the image was hidden by the 56 px rule. The rule is now 44 px, in the shell and in the check.
+
+**Closed from M3.3b.** The duplicated layout and number control, and the outdated Pick playbook sentence. **Deferred by the owner:** lighting a level of a rack stored as a shelf; not blocking, because the bin code is always shown.
+
+**Limits.** Not tried on a real phone or camera. Enlarged text was not tested. The server was not run: no server file changed.
+
+These fingerprints replace the earlier ones for the same files:
+
+| File | SHA-256 |
+|---|---|
+| `apps/frontend/src/phone/PhoneCountPage.tsx` | `8468504c65cfc4b8ac63f814bb3fa7900e52b91135810368fceb174196d65862` |
+| `apps/frontend/src/phone/MobileWorkflowShell.tsx` | `6a53141f605b8cac6db0267ee1935aaf13e73824faca353b68ef0cf0fc6ee1a6` |
+| `tests/unit/ui/phone/phone-count-visual-1392.test.tsx` | `1f6b3635a6f6f4cfd5d1e4dddfad591d7bbc1fc65386319e45acbed45d3ba35b` |
+
+### M3.3c freeze (owner, 2026-12-24)
+
+**State: implementation accepted and frozen by the owner; uncommitted on `feat/release-b` at `5dc58dd85`; not certified (independent security review outstanding).** Recorded from the existing evidence above, without repeating verification. All 25 fingerprints recorded for GH-1392 in this ledger (the latest for each file) matched before and after M3.4.
+
+### M3.4 Integrated acceptance (2026-12-24): COMPLETE, one display defect, no launch blocker found
+
+**State: verified locally; no product file changed; nothing committed.** Evidence class `SIMULATED_TEST`: a real browser, the real application API and a disposable PostgreSQL as `sf_app`, with a simulated camera. It is not physical-device or security certification. Merchant entry was opened only inside the test browser.
+
+| Area | Result |
+|---|---|
+| 1 Pairing, one-task and all-work sessions | PASS. The QR picture on the computer was decoded and opened. A used code is refused |
+| 2 Scan Info, Count, Pick | PASS. All three finished against the server |
+| 3 Handover, ownership, interruption | PASS. Lost phone, takeover with unsaved work, reload, signed-in work resumed on a new phone |
+| 4 Wrong scans, duplicates, uncertain saves, retry | PASS. Answers lost before and after the server saved: each save recorded once |
+| 5 Inventory truth, blind counting, completion | PASS. Stock fell by exactly the picked units. Counting changed no stock; no answer to the phone carried an expected quantity |
+| 6 Map, highlight, product image | PASS for bins. A level on a rack stored as a shelf was not retested (deferred earlier) |
+| 7 Inline camera, no scrolling, touch targets, themes | PASS at normal text size. At 130% text: finding F2 |
+| 8 Try again, Contact support, Report problem | PASS |
+
+**Findings, both deferred, neither a launch blocker.**
+- **F1.** After the last item of a Pick, "Picked 2" is never shown: the scanner clears the message when it closes (`PhoneScanner.tsx:38`). The screen does go on to "All picked", and the save is correct. Seen 3 times out of 3. By the source, the last save of a Count is affected too; not measured.
+- **F2.** At 360 px wide with 130% text, "Start camera" and "Type a number" break over two lines and touch the edge of their button, and the Scan Info product sheet scrolls by 49 px. Everything stays readable and tappable. At 390x844 there was no failure.
+
+**First failures, kept.** Every other failed check was a fault in the script: it expected labels where the server allows a visual pick, expected a second phone to take a task without the computer, assumed the item order, and read the screen between two states. A repeated camera scan was once not counted; a targeted rerun counted it at once, twice out of twice. The cause of the first miss was not proven, so repeat scanning belongs in the physical-phone acceptance. One QR picture could not be read by the test's own decoder at its first size.
+
+**Not verified.** Real cameras, sound and vibration; Safari; iPhone and Android text settings above 130%; a password-confirmed code for another worker, a cancelled task and an expired session (earlier tests only); Scan Info with a confirmed quantity (the fixture's stock had no movement history, so it said "not confirmed").
+
+Evidence: [`gh1392-m34-acceptance/`](gh1392-m34-acceptance/) (scripts, results, one sheet of screens). The test database was dropped with no orphan; containers, network, volumes and ports of this run are gone.
+
+### GH-1392 physical phone session: prepared, not run (2026-12-24)
+
+The runbook, checklist, test data, printable labels and one start/stop script are in [`gh1392-phone-session/`](gh1392-phone-session/README.md). No product file changed.
+
+With the owner's OK, a production-mode copy of the frontend was built outside the project, with phone entry open only in that copy. Pairing, Scan Info, Count, Pick, handover, a cancelled Pick and signing out worked in it on this Mac, through the same restricted door the phones will use (`SIMULATED_TEST`, simulated camera). This is not the release's production bundle verification: phone entry was opened and the server was not in production mode.
+
+- **Measured in the built copy:** the phone page downloads 33 files, about 0.9 MB compressed, including parts of the computer app (known limit). The scanner is a separate file, loaded only when the camera starts.
+- **Earlier open points:** signing out from the You page and Scan Info with a confirmed quantity now pass. Repeat scans in Count: 10 of 10; the single miss in M3.4 did not come back.
+- **Learned:** a Pick that a phone has started cannot be cancelled on the computer (409, status `picking`); "This task was cancelled" follows when customers cancel all its orders. After the computer takes a Pick back, the phone can still check a bin, which records nothing, and is told at its next save.
+
+**Not run:** the temporary HTTPS address, which needs the owner's OK. Physical-device acceptance stays outstanding.
+
+## Release B: certification readiness (2026-12-24)
+
+**State: engineering scope implemented and frozen on `feat/release-b` at `5dc58dd85`; uncommitted, not reviewed, not in CI, not certified, not deployed.**
+Read-only reconciliation of this ledger, source and GitHub; no test, build or production access. It replaces the "Outstanding" lists of the Release B
+sections above. The order and dispositions marked "proposed" are the agent's, not owner decisions.
+**Updated the same day** by "Release B: owner decisions and governance closure" below: items 3, 6 and 7 are closed. Item 4 was closed after that, in the last section.
+
+### Blocks certification
+
+| # | Obligation | State |
+|---|---|---|
+| 1 | One consolidated independent review (`INDEPENDENT_INTEGRATED`): AMD-1, AMD-2, D6 with settlement and location rule, order names, GH-1234, D2, GH-1396, GH-1392 S2.1 to M3.3c, migrations 0285 to 0292 | Not started |
+| 2 | GH-1024: one controlled draft, completed as paid, on the running release | **Closed 2026-12-24:** passed, see the last section |
+| 3 | Governance: CONTEXT-ECONOMY-01 and RESOURCE-ECONOMY-01 | **Closed 2026-12-24:** both are in the workflow and the agent instructions |
+| 4 | `pack-line-identity-f10` integration suite | **Closed 2026-12-24:** registered in `release-a-lsu`; 3 of 3 passed locally. It has not run in GitHub CI |
+| 5 | GitHub CI | Never run on this code. The branch is not on GitHub |
+| 6 | GH-1050, GH-1081, GH-1259: "required to prove" in the scope proposal | **Closed 2026-12-24:** deferred to Release D by the owner |
+| 7 | GH-1396: visual check of the new Receive and Stow screens | **Closed 2026-12-24:** the browser acceptance of 2026-12-23 is accepted by the owner. "Not done" was an error in this section |
+
+### Blocks deployment, after certification
+
+- Read-only production counts: `OPEN` rows in `shopify_webhook_registration_recoveries` (D2 claims every due row), and installed shops without a mapped
+  warehouse (each unpicked fulfilment there becomes a stock review).
+- Migrations 0285 to 0292 together on the production PostgreSQL version (17.2; no such run is recorded here). 0288 and 0290 refuse to roll back once used.
+- Owner authorization of the merge, the eight migrations and the exact `main` SHA.
+
+### Closed by this reconciliation
+
+- **Private data in fulfilment logs (D6):** corrected in source. Payload logging is gone; the handler logs identifiers and shape only.
+- **Merchant-accessible reconciliation (D6):** delivered by review settlement (migration 0288).
+- **CI registration:** the 18 new integration suites are all in `db-regression-targets.json`.
+
+### Smartphone entry: closed
+
+`PHONE_WORKFLOWS` is `{}` (`phoneWorkflows.ts:8`). `UsePhoneButton` therefore renders nothing and `PhoneTaskGate` passes through; three tests assert it is empty.
+**Limit:** this closes the entry in the screens, not on the server. `/phone` and `/api/v1/phone` ship active, and a signed-in user could request a code by calling
+the API directly. The phone security review is therefore required for Release B although entry is closed.
+
+### Deferred
+
+| Obligation | To |
+|---|---|
+| Physical smartphone acceptance (GH-1392), findings F1 and F2, repeat scans, shelf-level highlight; then opening merchant entry | D; not waived |
+| Printer connectivity | D |
+| Physical printing and scanning of bin and product labels (GH-1099, GH-1396) | D |
+| GH-1050, GH-1081, GH-1259 | D |
+| Live verification in both directions, reviewer journey and the other earlier Release C items (GH-1138, GH-1369, GH-1370, GH-1379) | D |
+| D1, D5 | Deferred by the owner. D1 returns only for a demonstrated blocker |
+| D4 overage delivery | Conditional; conditions confirmed by the owner 2026-12-24 |
+| Recovery of existing orders, order 1011 last | After deployment, each separately authorized |
+
+The billing Help article was corrected on 2026-12-24: it no longer says that usage above plan volume is billed.
+
+### Order (proposed)
+
+1. Owner dispositions: done 2026-12-24. Next, the GH-1024 draft and the Release A checks now due (shops 59 and 64).
+2. The f10 suite: done 2026-12-24. Freeze one fingerprint.
+3. Independent review; correct only confirmed blockers, then review only the changed part.
+4. Commit by explicit list, push, open the PR, CI green.
+5. Production counts and the PostgreSQL 17 rehearsal.
+6. Merge, certify the exact `main` SHA, authorize, deploy, verify. The fulfilment acceptance uses the GH-1024 draft order.
+7. Recovery operations, Help, `RELEASE-OPT-01`, housekeeping. Then Release C.
+
+## Release B: owner decisions and governance closure (2026-12-24)
+
+Documentation only. No product code, test, build, production or GitHub change. Release B stays uncommitted, unreviewed and uncertified.
+
+### Owner decisions
+
+| Subject | Decision |
+|---|---|
+| GH-1050, GH-1081, GH-1259 | Deferred to Release D |
+| GH-1396 browser acceptance | The existing evidence is accepted. Physical printing and scanning are deferred to D |
+| D4 overage delivery | Deferred until the earliest of: the first non-test merchant's first paid cycle ending, or any paid shop reaching its included allowance |
+
+### Basis for GH-1050 and GH-1081 (`SOURCE_FINDING`)
+
+- **GH-1050:** a return write-off adds a `write_off_return` movement and leaves `inventory_truth` unchanged, as the issue says. The drift it predicts does
+  not follow for shops on `reconcile_opening_expectation_v2`: the damaged unit was never credited, and the projection rebuild and recount checks ignore that
+  movement type. Reducing stock at write-off would remove a unit that was never added. Shops on `legacy_opening_balance_v1`, where a restocking refund
+  credits stock at once, belong to GH-1072.
+- **GH-1081:** shown once, on reviewer shop 1 (2026-09-09), where root stock was already negative. Stow refuses the last units; it does not duplicate stock.
+  No ordinary path to negative root stock was found in a v2 shop. One path is not excluded: removal at a reserved location has no stock guard. Reassess if a
+  v2 shop shows negative root stock. Do not weaken the Stow guard.
+- **GH-1259:** not re-verified. It concerns re-seeding the App Review shop.
+
+### D4 monitoring obligation
+
+While D4 is deferred, nothing alerts the operator. The owner is responsible for checking both conditions:
+
+| Condition | What to check | Act |
+|---|---|---|
+| First paid cycle | Any non-test shop on Core, Growth or Scale, and the end date of its first paid billing cycle | Deliver D4 before that date |
+| Allowance | `shipped_orders` in the open usage period of every paid shop, against 2,000 (Core), 7,500 (Growth) or 20,000 (Scale) | Deliver D4 before any shop reaches it |
+
+- **Start:** when Release B is deployed. **End:** when D4 is delivered and verified.
+- **Frequency (agent proposal, not yet ratified):** weekly, and on the day a non-test merchant starts a paid plan. Record each check here with its date.
+- Each check reads production and needs its own authorization. No check has been run yet. The last read (2026-12-22) found no overage event in any shop.
+- **If either event comes near, D4 moves ahead of Release D.** Units not sent before a billing cycle closes cannot be billed: LaSyncro under-bills, and no
+  merchant is overcharged.
+- **When D4 is delivered:** first restore the wording on every surface listed in "Release B: overage statements audit" at the end. Overage events already recorded in an open cycle could then be sent, so decide on them
+  before activation.
+
+### Billing Help corrected
+
+`manage-plan-usage-and-payments.mdx` said that additional processed orders are billed at the plan's overage rate. It now says that they are counted, that no
+charge for them is currently added to the bill, and that the app may still show the rate or an estimate. The pricing page
+(`PricingPlans.tsx:44`, `:62`, `:80`) lists the rates. **Corrected later the same day:** this entry first said that shops see the usage banner
+`ShippedOrderCapBanner`. They do not; no screen uses it. See "Release B: f10 registration and usage banner".
+
+### GH-1396 browser acceptance and Stow correction (2026-12-23)
+
+This was run in a separate Codex session on a disposable local fixture and was never recorded here. That is why the readiness section wrongly said "Not done".
+
+1. **First run: BLOCKED.** Both bin codes and both product-code copies decoded from the PDFs. Receive required the acknowledgement separately from printing. Stow
+   refused two units in a one-unit bin (`409 LOCATION_CAPACITY_EXCEEDED`) and left stock unchanged. But the screen then said to scan another bin while the
+   scanner was hidden and the refused count could still be sent.
+2. **Correction, approved by the owner ("Option B").** After a capacity refusal, the refused count is cleared and the operator can change the quantity or scan
+   another bin. A new placement gets a new operation ID. Only `StowSessionPage.tsx` and its test
+   `StowSessionPage.expected-units-lsu-visibility-01.test.tsx` changed.
+3. **Tests:** 5 expected failures before the correction; 11 passed after it, in two suites.
+4. **Second run: COMPLETE.** The recovery worked, and order `#GH1396-1` went through Stow, Pick and Pack with product codes, no unit labels and no owner override.
+   Final on-hand, reserved, committed and available stock: 0.
+
+**Known minor findings:** Receive shows "0 of 1 lines counted" beside a finished 2/2 count (deferred by the owner). In Pack, raising the quantity per scan
+leaves focus on the `+` button, so the scanner field must be selected again (reported, no disposition recorded).
+
+**Limits:** simulated scanner input and decoded PDFs, not a printer or a hardware scanner. The evidence is not an independent review. **The review must include
+the Stow correction.**
+
+Current SHA-256: `StowSessionPage.tsx` `4ee2d092be0b3c9c73e8324dedf064f12e45c1950d300063f75a4a02120c127a`; its test
+`94a3f3eca58f194d8fef8a2970c964c9515860924f8c0bb520dcd229fc9372e3`. Neither has changed since the correction. The evidence is on the owner's machine only, in
+the Codex folder `2026/12/23/01a2a40a-6bdc-7701-b40e-5167da7bb2ef/gh1396-browser`:
+
+| File | SHA-256 |
+|---|---|
+| `browser-observations.json` | `6fe6a921acd4cdda22602e11470a8beb6acee6c943231f23dd3e885847d711f5` |
+| `correction-browser-evidence.json` | `28e10af05c94ad32c36ef4250fd033275958a01bff28eb0e05d67e5dc4ed1e1b` |
+| `stock-after-corrected-refusal.txt` | `d10e1eeac843df404cb17b02d01a633238e5e8f41d054b21dc2d0aa7432e2de4` |
+| `stock-after-packed.txt` | `a316fdcefb1c0f972028240ebd4a3dd85b38b741ebbc8d362a22c718fc18c274` |
+| `final-order-warehouse-state.txt` | `cb6ff3a66f5a825dbb1e865ce7e2bfc58e7e6482d4cf415c4aa6cd320d02982e` |
+| `stow-correction-red.log` | `f6c6d935d588ab2d81f471ea581c8b670f976713a7547fd0b7727094533d6890` |
+| `stow-correction-green.log` | `016dc60ae0a794eeee46c3d10faa9d28040e8e9e71df02c0c5705012e3c84cd7` |
+
+### Governance
+
+CONTEXT-ECONOMY-01 and RESOURCE-ECONOMY-01 are in the engineering workflow, next to TIME-ECONOMY-01, and in the agent instructions. The wording comes from the
+owner's briefs of 2026-12-23. Nothing was added to it.
+
+### Still blocks certification
+
+1. The consolidated independent review, now including the Stow correction.
+2. GH-1024: one controlled draft, completed as paid, on the running release.
+3. GitHub CI on this code.
+
+The `pack-line-identity-f10` suite was on this list and is closed in the next section.
+
+## Release B: f10 registration and usage banner (2026-12-24)
+
+### `pack-line-identity-f10`
+
+- **Registered** in the target `release-a-lsu`: step "Run Release A LSU compatibility regressions", job `regression-fulfilment`. The LSU contract requires the
+  suite, and this target owns Pick and Pack identity. Changed: `scripts/ci/db-regression-targets.json` (command, sources, certification inventory) and
+  `.github/workflows/ci-security.yml` (one path). The suite itself is unchanged.
+- **Selection checked without running the target:** the workflow step, target command, sources and inventory hold the same nine files, and Jest lists the same nine.
+  f10 is in one target only. Impact selection for f10 returns `release-a-lsu` and its two consumers, as for the other eight. The CI contract tests were not
+  run, because the brief allowed only the f10 suite; GitHub CI runs them.
+- **Run:** `scripts/ci/local-integration.sh tests/integration/wms/pack-line-identity-f10.test.ts`, one suite, one shard. **3 of 3 passed** (`TARGETED_INTEGRATION`):
+  product and variant identity on order open, the same on Pack free scan, and tenant isolation. Total 136 s, of which 89 s was the harness's own build.
+- **The runner exited 1 after the pass** (`CLEANUP_FAILURE_STAGE=inventory`). It refuses any remaining `synchroflow_test_*` database. The one that remains
+  belongs to the GH-1396 fixture, which was left alone. The database of this run was dropped.
+
+### Usage banner
+
+- `ShippedOrderCapBanner.tsx` now says that additional processed orders "are counted, but not currently charged", below and above the allowance. The rate is
+  gone from the banner. Text only: no billing logic, thresholds or layout changed.
+- **No screen uses this component.** Nothing imports it, so this correction changes nothing that a merchant sees today.
+- **Verified:** the two contract files that read the banner and the billing Help article, 21 of 21. Frontend `tsc`: `TARGET_ERROR_COUNT=0`,
+  `TSC_ERROR_COUNT=19`, none in this file. No rendering test was added, because the component is not rendered.
+
+**Closed the same day** by "Release B: merchant-facing overage wording" below. At this point two screens that merchants do see still presented the charge as
+active, and tests pinned their wording:
+
+| Screen | Text |
+|---|---|
+| Billing settings, usage panel (`BillingSettings.tsx:983`) | "Overage billing", "Automatic", then the rate per additional processed order; above the allowance also "Estimated overage" |
+| Top bar usage popover (`TopnavbarContent.tsx:253`) | "Overage active", "Estimated overage", and the rate per additional order |
+
+The usage alerts (`Additional orders are $… each`) also quote the rate.
+
+## Release B: merchant-facing overage wording (2026-12-24)
+
+Billing settings and the top bar usage popover now match the billing Help article. Both say: "Additional processed orders are counted, but not currently
+charged." Text only: no billing logic, thresholds, styles or API fields changed.
+
+| Screen | Removed | Kept |
+|---|---|---|
+| Billing settings, usage panel | "Overage billing" (now "Additional orders"), "Automatic" with the rate, "Estimated overage", "before overage" | Usage meter; remaining, total, included and additional orders; "Processing continues normally" |
+| Billing settings, plan cards | "with automatic overage" on Core and Growth | The allowance line |
+| Top bar popover | "Overage active" (now "Above your allowance"), "Estimated overage", the rate | Processed, remaining and additional orders; reset date; link to billing |
+
+- Two money-format helpers had no other use after this and were removed.
+- **Tests:** only the assertions pinning the removed wording changed, in `BillingSettings.provider-routing.test.tsx` and `TopnavbarContent.billing-usage.test.tsx`.
+  The five changed tests failed on the old screens (5 of 42) and pass now. They also assert that no estimated charge is shown.
+- **Verification** (`SAME_SESSION_VERIFY`): four affected frontend suites and two contract files, 71 of 71. Frontend `tsc`: `TARGET_ERROR_COUNT=0`,
+  `TSC_ERROR_COUNT=19`, identical to the baseline.
+- **Not checked** in a running browser.
+
+The usage alerts, the pricing page note and the Help reference to an estimate were still open here. They are closed in the next section.
+
+## Release B: overage statements audit (2026-12-24)
+
+Text search of the web app, mobile app, modules, backend messages, marketing site, Help and `llms.txt`. Copy only: no billing logic, thresholds, alert titles,
+rates or design changed. Statement used everywhere: "Additional processed orders are counted, but not currently charged."
+
+### Surfaces to restore when D4 ships
+
+| Surface | File | Before the deferral |
+|---|---|---|
+| Usage alerts at 90% and 100%, in the app and as push notifications | `billingUsageThreshold.service.ts` | "Additional orders are $X each"; "Processing will continue normally at $X per additional order" |
+| Pricing page note | `PricingPlans.tsx` | "Paid plans charge for extra orders at the rates shown above" |
+| Billing Help article | `manage-plan-usage-and-payments.mdx` | "additional processed orders billed at the plan's overage rate" |
+| `llms.txt`, one added line | `packages/landing-page/llms.txt` | No such line |
+| Billing settings: usage panel and plan cards | `BillingSettings.tsx` | "Overage billing", "Automatic · $X per additional processed order", "Estimated overage", "remaining before overage", "with automatic overage" |
+| Top bar usage popover | `TopnavbarContent.tsx` | "Overage active", "Estimated overage", "Additional orders: $X each" |
+| Usage banner (no screen uses it) | `ShippedOrderCapBanner.tsx` | "Additional processed orders are billed at $X each" |
+
+Restore the assertions in `BillingSettings.provider-routing.test.tsx` and `TopnavbarContent.billing-usage.test.tsx` with them. The earlier text is in Git at
+`5dc58dd85`. **Alerts are stored when they are created,** so alerts sent before a wording change keep their old text.
+
+### Kept
+
+- **Published rates:** $0.08, $0.06 and $0.04 per additional processed order on the pricing page and in `llms.txt`. The alerts show the rate as "Plan rate".
+- `OVERAGE_BILLING_UNAVAILABLE` (`wms.controller.ts`): an error for a shop without a supported billing provider. It does not say that a charge is active.
+
+**Verification:** `commercial-surface-parity` contract, 19 of 19; it reads the pricing page, Help, `llms.txt` and Billing settings. No assertion pins the alert
+messages, so none changed and no alert suite was run. A repeat search found no remaining statement that additional orders are charged. Not checked in a browser. Plan text held in Shopify (App Store listing and Shopify's
+pricing page) is outside the repository and was not checked.
+
+## Release B: independent review and counted Stow CI registration (2026-12-24)
+
+**Independent review: complete. Certification: BLOCKED** by two proofs that do not exist yet, not by a code defect. This supersedes item 1, "Not started", in
+"Release B: certification readiness". The certification decision stays with the owner.
+
+- **Route:** `INDEPENDENT_INTEGRATED`, in a separate read-only session, on the frozen work at `5dc58dd85`. The work was identical before and after.
+- **Result (`SOURCE_FINDING`):** no confirmed release-blocking code defect in orders and money, inventory and fulfilment, migrations 0285 to 0292, privacy,
+  GH-1234, GH-1396 with its Stow correction, the phone work or the billing wording. Merchant phone entry is closed.
+- **Closed question:** customer redaction keeps the fulfilment `location_id`.
+- **Limits:** no test was run; recorded results were reused. The phone and warehouse screens, the end of the line-repair service and the detailed phone sections
+  of this ledger were not read in full.
+
+**CI gap found by the review, closed.** The counted Stow server tests (GH-1396 R5 to R10) are in `barcode-execution-invariant-1085`, which CI did not run. The
+suite is now in `warehouse-execution-integrity` (job `regression-floor-execution`), which already covers Free Stow and Pack custody. Only
+`db-regression-targets.json` and `ci-security.yml` changed.
+
+| Check (`SAME_SESSION_VERIFY`) | Result |
+|---|---|
+| Registry, workflow and certification inventory | one target, one step; same pattern in the registry and the workflow |
+| Five CI registration contract suites | 187 of 187 |
+| Integration evidence, reused | R1 to R10 with 12 related suites, 238 of 238 (GH-1396 section). Not rerun, and not yet run in GitHub CI |
+
+The reviewing session made this registration, so it is not itself independently reviewed. Seven other changed integration suites stay outside CI: the four listed
+in "Release B: fulfilment-location authority", and `global-search-api`, `order-intake-classification` and `projection-worker-canonical-quarantine`.
+
+### Remaining before certification
+
+1. GH-1024: one controlled draft, completed as paid, on the running release.
+2. Green GitHub CI on the exact commit. It has never run on this code.
+3. The owner's certification decision.
+
+### Remaining before deployment
+
+1. Read-only production counts: `OPEN` webhook-recovery rows, and installed shops without a mapped warehouse.
+2. Read-only check whether the production migration role has `BYPASSRLS`. `auth_blueprint.md` says yes; the comment in migration 0273 says no. Phone code lookup
+   (0291) and the 0290 and 0291 rollbacks need it; applying the migrations does not.
+3. Migrations 0285 to 0292 together on PostgreSQL 17.2. 0287 locks `domain_events` and `external_order_identity_map` while it backfills. 0288 and 0290 refuse
+   rollback once used.
+4. Owner authorization of the merge, the eight migrations and the exact `main` SHA. The D4 monitoring obligation starts at deployment.
+
+## Release B: final CI/CD assurance (2026-12-24)
+
+**COMPLETE for this brief. Certification still waits for the items at the end.** Tree unchanged except `scripts/ci/db-regression-targets.json`,
+`.github/workflows/ci-security.yml` and this ledger. No product, test, fixture or gate change; no production access.
+
+### The seven suites outside CI
+
+Six are registered in existing steps, because Release B changed the code they protect and no CI suite covers the same contract. One stays out.
+
+| Suite | Decision | Reason |
+|---|---|---|
+| `shopify-fulfillment-line-integrity-033` | `smb-merchant-stress` | Out-of-order cancellation, over-fulfilment, tenant isolation and grants of the fulfilment ledger |
+| `shipment-integrity-hardening-035` | `smb-merchant-stress` | Order-scoped shipping and one write-back to Shopify per shipment; no CI suite covered write-back |
+| `order-intake-classification` | `smb-merchant-stress` | Orders with unmapped lines stay out of the Order Pool; no CI suite covered it |
+| `projection-worker-canonical-quarantine` | `smb-merchant-stress` | AMD-1 adds two reasons to refuse an order; a refused order must not stop the queue |
+| `batch-cancel-owned-reservation-r0-1` | `warehouse-execution-integrity` | Exact reservation release on batch cancellation; no CI suite covered it |
+| `reservation-unwind-batch-cancel-concurrency-r0v1` | `warehouse-execution-integrity` | The same against a concurrent Shopify fulfilment |
+| `global-search-api` | Not registered | Release B changed only order search, which `order-name-identity`, `order-financial-truth-amd2` and `global-search-categories-mi-d27` cover in CI |
+
+- **Run (`TARGETED_INTEGRATION`):** the six together, one shard: **78 of 78**. The runner then exited 1, as recorded for f10, because the GH-1396 fixture
+  database still exists; this run's database was dropped.
+- **Contracts:** five CI, selection and release-gate suites, **234 of 234**. For both targets the pattern, sources and inventory name the same suites (24 and 25).
+- **Cost:** about 2.5 minutes of test time locally, in two existing jobs. No new job, database or setup. Both steps keep their 30-minute limit.
+- **Limit:** `order-intake-classification` B3 failed once without a message on 2026-12-22 and has passed since. The release gate accepts no assertion failure, so a
+  repeat in GitHub CI would refuse the commit and need a cause, not a retry.
+
+### Counted Stow registration: confirmed
+
+Checked in a session other than the one that made it. `barcode-execution-invariant-1085` is in one target, one workflow step and one inventory entry. The step runs
+only after live RLS passes, cannot continue on error, and its job is required by the development gate and by certification. R5 to R10 are present, with no skipped
+test. The suite was not rerun; its 238 of 238 evidence is reused. The six registrations above are `SAME_SESSION_VERIFY`.
+
+### Exact-SHA certification and deployment: consistent
+
+- The gate accepts only a full `certify` run on `main` for the exact SHA, with every regression group, UI and cutover job, and a main UI run for that SHA. Deployment
+  checks the SHA before the gate, before migrating and on every running Machine.
+- Release A shows it working: certification 51128558933 and Fly Deploy 51133409723 are both `5dc58dd85`.
+- The branch is not on GitHub, so nothing here is certification evidence.
+
+### Certified build reuse: not implemented
+
+| Option | Saving | Why not |
+|---|---|---|
+| Build once per certification, share with five database jobs | At most 167 s of runner time | Needs a new job (install and build, about 2 minutes) before all five: no net saving, later results |
+| Reuse the certified build for the deploy's migration runner | At most 32 s of 698 s | Dependencies must still be installed, and a cross-workflow artifact needs its own trust rule |
+| Reuse it for the production image | None today | Fly builds the image itself from source; changing that is an architecture change |
+
+**Measured opportunity for `RELEASE-OPT-01` (proposal, not approved):** the migration step took 221 s in the last deploy. Applying 0284 took at most 14 s; preparing
+the ledger took 55 s and the final RLS gate 149 s, both through the database proxy. The migration runner was not changed.
+
+### Consolidated migration rehearsal: confirmed, with a correction
+
+Run on a disposable PostgreSQL **17.8** (production is 17.2) with the production runner and separate migration and runtime roles. The database held no merchant data.
+
+| Path | Result |
+|---|---|
+| Fresh to 0284, then 0285 to 0292 | Pass: 291 migrations, RLS gate passed; a second run changed nothing |
+| Dump and restore at 0284 as in the playbook (`--no-owner --no-privileges`) | **Refused** before 0285 (`RECONNECT_FINALIZER_ACL_INVALID`) |
+| Restore keeping owners and grants | **Refused** before 0285 (`PRIVACY_DEFINER_HELPER_INVALID`): a dump omits a grant that equals the default, and 0266 requires it to be explicit |
+| The same, with that grant repeated | Pass: 0285 to 0292 applied; schema equal to the first path apart from how PostgreSQL prints type casts |
+
+Procedure for a copy of production, replacing the restore flags in `migration_drift_playbook.md` section 4 (transferred to the playbook on 2026-12-24, which is now the authority):
+
+1. PostgreSQL 17. Create the roles first: the migration role, `sf_app`, `sf_privacy_executor`, `sf_shopify_reconnect_executor`, `sf_shopify_reconnect_owner`.
+2. Restore **without** `--no-owner` and `--no-privileges`.
+3. `REVOKE TEMPORARY ON DATABASE <copy> FROM PUBLIC;` and `GRANT EXECUTE ON FUNCTION public.privacy_erasure_active(text) TO PUBLIC;`
+4. Run the compiled `runMigrationsWithChecksum.js` with `NODE_ENV=production`, `DATABASE_URL` (migration role) and `APP_DATABASE_URL` (`sf_app`). Expect 0292 last.
+5. Run it again: no change. Record how long 0287 takes; that is its lock time on real volumes.
+
+Each migration commits separately, before the new runtime is deployed. A failure part-way leaves the earlier ones applied under the old runtime: correct forward.
+Rollback was not rehearsed here.
+
+### Remaining before certification
+
+1. GH-1024: **passed 2026-12-24**, see the last section.
+2. Commit, PR, green GitHub CI, merge, then a green `certify` run on the exact `main` SHA.
+3. The owner's certification decision.
+
+### Remaining before deployment
+
+1. Read-only production counts: `OPEN` webhook-recovery rows, and installed shops without a mapped warehouse.
+2. Owner decision: rehearse on a copy of production data, or accept the empty-database rehearsal above. Only a copy shows the duration of 0287 and any data conflict.
+3. Owner authorization of the merge, the eight migrations and the exact `main` SHA. The D4 monitoring obligation starts at deployment.
+
+**Closed:** whether the production migration role bypasses row security. It does (read-only diagnostic run 47172707249, 2026-12-03).
+
+## Release B: final composition and fingerprint (2026-12-24)
+
+Status: release content frozen, uncommitted. Evidence class `SAME_SESSION_VERIFY`; no test, build or production access in this step.
+
+**Composition**, on `feat/release-b` over `5dc58dd85`: 444 files (225 modified, 219 new, none deleted, none staged). 291 are product, test, CI or
+configuration files and 153 are documentation and evidence. Migrations: 0285 to 0292.
+
+| Fingerprint | SHA-256 |
+|---|---|
+| 291 files outside `docs/` | `9364d93ce01970c1b6fc45e825a20689a4801e0601541c8d95d4e158a9563c8e` |
+| 443 files, all except this ledger | `3b4fea1a75f1b2e6180fd177dab0d337f4a8f5b0954cd152af529a2ffc8a2c6e` |
+
+Method: list `git diff --name-only` and `git ls-files -o --exclude-standard`, sort with `LC_ALL=C`, run `shasum -a 256` on each file, then hash that list.
+The ledger is left out because it cannot contain its own hash. Updated the same day after the GH-1024 record and the last documentation corrections.
+
+**CI registrations.** The six suites registered on 2026-12-24 each have one owner, workflow step, inventory entry and release-gate group. No suite registered at
+`5dc58dd85` was removed. The session that added them made this check, so it is not an independent review.
+
+**Playbooks.** The tested restore procedure is now in `migration_drift_playbook.md` section 4, with a link from section 8.5 of
+`production-migration-deployment-playbook.md`.
+
+**Publication check.** All 43 screenshots were viewed and the text evidence was pattern-scanned. They show synthetic shops, people and products; no customer data,
+credential or usable sign-in code was found. A local folder path in two evidence scripts and one text file was replaced after the recorded runs; the scripts were not rerun.
+
+## Release B: GH-1024 pre-certification acceptance (2026-12-24)
+
+**Result: PASS** against "Acceptance still required" in "Release B: GH-1024 paid draft orders". Read-only production check at 18:16 UTC on release `5dc58dd85`,
+restricted application role. The owner created and completed the draft. No customer or shipping field was read.
+
+**Fixture:** shop 62, Shopify order #1001 (`14558027743572`), one stocked line, 2 units, 1771.90 SEK, no custom line.
+
+| Check | Evidence |
+|---|---|
+| Provider events | One verified `orders/create` (receipt 548) and one verified `orders/paid` (receipt 546), both processed; source `shopify_draft_order` |
+| Internal events | Three more `orders/paid`: two deferred copies, because payment arrived about one second before creation, and one derived from the create event |
+| Canonical order | One order, one identity record, one line with the correct variant, quantity and price; shown paid with the correct total |
+| Failures | No projection failure and no intake exception |
+
+**Separate failure, not part of this contract:** `orders/updated` (receipt 545) failed with `AMENDMENT_LINE_QUANTITY_INVALID`. Cause from source and stored data: AMD-1
+(GH-1387), corrected in Release B and not deployed. The unresolved update holds the order from warehouse work.
+
+**Preserve #1001:** do not fulfil, edit, refund, cancel or archive it. After deployment, first confirm that receipt 545 is resolved and the order is released
+(AMD-1), then use it for the planned fulfilment acceptance. GH-1024 stays open until that passes. #1011 was not accessed.

@@ -14,6 +14,7 @@
 // and no handoff / label execution surfaces.
 //
 // RULES: No alpha(). No useTheme(). No fontFamily overrides. 1px borders. 12px inner cards, 14px table.
+import { orderReference } from '@lasyncro/shared';
 import { useMemo, useState, useCallback, useRef, useLayoutEffect, ReactNode, ChangeEvent } from 'react';
 import { EntityDetailModal, FilterChipGroup, OperationalContextShell } from '@lasyncro/shared/ui';
 import { OrderDetailModalBody } from 'pages/orders/OrderDetailModalBody';
@@ -38,6 +39,7 @@ import { useFreeScanViewState } from '../../runtime/freeScan/useFreeScanViewStat
 interface OutboundOrder {
   lasyncro_order_id: string;
   external_order_id: string | null;
+  external_order_name?: string | null;
   shipped_at: string;
   dispatch_status?: 'packed' | 'partially_shipped' | 'shipped';
   dispatch_readiness?: 'dispatched' | 'no_closed_parcels' | 'test_label_blocked' | 'handover_available';
@@ -603,7 +605,7 @@ export default function OrdersOutboundPage() {
                 {/* Order */}
                 <Box>
                   <Typography sx={{ fontSize: 13, fontWeight: 500, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {order.external_order_id ? `#${order.external_order_id}` : order.lasyncro_order_id.slice(0, 8).toUpperCase()}
+                    {orderReference(order.external_order_name, order.external_order_id, order.lasyncro_order_id)}
                   </Typography>
                   <Typography sx={{ fontSize: 11, fontWeight: 300, color: 'var(--ink-4)', mt: 0.25 }}>
                     {fmtMoney(order.total_price, order.currency, locale)}
