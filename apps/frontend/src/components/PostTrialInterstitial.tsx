@@ -89,7 +89,7 @@ export function PostTrialInterstitial({ show }: PostTrialInterstitialProps) {
           mt: 2,
         }}>
           You're now on the free Basic plan.
-          Paid features are no longer available.
+          It includes 50 orders a month at no charge. Your data is kept, and your team can finish the work it has started.
         </Typography>
       </Box>
 

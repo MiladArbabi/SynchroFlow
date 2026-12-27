@@ -29,9 +29,10 @@ export interface CatalogVariant {
   has_inventory_record: boolean;
 }
 
-export function useProductsCatalog() {
+export function useProductsCatalog(enabled = true) {
   return useQuery<{ variants: CatalogVariant[] }>({
     queryKey: ['products', 'catalog'],
+    enabled,
     queryFn: async () => {
       const { data } = await axiosInstance.get('/api/v1/modules/products/items');
       return data;

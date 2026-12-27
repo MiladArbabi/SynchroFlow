@@ -16,11 +16,13 @@ over that package, not an independent owner (see §32). Values below are unchang
 
 | Tier | Price (USD/mo) | Seats | Warehouse-processed allowance | Overage | Locations | History |
 |---|---:|---|---|---:|---:|---|
-| Starter | Free | Owner only (0 non-owner seats) | 0 processed orders | — | 1 | 30-day history |
+| Starter | Free | Owner only (0 non-owner seats) | 50 processed orders | Not available | 1 | 30-day history |
 | Core | $99 | 3 non-owner seats | 2,000 processed orders | $0.08/order | 1 | 90-day history |
-| Growth | $249 | 10 non-owner seats | 7,500 processed orders | $0.06/order | 3 | 365-day history |
-| Scale | $599 | 25 non-owner seats | 20,000 processed orders | $0.04/order | 10 | 730-day history |
+| Growth | $249 | 10 non-owner seats | 7,500 processed orders | $0.06/order | 1 | 365-day history |
+| Scale | $599 | 25 non-owner seats | 20,000 processed orders | $0.04/order | 1 | 730-day history |
 
+- **Name (PLAN-ACCESS-01):** merchants read "Basic" for the free plan. `starter` stays the internal identifier, and Shopify plan handles are unchanged. "Starter" below means that identifier.
+- **Locations (PLAN-ACCESS-01):** the product works with one warehouse per shop, so no plan may claim more. `PLAN_LIMITS.locationLimit` still holds 3 and 10 for Growth and Scale; it is not enforced and is not a merchant claim.
 - Seat limits exclude the shop owner.
 - Core and Growth may add valid purchased `extra_seats`; Starter and Scale use their finite included capacities.
 - New self-service purchases are USD monthly only. Existing legacy annual/GBP/EUR provider subscriptions remain recognizable but do not define the new-purchase PLG model.
@@ -30,16 +32,16 @@ over that package, not an independent owner (see §32). Values below are unchang
 
 **Module access by tier:**
 
-- Starter: `overview`, `products`, `alerts`
+- Starter: `overview`, `products`, `alerts`, `floor-planning`
 - Core+: Starter modules plus `order-nexus`, `fulfillment`, `wms`, `returns`
-- Growth+: Core modules plus `demand`, `floor-planning`, `problem-center`, `suppliers-portal`
+- Growth+: Core modules plus `demand`, `problem-center`, `suppliers-portal`
 - Scale: currently inherits the same canonical module set as Growth; MON-REM-01A introduced no Scale-only capability IDs
 
 **Capability boundaries:**
 
-- Starter+: `overview.core`, `inventory.core`, `alerts.inbox`
-- Core+: `orders.core`, `warehouse.operations`, `warehouse.analytics`, `returns.intake`, `returns.core`, `exports.core`
-- Growth+: `overview.live_map`, `inventory.live_map`, `orders.live_map`, `returns.analysis`, `demand.forecasting`, `warehouse.floor_planning`, `warehouse.problem_center`, `purchasing.core`, `purchasing.sourcing`, `alerts.rules`, `exports.column_selection`
+- Starter+: `overview.core`, `inventory.core`, `alerts.inbox`, `warehouse.floor_map`, `warehouse.floor_planning`
+- Core+: `orders.core`, `warehouse.operations`, `warehouse.floor_advanced`, `warehouse.analytics`, `returns.intake`, `returns.core`, `exports.core`
+- Growth+: `overview.live_map`, `inventory.live_map`, `orders.live_map`, `returns.analysis`, `demand.forecasting`, `warehouse.live_map`, `warehouse.problem_center`, `purchasing.core`, `purchasing.sourcing`, `alerts.rules`, `exports.column_selection`
 - Scale: inherits Growth capabilities; no Scale-exclusive capability IDs were added in MON-REM-01A
 
 **Order history visibility window:**
@@ -65,9 +67,9 @@ for now rather than a source of unimplemented Scale-only capability IDs.
 
 | Tier | Canonical modules |
 |---|---|
-| Starter | `overview`, `products`, `alerts` |
+| Starter | `overview`, `products`, `alerts`, `floor-planning` |
 | Core | Starter plus `order-nexus`, `fulfillment`, `wms`, `returns` |
-| Growth | Core plus `demand`, `floor-planning`, `problem-center`, `suppliers-portal` |
+| Growth | Core plus `demand`, `problem-center`, `suppliers-portal` |
 | Scale | Same canonical module set as Growth; no new Scale-only module/capability wall in this slice |
 
 ### Capability matrix
@@ -88,7 +90,10 @@ for now rather than a source of unimplemented Scale-only capability IDs.
 | `orders.live_map` | DENY | DENY | ALLOW | ALLOW |
 | `returns.analysis` | DENY | DENY | ALLOW | ALLOW |
 | `demand.forecasting` | DENY | DENY | ALLOW | ALLOW |
-| `warehouse.floor_planning` | DENY | DENY | ALLOW | ALLOW |
+| `warehouse.floor_map` | ALLOW | ALLOW | ALLOW | ALLOW |
+| `warehouse.floor_planning` | ALLOW | ALLOW | ALLOW | ALLOW |
+| `warehouse.floor_advanced` | DENY | ALLOW | ALLOW | ALLOW |
+| `warehouse.live_map` | DENY | DENY | ALLOW | ALLOW |
 | `warehouse.problem_center` | DENY | DENY | ALLOW | ALLOW |
 | `purchasing.core` | DENY | DENY | ALLOW | ALLOW |
 | `purchasing.sourcing` | DENY | DENY | ALLOW | ALLOW |
@@ -104,9 +109,111 @@ explicit grants or required internal plumbing, not an alternate standard matrix.
 `requireCapability()` and `evaluateAccess()` are the preferred enforcement path,
 with commercial entitlement evaluated independently from RBAC/permission checks.
 
+### PLAN-ACCESS-01 — Final commercial contract (owner-ratified 2026-12-26)
+
+The owner ratified the matrix, N1 to N4, E1 to E4 and the safeguards below. This replaces the Package A rule "view only on Basic".
+Packages B1 to B5 ship together: until B2 enforces the 50 orders, no state in between may be deployed. **Implementation status is in the milestone ledger**; a "Yes" below is the contract, not proof that it is open today.
+
+| Area | Basic (`starter`) | Core | Growth | Scale |
+|---|---|---|---|---|
+| Price per month | Free | $99 | $249 | $599 |
+| Included orders per month | 50 | 2,000 | 7,500 | 20,000 |
+| Team, besides the owner | 0 | 3 | 10 | 25 |
+| Additional orders | Not available | Existing rate | Existing rate | Existing rate |
+| Draw and edit locations, labels, stock per bin | Yes | Yes | Yes | Yes |
+| Multiply, group floor edits, bin movement history | No | Yes | Yes | Yes |
+| Purchase orders and receiving | Yes | Yes | Yes | Yes |
+| Stow, pick, pack, ship | Yes, 50 orders | Yes | Yes | Yes |
+| Counts and opening inventory | Yes | Yes | Yes | Yes |
+| Returns: scan, inspect, decide, restock | Yes | Yes | Yes | Yes |
+| Returns overview and settings, warehouse analytics, exports | No | Yes | Yes | Yes |
+| Sourcing, reorder requests, forecasting, live maps, Supplier Ratings | No | No | Yes | Yes |
+
+**Decisions**
+
+| ID | Rule |
+|---|---|
+| N1 | Foundational Floor Planning editing is permanent on Basic. No "setup complete" state, no second trial |
+| N2 | Members above the seat limit keep membership and may finish all work that began before the plan changed. No new work |
+| N3 | Two optional fields on `orders` record the plan and time an order was started (B2) |
+| N4 | A cancelled, unstarted batch returns its places (B2) |
+| E1 | A payment problem or an unconfirmed Shopify answer keeps access until the confirmed end |
+| E2 | Annual billing only for existing annual shops |
+| E3 | Billing has two tabs, Overview and Plans; admins read only (B6) |
+| E4 | Paid charge protections, including a start date for charging. No charge for past additional orders (B5) |
+
+**Floor Planning capabilities**
+
+| Capability | Plans | Gives |
+|---|---|---|
+| `warehouse.floor_map` | all | `GET /floor-planning/grid`: geometry only, also for operators |
+| `warehouse.floor_planning` | all | Create, edit, move, label and delete one location; bin stock; isometric map |
+| `warehouse.floor_advanced` | Core+ | Multiply, moving or deleting several locations, bin movement history |
+| `warehouse.live_map` | Growth+ | Current work on the map; picks, last pick and reorder timing per bin |
+
+- **Server.** Every Floor Planning write needs its capability and `floor-planning:write`. There are no private plan checks. Geometry, hierarchy, stock, history and open-work safeguards are the same on every plan.
+- **Client.** Basic does not see the group tools, so they never fail halfway. Only one location can be selected at a time.
+- The Overview, Inventory and Orders live maps stay Growth+. Changing plan never deletes a map or location.
+
+**The 50 orders (B2)**
+
+- An order takes a place when it is released for picking. Only release checks the limit; picking, packing and shipping never do.
+- Counted per UTC calendar month. Concurrent releases cannot exceed 50. Zero overage: Basic has no rate and is never charged.
+- A place is a hold, not usage. The processed-order event at packing stays the only usage record, once per order.
+- Going from a trial or paid plan to Basic gives 50 from the exact end. Basic, paid, Basic in one month gives no second 50.
+- **Record.** `orders.admitted_plan` and `orders.admitted_at` (migration 0293): both empty or both filled, no backfill. An order started before 0293 has neither, finishes normally and uses no place.
+- **One policy.** `releaseBatch()` counts under the shop's release lock, for manual and automatic release. Orders without a place are not batched, reserved or blocked; they report `order_limit`: "Not started. No free orders left this month."
+- **Order of checks.** Existing ranking, then place, then stock. An order without stock never takes a place.
+
+| What happens | Place |
+|---|---|
+| Reassigned, taken over, returned to the queue by a Shopify edit | Kept; the next release uses the same place |
+| Unstarted batch cancelled, or order cancelled before its first pack scan | Returned |
+| Order cancelled after its first pack scan | Stays used |
+| Fulfilled directly in Shopify | Kept. Returned only if its unstarted batch is then cancelled |
+| Month or plan changes | Stays with the month and plan it started on |
+
+- **Usage.** Packing never refuses a started order. `shipped_orders` counts every order once. An order started on Basic is left out of the paid allowance, the threshold alerts and additional orders, also after an upgrade. An order started on a paid plan or trial and packed on Basic is recorded and not charged.
+- **Automatic release** also needs `warehouse.operations` on the plan in force and a ready Shopify connection (`isShopifyConnectionReady`). Uninstalled, disconnecting or unauthorized shops start nothing.
+- **Access.** `warehouse.operations` and `orders.core` are on every plan. Warehouse analytics stays Core+.
+- **Supporting work (B3), on every plan and never counted as an order.** `purchasing.core`: suppliers, purchase orders, receiving and stowing. `returns.intake`: scan, inspect, restock, decide and complete a return. `warehouse.operations`: sender addresses, carrier tracking setup and the problems of an order. The return overview and settings (`returns.core`) stay Core+. Sourcing, reorder requests, supplier performance figures, forecasting, return analysis and the Problem Center tools stay Growth+. Below Growth the server sends supplier performance as empty.
+
+**Account standing: one resolver**
+
+`resolveAccountStanding()` in `@lasyncro/commercial-policy` turns the stored subscription into effective access. `readAccountStanding()` in backend-core supplies the row and the database clock. Capability, entitlement and seat decisions use them; new code must not read `shop_subscriptions.tier` to decide access. Packing metering uses it too; the usage period still rotates on the stored plan.
+
+| Stored state | Access |
+|---|---|
+| `trialing` with an end date | Paid plan until exactly that time, then Basic |
+| `canceled` with a period end | Paid plan until exactly that time, then Basic |
+| `past_due`, billed by Shopify, with a period end | Same (E1) |
+| `past_due`, billed by Stripe | Kept: Stripe reports the end itself |
+| `active` with a period end in the past | Kept: the renewal is unconfirmed, not ended (E1) |
+| Any of these without an end date | Kept until the provider or a worker confirms an end |
+
+**Trial to paid, and confirmed loss (F1/F2, 2026-12-26)**
+
+- **Shopify trial.** Stored as `active` with no trial end and no paid cycle, because Shopify converts it by itself. Without both cycle dates, usage is recorded and nothing is charged.
+- **LaSyncro trial.** Access ends at the exact time. The trial worker runs every 5 minutes and asks Shopify before it records the end. A purchased plan is applied instead. If Shopify cannot answer, nothing is recorded or announced and the next run asks again; access stays on Basic meanwhile.
+- **Empty answer from Shopify** (`activeSubscription: null`). A known future end is honoured. Without one, the shop moves to Basic. An error, a missing field or another shop's answer changes nothing.
+- **Uninstall with paid time left.** The plan is kept and recorded as `canceled`, so access ends at the period end.
+
+**Additional-order charges (D4, 2026-12-26; not activated)**
+
+- Release C keeps the cutoff unset. Additional orders are counted, but not charged. Usage and alerts use the dispatch cutoff. A missing, invalid or future cutoff gives a zero estimate. Renewal confirmation is tracked separately.
+- After activation, only eligible Shopify events for the current plan and cycle enter the estimate. The estimate excludes earlier orders, events recorded under a different cutoff and final refusals. A Stripe event is refused, never sent.
+- Just before sending, Shopify must report the plan and cycle start recorded at packing. A mismatch is final. No answer means the event stays queued.
+- `BILLING_OVERAGE_CHARGE_START_AT` starts charging. Set it once: changing it later makes unsent events permanently unchargeable.
+- Refusals and failures appear in the server log as `[BILLING_OVERAGE_...]` and in the outbox `last_error`.
+
+- The rule matches the discovery functions of the two expiry workers. The workers still record the change, revoke rows and send notices; access no longer waits for them.
+- Modules come from the plan on every read, so existing Basic shops receive newly included modules without a data update.
+
 ### GH-1222 — Role/navigation/management-boundary parity (2026-10-07)
 
-The capability matrix above is unchanged. GH-1222 changes which capability the
+PLAN-ACCESS-01 above replaces the plan levels here: `warehouse.operations` is on every plan.
+
+GH-1222 did not change the capability matrix. It changes which capability the
 base Problem Center surface binds to, not the canonical policy.
 
 - **Problem Center base surface.** The base Warehouse Problem Center
@@ -125,9 +232,11 @@ base Problem Center surface binds to, not the canonical policy.
 - **Navigation order.** Role-ineligible surfaces are hidden before commercial
   presentation, so the UI never shows upgrade messaging for a destination the
   user's role can never access (for example, operators do not see Floor
-  Planning or Analytics, or their Growth/Core upsells).
+  Planning or Analytics, or their upsells).
 
 ### GH-1223 — Orders write boundaries enforce `orders.core` (2026-10-07)
+
+PLAN-ACCESS-01 above replaces the plan level here: `orders.core` is on every plan.
 
 Canonical policy is unchanged: **`orders.core` = Core+** (`order-nexus`,
 `minimumTier: 'core'`); `@lasyncro/commercial-policy` was not modified.
@@ -491,7 +600,7 @@ WMS Pack-Complete → httpCompletePack
   └── getOrRotateOpenUsagePeriod() serializes the shop usage period
   └── locks the exact open shop_usage_metrics row FOR UPDATE
   └── Current MON-REM-01B commercial model:
-      ├── Starter has no WMS processed-order allowance
+      ├── Starter starts up to 50 orders per UTC calendar month, enforced at release, never at packing (PLAN-ACCESS-01 B2)
       ├── Core/Growth/Scale have finite processed-order allowances
       ├── paid tiers continue above allowance using automatic overage economics
       └── `allow_overage` preference and Starter PPO capability are retired
@@ -1775,9 +1884,9 @@ Original plan: `handleAppUninstalled` would call the same live `fetchShopifyBill
 ### Architecture
 
 - **`apps/backend/src/services/shopify/forceDowngradeToStarter.service.ts`** (new) — `forceDowngradeShopToStarter(shopId, trx, reason)`. DB-only, idempotent (no-op if already Starter). Downgrades tier, sets `status: 'canceled'`, revokes the tier-diff entitlements. Extracted as a shared primitive rather than duplicated, since two call sites need identical logic (see below).
-- **`apps/backend/src/api/shopify/handlers/handleAppUninstalled.ts`** (rewritten from stub) — now takes `(shopId, trx)` instead of `{ shopDomain }`. Writes `uninstalled_at`, then checks the stored `current_period_end`: if it's null or already past, calls `forceDowngradeShopToStarter` immediately; if still in the future, logs and defers — the sweep worker will catch it later purely from DB state.
+- **`apps/backend/src/api/shopify/handlers/handleAppUninstalled.ts`** (rewritten from stub) — now takes `(shopId, trx)` instead of `{ shopDomain }`. Writes `uninstalled_at`, then checks the stored `current_period_end`: if it's null or already past, calls `forceDowngradeShopToStarter` immediately; if still in the future, keeps the tier and records `canceled` (F2, 2026-12-26), so the sweep worker, which reads only `canceled` and `past_due` shops, can record the end from DB state.
 - **`apps/backend/src/api/shopify/handlers/appUninstalled.handler.ts`** (wrapper) — updated to pass `envelope.shopId` (populated since the SHB-16 router fix) instead of `envelope.shopDomain`, and to call the new two-argument `handleAppUninstalled` signature.
-- **`apps/backend/src/services/shopify/shopifyUninstallGrace.service.ts`** + **`apps/backend/src/workers/shopifyUninstallGrace.worker.ts`** (new) — mirrors `trial-expiry.service.ts`/`.worker.ts` exactly: 6-hour poll, per-shop error isolation, DB-only sweep for `billing_provider: 'shopify'` shops with `status IN ('canceled', 'past_due')`, non-`starter` tier, and `current_period_end` in the past. Registered in `apps/backend/src/bootstrap/workers.ts` following the identical registration pattern as the trial-expiry worker.
+- **`apps/backend/src/services/shopify/shopifyUninstallGrace.service.ts`** + **`apps/backend/src/workers/shopifyUninstallGrace.worker.ts`** (new) — mirrors `trial-expiry.service.ts`/`.worker.ts` in structure: 6-hour poll (the trial worker has polled every 5 minutes since F1, 2026-12-26), per-shop error isolation, DB-only sweep for `billing_provider: 'shopify'` shops with `status IN ('canceled', 'past_due')`, non-`starter` tier, and `current_period_end` in the past. Registered in `apps/backend/src/bootstrap/workers.ts` following the identical registration pattern as the trial-expiry worker.
 
 ### MON-REM-01B-FINAL-01 — Shopify billing period-boundary preservation
 
@@ -3141,6 +3250,8 @@ RLS-scoped writes.
 - `commercial-backend-enforcement.contract.test.ts` — **22 / 22 GREEN**
 - `require-capability.test.ts` (per-tier decision matrix, denial body, Scale
   invariant, RBAC separation) — **34 / 34 GREEN**
+  (superseded 2026-12-26: now `tests/integration/entitlements/require-capability.test.ts`,
+  on a real shop; the saved plan decides, not the token)
 - `effective-tier-floor.test.ts` (real disposable Postgres: module floor · flag
   floor · additive rows · expired-row exclusion · Growth→Core downgrade through
   the real revocation path) — **5 / 5 GREEN**
@@ -5621,7 +5732,7 @@ shop domain.
 - Partner pricing fields are carried as provider facts for provenance and
   cross-checking. They are not tier authority.
 - `activeSubscription = null` resolves safely to Starter / no active Shopify
-  subscription.
+  subscription, after any known future period end.
 - Partner `trialEndsAt` is provider billing state. It is not copied into local
   product-trial state (`shop_subscriptions.trial_ends_at`). A live Partner
   subscription produces local `status = active` at the canonical tier.

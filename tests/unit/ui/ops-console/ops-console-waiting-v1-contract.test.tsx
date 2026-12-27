@@ -28,6 +28,13 @@ const mockUseActivationChecklist = jest.fn();
 // at all (see OpsConsole.tsx), so this mock replaces the former mockUseAlerts.
 const mockUseHistory = jest.fn();
 
+// OPS-UX-01: the Console reads the count entitlement; App.tsx always provides it.
+// INV-02: the item window also reads stock; these assertions do not depend on it.
+jest.mock('pages/products/useItemStock', () => ({
+  useItemStock: () => ({ data: undefined, isError: false, isFetching: true, isRefetchError: false, refetch: jest.fn() }),
+}));
+
+jest.mock('hooks/usePlanEntitlement', () => ({ usePlanEntitlement: () => ({ can: () => false }) }));
 jest.mock('react-router-dom', () => ({ useNavigate: () => mockNavigate }));
 
 jest.mock('hooks/useActivationChecklist', () => ({

@@ -1,3 +1,5 @@
+import { returnOrderAdmissions } from './orderAdmission.service.js';
+import { lockPoolEntry } from './blockedOrderRecovery.service.js';
 import type { Knex } from 'knex';
 import { randomUUID } from 'crypto';
 
@@ -474,8 +476,13 @@ export async function cancelUnclaimedBatch(
     await trx('order_warehouse_status')
       .whereIn('lasyncro_order_id', memberOrderIds)
       .delete();
+
+    // PLAN-ACCESS-01 (N4): nothing was started, so the places come back.
+    await returnOrderAdmissions(trx, shopId, memberOrderIds);
   }
 
+  // The orders come back with their stock: nobody may enter the pool on it meanwhile.
+  await lockPoolEntry(trx, shopId);
   await trx('pick_batch_orders')
     .where({ pick_batch_id: batchId })
     .delete();

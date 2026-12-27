@@ -1,6 +1,7 @@
 // apps/backend/src/api/wms/openingInventoryCutover.controller.ts
 import { Request, Response } from 'express';
 import { withTenant } from '@lasyncro/backend-core/db.js';
+import { respondWorkSeatError } from '../../services/billing/workSeat.service.js';
 import { startShopOpeningInventory } from '../../services/wms/shopifyOpeningInventorySnapshot.service.js';
 import {
   createOpeningInventorySupplement,
@@ -199,6 +200,7 @@ export const httpStartOpeningInventoryReconciliation = async (req: Request, res:
     return res.json(progress);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (respondWorkSeatError(res, error)) return res;
     console.error('[OPENING_START_FAILED]', { error: message });
 
     if (message.startsWith('[OPENING_RECOUNT_SHOP_ASSIGNEE]')) {
@@ -315,6 +317,7 @@ export const httpCreateOpeningInventorySupplement = async (
     );
     return res.json(supplement);
   } catch (error) {
+    if (respondWorkSeatError(res, error)) return res;
     if (error instanceof OpeningSupplementRefusal) {
       console.info('[OPENING_SUPPLEMENT_REFUSED]', {
         shopId: Number(shopId),

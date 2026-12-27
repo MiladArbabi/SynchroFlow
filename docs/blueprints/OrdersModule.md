@@ -573,7 +573,7 @@ draft → ordered → confirmed → in_production → shipped → partially_rece
 
 **CORRECTED 2026-07-01:** this section's original framing was outdated. `receiveJob.service.ts` already upserts `inventory_truth` directly (`on_hand_quantity`, `available_quantity`, `sellable_quantity`) on job close — confirmed live in code, no `inventory_movements` intermediary needed for that specific read path.
 
-**The real gap, confirmed 2026-07-01** (full trace in `demand-velocity-reorder-playbook.md` §6): receiving stock updates `inventory_truth` correctly, but nothing triggers constraint re-evaluation for orders waiting on that stock. `receiveJob.service.ts` writes zero `domain_events`, and the constraint evaluator only runs inline inside `processDomainEvent` — there is no scheduled sweep. A previously-blocked order stays blocked in `order_constraints` until an unrelated event touches it, or an operator manually re-triggers resolution. Tracked as DF-04 in the demand-velocity playbook.
+**Superseded.** The gap recorded here on 2026-07-01 (receiving never rechecked waiting orders) was closed by DF-04. Since PLAN-ACCESS-01 (2026-12-27) every path that frees stock leads to one shared check; see "Recovery when stock returns" in the [Constraint System Blueprint](Constraint_System_Blueprint.md).
 
 ### Blocked orders connection
 

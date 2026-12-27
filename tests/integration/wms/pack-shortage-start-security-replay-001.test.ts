@@ -88,7 +88,11 @@ async function shortPickedOrder(existing?: Fx, openSession = true) {
   const batchId = rel.body.pick_batch_id as string;
   const [alloc] = await withTenant(shopId, (trx) => trx('pick_reservation_allocations').where({ shop_id: shopId, pick_batch_id: batchId }).select('*'));
   const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
-  expect((await shortPick(fx.A.token, batchId, alloc, gen)).status).toBe(201);
+  // #1359: units found on a short pick need a real product scan.
+  const { barcode } = await withTenant(shopId, (trx) => trx('variants')
+    .where({ shop_id: shopId, lasyncro_variant_id: v.lasyncro_variant_id }).first('barcode'));
+  expect(barcode).toBeTruthy();
+  expect((await shortPick(fx.A.token, batchId, alloc, gen, barcode)).status).toBe(201);
   expect((await complete(fx.A.token, batchId, gen)).status).toBe(200);
   const lineId = alloc.lasyncro_line_item_id as string;
   const source = await withTenant(shopId, (trx) => trx('pick_exceptions').where({ shop_id: shopId, pick_batch_id: batchId, lasyncro_line_item_id: lineId }).first('pick_exception_id'));
@@ -251,7 +255,7 @@ describe('3 — resolved tasks, invalid identities, cancelled orders and ineligi
   it('resolved task is refused', async () => {
     const o = await shortPickedOrder();
     await withTenant(o.shopId, (trx) => trx('problem_center_tasks').where({ shop_id: o.shopId, problem_task_id: o.taskId })
-      .update({ status: 'resolved', resolved_at: new Date(), resolution_action: 'write_off' }));
+      .update({ status: 'resolved', resolved_at: new Date(), resolution_action: 'write_off', resolved_by: o.fx.shop.ownerId }));
     const before = await snapshot(o);
     const r = await start(o.fx.shop.ownerToken, o.taskId);
     expect({ s: r.status, c: r.body.code }).toEqual({ s: 409, c: 'PACK_SHORTAGE_SCOPE_INVALID' });

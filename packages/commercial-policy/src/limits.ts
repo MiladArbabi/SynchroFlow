@@ -33,7 +33,7 @@ export const PLAN_LIMITS: Readonly<Record<Tier, PlanLimits>> = Object.freeze({
   starter: {
     seatLimit: 0,
     monthlyOrderCap: 50,
-    shippedOrderCap: 0,
+    shippedOrderCap: 50,
     locationLimit: 1,
     historyDays: 30,
   },
@@ -82,7 +82,7 @@ export const PLAN_PRICING_CENTS: Readonly<Record<Tier, number>> = Object.freeze(
 /**
  * Per additional warehouse-processed order, in USD cents.
  *
- * Starter has no WMS execution allowance and therefore no usage overage rate.
+ * Starter includes 50 orders and sells no more: null means zero overage, never charged.
  */
 export const PLAN_PROCESSED_ORDER_OVERAGE_CENTS:
   Readonly<Record<Tier, number | null>> = Object.freeze({

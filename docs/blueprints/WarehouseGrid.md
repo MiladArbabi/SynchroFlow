@@ -270,6 +270,7 @@ PGPASSWORD=sf_pass psql -h localhost -p 5432 -U sf_user -d synchroflow_db -c "\p
 |---|---|---|
 | Floor Planning `/floor-planning` | `IsometricCanvas` (Inspect) / `CanvasEditor` (Edit layout) | One spatial workspace; physical-location inspection, explicit authoring, and contextual/batch location labels. Ops Console owns attention without replacing the map. |
 | Overview `/overview` — Growth/Scale | `IsometricCanvas` | Live full-map surface with occupancy, apron stations, and live activity where available. |
+| Floor Planning `/warehouse/floor-planning` | `IsometricCanvas` | Same renderer on every plan. Every plan: editing and bin stock. Core: also Multiply, group editing and bin history. Growth/Scale: also current work and pick indicators (PLAN-ACCESS-01). |
 | Overview `/overview` — Core owner/admin teaser | `IsometricCanvas` | Static miniature preview; no customer map or live operational data. |
 | Order Detail | `IsometricZoneView` | Workflow-stage visualization only; not physical spatial truth. |
 | Batch Detail | `IsometricCanvas` | Compact Pick footprint from authoritative batch line-item `location_code`s; read-only; no controls/pan; floor-planning commercial gate. |

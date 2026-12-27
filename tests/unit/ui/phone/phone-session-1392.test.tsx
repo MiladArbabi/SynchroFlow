@@ -350,7 +350,7 @@ describe('finding work (R17, R29, R30)', () => {
   });
 
   it('a task whose workflow is not built can be looked at, not started', async () => {
-    await pair();
+    await pair({});
     await tap('Open pick task');
     await heading('Pick 4 units');
     expect(await screen.findByText('Camp Mug')).toBeInTheDocument();

@@ -15,8 +15,7 @@ const zone = (location_code: string, x: number): WarehouseZone => ({
 const ZONES = [zone('A-1', 1), zone('B-1', 4), zone('C-1', 7)];
 
 function group(container: HTMLElement, code: string): Element {
-  const label = Array.from(container.querySelectorAll('text')).find((t) => t.textContent === code);
-  const g = label?.closest('g');
+  const g = container.querySelector(`[data-location-code="${code}"]`);
   if (!g) throw new Error(`no box ${code}`);
   return g;
 }

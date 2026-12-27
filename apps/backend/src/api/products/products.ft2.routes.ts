@@ -9,6 +9,7 @@ import { requireAction } from '../../middleware/require-action.middleware.js';
 import { httpPatchVariantCost, httpGetVariantCosts, httpBulkUpdateVariantCosts } from './products.cost.controller.js';
 import { getProductsWmsReadinessHandler } from './products.wms-readiness.controller.js';
 import { getProductsCatalogHandler } from './products.catalog.controller.js';
+import { httpGetItemStock, httpGetStockPage } from './products.item-stock.controller.js';
 
 const router = Router();
 
@@ -55,6 +56,19 @@ router.get(
   authenticateToken,
   requireCapability('inventory.core'),
   getProductsCatalogHandler
+);
+
+router.get('/stock', authenticateToken, requireCapability('inventory.core'), httpGetStockPage);
+
+/**
+ * INV-02 — one item's stock figures and next step, for the item panel.
+ * Final path: GET /api/v1/modules/products/items/:variantId/stock
+ */
+router.get(
+  '/items/:variantId/stock',
+  authenticateToken,
+  requireCapability('inventory.core'),
+  httpGetItemStock
 );
 
 router.get(

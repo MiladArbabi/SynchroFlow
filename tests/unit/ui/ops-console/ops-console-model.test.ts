@@ -567,7 +567,7 @@ describe('SETUP rows — Opening Inventory command action (GH-1156)', () => {
 
   it('carries canonical progress and lifecycle into the row without inventing completion', () => {
     const [counting, review, failed] = buildSetupRows([
-      { ...START, meta: '6 / 17 bins', subtitle: 'Warehouse Operations · Inventory checks',
+      { ...START, meta: '6 / 17 bins', subtitle: 'Operations · Opening count',
         action: { kind: 'navigate', label: 'Continue', route: '/wms' } },
       { ...START, lifecycle: 'attention', subtitle: 'Review required',
         action: { kind: 'navigate', label: 'Review', route: '/wms' } },

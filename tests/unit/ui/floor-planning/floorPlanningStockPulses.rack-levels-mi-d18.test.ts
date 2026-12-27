@@ -31,13 +31,13 @@ it('a rack with addressable levels aggregates its own and level records once, na
     { selectedCode: null, query: null });
   expect(row(pulses.RACK, 'On hand')).toBe('7');
   expect(row(pulses.RACK, 'Available')).toBe('7');
-  expect(row(pulses.RACK, 'Levels')).toBe('2 addressable · 1 unknown');
+  expect(row(pulses.RACK, 'Shelves')).toBe('2 tracked · 1 unknown');
 });
 
 it('each addressable level gets its own exact preview', () => {
   const pulses = floorPlanningHoverPulses(ZONES, { 'RACK-L1': detail(variant('B', 5)) } as any, { selectedCode: null, query: null });
   expect(row(pulses['RACK-L1'], 'On hand')).toBe('5');
-  expect(row(pulses['RACK-L1'], 'Level')).toBe('1 of 3');
+  expect(row(pulses['RACK-L1'], 'Shelf')).toBe('1 of 3');
   expect(row(pulses['RACK-L2'], 'Stock')).toBe('Unknown');
 });
 

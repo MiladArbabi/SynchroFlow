@@ -173,9 +173,12 @@ describe('WS-UX-01 S4 (1) — grouping, order and counts', () => {
 
     const arrived = within(within(list).getByRole('group', { name: 'Arrived' })).getAllByRole('button');
     expect(arrived.map((b) => b.getAttribute('data-testid'))).toEqual([
-      `po-row-${ARRIVED.id}`, `po-row-${PARTIAL.id}`, `po-row-${OWN.id}`,
+      `po-row-${ARRIVED.id}`, `po-row-${OWN.id}`,
     ]);
-    expect(screen.getByText('3 arrived · 1 on the way · 1 draft')).toBeInTheDocument();
+    // INV-04A: a part-received PO still has stock to come.
+    const onTheWay = within(within(list).getByRole('group', { name: 'On the way' })).getAllByRole('button');
+    expect(onTheWay.map((b) => b.getAttribute('data-testid'))).toEqual([`po-row-${ON_THE_WAY.id}`, `po-row-${PARTIAL.id}`]);
+    expect(screen.getByText('2 arrived · 2 on the way · 1 draft')).toBeInTheDocument();
     // Closed POs live in the Closed view, not under the open list.
     expect(screen.queryByTestId(`po-row-${RECEIVED.id}`)).toBeNull();
     expect(screen.getByRole('button', { name: 'Open (5)' })).toHaveAttribute('aria-pressed', 'true');
@@ -677,6 +680,12 @@ describe('WS-UX-01 S4 polish-008/009 — list filters, sort and Open/Closed', ()
     expect(poMatchesFilters(RUNNING as any, filters({ status: 'partially_received', assignment: 'receiving' }), ME)).toBe(true);
   });
 
+  it('INV-04A: On the way includes part-received POs, which can still be assigned', () => {
+    expect(poMatchesFilters(PARTIAL as any, filters({ status: 'on_the_way' }), ME)).toBe(true);
+    expect(poMatchesFilters(PARTIAL as any, filters({ assignment: 'unassigned' }), ME)).toBe(true);
+    expect(poMatchesFilters(ON_THE_WAY as any, filters({ assignment: 'unassigned' }), ME)).toBe(false);
+  });
+
   it('sorts stably inside a group; missing dates last; default keeps API order', () => {
     const a = po('a', { supplier_name: 'beta', created_at: '2026-10-01T00:00:00Z', expected_delivery_date: '2099-01-05' });
     const b = po('b', { supplier_name: 'Alpha', created_at: '2026-10-03T00:00:00Z', expected_delivery_date: null });
@@ -708,7 +717,7 @@ describe('WS-UX-01 S4 polish-008/009 — list filters, sort and Open/Closed', ()
     expect(screen.getByRole('button', { name: 'Open (1 of 6)' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Closed (0 of 1)' })).toBeInTheDocument();
     // The header keeps unfiltered totals.
-    expect(screen.getByText('4 arrived · 1 on the way · 1 draft')).toBeInTheDocument();
+    expect(screen.getByText('3 arrived · 2 on the way · 1 draft')).toBeInTheDocument();
 
     fireEvent.change(search(), { target: { value: 'zzz' } });
     expect(screen.getByText(/no purchase orders match these filters/i)).toBeInTheDocument();
@@ -881,9 +890,9 @@ describe('WS-UX-01 S4 correct-011 — Open/Closed is navigation', () => {
 
   it('the heading and its counts follow the active view', () => {
     renderAt('/', buildProps(ALL));
-    expect(screen.getByText('Open POs')).toBeInTheDocument();
+    expect(screen.getByText('Purchase orders')).toBeInTheDocument();
     fireEvent.click(view(/^closed/i));
-    expect(screen.getByText('Closed POs')).toBeInTheDocument();
+    expect(screen.getByText('Closed purchase orders')).toBeInTheDocument();
     expect(screen.getByText('1 received · 0 cancelled')).toBeInTheDocument();
   });
 
@@ -984,5 +993,52 @@ describe('WS-UX-01 S4 correct-011 — conditional product-line inspection', () =
     expect(props.onFetchLineItems).toHaveBeenCalledTimes(1);
     expect(params().get('po')).toBe(PARTIAL.id);
     expect(props.onUpdatePoStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe('INV-04A — received and outstanding quantities, waiting orders', () => {
+  const line = (id: string, extra: Record<string, unknown> = {}) => ({
+    id, lasyncro_variant_id: `v-${id}`, description: id, product_title: id, sku: null, image_url: null, unit_cost_cents: null,
+    quantity_ordered: 10, quantity_received: 0, quantity_pending_delivery: null, ...extra,
+  });
+  const PART = po('po-120', { status: 'partially_received', supplier_name: 'Part Supply',
+    total_units_ordered: 20, total_units_received: 7, total_units_pending_delivery: '11' });
+  const open = async (p: { id: string }, lines: unknown[]) => {
+    renderAt(`/?po=${p.id}`, buildProps([p], { onFetchLineItems: jest.fn().mockResolvedValue(lines) }));
+    await within(detail(p.id)).findByText((lines[0] as any).product_title);
+    return (name: string) => within(detail(p.id)).getByText(name).closest('tr')!;
+  };
+
+  it('a part-received row says what was received and what is to come; other rows keep the ordered units', () => {
+    renderAt('/', buildProps([PART, ON_THE_WAY]));
+    expect(row(PART.id)).toHaveTextContent('PO-120 · 7 received · 11 to come');
+    expect(row(ON_THE_WAY.id)).toHaveTextContent('PO-102 · 3 units');
+    expect(row(ON_THE_WAY.id)).not.toHaveTextContent('to come');
+  });
+
+  it('each line of a part-received PO shows what is still to come', async () => {
+    // Two rejected units are not coming again: 10 ordered, 5 received, 3 scheduled.
+    const tr = await open(PART, [line('Scheduled', { quantity_received: 5, quantity_pending_delivery: 3 }),
+      line('Older', { quantity_received: 2 }), line('Complete', { quantity_received: 10, quantity_pending_delivery: 0 })]);
+    expect(tr('Scheduled')).toHaveTextContent('3 to come');
+    expect(tr('Older')).toHaveTextContent('8 to come');
+    expect(tr('Complete')).not.toHaveTextContent('to come');
+  });
+
+  it('shows the oldest waiting orders per line; unknown is never shown as none', async () => {
+    const tr = await open(ON_THE_WAY, [
+      line('Coat', { waiting_orders: { needed: 7, order_count: 3, orders: [{ order_id: 'a', reference: '#1001', needed: 1 }, { order_id: 'b', reference: '#1002', needed: 2 }] } }),
+      line('Hat', { waiting_orders: { needed: 0, order_count: 0, orders: [] } }),
+      line('Loose', { lasyncro_variant_id: null, waiting_orders: null }),
+    ]);
+    expect(tr('Coat')).toHaveTextContent('Waiting orders need 7: #1001 needs 1, #1002 needs 2, +1');
+    expect(tr('Hat')).toHaveTextContent('No waiting orders');
+    expect(tr('Loose')).toHaveTextContent('Waiting orders unknown: this line is not linked to an item');
+    expect(tr('Loose')).not.toHaveTextContent('No waiting orders');
+  });
+
+  it('a closed PO does not list waiting orders', async () => {
+    const tr = await open(RECEIVED, [line('Coat', { waiting_orders: { needed: 7, order_count: 1, orders: [{ order_id: 'a', reference: '#1001', needed: 7 }] } })]);
+    expect(tr('Coat')).not.toHaveTextContent('Waiting orders');
   });
 });

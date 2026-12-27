@@ -442,8 +442,8 @@ Data Trust promotion but **not yet used.**
 | `orders` | Orders | `/orders` | `order-nexus` | Overview, Order Flow, Outbound |
 | `warehouse` | Warehouse | `/wms` | `wms-lite` | Operations, Floor Planning*, Analytics |
 | `returns-resolution` | Returns & Resolution | `/returns` | none (children gate independently) | Returns, Product Issues |
-| `inventory` | Inventory | `/inventory` | `products` | Intelligence, Catalog, Demand*, Costs, Data Quality |
-| `purchasing` | Purchasing | `/suppliers-portal` | `suppliers-portal` | Open POs, Suppliers, Sourcing |
+| `inventory` | Inventory | `/inventory` | `products` | Stock, Items (INV-04B, 2026-12-27; Intelligence, Data Quality, Demand and Costs are retired as screens) |
+| `purchasing` | Purchasing | `/suppliers-portal` | `suppliers-portal` | Purchase orders, Suppliers (INV-04B, 2026-12-27; Sourcing is retired as a screen) |
 | `finances` | Finances | `/finances` | `cashflow` | Finances, Cash Flow, Margin |
 | ~~`team`~~ | ~~Team~~ | ~~`/team`~~ | — | *relocated to Settings tab, 2026-07-08* |
 
@@ -566,8 +566,8 @@ The next contract layer is:
 | Overview live operations map | `/overview` live spatial layer: occupancy, apron stations, and picker activity | growth |
 | `returns-resolution` (whole nav item) | Returns & Resolution | `core` |
 | Warehouse list, selection, and rename | Existing warehouses available to the shop | Same tier as Warehouse access |
-| Additional warehouse creation and activation | Multi-warehouse capability | `scale` |
-| `floor-planning` (Warehouse child) | Floor Plan for the selected warehouse | `growth` — canonical capability `warehouse.floor_planning`; backend enforced Growth+ since P0-A2A (see monetization_billing_playbook.md §32 "### P0-A2A") |
+| Additional warehouse creation and activation | Not available. No plan may claim it (PLAN-ACCESS-01) | none |
+| `floor-planning` (Warehouse child) | Floor Plan for the selected warehouse | every plan — canonical capability `warehouse.floor_planning`. Multiply, group editing and bin history are Core+ (`warehouse.floor_advanced`); live work is Growth+ (`warehouse.live_map`). See monetization_billing_playbook.md, PLAN-ACCESS-01 |
 | `demand` (Inventory child) | Demand & Reorder | `growth` |
 | `finances` (whole nav item) | Finances | `growth` |
 

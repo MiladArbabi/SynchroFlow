@@ -254,7 +254,7 @@ const SidenavContent: React.FC<SidenavProps> = ({ sidenavState, isFt2Ready }) =>
   const initial = (displayName[0] ?? 'U').toUpperCase();
 
   const planLabel = isCommercialResolved
-    ? `${commercialContext.tier.charAt(0).toUpperCase()}${commercialContext.tier.slice(1)} plan`
+    ? `${{ starter: 'Basic', core: 'Core', growth: 'Growth', scale: 'Scale' }[commercialContext.tier]} plan`
     : undefined;
 
   const profileMenuItemSx = {
@@ -873,16 +873,18 @@ const SidenavContent: React.FC<SidenavProps> = ({ sidenavState, isFt2Ready }) =>
                   <Divider sx={{ mx: 1.5, borderColor: 'var(--rule)' }} />
 
                   <Box sx={{ py: 0.5 }}>
-                    <ListItemButton
-                      role="menuitem"
-                      onClick={() => handleProfileNavigate('/settings/billing')}
-                      sx={profileMenuItemSx}
-                    >
-                      <CircleArrowUp size={18} strokeWidth={1.75} />
-                      <Typography sx={{ fontSize: 14, color: 'inherit' }}>
-                        Upgrade plan
-                      </Typography>
-                    </ListItemButton>
+                    {isOwner && (
+                      <ListItemButton
+                        role="menuitem"
+                        onClick={() => handleProfileNavigate('/settings/billing')}
+                        sx={profileMenuItemSx}
+                      >
+                        <CircleArrowUp size={18} strokeWidth={1.75} />
+                        <Typography sx={{ fontSize: 14, color: 'inherit' }}>
+                          Upgrade plan
+                        </Typography>
+                      </ListItemButton>
+                    )}
 
                     <ListItemButton
                       role="menuitem"

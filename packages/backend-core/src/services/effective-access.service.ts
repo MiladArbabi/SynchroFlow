@@ -4,17 +4,19 @@ import {
   isEffectivePersistedGrant,
   isFeatureKey,
   isModuleId,
-  isValidTier,
   modulesForTier,
 } from '@lasyncro/commercial-policy';
-import type { AccessContext, Tier } from '@lasyncro/commercial-policy';
+import type { AccessContext, AccountStanding, Tier } from '@lasyncro/commercial-policy';
+import { readAccountStanding } from './account-standing.service.js';
 
 const INDEPENDENT_AUTHORITY_KINDS = new Set(['admin', 'migration', 'internal']);
 const LIVE_INTERNAL_FLAGS = new Set(['use_shopify_sync']);
 
 export interface EffectiveAccessResolution {
   shopId: number;
+  /** Effective tier: Basic from the exact end of a trial or plan. */
   tier: Tier;
+  standing: AccountStanding;
   modules: ReadonlySet<string>;
   flags: ReadonlySet<string>;
   context: AccessContext;
@@ -40,10 +42,8 @@ export async function resolveEffectiveAccessForShop(
     const shop = await trx('shops').where({ id: shopId }).first('id');
     if (!shop) throw new Error('SHOP_CONTEXT_REQUIRED: effective access shop not found');
 
-    const subscription = await trx('shop_subscriptions')
-      .where({ shop_id: shopId })
-      .first('tier');
-    const tier: Tier = isValidTier(subscription?.tier) ? subscription.tier : 'starter';
+    const standing = await readAccountStanding(trx, shopId);
+    const tier = standing.effectiveTier;
 
     const authorizations: EffectiveTarget[] = await trx('shop_authorizations')
       .where({ shop_id: shopId })
@@ -83,6 +83,6 @@ export async function resolveEffectiveAccessForShop(
     }
 
     const context: AccessContext = { tier, modules, flags };
-    return { shopId, tier, modules, flags, context };
+    return { shopId, tier, standing, modules, flags, context };
   }, { isolationLevel: 'repeatable read', readOnly: true });
 }

@@ -186,7 +186,7 @@ describe('C5 — Warehouse Operations parity', () => {
       expect({ t, tab: tabAllows(WAREHOUSE_MODULE_TABS, 'Operations', t) })
         .toEqual({ t, tab: policyAllows('warehouse.operations', t) });
     }
-    expect(policyAllows('warehouse.operations', 'starter')).toBe(false);
+    expect(policyAllows('warehouse.operations', 'starter')).toBe(true); // PLAN-ACCESS-01 B2
   });
 
   it('GREEN: canonical warehouse.operations capability allows Warehouse for every tier', () => {
@@ -202,7 +202,7 @@ describe('C5 — Warehouse Operations parity', () => {
 
 // ===========================================================================
 // PURCHASING + SOURCING — P0-A3-5 ratified split
-//   purchasing.core     (suppliers-portal, Core+)   Open POs / Suppliers
+//   purchasing.core     (suppliers-portal, every plan; PLAN-ACCESS-01 B3)   Open POs / Suppliers
 //   purchasing.sourcing (suppliers-portal, Growth+) Sourcing
 //
 // The whole Starter+ Purchasing model this describe used to assert is retired
@@ -230,18 +230,18 @@ function purchasingNavRegion(): string {
 }
 
 describe('PUR-C2/PUR-C3 — Purchasing / Sourcing parity (ratified split)', () => {
-  it('GREEN CONTROL: the canonical engine denies Purchasing and Sourcing below Growth', () => {
+  it('GREEN CONTROL: the canonical engine allows Purchasing on every plan and denies Sourcing below Growth', () => {
     expect(TIERS.map((t) => [t, policyAllows('purchasing.core', t)])).toEqual([
-      ['starter', false], ['core', false], ['growth', true], ['scale', true],
+      ['starter', true], ['core', true], ['growth', true], ['scale', true],
     ]);
     expect(TIERS.map((t) => [t, policyAllows('purchasing.sourcing', t)])).toEqual([
       ['starter', false], ['core', false], ['growth', true], ['scale', true],
     ]);
   });
 
-  it('GREEN CONTROL: the Open POs tab decision equals purchasing.core at every tier', () => {
+  it('GREEN CONTROL: the Purchase orders tab decision equals purchasing.core at every tier', () => {
     for (const t of TIERS) {
-      expect({ t, tab: tabAllows(PURCHASING_SUB_TABS, 'Open POs', t) })
+      expect({ t, tab: tabAllows(PURCHASING_SUB_TABS, 'Purchase orders', t) })
         .toEqual({ t, tab: policyAllows('purchasing.core', t) });
     }
   });
@@ -253,26 +253,12 @@ describe('PUR-C2/PUR-C3 — Purchasing / Sourcing parity (ratified split)', () =
     }
   });
 
-  it('EXPECTED RED: the Sourcing tab decision equals purchasing.sourcing at every tier', () => {
-    for (const t of TIERS) {
-      expect({ t, tab: tabAllows(PURCHASING_SUB_TABS, 'Sourcing', t) })
-        .toEqual({ t, tab: policyAllows('purchasing.sourcing', t) });
-    }
-  });
-
-  it('GREEN: a Core merchant sees none of Open POs, Suppliers or Sourcing (purchasing is Growth+)', () => {
-    expect({
-      openPos: tabAllows(PURCHASING_SUB_TABS, 'Open POs', 'core'),
-      suppliers: tabAllows(PURCHASING_SUB_TABS, 'Suppliers', 'core'),
-      sourcing: tabAllows(PURCHASING_SUB_TABS, 'Sourcing', 'core'),
-    }).toEqual({ openPos: false, suppliers: false, sourcing: false });
-  });
-
-  it('GREEN CONTROL: Growth and Scale see Sourcing', () => {
-    for (const t of ['growth', 'scale'] as const) {
-      expect({ t, sourcing: tabAllows(PURCHASING_SUB_TABS, 'Sourcing', t) })
-        .toEqual({ t, sourcing: true });
-    }
+  // INV-04B: purchasing.sourcing has no menu item. Its parts appear inside Stock,
+  // the item panel, Purchase orders and Suppliers (stock-buying-inv04b, T28).
+  it.each(TIERS)('a %s merchant sees Purchase orders and Suppliers, and no locked Sourcing', (tier) => {
+    expect(PURCHASING_SUB_TABS.map((tab) => [tab.label, tabAllows(PURCHASING_SUB_TABS, tab.label, tier)]))
+      .toEqual([['Purchase orders', true], ['Suppliers', true]]);
+    expect(NAV_BOOTSTRAP_SRC).not.toMatch(/id:\s*'(sourcing|demand|products-intelligence)'/);
   });
 
   it('GREEN CONTROL: Sidenav declares purchasing.core on the Purchasing parent, Open POs and Suppliers', () => {
@@ -280,10 +266,6 @@ describe('PUR-C2/PUR-C3 — Purchasing / Sourcing parity (ratified split)', () =
       expect({ id, declared: capRefRe('purchasing.core', id).test(NAV_BOOTSTRAP_SRC) })
         .toEqual({ id, declared: true });
     }
-  });
-
-  it('EXPECTED RED: Sidenav declares purchasing.sourcing on the Sourcing child', () => {
-    expect(capRefRe('purchasing.sourcing', 'sourcing').test(NAV_BOOTSTRAP_SRC)).toBe(true);
   });
 
   it('EXPECTED RED: the Purchasing nav subtree carries no stale Starter+ commercial claim', () => {
@@ -318,25 +300,10 @@ describe('PUR-C2/PUR-C3 — Purchasing / Sourcing parity (ratified split)', () =
 // ===========================================================================
 // DEMAND — GREEN control: tab and sidenav agree at every tier
 // ===========================================================================
-describe('C5 — Demand parity (GREEN control)', () => {
-  // Demand nav child: parent module `products` (Core+) AND child requiredTier 'growth'.
-  const demandSidenavAllows = (tier: string) =>
-    sidenavAllows('inventory', tier) && RANK[tier] >= RANK.growth;
-
-  it('GREEN: Demand denied at Core, allowed at Growth/Scale — on BOTH surfaces', () => {
-    expect(tabAllows(INVENTORY_MODULE_TABS, 'Replenishment', 'core')).toBe(false);
-    expect(demandSidenavAllows('core')).toBe(false);
-
-    for (const t of ['growth', 'scale'] as const) {
-      expect(tabAllows(INVENTORY_MODULE_TABS, 'Replenishment', t)).toBe(true);
-      expect(demandSidenavAllows(t)).toBe(true);
-    }
-  });
-
-  it('GREEN: tab decision equals sidenav decision for Demand at every tier', () => {
-    for (const t of TIERS) {
-      expect(tabAllows(INVENTORY_MODULE_TABS, 'Replenishment', t)).toBe(demandSidenavAllows(t));
-    }
+describe('C5 — Inventory shows the same items on every plan', () => {
+  it.each(TIERS)('%s sees Stock and Items', (tier) => {
+    expect(INVENTORY_MODULE_TABS.map((tab) => [tab.label, tabAllows(INVENTORY_MODULE_TABS, tab.label, tier)]))
+      .toEqual([['Stock', true], ['Items', true]]);
   });
 });
 
@@ -384,7 +351,8 @@ const INVENTORY_TABS_SRC = readSrc('apps/frontend/src/pages/ft2-pages/inventoryM
 const PROOF_CAPS = [
   'warehouse.operations',
   'warehouse.analytics',
-  'warehouse.floor_planning',
+  // PLAN-ACCESS-01: Floor Planning navigation follows the map every plan can view.
+  'warehouse.floor_map',
   'warehouse.problem_center',
   'purchasing.core',
   // P0-A3-5: ADVANCED SOURCING is its own ratified capability and must be
@@ -396,12 +364,12 @@ const PROOF_CAPS = [
 // Ratified capability × tier ALLOW/DENY matrix (canonical source above).
 const RATIFIED: Record<typeof TIERS[number], Record<string, boolean>> = {
   starter: {
-    'warehouse.operations': true, 'warehouse.analytics': false, 'warehouse.floor_planning': false,
-    'warehouse.problem_center': false, 'purchasing.core': false, 'purchasing.sourcing': false,
+    'warehouse.operations': true, 'warehouse.analytics': false, 'warehouse.floor_map': true,
+    'warehouse.problem_center': false, 'purchasing.core': true, 'purchasing.sourcing': false,
     'demand.forecasting': false,
   },
   core: {
-    'warehouse.operations': true, 'warehouse.analytics': false, 'warehouse.floor_planning': false,
+    'warehouse.operations': true, 'warehouse.analytics': false, 'warehouse.floor_map': true,
     'warehouse.problem_center': true, 'purchasing.core': true, 'purchasing.sourcing': false,
     'demand.forecasting': false,
   },
@@ -419,22 +387,18 @@ const canonicalAllows = (cap: string, tier: typeof TIERS[number]): boolean => RA
 const NAV_ID_FOR: Record<string, string[]> = {
   'warehouse.operations': ['warehouse', 'wms-operations', 'product-issues'],
   'warehouse.analytics': ['wms-analytics'],
-  'warehouse.floor_planning': ['floor-planning'],
+  'warehouse.floor_map': ['floor-planning'],
   'purchasing.core': ['purchasing', 'open-pos', 'suppliers'],
-  'purchasing.sourcing': ['sourcing'],
-  'demand.forecasting': ['demand'],
 };
 const TAB_SRC_FOR: Record<string, { src: string; ids: string[] }> = {
   'warehouse.operations': { src: WAREHOUSE_TABS_SRC, ids: ['wms-operations', 'product-issues'] },
   'warehouse.analytics': { src: WAREHOUSE_TABS_SRC, ids: ['wms-analytics'] },
-  'warehouse.floor_planning': { src: WAREHOUSE_TABS_SRC, ids: ['floor-planning'] },
+  'warehouse.floor_map': { src: WAREHOUSE_TABS_SRC, ids: ['floor-planning'] },
   'purchasing.core': { src: PURCHASING_TABS_SRC, ids: ['purchasing-pos', 'purchasing-suppliers'] },
-  'purchasing.sourcing': { src: PURCHASING_TABS_SRC, ids: ['purchasing-sourcing'] },
-  'demand.forecasting': { src: INVENTORY_TABS_SRC, ids: ['demand'] },
 };
 
 /** Proof capabilities that own a base nav/tab surface (see NAV_ID_FOR note). */
-const BASE_SURFACE_CAPS = PROOF_CAPS.filter((c) => c !== 'warehouse.problem_center');
+const BASE_SURFACE_CAPS = PROOF_CAPS.filter((c) => c in NAV_ID_FOR);
 
 const capRefRe = (cap: string, id: string) =>
   new RegExp(`id:\\s*'${id}'[\\s\\S]{0,400}?capabilityId:\\s*'${cap.replace(/\./g, '\\.')}'`);
@@ -489,20 +453,6 @@ describe('GH-1222 B12-PC — Problem Center base surfaces are operational; wareh
 });
 
 describe('B12 — ratified decision matrix (GREEN CONTROL: the target every surface must match)', () => {
-  // Demand's PLAN_FEATURES + module gate (modelled by demandSidenavAllows /
-  // tabAllows above) is the one surface that is ALREADY correct — it is the
-  // B11 green control the migration must preserve.
-  it('GREEN CONTROL: Demand matrix (tab + sidenav models) equals the ratified rows', () => {
-    // Demand sidenav model: parent `products` granted AND child requiredTier 'growth'.
-    const demandNav = (t: string) => sidenavAllows('inventory', t) && RANK[t] >= RANK.growth;
-    for (const t of TIERS) {
-      expect({ t, tab: tabAllows(INVENTORY_MODULE_TABS, 'Replenishment', t) })
-        .toEqual({ t, tab: canonicalAllows('demand.forecasting', t) });
-      expect({ t, nav: demandNav(t) })
-        .toEqual({ t, nav: canonicalAllows('demand.forecasting', t) });
-    }
-  });
-
   it('GREEN CONTROL: Scale row is all-ALLOW — no capability yields an upgrade path at Scale', () => {
     for (const cap of PROOF_CAPS) {
       expect({ cap, allow: canonicalAllows(cap, 'scale') }).toEqual({ cap, allow: true });
@@ -513,16 +463,16 @@ describe('B12 — ratified decision matrix (GREEN CONTROL: the target every surf
     expect(PROOF_CAPS.map((c) => [c, canonicalAllows(c, 'starter')])).toEqual([
       ['warehouse.operations', true],
       ['warehouse.analytics', false],
-      ['warehouse.floor_planning', false],
+      ['warehouse.floor_map', true],
       ['warehouse.problem_center', false],
-      ['purchasing.core', false],
+      ['purchasing.core', true],
       ['purchasing.sourcing', false],
       ['demand.forecasting', false],
     ]);
     expect(PROOF_CAPS.map((c) => [c, canonicalAllows(c, 'core')])).toEqual([
       ['warehouse.operations', true],
       ['warehouse.analytics', false],
-      ['warehouse.floor_planning', false],
+      ['warehouse.floor_map', true],
       ['warehouse.problem_center', true],
       ['purchasing.core', true],
       ['purchasing.sourcing', false],

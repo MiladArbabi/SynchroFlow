@@ -18,7 +18,7 @@ jest.setTimeout(30000);
 const app = createApp();
 
 type Role = 'owner' | 'admin' | 'operator';
-type Tier = 'core' | 'growth';
+type Tier = 'starter' | 'core' | 'growth';
 
 beforeAll(() => { process.env.JWT_SECRET ||= 'test_jwt_secret'; });
 
@@ -159,7 +159,7 @@ describe('MI-D27 — Global Search category filtering at the source', () => {
     expect(all.body.results).toEqual([expect.objectContaining({ type: 'location', id: 'LOCQ1-A-01' })]);
   });
 
-  it('location discovery is permission-aware: operators and Core shops never see locations', async () => {
+  it('location discovery is permission-aware: operators never see locations; owners do on every plan (PLAN-ACCESS-01 A2)', async () => {
     const growth = await fixture('growth');
     await seedLocation(growth.shopId, growth.warehouseId, 'LOCQ2-A-01');
 
@@ -169,11 +169,17 @@ describe('MI-D27 — Global Search category filtering at the source', () => {
     expect(operatorAll.status).toBe(200);
     expect(operatorAll.body.results).toEqual([]);
 
+    const basic = await fixture('starter');
+    await seedLocation(basic.shopId, basic.warehouseId, 'LOCQ3-A-01');
+    const basicExplicit = await search(basic.token('owner'), 'LOCQ3', 'location');
+    expect(basicExplicit.status).toBe(200);
+    expect(basicExplicit.body.results).toHaveLength(1);
+    expect((await search(basic.token('operator'), 'LOCQ3', 'location')).status).toBe(403);
+
     const core = await fixture('core');
-    await seedLocation(core.shopId, core.warehouseId, 'LOCQ3-A-01');
-    const coreExplicit = await search(core.token('owner'), 'LOCQ3', 'location');
-    expect(coreExplicit.status).toBe(403);
-    const coreAll = await search(core.token('owner'), 'LOCQ3');
-    expect(coreAll.body.results).toEqual([]);
+    await seedLocation(core.shopId, core.warehouseId, 'LOCQ4-A-01');
+    const coreExplicit = await search(core.token('owner'), 'LOCQ4', 'location');
+    expect(coreExplicit.status).toBe(200);
+    expect(coreExplicit.body.results).toHaveLength(1);
   });
 });

@@ -84,6 +84,9 @@ jest.mock('@lasyncro/wms', () => ({
   ...jest.requireActual('../../../../modules/wms/src/ui/problemBinPendingRecovery'),
   isUncertainPickOutcome: jest.requireActual('../../../../modules/wms/src/ui/pages/PickSessionPage').isUncertainPickOutcome,
   WmsModuleFT2: jest.requireActual('../../../../modules/wms/src/ui/pages/WmsModuleFT2').default,
+  // GH-1392: PhoneTaskGate wraps a running Pick or Count with these.
+  ExecutionDeviceAction: jest.requireActual('../../../../modules/wms/src/ui/components/ExecutionSessionShell').ExecutionDeviceAction,
+  ReceiveFooterButton: jest.requireActual('../../../../modules/wms/src/ui/components/receive/ReceiveSessionShell').ReceiveFooterButton,
   useOfflineScanQueue: () => ({ isOnline: true, queuedCount: 0, submitScan: jest.fn() }),
   useWebPush: jest.fn(),
   WmsConnectionBadge: () => null,

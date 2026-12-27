@@ -382,6 +382,13 @@ CI / deploy certification:
 - deployed Fly machine version: `v666`;
 - production health check: 1/1 passing.
 
+Plans without Sourcing (Basic and Core), INV-02, 2026-12-27:
+
+- the scheduled alert run writes one `low_stock_reorder` alert per shop (`inventory:shop-<id>:low_stock`, audience `owner`) for every active item with recorded stock and 3 or fewer available. One low item is named and opened; several open the Items low-stock filter;
+- the run refreshes that one row, keeps a snooze, and closes it when nothing is low or the shop moves to Growth. It gives no reorder advice;
+- Stock Protection rows keep `treatment` and `action: null`. `GET /alerts` leaves out a row whose item the low-stock alert already covers. Before the first run, it words the row as "Low on stock" and adds `itemAction`;
+- Growth and Scale never get this alert: Stock Protection stays their only stock alert.
+
 Canonical alert authority:
 
 - `apps/backend/src/services/alerts/stockProtectionAlertSynchronizer.ts`;
@@ -416,7 +423,7 @@ Reconciliation behavior:
 - scoped synchronization changes only supplied variants;
 - `[]` scope is a strict no-op;
 - full-shop synchronization resolves historical active replenishment rows:
-  - `low_stock_reorder`;
+  - `low_stock_reorder`, except the shop's own low-stock alert for Basic and Core (above);
   - `stockout_risk`;
   - `reorder_warning`;
 - historical rows are preserved and are not deleted;
@@ -424,7 +431,7 @@ Reconciliation behavior:
 
 Legacy producer cutover:
 
-- `aggregateAlertsForShop` no longer calls `aggregateStockReorderAlerts`;
+- `aggregateAlertsForShop` no longer calls `aggregateStockReorderAlerts`, which INV-02 replaced with the Basic and Core low-stock alert above;
 - `computeDemandIntelligence` no longer calls `emitStockoutAlerts`;
 - `resolve_inventory_block.handler.ts` no longer calls `emitStockoutAlerts`;
 - `resolve_inventory_block` now performs scoped canonical Stock Protection

@@ -7,6 +7,7 @@ import type { PhoneContext } from '@lasyncro/backend-core/services/phone-session
 import { releaseTaskDevice, taskDeviceRefusal } from '../phone/taskDeviceLock.service.js';
 import { v5 as uuidv5 } from 'uuid';
 import { writeAuditLog } from '../audit/operatorAudit.service.js';
+import { assertAssigneeHasSeat, assertMayStartWork } from '../billing/workSeat.service.js';
 import { isActionAllowed } from '../permissions/permissionCache.service.js';
 import { enqueueShopSnapshotJob } from '../shop-snapshot/enqueueShopSnapshotJob.js';
 import { issueReconciledUnits, resolveUnitBarcode } from './inventoryUnit.service.js';
@@ -1089,6 +1090,7 @@ export async function resolveOpeningInventoryStartScope(
       );
     }
 
+    await assertAssigneeHasSeat(trx, shopId, params.assignedTo);
     const targetCanCount = await isActionAllowed(
       shopId,
       'wms:recount:count',
@@ -1412,6 +1414,8 @@ export async function createOpeningInventorySupplement(
     }
   }
 
+  await assertMayStartWork(trx, shopId, requestedBy);
+  if (params.assignedTo != null) await assertAssigneeHasSeat(trx, shopId, params.assignedTo);
   const label = await nextRecountLabel(trx, shopId);
   const [created] = await trx('inventory_recount_tasks')
     .insert({
@@ -3519,6 +3523,7 @@ async function claimRecountTaskMutation(
   if (task.assigned_to !== null && task.assigned_to !== userId) {
     throw new Error('[RECOUNT_CLAIM] Task assigned to a different operator');
   }
+  await assertMayStartWork(trx, shopId, userId);
 
   await trx('inventory_recount_tasks')
     .where({ shop_id: shopId, recount_task_id: recountTaskId })
@@ -3604,6 +3609,7 @@ export async function reassignRecountTask(
   if (!targetCanCount) {
     throw new Error('[RECOUNT_REASSIGN] Target does not have recount counting permission');
   }
+  await assertAssigneeHasSeat(trx, shopId, targetUserId);
 
   const [updated] = await trx('inventory_recount_tasks')
     .where({ shop_id: shopId, recount_task_id: recountTaskId })

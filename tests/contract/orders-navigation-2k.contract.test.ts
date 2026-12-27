@@ -22,8 +22,9 @@ it('retains the FT1 landing route and FT2 legacy redirects', () => {
 });
 
 it('keeps main-screen navigation in SideNav across active FT2 modules', () => {
-  for (const page of ['OrdersInboundPage', 'BlockedOrdersPage', 'ReleaseQueuePage', 'FulfillmentQueuePage', 'ProductsFT2Page', 'DemandPage', 'FloorPlanningPage', 'ProblemCenterPage', 'ReturnsFT2Page', 'SuppliersPortalPage']) {
+  for (const page of ['OrdersInboundPage', 'BlockedOrdersPage', 'ReleaseQueuePage', 'FulfillmentQueuePage', 'ProductsFT2Page', 'FloorPlanningPage', 'ProblemCenterPage', 'ReturnsFT2Page', 'SuppliersPortalPage']) {
     expect(source(`apps/frontend/src/pages/ft2-pages/${page}.tsx`)).not.toContain('<ModuleTabBar');
   }
+  expect(source('apps/frontend/src/pages/products/StockWorkspace.tsx')).not.toContain('<ModuleTabBar');
   expect(source('apps/frontend/src/pages/ft2-pages/WmsFT2Page.tsx')).toContain('isOperator && !isWarehouseExecutionFocused(searchParams) && <ModuleTabBar');
 });

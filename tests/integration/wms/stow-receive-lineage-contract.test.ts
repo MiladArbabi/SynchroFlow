@@ -32,6 +32,8 @@ async function createFixtureShop(): Promise<number> {
       `stow-lineage-${crypto.randomUUID().slice(0, 8)}`
     );
     await setTenantContext(trx, id);
+    // B4: operators need a plan with work seats.
+    await trx('shop_subscriptions').insert({ shop_id: id, tier: 'growth', allow_overage: true, billing_provider: 'stripe', stripe_customer_id: null }).onConflict('shop_id').merge(['tier', 'allow_overage', 'billing_provider']);
     return id;
   });
 }
@@ -48,6 +50,7 @@ async function seedLineageFixture(shopId: number) {
       .returning('id')
       .then((rows) => rows[0]);
     const claimedBy = Number((userRow as any).id ?? userRow);
+    await trx('shop_memberships').insert({ shop_id: shopId, user_id: claimedBy, role: 'operator' });
 
     const productId = crypto.randomUUID();
     const variantId = crypto.randomUUID();
@@ -431,6 +434,7 @@ async function seedLegacyLineageFixture() {
       .then((rows) => rows[0]);
     const operatorAId = Number((opARow as any).id ?? opARow);
     const operatorBId = Number((opBRow as any).id ?? opBRow);
+    await trx('shop_memberships').insert([operatorAId, operatorBId].map((id) => ({ shop_id: shopId, user_id: id, role: 'operator' })));
 
     const productId = crypto.randomUUID();
     const variantId = crypto.randomUUID();

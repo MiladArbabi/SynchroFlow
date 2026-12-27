@@ -19,7 +19,7 @@ searchAliases:
   - "release orders"
   - "fulfillment flow"
 order: 1
-lastReviewed: "2026-12-20"
+lastReviewed: "2026-12-27"
 relatedArticles:
   - "/help/orders/release-orders-into-batches"
   - "/help/picking/pick-a-released-batch"
@@ -45,6 +45,31 @@ In **Order Flow**, blocked orders appear in the **Blocked orders** column.
 Blocked orders are grouped by reason, such as inventory, customer, or operational blockers. An order card can also show if another blocker is still present.
 
 Use the order detail modal to review the order and resolve the blocker through the current order workflow.
+
+### When an order is short on stock
+
+Open the order to see what it needs, what is available, and what is already in the Problem Bin, on the way, or in a draft purchase order. These are shown separately, and only stock that is available can be picked.
+
+LaSyncro then offers the next step for that item:
+
+- **Problem Bin:** check the units that were set aside. They may be usable.
+- **Delivery:** receive a delivery that has arrived.
+- **Draft purchase order:** finish the draft you already started.
+- **Count:** count this item if the shelf does not match LaSyncro. Stock changes only after the count is approved.
+- **Order:** start a purchase order with the item and quantity filled in. The quantity leaves out units that are already on the way or in a draft.
+
+Owners and admins can start counts and purchase orders. These steps are available on every plan.
+
+### When stock comes back
+
+You do not need to do anything when an order was blocked only because stock was short. LaSyncro checks waiting orders again and moves an order back to the **Order pool** when all of its items are in stock. This can take a short while.
+
+- Orders already in the pool keep their place.
+- Waiting orders follow in the pool's order: priority orders first, then the most urgent, then the oldest.
+- An order returns only when everything in it fits. A smaller order can return first if a larger one still has to wait.
+- An order with another problem, such as an incomplete address, stays blocked until that is solved too.
+
+An order in the pool is ready to release. Its stock is reserved when you release it.
 
 ## Orders Pool
 

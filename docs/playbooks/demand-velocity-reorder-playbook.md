@@ -24,15 +24,17 @@ Three pieces, sequential dependency:
 - Rolling window length for velocity — fixed (7d/14d) or seasonality-aware? Unscoped.
 - Days-of-stock threshold for "warn" vs. purely informational — unscoped.
 - Per-variant alert vs. batched/digest — real alert-fatigue risk for an SMB with many SKUs if every variant fires independently; unscoped.
-- **Final handoff — locked 2026-08-19.** Demand owns replenishment intelligence: what is at risk, when, and the suggested quantity. Actionable rows use `Source →` and deep-link to `/suppliers-portal/sourcing?variantId=X`. Sourcing owns supplier ranking, MOQ/queue decisions, and PO creation. Demand does not construct or pre-open a PO.
+- **Final handoff — locked 2026-08-19.** Demand owns replenishment intelligence: what is at risk, when, and the suggested quantity. Actionable rows use `Source →` and deep-link to `/suppliers-portal/sourcing?variantId=X`. Sourcing owns supplier ranking, MOQ/queue decisions, and PO creation. Demand does not construct or pre-open a PO. **Superseded 2026-12-27 (INV-04B):** the Replenishment screen is retired. The forecast now feeds Stock (Reorder soon, days left, Filter, Sort) and the item panel; suppliers are compared in that panel. The calculation is unchanged and stays `demand.forecasting`.
+- **Open orders in the suggested quantity — corrected 2026-12-27 (INV-04A).** The open-order part is the Needed that Stock shows: released orders are left out, because their units already left available stock, and an order edited in Shopify counts only what is left. Demand rate, coverage, inbound, urgency and which items Stock Protection watches are unchanged.
+- **What the button suggests — corrected 2026-12-27 (INV-04B, B1).** The forecast subtracts ordered, confirmed and in-production purchases only, and stays that way. For the button, Stock and the item panel also take off what has arrived and what is still to come on a part-received order, unless that comes after the period the suggestion covers. Nothing is taken off twice. Receive and Check Problem Bin come before Order, and a started draft or plan is opened before another purchase is offered. Rule: `stockNextStep.ts`; quantity: `notInSuggestion` in `stockSupply.service.ts`.
 
 ## 5. Dependency Chain
 order_revenue_units + inventory_truth
 → DF-01 (velocity) — not yet built
 → DF-02 (days-of-stock) — not yet built
 → DF-03 (ranked reorder_warning alert) — not yet built
-→ routes to /suppliers-portal/sourcing (already fixed, 2026-06-30)
-→ same Sourcing recommendation flow as stockout_risk
+→ routes to /inventory?variant=<id>, the item panel (INV-04B, 2026-12-27; /suppliers-portal/sourcing before)
+→ same supplier comparison as stockout_risk
 
 Separately, on the resolution side (not the warning side):
 receive_jobs.close
@@ -54,7 +56,7 @@ The chain:
 
 **Product impact:** the system cannot proactively tell an operator "the stock you were waiting on arrived, go re-check that order." The operator must remember which orders were blocked and manually re-click them speculatively. This sits upstream of DF-03 (§3) — even once proactive *pre*-stockout warnings exist, *post*-stockout resolution still silently depends on operator memory.
 
-**DF-04 — ✅ built, 2026-07-01.**
+**DF-04 — ✅ built, 2026-07-01.** (Extended 2026-12-27 by PLAN-ACCESS-01: waiting orders are now checked together, in pool priority; see "Recovery when stock returns" in the Constraint System Blueprint.)
 Implemented as a narrower direct call, not a `domain_events` write — the second option considered above, chosen because it reuses the existing evaluate → persist contract exactly as `projection.engine.ts` already does, with no new constraint-writing logic.
 
 **Mechanism, as shipped:**

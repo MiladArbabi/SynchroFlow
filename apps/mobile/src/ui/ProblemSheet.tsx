@@ -63,8 +63,7 @@ export type ProblemSheetProps = {
   /**
    * GH-1049 — the workflow endpoint already creates the linked Problem Center
    * task server-side inside the same transaction as its exception, so this
-   * sheet must not POST a second, unlinked incident. Pick sets this. Stow and
-   * receive keep the legacy client-side POST until their own slices land.
+   * sheet must not POST a second, unlinked incident. Pick and Stow set this.
    */
   serverOwnsProblemTask?: boolean;
 };

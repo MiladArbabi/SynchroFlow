@@ -6,7 +6,7 @@
 // a `tier` claim frozen at that moment. This test proves that once the real
 // production expiry entry point — runTrialExpiryCycle() — authoritatively
 // downgrades the shop from growth/trialing to starter/active, that same
-// still-unexpired JWT immediately loses warehouse.floor_planning access,
+// still-unexpired JWT immediately loses warehouse.live_map access,
 // because authorization re-resolves the current authoritative
 // shop_subscriptions tier on every request rather than trusting the stale
 // JWT claim.
@@ -35,12 +35,12 @@ import { issueTestToken } from '../../unit/helpers/auth';
 
 const app = createApp();
 
-const FLOOR_PLANNING_ROUTE = '/api/v1/floor-planning/layout';
+// Growth+ (PLAN-ACCESS-01): the layout itself is on every plan.
+const FLOOR_PLANNING_ROUTE = '/api/v1/floor-planning/bin/A-1/stats';
 
-// Growth-only module backing warehouse.floor_planning (minimumTier: 'growth'
-// in @lasyncro/commercial-policy) — used to seed one explicit persisted
+// Growth-only module — used to seed one explicit persisted
 // entitlement row so the worker's revocation step has something to revoke.
-const GROWTH_ONLY_MODULE = 'floor-planning';
+const GROWTH_ONLY_MODULE = 'problem-center';
 
 let SHOP_ID: number;
 let USER_ID: number;
@@ -99,21 +99,19 @@ function commercialGatePassed(res: request.Response): boolean {
 }
 
 describe('GH-1136 — real trial expiry must invalidate a pre-expiry Growth JWT', () => {
-  it('a pre-expiry Growth token loses warehouse.floor_planning access the instant runTrialExpiryCycle() authoritatively downgrades the shop to Starter', async () => {
+  it('a pre-expiry Growth token loses warehouse.live_map access the instant runTrialExpiryCycle() authoritatively downgrades the shop to Starter', async () => {
     await seedFt2Shop();
 
     // 3. Authoritative pre-expiry subscription — established ONLY through the
     // canonical transition service, never a direct shop_subscriptions UPDATE.
-    // trial_ends_at is already in the past so the real worker discovers and
-    // expires this shop on its own.
-    const expiredTrialEndsAt = new Date(Date.now() - 60_000);
-
-    await withTenant(SHOP_ID, (trx) =>
+    // The trial first runs, then its end passes, so the real worker discovers
+    // and expires this shop on its own.
+    const setTrialEnd = (trialEndsAt: Date) => withTenant(SHOP_ID, (trx) =>
       transitionShopSubscription(
         {
           shopId: SHOP_ID,
           to: { tier: 'growth', status: 'trialing', billingProvider: 'shopify' },
-          fields: { trial_ends_at: expiredTrialEndsAt },
+          fields: { trial_ends_at: trialEndsAt },
           source: 'auth_freshness_test',
           reason: 'expired_growth_trial_fixture',
           actorType: 'system',
@@ -123,6 +121,8 @@ describe('GH-1136 — real trial expiry must invalidate a pre-expiry Growth JWT'
         trx,
       ),
     );
+
+    await setTrialEnd(new Date(Date.now() + 3_600_000));
 
     // 4. Seed one explicit Growth-only entitlement row through the canonical
     // sealed entitlement writer (the same one trial-expiry.service.ts itself
@@ -136,7 +136,8 @@ describe('GH-1136 — real trial expiry must invalidate a pre-expiry Growth JWT'
           shop_id: SHOP_ID,
           module_key: GROWTH_ONLY_MODULE,
           flag_key: null,
-          source: 'auth_freshness_test',
+          // The worker closes only rows a plan wrote (planOnly).
+          source: 'tier:growth',
         },
       ]),
     );
@@ -158,6 +159,14 @@ describe('GH-1136 — real trial expiry must invalidate a pre-expiry Growth JWT'
       .set('Authorization', `Bearer ${preExpiryToken}`);
     expect(commercialGatePassed(before)).toBe(true);
     expect(before.body?.error).not.toBe('COMMERCIAL_ACCESS_DENIED');
+
+    // PLAN-ACCESS-01: access ends at the stated time, before the worker has run.
+    await setTrialEnd(new Date(Date.now() - 60_000));
+    const ended = await request(app)
+      .get(FLOOR_PLANNING_ROUTE)
+      .set('Authorization', `Bearer ${preExpiryToken}`);
+    expect(ended.status).toBe(403);
+    expect(ended.body).toMatchObject({ error: 'COMMERCIAL_ACCESS_DENIED', currentTier: 'starter' });
 
     // 7. Execute the REAL production expiry entry point. The service must
     // discover this shop itself via list_trialing_tenants() — no manual
@@ -221,7 +230,7 @@ describe('GH-1136 — real trial expiry must invalidate a pre-expiry Growth JWT'
     expect(after.status).toBe(403);
     expect(after.body).toMatchObject({
       error: 'COMMERCIAL_ACCESS_DENIED',
-      capabilityId: 'warehouse.floor_planning',
+      capabilityId: 'warehouse.live_map',
       currentTier: 'starter',
       reason: 'TIER_TOO_LOW',
     });

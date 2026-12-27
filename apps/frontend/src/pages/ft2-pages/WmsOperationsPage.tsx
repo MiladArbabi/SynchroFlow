@@ -1,4 +1,4 @@
-import { startOpeningCorrections, describeCorrectionFailures } from './startOpeningCorrections';
+import { startOpeningCorrections } from './startOpeningCorrections';
 import { setWarehouseScannerBusy } from '../../utils/warehouseScannerOwnership';
 import { useFreeScanExecution } from '../../runtime/freeScan/freeScanExecutionContext';
 import CountSetupWithContext from '../wms/CountSetupWithContext';
@@ -54,15 +54,7 @@ import { printViaQz } from 'utils/qzPrint';
 import { QzTrayOnboardingPrompt } from '../../components/QzTrayOnboardingPrompt';
 import { hasQzPromptBeenDismissed, dismissQzPrompt } from 'utils/qzPrompt';
 import { UpgradePrompt } from '../../components/UpgradePrompt';
-import { useAlerts } from '../alerts/useAlerts';
-import { alertDeepLink } from '../alerts/alertDeepLink';
-import { buildHistoryRows, buildNowRows } from '../../components/OpsConsole/opsConsoleModel';
-import { useHistory } from '../operations/useHistory';
-import { EntityDetailModal } from '@lasyncro/shared/ui';
 import { renderCanonicalScanEntity } from './VariantDetailModalHost';
-
-/** WMS-OPS-NEEDS-ATTENTION-01 — Operations shows a bounded slice of Ops Console NOW. */
-const NEEDS_ATTENTION_VISIBLE_LIMIT = 3;
 
 /** SF-PICK-ASSIGN-01 C003 — refusals meaning this tab's Pick ownership context is gone. */
 /** C010 — a local refusal shaped like the server's, so callers handle one shape. */
@@ -76,16 +68,6 @@ const PICK_OWNERSHIP_LOST_CODES = new Set([
   'PICK_GENERATION_REQUIRED',
   'PICK_BATCH_NOT_PICKING',
 ]);
-/** WMS-OPS-MODAL-PARITY-01 — each repeated modal row is its own bounded raised surface. */
-const MODAL_LIST_ITEM_SX = {
-  minWidth: 0,
-  bgcolor: 'var(--surface)',
-  border: '1px solid var(--rule)',
-  borderRadius: '10px',
-  px: 1.5,
-  py: 1.25,
-} as const;
-
 /**
  * WMS GATE PAGE
  * -------------
@@ -252,52 +234,6 @@ export default function WmsOperationsPage() {
   // owner/admin get the pipeline overview, everyone else the operator shell.
   const operationsShell = canReleaseBatch ? 'management' : 'operator';
 
-  // WMS-OPS-NEEDS-ATTENTION-01 — passive reader of the canonical inbox cache
-  // entry (no poll: the topnav owns the cadence). Operators never query it.
-  const alertsInbox = useAlerts({ status: 'inbox' }, { enabled: canReleaseBatch });
-  const attentionNowRows = useMemo(
-    () => (canReleaseBatch && alertsInbox.isSuccess && alertsInbox.data
-      ? buildNowRows(alertsInbox.data.data ?? [], alertDeepLink)
-      : []),
-    [canReleaseBatch, alertsInbox.isSuccess, alertsInbox.data],
-  );
-  // Count is the full canonical NOW row count — never alerts meta.total.
-  const needsAttention = useMemo(
-    () => (attentionNowRows.length === 0 ? null : {
-      total: attentionNowRows.length,
-      rows: attentionNowRows.slice(0, NEEDS_ATTENTION_VISIBLE_LIMIT).map((row) => ({
-        id: row.id,
-        title: row.label,
-        actionLabel: row.action?.label ?? '',
-        tone: row.tone ?? 'warning',
-        a11yLabel: row.a11yLabel,
-      })),
-      overflowCount: Math.max(0, attentionNowRows.length - NEEDS_ATTENTION_VISIBLE_LIMIT),
-    }),
-    [attentionNowRows],
-  );
-  // PARITY-05 — "{n} more" opens a page-owned, read-only list of ALL canonical
-  // NOW rows: the same attentionNowRows (no second reader, no re-sort) and the
-  // same row action handler. Never opens the Ops Console or History.
-  const [attentionModalOpen, setAttentionModalOpen] = useState(false);
-  const handleOpenAllAttention = useCallback(() => setAttentionModalOpen(true), []);
-  // Row navigation is page-owned: no alert lifecycle write, no Console open.
-  const handleNeedsAttentionAction = useCallback((rowId: string) => {
-    const action = attentionNowRows.find((row) => row.id === rowId)?.action;
-    if (action?.kind === 'navigate') navigate(action.route);
-  }, [attentionNowRows, navigate]);
-  // PARITY-03 — Needs attention "History": the canonical HISTORY V1 feed
-  // (useHistory → GET /api/v1/operations/history), read-only, in a page-owned
-  // dialog. Fetched only while the dialog is open (no polling); rows come from
-  // the canonical buildHistoryRows mapping in backend order. Never opens or
-  // touches the Ops Console.
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const historyQuery = useHistory({ enabled: historyOpen && canReleaseBatch });
-  const historyRows = useMemo(
-    () => buildHistoryRows(historyQuery.data?.items ?? []),
-    [historyQuery.data],
-  );
-  const handleOpenHistory = useCallback(() => setHistoryOpen(true), []);
   // WMS-OPS-OWNER-1A-VISUAL-PARITY-02 — Ship's carrier-setup action; Settings
   // owns carrier configuration. Page-owned so the module stays router-free.
   const handleConnectCarrier = useCallback(() => {
@@ -492,6 +428,7 @@ export default function WmsOperationsPage() {
   // one the Ops Console re-reads after a start — never a page-local copy.
   const [openingCutoverSubmitting, setOpeningCutoverSubmitting] = useState(false);
   const [openingCutoverError, setOpeningCutoverError] = useState<string | null>(null);
+  const [openingCorrectionProgress, setOpeningCorrectionProgress] = useState<{ done: number; total: number } | null>(null);
 
   const fetchOpeningInventory = useCallback(async () => {
     await refetchOpeningInventory?.();
@@ -551,6 +488,7 @@ export default function WmsOperationsPage() {
       const outcome = await startOpeningCorrections({
         locationCodes: requested,
         currentUserId,
+        onProgress: (done, total) => setOpeningCorrectionProgress({ done, total }),
         create: async (locationCode, assignedTo) => (
           await axiosInstance.post('/api/v1/wms/opening-inventory/supplements', {
             location_code: locationCode,
@@ -559,10 +497,9 @@ export default function WmsOperationsPage() {
         ).data,
       });
       if (!outcome.enter) {
-        // Every unavailable bin is named; nothing is silently dropped and the
-        // task assignments are never altered here.
-        setOpeningCutoverError(describeCorrectionFailures(outcome, new Set(requested).size));
-        return;
+        // Every unavailable bin is named in the window that asked; nothing is
+        // silently dropped and the task assignments are never altered here.
+        return { entered: false, ready: outcome.started.length, failures: outcome.failures };
       }
       await Promise.resolve(refreshRecountTasks?.());
       await fetchOpeningInventory();
@@ -576,9 +513,11 @@ export default function WmsOperationsPage() {
         },
         { replace: true }
       );
+      return { entered: true, ready: outcome.started.length, failures: [] };
     } finally {
+      await Promise.resolve(fetchOpeningInventory()).catch(() => undefined);
+      setOpeningCorrectionProgress(null);
       setOpeningCutoverSubmitting(false);
-      await fetchOpeningInventory();
     }
   }, [fetchOpeningInventory, refreshRecountTasks, currentUserId, setSearchParams]);
 
@@ -1760,10 +1699,6 @@ export default function WmsOperationsPage() {
         next.delete('freeScanMode');
         return next;
       }, { replace: true })}
-      needsAttention={needsAttention}
-      onNeedsAttentionAction={handleNeedsAttentionAction}
-      onOpenHistory={handleOpenHistory}
-      onOpenAllAttention={handleOpenAllAttention}
       onConnectCarrier={handleConnectCarrier}
       readyToPackOrders={readyToPackQuery.data?.orders}
       readyToPackCount={readyToPackQuery.data?.orderCount}
@@ -2038,6 +1973,7 @@ export default function WmsOperationsPage() {
       openingInventoryCutoverError={openingCutoverError}
       onApproveOpeningInventoryCutover={handleApproveOpeningInventoryCutover}
       onCorrectOpeningInventoryBin={handleCorrectOpeningInventoryBin}
+      openingCorrectionProgress={openingCorrectionProgress}
       onRefreshOpeningInventory={fetchOpeningInventory}
     />
    <UpgradePrompt
@@ -2059,69 +1995,6 @@ export default function WmsOperationsPage() {
       }}
     />
    )}
-    {/* WMS-OPS-MODAL-PARITY-01 — canonical EntityDetailModal shell (top-right X,
-        no footer); body states, rows and backend order unchanged. */}
-    <EntityDetailModal
-      entityId={historyOpen ? 'wms-operations-history' : null}
-      title="History"
-      onClose={() => setHistoryOpen(false)}
-      maxWidth="md"
-    >
-      {historyQuery.isError && !historyQuery.data ? (
-        <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>History unavailable.</Typography>
-      ) : !historyQuery.data ? (
-        <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>Loading history…</Typography>
-      ) : historyRows.length === 0 ? (
-        <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>Nothing verified resolved yet.</Typography>
-      ) : (
-        <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 1.25 }}>
-          {historyRows.map((row) => (
-            <Box component="li" key={row.id} data-surface="raised" sx={MODAL_LIST_ITEM_SX}>
-              <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, minWidth: 0 }}>
-                <Typography sx={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 500, color: 'var(--ink)', overflowWrap: 'anywhere' }}>
-                  {row.label}
-                </Typography>
-                {row.meta && (
-                  <Typography sx={{ flexShrink: 0, fontSize: 11.5, color: 'var(--ink-4)', fontVariantNumeric: 'tabular-nums' }}>
-                    {row.meta}
-                  </Typography>
-                )}
-              </Box>
-              {row.subtitle && (
-                <Typography sx={{ mt: 0.25, fontSize: 12, color: 'var(--ink-3)', overflowWrap: 'anywhere' }}>
-                  {row.subtitle}
-                </Typography>
-              )}
-            </Box>
-          ))}
-        </Box>
-      )}
-    </EntityDetailModal>
-    <EntityDetailModal
-      entityId={attentionModalOpen ? 'wms-needs-attention' : null}
-      title="Needs attention"
-      onClose={() => setAttentionModalOpen(false)}
-      maxWidth="md"
-    >
-      <Box component="ul" role="list" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 1.25 }}>
-        {attentionNowRows.map((row) => (
-          <Box component="li" role="listitem" key={row.id} data-surface="raised" sx={{ ...MODAL_LIST_ITEM_SX, display: 'flex', alignItems: 'center', gap: 1.5 }}>
-            <Typography sx={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 500, color: 'var(--ink)', overflowWrap: 'anywhere' }}>
-              {row.label}
-            </Typography>
-            {row.action && (
-              <Button
-                size="small"
-                onClick={() => handleNeedsAttentionAction(row.id)}
-                sx={{ flexShrink: 0, color: 'var(--accent-text)', fontWeight: 500, textTransform: 'none' }}
-              >
-                {row.action.label} <span aria-hidden="true">→</span>
-              </Button>
-            )}
-          </Box>
-        ))}
-      </Box>
-    </EntityDetailModal>
    </>
   );
 }

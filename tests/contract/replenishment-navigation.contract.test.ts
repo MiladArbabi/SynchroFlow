@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-// GH-1208 — ratified Inventory destinations and caller architecture.
+// GH-1208 / INV-04B T27 — ratified destinations; no code produces a retired address.
 import fs from 'fs';
 import path from 'path';
 import ts from 'typescript';
@@ -15,110 +15,69 @@ function source(relative: string) {
   return ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 }
 
-// Inspect merchant route literals only. Demand API/service/module names remain valid.
-function planningDestinations(relative: string) {
-  const file = source(relative);
-  const destinations: string[] = [];
+const root = path.resolve(__dirname, '../..');
+const RETIRED = /^\/(?:demand|inventory\/(?:replenishment|intelligence|data-quality)|suppliers-portal\/sourcing)(?:[/?#]|$)/;
+
+/** String literals and template heads that name a retired screen address, per file. Comments do not count. */
+function retiredAddresses(relative: string): string[] {
+  const found: string[] = [];
   function visit(node: ts.Node) {
-    if (ts.isStringLiteral(node) && /^\/(demand|inventory\/replenishment)(?:[/?#]|$)/.test(node.text)) {
-      destinations.push(node.text);
+    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node)) && RETIRED.test(node.text)) {
+      found.push(node.text);
     }
     ts.forEachChild(node, visit);
   }
-  visit(file);
-  return destinations;
+  visit(source(relative));
+  return found;
 }
 
-function navItems() {
-  const file = source('apps/frontend/src/runtime/navBootstrap.ts');
-  const items: Record<string, string>[] = [];
-  function visit(node: ts.Node) {
-    if (ts.isObjectLiteralExpression(node)) {
-      const item: Record<string, string> = {};
-      for (const prop of node.properties) {
-        if (ts.isPropertyAssignment(prop) && ts.isStringLiteral(prop.initializer)) {
-          item[prop.name.getText(file)] = prop.initializer.text;
-        }
-      }
-      if (item.path) items.push(item);
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(file);
-  return items;
+function sources(relative: string): string[] {
+  return fs.readdirSync(path.join(root, relative), { withFileTypes: true }).flatMap((entry) => {
+    const file = path.posix.join(relative, entry.name);
+    if (entry.isDirectory()) return ['node_modules', 'dist'].includes(entry.name) ? [] : sources(file);
+    return /\.tsx?$/.test(entry.name) ? [file] : [];
+  });
 }
 
-describe('GH-1208 Replenishment navigation', () => {
-  it('Inventory tabs are Intelligence / Items / Replenishment at canonical destinations', () => {
+describe('INV-04B T27 — navigation', () => {
+  it('Inventory is Stock and Items', () => {
     expect(INVENTORY_MODULE_TABS.map(({ label, path }) => ({ label, path }))).toEqual([
-      { label: 'Intelligence', path: '/inventory' },
+      { label: 'Stock', path: '/inventory' },
       { label: 'Items', path: '/inventory/items' },
-      { label: 'Replenishment', path: '/inventory/replenishment' },
     ]);
   });
 
-  it('Replenishment sidenav destination preserves demand.forecasting', () => {
-    expect(navItems()).toContainEqual(expect.objectContaining({
-      title: 'Replenishment', path: '/inventory/replenishment', capabilityId: 'demand.forecasting',
-    }));
-    expect(planningDestinations('apps/frontend/src/runtime/navBootstrap.ts')).toEqual([
-      '/inventory/replenishment',
-    ]);
-  });
-
-  it('the planning tab retains the existing demand.forecasting capability', () => {
-    expect(INVENTORY_MODULE_TABS.filter(tab => tab.capabilityId === 'demand.forecasting')).toHaveLength(1);
-  });
-
-  it('Inventory planning remains reachable through the canonical SideNav child at Growth', () => {
+  it.each(['starter', 'core', 'growth', 'scale'] as const)('%s: the menu has the same four items, none locked', (tier) => {
     _resetNav(); bootstrapNavGroups();
     const navigation = resolveNavigation({
-      entitlements: {modules: new Set(modulesForTier('growth')), flags: new Set(flagsForTier('growth'))},
-      lifecyclePhase: 'FT2_READY', currentTier: 'growth', userRole: 'owner',
+      entitlements: { modules: new Set(modulesForTier(tier)), flags: new Set(flagsForTier(tier)) },
+      lifecyclePhase: 'FT2_READY', currentTier: tier, userRole: 'owner',
     });
-    const inventory = navigation.groups.flatMap(group => group.items).find(item => item.id === 'inventory');
-    expect(inventory?.children).toContainEqual(expect.objectContaining({
-      title: 'Replenishment', path: '/inventory/replenishment', capabilityId: 'demand.forecasting', disabled: false,
-    }));
-    expect(planningDestinations('modules/products/src/ui/pages/ProductsModuleFT2.tsx')).toEqual([]);
+    const items = navigation.groups.flatMap(group => group.items);
+    const children = (id: string) => items.find(item => item.id === id)?.children?.map(({ title, path, disabled }) => [title, path, Boolean(disabled)]);
+    expect(children('inventory')).toEqual([['Stock', '/inventory', false], ['Items', '/inventory/items', false]]);
+    expect(children('purchasing')).toEqual([['Purchase orders', '/suppliers-portal', false], ['Suppliers', '/suppliers-portal/suppliers', false]]);
   });
 
-  it('low-stock alerts retain critical intent at the canonical planning route', () => {
-    expect(ALERT_ROUTE_MAP.low_stock_reorder.route).toBe('/inventory/replenishment?filter=critical');
+  it('alerts open Stock, a page every plan has', () => {
+    expect(ALERT_ROUTE_MAP.low_stock_reorder.route).toBe('/inventory?view=low');
+    expect(ALERT_ROUTE_MAP.stockout_risk.route).toBe('/inventory');
+    expect(ALERT_ROUTE_MAP.reorder_warning.route).toBe('/inventory');
   });
 
-  it('Aha planning handoff uses canonical Replenishment with critical intent', () => {
-    expect(planningDestinations('apps/backend/src/api/aha/aha.controller.ts')).toEqual([
-      '/inventory/replenishment?filter=critical',
-    ]);
-  });
-
-  it('Morning Brief stockout-risk and low-stock producers both preserve critical intent at canonical Replenishment', () => {
-    expect(planningDestinations('apps/backend/src/services/overview-ft2/overviewMorningBrief.resolver.ts')).toEqual([
-      '/inventory/replenishment?filter=critical',
-      '/inventory/replenishment?filter=critical',
-    ]);
-  });
-
-  it('retains /demand/* as an explicit compatibility entry point in the authoritative route host', () => {
-    const file = source('apps/frontend/src/lifecycle/LifecycleRouteHost.tsx');
-    const routes: string[] = [];
-    function visit(node: ts.Node) {
-      if (ts.isJsxAttribute(node) && node.name.getText(file) === 'path' &&
-          node.initializer && ts.isStringLiteral(node.initializer)) {
-        routes.push(node.initializer.text);
-      }
-      ts.forEachChild(node, visit);
+  it('Aha and Morning Brief keep their critical intent', () => {
+    for (const file of ['apps/backend/src/api/aha/aha.controller.ts', 'apps/backend/src/services/overview-ft2/overviewMorningBrief.resolver.ts']) {
+      expect(source(file).text.split("'/inventory?view=reorder&filter=critical'")).toHaveLength(2);
     }
-    visit(file);
-    expect(routes).toContain('/demand/*');
   });
 
-  it('Sourcing navigation and existing targeted alert routes remain unchanged', () => {
-    expect(navItems()).toContainEqual(expect.objectContaining({
-      title: 'Sourcing', path: '/suppliers-portal/sourcing', capabilityId: 'purchasing.sourcing',
-    }));
-    expect(ALERT_ROUTE_MAP.stockout_risk.route).toBe('/suppliers-portal/sourcing');
-    expect(ALERT_ROUTE_MAP.reorder_warning.route).toBe('/suppliers-portal/sourcing');
+  it('only the redirects name a retired address', () => {
+    const files = [...sources('apps/frontend/src'), ...sources('apps/backend/src'), ...sources('apps/mobile/src'),
+      ...fs.readdirSync(path.join(root, 'modules')).filter(name => fs.existsSync(path.join(root, 'modules', name, 'src'))).flatMap(name => sources(`modules/${name}/src`))];
+    expect(files.length).toBeGreaterThan(500);
+    const named = files.flatMap(file => retiredAddresses(file).map(address => `${file}: ${address}`));
+    expect(named).toEqual([
+      '/inventory/replenishment', '/suppliers-portal/sourcing', '/demand/*',
+    ].map(address => `apps/frontend/src/lifecycle/LifecycleRouteHost.tsx: ${address}`));
   });
 });

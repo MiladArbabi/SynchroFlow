@@ -286,7 +286,7 @@ workflow.
 **Shipped, matching the locked design:**
 
 - Stacked, independently-colored alert cards per active constraint type (severity: inventory/operational = critical, customer = warning), reusing the icon+color+label pattern from `AlertsModule.md`'s `BellAlertRow` — decision made in favor of the compact pattern, not the full `AlertCard`.
-- "Go to sourcing" replaces "Acknowledge Stock Issue" as the inventory-block CTA — direct link to `/suppliers-portal/sourcing`, clean redirect, no confirmation step.
+- "Go to sourcing" replaces "Acknowledge Stock Issue" as the inventory-block CTA — direct link to `/suppliers-portal/sourcing`, clean redirect, no confirmation step. **Superseded (INV-01, INV-04B, 2026-12-27):** the order shows the stock next step (Order N, Receive, Open draft, Open plan) and Open item opens the item panel over the order.
 - Similar-orders inline list (same constraint type + block type), navigable in-modal via `selectedOrderId` swap — no new routing needed.
 - Timeline capped at 3 visible entries, "Show N more" expansion.
 - Alternate actions (`decision.actions[]` beyond the recommended one) surfaced under "Other options."

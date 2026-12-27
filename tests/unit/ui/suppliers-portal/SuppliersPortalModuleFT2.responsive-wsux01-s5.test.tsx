@@ -5,7 +5,7 @@
 //                                  stays the authority).
 //   Measured workspace <  880px — one pane: no ?po shows the list (?view=
 //                                  open|closed), a valid ?po or a D5 deep link
-//                                  shows the detail. Selecting and "Back to POs"
+//                                  shows the detail. Selecting and "Back to purchase orders"
 //                                  push history; normalization replaces.
 //                                  Hidden details stay mounted; a Start receiving
 //                                  claim holds the detail; mutations stay
@@ -202,7 +202,7 @@ const list = () => {
   if (!nav) throw new Error('Purchase orders list not rendered');
   return nav;
 };
-const back = () => screen.getByRole('button', { name: /back to pos/i });
+const back = () => screen.getByRole('button', { name: /back to purchase orders/i });
 const viewBtn = (re: RegExp) => within(screen.getByRole('group', { name: 'Open or closed purchase orders' })).getByRole('button', { name: re });
 const historyBack = () => fireEvent.click(screen.getByRole('button', { name: 'history back' }));
 const historyForward = () => fireEvent.click(screen.getByRole('button', { name: 'history forward' }));
@@ -216,11 +216,11 @@ describe('S5-B (1) — narrow pane selection and URL', () => {
     expect(list()).toBeVisible();
     expect(screen.queryByTestId(/^po-detail-/)).toBeNull();
     expect(props.onFetchLineItems).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: /back to pos/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /back to purchase orders/i })).toBeNull();
     expect(row(ARRIVED.id)).not.toHaveAttribute('aria-current', 'true');
   });
 
-  it('selecting a PO pushes ?po (dropping view), shows only its detail and focuses Back to POs', async () => {
+  it('selecting a PO pushes ?po (dropping view), shows only its detail and focuses Back to purchase orders', async () => {
     renderAt('/?view=open&ref=keep', buildProps(ALL));
     fireEvent.click(row(DRAFT.id));
     expect(params().get('po')).toBe(DRAFT.id);
@@ -238,7 +238,7 @@ describe('S5-B (1) — narrow pane selection and URL', () => {
     expect(workspace()).toHaveAttribute('data-pane', 'detail');
   });
 
-  it('Back to POs pushes a list entry with the PO view, keeping unrelated params', () => {
+  it('Back to purchase orders pushes a list entry with the PO view, keeping unrelated params', () => {
     renderAt(`/?po=${ON_THE_WAY.id}&ref=keep`, buildProps(ALL));
     fireEvent.click(back());
     expect(location.search).toBe('?ref=keep&view=open');
@@ -311,7 +311,7 @@ describe('S5-B (3) — D5 deep links on a narrow workspace', () => {
 });
 
 describe('S5-B (4) — claim hold and exactly-once mutations', () => {
-  it('a Start receiving claim blocks Back to POs and browser history cannot leave the held detail', async () => {
+  it('a Start receiving claim blocks Back to purchase orders and browser history cannot leave the held detail', async () => {
     const claim = deferred<void>();
     const props = buildProps(ALL, {
       onClaimReceiveJob: jest.fn(() => claim.promise),
@@ -341,7 +341,7 @@ describe('S5-B (4) — claim hold and exactly-once mutations', () => {
     expect(props.onClaimReceiveJob).toHaveBeenCalledTimes(1);
   });
 
-  it('an in-flight assignment survives Back to POs and returning; exactly one create', async () => {
+  it('an in-flight assignment survives Back to purchase orders and returning; exactly one create', async () => {
     const create = deferred<{ receive_job_id: string }>();
     const assigned = { ...ARRIVED, receive_job_id: 'job-new', receive_status: 'pending', receive_assigned_operator_id: SAM, receive_assigned_operator_name: 'Sam Rivera' };
     const props = buildProps(ALL, {
@@ -405,7 +405,7 @@ describe('S5-B (5) — responsive actions and layout switching', () => {
     expect(isSelected(ARRIVED.id)).toBe(true);
     expect(list()).toBeVisible();
     expect(detail(ARRIVED.id)).toBeVisible();
-    expect(screen.queryByRole('button', { name: /back to pos/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /back to purchase orders/i })).toBeNull();
     expect(actionLabels(ARRIVED.id)).toEqual(['Cancel PO…', 'Assign receive']);
   });
 

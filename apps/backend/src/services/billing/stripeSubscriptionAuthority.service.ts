@@ -38,7 +38,10 @@ function id(value: unknown): string | null {
 export async function attributeStripeSubscription(envelope: WebhookEnvelope): Promise<StripeAuthority> {
   const shopId = envelope.shopId;
   const notification = envelope.rawPayload as Record<string, any>;
-  const subscriptionId = id(notification?.id);
+  // Failed invoices are notifications, not the current subscription state.
+  const subscriptionId = envelope.eventType === 'invoice.payment_failed'
+    ? id(notification?.parent?.subscription_details?.subscription ?? notification?.subscription)
+    : id(notification?.id);
   const customerId = id(notification?.customer);
   if (!shopId || envelope.verified !== true || !subscriptionId || !customerId ||
       (notification.metadata?.shopId !== undefined && notification.metadata.shopId !== String(shopId))) {

@@ -2,9 +2,17 @@
 
 > **Created:** 2026-06-29. **Status:** ✅ Algorithm designed and shipped (§6, 2026-06-30). Tuning & re-routing items tracked in §6b.
 
+> **INV-04B, 2026-12-27: the Sourcing screen is retired.** The ranking, quantity, minimum and planned-order rules below still apply; only their place changed.
+> - Compare suppliers, set the quantity, Order, Add to plan, Assign supplier: item panel, **Suppliers** (`GET /sourcing-recommendations/:variantId`, now also with `arrived` and `on_the_way`; `committed_inbound` stays their sum).
+> - Planned orders (`reorder_requests`): Purchase orders, group **Planned**; remove one item, or Create draft, which opens the draft.
+> - Supplier preferences: Suppliers, **Preferred for**.
+> - The list to work through: Stock. Order N stays the main button below a supplier's minimum, with Add to plan beside it.
+> - `purchasing.sourcing` (Growth and up), owners and admins. After a downgrade planned orders are kept, hidden and ignored by Order N, and return after an upgrade.
+> - `GET /sourcing-worklist` has no screen any more. It stays for compatibility.
+
 ## 1. Why Reorder Changed Direction
 
-**Final ownership boundary — locked 2026-08-19.** Demand identifies what needs replenishment and computes the suggested quantity. Its `Source →` handoff opens `/suppliers-portal/sourcing?variantId=X`. Sourcing owns supplier selection, MOQ accumulation/queueing, and PO creation. The former REPL-001 direct Demand → pre-filled PO handoff is retired.
+**Current ownership (INV-04B).** Stock shows the forecast. The item panel compares suppliers and offers Order and Add to plan. For Planned, the supplier minimum applies to the combined units. A missing minimum or a total at or above it needs no override. Below it, explicit confirmation records both quantities on the draft. Missing lead time or SKU blocks conversion even with confirmation (§10.1).
 
 **Amended 2026-09-03 (SOURCING-UX-COGNITIVE-01 Slice 1A).** The generic targeted route above is unchanged. An *order-originated* recovery — a merchant arriving via "Source this item" on a blocked order — may additionally carry `&orderId=<canonical_order_id>`. **`orderId` is context only**: it names which order sent the merchant here and never participates in any calculation. See §13.
 
@@ -1005,12 +1013,12 @@ additive:
 | `product_title` | Product title of the requested canonical variant. |
 | `variant_title` | Variant title. |
 | `sku` | Variant SKU, or `null`. |
-| `open_demand` | Aggregate outstanding demand for the variant. |
+| `open_demand` | Needed, exactly as Stock shows it (INV-04A): what orders that are not released yet still need. An order edited in Shopify needs only what is left. Released orders are left out, because their units already left `available`. One definition: `effectiveOrderDemand.ts`. |
 | `available` | Summed available inventory truth. |
 | `committed_inbound` | Remaining units already bought — see §13.4. |
 | `short_now` | See §13.3. |
 | `still_to_source` | See §13.3. |
-| `blocking_orders` | Canonical orders waiting on this variant — see §13.5. |
+| `blocking_orders` | The orders that add up to `open_demand`, oldest first — see §13.5. |
 | `originating_order_id` | Echoed context — see §13.5. |
 
 Status semantics (§13.7 covers how the UI renders each):

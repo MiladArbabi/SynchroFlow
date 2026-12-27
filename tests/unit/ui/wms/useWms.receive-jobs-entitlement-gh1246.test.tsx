@@ -1,8 +1,9 @@
 // GH-1246 — WMS receive-jobs read is gated by the canonical purchasing.core decision.
 //
-// GET /api/v1/suppliers/receive-jobs requires purchasing.core (Growth+). The WMS
-// hook used to poll it for every tier, so Core operators produced a 403 every
-// 10s. Contract: only a resolved, allowed canonical decision for a known shop
+// GET /api/v1/suppliers/receive-jobs requires purchasing.core, which every plan
+// has since PLAN-ACCESS-01 B3. The hook used to poll it without a decision, so
+// a refused operator produced a 403 every 10s. No plan refuses it now, so the
+// refusal below is made by hiding the capability from the canonical decision. Contract: only a resolved, allowed canonical decision for a known shop
 // may read or show open receive jobs; every other state fails closed, and a
 // cached tally never survives a downgrade or crosses shops.
 //
@@ -36,6 +37,22 @@ jest.mock('contexts/AuthContext', () => ({
   useAuth: () => mockAuth,
 }));
 
+// The real decision, except for a shop whose purchasing.core is refused.
+let mockRefusedShop: number | null = null;
+jest.mock('runtime/commercialContext', () => {
+  const actual = jest.requireActual('runtime/commercialContext');
+  const { useEntitlements: entitlements } = jest.requireActual('contexts/EntitlementsContext');
+  return {
+    ...actual,
+    useCommercialAccess: () => {
+      const access = actual.useCommercialAccess();
+      const refused = mockRefusedShop !== null && entitlements().shopId === mockRefusedShop;
+      return { ...access, decide: (id: string) => (refused && id === 'purchasing.core'
+        ? { allowed: false, reason: 'MODULE_NOT_INCLUDED' } : access.decide(id)) };
+    },
+  };
+});
+
 const RECEIVE_URL = '/api/v1/suppliers/receive-jobs';
 const ENTITLEMENTS_URL = '/api/v1/entitlements/me';
 
@@ -54,6 +71,7 @@ beforeEach(() => {
   mockAuth = { isLoggedIn: true, accessToken: TOKEN_SHOP_11 };
   sessions = { [TOKEN_SHOP_11]: { shopId: 11, tier: 'growth' } };
   entitlementsMode = 'resolve';
+  mockRefusedShop = null;
   mockGet.mockImplementation((url: string) => {
     const session = sessions[mockAuth.accessToken];
     if (url === ENTITLEMENTS_URL) {
@@ -122,8 +140,15 @@ describe('GH-1246 — receive-jobs read requires a resolved, allowed purchasing.
     await waitFor(() => expect(receiveReads()).toBe(2));
   });
 
-  it('Core: denied — zero reads (including manual refetch), empty tally, other WMS reads unaffected', async () => {
+  it.each(['starter', 'core'] as const)('PLAN-ACCESS-01 B3: %s reads its own open receive jobs', async (tier) => {
+    sessions[TOKEN_SHOP_11].tier = tier;
+    const { result } = renderWms();
+    await waitFor(() => expect(result.current.wms.openReceiveJobs).toEqual([{ id: 'job-shop-11' }]));
+  });
+
+  it('denied — zero reads (including manual refetch), empty tally, other WMS reads unaffected', async () => {
     sessions[TOKEN_SHOP_11].tier = 'core';
+    mockRefusedShop = 11;
     const { result } = renderWms();
 
     await settled();
@@ -168,7 +193,8 @@ describe('GH-1246 — receive-jobs read requires a resolved, allowed purchasing.
     );
     const readsWhileAllowed = receiveReads();
 
-    // Same shop downgraded to Core; a new session token re-runs the real entitlement fetch.
+    // Same shop, now refused; a new session token re-runs the real entitlement fetch.
+    mockRefusedShop = 11;
     sessions[TOKEN_SHOP_11_REFRESHED] = { shopId: 11, tier: 'core' };
     mockAuth = { isLoggedIn: true, accessToken: TOKEN_SHOP_11_REFRESHED };
     rerender();

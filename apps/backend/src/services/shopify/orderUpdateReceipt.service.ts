@@ -11,25 +11,31 @@ import {
   unresolvedAlert,
 } from './shopifyOrderFollowUp.service.js';
 
-export function pendingShopifyOrderUpdateSql(
-  alias: 'o' | 'amendment_order'
-): string {
-  return `EXISTS (
-    SELECT 1
+const PENDING_ORDER_UPDATE_SQL = `
     FROM external_order_identity_map eim
     JOIN integration_webhook_events e
       ON e.shop_id = eim.shop_id
       AND e.payload->>'admin_graphql_api_id' =
           'gid://shopify/Order/' || eim.external_order_id
-    WHERE eim.shop_id = ${alias}.shop_id
-      AND eim.lasyncro_order_id = ${alias}.lasyncro_order_id
-      AND eim.platform = 'shopify'
+    WHERE eim.platform = 'shopify'
       AND e.integration = 'shopify'
       AND e.event_type = 'orders/updated'
       AND e.verified = true
-      AND e.processing_status IN ('received', 'failed')
+      AND e.processing_status IN ('received', 'failed')`;
+
+export function pendingShopifyOrderUpdateSql(
+  alias: 'o' | 'amendment_order'
+): string {
+  return `EXISTS (
+    SELECT 1 ${PENDING_ORDER_UPDATE_SQL}
+      AND eim.shop_id = ${alias}.shop_id
+      AND eim.lasyncro_order_id = ${alias}.lasyncro_order_id
   )`;
 }
+
+/** The same rule for a whole shop, bound to one shop ID: read the receipts once, not once per order. */
+export const PENDING_SHOPIFY_ORDER_IDS_SQL =
+  `SELECT eim.lasyncro_order_id ${PENDING_ORDER_UPDATE_SQL} AND eim.shop_id = ?`;
 
 /**
  * SF-SMB-MERCHANT-STRESS-001 — automatic recovery of unresolved orders/updated

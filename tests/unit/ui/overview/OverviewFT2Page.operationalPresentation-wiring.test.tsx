@@ -15,7 +15,7 @@
 // full Overview UI and the shared-ui barrel are never imported.
 
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 
 import OverviewPageFT2 from 'pages/ft2-pages/OverviewFT2Page';
 
@@ -33,6 +33,7 @@ const mockOverviewModuleFT2 = jest.fn((_props: Record<string, unknown>) => <div 
 
 // GH-1179: preserve this operational page fixture's mature onboarding state.
 // UX-C15 harness: the map product-inspection seam is inert here.
+jest.mock('pages/wms/useLocationCountWork', () => ({ useLocationCountWork: () => ({}) }));
 jest.mock('components/OpsConsole/useMapProductInspection', () => ({
   useMapProductInspection: () => ({ inspectVariant: jest.fn(), thumbnails: {}, modal: null }),
 }));
@@ -145,6 +146,12 @@ jest.mock('pages/floor-planning/useFloorPlanning', () => ({
 
 jest.mock('pages/floor-planning/useWarehouseGrid', () => ({
   useWarehouseGridOccupancy: () => mockS4Stock(),
+}));
+
+// MAP-01 B3: the page reads its blocked orders here; the blocked_count of the order pool is another population.
+jest.mock('pages/orders/useConstrainedOrders', () => ({
+  ...jest.requireActual('pages/orders/useConstrainedOrders'),
+  useConstrainedOrders: () => ({ data: { data: [1, 2].map(n => ({ order_id: `o-${n}`, external_order_id: String(n), constraint_type: 'inventory', block_type: null, other_blocker_types: [] })), pagination: { page: 1, limit: 100 } }, isLoading: false, isError: false }),
 }));
 
 jest.mock('pages/wms/useOrderPool', () => ({
@@ -263,38 +270,22 @@ function renderMapContentAndGetIsometricCanvasProps(): Record<string, unknown> {
   return mockIsometricCanvas.mock.calls[0][0];
 }
 
-function renderOperationsAndGetCanvasProps(): Record<string, unknown> {
-  const page = render(<OverviewPageFT2 />);
-  const initial = mockOverviewModuleFT2.mock.calls.at(-1)![0].mapContent as React.ReactNode;
-  const controls = render(<>{initial}</>);
-  fireEvent.click(screen.getByRole('button', { name: 'Operations' }));
-  controls.unmount();
-  const content = mockOverviewModuleFT2.mock.calls.at(-1)![0].mapContent as React.ReactNode;
-  render(<>{content}</>);
-  page.unmount();
-  return mockIsometricCanvas.mock.calls.at(-1)![0];
-}
-
 describe('OverviewFT2Page wires Slice D presentation into IsometricCanvas', () => {
-  it('passes operationalPresentationByLocation with the exact badge/state the pure helper derives for an open problem', () => {
+  it('an open problem is outlined and counted in the card, without a floating badge', () => {
     const props = renderMapContentAndGetIsometricCanvasProps();
     const byLocation = props.operationalPresentationByLocation as Record<
       string,
       { state: string; primaryBadge: { label: string; count?: number } | null }
     >;
     expect(byLocation).toBeDefined();
-    // matchObject: the page legitimately passes the full
-    // OverviewOperationalPresentation (reason/workLines/etc. included) —
-    // structurally compatible with the shared renderer's narrower
-    // OperationalMapPresentation primitive. Only state/primaryBadge matter here.
-    expect(byLocation['A-1']).toMatchObject({
-      state: 'critical',
-      primaryBadge: { label: '1 issue', count: 1 },
-    });
+    // VISUAL-SEMANTICS-01 VS06: the count moved from a badge on the map to the card of the location.
+    expect(byLocation['A-1']).toBeUndefined();
+    expect((props.workStateByLocation as Record<string, string>)['A-1']).toBe('attention');
+    expect((props.locationPulseByCode as Record<string, { rows: unknown[] }>)['A-1'].rows).toContainEqual({ label: 'Problem', value: '1 open issue', besideTable: true, tone: 'critical' });
   });
 
   it('passes operationalPresentationByStation with a badge per rendered synthetic station', () => {
-    const props = renderOperationsAndGetCanvasProps();
+    const props = renderMapContentAndGetIsometricCanvasProps();
     const byStation = props.operationalPresentationByStation as Record<
       string,
       { state: string; primaryBadge: { label: string; count?: number } | null }
@@ -353,15 +344,15 @@ describe('OVERVIEW-LIVE-MAP-01 Slice D.1: occupancy suppression + station identi
   });
 
   it('wires showIdentityLabel per the approved mapping: pool keeps identity, blocked/shipped suppress it', () => {
-    const props = renderOperationsAndGetCanvasProps();
+    const props = renderMapContentAndGetIsometricCanvasProps();
     const byStation = props.operationalPresentationByStation as Record<
       string,
       { showIdentityLabel?: boolean }
     >;
     expect(byStation.pool.showIdentityLabel).toBe(true);
     expect(byStation.shipped.showIdentityLabel).toBe(false);
-    // blocked_count is 2 in this fixture -> non-neutral -> identity suppressed.
-    expect(byStation.blocked).toBeUndefined();
+    // Two blocked orders in this fixture -> non-neutral -> identity suppressed.
+    expect(byStation.blocked.showIdentityLabel).toBe(false);
   });
 
   it('blocked badge wording uses the explicit noun, plural for count 2', () => {
@@ -379,7 +370,7 @@ describe('S4 map trust', () => {
   it('uses signed canonical stock, preserves explicit zero and never infers zero from an absent record', () => {
     mockS4Stock.mockReturnValue({ data: { occupancy: {} }, isError: false });
     let props = renderMapContentAndGetIsometricCanvasProps() as any;
-    expect(props.locationPulseByCode['A-1'].rows).toContainEqual({ label: 'On hand', value: 'Unknown' });
+    expect(props.locationPulseByCode['A-1'].rows).toContainEqual({ label: 'Stock', value: 'Unknown' });
     mockS4Stock.mockReturnValue({ data: { occupancy: {}, inventoryInspection: {
       'A-1': { on_hand_quantity: -2, available_quantity: -3, reserved_quantity: 1, variants: [] },
     } }, isError: false });
@@ -396,7 +387,8 @@ describe('S4 map trust', () => {
     // UX-C09 (ratified): one plain-language notice, one Refresh action.
     expect(screen.getByText('Warehouse activity may be out of date.')).toBeVisible();
     expect(screen.queryByText('Floor is clear · No active batches')).not.toBeInTheDocument();
-    expect(props.operationalPresentationByLocation['A-1'].primaryBadge.label).toBe('1 issue');
+    expect(props.workStateByLocation['A-1']).toBe('attention');
+    expect(props.locationPulseByCode['A-1'].rows).toContainEqual({ label: 'Problem', value: '1 open issue', besideTable: true, tone: 'critical' });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     expect(retry).toHaveBeenCalledTimes(1);
   });
@@ -443,8 +435,11 @@ it('W3.3/W3.9 picking progress uses confirmed lines over total lines', () => {
   mockS4Activity.mockReturnValue({ ...current, data: { ...current.data, activeBatches: [
     { batch_id: 'batch-1', status: 'picking', picked_lines: 4, total_lines: 5, total_units: 20, units_packed: 0 },
   ] } });
-  renderOperationsAndGetCanvasProps();
+  renderMapContentAndGetIsometricCanvasProps();
   expect(screen.getByText('— 80% lines picked')).toBeVisible();
+  // VC06: the summary names only work that is there, and nothing the footer already says.
+  const summary = screen.getByRole('group', { name: 'Map summary' });
+  expect(summary).not.toHaveTextContent(/\b0 |picking|shipped/);
 });
 
 

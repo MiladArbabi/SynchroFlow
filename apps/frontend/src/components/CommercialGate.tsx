@@ -33,6 +33,8 @@ export interface CommercialGateProps {
   mode?: 'locked' | 'teased';
   featureName?: string;
   featureBlurb?: string;
+  /** Shown instead of the upgrade message, for a part of a page the plan leaves out. */
+  fallback?: React.ReactNode;
 }
 
 export const CommercialGate: React.FC<CommercialGateProps> = ({
@@ -41,6 +43,7 @@ export const CommercialGate: React.FC<CommercialGateProps> = ({
   mode = 'locked',
   featureName,
   featureBlurb,
+  fallback,
 }) => {
   const { decide, isResolved } = useCommercialAccess();
 
@@ -48,13 +51,15 @@ export const CommercialGate: React.FC<CommercialGateProps> = ({
   // resolving — treat "unresolved" as "not yet allowed", not "denied".
   // A decision source that does not report resolution state (e.g. a test
   // double) is treated as already resolved.
-  if (isResolved === false) return null;
+  if (isResolved === false) return <>{fallback ?? null}</>;
 
   const decision = decide(capabilityId);
 
   if (decision.allowed) {
     return <>{children}</>;
   }
+
+  if (fallback !== undefined) return <>{fallback}</>;
 
   const presentation = getCapabilityPresentation(capabilityId);
   const resolvedFeatureName = featureName ?? presentation?.featureName;

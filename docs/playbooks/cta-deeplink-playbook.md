@@ -60,7 +60,7 @@ Destination page reads useSearchParams() and filters
 | `customer` | warning | Active `customer` constraint — address problem | `/orders/flow?constraint=customer` | **constraint** |
 | `revenue_at_risk` | warning/critical | `at_risk_revenue` from `orders_operational_control_snapshot`, summed across all constraint types | `/orders/flow` (no param — sum across types, not isolable to one) | none |
 | `missing_cogs` | warning | Active order has a variant with `unit_cost=0`/null | `/inventory/catalog` (no param — see §6, Catalog has no cost-completeness concept to filter on) | none |
-| `stockout_risk` | critical | `reorder_urgency === 'critical'` in `demandIntelligence.service.ts` — confirmed exact match, same source | `/demand?filter=critical` | category (page shows this by default already) |
+| `stockout_risk` | critical | `reorder_urgency === 'critical'` in `demandIntelligence.service.ts` — confirmed exact match, same source | Alert: `/inventory?variant=<id>`. Morning Brief: `/inventory?view=reorder&filter=critical` (INV-04B, 2026-12-27; `/demand?filter=critical` before) | item / category |
 | `wms_*` (7 types) | — | — | `/wms?filter=...` | **mismatch, still open — OV-07** |
 
 ### ⚠️ History of getting `operational` wrong — read before touching this alert_type again

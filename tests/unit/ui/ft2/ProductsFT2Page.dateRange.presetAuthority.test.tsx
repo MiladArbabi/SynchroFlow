@@ -10,84 +10,24 @@ import ProductsFT2Page from 'pages/ft2-pages/ProductsFT2Page';
 // SF-CI-EFFICIENCY-002 F: full-shape entitlements (useCommercialAccess reads snapshot/hasResolved).
 jest.mock('contexts/EntitlementsContext', () => ({ useEntitlements: () => require('../__fixtures__/shellStubs').entitlements({ tier: 'growth' }) }));
 
-// ─────────────────────────────────────────────
-// Global spy (explicit, no jest hoisting traps)
-// ─────────────────────────────────────────────
-beforeEach(() => {
-  (globalThis as any).__productsSnapshotSpy = jest.fn();
-});
-
-afterEach(() => {
-  delete (globalThis as any).__productsSnapshotSpy;
-});
-
-// ─────────────────────────────────────────────
-// Auth mock (FT2 requires auth boundary)
-// ─────────────────────────────────────────────
 jest.mock('contexts/AuthContext', () => ({
-  // ProductsFT2Page reads role via useContext(AuthContext); null fails closed.
   AuthContext: require('react').createContext(null),
-  useAuth: () => ({
-    user: { id: 'test-user' },
-    isAuthenticated: true,
-    logout: jest.fn(),
-  }),
+  useAuth: () => ({ user: { id: 'test-user' }, isAuthenticated: true, logout: jest.fn() }),
 }));
-
-// ─────────────────────────────────────────────
-// Snapshot hook mock — authority inspection point
-// ─────────────────────────────────────────────
-jest.mock('pages/products/useProductsFt2Snapshot', () => ({
-  useProductsFt2Snapshot: (range: any) => {
-    (globalThis as any).__productsSnapshotSpy(range);
-
-    return {
-      isSuccess: true,
-      data: {
-        context: {
-          period: {
-            from: 'BACKEND_FROM',
-            to: 'BACKEND_TO',
-          },
-          productsObserved: 10,
-        },
-        outcome: { status: 'positive' },
-        trend: { direction: 'up' },
-        signals: {
-          catalog: 'ok',
-          skuCoverage: 'ok',
-          variantComplexity: 'simple',
-        },
-      },
-    };
-  },
-}));
-
-// ─────────────────────────────────────────────
-// Test
-// ─────────────────────────────────────────────
-
-// SF-CI-EFFICIENCY-002 A7: live range contract, independent of any range UI.
-// The page owns a semantic preset range and passes it unchanged to its data
-// queries; concrete dates are never synthesised on the client.
+jest.mock('pages/ft2-pages/ProductsCatalogPage', () => ({ __esModule: true, default: () => null }));
 jest.mock('pages/products/useProductsOperatorSummary', () => ({
-  useProductsOperatorSummary: (range: any) => {
-    (globalThis as any).__productsOperatorSpy?.(range);
-    return { isSuccess: true, data: undefined };
+  useProductsOperatorSummary: (range: unknown) => {
+    mockSummary(range);
+    return { isLoading: true };
   },
 }));
+jest.mock('api/axiosConfig', () => ({
+  axiosInstance: { get: jest.fn(async () => ({ data: { rows: [], counts: { needs: 0 } } })) },
+}));
+const mockSummary = jest.fn();
 
-describe('ProductsFT2Page — live data-query range contract', () => {
-  it('passes the semantic past_30_days preset (no concrete dates) to snapshot and operator queries', () => {
-    (globalThis as any).__productsOperatorSpy = jest.fn();
-    renderWithProviders(<ProductsFT2Page />);
-    const snap = (globalThis as any).__productsSnapshotSpy.mock.calls;
-    const op = (globalThis as any).__productsOperatorSpy.mock.calls;
-    expect(snap.length).toBeGreaterThan(0);
-    expect(op.length).toBeGreaterThan(0);
-    for (const [range] of [...snap, ...op]) {
-      expect(range).toEqual(expect.objectContaining({ preset: 'past_30_days', from: null, to: null }));
-    }
-    delete (globalThis as any).__productsOperatorSpy;
-  });
+it('Stock totals send the semantic preset without synthesizing dates', async () => {
+  renderWithProviders(<ProductsFT2Page />, { routerProps: { initialEntries: ['/'] } });
+  await userEvent.click(await screen.findByRole('button', { name: 'Totals' }));
+  expect(mockSummary).toHaveBeenCalledWith({ preset: 'past_30_days', from: null, to: null });
 });

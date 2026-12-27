@@ -19,7 +19,7 @@ import { EntitlementsService } from '@lasyncro/backend-core/services/entitlement
 import { EntitlementRevocationService } from '../entitlement-revocation.service.js';
 import { fetchShopifyBillingState, ShopifyBillingState } from './shopifyBillingReconciliation.service.js';
 import { lockShopSubscriptionTransition, transitionShopSubscription } from '../billing/subscriptionTransition.service.js';
-import { rotateShopifyPaidUsagePeriod } from '../../api/billing/usagePeriod.service.js';
+import { rotatePaidUsagePeriod } from '../../api/billing/usagePeriod.service.js';
 import { withTenant } from '@lasyncro/backend-core/db.js';
 import { lockShopifyAdminCredentialRotation } from './shopifyAdminCredential.repository.js';
 import { lockShopifyUninstallHoldGuard } from './shopifyUninstallVerification.repository.js';
@@ -27,6 +27,7 @@ import { evaluateTrialRestoration, hasTrialRestorationCandidate } from './shopif
 
 /** Local commercial facts read BEFORE a provider observation, revalidated under lock afterwards. */
 export interface LocalCommercialSnapshot {
+  billingProvider: string | null;
   tier: string;
   status: string;
   trialEndsAt: number | null;
@@ -63,6 +64,7 @@ const ms = (value: Date | string | null | undefined): number | null =>
 
 function snapshotOf(row: Record<string, any> | undefined): LocalCommercialSnapshot | null {
   return row ? {
+    billingProvider: row.billing_provider,
     tier: row.tier, status: row.status, trialEndsAt: ms(row.trial_ends_at),
     currentPeriodStart: ms(row.current_period_start), currentPeriodEnd: ms(row.current_period_end),
   } : null;
@@ -75,7 +77,7 @@ function snapshotOf(row: Record<string, any> | undefined): LocalCommercialSnapsh
 export async function observeShopifyBilling(shopId: number): Promise<ObservedShopifyBilling> {
   const local = await withTenant(shopId, async (trx) => snapshotOf(await trx('shop_subscriptions')
     .where({ shop_id: shopId })
-    .first('tier', 'status', 'trial_ends_at', 'current_period_start', 'current_period_end')));
+    .first('tier', 'status', 'billing_provider', 'trial_ends_at', 'current_period_start', 'current_period_end')));
   return { state: await fetchShopifyBillingState(shopId), local };
 }
 
@@ -84,11 +86,8 @@ export async function applyShopifyBillingState(
   trx: Knex.Transaction,
   options: ApplyShopifyBillingStateOptions = {}
 ): Promise<ShopifyBillingState> {
-  const billingState = options.observed?.state ?? await fetchShopifyBillingState(shopId);
-
-  // Prior state for downgrade-diff revocation (mirrors ISS-C19) AND for the
-  // GH-1132 local-trial-preservation check below.
-  const priorRow = await trx('shop_subscriptions')
+  // Snapshot before remote I/O, including on sweep and webhook paths.
+  const readLocal = () => trx('shop_subscriptions')
     .where({ shop_id: shopId })
     .first(
       'tier',
@@ -98,13 +97,29 @@ export async function applyShopifyBillingState(
       'current_period_start',
       'current_period_end'
     );
-  const priorTier = priorRow?.tier as Tier | undefined;
+  let priorRow = await readLocal();
+  let billingState = options.observed?.state ?? await fetchShopifyBillingState(shopId);
+
+  // The expiry worker can finish while a paid purchase is in flight.
+  // Rebase only that exact transition, never a competing provider decision.
+  if (!options.observed && priorRow?.status === 'trialing' && billingState.planHandle &&
+      billingState.tier !== 'starter') {
+    await lockShopSubscriptionTransition(trx, shopId);
+    const locked = await readLocal();
+    if (locked?.tier === 'starter' && locked.status === 'active' && locked.billing_provider === 'shopify' &&
+        locked.trial_ends_at == null && priorRow.billing_provider === 'shopify') {
+      priorRow = locked;
+    }
+  }
 
   // A provider observation taken before the locks is only usable if no relevant local commercial
   // fact moved since. The caller holds the commercial lock here, so this reread is authoritative.
   if (options.observed) {
     const was = options.observed.local;
     const now = snapshotOf(priorRow);
+    // OAuth deliberately stamps Shopify before this call. Preserve the
+    // observed ownership for grace decisions across that provider switch.
+    if (now && was && options.lifecycleLocked) now.billingProvider = was.billingProvider;
     if (JSON.stringify(was) !== JSON.stringify(now)) throw new ShopifyBillingObservationStaleError(shopId);
   }
 
@@ -175,26 +190,43 @@ export async function applyShopifyBillingState(
   // (OAuth callback, webhooks, the periodic reconciliation sweep) since it
   // sits at the single canonical entry point.
   const now = new Date();
-  const hasValidLocalGrowthTrial =
+  const hasValidLocalTrial =
     billingState.planHandle == null &&
     priorRow?.billing_provider === 'shopify' &&
-    priorRow?.tier === 'growth' &&
     priorRow?.status === 'trialing' &&
     priorRow?.trial_ends_at != null &&
     new Date(priorRow.trial_ends_at) > now;
 
-  if (hasValidLocalGrowthTrial) {
-    console.log('[shopify][billing_state_applied] preserved valid local Growth trial', {
+  if (hasValidLocalTrial) {
+    console.log('[shopify][billing_state_applied] preserved valid local trial', {
       shopId,
       trialEndsAt: priorRow!.trial_ends_at,
     });
     return billingState;
   }
 
+  // A null subscription can accompany a payment interruption. Keep the
+  // purchased plan through its known end, including a scheduled cancellation.
+  // Without a known end, the explicit empty answer is itself the confirmed end;
+  // a failed or incomplete answer never reaches this point.
+  const wasShopify = (options.observed ? options.observed.local?.billingProvider : priorRow?.billing_provider) === 'shopify';
+  if (!billingState.planHandle && wasShopify && priorRow &&
+      priorRow.tier !== 'starter' && priorRow.status !== 'trialing' &&
+      priorRow.current_period_end && new Date(priorRow.current_period_end) > now) {
+    billingState = {
+      ...billingState,
+      tier: priorRow.tier,
+      status: priorRow.status === 'canceled' ? 'canceled' : 'past_due',
+      isEntitled: true,
+      currentPeriodStart: priorRow.current_period_start,
+      currentPeriodEnd: priorRow.current_period_end,
+    };
+  }
+
   // FI-001: an older paid-cycle observation must not rewind
   // subscription boundaries or trigger an outdated commercial transition.
   if (
-    priorRow?.billing_provider === 'shopify' &&
+    wasShopify &&
     billingState.isEntitled &&
     billingState.currentPeriodStart &&
     priorRow.current_period_start &&
@@ -246,16 +278,20 @@ export async function applyShopifyBillingState(
         // Either way a previously-set trial_ends_at must not survive as a
         // stale future date once we're writing real provider-derived state.
         ...(priorRow?.trial_ends_at != null ? { trial_ends_at: null } : {}),
+        // A Shopify trial has no paid cycle; an earlier plan's cycle must not stand in for one.
+        ...(billingState.trialEndsAt ? { current_period_start: null, current_period_end: null } : {}),
       },
       // Revalidate the observed boundaries under the canonical
       // subscription-transition lock. A concurrent reconciliation
       // must not overwrite a more recently committed cycle.
-      ...(priorRow && billingState.currentPeriodStart ? {
-        expectedCurrent: {
-          currentPeriodStart: priorRow.current_period_start ?? null,
-          currentPeriodEnd: priorRow.current_period_end ?? null,
-        },
-      } : {}),
+      expectedCurrent: priorRow ? {
+        tier: priorRow.tier,
+        status: priorRow.status,
+        billingProvider: priorRow.billing_provider,
+        trialEndsAt: priorRow.trial_ends_at,
+        currentPeriodStart: priorRow.current_period_start,
+        currentPeriodEnd: priorRow.current_period_end,
+      } : { exists: false },
       source: 'shopify_billing_reconciliation',
       reason: 'shopify_billing_state_applied',
       actorType: 'shopify',
@@ -280,11 +316,12 @@ export async function applyShopifyBillingState(
   // FI-001: same transaction as the authoritative subscription transition.
   // Never infer a paid cycle from the calendar or missing provider facts.
   if (
-    billingState.isEntitled &&
+    billingState.planHandle &&
+    !billingState.trialEndsAt &&
     tier !== 'starter' &&
     billingState.currentPeriodStart
   ) {
-    await rotateShopifyPaidUsagePeriod(
+    await rotatePaidUsagePeriod(
       trx,
       shopId,
       billingState.currentPeriodStart,
@@ -327,12 +364,12 @@ export async function applyShopifyBillingState(
           modules: modulesToRevoke as string[],
           flags: flagsToRevoke as string[],
         },
-        reason: `shopify_billing_change:${priorTier}->${tier}:${billingState.status}`,
+        reason: `shopify_billing_change:${lockedPriorTier}->${tier}:${billingState.status}`,
         planOnly: true,
       }, trx);
       console.log('[shopify][billing_state_applied] entitlements revoked', {
         shopId,
-        priorTier,
+        priorTier: lockedPriorTier,
         newTier: tier,
         shopifyStatus: billingState.status,
         modulesToRevoke,

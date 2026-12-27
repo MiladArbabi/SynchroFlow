@@ -12,6 +12,9 @@ import { issueTestToken } from '../../unit/helpers/auth';
 import { EntitlementsService } from '@lasyncro/backend-core/services/entitlements.service.js';
 import { modulesForTier, flagsForTier } from '@lasyncro/commercial-policy';
 import { applyShopifyBillingState } from 'api-src/services/shopify/applyShopifyBillingState.service';
+import { runTrialExpiryCycle } from 'api-src/services/trial-expiry.service';
+import { runShopifyUninstallGraceCycle } from 'api-src/services/shopify/shopifyUninstallGrace.service';
+import { readAccountStanding } from '@lasyncro/backend-core/services/account-standing.service.js';
 
 const app = createApp();
 const realFetch = global.fetch;
@@ -191,6 +194,55 @@ describe('MON-REM-01B-4 — Shopify App Pricing redirect reconciliation API', ()
 
     expect(new Date(persisted.current_period_end).toISOString())
       .toBe('2026-10-01T00:00:00.000Z');
+  });
+
+  it('B5: scheduled cancellation survives a null answer until the exact end and reverses on renewal', async () => {
+    const f = await fixture();
+    const end = new Date(Date.now() + 86400000);
+    const plan = { shopGid: f.shopGid, commercialHandle: 'core' as const, currentBillingCycleEnd: end.toISOString() };
+    const reconcile = () => request(app).post('/api/v1/billing/shopify/reconcile')
+      .set('Authorization', `Bearer ${f.token}`).send({});
+    programPartnerActiveSubscription({ ...plan, cancelAtEndOfCycle: true });
+    expect((await reconcile()).status).toBe(200);
+    expect(await subscription(f.shopId)).toMatchObject({ tier: 'core', status: 'canceled', current_period_end: end });
+    programPartnerNoActiveSubscription();
+    expect((await reconcile()).status).toBe(200);
+    expect(await subscription(f.shopId)).toMatchObject({ tier: 'core', status: 'canceled', current_period_end: end });
+    programPartnerActiveSubscription(plan);
+    expect((await reconcile()).status).toBe(200);
+    expect(await subscription(f.shopId)).toMatchObject({ tier: 'core', status: 'active' });
+  });
+
+  it('B5: missing Partner response field cannot revoke a paid plan', async () => {
+    const f = await fixture();
+    const reconcile = () => request(app).post('/api/v1/billing/shopify/reconcile')
+      .set('Authorization', `Bearer ${f.token}`).send({});
+    programPartnerActiveSubscription({ shopGid: f.shopGid, commercialHandle: 'core' });
+    expect((await reconcile()).status).toBe(200);
+    const before = await subscription(f.shopId);
+    partnerFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ data: {} }) });
+    expect((await reconcile()).status).toBe(502);
+    expect(await subscription(f.shopId)).toEqual(before);
+  });
+
+  // Supersedes the B5 assertion that a Shopify trial is stored as a local trial (F1, owner 2026-12-26).
+  // Its invariant stays: a Shopify trial opens no paid cycle.
+  it('F1: a Shopify trial is an active plan without a paid cycle, never a local trial', async () => {
+    const f = await fixture();
+    programPartnerActiveSubscription({ shopGid: f.shopGid, commercialHandle: 'core', trialEndsAt: inMs(DAY).toISOString() });
+    await reconcile(f.shopId);
+    expect(await subscription(f.shopId)).toMatchObject({ tier: 'core', status: 'active', trial_ends_at: null, current_period_end: null });
+  });
+
+  it('B5: a stale grace discovery cannot downgrade a renewed subscription', async () => {
+    const f = await fixture();
+    const { forceDowngradeShopToStarter } = await import('api-src/services/shopify/forceDowngradeToStarter.service');
+    programPartnerActiveSubscription({ shopGid: f.shopGid, commercialHandle: 'core',
+      currentBillingCycleEnd: new Date(Date.now() + 86400000).toISOString() });
+    await withTenant(f.shopId, trx => applyShopifyBillingState(f.shopId, trx));
+    const before = await subscription(f.shopId);
+    await withTenant(f.shopId, trx => forceDowngradeShopToStarter(f.shopId, trx, 'shopify_grace_period_expired'));
+    expect(await subscription(f.shopId)).toEqual(before);
   });
 
   it('preserves a known period end when Partner API omits the cycle boundary', async () => {
@@ -591,13 +643,136 @@ describe('MON-REM-01B-4 — Shopify App Pricing redirect reconciliation API', ()
     expect(access!.modules).not.toContain(growthOnlyModule);
     expect(access!.modules).toEqual(expect.arrayContaining([...modulesForTier('starter' as never)]));
   });
+
+  describe('F1: trial to paid', () => {
+    it('Shopify trial: access crosses the conversion moment before anything reconciles, and no expiry is recorded', async () => {
+      const f = await fixture();
+      programPartnerActiveSubscription({ shopGid: f.shopGid, commercialHandle: 'growth', trialEndsAt: inMs(1_200).toISOString() });
+      await reconcile(f.shopId);
+      expect(await effectiveTier(f.shopId)).toBe('growth');
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      const crossing = await effectiveTier(f.shopId);
+      const cycle = paidCycle();
+      programPartnerActiveSubscription({ shopGid: f.shopGid, commercialHandle: 'growth', ...cycle });
+      await runTrialExpiryCycle();
+      const downgrades = await toBasic(f.shopId);
+      await reconcile(f.shopId);
+      expect({ crossing, downgrades, notices: await expiryNotices(f.shopId) }).toEqual({ crossing: 'growth', downgrades: 0, notices: 0 });
+      expect(await subscription(f.shopId)).toMatchObject({ tier: 'growth', status: 'active', trial_ends_at: null, current_period_end: new Date(cycle.currentBillingCycleEnd) });
+    });
+
+    it.each(['core', 'growth'] as const)('LaSyncro trial: a %s purchase whose return and webhook were missed is converted, not expired', async (plan) => {
+      const f = await fixture();
+      await seedGrowthTrial(f.shopId, inMs(-60_000));
+      programPartnerActiveSubscription({ shopGid: f.shopGid, commercialHandle: plan, ...paidCycle() });
+      await runTrialExpiryCycle();
+      expect({ tier: await effectiveTier(f.shopId), downgrades: await toBasic(f.shopId), notices: await expiryNotices(f.shopId) })
+        .toEqual({ tier: plan, downgrades: 0, notices: 0 });
+      expect(await subscription(f.shopId)).toMatchObject({ tier: plan, status: 'active', trial_ends_at: null });
+    });
+
+    it('LaSyncro trial: when Shopify cannot answer, the end is not recorded or announced; access still follows the exact end', async () => {
+      const f = await fixture();
+      await seedGrowthTrial(f.shopId, inMs(-60_000));
+      const before = await subscription(f.shopId);
+      partnerFetch.mockResolvedValue({ ok: false, status: 503, json: async () => ({}) });
+      await runTrialExpiryCycle();
+      const seen = { row: await subscription(f.shopId), notices: await expiryNotices(f.shopId), tier: await effectiveTier(f.shopId) };
+      programPartnerNoActiveSubscription();
+      await runTrialExpiryCycle();
+      expect(seen).toEqual({ row: before, notices: 0, tier: 'starter' });
+      expect((await subscription(f.shopId)).tier).toBe('starter');
+    });
+
+    it('control: a LaSyncro trial without a purchase ends once', async () => {
+      const f = await fixture();
+      await seedGrowthTrial(f.shopId, inMs(-60_000));
+      programPartnerNoActiveSubscription();
+      await runTrialExpiryCycle();
+      await runTrialExpiryCycle();
+      expect((await subscription(f.shopId)).tier).toBe('starter');
+      expect(await toBasic(f.shopId)).toBe(1);
+    });
+
+    it('control: a trial that is not billed by Shopify ends without asking Shopify', async () => {
+      const f = await fixture();
+      await seedGrowthTrial(f.shopId, inMs(-60_000));
+      await setPlan(f.shopId, { billing_provider: 'stripe' });
+      partnerFetch.mockRejectedValue(new Error('PROVIDER_CALL_NOT_EXPECTED'));
+      await runTrialExpiryCycle();
+      expect((await subscription(f.shopId)).tier).toBe('starter');
+      expect(partnerFetch).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('F2: confirmed absence and uncertainty', () => {
+    it.each(['active', 'past_due', 'canceled'])('an explicit empty answer ends a plan with status %s and no known end', async (status) => {
+      const f = await fixture();
+      await setPlan(f.shopId, { tier: 'growth', status, current_period_end: null });
+      programPartnerNoActiveSubscription();
+      await reconcile(f.shopId);
+      expect(await subscription(f.shopId)).toMatchObject({ tier: 'starter', status: 'canceled' });
+      expect(await effectiveTier(f.shopId)).toBe('starter');
+    });
+
+    it('control: an empty answer after a known end moves the shop to Basic', async () => {
+      const f = await fixture();
+      await setPlan(f.shopId, { tier: 'growth', status: 'active', current_period_end: inMs(-60_000) });
+      programPartnerNoActiveSubscription();
+      await reconcile(f.shopId);
+      expect(await effectiveTier(f.shopId)).toBe('starter');
+    });
+
+    it('control: an empty answer keeps access to the known end, then the worker records it', async () => {
+      const f = await fixture();
+      await setPlan(f.shopId, { tier: 'growth', status: 'active', current_period_end: inMs(DAY) });
+      programPartnerNoActiveSubscription();
+      await reconcile(f.shopId);
+      expect(await effectiveTier(f.shopId)).toBe('growth');
+      await setPlan(f.shopId, { current_period_end: inMs(-1_000) });
+      expect(await effectiveTier(f.shopId)).toBe('starter');
+      await runShopifyUninstallGraceCycle();
+      expect(await subscription(f.shopId)).toMatchObject({ tier: 'starter', status: 'canceled' });
+    });
+
+    it.each([
+      ['HTTP 503', async () => ({ ok: false, status: 503, json: async () => ({}) })],
+      ['a network failure', async () => { throw new Error('ECONNRESET'); }],
+      ['GraphQL errors beside an empty subscription', async () => answer({ errors: [{ message: 'throttled' }], data: { activeSubscription: null } })],
+      ['a missing field', async () => answer({ data: {} })],
+      ['another shop', async () => answer({ data: { activeSubscription: { shop: { id: 'gid://shopify/Shop/1' }, items: [{ handle: 'core' }] } } })],
+    ])('control: %s changes nothing, also without a known end', async (_name, respond) => {
+      const f = await fixture();
+      await setPlan(f.shopId, { tier: 'growth', status: 'active', current_period_end: null });
+      const before = await subscription(f.shopId);
+      partnerFetch.mockImplementation(respond as never);
+      await expect(reconcile(f.shopId)).rejects.toThrow();
+      expect(await subscription(f.shopId)).toEqual(before);
+      expect(await effectiveTier(f.shopId)).toBe('growth');
+    });
+  });
 });
+
+const DAY = 86_400_000;
+const inMs = (ms: number) => new Date(Date.now() + ms);
+const answer = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
+const paidCycle = () => ({ currentBillingCycleStart: inMs(-1_000).toISOString(), currentBillingCycleEnd: inMs(30 * DAY).toISOString() });
+const reconcile = (shopId: number) => withTenant(shopId, (trx) => applyShopifyBillingState(shopId, trx));
+const effectiveTier = (shopId: number) => withTenant(shopId, async (trx) => (await readAccountStanding(trx, shopId)).effectiveTier);
+const setPlan = (shopId: number, fields: Record<string, unknown>) =>
+  withTenant(shopId, (trx) => trx('shop_subscriptions').where({ shop_id: shopId }).update(fields));
+const toBasic = (shopId: number) => withTenant(shopId, async (trx) =>
+  (await trx('shop_subscription_transitions').where({ shop_id: shopId, from_tier: 'growth', to_tier: 'starter' })).length);
+const expiryNotices = (shopId: number) => withTenant(shopId, async (trx) =>
+  (await trx('notification_events').where({ shop_id: shopId, source_type: 'trial_expiry' })).length);
 
 function programPartnerActiveSubscription(input: {
   shopGid: string;
   commercialHandle: 'core' | 'growth' | 'scale' | 'starter' | 'early-access';
   currentBillingCycleEnd?: string | null;
   currentBillingCycleStart?: string;
+  cancelAtEndOfCycle?: boolean;
+  trialEndsAt?: string;
 }) {
   partnerFetch.mockImplementation(async (url: unknown, init?: RequestInit) => {
     const href = String(url);
@@ -616,9 +791,9 @@ function programPartnerActiveSubscription(input: {
           activeSubscription: {
             shop: { id: input.shopGid },
             billingPeriod: 'EVERY_30_DAYS',
-            cancelAtEndOfCycle: false,
-            trialEndsAt: null,
-            currentBillingCycle: {
+            cancelAtEndOfCycle: input.cancelAtEndOfCycle ?? false,
+            trialEndsAt: input.trialEndsAt ?? null,
+            currentBillingCycle: input.trialEndsAt ? null : {
               startTime: input.currentBillingCycleStart ?? '2026-09-01T00:00:00Z',
               endTime:
                 input.currentBillingCycleEnd === undefined

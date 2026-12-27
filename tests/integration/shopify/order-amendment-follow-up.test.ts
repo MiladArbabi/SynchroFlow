@@ -19,7 +19,7 @@ import {
   runShopifyOrderUpdateRecoveryCycle, SHOPIFY_ORDER_UPDATE_RECOVERY,
 } from 'api-src/services/shopify/orderUpdateReceipt.service';
 import {
-  ago, asPlaced, commercial, drain, held, intents, numericId, priceEdit, receipts, recover, refunded, seed,
+  ago, asPlaced, commercial, consume, drain, held, intents, numericId, priceEdit, receipts, recover, refunded, seed,
   shopifyAlerts, shopifyHas, sync, then, type Agreement, type Order, type State,
 } from './order-amendment.fixture';
 
@@ -187,5 +187,61 @@ describe('Recovery scheduling', () => {
     }
     expect(billed).toBeGreaterThanOrEqual(3);
     for (const [i, o] of shops.entries()) expect(await rowStatus(o, rows[i])).toBe('processed');
+  });
+});
+
+describe('PLAN-ACCESS-01: added units compete for stock; the order keeps the units it had', () => {
+  const setAddress = { shipping_address1: '1 Test Street', shipping_city: 'Testville', shipping_zip: '10001', shipping_country_code: 'US' };
+  const address = { name: null, address1: '1 Test Street', address2: null, city: 'Testville', zip: '10001', phone: null, provinceCode: null, countryCode: 'US' };
+  const stockBlocks = (o: Order) => withTenant(o.shopId, (trx) => trx('order_constraints')
+    .where({ lasyncro_order_id: o.orderId, constraint_type: 'inventory', is_active: true }).pluck('block_type'));
+
+  /** An order of 2, beside a pool order that leaves `spare` further units, and an older order waiting for 2. */
+  async function edited(spare: number) {
+    const o = await seed(2);
+    await withTenant(o.shopId, async (trx) => {
+      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+      await trx('order_fulfillment_status').whereNot({ lasyncro_order_id: o.orderId })
+        .whereIn('lasyncro_order_id', trx('orders').where({ shop_id: o.shopId }).select('lasyncro_order_id')).update({ status: 'fulfilled' });
+    });
+    const variant = o.fx.variants[0];
+    const stock = Number((await withTenant(o.shopId, (trx) => trx('inventory_truth')
+      .where({ shop_id: o.shopId, lasyncro_variant_id: variant.lasyncro_variant_id }).sum({ n: 'available_quantity' }).first()))?.n);
+    expect(stock).toBeGreaterThanOrEqual(4);
+    const other = await seed(stock - 2 - spare, o.fx);
+    const older = await seed(2, o.fx);
+    await withTenant(o.shopId, async (trx) => {
+      await trx('orders').whereIn('lasyncro_order_id', [o.orderId, other.orderId, older.orderId]).update(setAddress);
+      await trx('orders').where({ lasyncro_order_id: older.orderId }).update({ order_created_at: new Date(Date.now() - 36_000_000) });
+      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+      await trx('order_constraints').insert({
+        constraint_id: crypto.randomUUID(), lasyncro_order_id: older.orderId, constraint_type: 'inventory', block_type: 'oversell',
+        target_id: variant.lasyncro_variant_id, is_active: true, started_at: new Date(), created_at: new Date(), write_source: 'edit_fixture',
+      });
+    });
+    const placed = asPlaced(o, ago(600));
+    const state: State = {
+      ...then(placed, ago(600), { reason: 'ORDER_EDIT', sales: [{ gid: o.lineGid, action: 'ORDER', quantity: 1, amount: 10 }] }),
+      lines: [{ gid: o.lineGid, quantity: 3, unfulfilled: 3 }], address,
+    };
+    const last = await withTenant(o.shopId, (trx) => trx('domain_events').where({ shop_id: o.shopId }).max({ id: 'id' }).first());
+    expect(await sync(mockShopify, o, state)).toBe(200);
+    const line = await withTenant(o.shopId, (trx) => trx('order_line_items').where({ lasyncro_order_id: o.orderId }).first('quantity'));
+    expect(Number(line.quantity)).toBe(3); // fixture proof: the edit was applied
+    return { o, last: Number(last?.id ?? 0) };
+  }
+
+  it('waits for stock at once when the added unit is needed by a pool order', async () => {
+    const { o, last } = await edited(0);
+    expect(await stockBlocks(o)).toEqual(['oversell']);
+    await consume(o, last);
+    expect(await stockBlocks(o)).toEqual(['oversell']);
+  });
+
+  it('stays in the pool when the added unit is free, although an older order waits for more', async () => {
+    const { o, last } = await edited(1);
+    expect(await stockBlocks(o)).toEqual([]);
+    await consume(o, last);
+    expect(await stockBlocks(o)).toEqual([]);
   });
 });

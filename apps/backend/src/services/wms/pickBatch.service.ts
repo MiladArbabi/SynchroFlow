@@ -1,6 +1,8 @@
+import { readOrderAdmission, recordOrderAdmissions } from './orderAdmission.service.js';
 import { pendingShopifyOrderUpdateSql } from '../shopify/orderUpdateReceipt.service.js';
 import { lockLocationHierarchy } from '../inventory/locationHierarchy.service.js';
 import { currentFulfillmentSlaSql } from '../orders/fulfillmentSla.service.js';
+import { HAS_USABLE_WMS_LINE_SQL, NO_ACTIVE_INTAKE_EXCEPTION_SQL, orderPoolRankingSql } from '../orders/orderPoolEligibility.js';
 // apps/backend/src/services/wms/pickBatch.service.ts
 import { Knex } from 'knex';
 import { randomUUID } from 'crypto';
@@ -34,53 +36,7 @@ import { generateWmsBarcode } from './wmsOrderBarcode.service.js';
  *   SET LOCAL "app.current_tenant" = '{shopId}'
  */
 
-/**
- * SHOP-REVIEW-ORDER-POOL-READINESS-09 — structural release-readiness invariant.
- * ----------------------------------------------------------------------------
- * An order is structurally release-eligible only when it has at least one
- * USABLE WMS LINE: an `order_line_items` row with `quantity > 0` and a
- * non-null `lasyncro_variant_id`. SKU is deliberately NOT part of the test —
- * a valid mapped variant with `sku = null` is supported. Nothing is
- * fabricated; this predicate only ever excludes.
- *
- * This exact SQL is shared verbatim by the three authoritative gates so they
- * cannot drift:
- *   1. GET /api/v1/wms/order-pool               — pool rows
- *   2. GET /api/v1/wms/order-pool               — ready_for_release_count FILTER
- *   3. releaseBatch() eligibleOrders            — server-side Release All / greedy fill
- *
- * All three outer queries alias `orders` as `o`, so the correlation column is
- * a fixed code literal (`o.lasyncro_order_id`) — never an interpolated value.
- * `order_line_items(lasyncro_order_id)` is indexed (migration 0005), so this
- * stays an index-only EXISTS probe.
- */
-export const HAS_USABLE_WMS_LINE_SQL = `EXISTS (
-  SELECT 1
-  FROM order_line_items li
-  WHERE li.lasyncro_order_id = o.lasyncro_order_id
-    AND li.quantity > 0
-    AND li.lasyncro_variant_id IS NOT NULL
-)`;
-
-/**
- * SHOP-REVIEW-ORDER-INTAKE-CLASSIFICATION-10 (Slice B, PART 9) — fail-closed
- * on partially-mapped Shopify orders.
- * ----------------------------------------------------------------------------
- * An order with an unresolved `order_intake_exceptions` row cannot be
- * represented as a fully warehouse-executable order (SOURCE_NON_WMS —
- * NO_USABLE_WMS_LINES or PARTIALLY_MAPPED). There is no product contract for a
- * batch fulfilling only a hidden subset of a Shopify order, so such an order
- * is NOT READY. Applied verbatim alongside HAS_USABLE_WMS_LINE_SQL in the same
- * three authoritative gates (pool rows, ready_for_release_count, eligibleOrders)
- * so the predicate cannot drift. Same `o` alias; `order_intake_exceptions`
- * is keyed/indexed by shop + resolved_at.
- */
-export const NO_ACTIVE_INTAKE_EXCEPTION_SQL = `NOT EXISTS (
-  SELECT 1
-  FROM order_intake_exceptions oie
-  WHERE oie.lasyncro_order_id = o.lasyncro_order_id
-    AND oie.resolved_at IS NULL
-)`;
+export { HAS_USABLE_WMS_LINE_SQL, NO_ACTIVE_INTAKE_EXCEPTION_SQL };
 
 export type SkippedReleaseOrderReason =
   | 'blocked'
@@ -89,7 +45,8 @@ export type SkippedReleaseOrderReason =
   | 'no_releasable_lines'
   | 'intake_exception'
   | 'not_in_pool'
-  | 'batch_capacity';
+  | 'batch_capacity'
+  | 'order_limit';
 
 export interface SkippedReleaseOrder {
   order_id: string;
@@ -142,6 +99,8 @@ export interface ReleaseBatchResult {
   total_units: number;
   skipped_orders: SkippedReleaseOrder[];
   newly_blocked_orders: NewlyBlockedOrder[];
+  /** PLAN-ACCESS-01: Basic's monthly orders after this release; null when the plan has no limit. */
+  order_limit: { limit: number; remaining: number; not_started_count: number } | null;
 }
 
 const RELEASE_CONSTRAINT_LABELS: Record<string, string> = {
@@ -163,6 +122,7 @@ const getSkippedReleaseLabel = (
   if (reason === 'no_releasable_lines') return 'No releasable items';
   if (reason === 'intake_exception') return 'Needs review — intake exception';
   if (reason === 'batch_capacity') return 'Batch capacity reached';
+  if (reason === 'order_limit') return 'Not started. No free orders left this month.';
   return 'Not in release pool';
 };
 
@@ -253,8 +213,8 @@ export async function releaseBatch(
     .whereRaw(NO_ACTIVE_INTAKE_EXCEPTION_SQL)
     .whereNull('o.shopify_amendment_pending')
     .whereRaw(`NOT (${pendingShopifyOrderUpdateSql('o')})`)
-    .select('o.lasyncro_order_id', 'ofs.is_priority_flagged', trx.raw(`${currentSla.breached} as is_shipping_sla_breached`), trx.raw(`${currentSla.state} as sla_state`))
-    .orderByRaw(`ofs.is_priority_flagged DESC, ${currentSla.rank} DESC, o.order_created_at ASC, o.lasyncro_order_id ASC`);
+    .select('o.lasyncro_order_id', 'o.admitted_at', 'ofs.is_priority_flagged', trx.raw(`${currentSla.breached} as is_shipping_sla_breached`), trx.raw(`${currentSla.state} as sla_state`))
+    .orderByRaw(orderPoolRankingSql(slaSettings?.fulfillment_sla_hours));
   const eligibleOrders = await eligibleOrdersQuery.clone();
     
 
@@ -345,6 +305,13 @@ export async function releaseBatch(
     }
   }
 
+  // PLAN-ACCESS-01 B2: counted under the release lock taken above.
+  const admission = await readOrderAdmission(trx, shopId);
+  let placesLeft = admission.remaining;
+  const orderLimit = (notStartedCount: number): ReleaseBatchResult['order_limit'] =>
+    admission.limit === null ? null
+      : { limit: admission.limit, remaining: placesLeft, not_started_count: notStartedCount };
+
   if (exclusive && validPriorityIds.length === 0) {
     console.info('[PICK_BATCH_SERVICE] Exclusive release requested with no valid selected orders', {
       shopId,
@@ -359,6 +326,7 @@ export async function releaseBatch(
       total_units: 0,
       skipped_orders: skippedOrders,
       newly_blocked_orders: [],
+      order_limit: orderLimit(0),
     };
   }
 
@@ -382,9 +350,46 @@ export async function releaseBatch(
   let runningUnits = 0;
 
   // Exclusive mode — only batch the explicitly selected orders, no greedy fill
-  const idsToProcess = (exclusive && validPriorityIds.length > 0)
+  const consideredIds = (exclusive && validPriorityIds.length > 0)
     ? validPriorityIds
     : candidateIds;
+
+  // An order returned to the queue by a Shopify edit still holds its place.
+  const holdsPlace = new Set<string>(
+    eligibleOrders.filter(o => o.admitted_at !== null).map(o => o.lasyncro_order_id)
+  );
+  // With no place left, only orders that hold one can start. Leaving the others
+  // out before the fill keeps them from crowding a started order out of the batch.
+  const idsToProcess = placesLeft > 0
+    ? consideredIds
+    : consideredIds.filter(id => holdsPlace.has(id));
+
+  /**
+   * Orders the monthly limit kept from starting: reported, never blocked,
+   * reserved or batched. `handled` are orders with an outcome of their own.
+   */
+  const reportOrderLimit = async (handled: string[]): Promise<number> => {
+    if (admission.limit === null || placesLeft > 0) return 0;
+    const done = new Set(handled);
+    const notStarted = consideredIds.filter(id => !holdsPlace.has(id) && !done.has(id));
+    const requested = notStarted.filter(id => requestedPrioritySet.has(id));
+    if (requested.length > 0) {
+      const names = await trx('external_order_identity_map')
+        .where({ shop_id: shopId }).whereIn('lasyncro_order_id', requested)
+        .select('lasyncro_order_id', 'external_order_id', 'external_order_name');
+      const nameById = new Map(names.map(row => [row.lasyncro_order_id, row]));
+      const requestedSet = new Set(requested);
+      const others = skippedOrders.filter(o => !requestedSet.has(o.order_id));
+      skippedOrders.splice(0, skippedOrders.length, ...others, ...requested.map(id => ({
+        order_id: id,
+        external_order_id: nameById.get(id)?.external_order_id ?? null,
+        external_order_name: nameById.get(id)?.external_order_name ?? null,
+        reason: 'order_limit' as const,
+        label: getSkippedReleaseLabel('order_limit'),
+      })));
+    }
+    return notStarted.length;
+  };
 
   for (const orderId of idsToProcess) {
     const lineItems = await trx('order_line_items')
@@ -438,6 +443,20 @@ export async function releaseBatch(
     }
   }
 
+  if (idsToProcess.length === 0) {
+    const notStartedCount = await reportOrderLimit([]);
+    console.info('[PICK_BATCH_SERVICE] Monthly order limit reached', { shopId, not_started_count: notStartedCount });
+    return {
+      pick_batch_id: null,
+      order_count: 0,
+      total_line_items: 0,
+      total_units: 0,
+      skipped_orders: skippedOrders,
+      newly_blocked_orders: [],
+      order_limit: orderLimit(notStartedCount),
+    };
+  }
+
   if (selectedOrderIds.length === 0) {
     console.info('[PICK_BATCH_SERVICE] No orders fit within ceiling', { shopId, maxLineItems });
     return null;
@@ -454,7 +473,10 @@ export async function releaseBatch(
   const currentEligible = await eligibleOrdersQuery.clone()
     .whereIn('o.lasyncro_order_id', selectedOrderIds);
   const currentEligibleIds = new Set(currentEligible.map(row => row.lasyncro_order_id));
+  const changedOrderIds = selectedOrderIds.filter(id => !currentEligibleIds.has(id));
   selectedOrderIds = selectedOrderIds.filter(id => currentEligibleIds.has(id));
+  // The row locks are held now, so a place returned meanwhile is no longer counted as held.
+  for (const row of currentEligible) if (row.admitted_at === null) holdsPlace.delete(row.lasyncro_order_id);
   if (selectedOrderIds.length === 0) return null;
   const selectedLines = await trx('order_line_items')
     .whereIn('lasyncro_order_id', selectedOrderIds)
@@ -573,6 +595,7 @@ let allLineItems = await trx('order_line_items')
    */
   const remainingByVariant = new Map(availableByVariant);
   const unsatisfiableOrderIds: string[] = [];
+  const overLimitOrderIds: string[] = [];
 
   for (const orderId of selectedOrderIds) {
     const demand = demandByOrder.get(orderId);
@@ -582,11 +605,20 @@ let allLineItems = await trx('order_line_items')
       );
     }
 
+    // Decided before stock, so an order without a place takes no stock from the
+    // orders behind it and is never blocked.
+    const needsPlace = !holdsPlace.has(orderId);
+    if (needsPlace && placesLeft <= 0) {
+      overLimitOrderIds.push(orderId);
+      continue;
+    }
+
     const canSatisfy = [...demand.entries()].every(
       ([variantId, qty]) => (remainingByVariant.get(variantId) ?? 0) >= qty
     );
 
     if (canSatisfy) {
+      if (needsPlace) placesLeft -= 1;
       for (const [variantId, qty] of demand.entries()) {
         remainingByVariant.set(
           variantId,
@@ -698,13 +730,14 @@ let allLineItems = await trx('order_line_items')
     return persisted;
   };
 
-  if (unsatisfiableOrderIds.length > 0) {
+  const droppedOrderIds = [...unsatisfiableOrderIds, ...overLimitOrderIds];
+  if (droppedOrderIds.length > 0) {
     selectedOrderIds = selectedOrderIds.filter(
-      (id) => !unsatisfiableOrderIds.includes(id)
+      (id) => !droppedOrderIds.includes(id)
     );
 
     allLineItems = allLineItems.filter(
-      (li) => !unsatisfiableOrderIds.includes(li.lasyncro_order_id)
+      (li) => !droppedOrderIds.includes(li.lasyncro_order_id)
     );
 
     /**
@@ -718,7 +751,7 @@ let allLineItems = await trx('order_line_items')
      */
     await trx('pick_batch_orders')
       .where({ pick_batch_id: pickBatchId, shop_id: shopId })
-      .whereIn('lasyncro_order_id', unsatisfiableOrderIds)
+      .whereIn('lasyncro_order_id', droppedOrderIds)
       .delete();
 
     /**
@@ -740,6 +773,10 @@ let allLineItems = await trx('order_line_items')
       });
   }
 
+  const notStartedCount = await reportOrderLimit([
+    ...selectedOrderIds, ...unsatisfiableOrderIds, ...changedOrderIds,
+  ]);
+
   /**
    * EMPTY-BATCH GUARD (FLOW-INVENTORY-TRIGGER-GAP-01)
    * -------------------------------------------------
@@ -759,7 +796,7 @@ let allLineItems = await trx('order_line_items')
    */
   if (selectedOrderIds.length === 0) {
     // No survivor, so no reservation: truth is already final for the losers.
-    newlyBlockedOrders = await persistNewlyBlockedOrders();
+    if (unsatisfiableOrderIds.length > 0) newlyBlockedOrders = await persistNewlyBlockedOrders();
 
     console.info('[PICK_BATCH_RELEASE_ALL_ORDERS_NEWLY_BLOCKED]', {
       shopId,
@@ -778,8 +815,11 @@ let allLineItems = await trx('order_line_items')
       total_units: 0,
       skipped_orders: skippedOrders,
       newly_blocked_orders: newlyBlockedOrders,
+      order_limit: orderLimit(notStartedCount),
     };
   }
+
+  await recordOrderAdmissions(trx, shopId, selectedOrderIds, admission);
 
   await reserveBatchInventory(trx, {
     shopId,
@@ -893,5 +933,6 @@ let allLineItems = await trx('order_line_items')
     total_units: runningUnits,
     skipped_orders: skippedOrders,
     newly_blocked_orders: newlyBlockedOrders,
+    order_limit: orderLimit(notStartedCount),
   };
 }

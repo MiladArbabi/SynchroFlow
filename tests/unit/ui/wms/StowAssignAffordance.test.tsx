@@ -53,9 +53,9 @@ const stowAssignDialogSrc = sliceBetween(
 );
 
 describe('STOW-LIFECYCLE-02 (1) — unassigned pending task copy', () => {
-  it('describeStowAssignment returns "First one to claim" for an unassigned pending task', () => {
+  it('describeStowAssignment returns "Open to team" for an unassigned pending task', () => {
     expect(describeStowAssignmentSrc).toMatch(
-      /if \(task\.assigned_operator_id === null\) return 'First one to claim';/
+      /if \(task\.assigned_operator_id === null\) return 'Open to team';/
     );
   });
 
@@ -106,9 +106,9 @@ describe('STOW-LIFECYCLE-02 (5,6) — owner/admin-only ⋮ menu on pending tasks
 });
 
 describe('STOW-LIFECYCLE-02 (7,8) — menu contents by assignment/claim state', () => {
-  it('an assigned task offers Reassign… and Make first one to claim', () => {
+  it('an assigned task offers Reassign… and Open to team', () => {
     expect(stowTaskCardSrc).toMatch(/Reassign…/);
-    expect(stowTaskCardSrc).toMatch(/Make first one to claim/);
+    expect(stowTaskCardSrc).toMatch(/Open to team/);
   });
 
   it('an unassigned task offers Assign to… instead', () => {

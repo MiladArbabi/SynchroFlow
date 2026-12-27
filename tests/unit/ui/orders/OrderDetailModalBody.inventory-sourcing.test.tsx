@@ -169,14 +169,14 @@ describe('OrderDetailModalBody inventory sourcing contract — ORD-DECISION-01 S
     expect(screen.getByText(/Out of stock/i)).toBeInTheDocument();
 
     const sourceButton = screen.getByRole('button', {
-      name: 'Source this item',
+      name: 'Open item',
     });
 
     fireEvent.click(sourceButton);
 
     expect(mockExecute).not.toHaveBeenCalled();
     expect(mockNavigate).toHaveBeenCalledWith(
-      '/suppliers-portal/sourcing?variantId=variant-a&orderId=order-1'
+      '/inventory?variant=variant-a&orderId=order-1'
     );
   });
 
@@ -192,13 +192,13 @@ describe('OrderDetailModalBody inventory sourcing contract — ORD-DECISION-01 S
 
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'Source this item',
+        name: 'Open item',
       })
     );
 
     expect(mockExecute).not.toHaveBeenCalled();
     expect(mockNavigate).toHaveBeenCalledWith(
-      '/suppliers-portal/sourcing?variantId=exact-blocked-variant&orderId=order-1'
+      '/inventory?variant=exact-blocked-variant&orderId=order-1'
     );
   });
 
@@ -223,7 +223,7 @@ describe('OrderDetailModalBody inventory sourcing contract — ORD-DECISION-01 S
     expect(screen.queryByRole('button', { name: 'Take action' })).not.toBeInTheDocument();
 
     // Constraint-driven routing remains the only inventory CTA.
-    fireEvent.click(screen.getByRole('button', { name: 'Source this item' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open item' }));
     expect(mockExecute).not.toHaveBeenCalled();
   });
 
@@ -255,7 +255,7 @@ describe('OrderDetailModalBody inventory sourcing contract — ORD-DECISION-01 S
 
     expect(screen.queryByRole('button', { name: 'Take action' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Go to sourcing' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Source this item' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open item' })).not.toBeInTheDocument();
     expect(mockExecute).not.toHaveBeenCalled();
   });
 
@@ -273,19 +273,19 @@ describe('OrderDetailModalBody inventory sourcing contract — ORD-DECISION-01 S
     renderModal();
 
     const sourceButtons = screen.getAllByRole('button', {
-      name: /Source (this )?item/i,
+      name: /^Open item/i,
     });
 
     expect(sourceButtons).toHaveLength(2);
 
     fireEvent.click(sourceButtons[0]);
     expect(mockNavigate).toHaveBeenLastCalledWith(
-      '/suppliers-portal/sourcing?variantId=variant-a&orderId=order-1'
+      '/inventory?variant=variant-a&orderId=order-1'
     );
 
     fireEvent.click(sourceButtons[1]);
     expect(mockNavigate).toHaveBeenLastCalledWith(
-      '/suppliers-portal/sourcing?variantId=variant-b&orderId=order-1'
+      '/inventory?variant=variant-b&orderId=order-1'
     );
 
     expect(mockExecute).not.toHaveBeenCalled();
@@ -308,7 +308,7 @@ describe('OrderDetailModalBody inventory sourcing contract — ORD-DECISION-01 S
  *   stock movement, no constraint clearing. `open_sourcing` stays navigation
  *   only and reuses the EXISTING supported route/query pattern already proven
  *   by INV-RED-06/07/08 above:
- *     /suppliers-portal/sourcing?variantId=<id>&orderId=<orderId>
+ *     /inventory?variant=<id>&orderId=<orderId>
  *
  * TEST HOOKS (part of the UI contract, so these tests assert behaviour rather
  * than MUI structure or styling):
@@ -547,7 +547,7 @@ describe('OrderDetailModalBody inventory treatment assist — INV-TREAT-01', () 
     fireEvent.click(cta);
 
     expect(mockNavigate).toHaveBeenCalledWith(
-      '/suppliers-portal/sourcing?variantId=variant-a&orderId=order-1&treatmentKey=wait_for_inbound'
+      '/inventory?variant=variant-a&orderId=order-1&treatmentKey=wait_for_inbound'
     );
     expect(mockExecute).not.toHaveBeenCalled();
   });
@@ -594,12 +594,12 @@ describe('OrderDetailModalBody inventory treatment assist — INV-TREAT-01', () 
     fireEvent.click(cta);
 
     expect(mockNavigate).toHaveBeenCalledWith(
-      '/suppliers-portal/sourcing?variantId=variant-a&orderId=order-1&treatmentKey=continue_purchasing'
+      '/inventory?variant=variant-a&orderId=order-1&treatmentKey=continue_purchasing'
     );
     expect(mockExecute).not.toHaveBeenCalled();
   });
 
-  it('INV-TREAT-UI-04 presents source_remaining as "Source 7 units" using the treatment quantity', () => {
+  it('INV-TREAT-UI-04 presents source_remaining as "Order 7" using the treatment quantity', () => {
     setOrderDetail(
       assistOf([
         assistItem({
@@ -622,7 +622,7 @@ describe('OrderDetailModalBody inventory treatment assist — INV-TREAT-01', () 
 
     renderModal();
 
-    expect(footerCta(/Source 7 units/i)).toBeInTheDocument();
+    expect(footerCta(/Order 7/i)).toBeInTheDocument();
     expect(mockExecute).not.toHaveBeenCalled();
   });
 
@@ -690,7 +690,7 @@ describe('OrderDetailModalBody inventory treatment assist — INV-TREAT-01', () 
     // Nothing here may mutate: no execute, and no sourcing CTA for a null action.
     expect(
       within(footerRegion()).queryByRole('button', {
-        name: /Recheck inventory|Source/i,
+        name: /Recheck inventory|Open item|Order/i,
       })
     ).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Take action' })).not.toBeInTheDocument();
@@ -730,11 +730,11 @@ describe('OrderDetailModalBody inventory treatment assist — INV-TREAT-01', () 
 
     renderModal();
 
-    fireEvent.click(footerCta(/Source 4 units/i));
+    fireEvent.click(footerCta(/Order 4/i));
 
     // Existing routing/query pattern plus advisory treatmentKey provenance (OUTCOME-INV-01).
     expect(mockNavigate).toHaveBeenCalledWith(
-      '/suppliers-portal/sourcing?variantId=exact-blocked-variant&orderId=order-1&treatmentKey=source_remaining'
+      '/inventory?variant=exact-blocked-variant&orderId=order-1&treatmentKey=source_remaining'
     );
     expect(mockExecute).not.toHaveBeenCalled();
   });
@@ -796,20 +796,20 @@ describe('OrderDetailModalBody inventory treatment assist — INV-TREAT-01', () 
 
     // Each item keeps its own primary recommendation.
     expect(
-      within(footerRegion()).getByRole('button', { name: /Source 4 units/i })
+      within(footerRegion()).getByRole('button', { name: /Order 4/i })
     ).toBeInTheDocument();
     expect(
       within(footerRegion()).getByRole('button', { name: /Find a supplier/i })
     ).toBeInTheDocument();
 
-    fireEvent.click(footerCta(/Source 4 units/i));
+    fireEvent.click(footerCta(/Order 4/i));
     expect(mockNavigate).toHaveBeenLastCalledWith(
-      '/suppliers-portal/sourcing?variantId=variant-a&orderId=order-1&treatmentKey=source_remaining'
+      '/inventory?variant=variant-a&orderId=order-1&treatmentKey=source_remaining'
     );
 
     fireEvent.click(footerCta(/Find a supplier/i));
     expect(mockNavigate).toHaveBeenLastCalledWith(
-      '/suppliers-portal/sourcing?variantId=variant-b&orderId=order-1&treatmentKey=find_supplier'
+      '/inventory?variant=variant-b&orderId=order-1&treatmentKey=find_supplier'
     );
 
     expect(mockExecute).not.toHaveBeenCalled();
@@ -874,14 +874,14 @@ describe('OrderDetailModalBody inventory treatment assist — INV-TREAT-01', () 
 
     expect(within(footer).queryAllByRole('button')).toHaveLength(0);
 
-    expect(within(footer).queryByText(/Source 3 units/i)).not.toBeInTheDocument();
+    expect(within(footer).queryByText(/Order 3/i)).not.toBeInTheDocument();
     expect(within(footer).queryByText(/Review incoming stock/i)).not.toBeInTheDocument();
     expect(within(footer).queryByText(/Find a supplier/i)).not.toBeInTheDocument();
 
     expect(mockExecute).not.toHaveBeenCalled();
   });
 
-  it('INV-TREAT-UI-10 falls back to the existing constraint-driven "Source this item" route when no assist is present', () => {
+  it('INV-TREAT-UI-10 falls back to the existing constraint-driven "Open item" route when no assist is present', () => {
     // Order detail loaded, but the assist is absent — the additive feature must
     // not remove the safe behaviour INV-RED-06 already protects.
     setOrderDetail(null);
@@ -896,10 +896,10 @@ describe('OrderDetailModalBody inventory treatment assist — INV-TREAT-01', () 
 
     expect(screen.queryByTestId('inv-assist-item-variant-a')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Source this item' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open item' }));
 
     expect(mockNavigate).toHaveBeenCalledWith(
-      '/suppliers-portal/sourcing?variantId=variant-a&orderId=order-1'
+      '/inventory?variant=variant-a&orderId=order-1'
     );
     expect(mockExecute).not.toHaveBeenCalled();
   });
@@ -944,18 +944,18 @@ describe('OrderDetailModalBody inventory treatment assist — INV-TREAT-01', () 
     // Assist is enrichment only: stale variant-a cannot create blocker/action truth.
     expect(screen.queryByTestId('inv-assist-item-variant-a')).not.toBeInTheDocument();
     expect(
-      within(footerRegion()).queryByRole('button', { name: /Source 4 units/i })
+      within(footerRegion()).queryByRole('button', { name: /Order 4/i })
     ).not.toBeInTheDocument();
 
     // The real active target still receives the safe per-variant fallback.
     const fallback = within(footerRegion()).getByRole('button', {
-      name: 'Source this item',
+      name: 'Open item',
     });
 
     fireEvent.click(fallback);
 
     expect(mockNavigate).toHaveBeenCalledWith(
-      '/suppliers-portal/sourcing?variantId=variant-b&orderId=order-1'
+      '/inventory?variant=variant-b&orderId=order-1'
     );
     expect(mockExecute).not.toHaveBeenCalled();
   });
@@ -972,13 +972,13 @@ describe('STOCK-SUPPLY-01 D3 — cancelled subject sourcing actions', () => {
     });
   });
 
-  it('does not offer the Source this item fallback on a confirmed cancelled order', () => {
+  it('does not offer the Open item fallback on a confirmed cancelled order', () => {
     mockUseOrderDetail.mockReturnValue({
       data: { ...orderDetail(null), fulfillment: { status: 'cancelled' } },
       isLoading: false,
     });
     renderModal();
-    expect(screen.queryByRole('button', { name: 'Source this item' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open item' })).not.toBeInTheDocument();
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(mockExecute).not.toHaveBeenCalled();
   });
@@ -995,8 +995,8 @@ describe('STOCK-SUPPLY-01 D3 — cancelled subject sourcing actions', () => {
       isLoading: false,
     });
     renderModal();
-    expect(screen.queryByRole('button', { name: /Source 7 units/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Source this item' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Order 7/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open item' })).not.toBeInTheDocument();
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(mockExecute).not.toHaveBeenCalled();
   });
@@ -1007,8 +1007,8 @@ describe('STOCK-SUPPLY-01 D3 — cancelled subject sourcing actions', () => {
       isLoading: false,
     });
     renderModal();
-    fireEvent.click(screen.getByRole('button', { name: 'Source this item' }));
-    expect(mockNavigate).toHaveBeenCalledWith('/suppliers-portal/sourcing?variantId=variant-a&orderId=order-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Open item' }));
+    expect(mockNavigate).toHaveBeenCalledWith('/inventory?variant=variant-a&orderId=order-1');
     expect(mockExecute).not.toHaveBeenCalled();
   });
 });

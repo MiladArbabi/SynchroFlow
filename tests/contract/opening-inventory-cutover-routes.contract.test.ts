@@ -64,6 +64,8 @@ describe('GRILL-03G — opening inventory cutover routes', () => {
       "requireCapability('inventory.core')",
       "requireCapability('warehouse.operations')",
       `requireAction('${action}')`,
+      // PLAN-ACCESS-01 B4: starting a count is new work and needs a work seat.
+      ...(p === '/opening-inventory/start' ? ['requireWorkSeat()'] : []),
       handler,
     ]);
   });

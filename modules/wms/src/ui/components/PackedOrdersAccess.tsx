@@ -498,10 +498,13 @@ export default function PackedOrdersAccess({
       <Box
         component="button"
         type="button"
+        aria-haspopup="dialog"
+        aria-label="Packed orders · Reprint invoice"
         onClick={() => { setOpen(true); void load(); }}
-        sx={{ border: 0, bgcolor: 'transparent', color: 'var(--accent-text)', font: 'inherit', fontSize: 12, fontWeight: 600, p: 0, mb: 1, cursor: 'pointer', alignSelf: 'flex-start' }}
+        sx={{ minHeight: 44, border: '1px solid', borderStyle: 'solid', borderColor: 'var(--rule-2)', borderRadius: '6px', bgcolor: 'var(--surface)', color: 'var(--ink)', font: 'inherit', fontSize: 13, fontWeight: 600, px: 1.5, py: 0.5, cursor: 'pointer', alignSelf: 'flex-start',
+          '&:hover': { bgcolor: 'var(--bg-2)' }, '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: 2 } }}
       >
-        Packed orders · Reprint invoice
+        Packed orders
       </Box>
       <Dialog open={open} onClose={close} fullWidth maxWidth="sm" aria-labelledby="packed-orders-title">
         <DialogTitle id="packed-orders-title">Packed orders</DialogTitle>

@@ -151,7 +151,7 @@ Required a related fix: `operator_audit_log.operator_id` (migration 0010) and `W
 |---|---|
 | `resellable` | `createStowTask()` called directly — inventory restored once stow completes |
 | `repackable` | Requires the configured `shop_wms_settings.problem_bin_location`, then inserts into `problem_center_tasks` (`source: 'returns'`, `exception_type: 'repackaging_required'`). If the setting is missing, the transaction fails closed instead of generating a synthetic problem-bin location. |
-| `damaged` / `unsellable` | Job → `awaiting_decision`; alert fires for owner |
+| `damaged` / `unsellable` | Job → `awaiting_decision`; alert fires for owner. Listed for the decision with or without a refund (PLAN-ACCESS-01 B3) |
 
 | Shortfall (received < refunded qty) | Inserts `problem_center_tasks` row, `exception_type: 'return_shortfall'` — second direct Returns → Product Issues code link |
 

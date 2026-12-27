@@ -43,10 +43,10 @@ function inventoryNavChildren() {
 }
 
 describe('GH-1208 Inventory destination contract', () => {
-  it('module tabs retain Intelligence, expose canonical Items and retire legacy target destinations', () => {
+  it('module tabs show Stock and Items and retire legacy target destinations', () => {
     const labels = INVENTORY_MODULE_TABS.map(({ label }) => label);
     const paths = INVENTORY_MODULE_TABS.map(({ path }) => path);
-    expect(labels).toContain('Intelligence');
+    expect(labels).toEqual(['Stock', 'Items']);
     expect(INVENTORY_MODULE_TABS).toEqual(expect.arrayContaining([
       expect.objectContaining({ label: 'Items', path: '/inventory/items' }),
     ]));
@@ -58,11 +58,11 @@ describe('GH-1208 Inventory destination contract', () => {
     expect(paths).not.toContain('/inventory/data-quality');
   });
 
-  it('Inventory sidenav retains Intelligence, exposes canonical Items and retires legacy target destinations', () => {
+  it('Inventory sidenav shows Stock and Items and retires legacy target destinations', () => {
     const children = inventoryNavChildren();
     const labels = children.map(({ label }) => label);
     const paths = children.map(({ path }) => path);
-    expect(labels).toContain('Intelligence');
+    expect(labels).toEqual(['Stock', 'Items']);
     expect(children).toEqual(expect.arrayContaining([
       expect.objectContaining({ label: 'Items', path: '/inventory/items' }),
     ]));

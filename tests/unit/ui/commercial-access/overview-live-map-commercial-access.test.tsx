@@ -32,6 +32,7 @@ const mockUseOccupancy = jest.fn();
 const mockUseIdleAlerts = jest.fn();
 const mockUseProblemCenter = jest.fn();
 const mockUseOrderPool = jest.fn();
+const mockUseConstrainedOrders = jest.fn();
 const mockEmit = jest.fn();
 
 // Exposes the props the production page cannot be observed through
@@ -45,6 +46,7 @@ const mockOverviewModuleFT2 = jest.fn((props: Record<string, unknown>) => (
 ));
 
 // UX-C15 harness: the map product-inspection seam is inert here.
+jest.mock('pages/wms/useLocationCountWork', () => ({ useLocationCountWork: () => ({}) }));
 jest.mock('components/OpsConsole/useMapProductInspection', () => ({
   useMapProductInspection: () => ({ inspectVariant: jest.fn(), thumbnails: {}, modal: null }),
 }));
@@ -63,8 +65,13 @@ jest.mock('@lasyncro/overview', () => ({
 jest.mock('@lasyncro/shared/ui', () => ({
   ProductSearchField: require('../../../../modules/shared/src/ui/ProductSearchField').ProductSearchField,
   FilterChipGroup: require('../../../../modules/shared/src/ui/FilterChipGroup').FilterChipGroup,
-  IsometricCanvas: ({ zones }: { zones: Array<{ location_code: string }> }) => (
-    <div data-testid={zones[0]?.location_code === 'PREVIEW' ? 'synthetic-map' : 'live-map'} />
+  // The stand-in offers the layer controls of the legend it is given; the real canvas draws them itself.
+  IsometricCanvas: ({ zones, legend = [] }: { zones: Array<{ location_code: string }>; legend?: Array<{ label: string; shown?: boolean; onToggle?: () => void }> }) => (
+    <div data-testid={zones[0]?.location_code === 'PREVIEW' ? 'synthetic-map' : 'live-map'}>
+      {legend.filter(item => item.onToggle).map(item => (
+        <button key={item.label} type="button" aria-pressed={item.shown} onClick={item.onToggle}>{item.label}</button>
+      ))}
+    </div>
   ),
 }));
 
@@ -155,6 +162,15 @@ jest.mock('pages/floor-planning/useWarehouseGrid', () => ({
     isLoading: false,
     isError: false,
   }); },
+}));
+
+// MAP-01 B3: the enabled option is captured, so gated tenants provably never ask for blocked orders.
+jest.mock('pages/orders/useConstrainedOrders', () => ({
+  ...jest.requireActual('pages/orders/useConstrainedOrders'),
+  useConstrainedOrders: (options?: { enabled?: boolean }) => {
+    mockUseConstrainedOrders(options?.enabled);
+    return { data: { data: [], pagination: { page: 1, limit: 100 } }, isLoading: false, isError: false };
+  },
 }));
 
 jest.mock('pages/wms/useOrderPool', () => ({
@@ -295,6 +311,7 @@ describe('OVLM-A — canonical overview.live_map DENY wins over a permissive leg
     expect(mockUseIdleAlerts).not.toHaveBeenCalled();
     expect(mockUseProblemCenter).toHaveBeenLastCalledWith(false);
     expect(mockUseOrderPool).toHaveBeenLastCalledWith(false);
+    expect(mockUseConstrainedOrders).toHaveBeenLastCalledWith(false);
   });
 
   it('legacy tier scale, canonical DENY — same authority requirement', () => {
@@ -314,6 +331,7 @@ describe('OVLM-A — canonical overview.live_map DENY wins over a permissive leg
     expect(mockUseIdleAlerts).not.toHaveBeenCalled();
     expect(mockUseProblemCenter).toHaveBeenLastCalledWith(false);
     expect(mockUseOrderPool).toHaveBeenLastCalledWith(false);
+    expect(mockUseConstrainedOrders).toHaveBeenLastCalledWith(false);
   });
 
   it('GREEN CONTROL: Pulse and Decisions continuity survive a commercial denial', () => {
@@ -345,6 +363,7 @@ describe('OVLM-B — canonical overview.live_map ALLOW wins over a restrictive l
     expect(mockUseIdleAlerts).not.toHaveBeenCalled();
     expect(mockUseProblemCenter).toHaveBeenLastCalledWith(true);
     expect(mockUseOrderPool).toHaveBeenLastCalledWith(true);
+    expect(mockUseConstrainedOrders).toHaveBeenLastCalledWith(true);
   });
 
   it('legacy tier core, canonical ALLOW — same authority requirement', () => {
@@ -361,6 +380,7 @@ describe('OVLM-B — canonical overview.live_map ALLOW wins over a restrictive l
     expect(mockUseIdleAlerts).not.toHaveBeenCalled();
     expect(mockUseProblemCenter).toHaveBeenLastCalledWith(true);
     expect(mockUseOrderPool).toHaveBeenLastCalledWith(true);
+    expect(mockUseConstrainedOrders).toHaveBeenLastCalledWith(true);
   });
 });
 
@@ -446,6 +466,7 @@ describe('W6 availability — consolidated Overview', () => {
       mockUseWmsLiveActivity,
       mockUseProblemCenter,
       mockUseOrderPool,
+      mockUseConstrainedOrders,
     ]) {
       expect(hook).toHaveBeenLastCalledWith(false);
       expect(hook).not.toHaveBeenCalledWith(true);
@@ -490,6 +511,7 @@ describe('W6 availability — consolidated Overview', () => {
 
     expect(mockUseWmsLiveActivity).toHaveBeenLastCalledWith(true);
     expect(mockUseOrderPool).toHaveBeenLastCalledWith(true);
+    expect(mockUseConstrainedOrders).toHaveBeenLastCalledWith(true);
     expect(mockUseOccupancy).toHaveBeenLastCalledWith(false);
   });
 
@@ -524,10 +546,12 @@ describe('W6 availability — consolidated Overview', () => {
     expect(screen.queryByText('Map your warehouse')).toBeNull();
     expect(mockUseOccupancy).toHaveBeenLastCalledWith(true);
 
-    for (const name of ['Stock', 'Operations', 'Layout', 'Needs attention']) {
+    // One map: every layer is available and on, and hiding one never takes the map away.
+    for (const name of ['Stock recorded', 'Action required', 'In progress']) {
       const button = screen.getByRole('button', { name, exact: true });
-      fireEvent.click(button);
       expect(button).toHaveAttribute('aria-pressed', 'true');
+      fireEvent.click(button);
+      expect(button).toHaveAttribute('aria-pressed', 'false');
       expect(screen.getByTestId('live-map')).toBeVisible();
     }
   });

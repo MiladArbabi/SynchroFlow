@@ -66,8 +66,8 @@ export const TrialCountdownChip: React.FC = () => {
     : `${daysRemaining} days left`;
 
   const tooltip = daysRemaining === 0
-    ? 'Your trial has ended. Upgrade to keep access.'
-    : `Growth trial ends in ${daysRemaining} day${daysRemaining === 1 ? '' : 's'}. Click to upgrade.`;
+    ? 'Your trial has ended. You are on the free Basic plan.'
+    : `Growth trial ends in ${daysRemaining} day${daysRemaining === 1 ? '' : 's'}. See your plan and dates.`;
 
   return (
     <Tooltip title={tooltip} placement="bottom">

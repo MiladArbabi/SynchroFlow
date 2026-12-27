@@ -16,13 +16,13 @@ describe('MARKETING-P1: buyer-facing messaging agrees with product contracts', (
     expect(policy).not.toContain('This data is not linked to personally identifiable information')
   })
 
-  test('terms reflect actual Shopify write scopes and free Starter availability', () => {
+  test('terms reflect actual Shopify write scopes and free Basic availability', () => {
     const terms = source('apps/marketing/app/terms/page.tsx')
     const scopes = source('apps/backend/src/services/shopify/shopifyScopes.ts')
     expect(scopes).toContain("'write_inventory'")
     expect(scopes).toContain("'write_fulfillments'")
     expect(terms).toContain('writing inventory and fulfillment updates')
-    expect(terms).toContain('free Starter tier')
+    expect(terms).toContain('free Basic tier')
     expect(terms).not.toContain('read-only mode by default')
     expect(terms).not.toContain('requests read-only access')
     expect(terms).not.toContain('After the trial, continued use requires a paid subscription')

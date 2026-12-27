@@ -164,10 +164,10 @@ describe('STOW-UX-01 — no Stow path reaches restricted floor endpoints', () =>
     expect(source).not.toMatch(/useFloorPlanning|useWarehouseGridOccupancy|grid\/occupancy|floor-planning\/layout/);
   });
 
-  it('the backend contract this relies on is still warehouse.operations + wms:read on /grid only', () => {
+  it('the backend contract this relies on is still map geometry + wms:read on /grid only', () => {
     const routes = read('apps/backend/src/api/floor-planning/floor-planning.routes.ts');
     const grid = routes.match(/'\/grid',[\s\S]*?httpGetGrid\n/)?.[0] ?? '';
-    expect(grid).toMatch(/requireCapability\('warehouse\.operations'\)/);
+    expect(grid).toMatch(/requireCapability\('warehouse\.floor_map'\)/);
     expect(grid).toMatch(/requireAction\('wms:read'\)/);
     const occupancy = routes.match(/'\/grid\/occupancy',[\s\S]*?httpGetBinOccupancy\n/)?.[0] ?? '';
     expect(occupancy).toMatch(/requireCapability\('warehouse\.floor_planning'\)/);

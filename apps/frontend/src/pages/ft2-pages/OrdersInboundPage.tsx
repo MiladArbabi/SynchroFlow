@@ -377,7 +377,7 @@ const activeJobs = receiveJobs.filter(
               Inbound
             </Typography>
             <Typography sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-3)' }}>
-              {poLoading ? '—' : `${pulse.openPos} open POs · ${pulse.unitsExpected} units expected · ${pulse.arrivingSoon} arriving this week`}
+              {poLoading ? '—' : `${pulse.openPos} open purchase order${pulse.openPos === 1 ? '' : 's'} · ${pulse.unitsExpected} units expected · ${pulse.arrivingSoon} arriving this week`}
             </Typography>
           </Box>
           <Box onClick={() => navigate('/suppliers-portal')} sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, px: 1.5, py: 0.875, borderRadius: '6px', bgcolor: 'var(--accent)', cursor: 'pointer', fontSize: 12, fontWeight: 600, color: 'var(--accent-ink)', '&:hover': { opacity: 0.88 } }}>
@@ -427,7 +427,7 @@ const activeJobs = receiveJobs.filter(
                   Receiving health
                 </Typography>
                 <PulseRow label="At risk" value={atRiskCents > 0 ? fmtMoney(atRiskCents) : '$0'} valueColor={atRiskCents > 0 ? 'var(--critical-text)' : undefined} sub="value in critical POs" />
-                <PulseRow label="Open POs" value={String(pulse.openPos)} />
+                <PulseRow label="Open purchase orders" value={String(pulse.openPos)} />
                 <PulseRow label="Units expected" value={String(pulse.unitsExpected)} />
                 <PulseRow label="Arriving this week" value={String(pulse.arrivingSoon)} valueColor={pulse.arrivingSoon > 0 ? 'var(--warning-text)' : undefined} />
                 <PulseRow label="Short / rejected" value={String(pulse.rejected)} valueColor={pulse.rejected > 0 ? 'var(--critical-text)' : undefined} />

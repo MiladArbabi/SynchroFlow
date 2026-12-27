@@ -1,6 +1,7 @@
 import type { Knex } from 'knex';
 import type { PhoneContext } from '@lasyncro/backend-core/services/phone-session.service.js';
 import { writeAuditLog } from '../audit/operatorAudit.service.js';
+import { assertAssigneeHasSeat, assertMayStartWork } from '../billing/workSeat.service.js';
 import { isActionAllowed } from '../permissions/permissionCache.service.js';
 import { releaseTaskDevice, TASK_DEVICE_STATUS, taskDeviceRefusal } from '../phone/taskDeviceLock.service.js';
 
@@ -421,6 +422,7 @@ export async function claimPickBatch(
     // C003 (REVIEW-001 L1): a new claimer must be able to claim AND scan Pick
     // work — the same eligibility contract as takeover and assignment.
     await assertPickOperatorEligible(trx, shopId, userId);
+    await assertMayStartWork(trx, shopId, userId);
     if (batch.assigned_operator_id !== null && batch.assigned_operator_id !== userId) {
       const threshold = await resolvePickRecoveryThresholdMinutes(trx, shopId, batchId);
       if (!assignmentExpired(batch, threshold)) {
@@ -473,6 +475,7 @@ export async function claimPickBatch(
   if (batch.status === 'picking' && batch.picked_by !== null) {
     // Idle takeover by an eligible replacement.
     await assertPickOperatorEligible(trx, shopId, userId);
+    await assertMayStartWork(trx, shopId, userId);
     const threshold = await resolvePickRecoveryThresholdMinutes(trx, shopId, batchId);
 
     const reservedForOther =
@@ -586,6 +589,7 @@ export async function assignPickBatch(
 
   const batch = await lockPickBatch(trx, shopId, batchId);
   if (!batch) throw new PickOwnershipError('PICK_BATCH_NOT_FOUND');
+  if (assigneeId !== null) await assertAssigneeHasSeat(trx, shopId, assigneeId);
 
   let threshold: number | null = null;
   if (batch.status === 'pending') {

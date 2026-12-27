@@ -84,6 +84,7 @@ const mockSystemQuery = jest.fn();
 jest.mock('@lasyncro/backend-core/db.js', () => {
   const db: any = (table: string) => mockBuilder(table);
   db.raw = (sql: string) => ({ __raw: sql });
+  db.fn = { now: () => new Date(0) };
   db.transaction = (cb: any) => cb(db);
   return { __esModule: true, default: db, systemQuery: mockSystemQuery };
 });

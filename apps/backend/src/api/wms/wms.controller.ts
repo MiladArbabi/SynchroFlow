@@ -202,6 +202,7 @@ import {
   assertRecoveryStowDestination,
   ReceiveRecoveryStowError,
 } from '../../services/wms/receiveHeldRecoveryStow.service.js';
+import { orderPoolRankingSql } from '../../services/orders/orderPoolEligibility.js';
 import { revalidateOrdersForReceivedVariants } from '../../services/wms/receiveJob.service.js';
 import {
   raisePackDecisionRequest,
@@ -225,7 +226,6 @@ import {
   OverageBillingUnavailableError,
   PACK_ORDER_CANCELLED,
   PACK_ORDER_FULFILLMENT_STATUS_MISSING,
-  ShippedOrderCapReachedError,
 } from '../../services/billing/packOrderMetering.service.js';
 import { dispatchNotification } from '../../services/notifications/notificationDispatch.service.js';
 import {
@@ -257,6 +257,7 @@ import {
   resolvePickRecoveryThresholdMinutes,
   type PickNotificationIntent,
 } from '../../services/wms/pickAssignment.service.js';
+import { assertAssigneeHasSeat, assertMayStartWork, respondWorkSeatError } from '../../services/billing/workSeat.service.js';
 import { finishOnPhone, refusedOtherTask, TASK_DEVICE_STATUS, taskDeviceRefusal } from '../../services/phone/taskDeviceLock.service.js';
 import { presentTotal } from '../../services/shopify/shopifyOrderFinancials.service.js';
 
@@ -831,12 +832,14 @@ export const httpReleaseBatch = async (req: Request, res: Response) => {
     const { assigned_operator_id, assigned_packer_id, priority_order_ids, exclusive } = req.body ?? {};
     const result = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+      await assertMayStartWork(trx, shopId, userId);
       // SF-PICK-ASSIGN-01 — a release-time Pick assignee must be an active
       // member of this shop who may claim and scan Pick work.
       const pickAssignee =
         assigned_operator_id == null
           ? null
           : await assertPickOperatorEligible(trx, shopId, assigned_operator_id);
+      for (const id of [pickAssignee, assigned_packer_id]) if (id != null) await assertAssigneeHasSeat(trx, shopId, Number(id));
       const released = await releaseBatch(
         trx,
         shopId,
@@ -857,6 +860,9 @@ export const httpReleaseBatch = async (req: Request, res: Response) => {
       return res.status(200).json({ message: 'No eligible orders available for batching' });
     }
 
+    // Nothing started (for example, no free orders left): no batch to audit.
+    if (!result.pick_batch_id) return res.status(201).json(result);
+
     // T1 — onboarding activation audit: first batch released.
     //    — tenant context required for RLS on activation_audit_events.
     // Fire-and-forget — audit failure must never block the batch release.
@@ -874,6 +880,7 @@ export const httpReleaseBatch = async (req: Request, res: Response) => {
 
     return res.status(201).json(result);
   } catch (error) {
+    if (respondWorkSeatError(res, error)) return res;
     if (error instanceof PickOwnershipError) return respondPickOwnershipError(res, error);
     // SHOP-REVIEW-RELEASE-SYSTEM-08 (R14): a genuine concurrent inventory race —
     // pre-check was satisfiable, but FOR UPDATE-locked stock was no longer
@@ -1030,6 +1037,7 @@ export const httpClaimBatch = async (req: Request, res: Response) => {
     const { notifications: _notifications, ...body } = claimed;
     return res.status(200).json(body);
   } catch (error) {
+    if (respondWorkSeatError(res, error)) return res;
     if (error instanceof PickOwnershipError) return respondPickOwnershipError(res, error);
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error('[WMS_BATCH_CLAIM_FAILED]', { shopId, userId, batchId, error: message });
@@ -1221,6 +1229,7 @@ export const httpAssignPickBatch = async (req: Request, res: Response) => {
     const { notifications: _notifications, ...batch } = result;
     return res.status(200).json({ batch });
   } catch (error) {
+    if (respondWorkSeatError(res, error)) return res;
     if (error instanceof PickOwnershipError) return respondPickOwnershipError(res, error);
     console.error('[WMS_PICK_ASSIGN_FAILED]', {
       shopId, userId, batchId, error: error instanceof Error ? error.message : error,
@@ -1723,6 +1732,7 @@ export const httpOpenPackOrder = async (req: Request, res: Response) => {
       pack_session: toPackSessionView(result.started.session),
     });
   } catch (error) {
+    if (respondWorkSeatError(res, error)) return res;
     if (respondPackRetryableConflict(res, error)) return res;
     if (error instanceof PackSessionError) return respondPackSessionError(res, error, { shopId, orderId });
     const message = getErrorMessage(error);
@@ -1807,6 +1817,7 @@ export const httpTakeOverPackOrder = async (req: Request, res: Response) => {
       basis: result.basis,
     });
   } catch (error) {
+    if (respondWorkSeatError(res, error)) return res;
     if (respondPackRetryableConflict(res, error)) return res;
     if (error instanceof PackSessionError) return respondPackSessionError(res, error, { shopId, orderId });
     const message = getErrorMessage(error);
@@ -1835,6 +1846,7 @@ export const httpAuthorizePackTakeover = async (req: Request, res: Response) => 
     dispatchPackSessionNotifications(shopId, result.notifications);
     return res.status(200).json({ pack_session: toPackSessionView(result.session) });
   } catch (error) {
+    if (respondWorkSeatError(res, error)) return res;
     if (respondPackRetryableConflict(res, error)) return res;
     if (error instanceof PackSessionError) return respondPackSessionError(res, error, { shopId, orderId });
     const message = getErrorMessage(error);
@@ -2228,20 +2240,6 @@ export const httpGetReadyToPack = async (req: Request, res: Response) => {
  * transaction has already rolled back (no scan, Pack, unit or usage effect).
  */
 function mapPackCommercialError(error: unknown): { status: number; body: Record<string, unknown> } | null {
-  if (error instanceof ShippedOrderCapReachedError) {
-    return {
-      status: 403,
-      body: {
-        error: 'SHIPPED_ORDER_CAP_REACHED',
-        message: 'Your plan does not include warehouse-processed orders. Upgrade to continue fulfilling orders.',
-        current: error.details.current,
-        orders: error.details.orders,
-        limit: error.details.limit,
-        tier: error.details.tier,
-        ppo_available: error.details.ppoAvailable,
-      },
-    };
-  }
   if (error instanceof OverageBillingUnavailableError) {
     return {
       status: 409,
@@ -2990,6 +2988,7 @@ export const httpPackFreeScan = async (req: Request, res: Response) => {
       dispatchPackCommitEffects(shopId, commitEffects);
       return res.status(200).json(result);
     } catch (error) {
+      if (respondWorkSeatError(res, error)) return res;
       if (respondPackRetryableConflict(res, error)) return res;
       if (error instanceof PackSessionError) {
         return respondPackSessionError(res, error,
@@ -3607,6 +3606,7 @@ export const httpAssignStowTask = async (req: Request, res: Response) => {
 
     return res.status(200).json({ stow_task: task });
   } catch (error: any) {
+    if (respondWorkSeatError(res, error)) return res;
     const message = error instanceof Error ? error.message : 'Unknown error';
     if (error?.statusCode === 400 || message.includes('INVALID_STOW_ASSIGNEE')) {
       return res.status(400).json({ error: 'INVALID_STOW_ASSIGNEE' });
@@ -3859,6 +3859,7 @@ export const httpClaimStowTask = async (req: Request, res: Response) => {
 
     return res.status(200).json({ stow_task_id: taskId, status: 'in_progress' });
   } catch (error) {
+    if (respondWorkSeatError(res, error)) return res;
     const message = error instanceof Error ? error.message : 'Unknown error';
     if (message.includes('not found')) return res.status(404).json({ error: 'Stow task not found' });
     if (message.includes('already claimed')) return res.status(409).json({ error: 'Stow task already claimed' });
@@ -6240,7 +6241,7 @@ export const httpGetOrderPool = async (req: Request, res: Response) => {
         // Shopify order (unresolved intake exception) is not fully executable —
         // fail closed. Same shared predicate as eligibleOrders / the FILTER below.
         .whereRaw(NO_ACTIVE_INTAKE_EXCEPTION_SQL)
-        .orderByRaw(`ofs.is_priority_flagged DESC, ${currentSla.rank} DESC, o.order_created_at ASC, o.lasyncro_order_id ASC`)
+        .orderByRaw(orderPoolRankingSql(slaSettings?.fulfillment_sla_hours))
         .select(
           'o.lasyncro_order_id',
           'eim.external_order_id', 'eim.external_order_name',

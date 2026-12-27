@@ -37,7 +37,7 @@ import { createTenantShop } from '@lasyncro/backend-core/services/pre-tenant.ser
 import { issueTestToken } from '../../unit/helpers/auth';
 
 const app = createApp();
-const now = new Date('2026-09-03T12:00:00.000Z');
+const now = new Date(Date.now() - 3_600_000);
 
 const SOURCING_PATH = '/api/v1/suppliers/sourcing-recommendations';
 
@@ -201,7 +201,7 @@ async function createFixture(): Promise<Fixture> {
 
     await trx('shop_subscriptions').insert({
       shop_id: shopId,
-      tier: 'core',
+      tier: 'growth',
       allow_overage: true,
       billing_provider: 'stripe',
       stripe_customer_id: null,

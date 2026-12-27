@@ -8,6 +8,7 @@
  * While a review is open its units are WITHHELD: an ordinary reservation in the ledger, owned by the review, keeps
  * them from being offered as available. Settling the review releases it.
  */
+import { enqueueShopSnapshotJob } from '../shop-snapshot/enqueueShopSnapshotJob.js';
 import type { Knex } from 'knex';
 import { randomUUID } from 'crypto';
 
@@ -293,6 +294,8 @@ export async function releaseReviewedStock(trx: Knex.Transaction, shopId: number
       shopId, conflictId, variantId: row.lasyncro_variant_id, locationCode: row.location_code, quantity: -Number(row.quantity),
     });
   }
+  // The units can be picked again: waiting orders are checked by the shop job.
+  if ((held as any[]).some((row) => Number(row.quantity) > 0)) await enqueueShopSnapshotJob(trx, shopId);
 }
 
 /** Units reviews withhold at one bin: part of its reserved quantity, but nobody is picking them. */

@@ -7,6 +7,7 @@ import { materializeAmendmentRevenueVariants }
   from '../../workers/reconciliation/revenue-units.writer.js';
 
 import type { Knex } from 'knex';
+import { enterPoolOrWait, readPoolPlace } from '../wms/blockedOrderRecovery.service.js';
 import {
   planShopifyOrderAmendment,
   planShopifyAmendmentFinancials,
@@ -198,6 +199,7 @@ export async function reconcileShopifyOrderAmendment({
   const currentTotals = readCurrentOrderTotals(snapshot);
 
   const { stored, excluded, plan } = await planAmendment(source);
+  const place = await readPoolPlace(trx, shopId, orderId);
 
   const membership = await trx('pick_batch_orders')
     .where({ shop_id: shopId, lasyncro_order_id: orderId })
@@ -281,6 +283,8 @@ export async function reconcileShopifyOrderAmendment({
     },
     materialize: stored,
   });
+  // Added units compete for stock like any other order; units it already had keep their place.
+  await enterPoolOrWait(trx, shopId, orderId, place);
 
   return { status: 'applied' as const, plan };
 }

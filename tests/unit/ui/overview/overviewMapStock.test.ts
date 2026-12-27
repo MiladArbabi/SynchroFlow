@@ -18,7 +18,7 @@ describe('Overview signed stock inspection', () => {
     const child = projectOverviewStock(zones, inspection, 'B', false).pulses.B;
     expect(child.table?.columns).toEqual(['Product', 'On hand', 'Available', 'Reserved']);
     expect(child.table?.rows[0]).toEqual(expect.objectContaining({label: 'Total', values: [-2, -3, 1]}));
-    expect(child.table?.rows).toContainEqual({label: 'Product · Variant · SKU child', values: [-2, -3, 1], tone: 'critical'});
+    expect(child.table?.rows).toContainEqual({label: 'Product · Variant · SKU child', variantId: 'child', values: [-2, -3, 1], tone: 'critical'});
     const parent = projectOverviewStock(zones, inspection, 'P', true).pulses.P;
     expect(parent.table?.rows).toEqual(expect.arrayContaining([
       expect.objectContaining({label: 'Total', values: [-2, -3, 1]}),
@@ -37,7 +37,9 @@ describe('Overview signed stock inspection', () => {
     expect(result.presentation.NEG.state).toBe('critical');
     expect(result.presentation.ZERO.state).toBe('neutral');
     expect(result.presentation.RESERVED.state).toBe('neutral');
-    expect(result.pulses.UNKNOWN).toBeUndefined();
+    // C5 (owner, 2026-12-25): unknown stock is inspectable, says so, and claims no quantity.
+    expect(result.pulses.UNKNOWN.rows).toEqual([{label: 'Stock', value: 'Unknown'}]);
+    expect(result.presentation.UNKNOWN).toBeUndefined();
     expect(result.pulses.NEG.rows).toEqual(expect.arrayContaining([{label: 'On hand', value: '-2 units'}]));
     expect(result.pulses.NEG.rows).toEqual(expect.arrayContaining([{label: 'Available', value: '-2 units'}]));
   });

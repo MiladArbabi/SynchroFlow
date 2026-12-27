@@ -29,6 +29,7 @@ import type {
   WmsStowTask,
   WmsStowConfirmResult,
 } from './WmsModuleFT2.js';
+import { seatRefusalMessage } from '../seatRefusal.js';
 import { StowPlacementUnconfirmedError, type PendingStowQuantity, type StowQuantityRecovery } from '../stowQuantityPendingRecovery.js';
 
 /**
@@ -252,6 +253,9 @@ function getStowOperatorError(
     context,
     error: technicalMessage,
   });
+
+  const noSeat = seatRefusalMessage(err);
+  if (noSeat) return noSeat;
 
   const reason = `${technicalMessage} ${typeof responseCode === 'string' ? responseCode : ''}`.toLowerCase();
 

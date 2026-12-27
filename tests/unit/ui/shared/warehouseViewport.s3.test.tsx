@@ -232,3 +232,57 @@ it('S3 correction: real editor panning changes framing and preserves zoom after 
   resize(600, 400);
   expect(screen.getByText('150%')).toBeInTheDocument();
 });
+
+describe('VC19: room beside the floor for the stages of the work', () => {
+  const zones = [{ ...root, width: 22, depth: 20 }];
+  const stage = (id: string, side: 'inbound' | 'outbound', rank: number, count: number): SyntheticStation => ({ id, label: id, side, rank, count, footprint: { tw: 1.8, td: 0.9 } });
+  const stages = (count: number) => [stage('pool', 'inbound', 1, count), stage('shipped', 'outbound', 1, count), stage('staged', 'outbound', 2, count)];
+  const view = (stations: SyntheticStation[]) => <IsometricCanvas zones={zones} stations={stations} reservedStations={stages(0)} fitPhysicalFloorFirst fitPadding={0.94} disablePan />;
+  it.each([false, true])('shows every stage whole, with the floor as large as that allows (mirrored: %s)', (mirrored) => {
+    const { container } = render(view(stages(60))); resize(870, 436);
+    if (mirrored) fireEvent.click(container.querySelector('[title="Switch to mirrored view"]')!);
+    const s = isoState(container), blocks = Array.from(container.querySelectorAll('[data-station] polygon')).flatMap(p => p.getAttribute('points')!.trim().split(/\s+/).map(q => Number(q.split(',')[0]) + s.x));
+    expect(blocks.length).toBeGreaterThan(0);
+    expect(Math.min(...blocks)).toBeGreaterThanOrEqual(0); expect(Math.max(...blocks)).toBeLessThanOrEqual(width);
+    // The floor itself is centred and fills the canvas in one direction.
+    expect(Math.abs(s.minX + s.x - (width - s.maxX - s.x))).toBeLessThan(width * 0.02);
+    expect(Math.max(s.span / width, (s.maxY - s.minY) / height)).toBeGreaterThan(0.8);
+    expectContained(container);
+  });
+  it('keeps the camera when the stages change with the view or the counts', () => {
+    const { container, rerender } = render(view([])); resize(870, 436);
+    const camera = () => container.querySelector('svg[width="100%"] g')!.getAttribute('transform'), before = camera(), span = isoState(container).span;
+    for (const next of [stages(1), stages(90), [stages(3)[0]], []]) { rerender(view(next)); expect([camera(), isoState(container).span]).toEqual([before, span]); }
+  });
+});
+
+describe('VC21: everything on the map has a place of its own, also in a low window', () => {
+  const zones = [{ ...root, width: 22, depth: 20 }, ...[0.4, 3, 6].flatMap(x => [1, 4, 7, 10, 13].map((y): WarehouseZone => ({ ...root, location_code: `PICK-${x}-${y}`, type: 'bin', zone_type: 'pick', parent_location_code: 'ROOT', position_x: x, position_y: y, width: 1.6, depth: 1, rack_levels: 3 })))];
+  const stage = (id: string, rank: number, label: string): [SyntheticStation, unknown] => [{ id, label, side: 'outbound', rank, count: 5, footprint: { tw: 1.8, td: 0.9 } },
+    { state: 'active', primaryBadge: { label }, reason: '', workLines: [], impactLines: [], showIdentityLabel: false }];
+  const stages = [stage('shipped', 1, '5 shipped'), stage('staged', 2, '2 awaiting pickup')];
+  it.each([[870, 651], [740, 471], [740, 391]])('a quantity never lies on the plate of a stage (%s by %s)', (w, h) => {
+    for (const code of zones.slice(1).map(z => z.location_code)) {
+      const { container, unmount } = render(<IsometricCanvas zones={zones} stations={stages.map(s => s[0])} reservedStations={stages.map(s => s[0])} fitPhysicalFloorFirst fitPadding={0.94} disablePan enableHoverFocus
+        workStateByLocation={{}} operationalPresentationByStation={Object.fromEntries(stages.map(([s, p]) => [s.id, p])) as never}
+        operationalPresentationByLocation={{ [code]: { state: 'active', primaryBadge: { label: '4 to stow' }, reason: '', workLines: [], impactLines: [] } } as never} />);
+      resize(w, h);
+      const boxes = Array.from(container.querySelectorAll('g[role="img"] > rect')).map(r => ['x', 'y', 'width', 'height'].map(a => Number(r.getAttribute(a))));
+      expect(boxes).toHaveLength(3);
+      for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) expect(a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]).toBe(false);
+      unmount();
+    }
+  });
+  it('a low map starts with the explanations folded and the layers in reach; a tall one shows both, and a choice is kept', () => {
+    localStorage.removeItem('lasyncro:map_legend');
+    const legend = [{ mark: 'attention' as const, label: 'Needs attention' }, { mark: 'stocked' as const, label: 'Stock recorded', shown: true, onToggle: () => {} }];
+    const { container } = render(<IsometricCanvas zones={zones} legend={legend} workStateByLocation={{ 'PICK-3-4': 'attention' }} enableHoverFocus />);
+    const explained = () => screen.queryByRole('list', { name: 'Map legend' }) !== null, layer = () => screen.getByRole('button', { name: 'Stock recorded' });
+    resize(870, 651); expect([explained(), layer().getAttribute('aria-pressed')]).toEqual([true, 'true']);
+    resize(740, 471); expect([explained(), layer().getAttribute('aria-pressed')]).toEqual([false, 'true']);
+    fireEvent.click(screen.getByRole('button', { name: 'Explanations' })); expect(explained()).toBe(true);
+    resize(740, 391); expect(explained()).toBe(true);
+    expect(container.querySelector('[data-map-legend]')).not.toBeNull();
+    localStorage.removeItem('lasyncro:map_legend');
+  });
+});

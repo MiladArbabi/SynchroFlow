@@ -57,7 +57,7 @@ describe('C6 — direct-route commercial parity', () => {
     expect(onlyNoOp).toBe(false);
   });
 
-  it('EXPECTED RED: A2B Warehouse, Purchasing, and Demand nav items are capability-driven', () => {
+  it('EXPECTED RED: A2B Warehouse, Purchasing, and Inventory nav items are capability-driven', () => {
     // P0-A1 delivers the registry (packages/commercial-policy: capabilities.ts +
     // catalog.ts). P0-A2B migrates only the named commercial surfaces; unrelated
     // navigation may retain legacy requiredModuleId / requiredTier fields.
@@ -72,7 +72,8 @@ describe('C6 — direct-route commercial parity', () => {
     const expected: Record<string, string> = {
       warehouse: 'warehouse.operations',
       'wms-operations': 'warehouse.operations',
-      'floor-planning': 'warehouse.floor_planning',
+      // PLAN-ACCESS-01: the page opens on every plan (read-only map on Basic).
+      'floor-planning': 'warehouse.floor_map',
       'wms-analytics': 'warehouse.analytics',
       // GH-1222: Problem Center BASE access is operational (warehouse.operations);
       // warehouse.problem_center gates Growth-only functions inside the page.
@@ -80,10 +81,7 @@ describe('C6 — direct-route commercial parity', () => {
       purchasing: 'purchasing.core',
       'open-pos': 'purchasing.core',
       suppliers: 'purchasing.core',
-      // P0-A3-5: Sourcing is Growth+ ADVANCED SOURCING — the stale
-      // purchasing.core row is retired here.
-      sourcing: 'purchasing.sourcing',
-      demand: 'demand.forecasting',
+      inventory: 'inventory.core',
     };
     const missing = Object.entries(expected).filter(([id, capabilityId]) =>
       !new RegExp(`id:\\s*'${id}'[\\s\\S]{0,400}?capabilityId:\\s*'${capabilityId.replace(/\./g, '\\.')}'`).test(nav),
@@ -94,8 +92,7 @@ describe('C6 — direct-route commercial parity', () => {
       const chunk = nav.split('registerNavItem(').find((part) => part.includes(`id: '${parentId}'`)) ?? '';
       expect(/requiredModuleId\s*:|requiredTier\s*:/.test(chunk)).toBe(false);
     }
-    const demand = nav.slice(nav.indexOf("{ id: 'demand'"), nav.indexOf('}', nav.indexOf("{ id: 'demand'")) + 1);
-    expect(/requiredModuleId\s*:|requiredTier\s*:/.test(demand)).toBe(false);
+    expect(nav).not.toMatch(/id:\s*'(demand|sourcing)'/);
   });
 });
 
@@ -211,7 +208,7 @@ describe('B10 — direct route subtrees carry the canonical commercial gate', ()
     { name: '/floor-planning/*',   page: FE('pages/ft2-pages/FloorPlanningPage.tsx'),  capabilityId: 'warehouse.floor_planning' },
     // GH-1222: the base Problem Center page is operational (warehouse.operations).
     { name: '/problem-center/*',   page: FE('pages/ft2-pages/ProblemCenterPage.tsx'),  capabilityId: 'warehouse.operations' },
-    { name: '/demand/*',           page: FE('pages/ft2-pages/DemandPage.tsx'),         capabilityId: 'demand.forecasting' },
+    { name: '/inventory/*',        page: FE('pages/ft2-pages/ProductsFT2Page.tsx'),    capabilityId: 'inventory.core' },
   ];
 
   it.each(CASES)('EXPECTED RED: $name route subtree is gated by capabilityId $capabilityId', ({ page, capabilityId }) => {
@@ -252,9 +249,14 @@ describe('B11 — Demand behaviour is preserved across the migration', () => {
     expect(decide('scale')).toBe(true);
   });
 
-  it('GREEN CONTROL: DemandPage still renders a commercial gate today (mechanism migrates, gate stays)', () => {
-    const src = read(FE('pages/ft2-pages/DemandPage.tsx'));
-    expect(/PlanGate|CommercialGate|UpgradePrompt|capabilityId/.test(src)).toBe(true);
+  it('legacy Demand links reach Stock, where only authorized users see forecast controls', () => {
+    expect(read(LIFECYCLE_ROUTE_HOST)).toContain('<Route path="/demand/*" element={<LegacyStockRedirect screen="replenishment" />}');
+    const redirect = read(FE('lifecycle/legacyStockAddress.tsx'));
+    expect(redirect).toContain("decide('demand.forecasting').allowed");
+    expect(redirect).toContain("canForecast ? 'reorder' : 'low'");
+    const page = read(FE('pages/ft2-pages/ProductsFT2Page.tsx'));
+    expect(page).toContain("forecast: canViewFinancials && decide('demand.forecasting').allowed");
+    expect(page).toContain('<StockWorkspace has={stockAccess}');
   });
 });
 
@@ -311,22 +313,10 @@ describe('B18 — unknown CapabilityId fails closed in the shared engine', () =>
 // ###########################################################################
 // PUR-C4 — DIRECT-URL PARITY FOR THE PURCHASING SPLIT (P0-A3-5)
 // ###########################################################################
-// /suppliers-portal and /suppliers-portal/suppliers resolve purchasing.core.
-// /suppliers-portal/sourcing resolves purchasing.sourcing.
-//
-// The load-bearing point: the SuppliersPortalPage subtree carries ONE outer
-// purchasing.core gate today, and every child route — including /sourcing —
-// inherits only that. Because purchasing.core and purchasing.sourcing are both
-// Growth+, the route element must still carry its own purchasing.sourcing
-// decision so the child remains explicit.
-
+// Both direct routes require purchasing.core. Only the optional planning
+// controls inside them require purchasing.sourcing and owner/admin access.
 const SUPPLIERS_PORTAL_PAGE_SRC = read(SUPPLIERS_PAGE);
 
-/**
- * The `<Route path="/sourcing" ... />` element and everything wrapping it
- * inside the page's <Routes> block, bounded to that block so a purchasing.
- * sourcing reference anywhere else in the file cannot satisfy the contract.
- */
 function routesBlock(): string {
   const start = SUPPLIERS_PORTAL_PAGE_SRC.indexOf('<Routes>');
   const end = SUPPLIERS_PORTAL_PAGE_SRC.indexOf('</Routes>');
@@ -338,43 +328,38 @@ describe('PUR-C4 — /suppliers-portal direct-URL capability resolution', () => 
     expect(/<CommercialGate\s+capabilityId="purchasing\.core"/.test(SUPPLIERS_PORTAL_PAGE_SRC)).toBe(true);
   });
 
-  it('GREEN CONTROL: the page registers the three ratified sub-routes', () => {
+  it('both purchasing routes use the gated view and legacy Sourcing redirects to Stock', () => {
     const block = routesBlock();
-    expect(block.length).toBeGreaterThan(0);
-    expect(/path="\/"/.test(block)).toBe(true);
-    expect(/path="\/suppliers"/.test(block)).toBe(true);
-    expect(/path="\/sourcing"/.test(block)).toBe(true);
+    expect(block).toContain('path="/" element={<>{purchasing(\'pos\')}');
+    expect(block).toContain('path="/suppliers" element={purchasing(\'suppliers\')}');
+    expect(block).not.toContain('path="/sourcing"');
+    expect(read(LIFECYCLE_ROUTE_HOST)).toContain('<Route path="/suppliers-portal/sourcing" element={<LegacyStockRedirect screen="sourcing" />}');
   });
 
-  it('EXPECTED RED: the /sourcing route element carries its own purchasing.sourcing gate', () => {
-    // A single outer purchasing.core gate is explicitly NOT sufficient
-    // evidence — the Growth-only decision must be expressed on the Sourcing
-    // route itself.
-    const block = routesBlock();
-    expect(/purchasing\.sourcing/.test(block)).toBe(true);
+  it('only the authorized branch passes planning and preference handlers', () => {
+    const view = SUPPLIERS_PORTAL_PAGE_SRC.split('const purchasing =')[1].split('return (')[0];
+    expect(view).toContain('return canManageReceiveAssignment ?');
+    expect(view).toContain('<CommercialGate capabilityId="purchasing.sourcing" fallback={basic}>');
+    expect(view).toContain('<SuppliersPortalModuleFT2 view={view} {...sharedProps} {...planning} />');
+    expect(view).toContain('const basic = <SuppliersPortalModuleFT2 view={view} {...sharedProps} />');
   });
 
-  it('EXPECTED RED: Sourcing direct navigation cannot be satisfied by purchasing.core alone', () => {
-    // Structural proof that the Sourcing element is gated by a DIFFERENT
-    // capability than its Core+ siblings: the segment of the routes block that
-    // contains path="/sourcing" must name purchasing.sourcing.
-    const block = routesBlock();
-    const idx = block.indexOf('path="/sourcing"');
-    expect(idx).toBeGreaterThan(-1);
-    // Bound to the Sourcing route's own JSX region (its wrapper + element).
-    const sourcingRegion = block.slice(Math.max(0, idx - 400), idx + 400);
-    expect(/purchasing\.sourcing/.test(sourcingRegion)).toBe(true);
+  it('Stock checks sourcing independently of forecast and inventory.core', () => {
+    const page = read(FE('pages/ft2-pages/ProductsFT2Page.tsx'));
+    expect(page).toContain("sourcing: canViewFinancials && decide('purchasing.sourcing').allowed");
+    expect(page).toContain('<StockWorkspace has={stockAccess}');
+    expect(page).toContain("role === 'owner' || role === 'admin'");
   });
 
-  it('GREEN CONTROL: canonical policy keeps both purchasing gates Growth+', () => {
+  it('GREEN CONTROL: purchasing is on every plan and Sourcing stays Growth+ (PLAN-ACCESS-01 B3)', () => {
     const decide = (cap: string, tier: 'starter' | 'core' | 'growth' | 'scale') =>
       (CP as any).evaluateAccess(
         (CP as any).CAPABILITY_REQUIREMENTS[cap],
         (CP as any).standardContextForTier(tier),
       ).allowed;
-    expect(decide('purchasing.core', 'core')).toBe(false);
-    expect(decide('purchasing.sourcing', 'core')).toBe(false);
-    expect(decide('purchasing.core', 'growth')).toBe(true);
-    expect(decide('purchasing.sourcing', 'growth')).toBe(true);
+    for (const tier of ['starter', 'core', 'growth', 'scale'] as const) {
+      expect(decide('purchasing.core', tier)).toBe(true);
+      expect(decide('purchasing.sourcing', tier)).toBe(tier === 'growth' || tier === 'scale');
+    }
   });
 });

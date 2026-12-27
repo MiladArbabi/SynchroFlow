@@ -81,6 +81,7 @@ export async function httpListReorderRequests(req: Request, res: Response) {
       result = await trx('reorder_requests as rr')
         .join('suppliers as s', 's.id', 'rr.supplier_id')
         .join('variants as v', 'v.lasyncro_variant_id', 'rr.lasyncro_variant_id')
+        .leftJoin('products as p', 'p.lasyncro_product_id', 'v.lasyncro_product_id')
         .where('rr.shop_id', shopId)
         .andWhere('rr.status', 'pending')
         .orderBy(['rr.supplier_id', 'rr.created_at'])
@@ -88,7 +89,7 @@ export async function httpListReorderRequests(req: Request, res: Response) {
           'rr.id', 'rr.lasyncro_variant_id', 'rr.supplier_id', 'rr.qty_requested',
           'rr.source', 'rr.created_at',
           's.name as supplier_name', 's.moq', 's.lead_time_days',
-          'v.sku', 'v.title'
+          'v.sku', 'v.title', 'p.title as product_title'
         );
     });
 
@@ -119,6 +120,7 @@ export async function httpListReorderRequests(req: Request, res: Response) {
         lasyncro_variant_id: row.lasyncro_variant_id,
         sku:                 row.sku,
         title:               row.title,
+        product_title:       row.product_title ?? null,
         qty_requested:       Number(row.qty_requested),
         source:              row.source,
         created_at:          row.created_at,
@@ -480,7 +482,7 @@ export async function httpConvertReorderRequests(req: Request, res: Response) {
       const belowMoq = moq !== null && totalQty < moq;
 
       if (belowMoq && override_moq !== true) {
-        gateFailure = `MOQ not met — ${totalQty}/${moq} units. Pass override_moq to order anyway`;
+        gateFailure = `Below the supplier minimum: ${totalQty} of ${moq} units. Confirm that you want to order below the minimum.`;
         return;
       }
 
@@ -517,7 +519,7 @@ export async function httpConvertReorderRequests(req: Request, res: Response) {
 
       // SRC-01a: an under-MOQ order is a decision, not an accident — record it
       // on the PO so the merchant and the supplier both see why.
-      const moqNote  = belowMoq ? `Below MOQ: ${totalQty}/${moq} units (override)` : null;
+      const moqNote  = belowMoq ? `Below the supplier minimum: ${totalQty} of ${moq} units` : null;
       const poNotes  = [moqNote, notes].filter(Boolean).join('\n') || null;
 
       // Create PO

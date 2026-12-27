@@ -52,3 +52,23 @@ describe('MON-REM-01B-2 — commercial overage continuity', () => {
     expect(src).not.toMatch(/tier\s*===\s*['"]scale['"]/);
   });
 });
+
+describe('D4 R6 — merchant wording while charging is dormant', () => {
+  it.each([
+    ['usage alerts', 'apps/backend/src/services/billing/billingUsageThreshold.service.ts'],
+    ['usage banner', 'apps/frontend/src/components/ShippedOrderCapBanner.tsx'],
+    ['top bar', 'apps/frontend/src/layouts/AppLayout/TopnavbarContent.tsx'],
+    ['Billing settings', 'apps/frontend/src/pages/account-settings/BillingSettings.tsx'],
+    ['pricing page', 'apps/marketing/components/pricing/PricingPlans.tsx'],
+    ['llms.txt', 'packages/landing-page/llms.txt'],
+    ['billing Help', 'apps/marketing/content/help/billing/manage-plan-usage-and-payments.mdx'],
+  ])('%s explains dormant charging', (_name, file) => {
+    const text = read(file).replace(/\s+/g, ' ');
+    expect(text).toContain('Additional orders are counted, but not charged.');
+    if (['pricing page', 'llms.txt', 'billing Help'].includes(_name)) {
+      expect(text).not.toMatch(/additional (processed )?orders? (is|are) (charged|billed)|\$0\.0[468] per additional/i);
+    } else {
+      expect(text).toMatch(/additional (processed )?orders are charged at/i);
+    }
+  });
+});

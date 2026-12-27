@@ -1,4 +1,3 @@
-import { EFFECTIVE_ORDER_DEMAND_SQL } from '../inventory/effectiveOrderDemand.js';
 import { Knex } from 'knex';
 
 /**
@@ -43,32 +42,6 @@ export const COMMITTED_INBOUND_PO_STATUSES = [
 ] as const;
 
 /**
- * Open demand = units ordered but not yet fulfilled, VARIANT-WIDE across every
- * order in the tenant. order_revenue_units enforces
- * fulfilled_quantity <= quantity (CHECK constraint), so a fully shipped line
- * contributes 0. Known fulfilled/cancelled orders never contribute, even
- * with stale quantities. Missing fulfillment status retains legacy demand.
- */
-export async function getVariantOpenDemandQty(
-  trx: Knex.Transaction,
-  shopId: number,
-  variantId: string
-): Promise<number> {
-  const row = await trx('order_revenue_units as oru')
-    .join('orders as o', 'o.lasyncro_order_id', 'oru.lasyncro_order_id')
-    .leftJoin('order_fulfillment_status as ofs', 'ofs.lasyncro_order_id', 'o.lasyncro_order_id')
-    .where(function () {
-      this.whereNull('ofs.status').orWhereNotIn('ofs.status', ['fulfilled', 'cancelled']);
-    })
-    .where('o.shop_id', shopId)
-    .andWhere('oru.lasyncro_variant_id', variantId)
-    .sum({ demand: trx.raw(EFFECTIVE_ORDER_DEMAND_SQL) })
-    .first();
-
-  return Number(row?.demand ?? 0);
-}
-
-/**
  * SRC-L3-07/08 — COMMITTED INBOUND.
  *
  * Aggregated in its own query, never joined onto demand or inventory: a
@@ -97,6 +70,26 @@ export async function getCommittedInboundQty(
     .first();
 
   return Number(row?.inbound ?? 0);
+}
+
+/**
+ * INV-04B: committed inbound per item, split the way Stock shows it. Both parts
+ * together are getCommittedInboundQty. `variantIds` absent reads the whole shop.
+ */
+export async function readInboundByStage(
+  trx: Knex.Transaction, shopId: number, variantIds?: string[],
+): Promise<Map<string, { arrived: number; onTheWay: number }>> {
+  const part = (condition: string) =>
+    `COALESCE(SUM(${pendingDeliveryQuantitySql()}) FILTER (WHERE ${condition}), 0)`;
+  const rows: Array<{ variant_id: string; arrived: string; on_the_way: string }> = await trx('purchase_order_line_items as poli')
+    .join('purchase_orders as po', 'po.id', 'poli.po_id')
+    .where('po.shop_id', shopId)
+    .whereIn('po.status', COMMITTED_INBOUND_PO_STATUSES as unknown as string[])
+    .modify((q) => { if (variantIds) q.whereIn('poli.lasyncro_variant_id', variantIds); })
+    .groupBy('poli.lasyncro_variant_id')
+    .select('poli.lasyncro_variant_id as variant_id', trx.raw(`${part("po.status = 'shipped'")} AS arrived,
+      ${part("po.status <> 'shipped'")} AS on_the_way`));
+  return new Map(rows.map((r) => [r.variant_id, { arrived: Number(r.arrived), onTheWay: Number(r.on_the_way) }]));
 }
 
 /**

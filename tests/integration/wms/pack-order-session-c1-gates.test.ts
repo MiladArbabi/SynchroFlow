@@ -137,11 +137,11 @@ const cancelCanonically = (shopId: number, orderId: string) => withTenant(shopId
 });
 
 describe('SF-PACK-B2-1-ORDER-SESSION IMPL-C1 — wiring gates', () => {
-  it('G1 (P2-1) — cancellation during Pack: absent from the queue, every session op and write refused, sibling unaffected', async () => {
+  // Physical cutoff (owner, 2026-12-07; #1346): the first committed Pack item scan, not the opened session.
+  it('G1 (P2-1) — cancellation after Pack opens, before the first item scan: absent from the queue, every session op and write refused, sibling unaffected', async () => {
     const g = await genericBatch(2);
     const [o0, o1] = g.orders;
     const a = await open(g, g.fx.A.token, o0);
-    const first = await productScan(g, g.fx.A.token, o0, 1, sid(a)); // partial evidence, still packing
     const queueBefore = { holder: await queueState(g.fx.A.token, o0), other: await queueState(g.fx.B.token, o0) };
     await ensureProblemBin(g.shopId);
     await cancelCanonically(g.shopId, o0);
@@ -161,14 +161,14 @@ describe('SF-PACK-B2-1-ORDER-SESSION IMPL-C1 — wiring gates', () => {
     };
     const sibling = await open(g, g.fx.B.token, o1);
     expect({
-      started: [a.status, first.status], queueBefore,
+      started: a.status, queueBefore,
       queueAfter: { holder: await queueState(g.fx.A.token, o0), other: await queueState(g.fx.B.token, o0) },
       attempts, wroteNothing: await writes(g),
       orphanKept: (await sessionRows(g, o0)).map((s: any) => `${s.generation}:${s.status}`),
       sibling: { status: sibling.status, generation: sibling.body?.pack_session?.generation },
       siblingQueue: await queueState(g.fx.B.token, o1),
     }).toEqual({
-      started: [200, 201], queueBefore: { holder: 'mine', other: 'held_by_other' },
+      started: 200, queueBefore: { holder: 'mine', other: 'held_by_other' },
       queueAfter: { holder: 'ABSENT', other: 'ABSENT' },
       attempts: {
         reopenByHolder: NOT_STARTABLE, openByOther: NOT_STARTABLE, takeover: NOT_STARTABLE, authorize: NOT_STARTABLE,
@@ -183,6 +183,20 @@ describe('SF-PACK-B2-1-ORDER-SESSION IMPL-C1 — wiring gates', () => {
       expect(status).toBeGreaterThanOrEqual(400);
       expect(status).toBeLessThan(500);
     }
+  });
+
+  it('G1b — cancellation after the first item scan: only the holder finishes the parcel; the order stays cancelled in Shopify terms', async () => {
+    const g = await genericBatch(1);
+    const [o0] = g.orders;
+    const a = await open(g, g.fx.A.token, o0);
+    expect((await productScan(g, g.fx.A.token, o0, 1, sid(a))).status).toBe(201);
+    await ensureProblemBin(g.shopId);
+    await cancelCanonically(g.shopId, o0);
+    const other = r(await open(g, g.fx.B.token, o0));
+    const final = await productScan(g, g.fx.A.token, o0, 1, sid(a));
+    const commercial = await withTenant(g.shopId, (trx) => trx('order_fulfillment_status').where({ lasyncro_order_id: o0 }).first('status'));
+    expect({ other, final: [final.status, final.body?.order_packed], commercial: commercial.status, usage: (await writes(g)).usage })
+      .toEqual({ other: { status: 409, error: 'PACK_SESSION_HELD_BY_OTHER' }, final: [201, true], commercial: 'cancelled', usage: [11] });
   });
 
   it('G2 — the batch-level Pack claim is retired: 410 and zero writes', async () => {

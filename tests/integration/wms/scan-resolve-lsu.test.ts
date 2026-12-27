@@ -214,27 +214,29 @@ const lsuOf = (response: request.Response) => response.body.matches.find((m: { k
 
 it('C1 Starter Scan Info on a received LSU keeps identity/status/location but no receive custody identifiers', async () => {
   const shop = await fixture();
+  const core = await scanInfo(shop.token, shop.exact.lsu);
   const token = await asStarter(shop);
   const before = await custodySnapshot(shop.shopId);
   const out = await scanInfo(token, shop.exact.lsu);
   expect(out.status).toBe(200);
-  expect(lsuOf(out).lsu).toEqual({ identity: shop.exact.lsu, status: 'received', location_code: shop.root, receive: null, order: null });
-  expect(JSON.stringify(out.body)).not.toContain(shop.exact.jobId);
+  // PLAN-ACCESS-01 B2: Operations is on Basic, so custody is the same as on Core.
+  expect(lsuOf(out).lsu).toEqual(lsuOf(core).lsu);
   expect(lsuOf(out)).not.toHaveProperty('action');
-  // Existing capability denial: Starter still cannot reach the operations resolver.
-  expect((await identify(token, shop.exact.lsu)).status).toBe(403);
+  expect((await identify(token, shop.exact.lsu)).status).toBe(200);
   expect(await custodySnapshot(shop.shopId)).toEqual(before);
 });
 
-it('C2 Starter Scan Info on a picked LSU excludes order, external order and pick batch identifiers', async () => {
+it('C2 PLAN-ACCESS-01 B2: Starter Scan Info on a picked LSU gives the same order custody as Core', async () => {
   const shop = await fixture();
   const batchId = await pickExact(shop);
+  const core = await scanInfo(shop.token, shop.exact.lsu);
   const token = await asStarter(shop);
   const before = await custodySnapshot(shop.shopId);
   const out = await scanInfo(token, shop.exact.lsu);
   expect(out.status).toBe(200);
-  expect(lsuOf(out).lsu).toEqual({ identity: shop.exact.lsu, status: 'picked', location_code: null, receive: null, order: null });
-  for (const id of [shop.orderId, shop.externalOrderId, batchId]) expect(JSON.stringify(out.body)).not.toContain(id);
+  expect(lsuOf(out).lsu).toEqual(lsuOf(core).lsu);
+  expect(lsuOf(out).lsu.order).not.toBeNull();
+  expect(batchId).toBeTruthy();
   expect(await custodySnapshot(shop.shopId)).toEqual(before);
 });
 

@@ -328,7 +328,10 @@ export async function sendPrivacyEscalation(shopId: number, receiptId: string,
       escalation_notice_error: null,
     });
     const rawCode = String(row.error_code ?? 'PRIVACY_ESCALATED');
-    return { attempt, topic: String(row.topic),
+    // A finished database erasure is not an escalation; only its follow-up is due.
+    const erased = (row.error_code === 'EXTERNAL_ERASURE_OUTSTANDING' && !!row.db_redacted_at)
+      || row.error_code === 'ERASURE_ALREADY_RECORDED';
+    return { attempt, erased, topic: String(row.topic),
       code: /^[A-Z][A-Z0-9_]{0,80}$/.test(rawCode) ? rawCode : 'PRIVACY_ESCALATED' };
   });
   if (!claim) return 'skipped';
@@ -341,8 +344,12 @@ export async function sendPrivacyEscalation(shopId: number, receiptId: string,
     try {
       outcome = await transport({ deliveryId: `${receiptId}:${claim.code}`, notificationEventId: receiptId,
         shopId, userId: 0, channel: 'email', recipient,
-        title: 'LaSyncro privacy request escalated',
-        body: `Privacy request ${receiptId}; topic ${claim.topic}; code ${claim.code}. Review the restricted privacy case record.`,
+        title: claim.erased ? 'LaSyncro privacy erasure completed' : 'LaSyncro privacy request escalated',
+        body: `Privacy request ${receiptId}; topic ${claim.topic}; code ${claim.code}. ${!claim.erased
+          ? 'Review the restricted privacy case record.'
+          : claim.code === 'ERASURE_ALREADY_RECORDED'
+            ? 'This period was already erased. No action is needed; it closes with the original request.'
+            : 'The database erasure succeeded. Complete the follow-up checks in the restricted case record.'}`,
         action: null }, { signal: controller.signal, deadlineAt: Date.now() + 20_000 });
     } catch {
       outcome = { kind: 'retryable_failure', error: 'PRIVACY_ESCALATION_TRANSPORT_FAILED' };

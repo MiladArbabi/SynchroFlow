@@ -542,6 +542,8 @@ describe('GH-1226 — Shopify paid-plan purchase vs trial expiry lock order', ()
   it('R2 — trial expiry commits Starter first: later Shopify reconciliation converges to the purchased Scale plan', async () => {
     const f = await arrangeExpiredShopifyGrowthTrial('r2');
     programPartnerActiveScale(f.shopGid);
+    // The worker asks Shopify first (F1). It asked just before this purchase, so its answer is "no plan".
+    partnerFetch.mockImplementationOnce(async () => ({ ok: true, status: 200, json: async () => ({ data: { activeSubscription: null } }) }));
 
     const interleaving = await runParkedInterleaving({
       shopId: f.shopId,

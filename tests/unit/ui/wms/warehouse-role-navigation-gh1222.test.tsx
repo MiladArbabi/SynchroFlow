@@ -193,14 +193,14 @@ describe('GH-1222 B3 — OWNER / ADMIN @ Growth keep all four Warehouse tabs', (
     }
   });
 
-  it('B3 GREEN CONTROL: owner @ Core keeps the Floor Planning Growth upsell (commercial authority unchanged)', async () => {
+  it('B3 PLAN-ACCESS-01: owner @ Core opens Floor Planning without an upsell', async () => {
     await renderTabs('owner', { tier: 'core' });
     const fp = queryTab('Floor Planning') as HTMLElement;
-    expect(tierBadge(fp)).toHaveTextContent('Growth');
+    expect(tierBadge(fp)).toBeNull();
 
     fireEvent.click(fp);
-    expect(screen.getByTestId('upgrade-prompt')).toHaveAttribute('data-required-tier', 'growth');
-    expect(screen.getByTestId('location')).toHaveTextContent('/wms');
+    expect(screen.queryByTestId('upgrade-prompt')).toBeNull();
+    expect(screen.getByTestId('location')).toHaveTextContent('/warehouse/floor-planning');
   });
 });
 

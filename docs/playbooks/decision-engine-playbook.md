@@ -1357,14 +1357,21 @@ merchant.
 | `continue_purchasing` | Continue purchasing | Assist | `open_sourcing` |
 | `source_remaining` | Source N units | Assist | `open_sourcing` |
 | `find_supplier` | Find a supplier | Assist | `open_sourcing` |
-| `investigate_inventory` | Recheck inventory | Inform | none |
+| `wait_for_stock` | none; the order is waiting its turn | Inform | none |
 
 `open_sourcing` remains navigation-only and cannot enter Decision Engine
 execution.
 
-`investigate_inventory` is deliberately non-mutating. If fresh evidence no
-longer agrees with a still-active blocker, the read path reports the mismatch
-but does not reconcile or clear it.
+`wait_for_stock` replaced `investigate_inventory` in INV-01 (2026-12-27). Stock
+is free but older orders need it first, so there is nothing to recheck. The read
+path never reconciles or clears the blocker.
+
+**INV-01: what Order Detail shows.** Each item also carries `supply` (the stock
+figures), `stockRecord` and `nextStep`. Order Detail uses these instead of the
+Sourcing action, so every plan has a way forward: open the Problem Bin record,
+receive the delivery, open the draft, count the item, or order the units that
+nothing covers yet. Demand counts only orders that are not released. `treatments`
+stays for Sourcing and for older clients.
 
 #### v1 safety boundary
 

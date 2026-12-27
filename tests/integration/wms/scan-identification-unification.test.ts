@@ -175,11 +175,11 @@ describe('shared identification: web opt-in and Scan Info', () => {
     }
   });
 
-  it('I6 capability boundaries are preserved: Starter keeps Scan Info but not the operations resolver', async () => {
+  it('I6 PLAN-ACCESS-01 B2: Starter has Scan Info and the operations resolver', async () => {
     const f = await fixture('owner');
     await withTenant(f.shopId, trx => trx('shop_subscriptions').where({ shop_id: f.shopId }).update({ tier: 'starter' }));
     const starter = { ...f, token: issueTestToken({ shopId: f.shopId, userId: f.userId, tier: 'starter', roles: ['owner'] }) };
     expect((await info(starter, f.barcode)).status).toBe(200);
-    expect((await resolve(starter, { scanned_value: f.barcode, identify: true })).status).toBe(403);
+    expect((await resolve(starter, { scanned_value: f.barcode, identify: true })).status).toBe(200);
   });
 });

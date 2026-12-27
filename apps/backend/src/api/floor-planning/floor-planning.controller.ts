@@ -4,13 +4,13 @@ import { Request, Response } from 'express';
 import type { Knex } from 'knex';
 import {
   GeometryValidationError, validateGeometry, translatedCoordinates,
-  WarehouseBoundaryError, componentsNewlyExcluded, warehouseBounds, worsensBoundary,
-  type BoundaryLocation, type WarehouseBounds,
+  WarehouseBoundaryError, componentsNewlyExcluded, warehouseBounds, worsenedOverlaps, worsensBoundary,
+  type BoundaryLocation, type FloorChange, type WarehouseBounds,
 } from './geometry.validation.js';
 import db from '@lasyncro/backend-core/db.js';
+import { RACK_LEVEL_EXCLUDED_ZONE_TYPES } from '@lasyncro/shared';
 import { lockLocationHierarchy, validateLocationHierarchy, locationIntegrityError } from '../../services/inventory/locationHierarchy.service.js';
 import { loadLocationAddresses } from '../../services/inventory/locationAddress.service.js';
-import { meetsTier } from '../../middleware/require-entitlement.middleware.js';
 import { 
   generateWarehouseLabelPdf, 
   generateWarehouseLabelSheetPdf, 
@@ -46,75 +46,6 @@ const isDockFace = (value: unknown): value is DockFace =>
 
 const isDockZoneType = (value: unknown): boolean =>
   value === 'ship' || value === 'receive';
-
-/**
- * FP-GATE1 — spatial fields are Growth-tier.
- *
- * Routes are gated at 'starter' (see floor-planning.routes.ts header).
- * Zone create/update accept List-tab attributes and Canvas geometry in the
- * same payload, so the Growth boundary is enforced per-field here.
- *
- * Membership rationale: the List tab never sends any of these. Confirmed
- * against CreateZonePayload (useZoneManagement.ts — location_code, type,
- * parent_location_code, barcode only) and the List create form
- * (FloorPlanningModuleFT2.tsx). rack_levels is written exclusively by the
- * Canvas inspector (CanvasEditor.tsx), and is only READ elsewhere for the
- * capacity heuristic — reads are unrestricted, so guarding the write costs
- * Starter nothing. zone_type is deliberately NOT here: it's a functional
- * attribute (FP-01 chip), not geometry.
- */
-const GROWTH_SPATIAL_FIELDS = [
-  'position_x',
-  'position_y',
-  'width',
-  'depth',
-  'orientation',
-  'rack_levels',
-  'rack_level',
-  'dock_face',
-] as const;
-
-/**
- * Returns true when the request was rejected (response already sent).
- *
- * Rejects rather than silently stripping: a strip would discard a
- * downgraded Growth shop's canvas edits with no signal, and would mask
- * frontend bugs. A field is "present" only when it carries a meaningful
- * value — undefined and null are no-ops, and orientation defaults to 0,
- * so 0 is not a spatial assertion either.
- */
-function rejectSpatialFieldsBelowGrowth(req: Request, res: Response): boolean {
-  if (meetsTier(req, 'growth')) return false;
-
-  const body = (req.body ?? {}) as Record<string, unknown>;
-  const offending = GROWTH_SPATIAL_FIELDS.filter((field) => {
-    const value = body[field];
-    if (value === undefined) return false;
-
-    // ZONE-SHAPE-01b: null explicitly restores automatic dock-face selection.
-    if (field === 'dock_face') return true;
-
-    if (value === null) return false;
-    if (field === 'orientation') return value !== 0;
-    return true;
-  });
-
-  if (offending.length === 0) return false;
-
-  console.warn('[floor-planning] FP-GATE1 spatial field rejected', {
-    shopId: req.user?.shopId,
-    path: req.path,
-    fields: offending,
-  });
-
-  res.status(403).json({
-    error: 'TIER_INSUFFICIENT_FIELD',
-    required: 'growth',
-    current: req.user?.tier ?? 'starter',
-    fields: offending,
-  });
-  return true;
-}
 
 export async function httpGetLayout(req: Request, res: Response) {
   const shopId = req.user?.shopId;
@@ -697,7 +628,7 @@ export async function httpGetVariantBins(req: Request, res: Response) {
  * parent_location_code must exist if provided.
  *
  * Body: { location_code, type, parent_location_code?, barcode?, zone_type? }
- * Growth only: { position_x?, position_y?, width?, depth?, orientation?, rack_levels? }
+ * Geometry: { position_x?, position_y?, width?, depth?, orientation?, rack_levels? }
  */
 export async function httpCreateZone(req: Request, res: Response) {
   const shopId = req.user?.shopId;
@@ -740,9 +671,6 @@ export async function httpCreateZone(req: Request, res: Response) {
     });
   }
 
-  // FP-GATE1: Growth gate for geometry.. The List create form never sends
-  // these — this is defence against crafted requests, not a UI path.
-  if (rejectSpatialFieldsBelowGrowth(req, res)) return;
 
   try {
     validateGeometry(req.body);
@@ -811,6 +739,7 @@ export async function httpCreateZone(req: Request, res: Response) {
         if (worsensBoundary(null, candidate, bounds)) {
           throw new WarehouseBoundaryError('LOCATION_OUTSIDE_WAREHOUSE_BOUNDARY', [normalizedCode]);
         }
+        await assertNoWorseOverlap(trx, shopId, resolvedWarehouseId, [{ before: null, after: candidate }]);
       }
 
       await trx('warehouse_locations').insert({
@@ -902,41 +831,59 @@ function componentCodePrefix(type: string, zoneType: string | null): string | nu
   }
 }
 
-function nextLocationCode(prefix: string, usedCodes: Set<string>): string {
-  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(`^${escaped}-(\\d+)$`, 'i');
-  const usedSuffixes = new Set<number>();
+/** Numbers above this are not a sequence the merchant counts in; they are only kept free. */
+const MAX_SEQUENCE_NUMBER = 999_999_999;
 
-  for (const code of usedCodes) {
-    const match = pattern.exec(code);
-    if (!match) continue;
-
-    const suffix = Number(match[1]);
-    if (Number.isSafeInteger(suffix) && suffix > 0) {
-      usedSuffixes.add(suffix);
+/** MAP-02 02.4 — hands out codes above the highest existing number and never fills a gap. */
+function sequentialCodes(existingCodes: readonly string[]): (prefix: string) => string {
+  const used = new Set(existingCodes.map((code) => code.toUpperCase()));
+  const highest = new Map<string, number>();
+  for (const code of used) {
+    const match = /^(.+)-(\d+)$/.exec(code);
+    const suffix = Number(match?.[2]);
+    if (match && suffix <= MAX_SEQUENCE_NUMBER) {
+      highest.set(match[1], Math.max(highest.get(match[1]) ?? 0, suffix));
     }
   }
-
-  let suffix = 1;
-  while (usedSuffixes.has(suffix)) suffix += 1;
-
-  const code = `${prefix}-${String(suffix).padStart(2, '0')}`;
-  usedCodes.add(code);
-  return code;
+  return (prefix) => {
+    let suffix = highest.get(prefix) ?? 0;
+    let code: string;
+    do {
+      suffix += 1;
+      code = `${prefix}-${String(suffix).padStart(2, '0')}`;
+    } while (used.has(code));
+    highest.set(prefix, suffix);
+    used.add(code);
+    return code;
+  };
 }
+
+type CopyOffset = { x: number; y: number };
+
+const MAX_NEW_LOCATIONS = 100;
+
+const isCopyOffset = (value: unknown): value is CopyOffset => {
+  const offset = value as CopyOffset | null;
+  return typeof offset === 'object' && offset !== null
+    && typeof offset.x === 'number' && Number.isFinite(offset.x)
+    && typeof offset.y === 'number' && Number.isFinite(offset.y);
+};
 
 /**
  * POST /api/v1/floor-planning/zones/duplicate
  *
- * Atomically duplicates a selected set using one common spatial translation.
- * Codes are derived from persisted semantic type/zone_type, never source code.
+ * MAP-02 M02 — atomically creates one or many copies of a selected set. Each
+ * offset translates the whole set once: `offset` for one copy, `offsets` for up
+ * to 100 new locations. `created` follows request order: offset by offset, then
+ * source by source. Codes are derived from persisted semantic type/zone_type,
+ * never source code; `location_code` names the only copy of one location.
  */
 export async function httpDuplicateZones(req: Request, res: Response) {
   const shopId = req.user?.shopId;
   if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
 
   const locationCodes = req.body?.location_codes;
-  const offset = req.body?.offset;
+  const { offset, offsets, location_code: requestedCode } = req.body ?? {};
 
   if (!Array.isArray(locationCodes) || locationCodes.length === 0) {
     return res.status(400).json({ error: 'location_codes must be a non-empty array' });
@@ -959,25 +906,27 @@ export async function httpDuplicateZones(req: Request, res: Response) {
     normalizedCodes.push(code);
   }
 
-  if (
-    !offset
-    || typeof offset !== 'object'
-    || typeof offset.x !== 'number'
-    || !Number.isFinite(offset.x)
-    || typeof offset.y !== 'number'
-    || !Number.isFinite(offset.y)
-  ) {
+  if (offset !== undefined && offsets !== undefined) {
+    return res.status(400).json({ error: 'Send either offset or offsets, not both' });
+  }
+  if (offsets !== undefined && (!Array.isArray(offsets) || offsets.length === 0)) {
+    return res.status(400).json({ error: 'offsets must be a non-empty array' });
+  }
+  const copyOffsets: unknown[] = offsets ?? [offset];
+  if (normalizedCodes.length * copyOffsets.length > MAX_NEW_LOCATIONS) {
+    return res.status(400).json({ error: `Create at most ${MAX_NEW_LOCATIONS} new locations at a time` });
+  }
+  if (!copyOffsets.every(isCopyOffset)) {
     return res.status(400).json({ error: 'offset.x and offset.y must be finite numbers' });
   }
 
-  if (!meetsTier(req, 'growth')) {
-    return res.status(403).json({
-      error: 'TIER_INSUFFICIENT_FIELD',
-      required: 'growth',
-      current: req.user?.tier ?? 'starter',
-      fields: ['position_x', 'position_y'],
-    });
+  if (requestedCode !== undefined && (typeof requestedCode !== 'string' || !requestedCode.trim())) {
+    return res.status(400).json({ error: 'Invalid location_code' });
   }
+  if (requestedCode !== undefined && (normalizedCodes.length > 1 || copyOffsets.length > 1)) {
+    return res.status(400).json({ error: 'location_code can only name a single copy of one location' });
+  }
+  const newCode: string | null = requestedCode?.trim().toUpperCase() ?? null;
 
   try {
     const created = await db.transaction(async (trx) => {
@@ -1020,102 +969,113 @@ export async function httpDuplicateZones(req: Request, res: Response) {
         .where({ shop_id: shopId })
         .select('location_code');
 
-      const usedCodes = new Set<string>(
-        allCodes.map((row: { location_code: string }) => row.location_code),
-      );
+      const existingCodes: string[] = allCodes.map((row: { location_code: string }) => row.location_code);
+      if (newCode && existingCodes.some((code) => code.toUpperCase() === newCode)) {
+        throw bulkActionError(`Location code already exists: ${newCode}`, 409);
+      }
+      const nextCode = sequentialCodes(existingCodes);
 
       const now = new Date();
-      const result: Array<{
-        source_location_code: string;
-        location_code: string;
-      }> = [];
 
-      // S2B: evaluate the complete translated set before any insert, so every
+      // S2B: evaluate every translated copy before any insert, so every
       // affected source is reported and nothing is written on rejection.
       const sourceParentTypes = new Map<string, string | null>(
         (await boundaryLocationQuery(trx, shopId).whereIn('l.location_code', normalizedCodes))
           .map((row: BoundaryLocation) => [row.location_code, row.parent_type ?? null] as const),
       );
       const boundsByWarehouse = new Map<string, WarehouseBounds | null>();
-      const outside: string[] = [];
-      for (const sourceCode of normalizedCodes) {
-        const source = sourceByCode.get(sourceCode)!;
-        let translated: Record<string, unknown>;
-        try {
-          translated = translatedCoordinates(source, offset);
-        } catch (err) {
-          // Same precise 400 as the insert loop; geometry errors win.
-          if (err instanceof GeometryValidationError) {
-            throw new GeometryValidationError(`${sourceCode}: ${err.message}`);
+      const outside = new Set<string>();
+      const copiesByWarehouse = new Map<string, FloorChange[]>();
+      const copies: Array<{ copyIndex: number; source: (typeof sources)[number]; coordinates: Record<string, unknown> }> = [];
+      for (const [copyIndex, copyOffset] of copyOffsets.entries()) {
+        for (const sourceCode of normalizedCodes) {
+          const source = sourceByCode.get(sourceCode)!;
+          let coordinates: Record<string, unknown>;
+          try {
+            coordinates = translatedCoordinates(source, copyOffset);
+          } catch (err) {
+            if (err instanceof GeometryValidationError) {
+              throw new GeometryValidationError(`${sourceCode}: ${err.message}`);
+            }
+            throw err;
           }
-          throw err;
+          if (!boundsByWarehouse.has(source.warehouse_id)) {
+            boundsByWarehouse.set(source.warehouse_id, await readWarehouseBounds(trx, shopId, source.warehouse_id));
+          }
+          const copy: BoundaryLocation = { ...source, ...coordinates, parent_type: sourceParentTypes.get(sourceCode) ?? null };
+          if (worsensBoundary(null, copy, boundsByWarehouse.get(source.warehouse_id) ?? null)) outside.add(sourceCode);
+          addFloorChange(copiesByWarehouse, source.warehouse_id, { before: null, after: copy });
+          copies.push({ copyIndex, source, coordinates });
         }
-        if (!boundsByWarehouse.has(source.warehouse_id)) {
-          boundsByWarehouse.set(source.warehouse_id, await readWarehouseBounds(trx, shopId, source.warehouse_id));
-        }
-        const copy: BoundaryLocation = { ...source, ...translated, parent_type: sourceParentTypes.get(sourceCode) ?? null };
-        if (worsensBoundary(null, copy, boundsByWarehouse.get(source.warehouse_id) ?? null)) outside.push(sourceCode);
       }
-      if (outside.length > 0) throw new WarehouseBoundaryError('LOCATION_OUTSIDE_WAREHOUSE_BOUNDARY', outside);
+      if (outside.size > 0) throw new WarehouseBoundaryError('LOCATION_OUTSIDE_WAREHOUSE_BOUNDARY', [...outside]);
+      for (const [warehouseId, changes] of copiesByWarehouse) await assertNoWorseOverlap(trx, shopId, warehouseId, changes);
 
-      for (const sourceCode of normalizedCodes) {
-        const source = sourceByCode.get(sourceCode);
-        if (!source) throw bulkActionError('Zone not found', 404);
-
+      // Every code is known before any parent is set: a parent may be selected after its children.
+      const newCodes = copyOffsets.map(() => new Map<string, string>());
+      for (const { copyIndex, source } of copies) {
         const prefix = componentCodePrefix(source.type, source.zone_type);
-        if (!prefix) {
+        if (!newCode && !prefix) {
           throw bulkActionError(
             `Unsupported component role for duplication: ${source.location_code}`,
             400,
           );
         }
+        newCodes[copyIndex].set(source.location_code, newCode ?? nextCode(prefix!));
+      }
 
-        const locationCode = nextLocationCode(prefix, usedCodes);
-
-        let coordinates: Record<string, unknown>;
-        try {
-          coordinates = translatedCoordinates(source, offset);
-        } catch (err) {
-          if (err instanceof GeometryValidationError) {
-            throw new GeometryValidationError(`${sourceCode}: ${err.message}`);
-          }
-          throw err;
-        }
-
-        await validateLocationHierarchy(trx, {
-          shopId, warehouseId: source.warehouse_id, locationCode,
-          parentCode: source.parent_location_code, barcode: null,
-        });
-
-        await assertLocationLifecycleEligible(trx, shopId, [locationCode], false);
-        await assertProspectiveParentStowEligible(trx, shopId, source.parent_location_code);
-
-        await trx('warehouse_locations').insert({
+      const rows = copies.map(({ copyIndex, source, coordinates }) => {
+        const codes = newCodes[copyIndex];
+        return {
           shop_id: shopId,
           warehouse_id: source.warehouse_id,
-          location_code: locationCode,
+          location_code: codes.get(source.location_code)!,
           type: source.type,
-          parent_location_code: source.parent_location_code,
+          // A parent copied along is replaced by its copy in the same group; any other parent is kept.
+          parent_location_code: codes.get(source.parent_location_code) ?? source.parent_location_code,
           barcode: null,
           active: source.active,
           ...coordinates,
           width: source.width,
           depth: source.depth,
           orientation: source.orientation,
-          rack_levels: source.rack_levels,
+          // 11.9: stations have no levels; one recorded on an older station is not passed on.
+          rack_levels: source.type === 'bin' && RACK_LEVEL_EXCLUDED_ZONE_TYPES.has(source.zone_type ?? '')
+            ? null : source.rack_levels,
           zone_type: source.zone_type,
           dock_face: source.dock_face,
           created_at: now,
           updated_at: now,
-        });
+        };
+      });
 
-        result.push({
-          source_location_code: source.location_code,
-          location_code: locationCode,
-        });
+      await assertLocationLifecycleEligible(trx, shopId, rows.map((row) => row.location_code), false);
+      const created = new Set(rows.map((row) => row.location_code));
+      for (const parentCode of new Set(rows.map((row) => row.parent_location_code))) {
+        // A new parent has no work yet, and its code was just proven to have no history.
+        if (!created.has(parentCode)) await assertProspectiveParentStowEligible(trx, shopId, parentCode);
       }
 
-      return result;
+      // Parents first: a location is only valid under a parent that exists.
+      let remaining = rows;
+      while (remaining.length > 0) {
+        const waiting = new Set(remaining.map((row) => row.location_code));
+        const ready = remaining.filter((row) => !waiting.has(row.parent_location_code));
+        if (ready.length === 0) throw bulkActionError('Invalid location hierarchy', 409);
+        for (const row of ready) {
+          await validateLocationHierarchy(trx, {
+            shopId, warehouseId: row.warehouse_id, locationCode: row.location_code,
+            parentCode: row.parent_location_code, barcode: null,
+          });
+        }
+        await trx('warehouse_locations').insert(ready);
+        remaining = remaining.filter((row) => waiting.has(row.parent_location_code));
+      }
+
+      return rows.map((row, index) => ({
+        source_location_code: copies[index].source.location_code as string,
+        location_code: row.location_code,
+      }));
     });
 
     return res.status(201).json({
@@ -1359,19 +1319,6 @@ export async function httpUpdateZonePositions(req: Request, res: Response) {
     seen.add(normalizedCode);
   }
 
-  // Same spatial-write boundary as the single-zone Canvas update path.
-  // The route capability currently requires Growth+, so this is normally
-  // redundant, but preserves the field-level contract if entitlement policy
-  // changes independently later.
-  if (!meetsTier(req, 'growth')) {
-    return res.status(403).json({
-      error: 'TIER_INSUFFICIENT_FIELD',
-      required: 'growth',
-      current: req.user?.tier ?? 'starter',
-      fields: ['position_x', 'position_y'],
-    });
-  }
-
   try {
     const updatedCount = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
@@ -1411,6 +1358,7 @@ export async function httpUpdateZonePositions(req: Request, res: Response) {
       const currentByCode = new Map(currentRows.map((row) => [row.location_code, row] as const));
       const boundsByWarehouse = new Map<string, WarehouseBounds | null>();
       const outside: string[] = [];
+      const movesByWarehouse = new Map<string, FloorChange[]>();
       for (const item of positions as Array<{ location_code: string; position_x: number | null; position_y: number | null }>) {
         const before = currentByCode.get(item.location_code.trim());
         if (!before?.warehouse_id) continue;
@@ -1421,8 +1369,10 @@ export async function httpUpdateZonePositions(req: Request, res: Response) {
         if (worsensBoundary(before, after, boundsByWarehouse.get(before.warehouse_id) ?? null)) {
           outside.push(before.location_code);
         }
+        addFloorChange(movesByWarehouse, before.warehouse_id, { before, after });
       }
       if (outside.length > 0) throw new WarehouseBoundaryError('LOCATION_OUTSIDE_WAREHOUSE_BOUNDARY', outside);
+      for (const [warehouseId, moves] of movesByWarehouse) await assertNoWorseOverlap(trx, shopId, warehouseId, moves);
 
       const now = new Date();
 
@@ -1517,6 +1467,30 @@ function boundaryLocationQuery(trx: Knex.Transaction, shopId: number) {
       'l.width', 'l.depth', 'p.type as parent_type');
 }
 
+function addFloorChange(byWarehouse: Map<string, FloorChange[]>, warehouseId: string, change: FloorChange): void {
+  byWarehouse.set(warehouseId, [...(byWarehouse.get(warehouseId) ?? []), change]);
+}
+
+/**
+ * MAP-02 05.8 — refuse a write that creates or enlarges an overlap. Runs after
+ * the boundary check and before any write, under lockLocationHierarchy, so two
+ * writers for the same space are judged one after the other.
+ */
+async function assertNoWorseOverlap(
+  trx: Knex.Transaction,
+  shopId: number,
+  warehouseId: string,
+  changes: FloorChange[],
+): Promise<void> {
+  if (!changes.some(({ after }) => after.type === 'bin' && after.position_x != null && after.position_y != null)) return;
+  const changedCodes = new Set(changes.filter(({ before }) => before).map(({ after }) => after.location_code));
+  const placed: BoundaryLocation[] = await boundaryLocationQuery(trx, shopId)
+    .where({ 'l.warehouse_id': warehouseId, 'l.type': 'bin' })
+    .whereNotNull('l.position_x').whereNotNull('l.position_y');
+  const overlapping = worsenedOverlaps(changes, placed.filter(row => !changedCodes.has(row.location_code)));
+  if (overlapping.length > 0) throw new WarehouseBoundaryError('LOCATION_OVERLAP', overlapping);
+}
+
 async function parentTypeOf(trx: Knex.Transaction, shopId: number, parentCode: string | null): Promise<string | null> {
   if (!parentCode) return null;
   const parent = await trx('warehouse_locations')
@@ -1532,7 +1506,7 @@ async function parentTypeOf(trx: Knex.Transaction, shopId: number, parentCode: s
  * location_code itself is immutable (it's the PK).
  *
  * Body: { active?, barcode?, parent_location_code?, zone_type? }
- * Growth only: { position_x?, position_y?, width?, depth?, orientation?, rack_levels? }
+ * Geometry: { position_x?, position_y?, width?, depth?, orientation?, rack_levels? }
  */
 export async function httpUpdateZone(req: Request, res: Response) {
   const shopId = req.user?.shopId;
@@ -1561,10 +1535,6 @@ export async function httpUpdateZone(req: Request, res: Response) {
     });
   }
 
-  // FP-GATE1: Growth gate for geometry. This is the ONLY spatial write path
-  // in the module — Canvas drag/resize persists through looped PATCH calls
-  // here, so this guard is the entire Growth boundary for floor planning.
-  if (rejectSpatialFieldsBelowGrowth(req, res)) return;
 
   try {
     await db.transaction(async (trx) => {
@@ -1631,15 +1601,14 @@ export async function httpUpdateZone(req: Request, res: Response) {
       // S2B: a component edit may not move its footprint further outside the
       // boundary. Legacy out-of-bounds rows stay editable and correctable.
       const bounds = await readWarehouseBounds(trx, shopId, current.warehouse_id);
-      if (bounds) {
-        const nextParent = parent_location_code !== undefined
-          ? parent_location_code?.trim() ?? null : current.parent_location_code;
-        const before: BoundaryLocation = { ...current, parent_type: await parentTypeOf(trx, shopId, current.parent_location_code) };
-        const after: BoundaryLocation = { ...current, ...nextGeometry, parent_type: await parentTypeOf(trx, shopId, nextParent) };
-        if (worsensBoundary(before, after, bounds)) {
-          throw new WarehouseBoundaryError('LOCATION_OUTSIDE_WAREHOUSE_BOUNDARY', [locationCode]);
-        }
+      const nextParent = parent_location_code !== undefined
+        ? parent_location_code?.trim() ?? null : current.parent_location_code;
+      const before: BoundaryLocation = { ...current, parent_type: await parentTypeOf(trx, shopId, current.parent_location_code) };
+      const after: BoundaryLocation = { ...current, ...nextGeometry, parent_type: await parentTypeOf(trx, shopId, nextParent) };
+      if (worsensBoundary(before, after, bounds)) {
+        throw new WarehouseBoundaryError('LOCATION_OUTSIDE_WAREHOUSE_BOUNDARY', [locationCode]);
       }
+      await assertNoWorseOverlap(trx, shopId, current.warehouse_id, [{ before, after }]);
     }
 
     const nextZoneType =

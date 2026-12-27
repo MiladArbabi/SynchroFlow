@@ -32,7 +32,7 @@ it('C12: suggestions after 2+ characters; choosing inspects the exact variant an
   fireEvent.mouseDown(option);
   expect(onInspectProduct).toHaveBeenCalledWith('v-mug');
   expect(box()).toHaveValue('mug');
-  expect(container.querySelector('[data-search-highlight="BIN-A"]')).not.toBeNull();
+  expect(container.querySelector('[data-search-match="BIN-A"]')).not.toBeNull();
 });
 
 it('C14/C15: the rail match rows show thumbnail, variant/SKU and local quantity, and inspect the variant', () => {

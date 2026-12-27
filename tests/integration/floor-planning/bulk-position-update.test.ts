@@ -247,6 +247,47 @@ describe('FLOOR-PLANNING-CANVAS-01 C2b — atomic bulk position update', () => {
     expect(res.status).toBe(400);
   });
 
+  it('MAP-02 05.8: refuses the whole batch when one final position overlaps an unmoved or a moved location', async () => {
+    const shop = await provisionFt2Shop('overlap');
+    await seedMovableZone(shop.shopId, 'MOVE-01', 1, 1);
+    await seedMovableZone(shop.shopId, 'MOVE-02', 3, 1);
+    await seedMovableZone(shop.shopId, 'STAY-01', 6, 4);
+    const move = (positions: Array<[string, number, number]>) => request(app)
+      .patch('/api/v1/floor-planning/zones/positions')
+      .set(authed(shop.token))
+      .send({ positions: positions.map(([location_code, position_x, position_y]) => ({ location_code, position_x, position_y })) });
+    const read = async () => Promise.all(['MOVE-01', 'MOVE-02'].map(async code => {
+      const row = await readPosition(shop.shopId, code);
+      return [Number(row.position_x), Number(row.position_y)];
+    }));
+
+    for (const [positions, blocker] of [
+      [[['MOVE-01', 5.5, 4], ['MOVE-02', 8, 4]], 'STAY-01'],
+      [[['MOVE-01', 9, 1], ['MOVE-02', 9.5, 1]], 'MOVE-0'],
+    ] as Array<[Array<[string, number, number]>, string]>) {
+      const res = await move(positions);
+      expect({ status: res.status, error: res.body.error }).toEqual({ status: 422, error: 'LOCATION_OVERLAP' });
+      expect(res.body.location_codes.join()).toContain(blocker);
+      expect(await read()).toEqual([[1, 1], [3, 1]]);
+    }
+  });
+
+  it('MAP-02 05.8c: judges final positions, so two locations can swap', async () => {
+    const shop = await provisionFt2Shop('swap');
+    await seedMovableZone(shop.shopId, 'MOVE-01', 1, 1);
+    await seedMovableZone(shop.shopId, 'MOVE-02', 3, 1);
+    const res = await request(app)
+      .patch('/api/v1/floor-planning/zones/positions')
+      .set(authed(shop.token))
+      .send({ positions: [
+        { location_code: 'MOVE-01', position_x: 3, position_y: 1 },
+        { location_code: 'MOVE-02', position_x: 1, position_y: 1 },
+      ] });
+    expect(res.status).toBe(200);
+    expect(Number((await readPosition(shop.shopId, 'MOVE-01')).position_x)).toBe(3);
+    expect(Number((await readPosition(shop.shopId, 'MOVE-02')).position_x)).toBe(1);
+  });
+
   it('rejects warehouse/root movement', async () => {
     const shop = await provisionFt2Shop('warehouse');
 

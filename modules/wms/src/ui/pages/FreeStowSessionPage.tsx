@@ -7,6 +7,7 @@ import { ReceiveCta, ReceiveExitSheet, ReceiveFooterButton } from '../components
 import { StowFloorMap, hasPlacedFloor } from './StowSessionPage.js';
 import { ScanProductCard } from '../components/ScanProductCard.js';
 import { ScannerField } from '../components/ScannerField.js';
+import { seatRefusalMessage } from '../seatRefusal.js';
 import type { FreeStowRecovery, FreeStowPreview, FreeStowIntent, PendingFreeStow } from '../freeStowPendingRecovery.js';
 const unitLabelErrors = new Set(['FREE_STOW_COHORT_LABEL_OR_CUSTODY_REQUIRED', 'FREE_STOW_COHORT_INDIVIDUAL_SCAN_REQUIRED', 'FREE_STOW_COHORT_CARDINALITY_OR_LABEL_REQUIRED']);
 const responseCode = (error: unknown) => (error as { response?: { data?: { error?: string } } })?.response?.data?.error;
@@ -15,7 +16,7 @@ function scanError(error: unknown, locationStage: boolean) {
   const code = responseCode(error) ?? '';
   const status = responseStatus(error);
   if (status === 401) return 'Session expired. Sign in again.';
-  if (status === 403) return 'You do not have permission to move stock.';
+  if (status === 403) return seatRefusalMessage(error) ?? 'You do not have permission to move stock.';
   if (unitLabelErrors.has(code)) return 'Scan the individual unit label.';
   if (code === 'FREE_STOW_STOCK_RESERVED') return 'This stock is reserved for another task. Move available stock instead.';
   if (code === 'FREE_STOW_ASSIGNED_STOW_REQUIRED') return 'There is an unfinished Stow task for this product. Check the task before moving this stock.';

@@ -3,6 +3,7 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ConfigProvider } from 'contexts/ConfigContext';
 import useConfig from 'hooks/useConfig';
 
@@ -20,6 +21,11 @@ const mockIsometricCanvas = jest.fn((props: Record<string, unknown>) => (
 // Owner-ratified financial visibility: these ledger/detail contracts are the
 // owner/admin view by default; operator cases set mockAuthRole explicitly.
 let mockAuthRole: string | undefined = 'owner';
+// INV-02: the item window also reads stock; these assertions do not depend on it.
+jest.mock('pages/products/useItemStock', () => ({
+  useItemStock: () => ({ data: undefined, isError: false, isFetching: true, isRefetchError: false, refetch: jest.fn() }),
+}));
+
 jest.mock('contexts/AuthContext', () => {
   const R = jest.requireActual('react');
   return { AuthContext: R.createContext({ get user() { return mockAuthRole ? { role: mockAuthRole } : null; } }) };
@@ -52,6 +58,7 @@ jest.mock('pages/floor-planning/useVariantWarehouseBins', () => ({
 }));
 
 jest.mock('@lasyncro/shared/ui', () => ({
+  ActionButton: jest.requireActual('../../../../modules/shared/src/ui/ActionButton').ActionButton,
   OperationalContextShell: jest.requireActual('../../../../modules/shared/src/ui/OperationalContextShell').OperationalContextShell,
   EntityDetailModal: ({ entityId, title, subtitle, onClose, children }: any) =>
     entityId ? (
@@ -208,12 +215,14 @@ jest.mock('pages/floor-planning/useWarehouseGrid', () => ({
 
 function renderInventory(initialEntry: string) {
   return render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { enabled: false } } })}>
     <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route path="/inventory/*" element={<ProductsFT2Page />} />
       </Routes>
       <LocationProbe />
-    </MemoryRouter>,
+    </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 

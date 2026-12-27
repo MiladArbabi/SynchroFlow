@@ -10,7 +10,7 @@ import { useMorningBriefSnapshot } from '../overview/useMorningBriefSnapshot';
 import { OverviewModuleFT2 } from '@lasyncro/overview';
 import { IsometricCanvas, ProductSearchField } from '@lasyncro/shared/ui';
 import { useMapProductInspection } from 'components/OpsConsole/useMapProductInspection';
-import { OverviewMapPerspectivePicker } from '../overview/OverviewMapPerspectivePicker';
+import { OverviewBlockedOrders, OverviewReadyOrders, useOverviewBlockedOrders } from 'pages/overview/OverviewMapOrders';
 import { mapOverviewFt2Props } from 'pages/overview/useOverviewFt2Adapter';
 import { useAuth } from 'contexts/AuthContext';
 import { useEntitlements } from 'contexts/EntitlementsContext';
@@ -22,8 +22,11 @@ import { hasOperationalFloor } from '../floor-planning/operationalFloor';
 import { useWarehouseGridOccupancy } from '../floor-planning/useWarehouseGrid';
 import { useOrderPool } from '../wms/useOrderPool';
 import { useWmsLiveActivity } from '../wms/useWmsLiveActivity';
-import type { SyntheticStation, LocationPulse } from '@lasyncro/shared/ui';
+import type { SyntheticStation, LocationPulse, MapLegendItem } from '@lasyncro/shared/ui';
 import { projectOverviewStock } from '../overview/overviewMapStock';
+import { STOCK_LEGEND, WORK_LEGEND, projectMapInventoryStates, visibleWorkStates, type MapLayers } from '../overview/mapInventoryStates';
+import { useMapNewWork } from '../overview/useNewWork';
+import { useLocationCountWork } from '../wms/useLocationCountWork';
 import { classifyProductMatches, productSuggestions, describeDataRefresh, describeProductMatches, mapSearchLocationCodes, normalizeProductQuery } from '@lasyncro/shared';
 import { LiveMapTeaser } from 'components/LiveMapTeaser';
 import { LiveMapFooter, EDIT_FLOOR_MAP_ROUTE } from 'components/LiveMapFooter';
@@ -60,14 +63,14 @@ export default function OverviewPageFT2() {
   const { firstEntry, firstEntryItems = [], externalLocationMapped } = useActivationChecklist();
   const needsShopifyLocation = firstEntry && externalLocationMapped !== true;
   const [mapInspection, setMapInspection] = useState<MapInspectionSelection | null>(null);
-  const [perspective, setPerspective] = useState<'Needs attention' | 'Stock' | 'Operations' | 'Layout'>('Needs attention');
-  // MI-D08 — contextual product search, Stock perspective only.
+  // VC20: one map. A layer only decides what is drawn; cards, selection, search and the side panel never depend on it.
+  const [layers, setLayers] = useState<MapLayers>({ stock: true, action: true, progress: true });
+  // MI-D08 — contextual product search.
   const [productQuery, setProductQuery] = useState('');
   // UX-C15 — exact variants open the canonical product inspection (the same
   // surface Global Search uses). The page keeps query, highlight and selection,
   // so closing the inspection restores the origin search (UX-C17).
   const productInspection = useMapProductInspection();
-  const productThumbnails = productInspection.thumbnails;
   const { user, isLoading: authLoading } = useAuth();
   // OVERVIEW-SCREEN-OPT-01 — Operations Pulse withdraws while the topnav Ops
   // Console is open. Read-only: the topnav trigger remains the sole owner.
@@ -183,13 +186,16 @@ export default function OverviewPageFT2() {
   const hasPlacedFloor = hasOperationalFloor(zones);
   const occupancyQuery = useWarehouseGridOccupancy(hasMapAccess && hasPlacedFloor);
   // useOrderPool (GET /api/v1/wms/order-pool, 30s poll) feeds the inbound apron:
-  // eligible_order_count → bar height, summary.blocked_count → red sub-bar.
+  // eligible_order_count → Order Pool. Blocked orders have their own source below.
   // Semantics: orders waiting to be released to the floor, not yet released.
   // Consumed by the `stations` prop below → IsometricCanvas (OV-13).
   // GH-1130: acquisition follows the same canonical overview.live_map
   // decision as the other map hooks above — no fetch/poll while
   // hasMapAccess is unresolved or denied.
   const orderPool = useOrderPool(hasMapAccess);
+  // Asked for once the order pool has answered, so whoever may not read the pool sees no blocked orders either.
+  const blockedOrdersEnabled = hasMapAccess && orderPool.data != null;
+  const blockedOrders = useOverviewBlockedOrders(blockedOrdersEnabled);
 
   // OV-41: unresolved physical problems stay attached to their recorded
   // problem_bin_location. Null means unknown — never invent a floor location.
@@ -206,6 +212,9 @@ export default function OverviewPageFT2() {
   const problemByLocation = problemSummary.byLocation;
   const problemTaskTotal = problemSummary.total;
   const unlocatedProblemTaskTotal = problemSummary.unlocated;
+
+  // MAP-01 F02: counts that are due, running or waiting for review, per location.
+  const countWork = useLocationCountWork(hasMapAccess && hasPlacedFloor);
 
   // Live activity — picker positions from pick_scan_log, 15s poll.
   // Disabled for non-scale tenants — avoids unnecessary polling.
@@ -228,7 +237,9 @@ export default function OverviewPageFT2() {
         problemCenter.data == null || problemCenter.isError ||
         occupancyQuery.data == null || occupancyQuery.isError ||
         orderPool.isPending ||
-        orderPool.isError
+        orderPool.isError ||
+        blockedOrders.query.data == null || blockedOrders.query.isError ||
+        blockedOrders.unavailable
       )
     );
 
@@ -238,7 +249,7 @@ export default function OverviewPageFT2() {
       : operationalMapEnabled &&
           (
             problemTaskTotal > 0 ||
-            (orderPool.data?.summary?.blocked_count ?? 0) > 0
+            blockedOrders.orders.length > 0
           )
         ? 'warning'
         : 'clear';
@@ -310,11 +321,11 @@ export default function OverviewPageFT2() {
       label: 'Blocked',
       side: 'inbound',
       rank: 2,
-      count: orderPool.data?.summary?.blocked_count ?? 0,
+      count: blockedOrders.orders.length,
+      notice: blockedOrders.notice,
       tone: 'critical',
-      // Wider, lower footprint — Ive/consortium: form carries state. Blocked
-      // work is settled and inert; it is not about to move.
-      footprint: { tw: 1.8, td: 0.9 },
+      // No record says where a blocked order is, so it never stands beside the floor like a place.
+      placement: 'corner',
       deepLink: '/orders/flow',
     },
     {
@@ -323,6 +334,7 @@ export default function OverviewPageFT2() {
       side: 'inbound',
       rank: 1,
       count: orderPool.data?.eligible_order_count ?? 0,
+      notice: `Order Pool · ${orderPool.data?.eligible_order_count ?? 0} ready`,
       // Narrower, taller — queued and imminent, next onto the floor.
       footprint: { tw: 1.2, td: 0.6 },
       deepLink: '/orders/flow',
@@ -353,15 +365,11 @@ export default function OverviewPageFT2() {
     },
   ] : [];
 
-  const stations: SyntheticStation[] = perspective === 'Operations'
-    ? allStations.filter(station => station.id !== 'blocked')
-    : perspective === 'Needs attention'
-      ? allStations.filter(station => station.id === 'blocked')
-      : [];
+  const stations = allStations.filter(station => station.id === 'blocked' ? layers.action : layers.progress);
 
   const selectedLocationCode = mapInspection?.kind === 'location' ? mapInspection.id : null;
   const selectedStationId = mapInspection?.kind === 'station' ? mapInspection.id : null;
-  const stockSearch = perspective === 'Stock' ? normalizeProductQuery(productQuery) : null;
+  const stockSearch = normalizeProductQuery(productQuery);
   const stock = projectOverviewStock(zones, occupancyQuery.data?.inventoryInspection, selectedLocationCode, occupancyQuery.isError, stockSearch);
   // Same shared matcher and inspection data as Floor Planning; no new request.
   const stockSearchSummary = stockSearch
@@ -371,44 +379,52 @@ export default function OverviewPageFT2() {
   const locationPulseByCode: Record<string, LocationPulse> = {};
   const overviewOperationalStateByLocation: Record<string, OverviewOperationalState> = {};
   const overviewOperationalPresentationByLocation: Record<string, OverviewOperationalPresentation> = {};
-  if (perspective === 'Stock') {
-    Object.assign(locationPulseByCode, stock.pulses);
-    Object.assign(overviewOperationalPresentationByLocation, stock.presentation);
-    for (const [code, item] of Object.entries(stock.presentation)) overviewOperationalStateByLocation[code] = item.state;
-  } else if (perspective === 'Needs attention' || perspective === 'Operations') {
-    for (const zone of zones) {
-      if (zone.type === 'warehouse' || zone.position_x == null || zone.position_y == null) continue;
-      const code = zone.location_code;
-      const problems = problemByLocation[code] ?? 0;
-      const phantom = stock.presentation[code]?.state === 'critical';
-      const stowUnits = stowPending[code] ?? 0;
-      const dockUnits = receiveAtDock[code] ?? 0;
-      if (perspective === 'Needs attention' && !problems && !phantom) continue;
-      if (perspective === 'Operations' && !stowUnits && !dockUnits) continue;
-      const state = perspective === 'Needs attention' ? 'critical' : 'active';
-      const presentation = deriveLocationOperationalPresentation({
-        problemCount: perspective === 'Needs attention' ? problems : 0,
-        operatorCount: 0, staleOperatorCount: 0,
-        stowUnits: perspective === 'Operations' ? stowUnits : 0,
-        dockUnits: perspective === 'Operations' ? dockUnits : 0,
-      });
-      overviewOperationalStateByLocation[code] = state;
-      overviewOperationalPresentationByLocation[code] = phantom && !problems && perspective === 'Needs attention'
-        ? { ...presentation, state: 'critical', primaryBadge: { label: 'Phantom stock' }, reason: 'Signed stock discrepancy', impactLines: ['Signed stock discrepancy'] }
-        : presentation;
-      locationPulseByCode[code] = {
-        title: overviewLocationPulseTitle(code, zone.zone_type),
-        qualification: perspective === 'Needs attention'
-          ? `${problemCenter.isError ? 'Last loaded problems' : 'Verified problems'} · ${occupancyQuery.data?.inventoryInspection?.[code] == null ? 'Stock unknown' : occupancyQuery.isError ? 'Last loaded stock quantities' : 'Verified stock quantities'}`
-          : liveActivityQuery.isError ? 'Last loaded operations' : 'Verified operations',
-        rows: perspective === 'Needs attention'
-          ? [{label: 'On hand', value: occupancyQuery.data?.inventoryInspection?.[code] != null ? `${occupancyQuery.data.inventoryInspection[code].on_hand_quantity} units` : occupancyQuery.data == null ? occupancyQuery.isError ? 'Unavailable' : 'Loading…' : 'Unknown'},
-             ...(problems ? [{label: 'Open issues', value: String(problems), tone: 'critical' as const}] : []),
-             ...(phantom ? [{label: 'Stock discrepancy', value: 'Phantom', tone: 'critical' as const}] : [])]
-          : [...(stowUnits ? [{label: 'Awaiting stow', value: `${stowUnits} units`}] : []),
-             ...(dockUnits ? [{label: 'Received here', value: `${dockUnits} units`}] : [])],
-      };
+  // One card per location: what is recorded there, then all work there. No layer changes it.
+  Object.assign(locationPulseByCode, stock.pulses);
+  const inventory = projectMapInventoryStates(zones, occupancyQuery.data?.inventoryInspection, countWork, problemByLocation);
+  for (const zone of zones) {
+    if (zone.type === 'warehouse' || zone.position_x == null || zone.position_y == null) continue;
+    const code = zone.location_code, stowUnits = stowPending[code] ?? 0, dockUnits = receiveAtDock[code] ?? 0;
+    const pulse = locationPulseByCode[code] ?? { title: overviewLocationPulseTitle(code, zone.zone_type), rows: [] };
+    const rows = [
+      ...(problemCenter.data == null ? [{ label: 'Open issues', value: 'Unknown', besideTable: true }] : []),
+      ...(liveActivityQuery.data == null ? [{ label: 'Work waiting here', value: 'Unknown', besideTable: true }] : []),
+      ...(stowUnits ? [{ label: 'Awaiting stow', value: `${stowUnits} units`, besideTable: true }] : []),
+      ...(dockUnits ? [{ label: 'Received here', value: `${dockUnits} units`, besideTable: true }] : []),
+    ];
+    locationPulseByCode[code] = { ...pulse, rows: pulse.rows.length + rows.length > 0 ? [...pulse.rows, ...rows] : [{ label: 'Work waiting here', value: 'None' }] };
+    // Only quantities of waiting work are written on the map. A problem marks its location and is counted in the card.
+    if (layers.progress && (stowUnits || dockUnits)) {
+      overviewOperationalStateByLocation[code] = 'active';
+      overviewOperationalPresentationByLocation[code] = deriveLocationOperationalPresentation({ problemCount: 0, operatorCount: 0, staleOperatorCount: 0, stowUnits, dockUnits });
     }
+  }
+  for (const [code, work] of Object.entries(inventory.work)) {
+    const pulse = locationPulseByCode[code];
+    if (!pulse) continue;
+    locationPulseByCode[code] = { ...pulse, rows: [...pulse.rows.filter(row => row.label !== 'Work waiting here' || row.value !== 'None'),
+      { label: work.state === 'attention' ? 'Problem' : 'Work here', value: work.label, besideTable: true, ...(work.state === 'attention' ? { tone: 'critical' as const } : {}) }] };
+  }
+  const workStateByLocation = visibleWorkStates(inventory, countWork, layers);
+  const newWorkCodes = useMapNewWork(inventory, { problems: problemByLocation, countWork, problemsKnown: problemCenter.data != null, stockKnown: zones.length > 0 && occupancyQuery.data?.inventoryInspection != null });
+  // The legend: what is on the map now, and the three layers as controls.
+  const toggle = (layer: keyof MapLayers) => ({ shown: layers[layer], onToggle: () => setLayers(now => ({ ...now, [layer]: !now[layer] })) });
+  const [stocked, empty] = STOCK_LEGEND, [action, progress, attention] = WORK_LEGEND;
+  const mapLegend: MapLegendItem[] = [
+    ...(layers.stock ? [empty, ...(Object.keys(inventory.belowZero).length > 0 ? [{ mark: 'attention' as const, label: 'Stock discrepancy' }] : [])] : []),
+    ...(layers.action && Object.values(inventory.work).some(work => work.state === 'attention') ? [attention] : []),
+    { ...stocked, ...toggle('stock') }, { ...action, ...toggle('action') }, { ...progress, ...toggle('progress') },
+  ];
+
+  // A selected station also shows the work of its stage. These totals are for the whole warehouse and are labelled so:
+  // nothing records which station a waiting order belongs to.
+  const selectedZone = zones.find(zone => zone.location_code === selectedLocationCode);
+  const selectedPulse = selectedLocationCode != null ? locationPulseByCode[selectedLocationCode] : undefined;
+  if (selectedZone && selectedPulse && liveActivityQuery.data != null) {
+    const stage = selectedZone.zone_type === 'pack' ? { label: 'Awaiting pack, whole warehouse', value: `${awaitingPackCount} units` }
+      : selectedZone.zone_type === 'ship' ? { label: 'Packed, awaiting carrier, whole warehouse', value: `${packedNotShipped} orders` }
+      : null;
+    if (stage) locationPulseByCode[selectedZone.location_code] = { ...selectedPulse, rows: [...selectedPulse.rows, { ...stage, besideTable: true }] };
   }
 
   const STATION_STATE: Record<string, string> = {
@@ -420,7 +436,7 @@ export default function OverviewPageFT2() {
   const stationPulseById: Record<string, LocationPulse> = {};
   const overviewOperationalStateByStation: Record<string, OverviewOperationalState> = {};
   const overviewOperationalPresentationByStation: Record<string, OverviewOperationalPresentation> = {};
-  for (const s of stations) {
+  for (const s of allStations) {
     const presentation = deriveStationOperationalPresentation({ id: s.id, count: s.count });
     overviewOperationalStateByStation[s.id] = presentation.state;
     overviewOperationalPresentationByStation[s.id] = presentation;
@@ -430,20 +446,27 @@ export default function OverviewPageFT2() {
       rows: [
         {
           label: 'Orders',
-          value: presentation.primaryBadge?.label ?? String(s.count),
+          value: (s.placement === 'corner' ? s.notice : undefined) ?? presentation.primaryBadge?.label ?? String(s.count),
           tone: presentation.state === 'critical' ? 'critical' : 'default',
         },
         { label: 'State', value: STATION_STATE[s.id] ?? '—', tone: 'muted' },
+        ...(s.placement === 'corner' ? [{ label: 'Where', value: 'Whole warehouse, not one location', tone: 'muted' as const }] : []),
       ],
     };
   }
 
+  const operationsSummary = liveActivityQuery.data == null ? '' : [
+    awaitingPackCount > 0 && `${awaitingPackCount} units to pack`, packQueueCount > 0 && `${packQueueCount} units in packing`,
+    packedNotShipped > 0 && `${packedNotShipped} ${packedNotShipped === 1 ? 'order' : 'orders'} awaiting pickup`,
+  ].filter(Boolean).join(' · ');
   const selectedLocationPulse = selectedLocationCode != null ? locationPulseByCode[selectedLocationCode] : null;
   const selectedStationPulse = selectedStationId != null ? stationPulseById[selectedStationId] : null;
-  const selectedLocationProblemCount = selectedLocationCode != null ? problemByLocation[selectedLocationCode] ?? 0 : 0;
-  const selectedInspectionRoute = perspective === 'Needs attention' && selectedLocationPulse && selectedLocationProblemCount > 0
-    ? { to: '/warehouse/problem-center', label: 'Open Problem Center →' }
-    : selectedStationPulse ? { to: '/orders/flow', label: 'Open order flow →' } : null;
+  // A selection leads to the work at the location, else to everything recorded about it.
+  const floorPlanningRoute = (code: string) => `/warehouse/floor-planning?location=${encodeURIComponent(code)}`;
+  const selectedWorkAction = selectedLocationCode != null ? inventory.work[selectedLocationCode]?.action : undefined;
+  const selectedInspectionRoute: { to: string; label: string; opensDetail?: boolean } | null = selectedStationPulse ? { to: '/orders/flow', label: 'Open order flow →' }
+    : selectedLocationPulse && selectedWorkAction ? selectedWorkAction
+    : selectedLocationPulse && selectedLocationCode != null ? { to: floorPlanningRoute(selectedLocationCode), label: 'Open in Floor Planning →', opensDetail: true } : null;
   const closeMapInspection = () => setMapInspection(null);
 
   // MI-D01/MI-D02: the first-entry projection is computed once. Without a
@@ -484,6 +507,7 @@ export default function OverviewPageFT2() {
         description="Follow picks, stock pressure and blocked work on one live floor."
         requiredTier={liveMapDecision.requiredTier ?? null}
         onUpgrade={upgradeLiveMap}
+        canManagePlan={user?.role === 'owner'}
       />
     );
   } else if (floorPlanning.isLoading && !hasPlacedFloor) {
@@ -628,29 +652,25 @@ export default function OverviewPageFT2() {
       </Box>
     );
   } else {
-    // Consolidated map: one canonical canvas, one selected perspective.
+    // Consolidated map: one canonical canvas with everything on it.
     const mapSources = [
       { label: 'Floor', name: 'floor map', data: floorPlanning.data, failed: floorPlanning.isError, retry: floorPlanning.refetch },
       { label: 'Activity', name: 'warehouse activity', data: liveActivityQuery.data, failed: liveActivityQuery.isError, retry: liveActivityQuery.refetch },
       { label: 'Problems', name: 'open problems', data: problemCenter.data, failed: problemCenter.isError, retry: problemCenter.refetch },
       { label: 'Stock', name: 'stock levels', data: occupancyQuery.data, failed: occupancyQuery.isError, retry: occupancyQuery.refetch },
       { label: 'Order pool', name: 'orders', data: orderPool.data, failed: orderPool.isError, retry: orderPool.refetch },
+      ...(blockedOrdersEnabled ? [{ label: 'Blocked orders', name: 'blocked orders', data: blockedOrders.query.data, failed: blockedOrders.query.isError, retry: blockedOrders.query.refetch }] : []),
     ];
-    const relevantSources = mapSources.filter(source => perspective === 'Needs attention'
-      ? ['Floor', 'Activity', 'Problems', 'Stock', 'Order pool'].includes(source.label)
-      : perspective === 'Stock' ? ['Floor', 'Stock'].includes(source.label)
-      : perspective === 'Operations' ? ['Floor', 'Activity', 'Order pool'].includes(source.label)
-      : source.label === 'Floor');
-    const unavailableSources = relevantSources.filter(source => source.failed || source.data == null);
+    const unavailableSources = mapSources.filter(source => source.failed || source.data == null);
     // UX-C09: one plain-language notice; one Refresh retries failed sources only.
-    const refreshNotice = describeDataRefresh(relevantSources.map(source => ({
+    const refreshNotice = describeDataRefresh(mapSources.map(source => ({
       name: source.name,
       state: source.failed ? (source.data != null ? 'outdated' as const : 'unavailable' as const)
         : source.data == null ? 'updating' as const : 'healthy' as const,
     })));
     mapContent = (
       <Box sx={{
-        minHeight: 520, height: '100%', display: 'flex', flexDirection: 'column',
+        minHeight: { xs: 520, lg: 460 }, height: '100%', display: 'flex', flexDirection: 'column',
         borderRadius: '14px', overflow: 'hidden', border: '0.5px solid var(--rule)',
       }}>
         {showSetupBanner && (
@@ -681,66 +701,65 @@ export default function OverviewPageFT2() {
             )}
           </Box>
         )}
-        {/* UX-C05–C06: one stable map toolbar — perspective + product search in
-            every perspective. A meaningful query activates Stock; clearing stays
-            in Stock; manually switching perspective clears the search. */}
+        {/* UX-C05–C06, VC20: one stable map toolbar with the summary and product search. The layers are in the legend. */}
         <Box role="toolbar" aria-label="Map tools" data-toolbar-height="44" sx={{
           display: 'flex', alignItems: 'center', gap: 1, minHeight: 44, height: { sm: 44 }, flexWrap: { xs: 'wrap', sm: 'nowrap' },
           px: 1.5, py: { xs: 0.75, sm: 0 }, borderBottom: '0.5px solid var(--rule)',
         }}>
-          <Box sx={{ flex: '0 1 auto', minWidth: 0, overflowX: 'auto' }}>
-            <OverviewMapPerspectivePicker
-              active={perspective}
-              onSelect={(next) => { setPerspective(next); setProductQuery(''); setMapInspection(null); }}
-            />
+          {/* UX-C10/C11: plain and short. MAP-01 V12, VC19: it stands in the toolbar and keeps its height whatever it says, so a
+              search, a stock summary or another layer never moves or resizes the map. */}
+          <Box data-map-strip="" tabIndex={0} role="group" aria-label="Map summary" sx={{
+            display: 'flex', flexWrap: 'wrap', alignContent: 'center', columnGap: 1.5, height: 32, minWidth: 0, flex: { xs: '1 0 100%', sm: '1 1 0' }, order: { xs: 3, sm: 0 }, overflowY: 'auto', scrollbarWidth: 'none',
+            '& > .MuiTypography-root': { fontSize: 12, lineHeight: '15px', color: 'var(--ink-2)' }, '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '-2px' },
+          }}>
+            {stockSearchSummary && (
+              <Typography role="status" aria-label="Product search result" sx={{ '&&&': { fontWeight: 500, color: 'var(--ink)' } }}>
+                {describeProductMatches(stockSearchSummary)}
+              </Typography>
+            )}
+            {layers.stock &&
+              stock.unknownStandaloneLocations !== null &&
+              stock.unknownStandaloneLocations > 0 && (
+                <Typography role="status">
+                  {`${stock.unknownStandaloneLocations} ${stock.unknownStandaloneLocations === 1 ? 'location' : 'locations'} · stock unknown`}
+                  {occupancyQuery.isError ? ' · last loaded' : ''}
+                </Typography>
+            )}
+            {/* Only work that is there: batches are in the footer, shipped orders on their station. */}
+            {layers.progress && operationsSummary && <Typography role="status">{operationsSummary}</Typography>}
+            {layers.action && problemCenter.data != null && problemTaskTotal > 0 && (
+              <Typography>
+                {[`${problemTaskTotal} open ${problemTaskTotal === 1 ? 'problem' : 'problems'}`, problemSummary.mapped > 0 && `${problemSummary.mapped} on map`,
+                  problemSummary.elsewhere > 0 && `${problemSummary.elsewhere} elsewhere`, problemSummary.unlocated > 0 && `${problemSummary.unlocated} location unknown`].filter(Boolean).join(' · ')}
+                {problemCenter.isError ? ' · last loaded' : ''}
+              </Typography>
+            )}
           </Box>
-          <Box sx={{ display: 'flex', flex: '1 1 180px', minWidth: 160, maxWidth: 300, ml: { sm: 'auto' } }}>
+          <Box sx={{ display: 'flex', flex: { xs: '1 1 180px', sm: '0 1 300px' }, minWidth: 160, maxWidth: 300, ml: { sm: 'auto' } }}>
             <ProductSearchField
               value={productQuery}
-              onChange={(next) => {
-                setProductQuery(next);
-                if (normalizeProductQuery(next) && perspective !== 'Stock') { setPerspective('Stock'); setMapInspection(null); }
-              }}
+              onChange={setProductQuery}
               suggestions={productSuggestions(occupancyQuery.data?.inventoryInspection, productQuery, new Set(mapSearchLocationCodes(zones)))}
               onSelectSuggestion={(variantId) => productInspection.inspectVariant(variantId)}
             />
           </Box>
         </Box>
-        {/* UX-C10/C11: plain, one short line; Layout needs no explanation. */}
-        {perspective !== 'Layout' && (
-          <Typography role="note" sx={{ px: 1.5, py: 0.75, fontSize: 12, color: 'var(--ink-2)' }}>
-            {perspective === 'Needs attention' ? 'Marked: a confirmed problem or stock below zero.'
-              : perspective === 'Stock' ? 'Marked: stock below zero needs a recount. Unknown is not empty.'
-              : 'Marked: items received or waiting to be put away.'}
-          </Typography>
-        )}
-        {perspective === 'Stock' && stockSearchSummary && (
-          <Typography role="status" aria-label="Product search result" sx={{ px: 1.5, py: 0.5, fontSize: 12, fontWeight: 500, color: 'var(--ink)' }}>
-            {describeProductMatches(stockSearchSummary)}
-          </Typography>
-        )}
-        {perspective === 'Stock' &&
-          stock.unknownStandaloneLocations !== null &&
-          stock.unknownStandaloneLocations > 0 && (
-            <Typography role="status" sx={{ px: 1.5, py: 0.75, fontSize: 12, color: 'var(--ink-2)' }}>
-              {`${stock.unknownStandaloneLocations} ${stock.unknownStandaloneLocations === 1 ? 'location' : 'locations'} · stock unknown`}
-              {occupancyQuery.isError ? ' · last loaded' : ''}
-            </Typography>
-        )}
-        {perspective === 'Operations' && liveActivityQuery.data != null && <Typography role="status" sx={{ px: 1.5, py: 0.75, fontSize: 12, color: 'var(--ink-2)' }}>
-          {`${pickingBatches.length} picking batches · ${packingBatches.length} packing batches · ${awaitingPackCount} units awaiting pack · ${packQueueCount} units in packing · ${packedNotShipped} orders awaiting pickup · ${shippedToday} orders shipped from floor`}
-        </Typography>}
         <Box sx={{ flex: 1, minHeight: 360, minWidth: 0 }}>
           <IsometricCanvas
             zones={zones}
             onInspectProduct={(variantId) => productInspection.inspectVariant(variantId)}
-            productThumbnails={productThumbnails}
+            onViewAllProducts={(code) => navigate(floorPlanningRoute(code))}
+            stockByLocation={inventory.stock}
+            hideStock={!layers.stock}
+            workStateByLocation={workStateByLocation}
+            newWorkCodes={newWorkCodes}
+            legend={mapLegend}
             occupancyPresentation="neutral"
-            inspectableLocationCodes={perspective === 'Stock' ? stock.inspectable : new Set(Object.keys(locationPulseByCode))}
+            inspectableLocationCodes={new Set(Object.keys(locationPulseByCode))}
             stations={stations}
-            problemByLocation={perspective === 'Needs attention' ? problemByLocation : undefined}
-            problemTaskTotal={perspective === 'Needs attention' ? problemTaskTotal : undefined}
-            unlocatedProblemTaskTotal={perspective === 'Needs attention' ? unlocatedProblemTaskTotal : undefined}
+            problemByLocation={layers.action ? problemByLocation : undefined}
+            problemTaskTotal={layers.action ? problemTaskTotal : undefined}
+            unlocatedProblemTaskTotal={layers.action ? unlocatedProblemTaskTotal : undefined}
             operationalStateByLocation={overviewOperationalStateByLocation}
             operationalStateByStation={overviewOperationalStateByStation}
             operationalPresentationByLocation={overviewOperationalPresentationByLocation}
@@ -751,8 +770,12 @@ export default function OverviewPageFT2() {
             pinnedAction={selectedInspectionRoute ? {
               label: selectedInspectionRoute.label,
               onClick: () => navigate(selectedInspectionRoute.to),
+              opensDetail: selectedInspectionRoute.opensDetail,
             } : null}
             onPinnedClose={closeMapInspection}
+            detailsInCorner
+            noticePanel={selectedStationId === 'blocked' ? <OverviewBlockedOrders orders={blockedOrders.orders} onOpenOrderFlow={() => navigate('/orders/flow')} />
+              : selectedStationId === 'pool' ? <OverviewReadyOrders orders={orderPool.data?.orders ?? []} onOpenOrderFlow={() => navigate('/orders/flow')} /> : undefined}
             onSelect={(locationCode) => {
               setMapInspection(locationCode ? { kind: 'location', id: locationCode } : null);
             }}
@@ -763,27 +786,22 @@ export default function OverviewPageFT2() {
             showControls={false}
             showWarehouseContext
             enableHoverFocus
+            contextualNames
             locationPulseByCode={locationPulseByCode}
             stationPulseById={stationPulseById}
             disablePan
             autoFit
             fitPhysicalFloorFirst
-            apronReserveRatio={0.22}
-            fitPadding={0.88}
+            reservedStations={allStations}
+            fitPadding={0.94}
           />
         </Box>
-        {perspective === 'Needs attention' && problemCenter.data != null && problemTaskTotal > 0 && (
-          <Typography sx={{ px: 1.5, py: 0.75, fontSize: 12, color: 'var(--ink-2)', overflowWrap: 'anywhere' }}>
-            {`${problemTaskTotal} open ${problemTaskTotal === 1 ? 'problem' : 'problems'} · ${problemSummary.mapped} on map · ${problemSummary.elsewhere} elsewhere · ${problemSummary.unlocated} location unknown`}
-            {problemCenter.isError ? ' · last loaded' : ''}
-          </Typography>
-        )}
         {refreshNotice && (
           <Box role="status" aria-label="Map data" sx={{ px: 1.5, py: 0.75, display: 'flex', alignItems: 'center', gap: 1, minHeight: 36 }}>
             <Typography sx={{ flex: 1, minWidth: 0, fontSize: 12, color: 'var(--ink-2)' }}>{refreshNotice.message}</Typography>
             {refreshNotice.refreshable.length > 0 && (
               <Box component="button" type="button"
-                onClick={() => { for (const source of relevantSources) if (source.failed) void source.retry(); }}
+                onClick={() => { for (const source of mapSources) if (source.failed) void source.retry(); }}
                 sx={{ flexShrink: 0, font: 'inherit', fontSize: 12, fontWeight: 500, color: 'var(--accent-text)', bgcolor: 'transparent', border: '0.5px solid var(--rule-2)', borderRadius: '6px', px: 1, py: 0.5, cursor: 'pointer' }}>
                 Refresh
               </Box>
@@ -792,7 +810,7 @@ export default function OverviewPageFT2() {
         )}
         <LiveMapFooter
           onEditFloorMap={() => navigate(EDIT_FLOOR_MAP_ROUTE)}
-          status={perspective === 'Operations' && liveActivityQuery.data != null && activeBatches.length > 0 ? (
+          status={liveActivityQuery.data != null && activeBatches.length > 0 ? (
             <>
               <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'var(--confirm-ink)', flexShrink: 0 }} />
               <Typography sx={{ fontSize: 12, fontWeight: 500, color: 'var(--ink)' }}>
@@ -806,7 +824,7 @@ export default function OverviewPageFT2() {
                 </Typography>
               )}
             </>
-            ) : perspective === 'Operations' && liveActivityQuery.data != null && unavailableSources.length === 0 && !operationalWarningsUnresolved ? (
+            ) : liveActivityQuery.data != null && unavailableSources.length === 0 && !operationalWarningsUnresolved ? (
             // Calm state per overview-live-map-playbook.md §4 — floor is idle,
             // not broken. Distinct from the idle-operator alert above.
             <Typography sx={{ fontSize: 11, fontWeight: 300, color: 'var(--ink-4)' }}>

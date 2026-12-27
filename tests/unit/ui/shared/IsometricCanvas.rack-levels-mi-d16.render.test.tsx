@@ -27,8 +27,8 @@ it('renders addressable levels as exact-code slices; decorative levels carry no 
   const { container } = render(<IsometricCanvas zones={ZONES} />);
   expect(levelSlices(container).sort()).toEqual([['RACK-L1', '1'], ['RACK-L3', '3']]);
   // Decorative rack (DECOR) and unclaimed levels of RACK (2, 4) render as before.
-  const decorLabel = Array.from(container.querySelectorAll('text')).find((t) => t.textContent === 'DECOR');
-  expect(decorLabel?.closest('g')?.querySelector('[data-rack-level-code]')).toBeNull();
+  const decor = container.querySelector('[data-location-code="DECOR"]')!;
+  expect(decor.querySelector('[data-rack-level-code]')).toBeNull();
   // Level children are not separate floor objects (no duplicate box label).
   expect(Array.from(container.querySelectorAll('text')).some((t) => t.textContent === 'RACK-L1')).toBe(false);
 });
@@ -64,7 +64,7 @@ it('a selected level is outlined on its own slice; the host rack is not shown as
   const slice = container.querySelector('[data-rack-level-code="RACK-L3"]')!;
   expect(slice.getAttribute('data-level-selected')).toBe('true');
   expect(container.querySelector('[data-rack-level-code="RACK-L1"]')!.getAttribute('data-level-selected')).toBeNull();
-  const host = Array.from(container.querySelectorAll('text')).find((t) => t.textContent === 'RACK')!.closest('g')!;
+  const host = container.querySelector('[data-location-code="RACK"]')!;
   // The host's own dashed selection outline is reserved for selecting the rack itself.
   expect(host.querySelector(':scope > polygon[stroke-dasharray="4 2"]')).toBeNull();
 });
@@ -75,9 +75,9 @@ it('search matches on a level mark the exact slice and keep the host visible (no
   expect(container.querySelector('[data-rack-level-code="RACK-L3"]')!.getAttribute('data-level-search-match')).toBeNull();
   const marker = container.querySelector('[data-search-match]');
   expect(marker?.getAttribute('data-search-match')).toBe('RACK-L1');
-  const host = Array.from(container.querySelectorAll('text')).find((t) => t.textContent === 'RACK')!.closest('g')!;
+  const host = container.querySelector('[data-location-code="RACK"]')!;
   expect(host.getAttribute('opacity')).toBe('1');
-  const decor = Array.from(container.querySelectorAll('text')).find((t) => t.textContent === 'DECOR')!.closest('g')!;
+  const decor = container.querySelector('[data-location-code="DECOR"]')!;
   expect(decor.getAttribute('opacity')).not.toBe('1');
 });
 
@@ -85,6 +85,6 @@ it('Phase A: a destination on a level marks that exact slice with the destinatio
   const { container } = render(<IsometricCanvas zones={ZONES} destinationHighlight={{ locationCode: 'RACK-L3', tone: 'confirmed' }} />);
   expect(container.querySelector('[data-rack-level-code="RACK-L3"]')!.getAttribute('data-level-destination')).toBe('confirmed');
   expect(container.querySelector('[data-rack-level-code="RACK-L1"]')!.getAttribute('data-level-destination')).toBeNull();
-  const host = Array.from(container.querySelectorAll('text')).find((t) => t.textContent === 'RACK')!.closest('g')!;
+  const host = container.querySelector('[data-location-code="RACK"]')!;
   expect(host.querySelector(':scope > [data-destination-tone]')).toBeNull();
 });

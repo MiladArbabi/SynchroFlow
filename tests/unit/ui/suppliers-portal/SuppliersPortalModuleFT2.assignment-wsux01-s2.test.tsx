@@ -450,6 +450,41 @@ describe('WS-UX-01 S2 (9) — submission locking', () => {
   });
 });
 
+describe('PLAN-ACCESS-01 — seat refusals', () => {
+  const refusal = (status: number, code: string, reason: string) => Object.assign(new Error(`Request failed with status code ${status}`), {
+    isAxiosError: true, response: { status, data: { error: reason, code, message: reason } },
+  });
+
+  it('Receive myself without a seat shows the reason and stays usable', async () => {
+    const reason = 'You need a work seat to start new work. You can finish work already started.';
+    renderExpanded(basePo(), {
+      teamAssignableOperators: [ME_ROW],
+      onCreateReceiveJob: jest.fn().mockRejectedValue(refusal(403, 'WORK_SEAT_REQUIRED', reason)),
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /^receive myself$/i }));
+
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(screen.queryByText(/WORK_SEAT_REQUIRED/)).toBeNull();
+    expect(screen.getByRole('button', { name: /^receive myself$/i })).toBeEnabled();
+  });
+
+  it('assigning someone without a seat is not a changed PO: no reload, another person can be chosen', async () => {
+    const reason = 'This person has no seat on the current plan, so they cannot be given new work.';
+    const { props } = renderExpanded(basePo(), {
+      onCreateReceiveJob: jest.fn().mockRejectedValue(refusal(409, 'ASSIGNEE_SEAT_REQUIRED', reason)),
+      onReconcilePurchaseOrders: jest.fn().mockResolvedValue([basePo()]),
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /assign receive/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /sam rivera/i }));
+
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /assign receive/i })).toBeEnabled();
+    expect(props.onReconcilePurchaseOrders).not.toHaveBeenCalled();
+  });
+});
+
 const SAM_JOB = { receive_job_id: 'receive-new', receive_status: 'pending', receive_assigned_operator_id: SAM, receive_assigned_operator_name: 'Sam Rivera' };
 
 async function pickSam() {

@@ -65,18 +65,17 @@ export function isModuleId(value: unknown): value is ModuleId {
 // ---------------------------------------------------------------------------
 // COMMERCIAL-REMODEL-ALIGN-01 (2026-09-06) — canonical forward truth.
 //
-// Starter buys the operating foundation only: overview, inventory/products, and
-// the alerts inbox. It deliberately excludes full Orders Flow, WMS/barcode
-// execution, and Returns.
+// Starter holds the operating foundation: overview, inventory/products, the
+// alerts inbox, foundational Floor Planning, Orders and WMS execution for its
+// monthly orders, simple purchasing and returns processing (PLAN-ACCESS-01).
 const STANDARD_STARTER = [
-  'overview', 'products', 'alerts',
+  'overview', 'products', 'alerts', 'floor-planning', 'order-nexus', 'fulfillment', 'wms',
+  'returns', 'suppliers-portal',
 ] as const;
 
-// Core adds execution foundations: Orders, WMS operations/analytics, Returns,
-// and export basics.
-const STANDARD_CORE = [
-  ...STANDARD_STARTER, 'order-nexus', 'fulfillment', 'wms', 'returns',
-] as const;
+// Core adds no module: the returns overview, warehouse analytics and exports
+// are minimum-tier capabilities on modules Starter already has.
+const STANDARD_CORE = [...STANDARD_STARTER] as const;
 
 // Growth adds optimization and intelligence surfaces.
 //
@@ -85,7 +84,7 @@ const STANDARD_CORE = [
 // deprecated area must never be sold as a standard grant at any tier, even
 // implicitly through a tier module set.
 const STANDARD_GROWTH = [
-  ...STANDARD_CORE, 'demand', 'floor-planning', 'problem-center', 'suppliers-portal',
+  ...STANDARD_CORE, 'demand', 'problem-center',
 ] as const;
 
 // Scale is "everything Growth has, without limits" — never a distinct module

@@ -85,18 +85,16 @@ function makeZone(overrides: Partial<WarehouseZone> = {}): WarehouseZone {
 }
 
 function boxGroupForZone(container: HTMLElement, locationCode: string): SVGGElement {
-  const textEl = Array.from(container.querySelectorAll('text')).find(
-    (t) => t.textContent === locationCode
-  );
-  if (!textEl) throw new Error(`No rendered label found for ${locationCode}`);
-  return textEl.closest('g') as unknown as SVGGElement;
+  const group = container.querySelector(`[data-location-code="${locationCode}"]`);
+  if (!group) throw new Error(`No rendered box for ${locationCode}`);
+  return group as unknown as SVGGElement;
 }
 
 describe('4-5: dock zone (RECEIVE-like / SHIP-like) top face is a simple polygon whose walls share its corners', () => {
   it('SHIP-1 (dock_face: east) top face is not self-intersecting', () => {
     const { container } = render(<IsometricCanvas zones={[makeZone()]} />);
     const boxGroup = boxGroupForZone(container, 'SHIP-1');
-    const topFace = boxGroup.querySelector('polygon') as SVGPolygonElement;
+    const topFace = boxGroup.querySelector('[data-face="top"]') as SVGPolygonElement;
     expect(isSimplePolygon(polygonPoints(topFace))).toBe(true);
   });
 
@@ -104,7 +102,7 @@ describe('4-5: dock zone (RECEIVE-like / SHIP-like) top face is a simple polygon
     const zone = makeZone({ location_code: 'RECEIVE-1', zone_type: 'receive' });
     const { container } = render(<IsometricCanvas zones={[zone]} />);
     const boxGroup = boxGroupForZone(container, 'RECEIVE-1');
-    const topFace = boxGroup.querySelector('polygon') as SVGPolygonElement;
+    const topFace = boxGroup.querySelector('[data-face="top"]') as SVGPolygonElement;
     expect(isSimplePolygon(polygonPoints(topFace))).toBe(true);
   });
 
@@ -127,7 +125,7 @@ describe('4-5: dock zone (RECEIVE-like / SHIP-like) top face is a simple polygon
       const zone = makeZone({ location_code: `DOCK-${dock_face}`, dock_face });
       const { container } = render(<IsometricCanvas zones={[zone]} />);
       const boxGroup = boxGroupForZone(container, `DOCK-${dock_face}`);
-      const topFace = boxGroup.querySelector('polygon') as SVGPolygonElement;
+      const topFace = boxGroup.querySelector('[data-face="top"]') as SVGPolygonElement;
       expect(isSimplePolygon(polygonPoints(topFace))).toBe(true);
     }
   });
@@ -142,7 +140,7 @@ describe('6: a correctly rendered neighboring zone (no dock bay) remains unchang
     });
     const { container } = render(<IsometricCanvas zones={[zone]} />);
     const boxGroup = boxGroupForZone(container, 'PACK-1');
-    const topFace = boxGroup.querySelector('polygon') as SVGPolygonElement;
+    const topFace = boxGroup.querySelector('[data-face="top"]') as SVGPolygonElement;
     const points = polygonPoints(topFace);
     expect(points.length).toBe(4);
     expect(isSimplePolygon(points)).toBe(true);
@@ -157,7 +155,7 @@ describe('7: flipped rendering stays geometrically attached', () => {
     fireEvent.click(flipToggle!);
 
     const boxGroup = boxGroupForZone(container, 'SHIP-1');
-    const topFace = boxGroup.querySelector('polygon') as SVGPolygonElement;
+    const topFace = boxGroup.querySelector('[data-face="top"]') as SVGPolygonElement;
     expect(isSimplePolygon(polygonPoints(topFace))).toBe(true);
   });
 });

@@ -45,6 +45,8 @@ async function createFixture(
     );
 
     await setTenantContext(trx, id);
+    // B4: operators need a plan with work seats.
+    await trx('shop_subscriptions').insert({ shop_id: id, tier: 'growth', allow_overage: true, billing_provider: 'stripe', stripe_customer_id: null }).onConflict('shop_id').merge(['tier', 'allow_overage', 'billing_provider']);
     return id;
   });
 

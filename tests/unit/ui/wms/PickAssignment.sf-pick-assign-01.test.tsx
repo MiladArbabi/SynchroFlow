@@ -94,15 +94,15 @@ afterEach(() => jest.clearAllMocks());
 describe('SF-PICK-ASSIGN-01 — board', () => {
   it('UI-01 shows assignment status and never offers entry into another operator\'s active session', () => {
     const { unmount } = render(<WmsModuleFT2 {...moduleProps({ data: only(OPEN_ID, RESERVED_ID, BUSY_ID) })} />);
-    expect(within(card(OPEN_ID)!).getByText('First one to claim')).toBeInTheDocument();
+    expect(within(card(OPEN_ID)!).getByText('Open to team')).toBeInTheDocument();
     expect(within(card(RESERVED_ID)!).getByText('Assigned to Elin Vargas')).toBeInTheDocument();
     expect(cardButtons(OPEN_ID)).toContain('Start picking →');
     expect(cardButtons(RESERVED_ID)).not.toContain('Start picking →');
-    expect(cardButtons(BUSY_ID)).not.toContain('Continue picking →');
+    expect(cardButtons(BUSY_ID)).not.toContain('Resume picking →');
     expect(cardButtons(BUSY_ID)).not.toContain('Take over →');
     unmount();
     render(<WmsModuleFT2 {...moduleProps({ data: only(MINE_ID) })} />);
-    expect(cardButtons(MINE_ID)).toContain('Continue picking →');
+    expect(cardButtons(MINE_ID)).toContain('Resume picking →');
   });
 
   it('UI-02 an idle batch is offered as an explicit Take over that goes through the claim and custody step', async () => {
@@ -140,7 +140,7 @@ describe('SF-PICK-ASSIGN-01 — board', () => {
     await waitFor(() => expect(props.onAssignPickBatch).toHaveBeenCalledWith(OPEN_ID, 9));
 
     fireEvent.click(screen.getByTestId(`pick-batch-menu-${IDLE_ID}`));
-    fireEvent.click(await screen.findByText('Make first one to claim'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Open to team' }));
     await waitFor(() => expect(props.onAssignPickBatch).toHaveBeenCalledWith(IDLE_ID, null));
   });
 

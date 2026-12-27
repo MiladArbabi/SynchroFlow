@@ -12,12 +12,14 @@ import type { ModuleTab } from '../../components/ModuleTabBar';
 // surfaces. Problem Center BASE access is operational (warehouse.operations);
 // warehouse.problem_center gates Growth-only functions inside the surface, not
 // entry to it.
+// PLAN-ACCESS-01: every plan can open Floor Planning. The page decides between the
+// editable workspace (Core+), the read-only map and the Core upgrade.
 const ALL_ROLES = ['owner', 'admin', 'operator'] as const;
 const MANAGEMENT_ROLES = ['owner', 'admin'] as const;
 
 export const WAREHOUSE_MODULE_TABS: ModuleTab[] = [
   { id: 'wms-operations',  label: 'Operations',     path: '/warehouse/operations', capabilityId: 'warehouse.operations', allowedRoles: ALL_ROLES },
-  { id: 'floor-planning',  label: 'Floor Planning', path: '/warehouse/floor-planning', capabilityId: 'warehouse.floor_planning', allowedRoles: MANAGEMENT_ROLES },
+  { id: 'floor-planning',  label: 'Floor Planning', path: '/warehouse/floor-planning', capabilityId: 'warehouse.floor_map', allowedRoles: MANAGEMENT_ROLES },
   { id: 'wms-analytics',   label: 'Analytics',      path: '/warehouse/analytics', capabilityId: 'warehouse.analytics', allowedRoles: MANAGEMENT_ROLES },
   { id: 'product-issues',  label: 'Problem Center', path: '/warehouse/problem-center', capabilityId: 'warehouse.operations', allowedRoles: ALL_ROLES },
 ];

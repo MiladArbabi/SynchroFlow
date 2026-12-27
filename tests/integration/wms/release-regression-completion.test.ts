@@ -31,6 +31,7 @@ import { createApp } from 'api-src/bootstrap/express';
 import db, { withTenant, systemQuery, runWithTenantContext } from '@lasyncro/backend-core/db.js';
 import { seedFreshInstall } from 'api-src/scripts/seed_fresh_install';
 import { processDomainEvent } from 'api-src/events/processDomainEvent';
+import { recoverBlockedOrders } from 'api-src/services/wms/blockedOrderRecovery.service';
 import { issueTestToken } from '../../unit/helpers/auth';
 
 const app = createApp();
@@ -158,7 +159,11 @@ async function variantAvailableAtPickable(shopId: number, variantId: string): Pr
   return Number(row.q);
 }
 
-/** Direct healthy-order fixture: orders + identity map + one usable line + pending fulfilment. */
+/**
+ * Direct healthy-order fixture, complete for every constraint evaluator: a paid
+ * order with a shipping address (customer), identity map, one usable line with its
+ * revenue unit (the demand the inventory evaluator reads) and pending fulfilment.
+ */
 async function seedHealthyOrder(
   shopId: number,
   opts: { quantity: number; variantId?: string; productId?: string }
@@ -185,6 +190,10 @@ async function seedHealthyOrder(
       total_price: '100.00',
       subtotal_price: '100.00',
       total_tax: '0.00',
+      shipping_address1: '1 Test Street',
+      shipping_city: 'Testville',
+      shipping_zip: '10001',
+      shipping_country_code: 'US',
       order_created_at: now,
       order_updated_at: now,
       created_at: now,
@@ -209,6 +218,19 @@ async function seedHealthyOrder(
       line_total: (10 * opts.quantity).toFixed(2),
       created_at: now,
       updated_at: now,
+    });
+    await trx('order_revenue_units').insert({
+      lasyncro_revenue_unit_id: crypto.randomUUID(),
+      lasyncro_order_id: lasyncroOrderId,
+      lasyncro_product_id: productId,
+      lasyncro_variant_id: variantId,
+      sku: null,
+      title: 'Release Regression Fixture Line',
+      quantity: opts.quantity,
+      fulfilled_quantity: 0,
+      unit_price: '10.00',
+      line_total: (10 * opts.quantity).toFixed(2),
+      estimated_unit_cost: '1.00',
     });
     // order_fulfillment_status is projection-single-writer guarded (migration
     // 0076). Transaction-local guard, same pattern release-readiness.test.ts
@@ -508,7 +530,7 @@ async function waitFor<T>(
 }
 
 describe('R14_CONCURRENT / overlapping releases competing for the same stock cannot over-reserve', () => {
-  it('forces two release transactions to genuinely overlap; exactly one commits, the loser leaves zero partial state, and inventory_truth reflects only the committed demand', async () => {
+  it('forces two release transactions to genuinely overlap; exactly one reserves, the loser is saved as Out of Stock with no partial state, and it can be released once stock returns', async () => {
     const { shopId, token } = await provisionFt2Shop('r14concurrent');
 
     const variant = await withTenant(shopId, (trx) =>
@@ -601,9 +623,8 @@ describe('R14_CONCURRENT / overlapping releases competing for the same stock can
       const midAvail = await variantAvailableAtPickable(shopId, variant.lasyncro_variant_id);
       expect(midAvail).toBe(N);
 
-      // Fire release B — do NOT await. Its non-locking availability pre-check
-      // reads the still-full stock, so B proceeds into reserveBatchInventory and
-      // blocks on A's SELECT ... FOR UPDATE row lock.
+      // Fire release B — do NOT await. Releases of one shop run one at a time:
+      // B waits on the shop-wide location lock (#1305) that A holds until commit.
       const bPromise = postRelease(token, { priority_order_ids: [B.orderId], exclusive: true })
         .then((r) => ({ status: r.status, body: r.body }))
         .catch((e) => ({ status: -1, body: String(e) }));
@@ -675,22 +696,17 @@ describe('R14_CONCURRENT / overlapping releases competing for the same stock can
     expect(aRes!.body.pick_batch_id).toBeTruthy();
     const batchId: string = aRes!.body.pick_batch_id;
 
-    // ── loser: a genuine concurrent inventory conflict → controlled 409 ──────
-    // The FOR UPDATE re-read saw depleted stock because A committed first. This
-    // must be a typed CONFLICT_WITH_NEWER_INVENTORY_STATE, never HTTP 500 and
-    // never the R9 controlled-201 path.
-    expect(bRes!.status).toBe(409);
-    expect(bRes!.body.code).toBe('INVENTORY_CHANGED_DURING_RELEASE');
-    expect(typeof bRes!.body.error).toBe('string');
-    expect(bRes!.body.error).toMatch(/refresh/i);
-    expect(bRes!.body.variant_id).toBe(variant.lasyncro_variant_id);
-    expect(bRes!.body.required_quantity).toBe(each);
-    expect(bRes!.body.available_quantity).toBe(N - each);
+    // ── loser: blocked on the stock A committed ───────────────────────────
+    // B reads stock only after A commits, so this is a confirmed shortage
+    // (Out of Stock), not the 409 for stock that changes during a release.
+    expect(bRes!.status).toBe(201);
+    expect(bRes!.body.pick_batch_id).toBeNull();
+    expect(bRes!.body.order_count).toBe(0);
+    expect(bRes!.body.newly_blocked_orders).toEqual([
+      expect.objectContaining({ order_id: B.orderId, block_type: 'oversell', label: 'Out of Stock' }),
+    ]);
     // no SQL / Knex / Postgres internals leaked
     expect(JSON.stringify(bRes!.body)).not.toMatch(/PICK_BATCH_SERVICE|knex|pg_|SELECT |FOR UPDATE|inventory_truth/i);
-    // not a batch, not order_count 1
-    expect(bRes!.body.pick_batch_id).toBeUndefined();
-    expect(bRes!.body.order_count).toBeUndefined();
 
     // ── persisted state: only A's release exists ──────────────────────────
     const batches = await withTenant(shopId, (trx) => trx('pick_batches').where({ shop_id: shopId }));
@@ -745,10 +761,12 @@ describe('R14_CONCURRENT / overlapping releases competing for the same stock can
     expect(typeof bPid).toBe('number');
     expect(aPid).not.toBe(bPid);
 
-    // ── the loser produced NO new business state merely by losing the race ──
-    const loserConstraints = await withTenant(shopId, (trx) =>
-      trx('order_constraints').where({ lasyncro_order_id: B.orderId }));
-    expect(loserConstraints).toHaveLength(0);              // no oversell / any constraint
+    // ── the loser's saved reason is the stock shortage, and nothing else ────
+    const activeConstraints = () => withTenant(shopId, (trx) =>
+      trx('order_constraints').where({ lasyncro_order_id: B.orderId, is_active: true })
+        .select('constraint_type', 'block_type', 'target_id'));
+    const outOfStock = [{ constraint_type: 'inventory', block_type: 'oversell', target_id: variant.lasyncro_variant_id }];
+    expect(await activeConstraints()).toEqual(outOfStock);
     const loserIntake = await withTenant(shopId, (trx) =>
       trx('order_intake_exceptions').where({ lasyncro_order_id: B.orderId }).first());
     expect(loserIntake).toBeUndefined();                  // not reclassified as an intake exception
@@ -758,6 +776,49 @@ describe('R14_CONCURRENT / overlapping releases competing for the same stock can
     expect(await batchMembership(shopId, B.orderId)).toHaveLength(0); // still unbatched
     // exactly one committed release overall → no hidden retry of B occurred
     expect(batches).toHaveLength(1);
+
+    // ── while stock is short, a retry is refused and changes nothing ───────
+    const shortState = await snapshotReleaseState(shopId);
+    const early = await postRelease(token, { priority_order_ids: [B.orderId], exclusive: true });
+    expect(early.status).toBe(201);
+    expect(early.body).toMatchObject({ pick_batch_id: null, order_count: 0 });
+    expect(early.body.skipped_orders).toEqual([
+      expect.objectContaining({ order_id: B.orderId, reason: 'blocked', label: 'Out of Stock' }),
+    ]);
+    expect(await snapshotReleaseState(shopId)).toEqual(shortState);
+
+    // ── stock returns: the winning ORDER is cancelled before picking ─────────
+    // Cancelling only its batch would put A back in the pool, where it keeps its
+    // stock (blocked-order-recovery.test.ts). The demo orders leave the pool, so
+    // B's outcome depends on A alone.
+    const others = (await getPool(token)).body.orders.map((o: any) => o.lasyncro_order_id);
+    for (const id of others) await setFulfillmentStatus(shopId, id, 'fulfilled');
+    const lastEvent = await withTenant(shopId, async (trx) => {
+      const newest = await trx('domain_events').where({ shop_id: shopId }).max({ id: 'id' }).first();
+      const identity = await trx('external_order_identity_map').where({ lasyncro_order_id: A.orderId }).first('external_order_id');
+      await trx('domain_events').insert({
+        shop_id: shopId, event_type: 'orders/cancelled', event_payload: { id: identity.external_order_id },
+        event_time: new Date(), event_version: 1, external_event_id: `${identity.external_order_id}:cancelled`,
+      });
+      return Number(newest?.id ?? 0);
+    });
+    await pumpEvents(shopId, lastEvent);
+    expect(await truthTotals(shopId)).toEqual(preTotals);
+    expect(await activeConstraints()).toEqual(outOfStock); // the shop job, not the cancellation, decides
+
+    await withTenant(shopId, (trx) => recoverBlockedOrders(trx, shopId));
+    expect(await activeConstraints()).toEqual([]);
+    expect((await getPool(token)).body.orders.map((o: any) => o.lasyncro_order_id)).toEqual([B.orderId]);
+
+    // ── the loser can now be released, for exactly its own demand ───────────
+    const retry = await postRelease(token, { priority_order_ids: [B.orderId], exclusive: true });
+    expect(retry.status).toBe(201);
+    expect(retry.body).toMatchObject({ order_count: 1, newly_blocked_orders: [] });
+    expect(await batchMembership(shopId, B.orderId)).toHaveLength(1);
+    const afterRetry = await truthTotals(shopId);
+    expect(afterRetry.reserved - preTotals.reserved).toBe(each);
+    expect(preTotals.available - afterRetry.available).toBe(each);
+    expect(afterRetry.onHand).toBe(preTotals.onHand);
   }, 180_000);
 });
 

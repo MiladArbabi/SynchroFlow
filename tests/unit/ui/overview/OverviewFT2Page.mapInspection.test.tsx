@@ -36,6 +36,7 @@ let mockLiveActivityData: unknown = {
 
 // GH-1179: preserve this operational page fixture's mature onboarding state.
 // UX-C15 harness: the map product-inspection seam is inert here.
+jest.mock('pages/wms/useLocationCountWork', () => ({ useLocationCountWork: () => ({}) }));
 jest.mock('components/OpsConsole/useMapProductInspection', () => ({
   useMapProductInspection: () => ({ inspectVariant: jest.fn(), thumbnails: {}, modal: null }),
 }));
@@ -123,6 +124,12 @@ jest.mock('pages/floor-planning/useWarehouseGrid', () => ({
     isLoading: false,
     isError: false,
   }),
+}));
+
+// MAP-01 B3: the page reads its blocked orders here; the blocked_count of the order pool is another population.
+jest.mock('pages/orders/useConstrainedOrders', () => ({
+  ...jest.requireActual('pages/orders/useConstrainedOrders'),
+  useConstrainedOrders: () => ({ data: { data: [1, 2].map(n => ({ order_id: `o-${n}`, external_order_id: String(n), constraint_type: 'inventory', block_type: null, other_blocker_types: [] })), pagination: { page: 1, limit: 100 } }, isLoading: false, isError: false }),
 }));
 
 jest.mock('pages/wms/useOrderPool', () => ({
@@ -301,14 +308,12 @@ describe('Overview map inspection', () => {
     });
 
     expect(latestCanvasProps().selectedLocationCode).toBe('B-1');
-    expect(latestCanvasProps().pinnedAction).toBeNull();
+    // MAP-01 F04: it leads to the record of the location, never to work that does not exist.
+    expect(latestCanvasProps().pinnedAction).toMatchObject({ label: 'Open in Floor Planning →' });
   });
 
   it.each(['blocked', 'pool'])('%s station click opens inspection and order-flow CTA without immediate navigation', (stationId) => {
     renderMapContent();
-    if (stationId === 'pool') {
-      act(() => { screen.getByRole('button', { name: 'Operations' }).click(); });
-    }
     const props = latestCanvasProps();
     act(() => {
       (props.onStationSelect as (stationId: string | null) => void)(stationId);
@@ -348,7 +353,7 @@ describe('CROSS-SCREEN-UX-01: Overview live state', () => {
   });
 });
 
-it('S1 renders nested positions through the actual Overview page while preserving stations, badges and Problem Center action', () => {
+it('S1 renders nested positions through the actual Overview page while preserving stations, the problem outline and Problem Center action', () => {
   mockRealCanvas = true;
   mockFloorZones = [...mockFloorZones,
     { ...bin('NESTED-NULL'), parent_location_code: 'A-1', position_x: null, position_y: null },
@@ -356,14 +361,15 @@ it('S1 renders nested positions through the actual Overview page while preservin
     { ...bin('INDEPENDENT'), parent_location_code: null, position_x: 6 },
     { ...bin('UNPLACED'), parent_location_code: null, position_x: null, position_y: null }];
   renderMapContent();
-  expect(screen.queryByText('NESTED-POSITIONED', { selector: 'text' })).not.toBeInTheDocument();
-  expect(screen.getByText('INDEPENDENT', { selector: 'text' })).toBeInTheDocument();
+  expect(document.querySelector('[data-location-code="NESTED-POSITIONED"]')).not.toBeInTheDocument();
+  expect(document.querySelector('[data-location-code="INDEPENDENT"]')!).toBeInTheDocument();
   expect(screen.getByText('1 location not placed on the floor')).toBeVisible();
   expect(latestCanvasProps().occupancyPresentation).toBe('neutral');
   expect((latestCanvasProps().stations as unknown[]).length).toBeGreaterThan(0);
-  const presentation = latestCanvasProps().operationalPresentationByLocation as Record<string, { primaryBadge?: { label: string } }>;
-  expect(presentation['A-1'].primaryBadge).toBeDefined();
-  expect(screen.getByRole('img', { name: `${presentation['A-1'].primaryBadge!.label} at A-1` })).toBeInTheDocument();
+  // VISUAL-SEMANTICS-01: the outline and the description of the location say it; no badge floats above it.
+  expect(document.querySelector('[data-work="A-1"]')).toHaveAttribute('data-work-state', 'attention');
+  expect(screen.getByRole('button', { name: 'Inspect location A-1' })).toHaveAttribute('aria-description', expect.stringMatching(/Needs attention$/));
+  expect(screen.queryByRole('img', { name: /at A-1$/ })).toBeNull();
   fireEvent.keyDown(screen.getByRole('button', { name: 'Inspect location A-1' }), { key: 'Enter' });
   expect(latestCanvasProps().selectedLocationCode).toBe('A-1');
   fireEvent.click(screen.getByRole('button', { name: 'Open Problem Center →' }));
@@ -384,8 +390,8 @@ describe('S5 problem record reconciliation', () => {
     expect(props.problemByLocation).toEqual({ 'A-1': 1, 'OFF-MAP': 1 });
     expect(props.problemTaskTotal).toBe(3);
     expect(screen.getByText('3 open problems · 1 on map · 1 elsewhere · 1 location unknown')).toBeVisible();
-    expect(props.locationPulseByCode['A-1'].qualification).toContain('Verified problems');
-    expect(props.locationPulseByCode['A-1'].qualification).toContain('Stock unknown');
+    // VC20: one card per location. It says what is known of the stock, and names the problem beside it.
+    expect(props.locationPulseByCode['A-1'].rows).toEqual([{ label: 'Stock', value: 'Unknown' }, { label: 'Problem', value: '1 open issue', besideTable: true, tone: 'critical' }]);
     expect(props.pinnedAction).toBeNull();
   });
 });

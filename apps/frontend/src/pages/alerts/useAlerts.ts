@@ -73,6 +73,8 @@ export type Alert = {
     route: string;
     module: string;
   } | null;
+  /** INV-02: opens the item itself. Only on plans without Sourcing, for an item that is low. */
+  itemAction?: { label: string; route: string };
 };
 
 export type AlertsResponse = {

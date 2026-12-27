@@ -4,6 +4,7 @@ import db from "@lasyncro/backend-core/db.js";
 import { tierDataWindowSince } from "@lasyncro/backend-core/utils/tierDataWindow.js";
 import type { Tier } from "@lasyncro/backend-core/config/tiers.js";
 import { buildInventoryAssist } from "../../services/inventory/inventoryTreatmentAssist.service.js";
+import type { StockViewer } from "../../services/inventory/stockSupply.service.js";
 import { presentPaymentStatus, presentTotal } from '../../services/shopify/shopifyOrderFinancials.service.js';
 
 interface OrderList {
@@ -103,7 +104,8 @@ export const getOrderProfitabilityById = async (
 export const getOrderDetailsById = async (
   shopId: number,
   lasyncroOrderId: string,
-  requesterId?: number
+  requesterId?: number,
+  stockViewer?: StockViewer
 ) => {
   /**
    * RLS CONTEXT (VO-09, 2026-07-01)
@@ -210,7 +212,7 @@ export const getOrderDetailsById = async (
      * no constraint, moves no stock and starts no purchase — see
      * inventoryTreatmentAssist.service.ts for the invariants it owns.
      */
-    const inventoryAssist = await buildInventoryAssist(trx, shopId, lasyncroOrderId);
+    const inventoryAssist = await buildInventoryAssist(trx, shopId, lasyncroOrderId, stockViewer);
 
     // Line items joined to variants for image_url
     const lineItems = await trx('order_line_items as oli')

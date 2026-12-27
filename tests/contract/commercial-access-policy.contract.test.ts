@@ -189,21 +189,19 @@ describe('C4 — canonical module config', () => {
     expect(/id:\s*'warehouse'[\s\S]{0,240}?capabilityId:\s*'warehouse\.free_scan'/.test(warehouse)).toBe(true);
     expect(/id:\s*'wms-free-scan'[\s\S]{0,240}?capabilityId:\s*'warehouse\.free_scan'/.test(warehouse)).toBe(true);
     expect(/id:\s*'wms-operations'[\s\S]{0,240}?capabilityId:\s*'warehouse\.operations'/.test(warehouse)).toBe(true);
-    expect(/id:\s*'floor-planning'[\s\S]{0,240}?capabilityId:\s*'warehouse\.floor_planning'/.test(warehouse)).toBe(true);
+    expect(/id:\s*'floor-planning'[\s\S]{0,240}?capabilityId:\s*'warehouse\.floor_map'/.test(warehouse)).toBe(true);
     expect(/id:\s*'wms-analytics'[\s\S]{0,240}?capabilityId:\s*'warehouse\.analytics'/.test(warehouse)).toBe(true);
     expect(CP.CAPABILITY_REQUIREMENTS['warehouse.free_scan']).toEqual({ moduleId: 'products' });
     expect(/requiredModuleId:\s*'(?:wms|wms-lite)'/.test(warehouse)).toBe(false);
     expect(CP.CAPABILITY_REQUIREMENTS['warehouse.operations'].moduleId).toBe('wms');
   });
 
-  it('GREEN CONTROL: canonical effective entitlements emit `suppliers-portal` at Growth and above', () => {
+  it('GREEN CONTROL: canonical effective entitlements emit `suppliers-portal` on every plan (PLAN-ACCESS-01 B3)', () => {
     // TIER_CONFIG is the frozen persisted-row seed shape. Runtime availability
     // comes from modulesForTier(currentTier) union additive persisted rows.
     //
-    // Purchasing is now Growth+ — Starter/Core have no Purchasing surface.
-    expect(CP.modulesForTier('starter').has('suppliers-portal')).toBe(false);
-    expect(CP.modulesForTier('core').has('suppliers-portal')).toBe(false);
-    for (const tier of ['growth', 'scale'] as const) {
+    // Simple purchasing is on every plan; sourcing stays Growth+ through its own minimum tier.
+    for (const tier of ['starter', 'core', 'growth', 'scale'] as const) {
       expect(CP.modulesForTier(tier).has('suppliers-portal')).toBe(true);
     }
   });
@@ -272,15 +270,14 @@ describe('C9 — environment-independent access decision', () => {
 });
 
 // ===========================================================================
-// C10 — PURCHASING STARTER+ POLICY (semantic; full behavior in parity file)
+// C10 — PURCHASING POLICY (semantic; full behavior in parity file)
 // ===========================================================================
-describe('C10 — Purchasing Core+/Growth+ policy', () => {
-  // Purchasing is Growth+ in the ratified commercial-policy foundation.
-  it('EXPECTED RED: canonical policy declares purchasing.core at minimum tier growth', () => {
+describe('C10 — Purchasing every plan / sourcing Growth+ policy', () => {
+  it('PLAN-ACCESS-01 B3: canonical policy declares purchasing.core without a minimum tier', () => {
     const req = CP.CAPABILITY_REQUIREMENTS?.['purchasing.core'];
     expect(req).toBeDefined();
     expect(req?.moduleId).toBe('suppliers-portal');
-    expect(req?.minimumTier).toBe('growth');
+    expect(req?.minimumTier).toBeUndefined();
   });
 
   it('EXPECTED RED: canonical policy declares purchasing.sourcing at minimum tier growth', () => {
@@ -371,7 +368,6 @@ describe('C13 — every referenced module/capability is emittable', () => {
 
 const A2B_NAV_SRC = stripComments(read(NAV_BOOTSTRAP));
 const PURCHASING_TABS_F = 'apps/frontend/src/pages/ft2-pages/purchasingSubTabs.ts';
-const INVENTORY_TABS_F = 'apps/frontend/src/pages/ft2-pages/inventoryModuleTabs.ts';
 
 /** Extract the registerNavItem(...) chunk (parent) for a nav id. */
 function navItemChunk(id: string): string {
@@ -395,7 +391,8 @@ describe('B2 — Sidenav capability ids', () => {
     const want: Record<string, string> = {
       warehouse: 'warehouse.operations',
       'wms-operations': 'warehouse.operations',
-      'floor-planning': 'warehouse.floor_planning',
+      // PLAN-ACCESS-01: the page opens on every plan (read-only map on Basic).
+      'floor-planning': 'warehouse.floor_map',
       'wms-analytics': 'warehouse.analytics',
       // GH-1222: Problem Center BASE access is operational (warehouse.operations);
       // warehouse.problem_center gates Growth-only functions inside the page.
@@ -403,10 +400,7 @@ describe('B2 — Sidenav capability ids', () => {
       purchasing: 'purchasing.core',
       'open-pos': 'purchasing.core',
       suppliers: 'purchasing.core',
-      // P0-A3-5: Sourcing is the Growth+ ADVANCED SOURCING surface, not
-      // purchasing.core. Stale purchasing.core row retired here.
-      sourcing: 'purchasing.sourcing',
-      demand: 'demand.forecasting',
+      inventory: 'inventory.core',
     };
     const missing = Object.entries(want)
       .filter(([id, cap]) => {
@@ -421,7 +415,7 @@ describe('B2 — Sidenav capability ids', () => {
 
   it('GREEN CONTROL: each of the ratified CapabilityIds exists in the shared registry', () => {
     for (const cap of [
-      'warehouse.operations', 'warehouse.analytics', 'warehouse.floor_planning',
+      'warehouse.operations', 'warehouse.analytics', 'warehouse.floor_map', 'warehouse.floor_planning', 'warehouse.live_map',
       'warehouse.problem_center', 'purchasing.core', 'purchasing.sourcing', 'demand.forecasting',
     ]) {
       expect((CP as any).CAPABILITY_REQUIREMENTS[cap]).toBeDefined();
@@ -460,17 +454,11 @@ describe('B3 — wms-lite removed from the frontend commercial surfaces', () => 
 // B4 — no parent commercial inheritance (each commercial child is explicit)
 // ===========================================================================
 describe('B4 — commercial children are explicit, never inherited from a parent', () => {
-  it('purchasing children (open-pos/suppliers/sourcing) each declare their OWN ratified capabilityId', () => {
-    // P0-A3-5: the homogeneous purchasing.core expectation is retired. The
-    // Purchasing children are NOT one commercial class — COMMERCIAL-REMODEL-
-    // ALIGN-01 split them, and B4's invariant is precisely that each child
-    // states its own decision rather than inheriting one. An explicit
-    // id -> capability map is therefore the correct shape here, matching the
-    // warehouse-children case below.
+  it('purchasing children (open-pos/suppliers) each declare their OWN ratified capabilityId', () => {
+    // Planned and Preferred for have their own gate within these pages.
     const want: Record<string, string> = {
       'open-pos': 'purchasing.core',
       suppliers: 'purchasing.core',
-      sourcing: 'purchasing.sourcing',
     };
     const missing = Object.entries(want).filter(
       ([id, cap]) =>
@@ -482,7 +470,8 @@ describe('B4 — commercial children are explicit, never inherited from a parent
   it('EXPECTED RED: warehouse children (operations/floor-planning/analytics/problem center) each declare capabilityId', () => {
     const want: Record<string, string> = {
       'wms-operations': 'warehouse.operations',
-      'floor-planning': 'warehouse.floor_planning',
+      // PLAN-ACCESS-01: the page opens on every plan (read-only map on Basic).
+      'floor-planning': 'warehouse.floor_map',
       'wms-analytics': 'warehouse.analytics',
       // GH-1222: Problem Center BASE access is operational (warehouse.operations);
       // warehouse.problem_center gates Growth-only functions inside the page.
@@ -559,16 +548,15 @@ describe('B7 — ModuleTabBar capability support', () => {
   it('EXPECTED RED: every migrated tab config expresses its CapabilityId', () => {
     const want: Array<[string, string, string]> = [
       [WAREHOUSE_TABS, 'wms-operations', 'warehouse.operations'],
-      [WAREHOUSE_TABS, 'floor-planning', 'warehouse.floor_planning'],
+      [WAREHOUSE_TABS, 'floor-planning', 'warehouse.floor_map'],
       [WAREHOUSE_TABS, 'wms-analytics', 'warehouse.analytics'],
       // GH-1222: Problem Center BASE tab is operational (warehouse.operations).
       [WAREHOUSE_TABS, 'product-issues', 'warehouse.operations'],
       [PURCHASING_TABS_F, 'purchasing-pos', 'purchasing.core'],
       [PURCHASING_TABS_F, 'purchasing-suppliers', 'purchasing.core'],
-      // P0-A3-5: the Sourcing tab is Growth+ ADVANCED SOURCING.
-      [PURCHASING_TABS_F, 'purchasing-sourcing', 'purchasing.sourcing'],
-      [INVENTORY_TABS_F, 'demand', 'demand.forecasting'],
     ];
+    expect(read(PURCHASING_TABS_F)).not.toContain("id: 'purchasing-sourcing'");
+    expect(A2B_NAV_SRC).not.toMatch(/id:\s*'(sourcing|demand)'/);
     const missing = want.filter(([file, id, cap]) => {
       const src = read(file);
       const re = new RegExp(`id:\\s*'${id}'[\\s\\S]{0,200}?capabilityId:\\s*'${cap.replace(/\./g, '\\.')}'`);

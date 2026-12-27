@@ -187,6 +187,69 @@ export const ZONE_CHANNELS: Record<TokenMode, Record<string, string>> = {
 };
 
 /**
+ * Warehouse map structures (MAP-01): floor, shelves, uprights and shadows. Mixed only from existing tokens, so they
+ * carry no meaning of their own; status, destination and stock colours stay the only signals on the map.
+ */
+const mapMix = (share: number, base: string) => `color-mix(in srgb, rgb(var(--zone-storage)) ${share}%, var(--${base}))`;
+export const MAP_SURFACES: Record<TokenMode, Record<string, string>> = {
+  light: {
+    'map-top': mapMix(7, 'surface'),
+    'map-deck': mapMix(17, 'surface'),
+    'map-recess': mapMix(26, 'bg-2'),
+    'map-recess-2': mapMix(34, 'bg-2'),
+    'map-edge': mapMix(54, 'bg-2'),
+    'map-edge-2': mapMix(68, 'bg-2'),
+    'map-post': mapMix(86, 'bg-2'),
+    'map-side': mapMix(26, 'bg-2'),
+    'map-side-2': mapMix(36, 'bg-2'),
+    'map-floor': mapMix(5, 'bg-2'),
+    'map-floor-edge': mapMix(18, 'bg-2'),
+    'map-line': mapMix(24, 'bg-2'),
+    'map-screen': mapMix(12, 'surface'),
+    'map-tag': 'var(--surface)',
+    'map-parcel': 'color-mix(in srgb, var(--map-post) 82%, var(--surface))',
+    'map-parcel-2': 'var(--map-post)',
+    'map-parcel-top': 'color-mix(in srgb, var(--map-post) 62%, var(--surface))',
+    'map-parcel-tape': 'var(--surface)',
+    'map-shadow': 'rgba(0,0,0,0.08)',
+    // The 2D plan (MAP-02 Package 4): outlines, marks, tops and the metre grid.
+    'plan-line': 'var(--map-edge-2)',
+    'plan-area': 'var(--map-edge-2)',
+    'plan-mark': mapMix(74, 'bg-2'),
+    'plan-top': 'var(--map-top)',
+    'plan-grid': 'color-mix(in srgb, var(--map-line) 60%, var(--map-floor))',
+    'plan-tint': '11%',
+  },
+  dark: {
+    'map-top': mapMix(58, 'bg-2'),
+    'map-deck': mapMix(40, 'bg-2'),
+    'map-recess': mapMix(20, 'bg'),
+    'map-recess-2': mapMix(12, 'bg'),
+    'map-edge': mapMix(92, 'ink'),
+    'map-edge-2': mapMix(80, 'bg-2'),
+    'map-post': mapMix(66, 'ink'),
+    'map-side': mapMix(44, 'bg-2'),
+    'map-side-2': mapMix(32, 'bg-2'),
+    'map-floor': mapMix(13, 'bg-2'),
+    'map-floor-edge': mapMix(26, 'bg-2'),
+    'map-line': mapMix(40, 'bg-2'),
+    'map-screen': mapMix(16, 'bg'),
+    'map-tag': 'var(--ink-2)',
+    'map-parcel': 'color-mix(in srgb, var(--ink) 78%, var(--bg))',
+    'map-parcel-2': 'color-mix(in srgb, var(--ink) 62%, var(--bg))',
+    'map-parcel-top': 'var(--ink)',
+    'map-parcel-tape': 'var(--bg)',
+    'map-shadow': 'rgba(0,0,0,0.24)',
+    'plan-line': 'var(--ink-3)',
+    'plan-area': 'var(--map-edge)',
+    'plan-mark': 'color-mix(in srgb, var(--ink-2) 45%, var(--ink-3))',
+    'plan-top': 'var(--map-deck)',
+    'plan-grid': 'color-mix(in srgb, var(--map-side) 70%, var(--map-floor))',
+    'plan-tint': '16%',
+  },
+};
+
+/**
  * FT2 surface variables, expressed as aliases of the core tokens so
  * dashboards share the same surfaces, text and severity colours as the
  * rest of the app (previously a separate grey/slate palette).
@@ -213,5 +276,6 @@ export function tokenCssVars(mode: TokenMode): Record<string, string> {
   const vars: Record<string, string> = {};
   for (const [name, value] of Object.entries(LASYNCRO_TOKENS[mode])) vars[`--${name}`] = value;
   for (const [name, value] of Object.entries(ZONE_CHANNELS[mode])) vars[`--${name}`] = value;
+  for (const [name, value] of Object.entries(MAP_SURFACES[mode])) vars[`--${name}`] = value;
   return { ...vars, ...FT2_ALIASES };
 }

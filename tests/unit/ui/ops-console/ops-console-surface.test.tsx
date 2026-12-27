@@ -35,6 +35,13 @@ const mockUseWaiting = jest.fn();
 // wiring), so no useAlerts mock is registered here any more.
 const mockUseHistory = jest.fn();
 
+// OPS-UX-01: the Console reads the count entitlement; App.tsx always provides it.
+// INV-02: the item window also reads stock; these assertions do not depend on it.
+jest.mock('pages/products/useItemStock', () => ({
+  useItemStock: () => ({ data: undefined, isError: false, isFetching: true, isRefetchError: false, refetch: jest.fn() }),
+}));
+
+jest.mock('hooks/usePlanEntitlement', () => ({ usePlanEntitlement: () => ({ can: () => false }) }));
 jest.mock('react-router-dom', () => ({ useNavigate: () => mockNavigate, useLocation: () => mockLocation }));
 
 // #1164: the real pure selection/route helpers stay live; only the hook is mocked.
@@ -986,8 +993,8 @@ describe('alert deep-link mapping', () => {
       wms_batch_released:      { route: '/warehouse/operations',            label: 'Warehouse' },
       wms_receive_arrived:     { route: '/warehouse/operations',            label: 'Warehouse' },
       wms_receive_exception:   { route: '/warehouse/problem-center', label: 'Problem Center' },
-      stockout_risk:           { route: '/suppliers-portal/sourcing', label: 'Sourcing' },
-      reorder_warning:         { route: '/suppliers-portal/sourcing', label: 'Sourcing' },
+      stockout_risk:           { route: '/inventory', label: 'Open item' },
+      reorder_warning:         { route: '/inventory', label: 'Open item' },
       revenue_at_risk:         { route: '/overview',       label: 'Overview' },
       operational:             { route: '/orders',         label: 'Orders' },
       sla_breach:              { route: '/orders/flow?urgency=sla_breach', label: 'Orders' },
@@ -1005,7 +1012,7 @@ describe('alert deep-link mapping', () => {
     // Variant scoping survives the move.
     expect(alertDeepLink(alert({
       alert_type: 'stockout_risk', entity_type: 'variant', entity_id: '4450',
-    }))).toEqual({ route: '/suppliers-portal/sourcing?variantId=4450', label: 'Sourcing' });
+    }))).toEqual({ route: '/inventory?variant=4450', label: 'Open item' });
 
     // Unmapped types still resolve to nothing rather than a guess.
     expect(alertDeepLink(alert({ alert_type: 'not_a_real_type' }))).toBeNull();
@@ -1263,7 +1270,7 @@ describe('the three fixed dead-end alert families', () => {
   const CASES = [
     { alert_type: 'inventory',         label: 'Resolve stockouts', route: '/orders/flow?constraint=inventory' },
     { alert_type: 'customer',          label: 'Fix addresses', route: '/overview?resolution=address' },
-    { alert_type: 'low_stock_reorder', label: 'Reorder now',   route: '/inventory/replenishment?filter=critical' },
+    { alert_type: 'low_stock_reorder', label: 'See low stock', route: '/inventory?view=low' },
   ];
 
   it.each(CASES)('$alert_type -> $label -> $route', ({ alert_type, label, route }) => {
@@ -1309,8 +1316,8 @@ describe('the three fixed dead-end alert families', () => {
     expect(ALERT_ROUTE_MAP.inventory.route).not.toBe(ALERT_ROUTE_MAP.low_stock_reorder.route);
     // Separate map entries, so the two demand signals can diverge later.
     expect(ALERT_ROUTE_MAP.low_stock_reorder).not.toBe(ALERT_ROUTE_MAP.stockout_risk);
-    expect(ALERT_ROUTE_MAP.low_stock_reorder.label).toBe('Reorder now');
-    expect(ALERT_ROUTE_MAP.stockout_risk.label).toBe('Sourcing');
+    expect(ALERT_ROUTE_MAP.low_stock_reorder.label).toBe('See low stock');
+    expect(ALERT_ROUTE_MAP.stockout_risk.label).toBe('Open item');
   });
 });
 
@@ -2361,7 +2368,7 @@ describe('SETUP Opening Inventory command (GH-1156)', () => {
     expandSetup();
 
     expect(screen.getByTestId('ops-row-meta-setup:opening-inventory')).toHaveTextContent('6 / 17 bins');
-    expect(openingRow()).toHaveTextContent('Warehouse Operations · Inventory checks');
+    expect(openingRow()).toHaveTextContent('Operations · Opening count');
     expect(within(openingRow()).queryByRole('button', { name: /start/i })).toBeNull();
 
     fireEvent.click(within(openingRow()).getByRole('button', { name: /Continue/ }));

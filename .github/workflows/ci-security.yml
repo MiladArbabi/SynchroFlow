@@ -450,7 +450,7 @@ jobs:
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
         run: npm run test:integration -- --testPathPatterns fresh-install-release-path
 
-      # STOCK-SUPPLY-01: expected assertion RED until the approved F1/F2 fix.
+      # Run purchasing evidence and all inventory treatment cases together.
       # Reuse the existing service, isolation policy, roles and scratch-DB lifecycle.
       - name: Run STOCK-SUPPLY-01 targeted purchasing regressions
         if: success() && steps.live-rls.outcome == 'success'
@@ -464,7 +464,7 @@ jobs:
         run: >-
           npm run test:integration --
           --testPathPatterns 'sourcing-targeted-contract|sourcing-worklist-contract|inventory-treatment-assist-contract'
-          --testNamePattern 'STOCK-SUPPLY-01'
+          --testNamePattern 'STOCK-SUPPLY-01|INV-TREAT-01'
 
       # GH-1262 S1 purchasing regressions share this disposable-DB lifecycle
       # (INFRASTRUCTURE-REUSE-FIRST): PO creation depends on GH-1101 connection
@@ -605,7 +605,7 @@ jobs:
         run: |
           set -euo pipefail
           npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns 'tests/unit/backend/wms/pack-parcel-generic-reverification-s1\.test\.ts$'
-          npm run test:integration -- --testPathPatterns 'wms/(pack-parcel-s1|pack-lock-order-p1-dl)\.test\.ts$'
+          npm run test:integration -- --testPathPatterns 'wms/(pack-parcel-s1|pack-lock-order-p1-dl|pack-commercial-b1-claim-race|pack-order-session-b2-1|pack-order-session-service-b2-1)\.test\.ts$'
 
       - name: Run location and spatial integrity regressions
         if: success() && steps.live-rls.outcome == 'success'
@@ -649,9 +649,10 @@ jobs:
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
         run: |
           set -euo pipefail
-          npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns '(tests/unit/backend/wms/pack-exception-cycle-foundation\.test\.ts|tests/unit/backend/wms/problem-bin-quarantine-gate\.test\.ts|tests/unit/backend/wms/problem-bin-registration-boundaries\.test\.ts|tests/unit/backend/workers/registered-worker-lifecycle\.test\.ts)$'
+          npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns '(tests/unit/backend/wms/pack-exception-cycle-foundation\.test\.ts|tests/unit/backend/wms/problem-bin-quarantine-gate\.test\.ts|tests/unit/backend/wms/problem-bin-registration-boundaries\.test\.ts|tests/unit/backend/workers/registered-worker-lifecycle\.test\.ts|tests/unit/backend/workers/trial-expiry-interval-plan-access-01\.test\.ts|tests/unit/inventory/stock-next-step-inv01\.test\.ts)$'
           npm run test:integration -- --testPathPatterns '(tests/integration/shopify/d6-shopify-stock-check\.test\.ts|tests/integration/wms/barcode-execution-invariant-1085\.test\.ts|tests/integration/wms/free-stow\.rc02\.test\.ts|tests/integration/wms/pack-decision-access-correction-001\.test\.ts|tests/integration/wms/pack-decision-integration-r7\.test\.ts|tests/integration/wms/pack-gate-1086\.test\.ts|tests/integration/wms/pack-line-authorization-1234\.test\.ts|tests/integration/wms/pack-ui-integration-001\.test\.ts|tests/integration/wms/recount-multi-location\.test\.ts|tests/integration/wms/shopify-recount-correction-dispatch-rc04\.test\.ts|tests/integration/wms/warehouse-role-boundaries-gh1222\.test\.ts|tests/integration/wms/opening-inventory-replay-lifecycle-s4a\.test\.ts|tests/integration/wms/recount-integrity-rc04\.test\.ts|tests/integration/wms/recount-operation-recovery-rc1330\.test\.ts|tests/integration/wms/batch-cancel-owned-reservation-r0-1\.test\.ts|tests/integration/wms/reservation-unwind-batch-cancel-concurrency-r0v1\.test\.ts)$'
-          npm run test:integration -- --testPathPatterns '(tests/integration/auth/phone\-session\-1392\.test\.ts|tests/integration/migrations/phone\-sessions\-0291\.migration\.test\.ts|tests/integration/migrations/task\-device\-lock\-0292\.migration\.test\.ts|tests/integration/wms/phone\-count\-1392\.test\.ts|tests/integration/wms/phone\-handover\-1392\.test\.ts|tests/integration/wms/phone\-pick\-1392\.test\.ts|tests/integration/wms/phone\-scan\-info\-1392\.test\.ts|tests/integration/wms/phone\-task\-list\-1392\.test\.ts|tests/integration/wms/task\-device\-lock\-1392\.test\.ts)$'
+          npm run test:integration -- --testPathPatterns '(tests/integration/auth/phone\-session\-1392\.test\.ts|tests/integration/billing/billing\-overview\-plan\-access\-01\.test\.ts|tests/integration/entitlements/foundational\-workflows\-plan\-access\-01\.test\.ts|tests/integration/migrations/order\-admission\-0293\.migration\.test\.ts|tests/integration/orders/inventory\-shortage\-next\-step\-inv01\.test\.ts|tests/integration/migrations/phone\-sessions\-0291\.migration\.test\.ts|tests/integration/migrations/task\-device\-lock\-0292\.migration\.test\.ts|tests/integration/wms/blocked\-order\-recovery\.test\.ts|tests/integration/wms/order\-admission\-plan\-access\-01\.test\.ts|tests/integration/wms/phone\-count\-1392\.test\.ts|tests/integration/wms/phone\-handover\-1392\.test\.ts|tests/integration/wms/phone\-pick\-1392\.test\.ts|tests/integration/wms/phone\-scan\-info\-1392\.test\.ts|tests/integration/wms/phone\-task\-list\-1392\.test\.ts|tests/integration/wms/task\-device\-lock\-1392\.test\.ts)$'
+          npm run test:integration -- --testPathPatterns '(tests/integration/entitlements/account\-standing\-plan\-access\-01\.test\.ts|tests/integration/entitlements/require\-capability\.test\.ts|tests/integration/entitlements/team\-seats\-plan\-access\-01\.test\.ts|tests/integration/entitlements/trial\-expiry\-commercial\-state\-freshness\.test\.ts|tests/integration/floor\-planning/plan\-access\-01\.test\.ts|tests/integration/migrations/membership\-seat\-selection\-0294\.migration\.test\.ts)$'
 
       - *restore-network
 
@@ -728,9 +729,10 @@ jobs:
           SYNCHROFLOW_TEST_EXECUTOR_PASSWORD: ci-synthetic-reconnect-executor-0123456789abcdef
         run: |
           set -euo pipefail
-          npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns 'tests/unit/services/shopify/shopifyOrder(Agreements|AmendmentPlan|Snapshot)\.test\.ts$'
+          npx --no-install jest --selectProjects backend-legacy --runInBand --testPathPatterns '(tests/unit/services/shopify/shopifyOrder(Agreements|AmendmentPlan|Snapshot)\.test\.ts|tests/unit/backend/billing/shopify-app-events-delivery-d4\.test\.ts)$'
           npm run test:integration -- --testPathPatterns '(wms/(pack-commercial-b1-order-metering|pack-recovery-certification|problem-bin-registration)|orders/inventory-outcome-attribution|overview/business-pulse-revenue-semantics|webhooks/webhook-redelivery-gh1224|shopify/order-update-receipt-recovery|shopify/order-updated-webhook-activation)\.test\.ts$|(tests/integration/shopify/order\-amendment\-commercial\-reconciliation\.test\.ts|tests/integration/shopify/order\-amendment\-follow\-up\.test\.ts|tests/integration/shopify/order\-fulfillment\-link\-repair\-amd1\.test\.ts|tests/integration/shopify/order\-line\-identity\-amd1\.test\.ts|tests/integration/shopify/order\-line\-identity\-repair\-amd1\.test\.ts|tests/integration/shopify/order\-name\-identity\.test\.ts|tests/integration/wms/order\-amendment\-after\-shipment\.test\.ts|tests/integration/shopify/order\-fulfillment\-webhook\-d6\.test\.ts|tests/integration/shopify/d6\-review\-settlement\.test\.ts|tests/integration/shopify/order\-financial\-truth\-amd2\.test\.ts|tests/integration/wms/fulfillment\-physical\-removal\-temporal\-contract\.test\.ts|tests/integration/wms/fulfillment\-reconciliation\-conflict\.test\.ts|tests/integration/lifecycle/order\-intake\-classification\.test\.ts|tests/integration/wms/shipment\-integrity\-hardening\-035\.test\.ts|tests/integration/wms/shopify\-fulfillment\-line\-integrity\-033\.test\.ts)$'
           npm run test:integration -- --testPathPatterns 'tests/integration/lifecycle/projection-worker-canonical-quarantine\.test\.ts$'
+          npm run test:integration -- --testPathPatterns '(tests/integration/billing/commercial\-surface\-api\.test\.ts|tests/integration/billing/shopify\-app\-pricing\-reconciliation\.test\.ts|tests/integration/billing/shopify\-oauth\-commercial\-reconciliation\.test\.ts|tests/integration/billing/shopify\-trial\-expiry\-purchase\-race\-gh1226\.test\.ts|tests/integration/billing/stripe\-invoice\-period\-fi002\.test\.ts|tests/integration/billing/stripe\-payment\-state\-access\-w1\.test\.ts|tests/integration/billing/stripe\-subscription\-freshness\-w1\.test\.ts|tests/integration/billing/subscription\-transition\-precondition\-gh1226\.test\.ts|tests/integration/wms/shipped\-order\-commercial\-enforcement\.test\.ts|tests/integration/workers/billing\-overage\-outbox\-dispatcher\.retry\.test\.ts)$'
 
       - *restore-network
 

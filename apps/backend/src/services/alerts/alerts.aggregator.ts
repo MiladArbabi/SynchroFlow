@@ -3,6 +3,11 @@ import db, { systemQuery } from '@lasyncro/backend-core/db.js';
 import type { Knex } from 'knex';
 import { buildSlaBreachAlertCopy, buildBlockedRevenueAlertCopy } from './alerts.copy.js';
 import { syncStockProtectionAlertsForShop } from './stockProtectionAlertSynchronizer.js';
+import { lowStockAlertKey, readLowStockItems } from './lowStockAlertAction.js';
+import { resolveCommercialActionContext } from './resolveCommercialActionContext.js';
+import { LOW_STOCK_MAX } from '../inventory/stockSupply.service.js';
+import { isValidTier, standardContextForTier } from '@lasyncro/commercial-policy';
+import { resolveTierForShop } from '@lasyncro/backend-core/services/shop-resolution.service.js';
 import { readCurrentWaitingV1Records } from '../decision/interventionOutcome.service.js';
 import { readCurrentFulfillmentSlaSummary } from '../orders/fulfillmentSla.service.js';
 import { createNotificationsForAlertActivation } from '../notifications/notificationSourceAdapter.js';
@@ -80,6 +85,9 @@ function alertRefresh(trx: Knex.Transaction, alert: AlertUpsert) {
     severity:       alert.severity,
     title:          alert.title,
     message:        alert.message,
+    // The low-stock alert names one item or the shop, as stock changes.
+    entity_id:      alert.entity_id ?? null,
+    entity_type:    alert.entity_type ?? null,
     is_active:      alert.is_active,
     revenue_impact: alert.revenue_impact ?? null,
     category:       alert.category,
@@ -437,77 +445,46 @@ async function aggregateRevenueAlerts(
 }
 
 /**
- * LOW STOCK / REORDER ALERT (FP-OV-10)
- * -------------------------------------
- * Surfaces when active variants have low or zero sellable availability,
- * summed across all locations (a variant can hold stock in multiple
- * bins — checking a single location undercounts true availability).
- * Category: stock_reorder — declared in the taxonomy but previously
- * unproduced by any aggregator; only fired reactively by the manual
- * resolve_inventory_block handler, never on a schedule.
+ * LOW-STOCK ALERT FOR PLANS WITHOUT SOURCING (FP-OV-10, INV-02)
+ * -------------------------------------------------------------
+ * Basic and Core: one alert per shop for every item that is low by the fixed
+ * rule, the same items as the Items low-stock filter. One low item is named
+ * and opened; several open the filtered list. It gives no reorder advice.
  *
- * Threshold: <=3 available units, matching the existing client-side
- * "at risk" threshold in FloorPlanningModuleFT2.tsx's gridOccupancy
- * calculation (FP-SUMMARY1) — one fact source, one signal everywhere.
- * No per-shop configurable reorder point exists yet (audited, confirmed
- * absent); this is a shared hardcoded default until that's built.
+ * Growth and Scale get nothing here: Stock Protection owns their stock alerts
+ * (STOCK-PROTECT-03), and after an upgrade the reconcile step closes this one.
  *
- * alert_type 'low_stock_reorder' is distinct from the manual handler's
- * 'stockout_risk' alert_type — different alert_key namespace, no
- * onConflict collision. This is a shop-level summary count, not
- * per-variant, matching the pattern of the other snapshot aggregators.
+ * Audience is owner: operators cannot open Items.
  */
-async function aggregateStockReorderAlerts(
+async function aggregateFoundationalLowStockAlert(
   trx: Knex.Transaction,
   shopId: number
 ): Promise<AlertUpsert[]> {
-  const rows = await trx('inventory_truth as it')
-    .join('variants as v', function () {
-      this.on('v.lasyncro_variant_id', 'it.lasyncro_variant_id')
-        .andOn('v.shop_id', 'it.shop_id');
-    })
-    .where('it.shop_id', shopId)
-    .where('v.status', 'active')
-    .groupBy('it.lasyncro_variant_id')
-    .havingRaw('SUM(it.available_quantity) <= 3')
-    .select(
-      'it.lasyncro_variant_id',
-      trx.raw('SUM(it.available_quantity) as available_quantity')
-    );
+  const tier = await resolveTierForShop(shopId, trx);
+  const context = standardContextForTier(isValidTier(tier) ? tier : 'starter');
+  if (resolveCommercialActionContext(context).sourcingAllowed) return [];
 
-  const count       = rows.length;
-  const outOfStock  = rows.filter((r: any) => Number(r.available_quantity) <= 0).length;
-
-  if (count === 0) {
-    return [{
-      shop_id:     shopId,
-      alert_key:   `inventory:shop-${shopId}:low_stock`,
-      source:      'snapshot',
-      alert_type:  'low_stock_reorder',
-      severity:    'warning',
-      title:       'Stock levels healthy',
-      message:     'No active products are low on stock.',
-      entity_type: 'shop',
-      is_active:   false,
-      category:    'stock_reorder',
-      audience:    'all',
-    }];
-  }
+  const low = await readLowStockItems(trx, shopId);
+  if (low.length === 0) return [];
+  const outOfStock = low.filter((item) => item.available <= 0).length;
+  const single = low.length === 1 ? low[0] : null;
 
   return [{
     shop_id:        shopId,
-    alert_key:      `inventory:shop-${shopId}:low_stock`,
+    alert_key:      lowStockAlertKey(shopId),
     source:         'snapshot',
     alert_type:     'low_stock_reorder',
     severity:       outOfStock > 0 ? 'critical' : 'warning',
-    title:          `${count} product${count > 1 ? 's' : ''} low on stock`,
-    message: `${count} active product${count > 1 ? 's are' : ' is'} at or below reorder threshold${outOfStock > 0 ? `, ${outOfStock} completely out of stock` : ''} — reorder soon to avoid stockouts.`,
-    entity_id:      null,
-    entity_type:    'shop',
+    title:          single ? `Low stock: ${single.name}` : `${low.length} items low on stock`,
+    message:        single
+      ? `${single.available} available.`
+      : `${LOW_STOCK_MAX} or fewer available${outOfStock > 0 ? `, ${outOfStock} out of stock` : ''}.`,
+    entity_id:      single?.variantId ?? null,
+    entity_type:    single ? 'variant' : 'shop',
     revenue_impact: null,
     is_active:      true,
     category:       'stock_reorder',
-    audience:       'all',
+    audience:       'owner',
   }];
 }
 
@@ -523,12 +500,13 @@ export async function aggregateAlertsForShopInTransaction(
 ): Promise<void> {
   await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
 
-  const [constraintAlerts, slaAlerts, revenueAlerts, missingCogsAlerts] =
+  const [constraintAlerts, slaAlerts, revenueAlerts, missingCogsAlerts, lowStockAlerts] =
     await Promise.all([
       aggregateConstraintAlerts(trx, shopId),
       aggregateSlaAlerts(trx, shopId),
       aggregateRevenueAlerts(trx, shopId),
       aggregateMissingCogsAlerts(trx, shopId),
+      aggregateFoundationalLowStockAlert(trx, shopId),
     ]);
 
   const allAlerts = [
@@ -536,6 +514,7 @@ export async function aggregateAlertsForShopInTransaction(
     ...slaAlerts,
     ...revenueAlerts,
     ...missingCogsAlerts,
+    ...lowStockAlerts,
   ];
 
   await upsertAlerts(trx, allAlerts);
@@ -578,8 +557,12 @@ export async function aggregateAlertsForShopInTransaction(
   });
 }
 
-export async function aggregateAlertsForShop(shopId: number): Promise<void> {
+export async function aggregateAlertsForShop(
+  shopId: number,
+  onTransaction?: (trx: Knex.Transaction) => Promise<void>
+): Promise<void> {
   await db.transaction(async (trx) => {
+    await onTransaction?.(trx);
     await aggregateAlertsForShopInTransaction(trx, shopId);
   });
 }

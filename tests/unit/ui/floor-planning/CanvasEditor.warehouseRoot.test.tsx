@@ -139,13 +139,16 @@ describe('CanvasEditor passive warehouse root', () => {
     rectSpy.mockRestore();
   });
 
-  it('renders warehouse behind foreground zones with passive faded pointer treatment', () => {
+  it('renders warehouse behind foreground zones as a passive outline', () => {
     const { container } = render(<CanvasEditor zones={[lane, warehouse]} />);
     const root = container.querySelector('[data-zone-code="ROOT-01"]') as SVGGElement;
     const foreground = container.querySelector('[data-zone-code="LANE-01"]') as SVGGElement;
 
     expect(root.compareDocumentPosition(foreground) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(root).toHaveAttribute('opacity', '0.55');
+    // Passive: an outline only (faded, it fell below 3:1), without a role, a tab stop or a name of its own.
+    expect(root).not.toHaveAttribute('role');
+    expect(root).not.toHaveAttribute('tabindex');
+    expect(root!.querySelector('rect')).toHaveAttribute('fill', 'transparent');
     expect(root).toHaveStyle({ pointerEvents: 'none' });
     expect(root.querySelector('[style*="resize"]')).not.toBeInTheDocument();
   });
@@ -156,14 +159,18 @@ describe('CanvasEditor passive warehouse root', () => {
     const root = container.querySelector('[data-zone-code="ROOT-01"]') as SVGGElement;
     const foreground = container.querySelector('[data-zone-code="LANE-01"]') as SVGGElement;
 
+    const placed = root.getAttribute('transform')!;
     fireEvent.mouseDown(root, { clientX: 100, clientY: 100 });
     fireEvent.mouseMove(window, { clientX: 180, clientY: 160 });
     fireEvent.mouseUp(window);
-    expect(screen.queryByTitle('Duplicate zone')).not.toBeInTheDocument();
+    // MAP-02 01.5 (ratified 2026-12-26): the drag selects what it crosses, which is the aisle. Never the warehouse.
+    expect(root).not.toHaveAttribute('aria-pressed');
+    expect(root).toHaveAttribute('transform', placed);
+    expect(foreground).toHaveAttribute('aria-pressed', 'true');
     expect(onUpdateZone).not.toHaveBeenCalled();
 
     fireEvent.mouseDown(foreground, { clientX: 200, clientY: 150 });
-    expect(screen.getByTitle('Duplicate zone')).toBeInTheDocument();
+    expect(screen.getByTitle('Multiply location')).toBeInTheDocument();
     expect(screen.getAllByText('LANE-01').length).toBeGreaterThan(0);
     expect(foreground.querySelectorAll('[style*="resize"]')).toHaveLength(3);
 
@@ -330,13 +337,16 @@ describe('GH1176 — fresh warehouse root with null position', () => {
 
     expect(root).not.toBeNull();
     expect(root).toHaveAttribute('transform', 'translate(0,0)');
-    expect(root).toHaveAttribute('opacity', '0.55');
+    // Passive: an outline only (faded, it fell below 3:1), without a role, a tab stop or a name of its own.
+    expect(root).not.toHaveAttribute('role');
+    expect(root).not.toHaveAttribute('tabindex');
+    expect(root!.querySelector('rect')).toHaveAttribute('fill', 'transparent');
     expect(root).toHaveStyle({ pointerEvents: 'none' });
 
     fireEvent.mouseDown(root as SVGGElement, { clientX: 100, clientY: 100 });
     fireEvent.mouseMove(window, { clientX: 180, clientY: 160 });
     fireEvent.mouseUp(window);
-    expect(screen.queryByTitle('Duplicate zone')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Multiply location')).not.toBeInTheDocument();
     expect(onUpdateZone).not.toHaveBeenCalled();
   });
 
@@ -431,7 +441,7 @@ describe('GH1176 — floor-boundary contextual guidance', () => {
     expect(screen.getByText(BOUNDARY_BODY)).toBeInTheDocument();
 
     fireEvent.click(title);
-    expect(screen.queryByTitle('Duplicate zone')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Multiply location')).not.toBeInTheDocument();
     expect(onUpdateZone).not.toHaveBeenCalledWith('WH-1-ROOT', expect.objectContaining({ position_x: expect.anything() }));
     expect(onUpdateZone).not.toHaveBeenCalledWith('WH-1-ROOT', expect.objectContaining({ position_y: expect.anything() }));
   });

@@ -49,7 +49,8 @@ function teaserZone(
 
 /**
  * Synthetic geometry only — never a real tenant floor. Shaped to read as a
- * plausible warehouse at a glance while blurred.
+ * plausible warehouse at a glance while blurred. PLAN-ACCESS-01: a bare floor,
+ * with no invented stock or work on it.
  */
 const TEASER_ZONES: WarehouseZone[] = [
   teaserZone('PREVIEW', 'warehouse', null, 0, 0, 7, 6, null, 'storage'),
@@ -68,16 +69,6 @@ const TEASER_ZONES: WarehouseZone[] = [
   teaserZone('RECEIVE', 'bin', 'PREVIEW', 5, 3.4, 1.3, 1.1, 1, 'receive'),
 ];
 
-/** Synthetic occupancy only — no real stock is represented here. */
-const TEASER_OCCUPANCY = {
-  'A-1': { on_hand_quantity: 5 },
-  'A-2': { on_hand_quantity: 18 },
-  'A-3': { on_hand_quantity: 27 },
-  'B-1': { on_hand_quantity: 8 },
-  'B-2': { on_hand_quantity: 20 },
-  'B-3': { on_hand_quantity: 29 },
-};
-
 export interface LiveMapTeaserProps {
   /**
    * The canonical AccessDecision's own requiredTier. Never inferred or
@@ -86,6 +77,8 @@ export interface LiveMapTeaserProps {
    */
   requiredTier?: string | null;
   onUpgrade: () => void;
+  /** Only the owner manages the plan. Others see who to contact, without a button. */
+  canManagePlan: boolean;
   /** Slot title. Defaults to the Inventory surface's own wording. */
   title?: string;
   description?: string;
@@ -94,6 +87,7 @@ export interface LiveMapTeaserProps {
 export function LiveMapTeaser({
   requiredTier,
   onUpgrade,
+  canManagePlan,
   title = 'Inventory live map',
   description =
     'See exactly where every unit sits on your floor — occupancy by bin, ' +
@@ -135,7 +129,6 @@ export function LiveMapTeaser({
       >
         <IsometricCanvas
           zones={TEASER_ZONES}
-          occupancy={TEASER_OCCUPANCY}
           showLegend={false}
           showControls={false}
           disablePan
@@ -189,7 +182,7 @@ export function LiveMapTeaser({
           </Typography>
 
           {/* Tier-1 action. Ink token, never a hardcoded white. */}
-          <Box
+          {canManagePlan ? <Box
             component="button"
             type="button"
             onClick={onUpgrade}
@@ -211,7 +204,11 @@ export function LiveMapTeaser({
             }}
           >
             {tierLabel ? `Upgrade to ${tierLabel}` : 'Upgrade plan'}
-          </Box>
+          </Box> : (
+            <Typography sx={{ fontSize: 13, fontWeight: 500, color: 'var(--ink)' }}>
+              Contact your shop owner to change the plan or payment.
+            </Typography>
+          )}
         </Box>
       </Box>
     </Box>

@@ -33,9 +33,9 @@ async function fixture(provider: 'stripe' | 'shopify') {
     const [user] = await trx('users').insert({ shop_id: shopId, email: `${suffix}@test.example`, password_hash: 'test', role: 'owner' }).returning('id');
     await trx('shop_memberships').insert({ shop_id: shopId, user_id: user.id, role: 'owner' });
     await trx('shop_module_entitlements').insert([
-      { module_key: 'floor-planning', source: 'tier:growth' },
+      { module_key: 'problem-center', source: 'tier:growth' },
       { module_key: 'demand', source: 'admin' },
-      { module_key: 'problem-center', source: 'migration' },
+      { module_key: 'floor-planning', source: 'migration' },
       { module_key: 'returns', source: 'billing' },
       { module_key: 'shared', source: 'internal' },
     ].map(row => ({ ...row, shop_id: shopId, flag_key: null, valid_from: new Date(Date.now() - 60000), valid_until: null })));
@@ -43,8 +43,8 @@ async function fixture(provider: 'stripe' | 'shopify') {
     // authorizations of the same capability (that remains W1-B).
     await trx('shop_module_entitlements').insert([
       { shop_id: shopId, module_key: 'returns', flag_key: 'returns.analysis', source: 'admin', valid_from: new Date(Date.now() - 60000), valid_until: new Date(Date.now() + 3600000) },
-      { shop_id: shopId, module_key: 'order-nexus', flag_key: null, source: 'migration', valid_from: new Date(Date.now() - 120000), valid_until: new Date(Date.now() - 60000) },
-      { shop_id: shopId, module_key: 'suppliers-portal', flag_key: null, source: 'admin', valid_from: new Date(Date.now() + 3600000), valid_until: null },
+      { shop_id: shopId, module_key: 'alerts', flag_key: 'alerts.rules', source: 'migration', valid_from: new Date(Date.now() - 120000), valid_until: new Date(Date.now() - 60000) },
+      { shop_id: shopId, module_key: 'overview', flag_key: 'exports.column_selection', source: 'admin', valid_from: new Date(Date.now() + 3600000), valid_until: null },
     ]);
     return Number(user.id);
   });
@@ -113,9 +113,10 @@ it('A-COMMITTED-DOWNGRADE: close attributable plan grants and preserve disjoint 
   const snapshot = await EntitlementsService.getForUser(f.userId);
   console.info('W1_COMMITTED_DOWNGRADE', { preserved: preserved.map(row => ({ source: row.source, module: row.module_key, flag: row.flag_key, validUntil: row.valid_until })), snapshot });
   // Canonical Starter floor must not resurrect expired/future grants.
-  expect(snapshot.modules).not.toContain('order-nexus');
-  expect(snapshot.modules).not.toContain('suppliers-portal');
-  expect(snapshot.modules).not.toContain('floor-planning');
+  // PLAN-ACCESS-01: Basic includes orders, purchasing and Floor Planning, so grants Basic lacks are the evidence.
+  expect(snapshot.modules).not.toContain('problem-center');
+  expect(snapshot.flags).not.toContain('alerts.rules');
+  expect(snapshot.flags).not.toContain('exports.column_selection');
   expect(preserved).toEqual(before.grants.filter(row => row.source !== 'tier:growth'));
   expect(snapshot.modules).toContain('demand');
 }, 25000);

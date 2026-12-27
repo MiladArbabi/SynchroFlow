@@ -21,6 +21,8 @@ import { useEntitlements } from '../../contexts/EntitlementsContext';
 import { UpgradePrompt } from '../../components/UpgradePrompt';
 import { AddSeatsModal } from '../../components/AddSeatsModal';
 import { LinearProgress } from '@mui/material';
+import { ActionButton, InlineNotice } from '@lasyncro/shared/ui';
+import { ChooseSeatsDialog } from '../members/ChooseSeatsDialog';
 import PermissionsSettings from '../account-settings/PermissionsSettings';
 import { useTeamProblemCenterAccess } from '../members/useTeamProblemCenterAccess';
 import { getSessionGeneration } from '../../utils/authStore';
@@ -135,6 +137,10 @@ function TeamContent() {
     !!seatCapacity &&
     (seatCapacity.tier === 'core' || seatCapacity.tier === 'growth') &&
     billingProvider !== 'shopify';
+  // B4: more members than seats. Everyone keeps their role; only those with a seat start new work.
+  const seatMembers = members.filter((member) => member.role !== 'owner');
+  const overSeats = !!seatCapacity && seatMembers.some((member) => member.has_seat === false);
+  const [choosingSeats, setChoosingSeats] = useState(false);
   const showScaleCapacityDialog = seatCapacity?.tier === 'scale';
   const showUnresolvedCapacityDialog = !seatCapacity;
   const upgradeTier = resolveUpgradeTier(seatCapacity);
@@ -279,6 +285,25 @@ function TeamContent() {
         </Box>
       )}
 
+      {overSeats && (
+        <InlineNotice
+          tone="warning"
+          spacing={{ mb: 3 }}
+          action={canWrite && seatCapacity.limit > 0 && (
+            <ActionButton tone="secondary" size="adaptive" onClick={() => setChoosingSeats(true)}>Choose seats</ActionButton>
+          )}
+        >
+          {`You have ${seatMembers.length} team ${seatMembers.length === 1 ? 'member' : 'members'} and ${seatCapacity.limit} ${seatCapacity.limit === 1 ? 'seat' : 'seats'}. Members without a seat keep their role and can finish work they started, but cannot start new work.`}
+        </InlineNotice>
+      )}
+      {choosingSeats && canWrite && seatCapacity && (
+        <ChooseSeatsDialog
+          members={seatMembers.map((member) => ({ id: member.user_id, name: memberDisplayName(member), role: member.role, hasSeat: member.has_seat === true }))}
+          limit={seatCapacity.limit}
+          onClose={() => setChoosingSeats(false)}
+        />
+      )}
+
       {/* SEAT LIMIT MODAL (AUD-C16) — Core/Growth get the seat add-on
           stepper; Starter has no seat add-on product, keeps the
           generic tier-upgrade-only modal. */}
@@ -361,6 +386,7 @@ function TeamContent() {
               <TableCell>Email</TableCell>
               <TableCell>Member Since</TableCell>
               <TableCell>Role</TableCell>
+              {overSeats && <TableCell>Work seat</TableCell>}
               {access.visible && <TableCell>Problem Center</TableCell>}
               {canWrite && <TableCell>Actions</TableCell>}
             </TableRow>
@@ -431,6 +457,9 @@ function TeamContent() {
                     )}
                   </Box>
                 </TableCell>
+                {overSeats && (
+                  <TableCell>{member.role === 'owner' ? 'Not needed' : member.has_seat ? 'Has a seat' : 'Finishing work'}</TableCell>
+                )}
                 {access.visible && (
                   <TableCell onClick={event => event.stopPropagation()}>
                     {member.role !== 'operator' ? (

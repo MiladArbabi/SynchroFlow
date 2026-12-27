@@ -167,6 +167,44 @@ describe('Stock Protection canonical alert synchronization lifecycle', () => {
     expect((await alertByKey(shopId, `stock_protection:${staleVariant}`)).resolved_at).toBeTruthy();
   });
 
+  // OPS-UX-01: alerts stored before the wording change must not keep the old text.
+  it('rewrites the stored wording of an existing alert in place, without a second row', async () => {
+    const shopId = await createFixtureShop('sp-alert-sync-wording');
+    const variants = { reorder_now: crypto.randomUUID(), finish_reorder: crypto.randomUUID(), receive_inbound: crypto.randomUUID(), complete_setup: crypto.randomUUID() };
+    for (const [treatment, variantId] of Object.entries(variants)) {
+      await seedAlert(shopId, {
+        alert_key: `stock_protection:${variantId}`, alert_type: 'stock_protection', source: 'stock_protection',
+        entity_type: 'variant', entity_id: variantId, treatment,
+      });
+    }
+    const outsideScope = crypto.randomUUID();
+    await seedAlert(shopId, {
+      alert_key: `stock_protection:${outsideScope}`, alert_type: 'stock_protection', source: 'stock_protection',
+      entity_type: 'variant', entity_id: outsideScope, treatment: 'reorder_now',
+    });
+    mockEvaluateStockProtectionForShop.mockResolvedValue([
+      row(variants.reorder_now, 'reorder_now', 'critical', 8),
+      row(variants.finish_reorder, 'finish_reorder', 'warning', 3),
+      row(variants.receive_inbound, 'receive_inbound', 'warning', 0),
+      row(variants.complete_setup, 'complete_setup', 'planning_data_required', null),
+    ]);
+    await syncStockProtection(shopId, Object.values(variants));
+
+    const rows = await withTenant(shopId, (trx) => trx('alerts').where({ shop_id: shopId }).select('entity_id', 'title', 'message'));
+    expect(rows).toHaveLength(5);
+    const titles = Object.fromEntries(rows.map((r: { entity_id: string; title: string }) => [r.entity_id, r.title]));
+    expect(titles).toEqual({
+      [variants.reorder_now]: 'Reorder needed',
+      [variants.finish_reorder]: 'Reorder started, not finished',
+      [variants.receive_inbound]: 'Incoming stock ready to receive',
+      [variants.complete_setup]: 'Reorder details missing',
+      // Only a synchronization that evaluates the product rewrites its text.
+      [outsideScope]: 'Fixture alert',
+    });
+    const kept = rows.filter((r: { message: string }) => r.message === 'Fixture alert message');
+    expect(kept.map((r: { entity_id: string }) => r.entity_id)).toEqual([outsideScope]);
+  });
+
   it('scoped sync changes only supplied variants and [] evaluates/reconciles nothing', async () => {
     const shopId = await createFixtureShop('sp-alert-sync-scoped');
     const scopedVariant = crypto.randomUUID();

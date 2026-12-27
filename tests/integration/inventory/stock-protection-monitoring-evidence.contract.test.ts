@@ -41,7 +41,8 @@ import {
   evaluateStockProtectionForShop,
 } from 'api-src/services/inventory/stockProtectionMonitoring';
 
-const now = new Date('2026-09-13T12:00:00.000Z');
+const now = new Date(Date.now() - 3_600_000);
+const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000);
 
 async function createFixtureShop(namePrefix: string): Promise<number> {
   const unique = crypto.randomBytes(6).toString('hex');
@@ -369,7 +370,7 @@ describe('STOCK-PROTECT-03 Slice 2 — end-to-end evaluation (evaluateStockProte
     // variant survives computeVariantPlanning's own
     // `units_sold_all_time > 0 || available_quantity > 0` filter.
     await seedAvailability(shopId, variantId, locationCode, 0);
-    await seedFulfilledSale(shopId, productId, variantId, 2, new Date('2026-08-01'), '01');
+    await seedFulfilledSale(shopId, productId, variantId, 2, daysAgo(43), '01');
 
     const results = await withTenant(shopId, (trx) => evaluateStockProtectionForShop(trx, shopId, [variantId]));
 
@@ -386,7 +387,7 @@ describe('STOCK-PROTECT-03 Slice 2 — end-to-end evaluation (evaluateStockProte
     const { productId, variantId } = await seedProductAndVariant(shopId);
     const locationCode = await seedPickableWarehouse(shopId);
     await seedAvailability(shopId, variantId, locationCode, 0);
-    await seedFulfilledSale(shopId, productId, variantId, 2, new Date('2026-08-01'), '02');
+    await seedFulfilledSale(shopId, productId, variantId, 2, daysAgo(43), '02');
     const supplierId = await seedSupplier(shopId, 'E2E Supplier');
     await seedReorderRequest(shopId, supplierId, variantId, 'pending');
 
@@ -400,7 +401,7 @@ describe('STOCK-PROTECT-03 Slice 2 — end-to-end evaluation (evaluateStockProte
     const { productId, variantId } = await seedProductAndVariant(shopId);
     const locationCode = await seedPickableWarehouse(shopId);
     await seedAvailability(shopId, variantId, locationCode, 0);
-    await seedFulfilledSale(shopId, productId, variantId, 2, new Date('2026-08-01'), '03');
+    await seedFulfilledSale(shopId, productId, variantId, 2, daysAgo(43), '03');
     const supplierId = await seedSupplier(shopId, 'E2E Supplier');
     await seedPo(shopId, supplierId, 'draft', [{ variantId, quantityOrdered: 5 }]);
 
@@ -414,7 +415,7 @@ describe('STOCK-PROTECT-03 Slice 2 — end-to-end evaluation (evaluateStockProte
     const { productId, variantId } = await seedProductAndVariant(shopId);
     const locationCode = await seedPickableWarehouse(shopId);
     await seedAvailability(shopId, variantId, locationCode, 0);
-    await seedFulfilledSale(shopId, productId, variantId, 2, new Date('2026-08-01'), '04');
+    await seedFulfilledSale(shopId, productId, variantId, 2, daysAgo(43), '04');
     const supplierId = await seedSupplier(shopId, 'E2E Supplier');
     await seedPo(shopId, supplierId, 'shipped', [{ variantId, quantityOrdered: 5 }]);
     await seedReorderRequest(shopId, supplierId, variantId, 'pending');
@@ -430,7 +431,7 @@ describe('STOCK-PROTECT-03 Slice 2 — end-to-end evaluation (evaluateStockProte
     const locationCode = await seedPickableWarehouse(shopId);
     await seedAvailability(shopId, variantId, locationCode, 0);
     // velocity ~ 30/180 units/day so the suggestion before netting is small.
-    await seedFulfilledSale(shopId, productId, variantId, 30, new Date('2026-04-01'), '05');
+    await seedFulfilledSale(shopId, productId, variantId, 30, daysAgo(165), '05');
     const supplierId = await seedSupplier(shopId, 'E2E Supplier', 7);
     // Committed PO large enough that computeVariantPlanning's OWN reliable-
     // inbound netting already drives suggested_reorder_qty to 0 — this
@@ -449,7 +450,7 @@ describe('STOCK-PROTECT-03 Slice 2 — end-to-end evaluation (evaluateStockProte
     const { productId, variantId } = await seedProductAndVariant(shopId);
     const locationCode = await seedPickableWarehouse(shopId);
     await seedAvailability(shopId, variantId, locationCode, 0);
-    await seedFulfilledSale(shopId, productId, variantId, 30, new Date('2026-04-01'), '06');
+    await seedFulfilledSale(shopId, productId, variantId, 30, daysAgo(165), '06');
     const supplierId = await seedSupplier(shopId, 'E2E Supplier', 7);
     // Small committed PO — nets only part of the suggestion.
     await seedPo(shopId, supplierId, 'ordered', [{ variantId, quantityOrdered: 1 }]);
@@ -466,7 +467,7 @@ describe('STOCK-PROTECT-03 Slice 2 — end-to-end evaluation (evaluateStockProte
     const { productId, variantId } = await seedProductAndVariant(shopId);
     const locationCode = await seedPickableWarehouse(shopId);
     await seedAvailability(shopId, variantId, locationCode, 0);
-    await seedFulfilledSale(shopId, productId, variantId, 30, new Date('2026-04-01'), '07');
+    await seedFulfilledSale(shopId, productId, variantId, 30, daysAgo(165), '07');
     const supplierId = await seedSupplier(shopId, 'E2E Supplier', 7);
     // Small committed PO — leaves suggested_reorder_qty > 0 uncovered.
     await seedPo(shopId, supplierId, 'ordered', [{ variantId, quantityOrdered: 1 }]);
@@ -486,7 +487,7 @@ describe('STOCK-PROTECT-03 Slice 2 — end-to-end evaluation (evaluateStockProte
     // Fulfilled history gives velocityPerDay > 0 without any PO ever
     // existing for this variant, so supplier lead time stays null and
     // deriveUrgency resolves to 'planning_data_required'.
-    await seedFulfilledSale(shopId, productId, variantId, 5, new Date('2026-08-01'), '08');
+    await seedFulfilledSale(shopId, productId, variantId, 5, daysAgo(43), '08');
     const supplierId = await seedSupplier(shopId, 'E2E Supplier');
     await seedReorderRequest(shopId, supplierId, variantId, 'pending');
 
@@ -517,9 +518,9 @@ describe('STOCK-PROTECT-03 Slice 2 — end-to-end evaluation (evaluateStockProte
     const { productId: productB, variantId: variantB } = await seedProductAndVariant(shopId);
     const locationCode = await seedPickableWarehouse(shopId);
     await seedAvailability(shopId, variantA, locationCode, 0);
-    await seedFulfilledSale(shopId, productId, variantA, 2, new Date('2026-08-01'), '101');
+    await seedFulfilledSale(shopId, productId, variantA, 2, daysAgo(43), '101');
     await seedAvailability(shopId, variantB, locationCode, 0);
-    await seedFulfilledSale(shopId, productB, variantB, 2, new Date('2026-08-01'), '102');
+    await seedFulfilledSale(shopId, productB, variantB, 2, daysAgo(43), '102');
 
     const results = await withTenant(shopId, (trx) => evaluateStockProtectionForShop(trx, shopId, [variantA]));
 
@@ -532,7 +533,7 @@ describe('STOCK-PROTECT-03 Slice 2 — end-to-end evaluation (evaluateStockProte
     const { productId: productA, variantId: variantA } = await seedProductAndVariant(shopA);
     const locationA = await seedPickableWarehouse(shopA);
     await seedAvailability(shopA, variantA, locationA, 0);
-    await seedFulfilledSale(shopA, productA, variantA, 2, new Date('2026-08-01'), '11');
+    await seedFulfilledSale(shopA, productA, variantA, 2, daysAgo(43), '11');
     const supplierA = await seedSupplier(shopA, 'Shop A Supplier');
     await seedPo(shopA, supplierA, 'shipped', [{ variantId: variantA, quantityOrdered: 5 }]);
 
@@ -551,7 +552,7 @@ describe('STOCK-PROTECT-03 Slice 2 — end-to-end evaluation (evaluateStockProte
     const { productId, variantId } = await seedProductAndVariant(shopId);
     const locationCode = await seedPickableWarehouse(shopId);
     await seedAvailability(shopId, variantId, locationCode, 0);
-    await seedFulfilledSale(shopId, productId, variantId, 2, new Date('2026-08-01'), '12');
+    await seedFulfilledSale(shopId, productId, variantId, 2, daysAgo(43), '12');
     const supplierId = await seedSupplier(shopId, 'E2E Supplier');
     await seedReorderRequest(shopId, supplierId, variantId, 'pending');
 
@@ -573,7 +574,7 @@ describe('STOCK-PROTECT-03 Slice 2 — end-to-end evaluation (evaluateStockProte
     const { productId, variantId } = await seedProductAndVariant(shopId);
     const locationCode = await seedPickableWarehouse(shopId);
     await seedAvailability(shopId, variantId, locationCode, 0);
-    await seedFulfilledSale(shopId, productId, variantId, 2, new Date('2026-08-01'), '14');
+    await seedFulfilledSale(shopId, productId, variantId, 2, daysAgo(43), '14');
 
     const results = await withTenant(shopId, (trx) => evaluateStockProtectionForShop(trx, shopId, []));
 
@@ -585,7 +586,7 @@ describe('STOCK-PROTECT-03 Slice 2 — end-to-end evaluation (evaluateStockProte
     const { productId, variantId } = await seedProductAndVariant(shopId);
     const locationCode = await seedPickableWarehouse(shopId);
     await seedAvailability(shopId, variantId, locationCode, 0);
-    await seedFulfilledSale(shopId, productId, variantId, 2, new Date('2026-08-01'), '13');
+    await seedFulfilledSale(shopId, productId, variantId, 2, daysAgo(43), '13');
     const supplierId = await seedSupplier(shopId, 'E2E Supplier');
     await seedReorderRequest(shopId, supplierId, variantId, 'pending');
 

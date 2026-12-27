@@ -1,6 +1,12 @@
 // apps/backend/src/workers/wms.batch.auto-release.worker.ts
 import db, { systemQuery, withTenant } from '@lasyncro/backend-core/db.js';
 import { releaseBatch } from '../services/wms/pickBatch.service.js';
+import { resolveShopCapabilityDecision } from '../services/shop-capability-decision.service.js';
+import {
+  isShopifyConnectionReady,
+  readShopifyConnection,
+  type ShopifyConnectionState,
+} from '../services/shopify/shopifyConnectionState.service.js';
 
 /**
  * WMS BATCH AUTO-RELEASE WORKER
@@ -13,6 +19,10 @@ import { releaseBatch } from '../services/wms/pickBatch.service.js';
  * - auto_release_interval_minutes — minimum time between releases per shop
  *
  * Invariants:
+ * - Same access as a manual release: the plan in force must include warehouse
+ *   operations, and the shop's Shopify connection must be ready. An uninstalled,
+ *   disconnecting or unauthorized shop starts no new work (PLAN-ACCESS-01 B2)
+ * - The monthly order limit is enforced inside releaseBatch
  * - Full orders only — enforced by pickBatch.service.ts
  * - One batch released per shop per poll cycle
  * - Tenant isolation enforced via SET LOCAL per shop transaction
@@ -79,9 +89,11 @@ async function runAutoReleaseCycle(): Promise<void> {
   }
 }
 
-async function processShop(
+export async function processShop(
   shopId: number,
-  intervalMinutes: number
+  intervalMinutes: number,
+  readConnectionState: (shopId: number) => Promise<ShopifyConnectionState> =
+    async (id) => (await readShopifyConnection(id)).state,
 ): Promise<void> {
   // 2. Check last released batch for this shop — enforce interval
   const lastBatch = await withTenant(shopId, (trx) =>
@@ -101,12 +113,16 @@ async function processShop(
     }
   }
 
+  const { decision } = await resolveShopCapabilityDecision(shopId, 'warehouse.operations');
+  if (!decision.allowed) return;
+  if (!isShopifyConnectionReady(await readConnectionState(shopId))) return;
+
   // 3. Release batch within tenant-scoped transaction
   const result = await withTenant(shopId, (trx) =>
     releaseBatch(trx, shopId, 'auto', null)
   );
 
-  if (result) {
+  if (result?.pick_batch_id) {
     console.info('[WMS_AUTO_RELEASE_BATCH_RELEASED]', {
       shopId,
       pick_batch_id: result.pick_batch_id,

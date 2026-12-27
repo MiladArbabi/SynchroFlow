@@ -16,6 +16,11 @@ const mockIsometricCanvas = jest.fn((props: Record<string, unknown>) => (
 // Owner-ratified financial visibility: these ledger/detail contracts are the
 // owner/admin view by default; operator cases set mockAuthRole explicitly.
 let mockAuthRole: string | undefined = 'owner';
+// INV-02: the item window also reads stock; these assertions do not depend on it.
+jest.mock('pages/products/useItemStock', () => ({
+  useItemStock: () => ({ data: undefined, isError: false, isFetching: true, isRefetchError: false, refetch: jest.fn() }),
+}));
+
 jest.mock('contexts/AuthContext', () => {
   const R = jest.requireActual('react');
   return { AuthContext: R.createContext({ get user() { return mockAuthRole ? { role: mockAuthRole } : null; } }) };
@@ -48,6 +53,7 @@ jest.mock('pages/floor-planning/useVariantWarehouseBins', () => ({
 }));
 
 jest.mock('@lasyncro/shared/ui', () => ({
+  ActionButton: jest.requireActual('../../../../modules/shared/src/ui/ActionButton').ActionButton,
   OperationalContextShell: jest.requireActual('../../../../modules/shared/src/ui/OperationalContextShell').OperationalContextShell,
   EntityDetailModal: ({ entityId, title, subtitle, onClose, children }: any) =>
     entityId ? (

@@ -106,7 +106,7 @@ beforeEach(() => {
 
 // ── FIXTURES ───────────────────────────────────────────────────────────────
 
-type Tier = 'core' | 'growth';
+type Tier = 'starter' | 'core' | 'growth';
 type Role = 'owner' | 'operator';
 
 type Tenant = { shopId: number; ownerToken: string; ownerId: number };
@@ -1081,6 +1081,29 @@ describe('GH-1262 S1 R6 — reorder conversion concurrency', () => {
   });
 });
 
+it('INV-04B supplier minimum removal persists without changing lead time or draft rules', async () => {
+  const tenant = await createTenant('inv04b-minimum-clear');
+  const supplierId = await createSupplier(tenant.shopId, { moq: 50, lead_time_days: 7 });
+  const patch = (body: object) => request(app).patch(`/api/v1/suppliers/${supplierId}`)
+    .set({ Authorization: `Bearer ${tenant.ownerToken}` }).send(body);
+  const readTerms = () => withTenant(tenant.shopId, trx =>
+    trx('suppliers').where({ shop_id: tenant.shopId, id: supplierId }).first('moq', 'lead_time_days'));
+  const variantId = await createShopifyVariant(tenant.shopId);
+  await queueReorder(tenant.ownerToken, supplierId, variantId, 5);
+  expect((await patch({ name: 'Updated supplier' })).status).toBe(200);
+  expect(await readTerms()).toEqual({ moq: 50, lead_time_days: 7 });
+  expect((await convert(tenant.ownerToken, { supplier_id: supplierId })).status).toBe(422);
+  const cleared = await patch({ moq: null });
+  expect(cleared.status).toBe(200);
+  expect(cleared.body.supplier).toMatchObject({ moq: null, lead_time_days: 7 });
+  expect(await readTerms()).toEqual({ moq: null, lead_time_days: 7 });
+  const draft = await convert(tenant.ownerToken, { supplier_id: supplierId });
+  expect(draft.status).toBe(201);
+  const po = await withTenant(tenant.shopId, trx =>
+    trx('purchase_orders').where({ shop_id: tenant.shopId, id: draft.body.po_id }).first('status', 'notes'));
+  expect(po).toEqual({ status: 'draft', notes: null });
+});
+
 describe('GH-1262 S1 R7 — optional lead time, MOQ and delivery estimate', () => {
   // Approved correction (SF-GH1262-S1-BACKEND-IMPLEMENT-001): conversion keeps
   // the established SRC-01a hard gate — no lead time means no PO (422).
@@ -1113,25 +1136,24 @@ describe('GH-1262 S1 R7 — optional lead time, MOQ and delivery estimate', () =
     const po = await withTenant(tenant.shopId, (trx) =>
       trx('purchase_orders').where({ id: res.body.po_id }).first('notes'),
     );
-    expect(po.notes).toMatch(/below moq/i);
-    expect(po.notes).toMatch(/5\s*\/\s*50/);
+    expect(po.notes).toBe('Below the supplier minimum: 5 of 50 units');
   });
 });
 
 // ── R8 — AUTHORIZATION (published-main policy preserved) ───────────────────
 
 describe('GH-1262 S1 R8 — capability, role and tenant authority', () => {
-  it('S1-R8-01: below Growth, purchasing capabilities deny both create and convert', async () => {
-    const tenant = await createTenant('s1-r8-core', { tier: 'core' });
+  // PLAN-ACCESS-01 B3: simple purchase orders are on every plan; reorder conversion stays Growth.
+  it.each(['starter', 'core'] as const)('S1-R8-01: %s creates a purchase order and cannot convert reorder requests', async (tier) => {
+    const tenant = await createTenant(`s1-r8-${tier}`, { tier });
     const supplierId = await createSupplier(tenant.shopId);
     const variantId = await createShopifyVariant(tenant.shopId);
-    const before = await purchasingState(tenant.shopId);
 
     const manual = await postPo(tenant.ownerToken, { supplier_id: supplierId, line_items: [line(variantId)] });
+    expect(manual.status).toBe(201);
+    const before = await purchasingState(tenant.shopId);
     const conversion = await convert(tenant.ownerToken, { supplier_id: supplierId });
 
-    expect(manual.status).toBe(403);
-    expect(manual.body).toMatchObject({ error: 'COMMERCIAL_ACCESS_DENIED', capabilityId: 'purchasing.core' });
     expect(conversion.status).toBe(403);
     expect(conversion.body).toMatchObject({ error: 'COMMERCIAL_ACCESS_DENIED', capabilityId: 'purchasing.sourcing' });
     expect(await purchasingState(tenant.shopId)).toEqual(before);

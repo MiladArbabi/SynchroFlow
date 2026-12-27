@@ -115,8 +115,8 @@ describe('A1-C13 — canonical commercial limits + economics', () => {
     }
   });
 
-  it('MON-REM-01B RED: processed-order allowances are 0 / 2000 / 7500 / 20000', () => {
-    expect(limitsFor('starter')?.shippedOrderCap).toBe(0);
+  it('PLAN-ACCESS-01: processed-order allowances are 50 / 2000 / 7500 / 20000', () => {
+    expect(limitsFor('starter')?.shippedOrderCap).toBe(50);
     expect(limitsFor('core')?.shippedOrderCap).toBe(2000);
     expect(limitsFor('growth')?.shippedOrderCap).toBe(7500);
     expect(limitsFor('scale')?.shippedOrderCap).toBe(20000);

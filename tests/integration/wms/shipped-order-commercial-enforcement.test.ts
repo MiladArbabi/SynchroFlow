@@ -22,7 +22,7 @@
 // read-only preflight for this slice:
 //   - Tier for the cap decision is read live from shop_subscriptions.tier
 //     inside the transaction, never the JWT (wms.controller.ts:1559-1568).
-//   - Canonical shippedOrderCap: starter=0, core=2000, growth=7500,
+//   - Canonical shippedOrderCap: starter=50, core=2000, growth=7500,
 //     scale=20000 (via @lasyncro/commercial-policy compatibility exports).
 //   - Reaching the cap exactly is never billable: overageUnits is only
 //     > 0 strictly beyond shippedOrderCap (wms.controller.ts:1622-1630).
@@ -59,6 +59,8 @@ const app = createApp();
 type FixtureTier = 'starter' | 'core' | 'growth' | 'scale';
 
 type FixtureInput = {
+  /** false: an active plan whose paid cycle has not started, as during a Shopify trial. */
+  paidCycle?: boolean;
   tier: FixtureTier;
   usageBefore: number;
   allowOverage?: boolean;
@@ -136,9 +138,13 @@ async function createCommercialFixture(
     trx('shop_subscriptions').insert({
       shop_id: shopId,
       tier: input.tier,
+      status: 'active', // the column default is a trial, which is never charged
       allow_overage: input.allowOverage ?? true,
       billing_provider: input.billingProvider ?? 'stripe',
       stripe_customer_id: input.stripeCustomerId ?? null,
+      // A charge needs a confirmed paid cycle; only a Shopify trial has none.
+      current_period_start: input.paidCycle === false ? null : new Date(Date.now() - 86_400_000),
+      current_period_end: input.paidCycle === false ? null : new Date(Date.now() + 86_400_000),
     })
   );
 
@@ -570,6 +576,15 @@ describe('Shipped-order commercial enforcement (MON-REM-01B-2)', () => {
       expect(payload.overage_units).toBe(1);
       expect(payload).not.toHaveProperty('stripe_customer_id');
     });
+  });
+
+  it('F1: an active Shopify plan without a paid cycle records usage and no overage', async () => {
+    const { shopId, userId, batchId, usagePeriodId } = await createCommercialFixture('f1-trial', {
+      tier: 'growth', usageBefore: 7500, billingProvider: 'shopify', paidCycle: false,
+    });
+    expect((await meterThenComplete(shopId, userId, batchId)).status).toBe(200);
+    expect(await readShippedOrders(shopId, usagePeriodId)).toBe(7501);
+    expect(await countBillingOverageEvents(shopId)).toBe(0);
   });
 
   describe('COMMERCIAL-06: missing Shopify GID never blocks fulfillment', () => {

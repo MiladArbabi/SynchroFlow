@@ -463,7 +463,7 @@ explicitly supersedes it.
 
 ## 15. Picking on a smartphone — GH-1392 M3.3 (2026-12-24)
 
-The owner ratified D1 to D7 on 2026-12-24. The phone screen is built (`PhonePickPage`, M3.3b, accepted 2026-12-24); its steps are in the [mobile playbook, 7.3](wms_mobile_workflow_playbook.md). Merchant entry is closed.
+The owner ratified D1 to D7 on 2026-12-24. The phone screen is built (`PhonePickPage`, M3.3b, accepted 2026-12-24); its steps are in the [mobile playbook, 7.3](wms_mobile_workflow_playbook.md). Merchant entry is closed in the deployed Release B; the owner opened it for Release C on 2026-12-24.
 
 | Decision | Rule |
 |---|---|

@@ -102,18 +102,18 @@ describe('ORDLM-C1 — orders.live_map is Orders (order-nexus) + Growth+', () =>
 });
 
 // ===========================================================================
-// ORDLM-C2 — orders.core is Core+
+// ORDLM-C2 — orders.core is on every plan (PLAN-ACCESS-01 B2)
 // ===========================================================================
-describe('ORDLM-C2 — orders.core is Core+', () => {
-  it('orders.core requires order-nexus at minimumTier core', () => {
+describe('ORDLM-C2 — orders.core is on every plan', () => {
+  it('orders.core requires order-nexus and no minimum plan', () => {
     const req = requirementOrFail('orders.core');
     expect(req.moduleId).toBe('order-nexus');
-    expect(req.minimumTier).toBe('core');
+    expect(req.minimumTier).toBeUndefined();
     expect(req.feature).toBeUndefined();
   });
 
   it.each<[Tier, boolean]>([
-    ['starter', false],
+    ['starter', true],
     ['core', true],
     ['growth', true],
     ['scale', true],

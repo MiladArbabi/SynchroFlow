@@ -49,24 +49,20 @@ describe('enqueueShopSnapshotJob — shared transactional helper contract', () =
     expect(rows).toHaveLength(1);
   });
 
-  it('3. scheduled_at refreshes on a repeated enqueue', async () => {
+  // Owner, 2026-12-27: due time and change tracking are separate (previously this refreshed scheduled_at).
+  it('3. a repeated enqueue keeps the due time and gives the job a new version', async () => {
     const shopId = await createFixtureShop('3');
+    const job = () => withTenant(shopId, (trx) => trx('shop_snapshot_jobs').where({ shop_id: shopId })
+      .first(trx.raw('scheduled_at::text AS due'), trx.raw('xmin::text AS version')));
 
     await withTenant(shopId, (trx) => enqueueShopSnapshotJob(trx, shopId));
-    const first = await withTenant(shopId, (trx) =>
-      trx('shop_snapshot_jobs').where({ shop_id: shopId }).first('scheduled_at'),
-    );
-
+    const first = await job();
     await new Promise((resolve) => setTimeout(resolve, 20));
-
     await withTenant(shopId, (trx) => enqueueShopSnapshotJob(trx, shopId));
-    const second = await withTenant(shopId, (trx) =>
-      trx('shop_snapshot_jobs').where({ shop_id: shopId }).first('scheduled_at'),
-    );
+    const second = await job();
 
-    expect(new Date(second.scheduled_at).getTime()).toBeGreaterThan(
-      new Date(first.scheduled_at).getTime(),
-    );
+    expect(second.due).toBe(first.due);
+    expect(second.version).not.toBe(first.version);
   });
 
   it('4. enqueue participates in the caller transaction — visible via the same trx before commit', async () => {

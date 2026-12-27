@@ -18,7 +18,7 @@ searchAliases:
   - "setup tab"
   - "barcodes tab"
 order: 4
-lastReviewed: "2026-08-17"
+lastReviewed: "2026-12-26"
 relatedArticles:
   - "/help/warehouse/understand-warehouse-locations"
   - "/help/warehouse/create-and-manage-locations"
@@ -40,11 +40,50 @@ The map can show:
 
 - how many bins exist;
 - how many bins currently contain stock;
-- occupancy, stock-out risk, empty-bin, or no-overlay views;
-- zone filters such as pick, pack, receiving, shipping, returns, problem area, quarantine, kitting, and storage;
+- four views: **Stock levels**, **Low stock**, **Empty bins** and **Layout**;
+- zone filters such as pick, pack, receiving, shipping, returns, Problem Bin, quarantine, materials, and storage;
 - optional floor/grid and bin layers.
 
-Selecting a bin opens more detail for that bin when bin data is available.
+Selecting a bin opens more detail for that bin when bin data is available. Selecting an aisle shows the recorded stock of the locations inside it. A location without a stock record is shown as unknown, not as empty.
+
+### Move around the map
+
+The map opens with the whole floor in view. Use **+** and **−** to zoom, and drag to move the map when you are closer in. Zooming out ends at the whole floor. **Reset** brings you back to it in one step.
+
+### Read the shapes on the map
+
+The map draws each location by its purpose: racks and bins as shelves, packing and returns areas as tables, Materials as a shelving unit with packing supplies, receiving and shipping areas as docks with an arrow for the direction of goods, quarantine areas as cages, and problem bins as wheeled containers.
+
+- **An open picking bin means that stock is recorded.** It is always one bin, whatever the quantity. It does not show how full a location is or which containers you use. Select the location to see the products and numbers.
+- **No picking bin means empty.** The recorded stock is zero.
+- **Thin lines on a shelf mean that it is not confirmed.** The location has no stock record, or its recorded stock is below zero. Unknown is not empty.
+- **Stock recorded on a rack, without a shelf,** is shown as one bin low in the rack. You see this for every rack whose shelves are not tracked. It does not mean that the stock is on that shelf. If shelves are tracked, a small sign with a bin on the front of the rack shows this stock instead.
+- **Location names appear when you need them.** Point at a location, move to it with the keyboard, select it, or search for a product in it. To see names all the time, turn on **Show labels** in the corner of the map. Your browser remembers the choice for this map and the map on **Overview**.
+- **Packing, receiving and other stations** look the same when they are empty and when their stock is unknown. Select the station to see which it is.
+- **Selecting a location behind others fades what hides it.** The faded locations return when you clear the selection.
+- **Tracked shelves can be selected separately.** A tracked shelf has its own location code. Point at the rack or select it, then choose a shelf from the list beside it. The map numbers shelves from the bottom: L1, L2 and so on. The selected shelf gets a dark edge, and its name appears above the rack.
+- **A product search marks matching locations with corner brackets.** When the stock record names a shelf, only that shelf is marked. Otherwise the whole location is marked.
+
+### Read the work colors and the legend
+
+A color shows that something needs to be done at a location. Work for a whole rack or bin is a colored border on the floor around it. Work for a level with its own code colors only that shelf, and work at a station colors its surface. When new work needs someone, its color pulses briefly and then stays still. If your device is set to reduce motion, it does not pulse. The legend in the corner of the map lists only the colors and stock symbols that are on the map now. Select **Legend** to hide or show it; your browser remembers the choice.
+
+- **Action required** (amber): a count at this location is due or needs a review.
+- **In progress** (light blue): someone is counting this location.
+- **Needs attention** (strong red with a thick edge): the location has an open problem or a stock discrepancy, which means that its recorded stock is below zero.
+
+The legend also explains stock:
+
+- **Stock recorded**: a picking bin stands on the shelf.
+- **Confirmed empty**: the shelf is bare.
+- **Stock unconfirmed**: the shelf is hatched, because there is no complete stock record.
+- **Stock discrepancy**: the recorded stock is below zero.
+
+With **Show labels** on, a name appears where there is free space for it. If a location has no name on the map, point at it or select it to see the name.
+
+A location without a color has no known work. If your account cannot open counts, count colors are not shown.
+
+Select a colored location to see the work in the side panel and open it from there. The **Layout** view shows the building only, without stock, colors or legend.
 
 ## Use the Setup tab
 
@@ -56,13 +95,62 @@ Select **Add zone** to create a new warehouse location. You enter a location cod
 
 For the complete location workflow, use **Create and manage warehouse locations**.
 
-## Use Canvas view
+## Edit the layout
 
-The **Canvas** view in Setup is the spatial editor for the floor plan.
+Select **Edit layout** to open the floor plan editor. It uses the whole window: the top bar and the side menu return when you select **Done editing**. A location that you selected on the map is still selected in the editor, and the other way round.
+
+- **Add components** from the list on the left. Point at a component, or move to it with the keyboard, to see what it is for, whether setup needs it, and a Help link. Collapse the list to icons when you need more room.
+- **Select a location** to see its details in a panel over the plan. Collapse the panel to see what is behind it. Selecting a location never moves or zooms the plan.
+- **Each component has its own shape**, seen from above: a rack with four uprights, a table for packing, a shelving unit with packing supplies for Materials, a cage for quarantine. The line under the plan explains the shapes that you use. Names are shown wherever there is room: an aisle above its racks, a rack inside its shape, and a small location beside it. A name without room appears when you point at the location or select it.
+- **The line under the plan shows the path** of the selected location, for example the warehouse, its aisle and the rack. Select the aisle in the path to open it.
+- **Shelves** shows how many shelves a rack has. Stock is tracked for the whole rack until you select **Track shelf**, which gives one shelf its own location code. The rest of the stock stays with the rack. Aisles and stations such as Pack, Receive and Ship have no shelves to set.
+- **With nothing selected**, a small line shows the floor size and **Layout health**. Open it to see everything that needs attention. The plan marks the same locations with a yellow outline, and with stripes where two of them overlap.
+- **Four actions** stand together under the details: **Multiply**, **Print label**, **Deactivate** and **Remove from floor**. **Delete location** stands apart and always asks you to confirm.
+- **Remove from floor** takes a location off the plan. The location itself stays, and you can place it again from the list on the left.
+- **Docks** show a bar on the side you chose for the opening. **Auto** means that you have not chosen a side.
+
+### Place locations precisely
+
+Select **Grid** in the toolbar for four settings that work independently of each other. They change only how you work, never the layout, and return to their defaults when you leave the editor.
+
+- **Show grid** shows or hides the lines. When the lines of your spacing would be too close together, only the metre lines are drawn. Zoom in to see the rest.
+- **Grid spacing** is 0.1, 0.25, 0.5 or 1 m.
+- **Snap to grid** places locations on the grid, also when the grid is hidden.
+- **Snap to objects** lines a location up with the edge or centre of another one close by. It goes before the grid.
+
+With both snap settings off, you can place a location to the centimetre.
+
+- **Align and distribute.** Select two or more locations to align them left, right, top or bottom. With several rows and columns, each row or column lines up and your arrangement stays. Select three or more in a line to make the space between them equal. An aisle moves together with the locations linked to it. A faded button is not possible for this selection: point at it or press it to see why. Nothing moves then.
+- **Rotate 90°** turns one location around its centre. A dock opening that you have set turns with it.
+
+### Work with the keyboard
+
+| Key | What it does |
+|---|---|
+| Tab | Moves to the next location or control |
+| Enter | Selects the location in focus. Press it again to go to its details |
+| Arrow keys | Move the selection by the grid spacing, or by 1 m with Shift |
+| Ctrl or Cmd with D | Opens **Multiply** for the selection |
+| Delete | Asks whether to delete the selection |
+| Escape | Stops a drag and puts the location back, closes **Multiply**, or clears the selection, one at a time |
+
+Hold Ctrl or Cmd while you scroll to zoom in on the point under the pointer. Drag over empty floor to select several locations. These keys do nothing while you type in a field.
+
+Changes to a location are saved as you make them. Arrow keys are saved together after a short pause. Press **Escape** in a field to return to the saved value. Your browser warns you before you close the tab while a change is not saved.
 
 It is used for placing and adjusting warehouse locations visually. Location list management and spatial placement are related, but they are not the same thing: creating the location makes it available to warehouse workflows, while spatial placement controls how it appears on the floor plan.
 
-If a spatial change is not accepted, ask an owner or admin to confirm the shop's current plan and access.
+Locations cannot overlap. When you add a location, LaSyncro uses the nearest free space on the floor. If you move or resize a location onto another one, the change is not saved and the message names the location that is in the way. Locations may stand in or across an aisle. **Layout health** lists locations that already overlap; select an entry to select both.
+
+To copy a location, select it and choose **Multiply**. To copy several together, select them and choose **Multiply selected**. Enter the number of **Rows** and **Columns**, each with its gap in metres. The number of rows times columns is the number of new copies; the original stays where it is. The plan shows every copy before you save, and copies that do not fit are crossed out. The button says how many copies you are about to create. You can create up to 100 new locations at a time.
+
+- Copies keep the size, direction, parent, active state and number of shelves of the original. Stock, barcodes, history, tasks, and shelves or positions with their own code are not copied.
+- If you copy an aisle together with its racks, the new racks belong to the new aisle. Racks copied on their own stay under the original aisle.
+- A single copy of one location gets the name you enter. Other copies are numbered above the highest existing number.
+- A location inside an inactive parent cannot be copied. LaSyncro names the parent. Activate it first.
+- A gap of 0 places locations back to back. For gaps below 1 m, LaSyncro reminds you to check that people and carts can get through.
+
+If a spatial change is not accepted for another reason, ask an owner or admin to confirm the shop's current plan and access.
 
 ## Use the Barcodes tab
 
@@ -78,6 +166,12 @@ Location labels identify warehouse places. Product labels identify product varia
 For product label details, use **Understand product barcodes** and **Print product labels**.
 
 ## Who can use Floor Planning
+
+Floor Planning is included in every plan. That covers drawing the floor, precision tools, the map, managing locations, labels, and stock per bin.
+
+**Growth** and **Scale** also show current work on the map, and recent picks and reorder timing for a selected bin.
+
+**Core** and higher add Multiply, moving or deleting several locations at once, and bin movement history. On **Basic**, you edit one location at a time. Changing plan never deletes your map or locations.
 
 By default, Floor Planning read and write access is available to **owners and admins**.
 

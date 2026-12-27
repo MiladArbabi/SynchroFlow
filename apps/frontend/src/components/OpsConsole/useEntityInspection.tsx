@@ -6,6 +6,7 @@ import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { EntityDetailModal } from '@lasyncro/shared/ui';
 
 import { OrderDetailModalBody } from '../../pages/orders/OrderDetailModalBody';
+import { useOrderItemPanel } from '../../pages/orders/useOrderItemPanel';
 import { BatchDetailModalBody } from '../../pages/ft2-pages/BatchDetailModalBody';
 import { VariantDetailModalHost } from '../../pages/ft2-pages/VariantDetailModalHost';
 import { usePickBatches } from '../../pages/wms/usePickBatches';
@@ -41,6 +42,7 @@ export function useEntityInspection() {
     setModalSubtitle(undefined);
     setModalFooter(null);
   }, []);
+  const itemPanel = useOrderItemPanel(selectedOrderId, modalTitle, handleCloseOrderDetail);
   const handleBackToBatch = useCallback(() => {
     setSelectedOrderId(null);
     setModalTitle('');
@@ -82,7 +84,7 @@ export function useEntityInspection() {
       </EntityDetailModal>
 
       <EntityDetailModal
-        entityId={selectedOrderId}
+        entityId={itemPanel.itemOpen ? null : selectedOrderId}
         onClose={handleCloseOrderDetail}
         title={modalTitle}
         subtitle={modalSubtitle}
@@ -93,6 +95,8 @@ export function useEntityInspection() {
         {selectedOrderId && (
           <OrderDetailModalBody
             orderId={selectedOrderId}
+            onOpenItem={itemPanel.openItem}
+            returnedFromItem={itemPanel.returnedFrom}
             onTitleReady={setModalTitle}
             onSubtitleReady={setModalSubtitle}
             onNavigateToOrder={setSelectedOrderId}
@@ -102,6 +106,7 @@ export function useEntityInspection() {
           />
         )}
       </EntityDetailModal>
+      {itemPanel.itemPanel}
 
       <VariantDetailModalHost variantId={selectedVariantId} onClose={() => setSelectedVariantId(null)} />
     </>

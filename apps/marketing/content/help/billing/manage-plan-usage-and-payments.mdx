@@ -19,7 +19,7 @@ searchAliases:
   - "add seats"
   - "payment method"
 order: 1
-lastReviewed: "2026-08-18"
+lastReviewed: "2026-12-26"
 relatedArticles:
   - "/help/users/manage-team-members-and-seats"
   - "/help/troubleshooting/troubleshoot-permission-and-access-errors"
@@ -27,73 +27,79 @@ relatedArticles:
 
 ## Quick answer
 
-Open **Settings -> Billing** to review your current plan, subscription status, and usage.
+Open **Settings -> Billing**. **Overview** shows your plan, dates, usage and charges. **Plans** compares the four plans.
 
-Owners can start plan and payment changes where the current billing provider supports them.
+The shop owner chooses, changes or cancels the plan, always in Shopify. Admins can read Billing but cannot change it. Operators do not see it.
 
-Admins can view billing information.
+## What Overview shows
 
-## What Billing shows
+- **Your plan**: the plan in force and its status.
+- **Dates**: when your trial or plan ends or renews, and when your orders reset.
+- **Usage**: orders and team members, compared with what the plan includes.
+- **Charges**: the price of your plan. Your Shopify bill shows the actual charge.
 
-The Billing page can show:
+| Status | What it means |
+| --- | --- |
+| Free plan | You are on Basic. |
+| Trial | You have Growth until the date and time shown. There is no charge. |
+| Active | Your plan continues automatically. |
+| Payment problem | Your last payment could not be confirmed. Choose **Fix payment** to resolve it in Shopify. Your access continues until the date shown. |
+| Cancelled | You keep the plan until its end date. Then your shop moves to Basic. |
+| Not confirmed | LaSyncro is waiting for confirmation of your latest payment period. Your access has not changed. |
 
-- current plan;
-- subscription status;
-- trial state;
-- past-due state;
-- usage meters;
-- plan options;
-- monthly self-service billing for new Stripe purchases;
-- **Manage billing** when an external billing page is available.
+## Orders on Basic
 
-## Review usage
+Basic includes 50 orders per calendar month, with no extra charges.
 
-Usage meters show activity for the current period.
+- An order counts when it is released for picking. Billing shows how many you have started and how many are left.
+- The count starts again on the first day of each month (UTC).
+- When none are left, orders you have started can still be picked, packed and shipped. New orders wait until the reset date or until you choose a paid plan.
+- Purchasing, receiving, returns, counts and floor plan changes never use one of the 50 orders.
+- If you cancel a batch before picking starts, its orders are given back.
 
-The Billing page shows processed-order usage for warehouse-enabled paid plans.
+LaSyncro keeps receiving all your Shopify orders on every plan.
 
-Shopify order ingestion is telemetry only. It is not a merchant allowance and does not stop order ingestion.
+## Orders on paid plans
 
-Processed-order usage compares Pack-complete activity with the included monthly volume. Core, Growth, and Scale continue warehouse execution above that volume automatically.
+Usage compares each processed order (packing completed) with the included monthly volume: 2,000 on Core, 7,500 on Growth and 20,000 on Scale. Warehouse work continues above that volume.
 
-Each of these plans has a rate for additional processed orders. LaSyncro counts these orders, but does not currently add a charge for them to your bill. The pricing page and usage alerts show the rate as plan pricing, not as a current charge.
+Additional orders are counted, but not charged. Orders packed during a trial are never charged. If you still have an older subscription billed through Stripe, additional orders are not added to your bill.
 
-## Trial and past-due states
+## What each plan includes
 
-A first Shopify installation includes a complimentary 14-day Growth trial. Billing shows the time remaining. If you reinstall before store data is erased, any original trial time remaining continues; the trial does not restart. After erasure, a reinstall does not receive a new trial. When the trial ends, the shop returns to the free Basic plan.
+| | Basic | Core | Growth and Scale |
+| --- | --- | --- | --- |
+| Purchase orders, receiving, stowing, counts and returns | Yes | Yes | Yes |
+| Pick, pack and ship | Yes, 50 orders | Yes | Yes |
+| Draw and edit the floor, manage locations, print labels, see stock per bin | Yes | Yes | Yes |
+| Multiply, group floor edits, bin movement history | No | Yes | Yes |
+| Returns overview, warehouse analytics and exports | No | Yes | Yes |
+| Supplier sourcing, demand forecasting and live maps | No | No | Yes |
 
-If payment is past due, Billing can show an update-payment action so an owner can review the payment method.
+Changing plan does not delete your floor plan, locations, stock or history.
 
-## Stripe-billed shops
+## Trial
 
-Stripe-billed shops use Stripe-hosted checkout and billing portal flows.
+A first Shopify installation includes a complimentary 14-day Growth trial. Billing shows exactly when it ends. You are not charged unless you choose a plan.
 
-Owners can start checkout for supported paid plans.
+When the trial ends, the shop moves to the free Basic plan. Your team can finish the work it has started.
 
-Owners can set up or change payment where the current Stripe flow supports it.
+If you reinstall before store data is erased, any original trial time remaining continues; the trial does not restart. After erasure, a reinstall does not receive a new trial.
 
-The **Manage billing** action opens the Stripe billing portal when the shop has a Stripe customer record.
+## Change or cancel your plan
 
-## Shopify-billed shops
+1. Open **Settings -> Billing** and select **Plans**.
+2. Choose a plan. Shopify opens its plan page.
+3. Confirm the change in Shopify. You return to LaSyncro with the new plan.
 
-Shopify-billed shops use Shopify-hosted billing where LaSyncro can provide the billing link.
+To cancel, select **Manage billing** and cancel in Shopify.
 
-When the Shopify billing link is available, **Manage billing** opens Shopify billing in a new tab.
+If Billing asks you to **Connect Shopify**, reconnect your store first. Your last confirmed plan stays in place.
 
-If LaSyncro cannot open Shopify billing, contact support.
+## Older subscriptions
 
-## Add seats
+Some older subscriptions are billed through Stripe or once a year. They continue to work. Contact support to change one. If your subscription is billed through Stripe, also contact support before you reconnect Shopify.
 
-Extra-seat billing is currently supported for Stripe-billed Core and Growth shops with an existing Stripe subscription.
+## Team members
 
-Basic shops may need to upgrade before adding more team members.
-
-Scale includes 25 non-owner seats, 10 locations, and 730-day history.
-
-Shopify-billed shops may be directed through Shopify billing instead.
-
-## Who can change billing
-
-Owners manage plan, payment, and seat changes.
-
-Admins can review current billing and usage, but should ask an owner to make plan or payment changes.
+Each plan includes a number of team members besides the owner. If your shop has more members than the plan includes, the owner selects **Choose seats** in Team. See **Manage team members and seats**.

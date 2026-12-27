@@ -173,10 +173,17 @@ export function resolveNavigation({
                 disabled: visibility === 'locked',
               }));
 
+            // The item opens its landing page. When the plan locks that page but
+            // not a sibling (Returns on Basic), it opens the first open sibling.
+            const landing = resolvedChildren.find((child) => child.path === item.path);
+            const path = landing?.disabled
+              ? resolvedChildren.find((child) => !child.disabled)?.path ?? item.path
+              : item.path;
+
             resolvedItems.push({
             id: item.id,
             title: item.title ?? item.id,
-            path: item.path,
+            path,
             icon: item.icon,
             disabled: visibility === 'locked',
             requiredTier: item.requiredTier,

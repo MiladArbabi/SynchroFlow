@@ -596,3 +596,205 @@ describe('S2B concurrent API geometry writers re-evaluate committed geometry', (
     }
   }, 30000);
 });
+
+/**
+ * MAP-02 05.8 — authoritative overlap validation on every geometry write.
+ * More than 0.05 m in both directions is an overlap. A write may not create or
+ * enlarge one; an existing overlap may stay equal or shrink.
+ */
+function expectOverlap422(res: request.Response, blocker: string) {
+  expect({ status: res.status, error: res.body.error }).toEqual({ status: 422, error: 'LOCATION_OVERLAP' });
+  expect(res.body.location_codes).toEqual(expect.arrayContaining([blocker]));
+}
+const zonesUrl = '/api/v1/floor-planning/zones';
+async function overlapFixture() {
+  const f = await createFixture();
+  await setRoot(f, { position_x: 0, position_y: 0, width: 20, depth: 15 });
+  await insertLocation(f, 'BLOCK-01', { position_x: 5, position_y: 5 }); // 5..7 x 5..6
+  return f;
+}
+
+describe('MAP-02 05.8 — server-authoritative overlap validation', () => {
+  it('create: refuses 0.051 m of overlap with zero side effects, accepts 0.05 m, 0.049 m and touching edges', async () => {
+    const f = await overlapFixture();
+    const create = (code: string, x: number, y: number) => request(app).post(zonesUrl).set(auth(f)).send(createBody(f, code, { position_x: x, position_y: y }));
+    const before = await snapshot(f);
+    expectOverlap422(await create('OVER-01', 6.949, 5.949), 'BLOCK-01');
+    expect(await snapshot(f)).toEqual(before);
+    expect((await create('OK-050', 6.95, 5.95)).status).toBe(201);
+    expect((await create('OK-049', 3.049, 4.049)).status).toBe(201);
+    expect((await create('OK-TOUCH', 7, 4.95)).status).toBe(201);
+  });
+
+  it('create: an inactive location and one without a saved size (1 x 0.8 m) still take their space', async () => {
+    const f = await overlapFixture();
+    await insertLocation(f, 'INACTIVE-01', { position_x: 10, position_y: 1 }, { active: false });
+    await insertLocation(f, 'NO-SIZE-01', { position_x: 10, position_y: 5, width: null, depth: null });
+    const before = await snapshot(f);
+    expectOverlap422(await request(app).post(zonesUrl).set(auth(f)).send(createBody(f, 'OVER-02', { position_x: 11, position_y: 1 })), 'INACTIVE-01');
+    expectOverlap422(await request(app).post(zonesUrl).set(auth(f)).send(createBody(f, 'OVER-03', { position_x: 10.5, position_y: 5.5 })), 'NO-SIZE-01');
+    expect(await snapshot(f)).toEqual(before);
+  });
+
+  it('accepts locations in or across aisles and shelf areas, overlapping aisles, and addresses inside a rack', async () => {
+    const f = await overlapFixture();
+    await insertLocation(f, 'AISLE-01', { position_x: 1, position_y: 9, width: 5, depth: 2 }, { type: 'lane' });
+    await insertLocation(f, 'SHELF-01', { position_x: 10, position_y: 9, width: 5, depth: 2 }, { type: 'shelf', zone_type: 'storage' });
+    const post = (body: Record<string, unknown>) => request(app).post(zonesUrl).set(auth(f)).send(body);
+    expect((await post(createBody(f, 'IN-AISLE', { position_x: 2, position_y: 9.5 }))).status).toBe(201);
+    expect((await post(createBody(f, 'ACROSS-AISLE', { position_x: 5, position_y: 9.5 }))).status).toBe(201);
+    expect((await post(createBody(f, 'ON-SHELF', { position_x: 11, position_y: 9.5 }))).status).toBe(201);
+    expect((await post({ ...createBody(f, 'AISLE-02', { position_x: 2, position_y: 10, width: 5, depth: 2 }), type: 'lane' })).status).toBe(201);
+    await insertLocation(f, 'BLOCK-01-A', { position_x: 5, position_y: 5 }, { parent_location_code: 'BLOCK-01' });
+    expect((await request(app).patch(`${zonesUrl}/BLOCK-01-A`).set(auth(f)).send({ position_x: 5.1 })).status).toBe(200);
+  });
+
+  it('edit: refuses a move, a resize and a change of parent that create an overlap, with zero side effects', async () => {
+    const f = await overlapFixture();
+    await insertLocation(f, 'MOVE-01', { position_x: 1, position_y: 5 });
+    await insertLocation(f, 'RACK-01', { position_x: 12, position_y: 1 });
+    await insertLocation(f, 'RACK-01-A', { position_x: 5.5, position_y: 5 }, { parent_location_code: 'RACK-01' });
+    const patch = (code: string, body: Record<string, unknown>) => request(app).patch(`${zonesUrl}/${code}`).set(auth(f)).send(body);
+    const before = await snapshot(f);
+    expectOverlap422(await patch('MOVE-01', { position_x: 4 }), 'BLOCK-01');
+    expectOverlap422(await patch('MOVE-01', { width: 5 }), 'BLOCK-01');
+    expectOverlap422(await patch('MOVE-01', { position_x: 5, position_y: 3, depth: 3 }), 'BLOCK-01');
+    expectOverlap422(await patch('RACK-01-A', { parent_location_code: f.rootLocationCode }), 'BLOCK-01');
+    expect(await snapshot(f)).toEqual(before);
+    expect((await patch('MOVE-01', { position_x: 3 })).status).toBe(200);
+  });
+
+  it('duplicate: refuses copies on their source or on another location and creates none', async () => {
+    const f = await overlapFixture();
+    await insertLocation(f, 'PICK-01', { position_x: 1, position_y: 1 });
+    await insertLocation(f, 'PICK-02', { position_x: 5, position_y: 1 });
+    const duplicate = (offset: { x: number; y: number }) => request(app).post(`${zonesUrl}/duplicate`).set(auth(f))
+      .send({ location_codes: ['PICK-01', 'PICK-02'], offset });
+    const before = await snapshot(f);
+    expectOverlap422(await duplicate({ x: 1, y: 0 }), 'PICK-01');
+    expectOverlap422(await duplicate({ x: 0, y: 4 }), 'BLOCK-01');
+    expect(await snapshot(f)).toEqual(before);
+    expect((await duplicate({ x: 0, y: 2 })).status).toBe(201);
+  });
+
+  it('an existing overlap may shrink or stay, never grow, and does not block other edits', async () => {
+    const f = await overlapFixture();
+    await insertLocation(f, 'LEGACY-01', { position_x: 6, position_y: 5 }); // 1 m over BLOCK-01
+    const patch = (body: Record<string, unknown>) => request(app).patch(`${zonesUrl}/LEGACY-01`).set(auth(f)).send(body);
+    expect((await patch({ barcode: 'LEGACY-OVERLAP-BC' })).status).toBe(200);
+    expect((await patch({ position_x: 6, position_y: 5 })).status).toBe(200);
+    expect((await patch({ position_x: 6.5 })).status).toBe(200);
+    const before = await snapshot(f);
+    expectOverlap422(await patch({ position_x: 6.2 }), 'BLOCK-01');
+    expect(await snapshot(f)).toEqual(before);
+    expect((await patch({ position_x: 7 })).status).toBe(200);
+  });
+
+  it('reports the floor boundary first when a write breaks both rules', async () => {
+    const f = await overlapFixture();
+    await insertLocation(f, 'EDGE-01', { position_x: 18, position_y: 1 });
+    expectBoundary422(await request(app).post(zonesUrl).set(auth(f)).send(createBody(f, 'BOTH-01', { position_x: 19, position_y: 1 })),
+      'LOCATION_OUTSIDE_WAREHOUSE_BOUNDARY', ['BOTH-01']);
+  });
+
+  it('locations of another shop or another warehouse are never in the way', async () => {
+    const f = await overlapFixture();
+    const otherShop = await createFixture();
+    await setRoot(otherShop, { position_x: 0, position_y: 0, width: 20, depth: 15 });
+    expect((await request(app).post(zonesUrl).set(auth(otherShop)).send(createBody(otherShop, 'SAME-SPOT', { position_x: 5, position_y: 5 }))).status).toBe(201);
+    const second = { ...f, warehouseId: crypto.randomUUID(), rootLocationCode: 'SECOND-ROOT' };
+    await withTenant(f.shopId, async trx => {
+      await trx('warehouses').insert({ shop_id: f.shopId, warehouse_id: second.warehouseId, name: 'Second', root_location_code: second.rootLocationCode });
+      await trx('warehouse_locations').insert({ shop_id: f.shopId, warehouse_id: second.warehouseId,
+        location_code: second.rootLocationCode, type: 'warehouse', position_x: 0, position_y: 0, width: 20, depth: 15 });
+    });
+    expect((await request(app).post(zonesUrl).set(auth(f)).send(createBody(second, 'SAME-SPOT-2', { position_x: 5, position_y: 5 }))).status).toBe(201);
+  });
+});
+
+const overlapRaces = (['create', 'PATCH', 'bulk', 'duplicate'] as const).flatMap(operation =>
+  [true, false].map(operationFirst => ({ operation, operationFirst })));
+
+describe('MAP-02 05.8e — two writers for the same space: exactly one succeeds', () => {
+  it.each(overlapRaces)('$operation against create / operationFirst=$operationFirst', async ({ operation, operationFirst }) => {
+    const f = await createFixture();
+    await setRoot(f, { position_x: 0, position_y: 0, width: 20, depth: 15 });
+    await insertLocation(f, 'RACE-BIN', { position_x: 1, position_y: 1 });
+    await insertLocation(f, 'RACE-SAFE', { position_x: 1, position_y: 5 });
+    const before = await snapshot(f);
+    const contested = () => { // takes 10..12 x 1..2
+      if (operation === 'create') return request(app).post(zonesUrl).set(auth(f)).send(createBody(f, 'RACE-NEW', { position_x: 10, position_y: 1 }));
+      if (operation === 'PATCH') return request(app).patch(`${zonesUrl}/RACE-BIN`).set(auth(f)).send({ position_x: 10 });
+      if (operation === 'bulk') return request(app).patch(`${zonesUrl}/positions`).set(auth(f)).send({ positions: [
+        { location_code: 'RACE-SAFE', position_x: 10, position_y: 5 }, { location_code: 'RACE-BIN', position_x: 10, position_y: 1 }] });
+      return request(app).post(`${zonesUrl}/duplicate`).set(auth(f)).send({ location_codes: ['RACE-BIN'], offset: { x: 9, y: 0 } });
+    };
+    const rival = () => request(app).post(zonesUrl).set(auth(f)).send(createBody(f, 'RIVAL-01', { position_x: 11, position_y: 1 }));
+    const [first, second] = await overlappingWrites(f, operationFirst ? contested : rival, operationFirst ? rival : contested);
+    expect([200, 201]).toContain(first.status);
+    expect({ status: second.status, error: second.body.error }).toEqual({ status: 422, error: 'LOCATION_OVERLAP' });
+    const after = await snapshot(f);
+    expect(after.some(row => row.location_code === 'RIVAL-01')).toBe(!operationFirst);
+    if (!operationFirst) expect(after.filter(row => row.location_code !== 'RIVAL-01')).toEqual(before);
+  }, 30000);
+});
+
+/** MAP-02 Package 2 (M02): the same rules hold for every copy of a Multiply request. */
+describe('MAP-02 M02 — Multiply follows the overlap and floor rules, all or nothing', () => {
+  const multiply = (f: Fixture, codes: string[], offsets: Array<{ x: number; y: number }>) =>
+    request(app).post(`${zonesUrl}/duplicate`).set(auth(f)).send({ location_codes: codes, offsets });
+
+  it('02.2 the last of several copies on another location creates none', async () => {
+    const f = await overlapFixture();
+    await insertLocation(f, 'PICK-01', { position_x: 5, position_y: 1 });
+    const before = await snapshot(f);
+    expectOverlap422(await multiply(f, ['PICK-01'], [{ x: 3, y: 0 }, { x: 6, y: 0 }, { x: 0, y: 4 }]), 'BLOCK-01');
+    expect(await snapshot(f)).toEqual(before);
+    expect((await multiply(f, ['PICK-01'], [{ x: 3, y: 0 }, { x: 6, y: 0 }])).status).toBe(201);
+  });
+
+  it('copies may not overlap each other, but their edges may touch', async () => {
+    const f = await overlapFixture();
+    await insertLocation(f, 'PICK-01', { position_x: 1, position_y: 1 });
+    const before = await snapshot(f);
+    const refused = await multiply(f, ['PICK-01'], [{ x: 3, y: 0 }, { x: 4, y: 0 }]);
+    expect({ status: refused.status, error: refused.body.error }).toEqual({ status: 422, error: 'LOCATION_OVERLAP' });
+    expect(await snapshot(f)).toEqual(before);
+    expect((await multiply(f, ['PICK-01'], [{ x: 2, y: 0 }, { x: 4, y: 0 }])).status).toBe(201);
+  });
+
+  it('a copy outside the floor is reported first and creates none', async () => {
+    const f = await overlapFixture();
+    await insertLocation(f, 'PICK-01', { position_x: 5, position_y: 1 });
+    const before = await snapshot(f);
+    expectBoundary422(await multiply(f, ['PICK-01'], [{ x: 3, y: 0 }, { x: 0, y: 4 }, { x: 13.001, y: 0 }]), 'LOCATION_OUTSIDE_WAREHOUSE_BOUNDARY', ['PICK-01']);
+    expect(await snapshot(f)).toEqual(before);
+    expect((await multiply(f, ['PICK-01'], [{ x: 13, y: 0 }])).status).toBe(201); // exactly against the wall
+  });
+
+  it('05.8e two Multiply requests for the same space: exactly one succeeds, completely', async () => {
+    const f = await overlapFixture();
+    await insertLocation(f, 'PICK-01', { position_x: 1, position_y: 1 });
+    await insertLocation(f, 'PICK-02', { position_x: 1, position_y: 9 });
+    const before = await snapshot(f);
+    const [first, second] = await overlappingWrites(f,
+      () => multiply(f, ['PICK-01'], [{ x: 9, y: 0 }, { x: 9, y: 2 }, { x: 9, y: 4 }]),
+      () => multiply(f, ['PICK-02'], [{ x: 13, y: 0 }, { x: 13, y: 2 }, { x: 10, y: -4 }])); // the last one lands on 10..12 x 5..6
+    expect(first.status).toBe(201);
+    expect({ status: second.status, error: second.body.error }).toEqual({ status: 422, error: 'LOCATION_OVERLAP' });
+    const after = await snapshot(f);
+    expect(after).toHaveLength(before.length + 3); // only the first request's copies
+    expect(after.filter(row => before.some(old => old.location_code === row.location_code))).toEqual(before);
+  }, 30000);
+
+  it('02.4 two Multiply requests at the same time never share a code', async () => {
+    const f = await overlapFixture();
+    await insertLocation(f, 'PICK-01', { position_x: 1, position_y: 1 });
+    const results = await overlappingWrites(f,
+      () => multiply(f, ['PICK-01'], [{ x: 3, y: 0 }, { x: 6, y: 0 }]),
+      () => multiply(f, ['PICK-01'], [{ x: 9, y: 0 }, { x: 12, y: 0 }]));
+    expect(results.map(res => res.status)).toEqual([201, 201]);
+    expect(results.flatMap(res => res.body.created.map((entry: { location_code: string }) => entry.location_code)))
+      .toEqual(['PICK-02', 'PICK-03', 'PICK-04', 'PICK-05']);
+  }, 30000);
+});

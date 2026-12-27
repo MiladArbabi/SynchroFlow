@@ -27,6 +27,7 @@ import { modulesForTier, flagsForTier } from '@lasyncro/commercial-policy';
 import { EntitlementsService } from '@lasyncro/backend-core/services/entitlements.service.js';
 import { EntitlementRevocationService } from '../../../services/entitlement-revocation.service.js';
 import { captureEvent } from '../../../utils/analytics.js';
+import { rotatePaidUsagePeriod } from '../usagePeriod.service.js';
 import { transitionShopSubscription } from '../../../services/billing/subscriptionTransition.service.js';
 import { resolveStripeSubscriptionCommercial } from '../../../services/billing/providerPriceResolver.service.js';
 import { requireStripeSubscriptionAuthority } from '../../../services/billing/stripeSubscriptionAuthority.service.js';
@@ -60,7 +61,9 @@ export async function handleSubscriptionUpsert(
   const trialValid = rawStatus === 'trialing' && Number.isFinite(sub.trial_end) &&
     sub.trial_end! * 1000 > Date.now();
   const eligible = rawStatus === 'active' || rawStatus === 'past_due' || trialValid;
-  const status = rawStatus === 'canceled' ? 'canceled' : rawStatus === 'active' ? 'active' :
+  const scheduledEnd = sub.cancel_at ? new Date(sub.cancel_at * 1000) : null;
+  const scheduled = eligible && !trialValid && (sub.cancel_at_period_end || scheduledEnd);
+  const status = scheduled || rawStatus === 'canceled' ? 'canceled' : rawStatus === 'active' ? 'active' :
     rawStatus === 'past_due' ? 'past_due' : trialValid ? 'trialing' : 'unpaid';
 
   // BILL-ENTITLEMENT-01 / P0-B3: the tier is derived from the Stripe price the
@@ -108,9 +111,12 @@ export async function handleSubscriptionUpsert(
   const currentPeriodStart = currentPeriodStartSeconds
     ? new Date(currentPeriodStartSeconds * 1000)
     : null;
-  const currentPeriodEnd = currentPeriodEndSeconds
+  const currentPeriodEnd = scheduledEnd ?? (currentPeriodEndSeconds
     ? new Date(currentPeriodEndSeconds * 1000)
-    : null;
+    : null);
+  if (scheduled && !currentPeriodEnd) {
+    throw new Error('[billing][subscription_upsert] missing scheduled cancellation boundary');
+  }
   const trialEnd = sub?.trial_end ? new Date(sub.trial_end * 1000) : null;
 
   // ISS-C19: capture the shop's pre-upsert tier so we can detect a
@@ -147,7 +153,7 @@ export async function handleSubscriptionUpsert(
         } : {}),
         stripe_customer_id: stripeCustomerId,
         stripe_subscription_id: stripeSubscriptionId,
-        trial_ends_at: trialEnd,
+        trial_ends_at: trialValid ? trialEnd : null,
       },
       source: 'stripe_webhook',
       reason: envelope.eventType,
@@ -175,6 +181,12 @@ export async function handleSubscriptionUpsert(
   );
   if (!transition.preconditionMatched || transition.duplicate) return;
   const priorTier = transition.from?.tier as Tier | undefined;
+  // Initial purchase and trial conversion have no renewal invoice. Start
+  // from the purchased base item's service period, once, under the same lock.
+  if (tier !== 'starter' && rawStatus === 'active' && currentPeriodStart &&
+      (transition.created || priorTier === 'starter' || transition.from?.status === 'trialing')) {
+    await rotatePaidUsagePeriod(trx, shopId, currentPeriodStart, tier);
+  }
 
   if (commercial?.metadataDisagreement) {
     // Loud, but non-fatal: the price has already decided the tier. This is the

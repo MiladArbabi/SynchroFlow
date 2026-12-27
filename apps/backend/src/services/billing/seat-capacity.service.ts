@@ -1,5 +1,6 @@
 import type { Knex } from 'knex';
-import { isValidTier, standardLimits, type Tier } from '@lasyncro/commercial-policy';
+import { standardLimits, type Tier } from '@lasyncro/commercial-policy';
+import { readAccountStanding } from '@lasyncro/backend-core/services/account-standing.service.js';
 
 export interface SeatCapacity {
   tier: Tier;
@@ -10,7 +11,8 @@ export interface SeatCapacity {
 }
 
 export interface ResolveSeatCapacityOptions {
-  lockSubscription?: boolean;
+  /** true is 'update'. */
+  lockSubscription?: boolean | 'share' | 'update';
 }
 
 export async function resolveSeatCapacity(
@@ -18,22 +20,13 @@ export async function resolveSeatCapacity(
   shopId: number,
   options: ResolveSeatCapacityOptions = {},
 ): Promise<SeatCapacity> {
-  let subscriptionQuery = trx('shop_subscriptions')
-    .where({ shop_id: shopId })
-    .select('tier', 'extra_seats');
-
-  if (options.lockSubscription) {
-    subscriptionQuery = subscriptionQuery.forUpdate();
-  }
-
-  const subscription = await subscriptionQuery.first();
-  const rawTier = subscription?.tier ?? 'starter';
-  const tier = isValidTier(rawTier) ? rawTier : 'starter';
+  const standing = await readAccountStanding(trx, shopId, { lock: options.lockSubscription });
+  const tier = standing.effectiveTier;
   const baseLimit = standardLimits(tier).seatLimit;
 
   const extraSeats =
     tier === 'core' || tier === 'growth'
-      ? Math.max(0, Number(subscription?.extra_seats ?? 0))
+      ? standing.extraSeats
       : 0;
 
   const activeSeatCount = await trx('shop_memberships')

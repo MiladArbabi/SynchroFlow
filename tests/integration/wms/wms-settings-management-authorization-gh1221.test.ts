@@ -207,7 +207,7 @@ describe('GH-1221 PATCH /api/v1/wms/settings management authorization', () => {
     expect(Number(res.body.settings.shop_id)).toBe(SHOP_ID);
   });
 
-  it('E — GREEN CONTROL: owner @ Starter is commercially denied with zero mutation', async () => {
+  it('E — PLAN-ACCESS-01 B2: owner @ Starter manages WMS settings', async () => {
     await setCurrentTier('starter');
     const before = await readIdleThreshold();
     const attempted = 70;
@@ -215,12 +215,7 @@ describe('GH-1221 PATCH /api/v1/wms/settings management authorization', () => {
 
     const res = await patchSettings('owner', 'starter', { idle_alert_threshold_minutes: attempted });
 
-    expect(res.status).toBe(403);
-    expect(res.body).toMatchObject({
-      error: 'COMMERCIAL_ACCESS_DENIED',
-      capabilityId: 'warehouse.operations',
-      currentTier: 'starter',
-    });
-    expect(await readIdleThreshold()).toBe(before);
+    expect(res.status).toBe(200);
+    expect(await readIdleThreshold()).toBe(attempted);
   });
 });

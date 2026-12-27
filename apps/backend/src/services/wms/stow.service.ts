@@ -3,6 +3,7 @@ import { assertStowDestinationEligible, lockStowDestinationHierarchy } from './s
 import { Knex } from 'knex';
 import { v5 as uuidv5 } from 'uuid';
 import { writeAuditLog } from '../audit/operatorAudit.service.js';
+import { assertAssigneeHasSeat, assertMayStartWork, continuesStow } from '../billing/workSeat.service.js';
 import { enqueueShopSnapshotJob } from '../shop-snapshot/enqueueShopSnapshotJob.js';
 import { HELD_UNIT_STATUSES } from './receiveBarcodeReadiness.service.js';
 import { confirmReceiveRecoveryStow } from './receiveHeldRecoveryStow.service.js';
@@ -52,6 +53,7 @@ export interface CreateStowTaskInput {
   trigger: 'order_cancelled_mid_pick' | 'inbound_stock' | 'return_restock' | 'problem_center';
   pickBatchId?: string;
   lasyncroOrderId?: string;
+  returnJobId?: string;
   poId?: string;                // populated when trigger = inbound_stock (FEAT-004)
   receiveJobLineId?: string;    // exact Receive line for inbound_stock handoff
 }
@@ -109,6 +111,7 @@ export async function createStowTask(
     trigger,
     pickBatchId,
     lasyncroOrderId,
+    returnJobId,
     poId,
     receiveJobLineId,
   } = input;
@@ -143,6 +146,7 @@ export async function createStowTask(
       trigger,
       pick_batch_id: pickBatchId ?? null,
       lasyncro_order_id: lasyncroOrderId ?? null,
+      return_job_id: returnJobId ?? null,
       receive_job_line_id: receiveJobLineId ?? null,
     })
     .returning('stow_task_id');
@@ -167,6 +171,7 @@ export async function claimStowTask(
   shopId: number,
   userId: number
 ): Promise<void> {
+  await assertMayStartWork(trx, shopId, userId, continuesStow(stowTaskId));
   // STOW-LIFECYCLE-02: first-one-to-claim is the default. Assignment merely
   // narrows eligibility — an unassigned (assigned_operator_id IS NULL) task
   // is claimable by any eligible operator, same as one assigned to userId.
@@ -284,6 +289,7 @@ export async function assignStowTask(
   if (current.trigger === 'inbound_stock' && !current.receive_job_line_id) {
     throw new Error('[STOW_ASSIGN] INBOUND_RECEIVE_LINE_REQUIRED');
   }
+  if (input.assignedOperatorId !== null) await assertAssigneeHasSeat(trx, input.shopId, input.assignedOperatorId);
 
   const [updated] = await trx('stow_tasks')
     .where({

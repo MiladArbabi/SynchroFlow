@@ -13,6 +13,7 @@ export interface ShopifyBillingState {
   tier: Tier;
   status: string; // mapped DB status
   isEntitled: boolean; // true only when active or inside a paid grace period
+  trialEndsAt?: Date | null;
   currentPeriodStart: Date | null;
   currentPeriodEnd: Date | null;
   shopifySubscriptionId: string | null;
@@ -22,6 +23,8 @@ export interface ShopifyBillingState {
   /** Provider recurring pricing facts, for commercial cross-check/provenance. */
   price: ShopifyRecurringPrice | null;
   interval: string | null;
+  /** Units Shopify has metered in the current cycle. Absent when it does not report them. */
+  meteredUnits?: number;
 }
 
 class ShopifyPartnerBillingError extends Error {
@@ -115,6 +118,15 @@ function readPrice(item: any): ShopifyRecurringPrice | null {
   };
 }
 
+/** Shopify documents `usage` for tiered prices only; a missing figure means unknown, not zero. */
+function readMeteredUnits(items: any[]): number | null {
+  const quantities = items
+    .filter((item) => item?.usage?.quantity != null)
+    .map((item) => Number(item.usage.quantity));
+  if (quantities.length === 0 || quantities.some((quantity) => !Number.isFinite(quantity))) return null;
+  return quantities.reduce((sum, quantity) => sum + quantity, 0);
+}
+
 function readCurrentPeriodStart(activeSubscription: any): Date | null {
   const value = activeSubscription?.currentBillingCycle?.startTime ?? null;
   if (value === null) return null;
@@ -136,7 +148,12 @@ function readCurrentPeriodEnd(activeSubscription: any): Date | null {
     activeSubscription?.currentPeriodEnd ??
     null;
 
-  return value ? new Date(value) : null;
+  if (value == null) return null;
+  const end = new Date(value);
+  if (!Number.isFinite(end.getTime())) {
+    throw new ShopifyPartnerBillingError('Invalid Partner cycle end', 'SHOPIFY_PARTNER_CYCLE_INVALID', 409);
+  }
+  return end;
 }
 
 export function normalizePartnerActiveSubscriptionToBillingState(
@@ -148,6 +165,15 @@ export function normalizePartnerActiveSubscriptionToBillingState(
 
   const subscription = activeSubscription as any;
   const items = extractPartnerItems(subscription);
+  const meteredUnits = readMeteredUnits(items);
+  const trialEndsAt = subscription.trialEndsAt == null ? null : new Date(subscription.trialEndsAt);
+  const currentPeriodStart = readCurrentPeriodStart(subscription);
+  const currentPeriodEnd = readCurrentPeriodEnd(subscription);
+  if ((trialEndsAt && !Number.isFinite(trialEndsAt.getTime())) ||
+      (currentPeriodStart && currentPeriodEnd && currentPeriodStart >= currentPeriodEnd) ||
+      (subscription.cancelAtEndOfCycle != null && typeof subscription.cancelAtEndOfCycle !== 'boolean')) {
+    throw new ShopifyPartnerBillingError('Invalid Partner lifecycle', 'SHOPIFY_PARTNER_CYCLE_INVALID', 409);
+  }
   for (const item of items) {
     const planHandle = readCommercialHandle(item);
     if (!planHandle) {
@@ -158,15 +184,19 @@ export function normalizePartnerActiveSubscriptionToBillingState(
       const tier = resolveShopifyPlanHandle(planHandle);
       return {
         tier,
-        status: 'active',
+        // A Shopify trial becomes a paid plan by itself, so its end is not an end of access.
+        // It has no billing cycle yet, and without one nothing is charged (packOrderMetering).
+        status: subscription.cancelAtEndOfCycle ? 'canceled' : 'active',
         isEntitled: true,
-        currentPeriodStart: readCurrentPeriodStart(subscription),
-        currentPeriodEnd: readCurrentPeriodEnd(subscription),
+        trialEndsAt,
+        currentPeriodStart,
+        currentPeriodEnd,
         shopifySubscriptionId: subscription?.legacySubscriptionId ?? subscription?.id ?? null,
         shopifySubscriptionName: item?.description ?? subscription?.name ?? null,
         planHandle,
         price: readPrice(item),
         interval: subscription?.billingPeriod ?? item?.interval ?? null,
+        ...(meteredUnits === null ? {} : { meteredUnits }),
       };
     } catch {
       // Usage handles such as shipped-order are not commercial tier handles.
@@ -208,6 +238,7 @@ export async function fetchShopifyBillingState(shopId: number): Promise<ShopifyB
       'X-Shopify-Access-Token': token,
       'Content-Type': 'application/json',
     },
+    signal: AbortSignal.timeout(10_000),
     body: JSON.stringify({
       query: `
         query ShopifyPartnerActiveSubscription($appId: ID!, $shopId: ID!) {
@@ -267,9 +298,12 @@ export async function fetchShopifyBillingState(shopId: number): Promise<ShopifyB
     );
   }
 
-  const activeSubscription = json?.data?.activeSubscription ?? null;
+  if (!json?.data || !Object.prototype.hasOwnProperty.call(json.data, 'activeSubscription')) {
+    throw new ShopifyPartnerBillingError('Missing Partner subscription result', 'SHOPIFY_PARTNER_API_FAILED');
+  }
+  const activeSubscription = json.data.activeSubscription;
   const returnedShopGid = activeSubscription?.shop?.id;
-  if (returnedShopGid && returnedShopGid !== shopIdGid) {
+  if (activeSubscription !== null && returnedShopGid !== shopIdGid) {
     throw new ShopifyPartnerBillingError(
       '[shopify_billing_reconciliation] Partner API shop mismatch',
       'SHOPIFY_PARTNER_SHOP_MISMATCH',

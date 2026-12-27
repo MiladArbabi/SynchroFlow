@@ -207,69 +207,91 @@ bin, `N placed here · M remaining`, and one next-action instruction.
 ### Warehouse Operations home — WMS-OPS-LIFECYCLE-IA-02 / WMS-OPS-OWNER-1A / WMS-OPS-MODAL-PARITY-01
 
 Warehouse → Operations has two role-specific compositions. Owner/Admin use the
-management overview described here. Operator remains task-focused and is not a
+workspace described here. Operator remains task-focused and is not a
 compressed copy of the management board.
 
-#### Owner/Admin management overview
+#### Owner/Admin workspace: OPS-UX-01 (ratified by the owner 2026-12-26; implemented locally, not released)
 
-The default management surface is one continuous physical lifecycle:
+Concept B, "Three answers", from the [design workshop](https://claude.ai/artifact/Xstk7Ws9knYjxDCAiR3mP3) (private page). Risk: STANDARD, frontend only. It replaces the five-stage board, its View all lists and the alert strip. Production shows those until the release that contains this.
 
-Receive → Put away → Pick → Pack → Ship
+**Problem.** Counts live in three places and are left out of the summary. Finding what needs a decision means reading every stage. The alert strip repeats Ops Console.
 
-There is no separate WorkTally, Work Queue, workflow-family accordion system,
-focused-stage replacement view, or `All stages` navigation on the management
-surface.
+**Decisions**
 
-The page hierarchy is:
+| # | Decision |
+|---|---|
+| 1 | Six equal stage filters: Receive, Stow, Count, Pick, Pack, Ship. The page says Stow, never Put away |
+| 2 | Three equal columns: Needs attention, In progress, Ready to start |
+| 3 | Count creation, the opening count, counts, corrections and reviews live in this workspace. There is no separate Count tasks control |
+| 4 | The Needs attention alert strip is removed. Ops Console holds alerts and obligations. The column of the same name holds tasks, never alerts |
+| 5 | Ops Console gains the one confirmed gap: counts waiting for review |
+| 6 | Wording: Resume for own work in progress; Open to team for unassigned work and for the action that releases it. "Reorder needed" only where it is accurate; this page has no such state |
+| 7 | Each column pages in place and holds as many cards as fit. No page-size choice |
+| 8 | No page scroll at standard desktop sizes; normal vertical scrolling at smaller sizes and higher zoom |
 
-1. `Warehouse` header with the current open-work summary.
-2. Compact `Quick scan` using the existing free-scan authority.
-3. `Reconcile inventory` management action where role/commercial policy allows it.
-4. `Needs attention` as the canonical NOW projection, outside the lifecycle.
-5. One five-stage pipeline board in physical order.
+**Placement.** Uses only states the page already receives. Needs attention wins when two fit.
 
-The pipeline is a management overview, not a second execution engine. Existing
-workflow/session mutation authority remains unchanged.
+| Column | Tasks |
+|---|---|
+| Needs attention | Count waiting for review. Opening count with bins to review, a bin never counted, differences or approval pending, Shopify quantities unavailable, or an update failed or unfinished. Pick batch the viewer may take over |
+| In progress | Receive started. Stow, Pick or Pack under way. Count claimed or being counted. Opening count being counted |
+| Ready to start | Receive not started. Stow or Pick waiting. Picked batch ready to pack. Count not claimed. Opening count not started (it still starts from Ops Console) |
 
-#### Stage work grain
+**Acceptance criteria**
 
-Stage counts and list copy use the workflow's real unit of work:
+| AC | Criterion | Proof |
+|---|---|---|
+| 1 | Owner and admin see six filters in work order, none selected on arrival, including when there is no work | Component |
+| 2 | Every task is in exactly one column, as placed above. A packed batch is not listed | Component |
+| 3 | The three columns replace the five-stage board | Component |
+| 4 | Stage numbers, column numbers and the summary agree and include counts. Ship never shows a number: it reads "Not tracked here yet", never zero. Count does the same when it is outside the plan or not loaded yet | Component |
+| 5 | The opening count is one card that stands for all its bins; every bin stays reachable from it, with today's correct, assign and reassign limits. Review, start and "New count" use the existing screens. Updating Shopify still needs the review and the consent tick | Component, with the retained opening count suites |
+| 6 | The page shows no alert and writes nothing to alerts. Every former strip row is still in Ops Console, in order | Component, with the retained console suites |
+| 7 | Wording follows decision 6 | Component |
+| 8 | No page scroll at 1440x900, 1366x768 and 1280x720, light and dark. At 200% zoom and 390px wide the page scrolls down, never sideways, and every action is reachable by keyboard | Browser |
+| 9 | A filter narrows all three columns and is announced as pressed. One "Show all tasks" click returns to everything. Ship filters to no tasks and offers carrier setup | Component |
+| 10 | Every task is reachable by paging, once. A refresh keeps page and filter, and never strands an empty page. Where height cannot be measured, or the columns are stacked, a page holds five | Component; card fit in the browser |
+| 11 | Unchanged: operator page, permissions, commercial locks, scanner, task lifecycle, and the page staying mounted behind Ops Console | Component, with retained suites |
+| 12 | Owner and admin see each ordinary count waiting for review in Ops Console, opening that review. Operators, locked shops and failed reads show none. Opening bins stay with the opening count row | Component |
 
-- **Receive** — receive jobs.
-- **Put away** — stow / put-away tasks.
-- **Pick** — pick batches.
-- **Pack** — pack batch/group contexts; Pack execution itself remains
-  order-scoped.
-- **Ship** — structural only until canonical shipping execution authority
-  exists.
+**Test names the implementation must meet:** group "Filter by stage"; regions "Operations", "Needs attention", "In progress", "Ready to start", each described by its totals; one `article` per task; buttons "Show all tasks", "New count", "Next page, <column>", "Previous page, <column>".
 
-Do not substitute generic `tasks` where the underlying workflow grain is known.
+**Ops Console coverage audit (AC12).** Closing an ordinary count with differences sets `manual_review` and raises no alert, and no Console section reads count tasks. This is the only confirmed gap. `shopify_stock_check` covers a later step, comparing a committed correction with Shopify. The opening count review is already a Setup row. The fix reads the existing `GET /api/v1/wms/recount-tasks` and links to the existing `?reviewCountId=`; it needs no backend change.
 
-#### Bounded preview and View all
+**Final presentation (owner, 2026-12-26).**
 
-Receive, Put away, Pick, and Pack render a bounded overview preview. When more
-work exists than the preview limit, `View all N` opens the shared
-`EntityDetailModal`.
+- The opening count card holds status, one progress bar, short warnings, one next step and "View details". Bin codes never appear on the card.
+- Two totals stay apart: bins counted in this count, and warehouse bins never counted (active pick and storage bins with no opening task).
+- Next step: Review Shopify sync when the count is settled; otherwise Review bins, then Count missing bins, then Continue count. What opens from the card is the count journey below.
+- Blue marks work in progress, amber ordinary attention, red a real failure. Orange is for actions. The operator page keeps its own colours.
+- "Ready to scan" replaces "Listening" in the Operations scan field; it reads "Paused" while a scan result is open. Task screens keep their own wording.
+- An empty stage shows 0 without repeating it in words. Unknown and unavailable stages still say why.
 
-`View all N` MUST NOT replace or recompose the five-stage board.
+**Count journey (ratified by the owner 2026-12-26, with the scope addendum of the same day).** From the [journey workshop](https://claude.ai/artifact/3uNJuQxvfdQaJfLHpf3yeD) (private page). It replaces the separate details, correction, bin list and Shopify windows, and the details rule above. The addendum extends the same components and patterns to New count, ongoing counts, Reconcile inventory and count review, without extra steps.
 
-The stage modal contract is:
+| JC | Criterion |
+|---|---|
+| 1 | One `EntityDetailModal` with steps: Opening count, Choose bins to count, Bins still open, Review count, Update Shopify. Back returns to the step before, and shows only when there is one |
+| 2 | "Count missing bins" opens with the first 50 never-counted bins selected. 50 is a starting choice, not a limit. Nothing starts until the merchant presses "Count N bins" |
+| 3 | Bins are grouped as Never counted, To finish, Counted and Not available, with search from 25 bins and pages that fit the window. The selection survives paging, filters, search and Back |
+| 4 | Not available bins say why and cannot be selected. The server still decides |
+| 5 | If some bins are refused, the window stays open, names them, says how many are ready and keeps the selection. "Leave out" removes the refused bins. Starting again reuses the open counts; it never makes a second one |
+| 6 | When a batch started here is finished and never-counted bins remain, the window returns with the next bins selected. Starting them is still one explicit press. Leaving a batch early does not reopen it |
+| 7 | The Shopify step keeps the comparison, the refresh, the consent tick and its token. Consent clears on refresh, on Back and on close |
+| 8 | While a start or an update is pending, Close, Back and Escape do nothing |
+| 9 | Opening a step moves focus into it; Back returns to the control that opened it; closing returns to the card |
+| 10 | Shared components only: no direct MUI dialog, button, alert or checkbox in the journey |
+| 11 | New count (Reconcile inventory) chooses bins with the same picker beside its map, keeps assignee and notes, and still creates with one press. Count review and ongoing counts use the same messages. Their rules do not change |
 
-- the management board remains mounted and unchanged underneath;
-- the title is the stage name (`Receive`, `Put away`, `Pick`, or `Pack`);
-- the subtitle uses the canonical grain, for example `4 receive jobs` or
-  `8 pick batches`;
-- the modal contains the same existing work-card nodes in the same canonical
-  order as the stage data;
-- repeated cards remain clearly separated inspection surfaces;
-- constrained or genuinely large modal content may own internal scrolling;
-- closing with the shell X / Escape returns to the same management overview;
-- entering an existing workflow CTA closes the list modal before entering that
-  workflow;
-- opening an existing assignment/reassignment dialog closes the list modal
-  first so modal surfaces do not stack.
+**Tests.** `OpeningCountJourney.opsux01.test.tsx`, with the retained opening count, review and New count suites. JC3 page fit is a browser check.
 
-Ship has no `View all` work list while it remains structural-only.
+**Setup dismissal.** Not a gap: dismissing Setup never hides an unresolved opening count or its badge number, because the first-entry rows ignore the dismissal until readiness reports the count reconciled. A guard test holds this.
+
+**Tests.** `WmsOperationsPage.workspace-opsux01.test.tsx`, `ops-console-count-review-opsux01.test.tsx`.
+
+Older suites were corrected on 2026-12-26 to reach the same protections through the filters and columns. `WmsOperationsPage.needs-attention.test.tsx` was retired with the strip: eligibility, order, routes and History stay in the Ops Console suites, and "no alert writes" is in AC6. The retirement is registered in `scripts/ci/db-regression-targets.json`.
+
+**Non-goals.** Backend capabilities or API changes (alert wording only), the operator page, task screens, alert lifecycle, Ship tracking.
 
 #### Assignment affordances
 
@@ -279,25 +301,10 @@ placed consistently at the top-right of the work card.
 Current management precedents:
 
 - Receive — existing assignment/reassignment authority, top-right menu.
-- Put away — existing claim/assignment authority, top-right menu.
+- Stow — existing claim/assignment authority, top-right menu.
 
 Do not invent assignment menus for Pick or Pack without separate audited
 authority.
-
-#### Needs attention and History
-
-`Needs attention` is the canonical NOW projection, not a second inbox.
-
-Owner/Admin see at most three canonical NOW rows inline. When more exist, the
-small `{N} more` control opens the shared `EntityDetailModal` containing all
-canonical NOW rows in the same order and with their canonical navigation
-actions. The page does not issue a second alerts query for this modal and does
-not create local alert aggregation or lifecycle mutations.
-
-`History` also uses the shared `EntityDetailModal`. It preserves the canonical
-History query, ordering, loading/error/empty semantics and remains read-only.
-The shared shell X / Escape are the close mechanisms; do not add a redundant
-footer Close action.
 
 #### Ops Console coexistence
 
@@ -313,8 +320,7 @@ Operator remains task-focused:
 - lifecycle orientation is informational;
 - `Current work` and bounded `Up next` are the execution-oriented surfaces;
 - management-only controls remain absent according to role policy;
-- the Owner/Admin five-stage management board and its View-all inspection
-  modals do not redefine the operator shell.
+- the Owner/Admin workspace does not redefine the operator shell.
 
 The operator redesign remains a separate target and must not be inferred from
 management-page changes.

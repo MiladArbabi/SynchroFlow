@@ -36,6 +36,8 @@ async function createShopWithOperator(prefix: string) {
   const shopId = await systemTransaction(async (trx) => {
     const id = await createTenantShop(trx, `${prefix}-${unique}`);
     await setTenantContext(trx, id);
+    // B4: operators need a plan with work seats.
+    await trx('shop_subscriptions').insert({ shop_id: id, tier: 'growth', allow_overage: true, billing_provider: 'stripe', stripe_customer_id: null }).onConflict('shop_id').merge(['tier', 'allow_overage', 'billing_provider']);
     return id;
   });
 
@@ -367,8 +369,6 @@ describe('GH1305 structural-parent Stow safety', () => {
     await withTenant(f.shopId, async trx => {
       await trx('user_lifecycle_snapshot').insert({ shop_id: f.shopId, user_id: f.operatorId,
         phase: 'FT2', since: new Date(), last_event_id: crypto.randomUUID() });
-      await trx('shop_subscriptions').insert({ shop_id: f.shopId, tier: 'growth', allow_overage: true,
-        billing_provider: 'stripe', stripe_customer_id: null });
     });
     process.env.JWT_SECRET ||= 'test_jwt_secret';
     return issueTestToken({ shopId: f.shopId, userId: f.operatorId, tier: 'growth' });

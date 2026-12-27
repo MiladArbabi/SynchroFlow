@@ -11,8 +11,14 @@
  * (httpResolveProblemTask), HTTP Pack resolve, appendPackExceptionSource,
  * derivePackResolutionInput / lockPackOrderResolutionScope /
  * stagePackAtomicResolutionReceipt. The only emulated sequence is the
- * generic handler's own prefix in case 1/3a (task FOR UPDATE → policy), copied
- * statement-for-statement so a second connection can be held mid-transaction.
+ * generic handler's task FOR UPDATE → policy steps in cases 1, 3a and 3b, so a
+ * second connection can be held mid-transaction.
+ *
+ * Lock order: HTTP generic resolve and atomic Pack resolution both take the
+ * shop-wide location lock (#1305) before any row lock, so against each other they
+ * run one at a time (3c, 4a, 4b). Cycle linking does not take it. The emulated
+ * steps leave it out on purpose: they prove that the row locks alone still
+ * protect a cycle (1, 3a, 3b).
  */
 import crypto from 'crypto';
 import request from 'supertest';
@@ -28,7 +34,7 @@ import {
   findActivePackCycleOwner,
 } from 'api-src/services/wms/problemCenterResolutionPolicy';
 
-jest.setTimeout(240_000);
+jest.setTimeout(30_000);
 const saved = process.env.PACK_EXCEPTION_CYCLES_ENABLED;
 beforeAll(() => { process.env.PACK_EXCEPTION_CYCLES_ENABLED = 'true'; });
 afterAll(async () => {
@@ -56,19 +62,41 @@ const deferred = <T = void>(): Deferred<T> => {
  * reaches step k (with its info); `go(k)` lets it continue. Commit on return,
  * rollback on throw. Bounded by lock_timeout / statement_timeout.
  */
+const ABORTED = 'ABORTED_BY_TEST_CLEANUP';
+const cleanups: Array<() => Promise<unknown>> = [];
+/** Work running beside a held transaction: settled before the next case starts. */
+function track<T>(p: Promise<T>): Promise<T> {
+  cleanups.push(() => p.catch(() => undefined));
+  return p;
+}
+// A failed case never leaves a transaction open: held ones roll back first, then
+// whatever they blocked settles.
+afterEach(async () => {
+  const pending = cleanups.splice(0).map((settle) => settle());
+  await bounded(Promise.all(pending), 'cleanup');
+});
+
 function controlled<T>(shopId: number, body: (trx: any, pid: number, step: (k: string, info?: unknown) => Promise<void>) => Promise<T>) {
   const reached = new Map<string, Deferred<unknown>>();
   const release = new Map<string, Deferred<void>>();
   const r = (k: string) => reached.get(k) ?? (reached.set(k, deferred<unknown>()), reached.get(k)!);
   const g = (k: string) => release.get(k) ?? (release.set(k, deferred()), release.get(k)!);
+  let abort!: () => void;
+  const aborted = new Promise<never>((_, rej) => { abort = () => rej(new Error(ABORTED)); });
+  aborted.catch(() => undefined);
   const done = db.transaction(async (trx: any) => {
     await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
     await trx.raw(`SET LOCAL lock_timeout = '${LOCK_TIMEOUT}'`);
     await trx.raw(`SET LOCAL statement_timeout = '${STATEMENT_TIMEOUT}'`);
     const pid = Number((await trx.raw('SELECT pg_backend_pid() AS pid')).rows[0].pid);
-    return body(trx, pid, async (k, info) => { r(k).resolve(info); await g(k).promise; });
+    return body(trx, pid, async (k, info) => { r(k).resolve(info); await Promise.race([g(k).promise, aborted]); });
   }).then((v: T) => ({ ok: true as const, v }), (e: any) => ({ ok: false as const, e }));
-  return { at: (k: string) => r(k).promise, go: (k: string) => g(k).resolve(), done };
+  cleanups.push(() => { abort(); return done; });
+  // A transaction that ends before the step fails the case at once, not by timeout.
+  const ended = (k: string) => done.then((x) => {
+    throw new Error(`ENDED_BEFORE_${k}: ${x.ok ? 'committed' : x.e?.message}`);
+  });
+  return { at: (k: string) => Promise.race([r(k).promise, ended(k)]), go: (k: string) => g(k).resolve(), done };
 }
 
 /** Wait (bounded) until some backend is blocked by `blocker` on a statement matching `pattern`. */
@@ -97,7 +125,7 @@ async function bounded<T>(p: Promise<T>, label: string): Promise<{ value: T; ms:
 
 const ORDER_FOR_SHARE = /from "order_warehouse_status".*for share/is;
 const ORDER_FOR_UPDATE = /from "order_warehouse_status".*for update/is;
-const TASK_FOR_UPDATE = /from "problem_center_tasks".*for update/is;
+const SHOP_LOCATION_LOCK = /pg_advisory_xact_lock\(1305/i;
 
 // ── fixture: one real short pick (task + pick exception), Pack session open ────
 async function stockBin(fx: Fx, variantId: string, qty: number) {
@@ -132,7 +160,11 @@ async function shortPickedOrder() {
   const [alloc] = await withTenant(shopId, (trx) => trx('pick_reservation_allocations')
     .where({ shop_id: shopId, pick_batch_id: batchId }).select('*'));
   const gen = (await claim(fx.A.token, batchId)).body.pick_claim_generation;
-  expect((await shortPick(fx.A.token, batchId, alloc, gen)).status).toBe(201);
+  // #1359: units found on a short pick need a real product scan.
+  const barcode = (await withTenant(shopId, (trx) => trx('variants')
+    .where({ shop_id: shopId, lasyncro_variant_id: v.lasyncro_variant_id }).first('barcode'))).barcode as string;
+  expect(barcode).toBeTruthy();
+  expect((await shortPick(fx.A.token, batchId, alloc, gen, barcode)).status).toBe(201);
   expect((await complete(fx.A.token, batchId, gen)).status).toBe(200);
   const lineId = alloc.lasyncro_line_item_id as string;
   const source = await withTenant(shopId, (trx) => trx('pick_exceptions')
@@ -142,8 +174,6 @@ async function shortPickedOrder() {
   expect(task).toMatchObject({ source: 'pick', exception_type: 'short_pick' });
   const open = await request(app).post(`/api/v1/wms/batch/${batchId}/pack/orders/${orderId}/open`).set(bearer(fx.A.token)).send({});
   expect(open.status).toBe(200);
-  const barcode = (await withTenant(shopId, (trx) => trx('variants').where({ shop_id: shopId, lasyncro_variant_id: v.lasyncro_variant_id })
-    .first('barcode'))).barcode as string;
   return { fx, shopId, v, bin, orderId, batchId, lineId, sourceId: source.pick_exception_id as string,
     taskId: task.problem_task_id as string, packSessionId: open.body.pack_session.id as string, barcode };
 }
@@ -173,7 +203,7 @@ const packResolveHttp = (o: O & { cycleId: string }, operationId: string) =>
   request(app).post(`/api/v1/wms/problem-center/pack-orders/${o.orderId}/resolve`).set(bearer(o.fx.A.token))
     .send({ batch_id: o.batchId, cycle_id: o.cycleId, operation_id: operationId, confirm: true });
 
-/** Generic handler prefix, statement-for-statement (wms.controller.ts httpResolveProblemTask). */
+/** The generic handler's task lock (wms.controller.ts httpResolveProblemTask), without its earlier #1305 lock. */
 const TASK_COLS = ['status', 'lasyncro_variant_id', 'quantity', 'source_exception_id', 'source', 'exception_type',
   'problem_bin_location', 'source_pick_exception_id'];
 const lockTask = (trx: any, o: O) => trx('problem_center_tasks')
@@ -224,7 +254,7 @@ describe('case 1 — generic resolution first: cycle creation/linking waits', ()
     const { pid, elig } = await generic.at('evaluated') as any;
     expect(elig).toEqual({ eligible: true, basis: 'no_stock_effect' });
 
-    const linking = withTenant(o.shopId, (trx) => link(o, trx)).then((v: any) => ({ ok: true, v }), (e: any) => ({ ok: false, e }));
+    const linking = track(withTenant(o.shopId, (trx) => link(o, trx)).then((v: any) => ({ ok: true, v }), (e: any) => ({ ok: false, e })));
     const waiter = await blockedBy(pid, ORDER_FOR_UPDATE);
     expect(waiter.wait_event_type).toBe('Lock');
     expect((await snapshot(o)).decisions).toEqual([]); // link has not committed
@@ -265,7 +295,7 @@ describe('case 2 — Pack cycle linking first: generic waits and is refused', ()
     });
     const { pid, cycleId } = await pack.at('linked') as any;
 
-    const http = genericHttp(o).then((r) => r);
+    const http = track(genericHttp(o).then((r) => r));
     const waiter = await blockedBy(pid, ORDER_FOR_SHARE);
     expect(waiter.wait_event_type).toBe('Lock');
 
@@ -324,7 +354,7 @@ describe('case 3 — atomic (order → task NOWAIT) vs generic (task → order S
       genericReason: (elig.value as any).reason, retry: retry.status };
   });
 
-  it('3b: real atomic scope lock first; HTTP generic takes the task then waits; atomic NOWAIT aborts; generic refused; no deadlock', async () => {
+  it('3b: real atomic scope lock first; a generic task holder then waits; atomic NOWAIT aborts; generic refused; no deadlock', async () => {
     const o = await resolvableCycle();
     const before = await snapshot(o);
     const atomic = controlled(o.shopId, async (trx, pid, step) => {
@@ -336,7 +366,10 @@ describe('case 3 — atomic (order → task NOWAIT) vs generic (task → order S
     });
     const { pid } = await atomic.at('scopeLocked') as any;
 
-    const http = genericHttp(o).then((r) => r);
+    const generic = controlled(o.shopId, async (trx) => {
+      const task = await lockTask(trx, o);
+      return evaluateProblemResolutionEligibility(trx, o.shopId, task, 'find_replacement');
+    });
     const waiter = await blockedBy(pid, ORDER_FOR_SHARE); // generic already holds the task row
     expect(waiter.wait_event_type).toBe('Lock');
 
@@ -345,11 +378,41 @@ describe('case 3 — atomic (order → task NOWAIT) vs generic (task → order S
     expect(a.value.ok).toBe(false);
     const err = (a.value as any).e;
     expect(err.code).toBe('55P03'); // lock_not_available (NOWAIT), not 40P01 deadlock
-    const res = await bounded(http, 'generic');
-    expect({ status: res.value.status, body: res.value.body }).toMatchObject(OWNED);
+    const res = await bounded(generic.done, 'generic');
+    expect(res.value).toEqual({ ok: true, v: { eligible: false, reason: 'pack_cycle_owned' } });
     expect(await snapshot(o)).toEqual(before); // neither side settled anything
     evidence.case3b = { waiter: { wait_event_type: waiter.wait_event_type, wait_event: waiter.wait_event },
-      atomicError: err.code, atomicMs: a.ms, generic: res.value.body, genericMs: res.ms };
+      atomicError: err.code, atomicMs: a.ms, generic: (res.value as any).v.reason, genericMs: res.ms };
+  });
+
+  it('3c: real atomic scope lock first; real HTTP generic waits on the #1305 lock; atomic commits; generic changes nothing', async () => {
+    const o = await resolvableCycle();
+    const before = await snapshot(o);
+    const atomic = controlled(o.shopId, async (trx, pid, step) => {
+      const input = await derivePackResolutionInput(trx, { shopId: o.shopId, actorId: o.fx.A.userId, batchId: o.batchId,
+        orderId: o.orderId, cycleId: o.cycleId, operationId: uuid() });
+      await lockPackOrderResolutionScope(trx, input as any);
+      await step('scopeLocked', { pid });
+      return stagePackAtomicResolutionReceipt(trx, input);
+    });
+    const { pid } = await atomic.at('scopeLocked') as any;
+
+    const http = track(genericHttp(o).then((r) => r));
+    const waiter = await blockedBy(pid, SHOP_LOCATION_LOCK);
+    expect(waiter.wait_event_type).toBe('Lock');
+    expect(await snapshot(o)).toEqual(before); // neither side has settled anything yet
+
+    atomic.go('scopeLocked');
+    const a = await bounded(atomic.done, 'atomic');
+    expect(a.value.ok).toBe(true);
+    const res = await bounded(http, 'generic');
+    expect({ status: res.value.status, body: res.value.body }).toEqual({ status: 409, body: { error: 'Task already resolved' } });
+
+    const after = await snapshot(o);
+    expect(after.task).toMatchObject({ status: 'resolved', resolution_action: 'pack_atomic_resolution' });
+    expect(after.resolutions).toHaveLength(1); // settled exactly once
+    expect(after.movements).toEqual(before.movements);
+    evidence.case3c = { waiter: waiter.wait_event, atomicMs: a.ms, generic: res.value.body, genericMs: res.ms };
   });
 });
 
@@ -367,12 +430,12 @@ describe('case 4 — eligibility follows the committed epoch after synchronizati
     const { pid } = await atomic.at('resolved') as any;
 
     // Probe 1: the guard itself, on its own connection, waits on the order lock.
-    const probe = withTenant(o.shopId, (trx) => findActivePackCycleOwner(trx, o.shopId,
-      { source: 'pick', exception_type: 'short_pick', source_exception_id: o.sourceId, source_pick_exception_id: o.sourceId, lasyncro_variant_id: o.v.lasyncro_variant_id }));
+    const probe = track(withTenant(o.shopId, (trx) => findActivePackCycleOwner(trx, o.shopId,
+      { source: 'pick', exception_type: 'short_pick', source_exception_id: o.sourceId, source_pick_exception_id: o.sourceId, lasyncro_variant_id: o.v.lasyncro_variant_id })));
     const pWait = await blockedBy(pid, ORDER_FOR_SHARE);
-    // Probe 2: HTTP generic resolve waits on the task row the atomic resolution holds.
-    const http = genericHttp(o).then((r) => r);
-    const hWait = await blockedBy(pid, TASK_FOR_UPDATE);
+    // Probe 2: HTTP generic resolve waits on the #1305 lock the atomic resolution holds.
+    const http = track(genericHttp(o).then((r) => r));
+    const hWait = await blockedBy(pid, SHOP_LOCATION_LOCK);
 
     atomic.go('resolved');
     expect((await bounded(atomic.done, 'atomic')).value.ok).toBe(true);
@@ -400,11 +463,11 @@ describe('case 4 — eligibility follows the committed epoch after synchronizati
       throw new Error('ROLLBACK_BY_TEST');
     });
     const { pid } = await atomic.at('resolved') as any;
-    const probe = withTenant(o.shopId, (trx) => findActivePackCycleOwner(trx, o.shopId,
-      { source: 'pick', exception_type: 'short_pick', source_exception_id: o.sourceId, source_pick_exception_id: o.sourceId, lasyncro_variant_id: o.v.lasyncro_variant_id }));
+    const probe = track(withTenant(o.shopId, (trx) => findActivePackCycleOwner(trx, o.shopId,
+      { source: 'pick', exception_type: 'short_pick', source_exception_id: o.sourceId, source_pick_exception_id: o.sourceId, lasyncro_variant_id: o.v.lasyncro_variant_id })));
     await blockedBy(pid, ORDER_FOR_SHARE);
-    const http = genericHttp(o).then((r) => r);
-    await blockedBy(pid, TASK_FOR_UPDATE);
+    const http = track(genericHttp(o).then((r) => r));
+    await blockedBy(pid, SHOP_LOCATION_LOCK);
 
     atomic.go('resolved');
     const a = await bounded(atomic.done, 'atomic');
@@ -430,8 +493,8 @@ describe('lock contract — every ownership change conflicts with the guard FOR 
       return true;
     });
     const { pid } = await guard.at('shared') as any;
-    const writer = withTenant(o.shopId, (trx) =>
-      mode(trx('order_warehouse_status').where({ lasyncro_order_id: o.orderId })).select('lasyncro_order_id'));
+    const writer = track(withTenant(o.shopId, (trx) =>
+      mode(trx('order_warehouse_status').where({ lasyncro_order_id: o.orderId })).select('lasyncro_order_id')));
     const w = await blockedBy(pid, pattern);
     expect(w.wait_event_type).toBe('Lock');
     guard.go('shared');

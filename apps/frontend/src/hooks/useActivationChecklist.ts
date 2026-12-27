@@ -267,7 +267,7 @@ export function buildOpeningInventoryItem(
       const next = selectNextOpeningInventoryTask(progress.bins, currentUserId);
       return {
         ...base, complete: false, meta: bins,
-        subtitle: 'Warehouse Operations · Inventory checks',
+        subtitle: 'Operations · Opening count',
         ...(next && {
           action: { kind: 'navigate', label: 'Continue', route: openingInventoryCountRoute(next.recount_task_id) },
         }),

@@ -52,7 +52,7 @@ export default function TermsPage() {
               <p>You agree not to misuse the Service, attempt to gain unauthorised access, reverse engineer any part of the platform, or use it for any unlawful purpose.</p>
 
               <h2 style={{ fontFamily: 'var(--sans)', fontSize: 24, fontWeight: 600, lineHeight: 1.25, letterSpacing: '-0.02em', color: 'var(--ink)', marginTop: '2rem', marginBottom: '0.75rem' }}>6. Subscription and billing</h2>
-              <p>LaSyncro publishes a free Starter tier and optional paid subscription plans. The published Growth trial is 14 days for eligible accounts when self-service signup is available. Applicable charges, billing frequency, payment provider and cancellation terms are presented through the relevant checkout channel before a paid subscription begins.</p>
+              <p>LaSyncro publishes a free Basic tier and optional paid subscription plans. The published Growth trial is 14 days for eligible accounts when self-service signup is available. Applicable charges, billing frequency, payment provider and cancellation terms are presented through the relevant checkout channel before a paid subscription begins.</p>
 
               <h2 style={{ fontFamily: 'var(--sans)', fontSize: 24, fontWeight: 600, lineHeight: 1.25, letterSpacing: '-0.02em', color: 'var(--ink)', marginTop: '2rem', marginBottom: '0.75rem' }}>7. Termination</h2>
               <p>We may suspend or terminate your account if you violate these terms. You may terminate your account at any time by contacting support.</p>

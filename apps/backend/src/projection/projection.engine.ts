@@ -1,4 +1,6 @@
 // apps/backend/src/projection/projection.engine.ts
+import { readPoolPlace } from '../services/wms/blockedOrderRecovery.service.js';
+import { enqueueShopSnapshotJob } from '../services/shop-snapshot/enqueueShopSnapshotJob.js';
 import { Knex } from 'knex';
 import { projectionRegistry } from './projection.registry.js';
 import { extractExternalOrderId, debugLog } from './projection.utils.js';
@@ -262,6 +264,7 @@ export async function projectDomainEventCore({
        * Resolution happens AFTER handler execution.
        */
       let projectionTargetOrderId: string | null = null;
+      let place: ReadonlyMap<string, number> = new Map();
 
 
       if (!handler) {
@@ -303,6 +306,15 @@ export async function projectDomainEventCore({
        * The trx handle is injected to guarantee atomic projection
        * and deterministic rebuild behavior.
        */
+      // PLAN-ACCESS-01: the units this order already has a place for, before the event changes it.
+      if (normalizedEventType.startsWith('orders/')) {
+        const known = await trx('external_order_identity_map').where({
+          shop_id: domainEvent.shop_id, platform: 'shopify',
+          external_order_id: String(extractExternalOrderId(normalizedEventType, canonicalPayload ?? {}) ?? ''),
+        }).first('lasyncro_order_id');
+        if (known) place = await readPoolPlace(trx, Number(domainEvent.shop_id), known.lasyncro_order_id);
+      }
+
       if (handler) {
         try {
           await handler({
@@ -655,7 +667,8 @@ export async function projectDomainEventCore({
         const evaluations = await evaluateOrderConstraints(
           trx,
           projectionTargetOrderId,
-          shopId
+          shopId,
+          place
         );
 
         await projectOrderConstraints(
@@ -745,15 +758,7 @@ export async function projectDomainEventCore({
          * Uses onConflict merge to deduplicate — only one
          * pending job per shop at any time.
          */
-        await trx('shop_snapshot_jobs')
-          .insert({
-            shop_id: shopId,
-            scheduled_at: trx.fn.now(),
-          })
-          .onConflict(['shop_id'])
-          .merge({
-            scheduled_at: trx.fn.now(),
-          });
+        await enqueueShopSnapshotJob(trx, shopId);
       }
 
       if (!projectionTargetOrderId) {

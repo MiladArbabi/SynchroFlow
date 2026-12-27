@@ -169,9 +169,9 @@ describe('Packed orders access wired into the warehouse page', () => {
     (printViaQz as jest.Mock).mockResolvedValue({ status: 'dispatched' });
   });
 
-  it('4/8. the Pack stage entry reads only the tenant-scoped handoff queue and reprints via the existing invoice GET; no writes', async () => {
+  it('4/8. the Operations header entry reads only the tenant-scoped handoff queue and reprints via the existing invoice GET; no writes', async () => {
     renderPage();
-    const pack = await screen.findByRole('region', { name: 'Pack' });
+    const pack = await screen.findByRole('region', { name: 'Operations' });
     const before = { posts: post.mock.calls.length, patches: patch.mock.calls.length };
     get.mockClear();
     fireEvent.click(within(pack).getByRole('button', { name: 'Packed orders · Reprint invoice' }));
@@ -198,7 +198,7 @@ describe('Packed orders access wired into the warehouse page', () => {
       ? Promise.reject(Object.assign(new Error('403'), { response: { status: 403, data: { error: 'Forbidden' } } }))
       : Promise.resolve({ data: {} }));
     renderPage();
-    const pack = await screen.findByRole('region', { name: 'Pack' });
+    const pack = await screen.findByRole('region', { name: 'Operations' });
     fireEvent.click(within(pack).getByRole('button', { name: 'Packed orders · Reprint invoice' }));
     expect(await screen.findByText(/could not be loaded: Forbidden/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Reprint invoice for/ })).toBeNull();
@@ -235,7 +235,7 @@ describe('Packed orders access wired into the warehouse page', () => {
     try {
       renderPage();
 
-      const pack = await screen.findByRole('region', { name: 'Pack' });
+      const pack = await screen.findByRole('region', { name: 'Operations' });
 
       fireEvent.click(within(pack).getByRole('button', {
         name: 'Packed orders · Reprint invoice',

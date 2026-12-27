@@ -42,19 +42,10 @@ export const ALERT_ROUTE_MAP: Record<string, { route: string; label: string }> =
   carrier_stalled: { route: '/warehouse/problem-center', label: 'Problem Center' },
   carrier_unknown_status: { route: '/warehouse/problem-center', label: 'Problem Center' },
   carrier_return: { route: '/warehouse/problem-center', label: 'Problem Center' },
-  // FIX (2026-06-30): was routing to /demand — Sourcing module didn't
-  // exist when this was written. Real path confirmed in
-  // purchasingSubTabs.ts. alertDeepLink() already appends ?variantId=
-  // for this alert type; Sourcing's v1 build (sourcing-recommendation-
-  // playbook.md §6) should read that param to scope directly to the
-  // flagged variant once implemented.
-  stockout_risk:           { route: '/suppliers-portal/sourcing', label: 'Sourcing' },
-  // Currently dead — nothing in the backend creates this alert type yet
-  // (confirmed via repo-wide search, 2026-06-30). Routed alongside
-  // stockout_risk in anticipation of DF-03 (proactive, velocity-based
-  // reorder signal — see MVP Roadmap, still 🔴 OPEN). When built, this
-  // is where it should land.
-  reorder_warning:         { route: '/suppliers-portal/sourcing', label: 'Sourcing' },
+  // INV-04B: a short item opens in Stock, where every plan can act on it.
+  stockout_risk:           { route: '/inventory', label: 'Open item' },
+  // Nothing creates this alert yet (DF-03); it belongs beside stockout_risk.
+  reorder_warning:         { route: '/inventory', label: 'Open item' },
   revenue_at_risk:         { route: '/overview',      label: 'Overview' },
   operational:             { route: '/orders',         label: 'Orders' },
   sla_breach:              { route: '/orders/flow?urgency=sla_breach', label: 'Orders' },
@@ -71,8 +62,8 @@ export const ALERT_ROUTE_MAP: Record<string, { route: string; label: string }> =
   //
   // `inventory` is the SHOP-LEVEL aggregate (entity_type='shop',
   // entity_id=null): it does not name the affected variant or order, so it must
-  // NOT be routed to targeted Sourcing. It lands on the constrained-order list,
-  // where the merchant picks the actual order. Targeted Sourcing remains the
+  // NOT be routed to one item. It lands on the constrained-order list,
+  // where the merchant picks the actual order. The item itself remains the
   // job of the existing per-order inventory treatment, which has the constraint
   // context this alert lacks.
   // Label is 'Resolve stockouts', not 'Review stock': the destination is the
@@ -81,11 +72,11 @@ export const ALERT_ROUTE_MAP: Record<string, { route: string; label: string }> =
   // orders, so the CTA names the job the destination actually performs.
   inventory:               { route: '/orders/flow?constraint=inventory', label: 'Resolve stockouts' },
   customer:                { route: '/overview?resolution=address',       label: 'Fix addresses' },
+  // INV-03: used when the server sent no destination. Stock is on every plan.
   // Shop-level low-stock summary from the AL-01 aggregator. Kept SEPARATE from
   // stockout_risk (per-variant, order-triggered) and from `inventory`
-  // (order-blocking): three different operational states that happen to share a
-  // landing page with stockout_risk. Not merged.
-  low_stock_reorder:       { route: '/inventory/replenishment?filter=critical',            label: 'Reorder now' },
+  // (order-blocking): three different operational states. Not merged.
+  low_stock_reorder:       { route: '/inventory?view=low',                 label: 'See low stock' },
 };
 
 /**
@@ -111,6 +102,12 @@ export function shippingProblemKind(alertType: string): string | null {
         ? 'shopify_not_fulfilled' : null;
 }
 
+/** INV-02: the item an alert link opens, for surfaces that show the item panel in place. */
+export function itemPanelVariantId(route: string): string | null {
+  const url = new URL(route, 'https://local.test');
+  return ['/inventory', '/inventory/items'].includes(url.pathname) && [...url.searchParams.keys()].join() === 'variant' ? url.searchParams.get('variant') : null;
+}
+
 export function alertDeepLink(alert: Alert): { route: string; label: string } | null {
   const shippingKind = shippingProblemKind(alert.alert_type);
   if (alert.action && (!shippingKind || !alert.action.route.startsWith('/warehouse/problem-center') && !alert.action.route.startsWith('/problem-center'))) {
@@ -127,11 +124,15 @@ export function alertDeepLink(alert: Alert): { route: string; label: string } | 
     return { route: `${canonicalWarehouseBrowserDestination(destination.pathname)}?${params}`, label: alert.action?.label ?? 'Problem Center' };
   }
   if (alert.action) return { route: canonicalWarehouseBrowserDestination(alert.action.route), label: alert.action.label };
+  if (alert.itemAction) return alert.itemAction;
   const base = ALERT_ROUTE_MAP[alert.alert_type];
   if (!base) return null;
+  if (alert.entity_id && alert.entity_type === 'variant' && alert.alert_type === 'low_stock_reorder') {
+    return { route: `/inventory?variant=${encodeURIComponent(alert.entity_id)}`, label: 'Open item' };
+  }
   if (alert.entity_id && alert.entity_type === 'variant' &&
     (alert.alert_type === 'stockout_risk' || alert.alert_type === 'reorder_warning')) {
-    return { route: `${base.route}?variantId=${alert.entity_id}`, label: base.label };
+    return { route: `${base.route}?variant=${encodeURIComponent(alert.entity_id)}`, label: base.label };
   }
   if (alert.alert_type === 'shopify_stock_check' && alert.entity_id) {
     return { route: `${base.route}?reviewCountId=${encodeURIComponent(alert.entity_id)}`, label: base.label };

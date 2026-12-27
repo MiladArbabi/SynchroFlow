@@ -2,15 +2,17 @@
 //
 // Trial Expiry Worker (MON-07)
 // ----------------------------
-// Polls every 6 hours:
-//   - Downgrades expired trialing shops to Starter
+// Polls every 5 minutes, so a purchase whose return and webhook were missed
+// waits minutes for its plan, not hours:
+//   - Converts expired trials that Shopify reports as purchased
+//   - Downgrades the other expired trialing shops to Starter
 //   - Sends D-3 and D-1 reminder emails
 //
 // Per-shop failures are isolated — cycle always continues.
 
 import { runTrialExpiryCycle } from '../services/trial-expiry.service.js';
 
-const POLL_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const POLL_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 let running = false;
 
 function sleep(ms: number): Promise<void> {

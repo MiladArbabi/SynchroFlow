@@ -11,17 +11,9 @@ import type { PurchaseOrder } from '@lasyncro/suppliers-portal';
  *
  * COMMERCIAL SCOPE (COMMERCIAL-REMODEL-ALIGN-01 / P0-A3-5)
  * --------------------------------------------------------
- * This hook is the SHARED data source for the whole Purchasing page — it is
- * called once, above the routes that render Open POs, Suppliers AND Sourcing.
- * Everything it fetches is therefore fetched for a merchant sitting on Open POs
- * or Suppliers, who may hold only purchasing.core (Core+).
- *
- * ADVANCED SOURCING is purchasing.sourcing (Growth+): the worklist,
- * recommendations, never-ordered, supplier-product preferences and the
- * reorder/MOQ accumulator. None of it may be requested from here — a Core
- * merchant would be issuing Growth-only requests just by opening Purchasing.
- * The never-ordered query that used to live here now belongs to the Sourcing
- * route, behind its own purchasing.sourcing CommercialGate.
+ * This hook is the SHARED data source for Purchase orders and Suppliers, which
+ * every plan has. Planned orders and preferences are purchasing.sourcing
+ * (Growth+) and must not be requested from here.
  */
 export function useSuppliersPortal() {
   const pos = useQuery({

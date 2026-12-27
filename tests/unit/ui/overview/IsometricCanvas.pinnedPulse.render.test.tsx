@@ -2,6 +2,14 @@ import React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { IsometricCanvas, type SyntheticStation, type WarehouseZone } from '@lasyncro/shared/ui';
 
+/** MAP-01: a pointer has to rest before the hover card and dimming appear; negative assertions need the same wait. */
+function hoverAndRest(element: Element) {
+  jest.useFakeTimers();
+  fireEvent.mouseEnter(element);
+  act(() => { jest.advanceTimersByTime(200); });
+  jest.useRealTimers();
+}
+
 function zone(location_code: string, zone_type = 'pick'): WarehouseZone {
   return {
     location_code,
@@ -38,11 +46,7 @@ function station(overrides: Partial<SyntheticStation> = {}): SyntheticStation {
 }
 
 function physicalOuterGroup(container: HTMLElement, locationCode: string): Element {
-  const textEl = Array.from(container.querySelectorAll('text')).find(
-    (t) => t.textContent === locationCode
-  );
-  if (!textEl) throw new Error(`Missing zone label ${locationCode}`);
-  const boxGroup = textEl.closest('g');
+  const boxGroup = container.querySelector(`[data-location-code="${locationCode}"]`);
   if (!boxGroup) throw new Error(`Missing box group for ${locationCode}`);
   return boxGroup;
 }
@@ -104,7 +108,7 @@ describe('IsometricCanvas pinned pulse card', () => {
       ], {} as ResizeObserver));
       resize(1000);
       const group = physicalOuterGroup(view.container, 'B-1');
-      fireEvent.mouseEnter(group.parentElement!);
+      hoverAndRest(group.parentElement!);
       const card = screen.getByTestId('isometric-pulse-card');
       expect(window.getComputedStyle(card).width).toBe('228px');
       const rightSideLeft = parseFloat(window.getComputedStyle(card).left);
@@ -170,7 +174,7 @@ describe('IsometricCanvas pinned pulse card', () => {
       ], {} as ResizeObserver));
       resizeCanvas();
       const group = physicalOuterGroup(rendered.container, 'B-1');
-      fireEvent.mouseEnter(group.parentElement!);
+      hoverAndRest(group.parentElement!);
       const hover = screen.getByTestId('isometric-pulse-card');
       const hoverMax = window.getComputedStyle(hover).maxHeight;
       expect(hoverMax).toMatch(/^calc\(/);
@@ -243,7 +247,7 @@ describe('IsometricCanvas pinned pulse card', () => {
       />
     );
     const problem = physicalOuterGroup(container, 'PROBLEM');
-    fireEvent.mouseEnter(problem.parentElement!);
+    hoverAndRest(problem.parentElement!);
     const card = screen.getByTestId('isometric-pulse-card');
     expect(card).toHaveAttribute('data-pinned', 'false');
     expect(within(card).getByText('PROBLEM')).toBeInTheDocument();
@@ -416,7 +420,7 @@ describe('IsometricCanvas pinned pulse card — long / many rows', () => {
     const table = within(card).getByRole('table');
     expect(within(table).getAllByRole('columnheader').map(el => el.textContent)).toEqual(['SKU', 'On hand', 'Available', 'Reserved']);
     expect(table.querySelectorAll('col')).toHaveLength(4);
-    expect(Array.from(table.querySelectorAll('col')).map(col => (col as HTMLElement).style.width)).toEqual(['40%', '20%', '20%', '20%']);
+    expect(Array.from(table.querySelectorAll('col')).map(col => (col as HTMLElement).style.width)).toEqual(['', '56px', '60px', '60px']); // MAP-01 F03: the numbers keep their width, the product takes the rest
     expect(window.getComputedStyle(table).tableLayout).toBe('fixed');
     expect(window.getComputedStyle(table).fontVariantNumeric).toBe('tabular-nums');
     expect(within(table).getByRole('rowheader', {name: 'Electric'}).closest('tr')).toHaveTextContent('440');

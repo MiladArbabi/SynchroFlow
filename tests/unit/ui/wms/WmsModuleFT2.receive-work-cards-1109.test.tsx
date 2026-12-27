@@ -120,11 +120,11 @@ describe('GH-1109 — WmsModuleFT2 Receive work queue', () => {
 
     render(<WmsModuleFT2 {...props} />);
 
-    // The Receive lifecycle stage is the queue (WMS-OPS-LIFECYCLE-IA-02): its
-    // accessible name and count description are the tally contract — the
-    // same assertion WmsModuleFT2.operations-lifecycle-ia.test.tsx makes.
-    const receiveStage = screen.getByRole('region', { name: /^Receive$/i });
-    expect(receiveStage).toHaveAccessibleDescription(/\b2 receive jobs\b/i);
+    // OPS-UX-01: the Receive filter carries the tally and shows exactly those jobs.
+    const receiveFilter = within(screen.getByRole('group', { name: 'Filter by stage' })).getByRole('button', { name: /^Receive\b/ });
+    expect(receiveFilter).toHaveAccessibleName(/^Receive\D+2\b/);
+    fireEvent.click(receiveFilter);
+    const receiveStage = screen.getByRole('region', { name: 'Needs attention' }).parentElement as HTMLElement;
 
     const pending = within(receiveStage).getByTestId('receive-work-card-receive-pending-self');
     expect(pending).toHaveTextContent('North Dock Supply');
@@ -203,8 +203,10 @@ describe('GH-1109 — WmsModuleFT2 Receive work queue', () => {
 
     render(<WmsModuleFT2 {...props} />);
 
-    const receiveStage = screen.getByRole('region', { name: /^Receive$/i });
-    expect(receiveStage).toHaveAccessibleDescription(/\b3 receive jobs\b/i);
+    const receiveFilter = within(screen.getByRole('group', { name: 'Filter by stage' })).getByRole('button', { name: /^Receive\b/ });
+    expect(receiveFilter).toHaveAccessibleName(/^Receive\D+3\b/);
+    fireEvent.click(receiveFilter);
+    const receiveStage = screen.getByRole('region', { name: 'Needs attention' }).parentElement as HTMLElement;
     for (const status of ['inspection', 'barcode_assignment', 'stow_ready']) {
       const card = within(receiveStage).getByTestId(`receive-work-card-receive-${status}-self`);
       expect(within(card).getByRole('button', { name: /resume receive/i })).toBeInTheDocument();

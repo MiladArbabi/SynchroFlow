@@ -12,8 +12,16 @@
 // Harness helpers mirror IsometricCanvas.pinnedPulse.render.test.tsx.
 
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { IsometricCanvas, type WarehouseZone } from '@lasyncro/shared/ui';
+
+/** MAP-01: a pointer has to rest before the hover card and dimming appear; negative assertions need the same wait. */
+function hoverAndRest(element: Element) {
+  jest.useFakeTimers();
+  fireEvent.mouseEnter(element);
+  act(() => { jest.advanceTimersByTime(200); });
+  jest.useRealTimers();
+}
 
 function zone(location_code: string, position_x: number): WarehouseZone {
   return {
@@ -36,11 +44,7 @@ function zone(location_code: string, position_x: number): WarehouseZone {
 }
 
 function physicalBoxGroup(container: HTMLElement, locationCode: string): Element {
-  const textEl = Array.from(container.querySelectorAll('text')).find(
-    (t) => t.textContent === locationCode
-  );
-  if (!textEl) throw new Error(`Missing zone label ${locationCode}`);
-  const boxGroup = textEl.closest('g');
+  const boxGroup = container.querySelector(`[data-location-code="${locationCode}"]`);
   if (!boxGroup) throw new Error(`Missing box group for ${locationCode}`);
   return boxGroup;
 }
@@ -69,7 +73,7 @@ function renderCanvas(extra: Record<string, unknown> = {}) {
 function expectInspectable(container: HTMLElement, onSelect: jest.Mock) {
   const a1 = physicalBoxGroup(container, 'A-1');
 
-  fireEvent.mouseEnter(a1.parentElement!);
+  hoverAndRest(a1.parentElement!);
   expect(screen.getByTestId('isometric-pulse-card')).toHaveAttribute('data-pinned', 'false');
   expect(physicalBoxGroup(container, 'B-1')).toHaveAttribute('opacity', '0.55');
   fireEvent.mouseLeave(a1.parentElement!);
@@ -94,7 +98,7 @@ describe('IsometricCanvas — inspectableLocationCodes eligibility', () => {
     const { container, onSelect, onZoneClick } = renderCanvas({ inspectableLocationCodes: new Set(['B-1']) });
     const a1 = physicalBoxGroup(container, 'A-1');
 
-    fireEvent.mouseEnter(a1.parentElement!);
+    hoverAndRest(a1.parentElement!);
     expect(screen.queryByTestId('isometric-pulse-card')).not.toBeInTheDocument();
     expect(physicalBoxGroup(container, 'B-1')).not.toHaveAttribute('opacity', '0.55');
 

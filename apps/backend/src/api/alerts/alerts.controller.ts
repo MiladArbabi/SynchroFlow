@@ -6,6 +6,7 @@ import { resolveTier } from '../../middleware/require-entitlement.middleware.js'
 import { standardContextForTier } from '@lasyncro/commercial-policy';
 import { resolveCommercialActionContext } from '../../services/alerts/resolveCommercialActionContext.js';
 import { resolveAlertAction, type AlertAction, type AlertActionInput } from '../../services/alerts/alertActionResolver.js';
+import { foundationalLowStock, lowStockAlertAction } from '../../services/alerts/lowStockAlertAction.js';
 import { isActionAllowed } from '../../services/permissions/permissionCache.service.js';
 
 /** Owner-ratified financial visibility: fails closed; same per-role check as requireAction. */
@@ -62,9 +63,10 @@ const ALERT_SELECT = [
 function withStockProtectionAction<T extends AlertActionInput>(
   alert: T,
   commercialContext: ReturnType<typeof resolveCommercialActionContext>,
-): T & { action: AlertAction | null } {
+): T & { action: AlertAction | { route: string; label: string } | null } {
   if (alert.alert_type !== 'stock_protection') {
-    return { ...alert, action: null };
+    // INV-01: stock alerts get a destination this shop's plan can open.
+    return { ...alert, action: lowStockAlertAction(alert, commercialContext) };
   }
   return { ...alert, action: resolveAlertAction(alert, commercialContext) };
 }
@@ -79,7 +81,9 @@ export const httpGetAlerts = async (req: Request, res: Response) => {
     const status = (req.query.status as string) ?? 'inbox';
     const limit  = Math.min(50, Math.max(1, parseInt(req.query.limit as string) || 50));
     const alertType = req.query.alert_type as string | undefined;
-    const alerts = await db.transaction(async (trx) => {
+    // STOCK-PROTECT-03 Slice 3A: resolved ONCE per request, not per row.
+    const commercialContext = resolveCommercialActionContext(standardContextForTier(resolveTier(req)));
+    const { alerts, lowStock } = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
       const q = trx('alerts')
         .where({ shop_id: shopId })
@@ -129,15 +133,18 @@ export const httpGetAlerts = async (req: Request, res: Response) => {
         });
       }
 
-      return q;
+      const rows = await q;
+      return { alerts: rows, lowStock: await foundationalLowStock(trx, shopId, rows, commercialContext) };
     });
 
-    // STOCK-PROTECT-03 Slice 3A: resolved ONCE per request, not per row.
-    const commercialContext = resolveCommercialActionContext(standardContextForTier(resolveTier(req)));
     const costVisible = await canReadSensitiveFinances(req);
     const data = alerts
+      // INV-02: below Growth, an item in the shop's low-stock alert is not listed twice.
+      .filter((alert) => alert.alert_type !== 'stock_protection' || lowStock.get(alert.entity_id) !== null)
       .map((alert) => (costVisible || !isCostDerivedImpact(alert) ? alert : { ...alert, revenue_impact: null }))
-      .map((alert) => withStockProtectionAction(alert, commercialContext));
+      .map((alert) => withStockProtectionAction(alert, commercialContext))
+      // INV-02: below Growth, a low item's alert opens the item.
+      .map((alert) => ({ ...alert, ...(alert.alert_type === 'stock_protection' ? lowStock.get(alert.entity_id) ?? undefined : undefined) }));
 
     return res.status(200).json({
       data,

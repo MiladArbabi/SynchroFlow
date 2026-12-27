@@ -17,6 +17,9 @@ const inspection = { EMPTY: detail(0), LOW: detail(2), FULL: detail(20) };
 const props = { data: { zones: bins, product_barcodes: [] }, gridLocations: bins,
   isLoading: false, isError: false, onRefresh: jest.fn() };
 
+// MAP-02 10.6: names are not permanent, so a location is found by its code.
+const onMap = (code: string) => document.querySelector(`[data-location-code="${code}"]`);
+
 it('counts empty and populated bins using explicit canonical knowledge', () => {
   render(<FloorPlanningModuleFT2 {...props} gridOccupancy={occupancy} inventoryInspection={inspection} />);
   expect(screen.getByText('1 out of stock')).toBeVisible();
@@ -27,7 +30,7 @@ it('distinguishes unavailable responses, absent canonical records and explicit z
   const { rerender } = render(<FloorPlanningModuleFT2 {...props} />);
   expect(screen.getByText('Occupancy unavailable')).toBeVisible();
   expect(screen.queryByText(/\d+ out of stock/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText('EMPTY', { selector: 'text' }));
+  fireEvent.click(onMap('EMPTY')!);
   expect(screen.getByText('Occupancy information is unavailable.')).toBeVisible();
   expect(screen.queryByText('Nothing stored here right now.')).not.toBeInTheDocument();
   rerender(<FloorPlanningModuleFT2 {...props} gridOccupancy={{}} />);
@@ -55,8 +58,8 @@ it('keeps rack and shelf child identities off the floor while warning about genu
     zone('ORPHAN', { parent_location_code: 'MISSING', position_y: null })];
   render(<FloorPlanningModuleFT2 {...props} data={{ zones, product_barcodes: [] }} gridLocations={zones} />);
   expect(screen.getByText('2 locations not placed on the floor')).toBeVisible();
-  expect(screen.queryByText('LEGACY', { selector: 'text' })).not.toBeInTheDocument();
-  expect(screen.getByText('RACK', { selector: 'text' })).toBeInTheDocument();
+  expect(onMap('LEGACY')).not.toBeInTheDocument();
+  expect(onMap('RACK')!).toBeInTheDocument();
 });
 
 it('counts lanes even when bins have no parent links', () => {
@@ -66,36 +69,40 @@ it('counts lanes even when bins have no parent links', () => {
 });
 
 function topFill(container: HTMLElement, code: string) {
-  const label = Array.from(container.querySelectorAll('text')).find(node => node.textContent === code);
-  return label?.closest('g')?.querySelector('polygon')?.getAttribute('fill');
+  // MAP-01 draws names in their own layer, so the location is found by its code.
+  return container.querySelector(`[data-location-code="${code}"] [data-face="top"]`)?.getAttribute('fill');
 }
 
-it('keeps negative and unknown locations distinct from empty in the heatmap, overlay and Inspector', () => {
+it('keeps negative and unknown locations distinct from empty on the map, in the overlay and Inspector', () => {
   const zones = [...bins, zone('NEGATIVE', { position_x: 7 }), zone('UNKNOWN', { position_x: 9 })];
   const canonical = { ...inspection, NEGATIVE: detail(-2) };
   const { container } = render(<FloorPlanningModuleFT2 {...props} data={{ zones, product_barcodes: [] }}
-    gridLocations={zones} gridOccupancy={occupancy} inventoryInspection={canonical} />);
+    gridLocations={zones} gridOccupancy={occupancy} inventoryInspection={canonical}
+    stockByLocation={{ LOW: 'stocked', FULL: 'stocked', EMPTY: 'empty', NEGATIVE: 'below' }} />);
+  const bay = (code: string) => container.querySelector(`[data-location-code="${code}"] [data-bay]`)!.getAttribute('data-bay');
+  // VC01: the shelf stays open in every state; what is not confirmed is hatched.
+  const hatched = (code: string) => container.querySelector(`[data-location-code="${code}"] [data-unconfirmed]`) !== null;
+  expect(['EMPTY', 'NEGATIVE', 'UNKNOWN'].map(bay)).toEqual(['empty', 'below', 'unknown']);
   expect(screen.getByText('1 out of stock')).toBeVisible();
   expect(screen.getByText('1 unknown')).toBeVisible();
-  expect(topFill(container, 'NEGATIVE')).not.toBe(topFill(container, 'EMPTY'));
-  expect(topFill(container, 'UNKNOWN')).not.toBe(topFill(container, 'EMPTY'));
-  fireEvent.click(screen.getByText('NEGATIVE', { selector: 'text' }));
+  expect(['EMPTY', 'NEGATIVE', 'UNKNOWN'].map(hatched)).toEqual([false, true, true]);
+  fireEvent.click(document.querySelector('[data-location-code="NEGATIVE"]')!);
   expect(screen.getByText('-2 units')).toBeVisible();
   expect(screen.getByText('Negative inventory is recorded here.')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Empty bins' }));
-  expect(topFill(container, 'NEGATIVE')).not.toBe(topFill(container, 'EMPTY'));
-  expect(topFill(container, 'UNKNOWN')).not.toBe(topFill(container, 'EMPTY'));
-  fireEvent.click(screen.getByText('UNKNOWN', { selector: 'text' }));
+  expect(['EMPTY', 'NEGATIVE', 'UNKNOWN'].map(hatched)).toEqual([false, true, true]);
+  fireEvent.click(document.querySelector('[data-location-code="UNKNOWN"]')!);
   expect(screen.getByText('Occupancy information is unavailable.')).toBeVisible();
   expect(screen.queryByText('Nothing stored here right now.')).not.toBeInTheDocument();
 });
 
-it('preserves positive Inspector quantities and heatmap coloring', () => {
+it('preserves positive Inspector quantities and never colours a location by its quantity', () => {
   const { container, rerender } = render(<FloorPlanningModuleFT2 {...props} gridOccupancy={occupancy} />);
   const positiveFill = topFill(container, 'LOW');
   rerender(<FloorPlanningModuleFT2 {...props} gridOccupancy={occupancy} inventoryInspection={inspection} />);
   expect(topFill(container, 'LOW')).toBe(positiveFill);
-  fireEvent.click(screen.getByText('LOW', { selector: 'text' }));
+  expect(topFill(container, 'FULL')).toBe(positiveFill);
+  fireEvent.click(onMap('LOW')!);
   expect(screen.getByText('2 units')).toBeVisible();
 });
 
@@ -105,7 +112,8 @@ it('S4 explains stock levels, the fixed low-stock threshold and whole-warehouse 
   expect(screen.getByRole('button', { name: 'Stock levels' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Low stock · 1–3 units' })).toBeVisible();
   // UX-C11 (ratified): one short line each; essential semantics kept.
-  expect(screen.getByText('Indicative levels, not capacity · grey is confirmed zero · unknown stays neutral.')).toBeVisible();
+  // VC18: the legend of the map explains the symbols; no sentence repeats it.
+  expect(screen.queryByText(/Picking bin: stock/)).not.toBeInTheDocument();
   expect(screen.getByText('Counts include filtered and unplaced locations.')).toBeVisible();
   expect(screen.queryByText(/nested addresses are not separate floor objects/)).not.toBeInTheDocument();
   expect(screen.queryByText('Below 50%')).not.toBeInTheDocument();
@@ -119,11 +127,11 @@ it('S4 correction: positive legacy occupancy cannot confirm a zero stocked-bin c
   expect(screen.getByText('3 bins across 0 aisles · Verified stock count unavailable')).toBeVisible();
   expect(screen.queryByText(/across .* · 0 bins with stock/)).not.toBeInTheDocument();
   const legacyFill = topFill(container, 'LOW');
-  expect(screen.getByText('LOW', { selector: 'text' })).toBeInTheDocument();
+  expect(onMap('LOW')!).toBeInTheDocument();
   rerender(<FloorPlanningModuleFT2 {...props} gridOccupancy={occupancy} inventoryInspection={inspection} />);
   expect(screen.getByText('3 bins across 0 aisles · 2 bins with stock')).toBeVisible();
   expect(topFill(container, 'LOW')).toBe(legacyFill);
-  fireEvent.click(screen.getByText('LOW', { selector: 'text' }));
+  fireEvent.click(onMap('LOW')!);
   expect(screen.getByText('2 units')).toBeVisible();
 });
 
@@ -167,6 +175,6 @@ it('S4 counts only actual bins across the headline and rail, preserving signed s
   fireEvent.click(screen.getByRole('button', { name: 'Empty bins' }));
   expectFloorFact('Bins with stock', '2');
   expectFloorFact('Low on stock', '1');
-  fireEvent.click(screen.getByText('NEGATIVE', { selector: 'text' }));
+  fireEvent.click(document.querySelector('[data-location-code="NEGATIVE"]')!);
   expect(screen.getByText('-2 units')).toBeVisible();
 });

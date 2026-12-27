@@ -3,9 +3,13 @@
 import { axiosInstance } from 'api/axiosConfig';
 
 export interface CreateRecountTaskInput {
-  scope: 'location' | 'locations' | 'suggested';
+  scope: 'location' | 'locations' | 'suggested' | 'variant_set';
   location_code?: string;
   location_codes?: string[];
+  /** With scope 'variant_set': count these items wherever they have recorded stock. */
+  variant_ids?: string[];
+  /** With scope 'location': items found in this bin although no stock is recorded there. */
+  discovered_variant_ids?: string[];
   assigned_to?: number | null;
   notes?: string;
 }

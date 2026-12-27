@@ -10,6 +10,7 @@ const MEMBERS_CONTROLLER = path.join(
   'apps/backend/src/api/members/members.controller.ts'
 );
 
+const ACCOUNT_STANDING_SERVICE = path.join(process.cwd(), 'packages/backend-core/src/services/account-standing.service.ts');
 const SEAT_CAPACITY_SERVICE = path.join(
   ROOT,
   'apps/backend/src/services/billing/seat-capacity.service.ts'
@@ -76,13 +77,14 @@ describe('MON-REM-01B-3 — seat/location commercial boundaries', () => {
       /resolveSeatCapacity\s*\(/
     );
 
-    expect(service).toMatch(
+    // PLAN-ACCESS-01: the plan comes from the shared account-standing reader.
+    expect(service).toMatch(/readAccountStanding\(\s*trx,\s*shopId/);
+    expect(fs.readFileSync(ACCOUNT_STANDING_SERVICE, 'utf8')).toMatch(
       /trx\(['"]shop_subscriptions['"]\)/
     );
 
-    expect(service).toMatch(
-      /\.select\(['"]tier['"],\s*['"]extra_seats['"]\)/
-    );
+    expect(service).toMatch(/standing\.effectiveTier/);
+    expect(service).toMatch(/standing\.extraSeats/);
   });
 
   it('GREEN CONTROL: seat check is serialized on the authoritative per-shop subscription row', () => {
@@ -90,8 +92,10 @@ describe('MON-REM-01B-3 — seat/location commercial boundaries', () => {
     const service = fs.readFileSync(SEAT_CAPACITY_SERVICE, 'utf8');
 
     // The shared resolver owns the authoritative subscription-row lock.
-    expect(service).toMatch(
-      /if\s*\(options\.lockSubscription\)[\s\S]{0,250}subscriptionQuery\s*=\s*subscriptionQuery\.forUpdate\(\)/
+    expect(service).toMatch(/readAccountStanding\(\s*trx,\s*shopId,\s*\{\s*lock:\s*options\.lockSubscription\s*\}\)/);
+    // The lock is taken before the plan and the time are read.
+    expect(fs.readFileSync(ACCOUNT_STANDING_SERVICE, 'utf8')).toMatch(
+      /if\s*\(options\.lock\)\s*await\s+trx\(['"]shop_subscriptions['"]\)[\s\S]{0,120}\.forUpdate\(\)[\s\S]{0,250}clock_timestamp\(\)/
     );
 
     // Capacity observation is performed in that same resolver transaction.

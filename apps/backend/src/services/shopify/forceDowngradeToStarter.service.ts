@@ -17,7 +17,7 @@ import type { Knex } from 'knex';
 import { getTierConfig, Tier } from '@lasyncro/backend-core/config/tiers.js';
 import { modulesForTier, flagsForTier } from '@lasyncro/commercial-policy';
 import { EntitlementRevocationService } from '../entitlement-revocation.service.js';
-import { transitionShopSubscription } from '../billing/subscriptionTransition.service.js';
+import { lockShopSubscriptionTransition, transitionShopSubscription } from '../billing/subscriptionTransition.service.js';
 import {
   captureTrialInterruptionBinding,
   TRIAL_INTERRUPTION_REASON,
@@ -38,9 +38,17 @@ export async function forceDowngradeShopToStarter(
   reason: string,
   options: ForceDowngradeOptions = {}
 ): Promise<void> {
+  await lockShopSubscriptionTransition(trx, shopId);
   const priorRow = await trx('shop_subscriptions')
     .where({ shop_id: shopId })
-    .first('tier');
+    .first('tier', 'status', 'billing_provider', 'current_period_end', trx.raw('clock_timestamp() AS checked_at'));
+
+  // Discovery is advisory. A renewal can commit before this worker acquires the lock.
+  if (reason === 'shopify_grace_period_expired' &&
+      (priorRow?.billing_provider !== 'shopify' || !['canceled', 'past_due'].includes(priorRow.status) ||
+        !priorRow.current_period_end || new Date(priorRow.current_period_end) > new Date(priorRow.checked_at))) {
+    return;
+  }
 
   const priorTier = priorRow?.tier as Tier | undefined;
 

@@ -61,6 +61,8 @@ import { createTenantShop } from
   '@lasyncro/backend-core/services/pre-tenant.service.js';
 
 import { encrypt } from 'api-src/security/encryption.service';
+import { resolveOperationalBlockHandler } from 'api-src/execution/handlers/resolve_operational_block.handler';
+import * as shopJob from 'api-src/services/shop-snapshot/enqueueShopSnapshotJob';
 import { SHOPIFY_REQUIRED_SCOPE_STRING, normalizeAndValidateShopifyGrantedScopes } from 'api-src/services/shopify/shopifyScopes';
 
 import {
@@ -520,6 +522,11 @@ async function createFixture(): Promise<Fixture> {
       { shop_id: shopId, user_id: ownerId, role: 'owner' },
       { shop_id: shopId, user_id: operatorId, role: 'operator' },
     ]);
+
+    // The operator who runs the count needs a seat.
+    await trx('shop_subscriptions').insert({
+      shop_id: shopId, tier: 'core', allow_overage: true, billing_provider: 'stripe', stripe_customer_id: null,
+    });
 
     await trx('shop_wms_settings').insert({
       shop_id: shopId,
@@ -2066,6 +2073,85 @@ describe('GH-1179 Slice E / E04 — opening inventory cutover final convergence'
     );
     expect(blocker.is_active).toBe(false);
     expect(blocker.resolved_at).not.toBeNull();
+  });
+
+  // PLAN-ACCESS-01: the real convergence is held just before its commit while a real order change enters the pool.
+  it.each([['ahead of', 9], ['behind', 1]])(
+    'E04-R05c — an order that enters while convergence completes, ranked %s a waiting order, never shares its stock', async (rank, ageHours) => {
+    const verifying = await prepareVerifying('one_batch');
+    const { shopId, variantId } = verifying.fixture;
+    const truth = () => withTenant(shopId, (trx) => trx('inventory_truth').where({ shop_id: shopId })
+      .orderBy(['lasyncro_variant_id', 'location_code']).select('lasyncro_variant_id', 'on_hand_quantity', 'reserved_quantity', 'available_quantity'));
+    const before = await truth();
+    const stock = before.filter((row: any) => row.lasyncro_variant_id === variantId)
+      .reduce((sum: number, row: any) => sum + Number(row.available_quantity), 0);
+    expect(stock).toBeGreaterThan(0);
+
+    const order = async (hours: number, type: string, blockType: string, targetId: string | null) => {
+      const orderId = crypto.randomUUID();
+      const at = new Date(Date.now() - hours * 3_600_000);
+      await withTenant(shopId, async (trx) => {
+        const variant = await trx('variants').where({ shop_id: shopId, lasyncro_variant_id: variantId }).first('lasyncro_product_id');
+        const line = {
+          lasyncro_order_id: orderId, lasyncro_product_id: variant.lasyncro_product_id, lasyncro_variant_id: variantId,
+          title: 'Opening stock order', quantity: stock, unit_price: '10.00', line_total: (10 * stock).toFixed(2),
+        };
+        await trx('orders').insert({
+          lasyncro_order_id: orderId, shop_id: shopId, aggregate_version: 1, payment_state: 'paid', currency: 'USD',
+          total_price: line.line_total, subtotal_price: line.line_total, total_tax: '0.00',
+          shipping_address1: '1 Test Street', shipping_city: 'Testville', shipping_zip: '10001', shipping_country_code: 'US',
+          order_created_at: at, order_updated_at: at, created_at: at, updated_at: at,
+        });
+        await trx('order_line_items').insert({ lasyncro_line_item_id: crypto.randomUUID(), sku: null, ...line, created_at: at, updated_at: at });
+        await trx('order_revenue_units').insert({
+          lasyncro_revenue_unit_id: crypto.randomUUID(), ...line, fulfilled_quantity: 0, estimated_unit_cost: '5.00',
+        });
+        await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+        await trx('order_fulfillment_status').insert({
+          lasyncro_fulfillment_id: crypto.randomUUID(), lasyncro_order_id: orderId, status: 'pending', status_updated_at: at,
+        });
+        await trx('order_constraints').insert({
+          constraint_id: crypto.randomUUID(), lasyncro_order_id: orderId, constraint_type: type, block_type: blockType,
+          target_id: targetId, started_at: at, is_active: true, write_source: 'opening-cutover-test',
+        });
+      });
+      return orderId;
+    };
+    const waiting = await order(5, 'inventory', 'oversell', variantId);
+    const entering = await order(ageHours, 'operational', 'manual_hold', null);
+
+    const reached = deferred<void>();
+    const gate = deferred<void>();
+    const real = shopJob.enqueueShopSnapshotJob;
+    let calls = 0;
+    const spy = jest.spyOn(shopJob, 'enqueueShopSnapshotJob').mockImplementation(async (...args) => {
+      const first = ++calls === 1;
+      await real(...args);
+      if (first) { reached.resolve(); await gate.promise; }
+    });
+    let settled: unknown;
+    try {
+      const converging = convergeWithReads(verifying, 'e04-r05c', [
+        async () => locationPage(verifying.fixture, matchingLevels(verifying)),
+      ]);
+      await Promise.race([reached.promise, converging.then(() => { throw new Error('[GH1179_E04_TEST] convergence was not held'); })]);
+      const entry = withTenant(shopId, (trx) => resolveOperationalBlockHandler(
+        { decision_id: 'cutover-overlap', entity_id: entering, shop_id: shopId } as any, trx) as Promise<any>);
+      await waitFor(async () => (await coord.raw(
+        `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`)).rows[0],
+      'the entering order waits for convergence');
+      gate.resolve();
+      settled = (await converging).settled;
+      await entry;
+    } finally {
+      gate.resolve();
+      spy.mockRestore();
+    }
+    expect(settled).toMatchObject({ ok: true, value: { outcome: 'converged' } });
+    const blocked = await withTenant(shopId, (trx) => trx('order_constraints')
+      .whereIn('lasyncro_order_id', [waiting, entering]).where({ is_active: true }).pluck('lasyncro_order_id'));
+    expect(blocked).toEqual([rank === 'ahead of' ? waiting : entering]);
+    expect(await truth()).toEqual(before);
   });
 
   it('E04-R05b — V2 capture and the converged writes share ONE final transaction that already holds the lease row', async () => {

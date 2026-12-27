@@ -1,24 +1,26 @@
 ---
-title: "Use sourcing and reorder signals"
-description: "Use supplier recommendations, supplier preferences, and reorder queues to prepare purchase orders."
+title: "Choose what to reorder and from whom"
+description: "See what runs out soon, compare suppliers for an item, and plan orders until a supplier's minimum is reached."
 category: "Suppliers"
 audience:
   - "Owner"
   - "Admin"
 keywords:
-  - "sourcing"
   - "reorder"
+  - "sourcing"
+  - "replenishment"
   - "supplier recommendations"
   - "supplier preferences"
   - "minimum order quantity"
 searchAliases:
   - "sourcing recommendations"
+  - "reorder soon"
+  - "planned orders"
   - "reorder queue"
-  - "queued for reorder"
   - "never ordered before"
   - "preferred supplier"
 order: 5
-lastReviewed: "2026-08-17"
+lastReviewed: "2026-12-27"
 relatedArticles:
   - "/help/suppliers/manage-suppliers"
   - "/help/suppliers/create-a-purchase-order"
@@ -28,91 +30,60 @@ relatedArticles:
 
 ## Quick answer
 
-Sourcing helps owners and admins decide which supplier to use when preparing replenishment purchase orders.
+Open **Inventory → Stock**. It shows what needs action and has the button for it, such as **Order 8**.
 
-The Sourcing view can show supplier preferences, products that have never been ordered before, recommendations for a selected product, and pending reorder groups by supplier.
+On Growth and Scale, Stock also shows what runs out soon, and an item shows which suppliers you can buy it from. You can order now, or add the item to a plan and order later.
 
-Creating a reorder signal does not receive stock or change inventory. It helps you prepare a draft purchase order.
+The separate Sourcing and Replenishment screens are gone. Old links to them open Stock.
 
-## Open Sourcing
+## See what runs out soon (Growth and Scale)
 
-Open **Suppliers** and choose the **Sourcing** tab.
+Choose **Reorder soon** in Stock. Items that run out first are at the top. An item can show how many days its stock will last, for example **About 5 days left**. This is an estimate from recent sales.
 
-The **Sourcing pulse** summarizes current sourcing signals, including:
+Use **Filter** to narrow the list:
 
-- products never ordered before;
-- recommendations ready to order;
-- supplier preferences set;
-- products queued for reorder.
+- **Running out**: Critical, Reorder soon, Data needed, Enough stock, or No recent sales.
+- **Supplier**: No supplier yet, or Never ordered.
+- **Purchasing**: Not started, Planned, In draft, or Ordered.
 
-## Review products never ordered before
+Use **Sort** to put the most urgent, the oldest order, or the most to order first.
 
-The **Never ordered before** section shows active Shopify variants that do not yet have purchase-order history in LaSyncro.
+**Data needed** means that a supplier delivery time is missing, so no quantity can be suggested.
 
-Choose **Assign a supplier** to record the supplier you normally use for that product.
+## Compare suppliers for an item (Growth and Scale)
 
-If a product has no SKU, LaSyncro shows that a SKU should be added in Shopify before ordering can be enabled.
+Open the item. The **Suppliers** part lists suppliers in order of how well they delivered to you: on time, and with the full quantity. Suppliers you prefer come first.
 
-## Set supplier preferences
+1. Choose a supplier.
+2. Check the quantity. It starts with what your waiting orders still need, or with the suggested quantity. Stock that has arrived or is on the way in time is already taken off.
+3. Choose **Order** to start a purchase order now, or **Add to plan** to order later.
 
-Supplier preferences tell LaSyncro which suppliers should be treated as preferred matches.
+The missing units reflect your chosen quantity and what you have already planned with that supplier. You can still choose **Order** below the minimum.
 
-When assigning a supplier, you can apply the preference to:
+## Set a first choice and a backup supplier (Growth and Scale)
 
-- the current variant;
-- all variants of the product, when available;
-- all products in the same product type, when available.
+In the item, choose **Assign supplier**, pick the supplier, and mark it as **First choice** or **Backup**. The choice applies to this variant.
 
-You can mark the supplier as **Primary** or **Backup** and add an optional note.
+To see or remove what a supplier is preferred for, open the supplier in **Purchasing → Suppliers** and look at **Preferred for**.
 
-Preferences appear in Sourcing and can influence which suppliers are highlighted as preferred recommendations.
+## Order what you planned (Growth and Scale)
 
-## Use supplier recommendations
+Planned items are in **Purchasing → Purchase orders**, in the group **Planned**, one row per supplier. A plan is not an order: it does not count as stock on the way.
 
-When Sourcing is opened for a specific product or stockout context, LaSyncro can show **Sourcing recommendations** for that product.
+Open a plan to:
 
-Recommendations are ranked by supplier reliability signals from your purchase-order history, including on-time rate, fill rate, and defect rate.
+- see how much is planned toward the supplier's minimum;
+- remove one item with **Remove**;
+- choose **Create draft** to turn the plan into a draft purchase order, which then opens.
 
-A recommendation can show:
+A plan that meets the minimum or has no minimum can go straight to a draft. Below the minimum, LaSyncro asks you to confirm and records the planned quantity and minimum on the draft.
 
-- supplier name;
-- preferred supplier marker;
-- on-time rate;
-- fill rate;
-- lead time;
-- minimum-order warning when the quantity is below the supplier's minimum.
+You cannot create the draft while the supplier has no delivery time or a planned item has no SKU. The plan links to where you can add them.
 
-Choose **Create PO** to start a purchase order from a recommendation.
+## If you change plan
 
-Choose **Add to queue** when you want to combine the product with other pending reorder lines for the same supplier before creating the PO.
+On Basic and Core you can still order from Stock and use purchase orders. Items you planned on Growth or Scale are kept but hidden, and come back if you upgrade again.
 
-## Use pending reorders
+## Who can do this
 
-Pending reorders are grouped by supplier.
-
-Each group shows the queued products, total quantity, and minimum order progress when the supplier has a minimum order quantity.
-
-LaSyncro can create a draft purchase order from the group when the required ordering details are available.
-
-The current hard blockers are:
-
-- the supplier has no delivery time set;
-- one or more queued lines have no SKU.
-
-If the only issue is that the queued quantity is below the supplier's minimum order quantity, LaSyncro lets you choose **Create PO anyway** and confirm **Order anyway**.
-
-When you order below the supplier's minimum, LaSyncro notes that on the draft purchase order.
-
-## After a draft PO is created
-
-After Sourcing creates a draft purchase order, review it in **Open POs**.
-
-The draft still needs to be reviewed and sent through the normal purchase-order workflow.
-
-Stock is not received into the warehouse until the purchase order reaches receiving and accepted units are processed.
-
-## Who uses sourcing
-
-Sourcing and reorder preparation are intended for owners and admins.
-
-Operators continue to work with receiving, stowing, picking, packing, and shipping tasks after purchase orders become warehouse work.
+Owners and admins. Operators see stock figures, and work on purchase orders when they arrive.

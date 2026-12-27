@@ -416,7 +416,7 @@ describe('SF-PACK-COMMERCIAL-B1-CORRECTION-001 — cancellation / Pack interleav
     });
   });
 
-  it('G2 — cancelling the same order while its final scan holds the batch: no deadlock; charged once, never reversed', async () => {
+  it('G2 — cancelling the same order while its final scan holds the batch: no deadlock; the finished parcel stays packed, charged once', async () => {
     const t = await productOnlyBatch([1, 1]);
     const [o] = t.orderIds;
     const opened = await send(openOrder(t.fx.A.token, t.batchId, o));
@@ -428,10 +428,12 @@ describe('SF-PACK-COMMERCIAL-B1-CORRECTION-001 — cancellation / Pack interleav
     await untilLockWaiters(t.shopId, 2);
     await holder.release();
     const [s, c] = await Promise.all([scan, cancel]);
+    const commercial = await withTenant(t.shopId, (trx) => trx('order_fulfillment_status').where({ lasyncro_order_id: o }).first('status'));
+    // Owner-ratified 2026-12-07: a completed parcel is never reopened; the cancellation is recorded separately.
     expect({
-      scan: { status: s.status, packed: s.body.order_packed }, cancel: c,
+      scan: { status: s.status, packed: s.body.order_packed }, cancel: c, commercial: commercial?.status,
       final: await owsOf(t.shopId, o), usage: await readUsage(t.shopId, t.periodId),
-    }).toEqual({ scan: { status: 201, packed: true }, cancel: 'ok', final: 'cancelled', usage: 11 });
+    }).toEqual({ scan: { status: 201, packed: true }, cancel: 'ok', commercial: 'cancelled', final: 'packed', usage: 11 });
   });
 });
 

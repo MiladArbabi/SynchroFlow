@@ -1,5 +1,6 @@
 import { lockStowDestinationHierarchy } from '../../services/wms/stowDestinationEligibility.service.js';
 import { assertScanActRecoveryRequest, recordScanActNoncommitment } from '../../services/inventory/scanActTerminalNoncommitment.service.js';
+import { respondWorkSeatError } from '../../services/billing/workSeat.service.js';
 import type { Request, Response } from 'express';
 import db from '@lasyncro/backend-core/db.js';
 import { inspectFreeStow, inspectFreeStowQuantity, moveFreeStow, parseFreeStowBody, freeStowRecordedOutcome } from '../../services/wms/freeStow.service.js';
@@ -7,6 +8,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const text = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 255 && v === v.trim() && !/[\u0000-\u001f\u007f]/.test(v);
 const lsu = (v: unknown): v is string => typeof v === 'string' && /^LSU-[A-Za-z0-9-]{1,16}$/.test(v);
 function failure(res: Response, error: any) {
+  if (respondWorkSeatError(res, error)) return res;
   if (error.statusCode) return res.status(error.statusCode).json({ error: error.errorCode });
   if (error.code === 'LOCATION_CAPACITY_EXCEEDED' || error.code?.startsWith('STOW_DESTINATION_')) return res.status(409).json({ error: error.code });
   if (['23505', '40001', '40P01', '55P03'].includes(error.code)) return res.status(409).json({ error: 'FREE_STOW_CONFLICT_CHECK_OUTCOME' });

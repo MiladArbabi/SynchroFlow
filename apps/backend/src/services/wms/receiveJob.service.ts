@@ -10,7 +10,9 @@ import { writeAuditLog } from '../audit/operatorAudit.service.js';
 import { batchConfirmUnits, mintHeldUnits } from './inventoryUnit.service.js';
 import { assertHeldCustodyComplete } from './receiveHeldCustody.service.js';
 import { createProblemCenterTask } from './problemCenterTask.service.js';
-import { evaluateOrderConstraints } from '../constraints/constraintEngine.js';
+import { evaluateInventoryConstraint } from '../constraints/evaluators/inventoryConstraintEvaluator.js';
+import { ordersForPool } from '../orders/orderPoolEligibility.js';
+import { recoverBlockedOrders } from './blockedOrderRecovery.service.js';
 import { projectOrderConstraints } from '../../projections/orderConstraintProjection.js';
 import {
   applyReceiveJobBarcodeReadiness,
@@ -749,24 +751,16 @@ export interface CloseReceiveJobInput {
 }
 
 /**
- * REVALIDATE ORDERS AFFECTED BY RECEIVED OR STOWED STOCK (DF-04)
- * -------------------------------------------------------------------
- * Refresh existing variant-scoped inventory projections in both directions.
- * Stow can move stock from the pickable warehouse root into a non-pick
- * storage bin, so a previously inactive constraint may need to become active.
- * Selecting only active constraints left these orders incorrectly ready until
- * the independent batch-release guard rejected them (SF-SMB-READINESS-001).
+ * RECHECK ORDERS AFTER STOCK WAS RECEIVED OR STOWED (DF-04, PLAN-ACCESS-01)
+ * -----------------------------------------------------------------------
+ * 1. Orders outside the waiting line are checked one by one for the affected
+ *    variants. Stow can move stock out of a pickable location, so an order in the
+ *    Order Pool may have to become blocked (SF-SMB-READINESS-001).
+ * 2. Waiting orders are then checked together by recoverBlockedOrders.
  *
- * Scope remains tenant + affected variants, not a shop-wide sweep. Include
- * inactive projections only for unbatched orders (the Order Pool scope),
- * retaining the existing active-constraint refresh for all affected orders.
- * Let the canonical evaluator and projector decide
- * availability, other constraints and terminal-order behavior. Allocation
- * policy and the independently locked release boundary remain unchanged.
- *
- * order_constraints has no shop_id; scope explicitly through orders as well
- * as the caller's RLS tenant context. The same evaluate/project pair is used
- * by the domain-event path. No inventory projection rebuild is needed.
+ * Only stock blocks are written; address and operational blocks stay as they are.
+ * A failure never rolls back the receipt or the stow. Both callers schedule the
+ * shop job in this transaction, and that job runs the recovery again.
  */
 export async function revalidateOrdersForReceivedVariants(
   trx: Knex.Transaction,
@@ -775,80 +769,46 @@ export async function revalidateOrdersForReceivedVariants(
 ): Promise<void> {
   if (receivedVariantIds.length === 0) return;
 
-  const affected = await trx('order_constraints as oc')
+  const affected: Array<{ lasyncro_order_id: string; aggregate_version: number | null }> = await trx('order_constraints as oc')
     .join('orders as o', 'o.lasyncro_order_id', 'oc.lasyncro_order_id')
     .where('o.shop_id', shopId)
     .where('oc.constraint_type', 'inventory')
-    .where((candidate) => {
-      candidate.where('oc.is_active', true).orWhereNotExists(
-        trx('pick_batch_orders as pbo')
-          .whereRaw('pbo.lasyncro_order_id = oc.lasyncro_order_id')
-          .select(1)
-      );
-    })
     .whereIn('oc.target_id', receivedVariantIds)
-    .distinct('oc.lasyncro_order_id')
-    .select('oc.lasyncro_order_id');
+    .where((candidate) => candidate
+      .where((outsideLine) => outsideLine.where('oc.is_active', true)
+        .whereNotIn('o.lasyncro_order_id', ordersForPool(trx, shopId).select('o.lasyncro_order_id')))
+      .orWhere((unbatched) => unbatched.where('oc.is_active', false).whereNotExists(
+        trx('pick_batch_orders as pbo').whereRaw('pbo.lasyncro_order_id = oc.lasyncro_order_id').select(1))
+        .whereNotExists(trx('order_constraints as held').whereRaw('held.lasyncro_order_id = oc.lasyncro_order_id')
+          .where({ 'held.constraint_type': 'inventory', 'held.is_active': true }).select(1))))
+    .distinct('oc.lasyncro_order_id', 'o.aggregate_version');
 
-  if (affected.length === 0) {
-    console.info('[DF04_NO_AFFECTED_ORDERS]', { shopId, receivedVariantIds });
-    return;
-  }
-
-  console.info('[DF04_REVALIDATING_ORDERS]', {
-    shopId,
-    receivedVariantIds,
-    affectedOrderCount: affected.length,
-  });
-
-  for (const row of affected) {
-    const orderId = row.lasyncro_order_id;
-
-    const orderRow = await trx('orders')
-      .where({ lasyncro_order_id: orderId })
-      .select('aggregate_version')
-      .first();
-
-    if (!orderRow?.aggregate_version) {
-      // Same invariant projection.engine.ts enforces — log and skip
-      // rather than throw, so one bad order can't abort the receive close.
+  await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+  for (const { lasyncro_order_id: orderId, aggregate_version: version } of affected) {
+    if (!version) {
       console.error('[DF04_MISSING_AGGREGATE_VERSION]', { orderId, shopId });
       continue;
     }
+    await inSavepoint(trx, '[DF04_REVALIDATION_FAILED]', { orderId, shopId }, async () => {
+      await projectOrderConstraints(trx, orderId, shopId, version, new Date(),
+        await evaluateInventoryConstraint(trx, orderId, shopId));
+    });
+  }
+  await inSavepoint(trx, '[BLOCKED_ORDER_RECOVERY_DEFERRED]', { shopId },
+    async () => { await recoverBlockedOrders(trx, shopId, { wait: false }); });
+}
 
-    try {
-      const evaluations = await evaluateOrderConstraints(trx, orderId, shopId);
-
-      /**
-       * PROJECTION WRITER BYPASS (DF-04-FIX-01)
-       * ----------------------------------------
-       * order_constraints is guarded by enforce_projection_writer_order_constraints
-       * trigger. This is a legitimate projection write (constraint revalidation
-       * after stock receipt) occurring outside the projection engine's own
-       * transaction — set the GUC to satisfy the trigger guard, same pattern
-       * already used in rebuildInventoryProjectionForVariants.
-       * SET LOCAL scopes it to this transaction only.
-       */
-      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
-
-      await projectOrderConstraints(
-        trx,
-        orderId,
-        shopId,
-        orderRow.aggregate_version,
-        new Date(),
-        evaluations
-      );
-      console.info('[DF04_ORDER_REVALIDATED]', { orderId, shopId });
-    } catch (err) {
-      // Isolate failures per-order — one bad revalidation must not roll
-      // back the receive job close itself.
-      console.error('[DF04_REVALIDATION_FAILED]', {
-        orderId,
-        shopId,
-        error: (err as Error).message,
-      });
-    }
+/** A database error aborts the whole transaction unless it is rolled back to a savepoint. */
+async function inSavepoint(
+  trx: Knex.Transaction, label: string, context: Record<string, unknown>, work: () => Promise<void>
+): Promise<void> {
+  await trx.raw('SAVEPOINT order_recheck');
+  try {
+    await work();
+    await trx.raw('RELEASE SAVEPOINT order_recheck');
+  } catch (err) {
+    await trx.raw('ROLLBACK TO SAVEPOINT order_recheck');
+    console.error(label, { ...context, error: err instanceof Error ? err.message : err });
   }
 }
 

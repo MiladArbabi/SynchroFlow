@@ -8,6 +8,7 @@
 
 import { Request, Response } from 'express';
 import db, { withTenant } from '@lasyncro/backend-core/db.js';
+import { releaseCapacityTotals } from '../../services/inventory/releaseCapacity.service.js';
 import { isActionAllowed } from '../../services/permissions/permissionCache.service.js';
 
 /** Owner-ratified financial visibility: fails closed; same per-role check as requireAction. */
@@ -37,12 +38,13 @@ export async function getProductsCatalogHandler(
         .where('shop_id', shopId)
         .groupBy('lasyncro_variant_id')
         .select('lasyncro_variant_id')
-        .sum({ on_hand_quantity: 'on_hand_quantity', available_quantity: 'available_quantity',
+        .sum({ on_hand_quantity: 'on_hand_quantity',
           reserved_quantity: 'reserved_quantity', sellable_quantity: 'sellable_quantity' })
         .as('it');
       return trx('variants as v')
       .join('products as p', 'p.lasyncro_product_id', 'v.lasyncro_product_id')
       .leftJoin(truth, 'it.lasyncro_variant_id', 'v.lasyncro_variant_id')
+      .leftJoin(releaseCapacityTotals(trx, shopId).as('capacity'), 'capacity.lasyncro_variant_id', 'v.lasyncro_variant_id')
       .where('v.shop_id', shopId)
       .where('p.shop_id', shopId)
       // INV-006: canonical inventory universe = physical only.
@@ -63,7 +65,7 @@ export async function getProductsCatalogHandler(
         'p.lasyncro_product_id',
         'p.product_type',
         'it.on_hand_quantity',
-        'it.available_quantity',
+        trx.raw('CASE WHEN it.lasyncro_variant_id IS NOT NULL THEN COALESCE(capacity.available, 0) END AS available_quantity'),
         'it.reserved_quantity',
         'it.sellable_quantity',
         db.raw('(it.lasyncro_variant_id IS NOT NULL) as has_inventory_record'),

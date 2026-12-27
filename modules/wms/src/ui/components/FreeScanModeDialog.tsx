@@ -24,11 +24,11 @@ interface FreeScanModeDialogProps {
 export default function FreeScanModeDialog({ suspended = false, onClose, onSelect, reportAvailable, recoveryState, canReconcile, recountLocked, commerciallyLocked = false, stowAvailable = false, stowStatus = 'loading', extended = false,
     replacementAvailable = false, returnAvailable = false, labelingAvailable = false }: FreeScanModeDialogProps) {
   const modes = [
-    { label: 'Free Stow', icon: Archive, disabled: commerciallyLocked || !stowAvailable, hint: commerciallyLocked ? 'Core plan required' : stowAvailable ? 'Move stock between locations' : stowStatus === 'loading' ? 'Checking availability…' : stowStatus === 'error' ? 'Could not check availability. Reopen Free Scan to retry.' : 'Free Stow is disabled for this warehouse', mode: 'stow' },
+    { label: 'Free Stow', icon: Archive, disabled: commerciallyLocked || !stowAvailable, hint: commerciallyLocked ? 'Not available for this shop' : stowAvailable ? 'Move stock between locations' : stowStatus === 'loading' ? 'Checking availability…' : stowStatus === 'error' ? 'Could not check availability. Reopen Free Scan to retry.' : 'Free Stow is disabled for this warehouse', mode: 'stow' },
     { label: 'Register into Problem Bin', icon: TriangleAlert, disabled: !reportAvailable && !commerciallyLocked,
-      hint: recoveryState === 'pending' ? 'Confirmation pending' : recoveryState === 'unavailable' ? 'Check previous report' : commerciallyLocked ? 'Core required · availability not verified' : reportAvailable ? 'Register or collect items at a Problem Bin.' : 'Reporting unavailable', mode: 'problem' },
+      hint: recoveryState === 'pending' ? 'Confirmation pending' : recoveryState === 'unavailable' ? 'Check previous report' : commerciallyLocked ? 'Availability not verified' : reportAvailable ? 'Register or collect items at a Problem Bin.' : 'Reporting unavailable', mode: 'problem' },
     { label: 'Reconcile Inventory', icon: ClipboardList, disabled: !canReconcile,
-      hint: !canReconcile ? (commerciallyLocked ? 'Core required · Restricted to your role' : 'Restricted to your role') : recountLocked ? 'Core required' : 'Review or start a count', mode: 'reconcile' },
+      hint: !canReconcile ? 'Restricted to your role' : recountLocked ? 'Not available right now' : 'Review or start a count', mode: 'reconcile' },
     { label: 'Scan Info', icon: Info, disabled: false, hint: 'Look up a barcode', mode: 'info' },
     ...(labelingAvailable ? [{ label: 'Print LSU Labels', icon: Printer, disabled: false,
       hint: 'Label physically unlabeled stock', mode: 'unit-labels' as const }] : []),

@@ -284,7 +284,8 @@ describe('GH-1145-A1 — v2 expectation vs physical capacity on the real release
       request: jest.fn().mockResolvedValue({
         data: {
           products: {
-            edges: [{ node: { variants: { edges: [{ node: { id: variantGid, inventoryQuantity: 20 } }] } } }],
+            edges: [{ node: { variants: { edges: [{ node: { id: variantGid, inventoryQuantity: 20 } }], pageInfo: { hasNextPage: false, endCursor: null } } } }],
+            pageInfo: { hasNextPage: false, endCursor: null },
           },
         },
       }),
@@ -563,7 +564,8 @@ describe('GH-1145-A1 — v2 expectation vs physical capacity on the real release
       request: jest.fn().mockResolvedValue({
         data: {
           products: {
-            edges: [{ node: { variants: { edges: [{ node: { id: variantGid, inventoryQuantity: 20 } }] } } }],
+            edges: [{ node: { variants: { edges: [{ node: { id: variantGid, inventoryQuantity: 20 } }], pageInfo: { hasNextPage: false, endCursor: null } } } }],
+            pageInfo: { hasNextPage: false, endCursor: null },
           },
         },
       }),

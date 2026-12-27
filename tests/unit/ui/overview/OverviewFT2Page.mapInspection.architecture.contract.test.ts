@@ -15,7 +15,8 @@ describe('Overview live-map inspection architecture boundary', () => {
     const rendererSource = readSource('modules/shared/src/ui/IsometricCanvas.tsx');
     const rendererTypesSource = readSource('modules/shared/src/ui/IsometricCanvas.types.ts');
 
-    expect(overviewSource).toContain("to: '/warehouse/problem-center'"); // canonical (2M.6); renderer checks below still exclude any /problem-center substring
+    // MAP-01 VC20: a card has one source for its work, Overview's own projection.
+    expect(readSource('apps/frontend/src/pages/overview/mapInventoryStates.ts')).toContain("to: '/warehouse/problem-center'"); // canonical (2M.6); renderer checks below still exclude any /problem-center substring
     expect(overviewSource).toContain("to: '/orders/flow'");
     expect(rendererSource).not.toContain('/problem-center');
     expect(rendererSource).not.toContain('/orders/flow');

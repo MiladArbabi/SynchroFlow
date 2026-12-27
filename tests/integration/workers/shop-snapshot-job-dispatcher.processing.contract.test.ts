@@ -105,11 +105,14 @@ describe('shopSnapshotJob dispatcher — queue lifecycle contract (baseline-gree
       // own 2s poll interval, so one real tick fires and processes all three.
       await new Promise((resolve) => setTimeout(resolve, 4500));
 
+      // PLAN-ACCESS-01: every step gets the hook that applies the run's time limits.
+      const limited = { onTransaction: expect.any(Function) };
+
       // Sibling isolation: all three shops must have been ATTEMPTED —
       // shopFail's throw must not have skipped its siblings.
-      expect(computeSpy).toHaveBeenCalledWith(String(shopFail));
-      expect(computeSpy).toHaveBeenCalledWith(String(shopSucceed));
-      expect(computeSpy).toHaveBeenCalledWith(String(shopLateFail));
+      expect(computeSpy).toHaveBeenCalledWith(String(shopFail), undefined, limited);
+      expect(computeSpy).toHaveBeenCalledWith(String(shopSucceed), undefined, limited);
+      expect(computeSpy).toHaveBeenCalledWith(String(shopLateFail), undefined, limited);
 
       // Full-success shop: job deleted.
       expect(await jobExists(shopSucceed)).toBe(false);
@@ -120,7 +123,7 @@ describe('shopSnapshotJob dispatcher — queue lifecycle contract (baseline-gree
       // Late-failure shop: first two steps succeeded, but the job is still
       // retained — deletion is gated on the WHOLE chain, not partial progress.
       expect(await jobExists(shopLateFail)).toBe(true);
-      expect(aggregateSpy).toHaveBeenCalledWith(shopLateFail);
+      expect(aggregateSpy).toHaveBeenCalledWith(shopLateFail, limited.onTransaction);
     } finally {
       await stopShopSnapshotJobDispatcher();
       computeSpy.mockRestore();

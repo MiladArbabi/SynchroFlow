@@ -3,6 +3,7 @@ import { pendingDeliveryQuantitySql } from '../purchasing/purchasingEvidence.js'
 
 import type { Knex } from 'knex';
 import db from '@lasyncro/backend-core/db.js';
+import { readWaitingDemand } from '../inventory/effectiveOrderDemand.js';
 import { pickableLocationCondition } from '../inventory/pickableLocation.js';
 import { resolveEffectivePolicy as resolveEffectiveStockProtectionPolicy } from '../inventory/stockProtectionPolicyResolution.js';
 import {
@@ -368,33 +369,24 @@ export async function computeVariantPlanning(
     const anchoredSupplierMap = new Map(anchoredSupplierRows.map((r: any) => [r.id, r]));
 
     /**
-     * OPEN CUSTOMER DEMAND
+     * OPEN CUSTOMER DEMAND: Needed, as Stock shows it. Released orders are left
+     * out because their units already left available_quantity.
      */
-    const openDemandRows: any[] = await trx('order_revenue_units as oru')
-      .join('orders as o', 'o.lasyncro_order_id', 'oru.lasyncro_order_id')
-      .join(
-        'order_fulfillment_status as ofs',
-        'ofs.lasyncro_order_id',
-        'oru.lasyncro_order_id'
-      )
-      .where('o.shop_id', shopId)
-      .whereNotIn('ofs.status', ['fulfilled', 'cancelled'])
-      .modify((qb: Knex.QueryBuilder) => { if (variantIds?.length) qb.whereIn('oru.lasyncro_variant_id', variantIds); })
-      .whereNotNull('oru.lasyncro_variant_id')
-      .groupBy('oru.lasyncro_variant_id')
-      .select(
-        'oru.lasyncro_variant_id',
-        trx.raw(
-          'SUM(oru.quantity - oru.fulfilled_quantity) as open_demand'
-        )
-      );
+    const openDemandMap = await readWaitingDemand(trx, shopId, variantIds?.length ? variantIds : undefined);
 
-    const openDemandMap = new Map(
-      openDemandRows.map((r: any) => [
-        r.lasyncro_variant_id,
-        Number(r.open_demand ?? 0),
-      ])
-    );
+    // Stock Protection still watches an item whose only open orders are released.
+    const openOrderVariantIds = new Set<string>(eligibilityMode === 'stock_protection'
+      ? await trx('order_revenue_units as oru')
+        .join('orders as o', 'o.lasyncro_order_id', 'oru.lasyncro_order_id')
+        .join('order_fulfillment_status as ofs', 'ofs.lasyncro_order_id', 'oru.lasyncro_order_id')
+        .where('o.shop_id', shopId)
+        .whereNotIn('ofs.status', ['fulfilled', 'cancelled'])
+        .modify((qb: Knex.QueryBuilder) => { if (variantIds?.length) qb.whereIn('oru.lasyncro_variant_id', variantIds); })
+        .whereNotNull('oru.lasyncro_variant_id')
+        .whereRaw('oru.quantity > oru.fulfilled_quantity')
+        .distinct('oru.lasyncro_variant_id')
+        .pluck('oru.lasyncro_variant_id')
+      : []);
 
     /**
      * RELIABLE FUTURE INBOUND
@@ -682,7 +674,7 @@ export async function computeVariantPlanning(
         // cycle) + open demand - available - reliable inbound. No hidden
         // multiplier; every term is named and derived.
         const openDemandQty =
-          openDemandMap.get(row.lasyncro_variant_id) ?? 0;
+          openDemandMap.get(row.lasyncro_variant_id)?.needed ?? 0;
 
         const targetCoverageDays =
           leadTimeDays !== null
@@ -788,7 +780,7 @@ export async function computeVariantPlanning(
          */
         if (v.available_quantity > 0) return true; // A
         if (v.units_sold_all_time > 0) return true; // B
-        if ((openDemandMap.get(v.lasyncro_variant_id) ?? 0) > 0) return true; // C
+        if (openOrderVariantIds.has(v.lasyncro_variant_id)) return true; // C
         if (policyMap.has(v.lasyncro_variant_id)) return true; // D
         if (replenishmentEvidence!.pendingReorderRequestVariantIds.has(v.lasyncro_variant_id)) return true; // E
         const poStatuses = replenishmentEvidence!.poStatusesByVariant.get(v.lasyncro_variant_id);

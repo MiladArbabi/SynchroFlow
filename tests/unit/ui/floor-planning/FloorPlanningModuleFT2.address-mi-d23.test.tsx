@@ -46,7 +46,8 @@ it('a flat location reads exactly as before, with no separate scan line', () => 
 });
 
 it('compact map labels keep the short location code', () => {
-  const { container } = render(<FloorPlanningModuleFT2 {...props} />);
+  // VC15: a pick location is named on the map while it is selected.
+  const { container } = render(<FloorPlanningModuleFT2 {...props} inspectLocationRequest={{ code: 'PICK-02', seq: 1 }} />);
   const labels = Array.from(container.querySelectorAll('text')).map((t) => t.textContent);
   expect(labels).toContain('PICK-02');
   expect(labels).not.toContain('A-01-PICK-02');

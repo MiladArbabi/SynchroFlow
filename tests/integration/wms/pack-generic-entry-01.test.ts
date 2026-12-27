@@ -51,7 +51,11 @@ async function genericBatch(quantities: number[], opts: { short?: number } = {})
   for (const [i, orderId] of orderIds.entries()) {
     const a = allocs.find((x: any) => x.lasyncro_order_id === orderId);
     if (opts.short === i) {
-      const ex = await shortPick(fx.A.token, batchId, a, gen);
+      // #1359: units found on a short pick need a real product scan.
+      const { barcode } = await withTenant(fx.shop.shopId, (trx) => trx('variants')
+        .where({ shop_id: fx.shop.shopId, lasyncro_variant_id: v.lasyncro_variant_id }).first('barcode'));
+      expect(barcode).toBeTruthy();
+      const ex = await shortPick(fx.A.token, batchId, a, gen, barcode);
       expect({ status: ex.status, body: ex.body }).toMatchObject({ status: 201 });
     } else {
       const pick = await request(app).post('/api/v1/wms/pick/scan').set(bearer(fx.A.token)).send({

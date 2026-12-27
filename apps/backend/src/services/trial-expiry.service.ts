@@ -27,8 +27,31 @@ import { EntitlementsService } from '@lasyncro/backend-core/services/entitlement
 import { lockTrialAuthority, planTrialReminder, resolveTrialOwner, trialLifecycleEligible } from './trialReminder.service.js';
 import { createNotificationOccurrenceInTransaction } from './notifications/notificationOccurrence.service.js';
 import { planNotificationDeliveriesInTransaction } from './notifications/notificationDeliveryPlanner.service.js';
+import { applyShopifyBillingState, observeShopifyBilling } from './shopify/applyShopifyBillingState.service.js';
 import { captureEvent } from '../utils/analytics.js';
 import { transitionShopSubscription } from './billing/subscriptionTransition.service.js';
+
+/**
+ * F1: a purchase whose return and webhook were both missed must not be expired.
+ * Shopify is asked before the end is recorded. Returns true when the shop has a
+ * paid plan, which is then applied. A failed answer throws: the caller retries on
+ * the next cycle, and nothing is recorded or announced. Access does not wait for
+ * this; it already ended at the exact time (resolveAccountStanding).
+ */
+async function convertPurchasedTrial(shopId: number): Promise<boolean> {
+  const askShopify = await withTenant(shopId, async (trx) => {
+    const subscription = await trx('shop_subscriptions').where({ shop_id: shopId }).first('billing_provider');
+    // Without a live installation there is no Shopify subscription to ask about.
+    return subscription?.billing_provider === 'shopify' &&
+      !!await trx('shopify_app_installations').where({ shop_id: shopId }).whereNull('uninstalled_at').first('id');
+  });
+  if (!askShopify) return false;
+
+  const observed = await observeShopifyBilling(shopId);
+  if (!observed.state.planHandle || observed.state.tier === 'starter') return false;
+  await withTenant(shopId, (trx) => applyShopifyBillingState(shopId, trx, { observed }));
+  return true;
+}
 
 /**
  * Downgrade a single shop from Growth trial to Starter.
@@ -181,9 +204,10 @@ export async function runTrialExpiryCycle(): Promise<void> {
 
   for (const row of expiredShops) {
     try {
-      await runWithTenantContext(row.shop_id, () =>
-        downgradeTrialShop(row.shop_id, new Date(row.trial_ends_at))
-      );
+      await runWithTenantContext(row.shop_id, async () => {
+        if (await convertPurchasedTrial(row.shop_id)) return;
+        await downgradeTrialShop(row.shop_id, new Date(row.trial_ends_at));
+      });
     } catch (err) {
       console.error('[trial-expiry] downgrade failed (isolated)', {
         shopId: row.shop_id,

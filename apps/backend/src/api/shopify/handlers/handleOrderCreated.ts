@@ -128,7 +128,7 @@ export async function handleOrderCreated(
   const rawTier = subRow?.tier ?? 'starter';
   const currentTier = isValidTier(rawTier) ? rawTier : 'starter';
   const { monthlyOrderCap } = getTierConfig(currentTier);
-  const usagePeriod = await getOrRotateOpenUsagePeriod(trx, shopId);
+  const usagePeriod = await getOrRotateOpenUsagePeriod(trx, shopId, new Date(), true);
 
   if (isFinite(monthlyOrderCap)) {
     const monthlyCount = Number(usagePeriod.ingested_orders ?? 0);

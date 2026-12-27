@@ -1,6 +1,6 @@
 ---
 title: "Manage suppliers"
-description: "Add, edit, and remove suppliers used for purchase orders and sourcing."
+description: "Add, edit, and remove suppliers used for purchase orders."
 category: "Suppliers"
 audience:
   - "Owner"
@@ -18,7 +18,7 @@ searchAliases:
   - "supplier details"
   - "supplier minimum order"
 order: 4
-lastReviewed: "2026-08-17"
+lastReviewed: "2026-12-27"
 relatedArticles:
   - "/help/suppliers/create-a-purchase-order"
   - "/help/suppliers/understand-purchase-order-statuses"
@@ -29,13 +29,13 @@ relatedArticles:
 
 Suppliers are the businesses you order inbound stock from.
 
-LaSyncro uses supplier records when you create purchase orders, review supplier performance, and build reorder queues in Sourcing.
+LaSyncro uses supplier records when you create purchase orders, review supplier performance, and plan orders.
 
-Owners and admins manage suppliers from the **Suppliers** area.
+Owners and admins manage suppliers in **Purchasing → Suppliers**.
 
 ## Add a supplier
 
-Open **Suppliers** and choose the **Suppliers** tab.
+Open **Purchasing → Suppliers**.
 
 Choose **Add supplier**.
 
@@ -46,7 +46,7 @@ You can also record:
 - contact name;
 - email;
 - phone;
-- minimum order quantity;
+- **Minimum order** in units. Leave it blank for a new supplier with no minimum;
 - lead time in days.
 
 Save the supplier when the required information is complete.
@@ -61,15 +61,15 @@ The new supplier can then be used on that purchase order.
 
 ## Edit supplier details
 
-Open the supplier from the **Suppliers** tab and choose **Edit**.
+Open the supplier in **Purchasing → Suppliers** and choose **Edit supplier**.
 
-You can update the same details used when creating the supplier, including contact information, minimum order quantity, and lead time.
+You can update the same details used when creating the supplier, including contact information, **Minimum order**, and lead time. To remove an existing minimum, clear **Minimum order** and choose **Save changes**.
 
 If a supplier is missing a minimum order quantity or lead time, LaSyncro may show a prompt such as **Set minimum order** or **Set delivery time**. These open the supplier edit workflow.
 
 ## Remove a supplier
 
-Choose **Delete** on the supplier you want to remove.
+Choose **Remove supplier** on the supplier you want to remove.
 
 LaSyncro asks you to confirm the removal.
 
@@ -82,6 +82,10 @@ Supplier cards can show operational signals such as open purchase orders, receiv
 These values come from purchase-order and receiving history where LaSyncro has enough information to calculate them.
 
 Use those signals as context when choosing a supplier, not as a replacement for reviewing the current purchase order.
+
+## Items a supplier is preferred for (Growth and Scale)
+
+Open the supplier and look at **Preferred for**. It lists the items the supplier is your first choice or backup for. Choose **Remove** to undo one. You assign a supplier from an item in **Stock**.
 
 ## Who can manage suppliers
 

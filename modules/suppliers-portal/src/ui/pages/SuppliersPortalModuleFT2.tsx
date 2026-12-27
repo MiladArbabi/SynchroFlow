@@ -34,15 +34,15 @@ import {
   ModuleLoadingSkeleton, 
   SpotlightCoachMark,
   EntityDetailModal,
-  PulseCard
  } from '@lasyncro/shared/ui';
+import { PlannedOrderDetail, PlannedOrderRow, PreferredFor, plannedMatches } from './PlannedOrders.js';
 /**
  * SUPPLIERS PORTAL MODULE — FT2 SURFACE
  * ---------------------------------------
  * Displays POs (primary) and suppliers list (secondary/bottom).
  *
  * Layout:
- *   1. Open POs — accordion per PO, line items fetched on expand
+ *   1. Open purchase orders — accordion per PO, line items fetched on expand
  *   2. Suppliers — accordion list at bottom
  *
  * Create PO flow:
@@ -73,6 +73,8 @@ export type PurchaseOrder = {
   line_items_count: number;
   total_units_ordered: number;
   total_units_received: number;
+  /** Units still scheduled to arrive; rejected or missing units are not. */
+  total_units_pending_delivery?: number | string | null;
   notes: string | null;
   document_url: string | null;
   created_at: string;
@@ -92,12 +94,28 @@ export type PoLineItem = {
   description: string;
   quantity_ordered: number;
   quantity_received: number;
+  quantity_pending_delivery?: number | null;
   unit_cost_cents: number | null;
   sku: string | null;
   image_url: string | null;
   product_title: string | null;
   variant_title?: string | null;
+  /** Orders waiting for this item, oldest first. Null: the line has no linked item. */
+  waiting_orders?: { needed: number; order_count: number; orders: Array<{ order_id: string; reference: string; needed: number }> } | null;
 };
+
+/** INV-04A — units still to come: the scheduled quantity, or ordered less received on older POs. */
+const unitsToCome = (pending: number | string | null | undefined, ordered: number, received: number) =>
+  pending == null ? Math.max(0, Number(ordered) - Number(received)) : Number(pending);
+
+/** INV-04A — the item panel's wording. Undefined when the server sent nothing to show. */
+function waitingOrdersLine({ waiting_orders: waiting }: PoLineItem): string | undefined {
+  if (waiting === undefined) return undefined;
+  if (waiting === null) return 'Waiting orders unknown: this line is not linked to an item';
+  if (waiting.needed === 0) return 'No waiting orders';
+  const more = waiting.order_count - waiting.orders.length;
+  return `Waiting orders need ${waiting.needed}: ${waiting.orders.map((o) => `${o.reference} needs ${o.needed}`).join(', ')}${more > 0 ? `, +${more}` : ''}`;
+}
 
 export type Supplier = {
   id: number;
@@ -120,7 +138,7 @@ export type CreateSupplierInput = {
   contact_name?: string;
   contact_email?: string;
   contact_phone?: string;
-  moq?: number;
+  moq?: number | null;
   lead_time_days?: number;
 };
 
@@ -172,153 +190,16 @@ export type SourcingRecommendation = {
   preference_note: string | null;
 };
 
-/**
- * SRC-03: the endpoint returns the derived shortfall alongside the ranked
- * candidates. It is a property of the VARIANT, not of any one supplier, so it
- * sits beside the list rather than inside each entry.
- */
-export type SourcingResult = {
-  recommendations: SourcingRecommendation[];
-  /**
-   * SOURCING-UX-COGNITIVE-01 Slice 1A — TARGETED IDENTITY.
-   * The page could previously never name what it was sourcing: a merchant
-   * arriving from a blocked order saw ranked suppliers and a bare number.
-   * Nullable because a variant may legitimately carry no image or SKU.
-   */
-  image_url?: string | null;
-  product_title?: string | null;
-  variant_title?: string | null;
-  sku?: string | null;
-  /**
-   * Slice 1A — PURCHASING TRUTH. `short_now` ignores anything already
-   * bought; `still_to_source` is what actually remains to buy. Kept
-   * distinct so a merchant with stock inbound is not told to re-order it.
-   */
-  open_demand?: number;
-  available?: number;
-  committed_inbound?: number;
-  short_now?: number;
-  still_to_source?: number;
-  blocking_orders?: Array<{
-    order_id: string;
-    external_order_id: string | null;
-    external_order_name?: string | null;
-    units: number;
-  }>;
-  /** Echoed only when it is genuinely one of this variant's blocking orders. */
-  originating_order_id?: string | null;
-  /**
-   * Slice 1B — PURCHASING WORKFLOW. What the merchant has already STARTED
-   * buying, as distinct from what is already coming. Queue intent and draft PO
-   * work never reduce `still_to_source`; they exist so the surface can stop
-   * offering to start the same purchase a second time.
-   *
-   *   in_purchasing = pending_queue_qty + draft_po_qty
-   *   unplanned     = max(0, still_to_source - in_purchasing)
-   */
-  pending_queue_qty?: number;
-  draft_po_qty?: number;
-  in_purchasing?: number;
-  unplanned?: number;
-  shortfall: number;
-  shortfall_basis: { demand: number; available: number };
-  /**
-   * SRC-12: queue_qty is what the input prefills with — the preventive
-   * suggestion when one exists, floored at the reactive shortfall so we never
-   * propose ordering less than customers are already waiting for.
-   * quantity_basis names WHICH number it is; it is never a silent swap.
-   */
-  queue_qty: number;
-  quantity_basis:
-    | 'preventive'
-    | 'reactive'
-    | 'reactive_no_lead_time'
-    | 'reactive_no_history'
-    | 'planning_data_required'
-    | 'no_signal';
-  suggested_reorder_qty: number | null;
-  planning_context: {
-    demand_confidence: 'high' | 'medium' | 'low' | 'none';
-    velocity_window_days: 30 | 90 | 180;
-    days_of_stock_remaining: number | null;
-    reorder_urgency: string;
-    supplier_lead_time_days: number | null;
-    /** lead time + safety + purchasing cycle — the span the suggestion covers */
-    target_coverage_days: number | null;
-  } | null;
-};
-
-/**
- * SOURCING-UX-COGNITIVE-01 Slice 2 — UNIFIED SOURCING WORKLIST.
- * The generic (no-variantId) portfolio view's set-wise read model. Distinct
- * from SourcingResult above, which is the per-variant TARGETED payload.
- */
-export type SourcingWorklistCategory =
-  | 'needs_supplier'
-  | 'needs_purchase'
-  | 'in_purchasing'
-  | 'covered_inbound'
-  | 'plan_ahead';
-
-export type SourcingWorklistParams = {
-  q?: string;
-  category?: SourcingWorklistCategory | 'all';
-  supplier_readiness?: 'ready' | 'needs_supplier' | 'no_history';
-  purchasing_stage?: 'not_started' | 'queued' | 'draft' | 'committed';
-  coverage?: 'short' | 'covered_inbound';
-  sort?: 'action_priority' | 'oldest_demand' | 'still_to_source' | 'stockout_soonest' | 'product_az';
-  page?: number;
-  page_size?: number;
-};
-
-export type SourcingWorklistItem = {
-  lasyncro_variant_id: string;
-  product_title: string | null;
-  variant_title: string | null;
-  sku: string | null;
-  image_url: string | null;
-  category: SourcingWorklistCategory;
-  open_demand: number;
-  blocked_order_count: number;
-  oldest_open_order_at: string | null;
-  available: number;
-  committed_inbound: number;
-  short_now: number;
-  still_to_source: number;
-  pending_queue_qty: number;
-  draft_po_qty: number;
-  in_purchasing: number;
-  unplanned: number;
-  has_usable_supplier: boolean;
-  has_preference: boolean;
-  has_supplier_history: boolean;
-  planning_urgency: string | null;
-  days_of_stock_remaining: number | null;
-  suggested_reorder_qty: number | null;
-};
-
-export type SourcingWorklistSummary = {
-  needs_supplier: number;
-  needs_purchase: number;
-  in_purchasing: number;
-  covered_inbound: number;
-  plan_ahead: number;
-};
-
-export type SourcingWorklistResult = {
-  summary: SourcingWorklistSummary;
-  items: SourcingWorklistItem[];
-  page: number;
-  page_size: number;
-  total: number;
-};
-
 export type PreferenceRow = {
   id: string;
   supplier_id: number;
   supplier_name: string;
   scope_type: 'variant' | 'product' | 'product_type';
   scope_id: string;
+  /** Names of what the preference is for; null when the item is gone. */
+  product_title?: string | null;
+  variant_title?: string | null;
+  sku?: string | null;
   priority: number;
   note: string | null;
   created_at: string;
@@ -331,6 +212,7 @@ export type ReorderRequest = {
   lasyncro_variant_id: string;
   sku: string | null;
   title: string | null;
+  product_title?: string | null;
   qty_requested: number;
   source: 'alert' | 'manual';
   created_at: string;
@@ -359,8 +241,6 @@ export type SupplierAccumulation = {
 export type SuppliersPortalData = {
   purchase_orders: PurchaseOrder[];
   suppliers: Supplier[];
-  never_ordered: { lasyncro_variant_id: string; sku: string | null; title: string; product_title: string | null; product_id: string | null; product_type: string | null; has_sku: boolean }[];
-  never_ordered_count: number;
 } | null;
 
 export type ReceiveAssignableOperator = {
@@ -373,12 +253,14 @@ export type ReceiveAssigneesStatus = 'loading' | 'error' | 'ready' | 'unavailabl
 
 export type SuppliersPortalPageProps = {
   /** Which half of the Purchasing surface to render. Tab routing lives in the ft2-pages wrapper, not here. */
-  view: 'pos' | 'suppliers' | 'sourcing';
+  view: 'pos' | 'suppliers';
   data: SuppliersPortalData;
   isLoading: boolean;
   isError: boolean;
   onRefresh: () => void;
   onFetchLineItems: (poId: string) => Promise<PoLineItem[]>;
+  /** INV-02: opens the item panel over the purchase order. */
+  onOpenItem?: (variantId: string) => void;
   onUpdatePoStatus: (poId: string, status: PurchaseOrderStatus, actualDeliveryDate?: string) => Promise<void>;
   onCreateSupplier: (input: CreateSupplierInput) => Promise<Supplier>;
   onUpdateSupplier: (id: number, input: CreateSupplierInput) => Promise<Supplier>;
@@ -427,50 +309,19 @@ export type SuppliersPortalPageProps = {
   /** Explicit authenticated identity. Never infer "Me" from array order. */
   currentUserId?: number | null;
   onSearchVariants: (q: string) => Promise<VariantOption[]>;
-  /** Sourcing (Thread C): ranked supplier recommendations for onevariant, fetched on demand. */
-  // SRC-03: neededQty removed — the server derives it. Passing it in was the
-  // old `?needed=` path, which no caller ever populated.
-  onFetchSourcingRecommendations: (variantId: string) => Promise<SourcingResult>;
   /**
-   * SOURCING-UX-COGNITIVE-01 Slice 2: set-wise fetch for the generic
-   * (no-variantId) Unified Sourcing Worklist. Never called from targeted
-   * mode, and onFetchSourcingRecommendations is never called from generic
-   * mode (SRC-WL-UI-14) — the two surfaces use disjoint fetches.
+   * INV-04B — advanced purchasing (purchasing.sourcing, Growth and up). The app
+   * passes these only when the plan has it, so nothing is asked for or shown
+   * without it. The server checks every one of them again.
    */
-  onFetchSourcingWorklist: (params: SourcingWorklistParams) => Promise<SourcingWorklistResult>;
-  // §7.7 Preference CRUD
-  onFetchPreferences: () => Promise<PreferenceRow[]>;
-  onCreatePreference: (input: { supplier_id: number; scope_type: string; scope_id: string; priority?: number; note?: string }) => Promise<PreferenceRow>;
-  onUpdatePreference: (id: string, input: { priority?: number; note?: string }) => Promise<PreferenceRow>;
-  onDeletePreference: (id: string) => Promise<void>;
-  // §8 MOQ Accumulation — sourcing-recommendation-playbook.md §8
-  onFetchReorderRequests: () => Promise<SupplierAccumulation[]>;
-  /**
-   * OUTCOME-INV-01: `originating_order_id` and `shown_treatment_key` are
-   * ATTRIBUTION PROVENANCE, both optional. They say which blocked order the
-   * merchant came from and what they were shown — never what was bought, and
-   * never anything about resolution. Generic sourcing sends neither.
-   */
-  onCreateReorderRequest: (input: {
-    lasyncro_variant_id: string;
-    supplier_id: number;
-    qty_requested: number;
-    source: 'alert' | 'manual';
-    originating_order_id?: string;
-    shown_treatment_key?: string;
-  }) => Promise<ReorderRequest>;
-  onDeleteReorderRequest: (id: string) => Promise<void>;
-  /** SRC-01b: overrideMoq is the operator's explicit under-MOQ decision — the
-   *  server rejects with 422 unless it is passed, and stamps it on the PO. */
-  onConvertReorderRequests: (supplierId: number, overrideMoq?: boolean) => Promise<{ po_id: string }>;
-  /** §8: set by page after convert survives refetch re-render — cleared by dismiss */
-  lastConvertedPoId?: string | null;
-  onDismissConvertedPo?: () => void;
+  onFetchPreferences?: () => Promise<PreferenceRow[]>;
+  onDeletePreference?: (id: string) => Promise<void>;
+  onFetchReorderRequests?: () => Promise<SupplierAccumulation[]>;
+  onDeleteReorderRequest?: (id: string) => Promise<void>;
+  /** `overrideMoq` is the merchant's explicit choice to order below the minimum. */
+  onConvertReorderRequests?: (supplierId: number, overrideMoq?: boolean) => Promise<{ po_id: string }>;
   /** Onboarding spotlights — resolved via useSpotlight() at page level */
   spotlights?: {
-    neverOrdered:   { isDismissed: boolean; dismiss: () => void };
-    alertTriggered: { isDismissed: boolean; dismiss: () => void };
-    accumulator:    { isDismissed: boolean; dismiss: () => void };
     poSendFlow:     { isDismissed: boolean; dismiss: () => void };
     /** GH-1109 residual: assignment vs claim/start onboarding in the Assign Receive dialog. */
     receiveDispatchAssignment?: { isDismissed: boolean; dismiss: () => void };
@@ -481,6 +332,8 @@ export type SuppliersPortalPageProps = {
   autoOpenReceivePoId?: string;
   /** Pre-filled line item from demand module handoff */
   prefilledLineItem?: { description: string; quantity_ordered: number; lasyncro_variant_id?: string };
+  /** The supplier chosen in the item panel. */
+  prefilledSupplierId?: number;
 };
 
 const STATUS_CONFIG: Record<PurchaseOrderStatus, {
@@ -614,7 +467,7 @@ function CreatePoDialog({
   /** Creates a WMS receive job for a shipped PO. Navigates operator to receive session. */
   onSearchVariants: (q: string) => Promise<VariantOption[]>;
   prefilledLineItem?: { description: string; quantity_ordered: number; lasyncro_variant_id?: string };
-  /** Sourcing (Thread C): pre-select the recommended supplier when opened from Sourcing. */
+  /** Pre-select the supplier chosen in the item panel. */
   prefilledSupplierId?: number;
 }) {
   const [supplierId, setSupplierId] = useState<string>(prefilledSupplierId ? String(prefilledSupplierId) : '');
@@ -726,7 +579,7 @@ function CreatePoDialog({
     if (isNewSupplier && !newSupplier.name.trim()) return setError('New supplier name is required.');
     const newSupplierMoq = parseOptionalSupplierInteger(newSupplier.moq);
     const newSupplierLeadTime = parseOptionalSupplierInteger(newSupplier.lead_time_days);
-    if (isNewSupplier && newSupplierMoq === null) return setError('MOQ must be a whole number.');
+    if (isNewSupplier && newSupplierMoq === null) return setError('Minimum order must be a whole number.');
     if (isNewSupplier && newSupplierLeadTime === null) return setError('Lead time must be a whole number of days.');
 
     // Validate line items. Quantities must be written as whole positive
@@ -899,7 +752,7 @@ function CreatePoDialog({
                 onChange={(e) => setNewSupplier((p) => ({ ...p, contact_email: e.target.value }))} />
               <TextField label="Phone" size="small" fullWidth value={newSupplier.contact_phone}
                 onChange={(e) => setNewSupplier((p) => ({ ...p, contact_phone: e.target.value }))} />
-                <TextField label="Min order qty (MOQ)" type="number" size="small" fullWidth value={newSupplier.moq}
+                <TextField label="Minimum order" type="number" size="small" fullWidth value={newSupplier.moq}
                 onChange={(e) => setNewSupplier((p) => ({ ...p, moq: e.target.value }))}
                 helperText="Units this supplier requires per order. Leave blank for no minimum." />
               <TextField label="Lead time (days)" type="number" size="small" fullWidth value={newSupplier.lead_time_days}
@@ -1357,7 +1210,9 @@ function isAmbiguousReceiveFailure(err: unknown): boolean {
 
 /** WS-UX-01 S2 — HTTP 409 (or the app wrapper's 409 recovery): concurrent Receive activity. */
 function isReceiveConflict(err: unknown): boolean {
-  const e = err as { status?: number; response?: { status?: number } } | null;
+  const e = err as { status?: number; response?: { status?: number; data?: { code?: unknown } } } | null;
+  // The chosen person has no seat: the PO did not change, so another person can be chosen at once.
+  if (e?.response?.data?.code === 'ASSIGNEE_SEAT_REQUIRED') return false;
   return e?.status === 409 || e?.response?.status === 409;
 }
 
@@ -1704,9 +1559,11 @@ function PoDetail({
   onClaimReceiveJob,
   autoOpenReceive = false,
   receiveDispatchAssignmentSpotlight,
+  onOpenItem,
   narrow = false,
 }: {
   po: PurchaseOrder;
+  onOpenItem?: (variantId: string) => void;
   onFetchLineItems: (poId: string) => Promise<PoLineItem[]>;
   onUpdatePoStatus: (poId: string, status: PurchaseOrderStatus, actualDeliveryDate?: string) => Promise<void>;
   onCreateReceiveJob: (
@@ -2485,8 +2342,21 @@ function PoDetail({
                           </Box>
                         )}
                         <Box sx={{ minWidth: 0 }}>
-                          <Typography variant="body2" fontWeight={500} sx={{ fontSize: 13.5, lineHeight: 1.3 }}>{productVariantName(item)}</Typography>
+                          <Typography variant="body2" fontWeight={500} sx={{ fontSize: 13.5, lineHeight: 1.3 }}>
+                            {onOpenItem && item.lasyncro_variant_id ? (
+                              <Box component="button" type="button" onClick={() => onOpenItem(item.lasyncro_variant_id!)}
+                                sx={{ p: 0, border: 0, bgcolor: 'transparent', font: 'inherit', color: 'var(--accent-text)', cursor: 'pointer', textAlign: 'left',
+                                  '@media (pointer: coarse)': { minHeight: 44 } }}>
+                                {productVariantName(item)}
+                              </Box>
+                            ) : productVariantName(item)}
+                          </Typography>
                           {item.sku && <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace', lineHeight: 1.3, display: 'block' }}>{item.sku}</Typography>}
+                          {isOpenPo && waitingOrdersLine(item) && (
+                            <Typography variant="caption" sx={{ color: 'var(--ink-3)', lineHeight: 1.3, display: 'block', overflowWrap: 'anywhere' }}>
+                              {waitingOrdersLine(item)}
+                            </Typography>
+                          )}
                         </Box>
                       </Box>
                     </TableCell>
@@ -2496,6 +2366,11 @@ function PoDetail({
                       {countingStarted || Number(item.quantity_received) > 0
                         ? item.quantity_received
                         : '—'}
+                      {po.status === 'partially_received' && unitsToCome(item.quantity_pending_delivery, item.quantity_ordered, item.quantity_received) > 0 && (
+                        <Typography variant="caption" component="div" sx={{ color: 'var(--ink-3)', lineHeight: 1.3, whiteSpace: 'nowrap' }}>
+                          {unitsToCome(item.quantity_pending_delivery, item.quantity_ordered, item.quantity_received)} to come
+                        </Typography>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -2951,7 +2826,8 @@ function SupplierFormDialog({ open, mode, initial, onClose, onSubmit }: {
         contact_name: form.contact_name.trim() || undefined,
         contact_email: form.contact_email.trim() || undefined,
         contact_phone: form.contact_phone.trim() || undefined,
-        moq: form.moq.trim() ? Number(form.moq) : undefined,
+        // PATCH treats an omitted minimum as unchanged. Clear only a saved value.
+        moq: form.moq.trim() ? Number(form.moq) : initial?.moq != null ? null : undefined,
         lead_time_days: form.lead_time_days.trim() ? Number(form.lead_time_days) : undefined,
       });
       onClose();
@@ -2993,7 +2869,7 @@ function SupplierFormDialog({ open, mode, initial, onClose, onSubmit }: {
           onChange={(e) => setForm((p) => ({ ...p, contact_email: e.target.value }))} />
         <TextField label="Phone" size="small" fullWidth value={form.contact_phone}
           onChange={(e) => setForm((p) => ({ ...p, contact_phone: e.target.value }))} />
-        <TextField label="Min order qty (MOQ)" type="number" size="small" fullWidth value={form.moq}
+        <TextField label="Minimum order" type="number" size="small" fullWidth value={form.moq}
           onChange={(e) => setForm((p) => ({ ...p, moq: e.target.value }))}
           helperText="Units this supplier requires per order. Leave blank for no minimum." />
         <TextField label="Lead time (days)" type="number" size="small" fullWidth value={form.lead_time_days}
@@ -3033,7 +2909,7 @@ export function resolvePoLifecycleSteps(po: PurchaseOrder): PoLifecycleStep[] {
       { label: 'Arrived', when: '—', state: 'stopped' },
     ];
   }
-  const stage = po.status === 'draft' ? 0 : poListGroupOf(po) === 'on_the_way' ? 1 : 2;
+  const stage = po.status === 'draft' ? 0 : !isPoReceivable(po) && poListGroupOf(po) === 'on_the_way' ? 1 : 2;
   const terminal = po.status === 'received';
   const due = shortDate(po.expected_delivery_date);
   const arrived = shortDate(po.actual_delivery_date);
@@ -3153,11 +3029,16 @@ const PO_LIST_GROUPS: Array<{ key: PoListGroupKey; label: string }> = [
 ];
 
 function poListGroupOf(po: PurchaseOrder): PoListGroupKey | null {
-  if (po.status === 'shipped' || po.status === 'partially_received') return 'arrived';
-  if (po.status === 'ordered' || po.status === 'confirmed' || po.status === 'in_production') return 'on_the_way';
+  if (po.status === 'shipped') return 'arrived';
+  // INV-04A — a part-received PO still has stock to come, as in Stock. Its steps
+  // and receive actions stay those of an arrived delivery (isPoReceivable).
+  if (['ordered', 'confirmed', 'in_production', 'partially_received'].includes(po.status)) return 'on_the_way';
   if (po.status === 'draft') return 'draft';
   return null;
 }
+
+/** A delivery is here to be received, in full or for the rest. */
+const isPoReceivable = (po: PurchaseOrder) => po.status === 'shipped' || po.status === 'partially_received';
 
 /** WS-UX-01 S4 — canonical PO lifecycle label (never the Receive job state). */
 function poStatusLabel(po: PurchaseOrder): string {
@@ -3185,10 +3066,9 @@ export type PoRowLabels = {
 export function resolvePoRowLabels(po: PurchaseOrder, currentUserId: number | null): PoRowLabels {
   const status = poStatusLabel(po);
   const overdue = isPoOverdue(po);
-  const group = poListGroupOf(po);
   const assignee = poAssigneeLabel(po);
   let assignment: PoRowLabels['assignment'];
-  if (group === 'arrived') {
+  if (isPoReceivable(po)) {
     const action = resolveReceiveAction(po, currentUserId);
     if (hasStartedReceive(po)) assignment = { label: assignee ? `Receiving: ${assignee}` : 'Receiving', tone: 'accent' };
     else if (action === 'assign') assignment = { label: 'Not assigned', tone: 'accent' };
@@ -3216,7 +3096,10 @@ function PoListRow({ po, selected, disabled, currentUserId, onSelect }: {
   const dot = group === 'arrived' ? 'var(--accent)' : group === 'on_the_way' ? 'var(--ink-3)' : 'var(--ink-4)';
   const toneColor = { accent: 'var(--accent-text)', ink: 'var(--ink-2)', muted: 'var(--ink-3)' }[labels.assignment.tone];
   const due = formatShortDate(po.expected_delivery_date)?.replace(/ \d{4}$/, '');
-  const identity = `${po.supplier_name} · ${formatPoDisplay(po)} · ${labels.status} · ${labels.assignment.label}`;
+  const units = po.status === 'partially_received'
+    ? `${Number(po.total_units_received) || 0} received · ${unitsToCome(po.total_units_pending_delivery, po.total_units_ordered, po.total_units_received)} to come`
+    : plural(Number(po.total_units_ordered) || 0, 'unit');
+  const identity = `${po.supplier_name} · ${formatPoDisplay(po)} · ${po.status === 'partially_received' ? `${units} · ` : ''}${labels.status} · ${labels.assignment.label}`;
   // WS-UX-01 S4 — the app's MUI Tooltip (as in WarehouseGrid BinCell) shows
   // the full identity of a truncated row. The span keeps it working while the
   // row is disabled by a claim hold.
@@ -3264,7 +3147,7 @@ function PoListRow({ po, selected, disabled, currentUserId, onSelect }: {
           </Box>
           <Box component="span" />
           <Box component="span" sx={{ fontSize: 12, lineHeight: 1.2, color: 'var(--ink-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {formatPoDisplay(po)} · {plural(Number(po.total_units_ordered) || 0, 'unit')}
+            {formatPoDisplay(po)} · {units}
           </Box>
           <Box
             component="span"
@@ -3308,7 +3191,7 @@ export function poMatchesFilters(
   }
   switch (filters.assignment) {
     case 'unassigned':
-      return poListGroupOf(po) === 'arrived' && resolveReceiveAction(po, currentUserId) === 'assign';
+      return isPoReceivable(po) && resolveReceiveAction(po, currentUserId) === 'assign';
     case 'mine':
       return po.receive_job_id != null && currentUserId != null && po.receive_assigned_operator_id === currentUserId;
     case 'others':
@@ -3387,6 +3270,8 @@ const THIN_SCROLL_SX = {
   '&::-webkit-scrollbar-track': { background: 'transparent' },
 } as const;
 
+const clearPlanned = (params: URLSearchParams) => { params.delete('planned'); params.delete('plan'); };
+
 function PurchasingPosView({
   data, isLoading, isError, onRefresh,
   onFetchLineItems, onUpdatePoStatus, onCreatePo,
@@ -3395,10 +3280,13 @@ function PurchasingPosView({
   teamAssignableOperators = [], currentUserId = null,
   receiveAssigneesStatus = 'ready', onRetryReceiveAssignees,
   canManageReceiveAssignment = false, onReconcilePurchaseOrders,
-  onFetchReceiveJob, onClaimReceiveJob,
+  onFetchReceiveJob, onClaimReceiveJob, onOpenItem,
+  onFetchReorderRequests, onDeleteReorderRequest, onConvertReorderRequests, prefilledSupplierId,
   spotlights,
 }: SuppliersPortalPageProps) {
   const [createPoOpen, setCreatePoOpen] = useState(autoOpenCreatePo);
+  // INV-02: Order from the item panel can arrive while this page is already open.
+  useEffect(() => { if (autoOpenCreatePo) setCreatePoOpen(true); }, [autoOpenCreatePo]);
   const [searchParams, setSearchParams] = useSearchParams();
   // WS-UX-01 S4 D1 — a Start receiving claim in flight holds the selection.
   const [claimHoldPoId, setClaimHoldPoId] = useState<string | null>(null);
@@ -3424,6 +3312,14 @@ function PurchasingPosView({
 
   const allPos = data?.purchase_orders ?? [];
   const suppliers = data?.suppliers ?? [];
+  // INV-04B — planned orders: null until read, and never read without the plan.
+  const [plans, setPlans] = useState<SupplierAccumulation[] | null>(null);
+  const [plansFailed, setPlansFailed] = useState(false);
+  const readPlans = useCallback(async () => {
+    if (!onFetchReorderRequests) { setPlans([]); return; }
+    try { setPlans(await onFetchReorderRequests()); setPlansFailed(false); } catch { setPlansFailed(true); }
+  }, [onFetchReorderRequests]);
+  useEffect(() => { void readPlans(); }, [readPlans]);
   const openPos = allPos.filter((po) => OPEN_STATUSES.includes(po.status));
   const closedPos = allPos.filter((po) => !OPEN_STATUSES.includes(po.status));
   const groups = PO_LIST_GROUPS.map((group) => ({
@@ -3470,21 +3366,32 @@ function PurchasingPosView({
   const deepLinkPoId = autoOpenReceivePoId && knownPoIds.has(autoOpenReceivePoId) ? autoOpenReceivePoId : null;
   const requestedPoId = deepLinkPoId ?? (poParam && knownPoIds.has(poParam) ? poParam : null);
   const defaultPoId = groups.find((group) => group.pos.length > 0)?.pos[0]?.id ?? null;
-  const selectedPoId = claimHoldPoId ?? requestedPoId ?? (narrow ? null : defaultPoId);
+  // INV-04B — ?planned=<supplier id>, or ?plan=<item> from a stock action. A PO wins.
+  const plannedParam = searchParams.get('planned');
+  const planItem = searchParams.get('plan');
+  const requestedPlan = claimHoldPoId || requestedPoId ? null
+    : plans?.find((plan) => String(plan.supplier_id) === plannedParam)
+      ?? (planItem ? plans?.find((plan) => plan.requests.some((r) => r.lasyncro_variant_id === planItem)) : null) ?? null;
+  const selectedPoId = claimHoldPoId ?? requestedPoId ?? (requestedPlan || narrow ? null : defaultPoId);
+  const selectedPlan = requestedPlan ?? (selectedPoId || narrow ? null : plans?.[0] ?? null);
   if (layoutKnown && selectedPoId) mountedPoIdsRef.current.add(selectedPoId);
   const selectedPo = allPos.find((po) => po.id === selectedPoId) ?? null;
   const selectedView: PoListView | null = selectedPo ? (OPEN_STATUSES.includes(selectedPo.status) ? 'open' : 'closed') : null;
   if (selectedPoId && selectedView) lastSelectedRef.current[selectedView] = selectedPoId;
   // S5-B: in the narrow list pane, ?view=open|closed carries the list view.
   const viewParam: PoListView = searchParams.get('view') === 'closed' ? 'closed' : 'open';
-  const pane: 'list' | 'detail' | null = narrow ? (selectedPoId ? 'detail' : 'list') : null;
+  const pane: 'list' | 'detail' | null = narrow ? (selectedPoId || selectedPlan ? 'detail' : 'list') : null;
   const listView: PoListView = pane === 'list' ? viewParam : (emptyView ?? selectedView ?? 'open');
   // A PO from the other view is never shown as the active detail.
   const displayedPoId = selectedView === listView ? selectedPoId : null;
   const displayedPo = displayedPoId != null ? selectedPo : null;
+  const displayedPlan = listView === 'open' && displayedPoId == null ? selectedPlan : null;
+  const visiblePlans = listView === 'open' && statusFilter === 'all' && assignmentFilter === 'any'
+    ? (plans ?? []).filter((plan) => plannedMatches(plan, search)) : [];
 
   // Any selection change (click, Back/Forward, deep link) ends an empty view.
-  useEffect(() => { setEmptyView(null); }, [selectedPoId]);
+  const selectedPlanId = selectedPlan?.supplier_id ?? null;
+  useEffect(() => { setEmptyView(null); }, [selectedPoId, selectedPlanId]);
 
   const visibleGroups = listView === 'open' ? visibleOpenGroups : visibleClosedGroups;
   const visibleCount = listView === 'open' ? visibleOpenCount : visibleClosedCount;
@@ -3507,6 +3414,7 @@ function PurchasingPosView({
     if (pane === 'list') {
       updateParams((params) => {
         params.set('view', view);
+        clearPlanned(params);
         params.delete('po');
         params.delete('action');
         params.delete('poId');
@@ -3542,11 +3450,35 @@ function PurchasingPosView({
     if (claimHoldPoId) return;
     updateParams((params) => {
       params.set('po', poId);
+      clearPlanned(params);
       params.delete('action');
       params.delete('poId');
       params.delete('view');
     }, false);
   }, [claimHoldPoId, updateParams]);
+
+  const handleSelectPlan = (supplierId: number) => {
+    if (claimHoldPoId) return;
+    setEmptyView(null);
+    updateParams((params) => {
+      for (const key of ['po', 'plan', 'action', 'poId', 'view']) params.delete(key);
+      params.set('planned', String(supplierId));
+    }, false);
+  };
+
+  // The new draft is not in the list on screen until it has been read again.
+  const newDraftRef = useRef<string | null>(null);
+  const handleCreateDraft = async (supplierId: number, belowMinimum: boolean) => {
+    const { po_id } = await onConvertReorderRequests!(supplierId, belowMinimum);
+    newDraftRef.current = String(po_id);
+    await onReconcilePurchaseOrders?.().catch(() => { onRefresh(); });
+    updateParams((params) => { clearPlanned(params); params.delete('view'); params.set('po', String(po_id)); }, false);
+    await readPlans();
+  };
+  const handleRemovePlanned = async (requestId: string) => {
+    await onDeleteReorderRequest!(requestId);
+    await readPlans();
+  };
 
   /**
    * S5-B — narrow detail → list: a new history entry without po/action/poId,
@@ -3557,6 +3489,7 @@ function PurchasingPosView({
     if (claimHoldPoId) return;
     const view = selectedView ?? 'open';
     updateParams((params) => {
+      clearPlanned(params);
       params.delete('po');
       params.delete('action');
       params.delete('poId');
@@ -3565,17 +3498,18 @@ function PurchasingPosView({
   };
 
   // S5-B — on a narrow pane switch, bring the workspace top into view and
-  // move focus to the new pane's anchor (Back to POs, or the PO just left).
-  const previousPaneRef = useRef<{ pane: typeof pane; poId: string | null }>({ pane, poId: selectedPoId });
+  // move focus to the new pane's anchor (Back to purchase orders, or the PO just left).
+  const selectedRow = selectedPoId ? `po-row-${selectedPoId}` : selectedPlanId != null ? `planned-row-${selectedPlanId}` : null;
+  const previousPaneRef = useRef<{ pane: typeof pane; row: string | null }>({ pane, row: selectedRow });
   const backButtonRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     const previous = previousPaneRef.current;
-    previousPaneRef.current = { pane, poId: selectedPoId };
+    previousPaneRef.current = { pane, row: selectedRow };
     if (pane == null || previous.pane == null || previous.pane === pane) return;
     workspaceRef.current?.scrollIntoView?.({ block: 'start' });
     if (pane === 'detail') backButtonRef.current?.focus();
-    else if (previous.poId) workspaceRef.current?.querySelector<HTMLElement>(`[data-testid="po-row-${previous.poId}"]`)?.focus();
-  }, [pane, selectedPoId]);
+    else if (previous.row) workspaceRef.current?.querySelector<HTMLElement>(`[data-testid="${previous.row}"]`)?.focus();
+  }, [pane, selectedRow]);
 
   /** D3 — after the deep link ran its D5 decision, normalize to ?po=X (replace). */
   const handleDeepLinkHandled = useCallback((poId: string) => {
@@ -3607,9 +3541,13 @@ function PurchasingPosView({
       }
       return;
     }
-    if (poParam && !knownPoIds.has(poParam)) {
+    if (poParam && !knownPoIds.has(poParam) && poParam !== newDraftRef.current) {
       updateParams((params) => params.delete('po'), true);
     }
+    if (poParam && poParam === newDraftRef.current && knownPoIds.has(poParam)) newDraftRef.current = null;
+    // A plan that is gone, or that this shop's plan does not show. While a new
+    // draft is opening, its address must not be overwritten by this one.
+    if (plans && !newDraftRef.current && !requestedPoId && !requestedPlan && (plannedParam || planItem)) updateParams(clearPlanned, true);
   });
 
   const handlePoCreated = () => {
@@ -3659,7 +3597,7 @@ function PurchasingPosView({
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
         <Box>
           <Typography sx={{ fontSize: 22, fontWeight: 500, color: 'var(--ink)', lineHeight: 1.2 }}>
-            {listView === 'closed' ? 'Closed POs' : 'Open POs'}
+            {listView === 'closed' ? 'Closed purchase orders' : 'Purchase orders'}
           </Typography>
           {/* WS-UX-01 S4 — counts describe the active view. */}
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
@@ -3674,7 +3612,7 @@ function PurchasingPosView({
           variant="contained"
           startIcon={<Plus size={16} />}
           onClick={() => setCreatePoOpen(true)}
-          sx={{ bgcolor: 'var(--accent)', color: 'var(--accent-ink)', '&:hover': { bgcolor: 'var(--accent)', opacity: 0.88 } }}
+          sx={{ minHeight: 44, bgcolor: 'var(--accent)', color: 'var(--accent-ink)', '&:hover': { bgcolor: 'var(--accent)', opacity: 0.88 } }}
         >
           New PO
         </Button>
@@ -3688,7 +3626,7 @@ function PurchasingPosView({
         </Alert>
       )}
 
-      {loaded && allPos.length === 0 && (
+      {loaded && allPos.length === 0 && !plans?.length && !plansFailed && !((plannedParam || planItem) && plans === null) && (
         <Paper variant="outlined" sx={{ textAlign: 'center', py: 6, borderRadius: 2, borderStyle: 'dashed' }}>
           <Truck size={36} style={{ opacity: 0.3 }} />
           <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
@@ -3707,7 +3645,7 @@ function PurchasingPosView({
 
       {/* WS-UX-01 S4 — PO list beside the selected PO (D5: one column below ~1100px).
           S5-B — below 880px of workspace: one pane, list OR detail. */}
-      {loaded && allPos.length > 0 && layoutKnown && (
+      {loaded && (allPos.length > 0 || Boolean(plans?.length) || plansFailed) && layoutKnown && (
         <Box
           sx={narrow ? { display: 'grid', gap: '12px', gridTemplateColumns: 'minmax(0, 1fr)' } : {
             display: 'grid',
@@ -3861,7 +3799,7 @@ function PurchasingPosView({
                 '@media (max-width: 1099.98px)': { maxHeight: narrow ? 'none' : 480 },
               }}
             >
-              {visibleCount === 0 && (
+              {visibleCount === 0 && visiblePlans.length === 0 && (
                 filtersActive ? (
                   <Box sx={{ px: 3, py: 3, display: 'grid', gap: 1, justifyItems: 'start' }}>
                     <Typography variant="body2" color="text.secondary">
@@ -3900,6 +3838,25 @@ function PurchasingPosView({
                   {group.pos.map(renderRow)}
                 </Box>
               ))}
+              {/* INV-04B — last, and not part of the Open count: nothing is ordered yet. */}
+              {visiblePlans.length > 0 && (
+                <Box role="group" aria-label="Planned" sx={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', px: '22px', pt: '12px', pb: '6px', fontSize: 11, fontWeight: 500,
+                    lineHeight: 1, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-3)' }}>
+                    <span>Planned</span>
+                    <span>{visiblePlans.length}</span>
+                  </Box>
+                  {visiblePlans.map((plan) => (
+                    <PlannedOrderRow key={plan.supplier_id} plan={plan} selected={plan.supplier_id === displayedPlan?.supplier_id}
+                      disabled={claimHoldPoId != null} onSelect={handleSelectPlan} />
+                  ))}
+                </Box>
+              )}
+              {plansFailed && listView === 'open' && (
+                <Box role="alert" sx={{ px: 3, py: 1, fontSize: 13 }}>
+                  Planned orders could not be loaded. <Button onClick={() => void readPlans()} sx={{ minHeight: 44, textTransform: 'none' }}>Try again</Button>
+                </Box>
+              )}
             </Box>
           </Box>
 
@@ -3916,7 +3873,7 @@ function PurchasingPosView({
                   aria-describedby={claimHoldPoId != null ? 'po-back-held' : undefined}
                   sx={{ minHeight: 44, px: 1, ml: -1, textTransform: 'none', fontSize: 14, color: 'var(--ink-2)' }}
                 >
-                  Back to POs
+                  Back to purchase orders
                 </Button>
                 {claimHoldPoId != null && (
                   <Typography id="po-back-held" variant="caption" color="text.secondary">
@@ -3925,7 +3882,9 @@ function PurchasingPosView({
                 )}
               </Box>
             )}
-            {displayedPoId == null && (
+            {displayedPlan && <PlannedOrderDetail key={displayedPlan.supplier_id} plan={displayedPlan} narrow={narrow}
+              onCreateDraft={handleCreateDraft} onRemove={handleRemovePlanned} onOpenItem={onOpenItem} />}
+            {displayedPoId == null && !displayedPlan && (
               <Box sx={{ border: '1px dashed var(--rule)', borderRadius: '14px', p: 4, textAlign: 'center', color: 'var(--ink-3)' }}>
                 <Typography variant="body2">
                   {viewTotal === 0
@@ -3943,6 +3902,7 @@ function PurchasingPosView({
                 onStartClaimChange={handleStartClaimChange}
                 onDeepLinkHandled={handleDeepLinkHandled}
                 onFetchLineItems={onFetchLineItems}
+                onOpenItem={onOpenItem}
                 onUpdatePoStatus={onUpdatePoStatus}
                 onCreateReceiveJob={onCreateReceiveJob}
                 onReassignReceiveJob={onReassignReceiveJob}
@@ -3968,6 +3928,7 @@ function PurchasingPosView({
         open={createPoOpen}
         suppliers={suppliers}
         prefilledLineItem={prefilledLineItem}
+        prefilledSupplierId={prefilledSupplierId}
         onClose={handlePoCreated}
         onCreatePo={onCreatePo}
         onSearchVariants={onSearchVariants}
@@ -3979,14 +3940,15 @@ function PurchasingPosView({
 type SupplierFilter = 'all' | 'open' | 'moq' | 'lead';
 type SupplierSort = 'default' | 'name' | 'open';
 const SUPPLIER_FILTERS: Array<[SupplierFilter, string]> = [
-  ['all', 'All'], ['open', 'Open POs'], ['moq', 'Missing MOQ'], ['lead', 'Missing lead time'],
+  ['all', 'All'], ['open', 'Open purchase orders'], ['moq', 'Missing minimum'], ['lead', 'Missing lead time'],
 ];
 const SUPPLIER_SORTS: Array<[SupplierSort, string]> = [
-  ['default', 'Default'], ['name', 'Name'], ['open', 'Open PO count'],
+  ['default', 'Default'], ['name', 'Name'], ['open', 'Open purchase order count'],
 ];
 
 function PurchasingSuppliersView({
   data, isLoading, isError, onUpdateSupplier, onCreateSupplier, onDeleteSupplier,
+  onFetchPreferences, onDeletePreference,
 }: SuppliersPortalPageProps) {
   const [params, setParams] = useSearchParams();
   const [supplierFormOpen, setSupplierFormOpen] = useState(false);
@@ -4073,7 +4035,7 @@ function PurchasingSuppliersView({
   const edit = () => { if (selected) { setEditingSupplier(selected); setSupplierFormOpen(true); } };
   const removeSupplierButton = selected && (<Button variant="outlined" color="error" disabled={deleting} sx={{ textTransform: 'none', color: 'var(--critical-text)', borderColor: 'var(--rule)', '&:hover': { borderColor: 'var(--critical-border)', bgcolor: 'transparent' } }} onClick={async () => {
                   const target = selected;
-                  if (!window.confirm(`Remove ${target.name}? Past purchase orders are kept; the supplier is hidden from new POs.`)) return;
+                  if (!window.confirm(`Remove ${target.name}? Past purchase orders are kept; the supplier is hidden from new purchase orders.`)) return;
                   setDeleting(true); setDeleteError(null);
                   try {
                     await onDeleteSupplier(target.id);
@@ -4130,9 +4092,9 @@ function PurchasingSuppliersView({
                     bgcolor: selected?.id === s.id ? 'var(--accent-ghost)' : 'transparent', boxShadow: selected?.id === s.id ? 'inset 0 0 0 1px var(--accent-border)' : 'none',
                     '&:hover': selected?.id === s.id ? {} : { bgcolor: 'var(--bg-2)' }, '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '-2px' } }}>
                   <Box component="span" sx={{ fontSize: 13.5, fontWeight: 500, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</Box>
-                  <Box component="span" sx={{ fontSize: 12, color: 'var(--ink-2)' }}>{Number(s.open_po_count)} open {Number(s.open_po_count) === 1 ? 'PO' : 'POs'}</Box>
+                  <Box component="span" sx={{ fontSize: 12, color: 'var(--ink-2)' }}>{Number(s.open_po_count)} open {Number(s.open_po_count) === 1 ? 'purchase order' : 'purchase orders'}</Box>
                   <Box component="span" sx={{ fontSize: 12, color: 'var(--ink-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.contact_name || s.contact_email || s.contact_phone || 'No contact details'}</Box>
-                  <Box component="span" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>{Number(s.total_pos)} received {Number(s.total_pos) === 1 ? 'PO' : 'POs'}</Box>
+                  <Box component="span" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>{Number(s.total_pos)} received {Number(s.total_pos) === 1 ? 'purchase order' : 'purchase orders'}</Box>
                 </Box>
               </Tooltip>)}
             </Box>
@@ -4162,16 +4124,20 @@ function PurchasingSuppliersView({
                 <Divider sx={{ my: 2 }} />
                 <Box component="section" aria-labelledby="supplier-terms-heading" sx={{ display: 'grid', gap: 1 }}>
                   <Typography id="supplier-terms-heading" component="h3" sx={{ fontSize: 11, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-3)' }}>Purchasing terms</Typography>
-                  <Typography variant="body2">MOQ: {selected.moq != null ? `${selected.moq} units` : '—'}</Typography>
+                  <Typography variant="body2">Minimum order: {selected.moq != null ? `${selected.moq} units` : '—'}</Typography>
                   {selected.moq == null && <Button onClick={edit} sx={{ justifySelf: 'start', textTransform: 'none' }}>Set minimum order →</Button>}
                   <Typography variant="body2">Lead time: {selected.lead_time_days != null ? plural(selected.lead_time_days, 'day') : '—'}</Typography>
                   {selected.lead_time_days == null && <Button onClick={edit} sx={{ justifySelf: 'start', textTransform: 'none' }}>Set delivery time →</Button>}
                 </Box>
                 <Divider sx={{ my: 2 }} />
+                {onFetchPreferences && onDeletePreference && <>
+                  <PreferredFor supplierId={selected.id} onFetch={onFetchPreferences} onDelete={onDeletePreference} />
+                  <Divider sx={{ my: 2 }} />
+                </>}
                 <Box component="section" aria-labelledby="supplier-performance-heading" sx={{ display: 'grid', gap: 1 }}>
                   <Typography id="supplier-performance-heading" component="h3" sx={{ fontSize: 11, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-3)' }}>Supplier performance</Typography>
-                  <Typography variant="body2">Open POs: {selected.open_po_count}</Typography>
-                  <Typography variant="body2">Received POs: {selected.total_pos}</Typography>
+                  <Typography variant="body2">Open purchase orders: {selected.open_po_count}</Typography>
+                  <Typography variant="body2">Received purchase orders: {selected.total_pos}</Typography>
                   <Typography variant="body2">Defect rate: {selected.defect_rate != null ? `${selected.defect_rate}%` : '—'}</Typography>
                 </Box>
               </Box>
@@ -4209,7 +4175,7 @@ function PurchasingSuppliersView({
 // ─────────────────────────────────────────────
 // ASSIGN SUPPLIER DIALOG (§7.6 ISS-SR-03)
 // ─────────────────────────────────────────────
-type AssignSupplierTarget = {
+export type AssignSupplierTarget = {
   lasyncro_variant_id: string;
   title: string;
   sku: string | null;
@@ -4217,7 +4183,7 @@ type AssignSupplierTarget = {
   product_type: string | null;
 };
 
-function AssignSupplierDialog({
+export function AssignSupplierDialog({
   open, target, suppliers, onClose, onSubmit,
 }: {
   open: boolean;
@@ -4299,7 +4265,7 @@ function AssignSupplierDialog({
         <Box>
           <Typography variant="caption" fontWeight={700} color="text.secondary" sx={{ display: 'block', mb: 0.75 }}>PRIORITY</Typography>
           <Box sx={{ display: 'flex', gap: 1 }}>
-            {([{ v: 1, label: 'Primary' }, { v: 2, label: 'Backup' }] as { v: 1 | 2; label: string }[]).map(({ v, label }) => (
+            {([{ v: 1, label: 'First choice' }, { v: 2, label: 'Backup' }] as { v: 1 | 2; label: string }[]).map(({ v, label }) => (
               <Box key={v} onClick={() => setPriority(v)}
                 sx={{ flex: 1, textAlign: 'center', px: 1.5, py: 1, borderRadius: 1.5, border: '1px solid', borderColor: priority === v ? 'var(--accent)' : 'divider', cursor: 'pointer', bgcolor: priority === v ? 'var(--accent-ghost)' : 'transparent', transition: 'all 0.15s' }}>
                 <Typography variant="body2" fontWeight={priority === v ? 600 : 400}>{label}</Typography>
@@ -4323,1724 +4289,8 @@ function AssignSupplierDialog({
   );
 };
 
-/**
- * SRC-01b — PO readiness gates in the accumulator UI
- *
- * `gates` and `po_ready` come from the server (SRC-01a) and are never
- * recomputed here — the UI reflects backend truth so the two cannot drift.
- *   HARD (lead_time_set, all_lines_have_sku) → button disabled + named reason
- *   SOFT (moq_met)                           → enabled, routed via confirm
- * Convert re-checks every gate server-side; this is affordance, not security.
- * Gate rejections render inline per supplier group (convertErrors) rather than
- * being swallowed by the old catch-free handler.
- */
-function PurchasingSourcingView({
-  data,
-  onCreatePo,
-  onSearchVariants,
-  onFetchSourcingRecommendations,
-  onFetchSourcingWorklist,
-  onFetchPreferences,
-  onCreatePreference,
-  onDeletePreference,
-  onFetchReorderRequests,
-  onCreateReorderRequest,
-  onDeleteReorderRequest,
-  onConvertReorderRequests,
-  lastConvertedPoId,
-  onDismissConvertedPo,
-  spotlights,
-}: SuppliersPortalPageProps) {
-  const neverOrdered = data?.never_ordered ?? [];
-  const neverOrderedCount = data?.never_ordered_count ?? 0;
-  const suppliers = data?.suppliers ?? [];
-
-  const [searchParams] = useSearchParams();
-  const sourcingNavigate = useNavigate();
-  const triggerVariantId = searchParams.get('variantId');
-  /**
-   * OUTCOME-INV-01: the inventory treatment the merchant was looking at in
-   * Order Detail when they followed the CTA. ADVISORY PROVENANCE ONLY — the
-   * server never uses it for authorization, constraint lookup, ranking or
-   * outcome, and normalizes anything it does not recognise to null.
-   */
-  const triggerTreatmentKey = searchParams.get('treatmentKey');
-  // §8: needed qty from alert deep-link — used for "Add to queue" pre-fill
-  // SRC-03: was Number(searchParams.get('needed') ?? 1) || 1 — but nothing in
-  // the codebase ever set `?needed=`, so every queued request was 1 unit and
-  // the MOQ accumulator could never fill. Now derived server-side, prefilled
-  // into an editable field so the operator can override with what they know.
-  const [shortfall, setShortfall] = useState<number>(0);
-  const [shortfallBasis, setShortfallBasis] = useState<{ demand: number; available: number } | null>(null);
-  const [queueQty, setQueueQty] = useState<number>(0);
-  // SRC-12: which number the operator is looking at, so a fallback is never
-  // mistaken for a forecast.
-  const [quantityBasis, setQuantityBasis] = useState<SourcingResult['quantity_basis']>('reactive');
-  const [prefillQty, setPrefillQty] = useState<number>(0);
-  const [planningContext, setPlanningContext] = useState<SourcingResult['planning_context']>(null);
-
-  const [activeVariantId, setActiveVariantId] = useState<string | null>(triggerVariantId);
-  /**
-   * SOURCING-UX-COGNITIVE-01 Slice 2 correction: activeVariantId previously
-   * only ever took its INITIAL value from triggerVariantId (useState's
-   * initializer runs once). The Unified Sourcing Worklist's Review action
-   * navigates within this same component instance
-   * (?variantId=<canonical>), which changes triggerVariantId on the next
-   * render but never re-synced activeVariantId — so Level 1 -> Level 2
-   * silently did nothing. Kept as a separate state (not derived directly
-   * from triggerVariantId) because nothing else in this component may ever
-   * need to diverge from the URL, but the effect keeps it authoritative.
-   */
-  useEffect(() => {
-    setActiveVariantId(triggerVariantId);
-  }, [triggerVariantId]);
-  const [recommendations, setRecommendations] = useState<SourcingRecommendation[]>([]);
-  const [isLoadingRecs, setIsLoadingRecs] = useState(false);
-
-  /** Slice 1A: the targeted payload for activeVariantId, or null. */
-  const [targeted, setTargeted] = useState<SourcingResult | null>(null);
-  /**
-   * Three targeted outcomes that must never render together:
-   *
-   *   'ok'        → a real result (which may legitimately have no suppliers)
-   *   'not_found' → 404; the deep link points at a variant this tenant
-   *                 does not own
-   *   'error'     → 5xx/network; we do not know, and must not guess
-   *
-   * Held as one value rather than parallel booleans precisely because they are
-   * mutually exclusive: a 404 previously set nothing while ALSO clearing
-   * recommendations, which satisfied the legacy "no supplier history" gate and
-   * told the merchant something false about their own catalogue.
-   */
-  const [targetFetchState, setTargetFetchState] =
-    useState<'ok' | 'not_found' | 'error'>('ok');
-  /**
-   * SRC-ACT-UI-05: bumping this re-reads the SAME target without touching the
-   * URL, so assigning a supplier does not cost the merchant their place —
-   * variantId and orderId both survive.
-   */
-  const [targetRefreshKey, setTargetRefreshKey] = useState(0);
-  /**
-   * "Review queue →" continues on THIS surface. The pending reorders area is
-   * already here; sending the merchant to a new route to look at something
-   * three sections down would be navigation for its own sake.
-   */
-  const pendingReordersRef = useRef<HTMLDivElement>(null);
-
-  const [preferences, setPreferences] = useState<PreferenceRow[]>([]);
-  const [isLoadingPrefs, setIsLoadingPrefs] = useState(false);
-
-  // §8 reorder accumulator state
-  const [reorderRequests, setReorderRequests] = useState<SupplierAccumulation[]>([]);
-  const [convertingSupplierIds, setConvertingSupplierIds] = useState<Set<number>>(new Set());
-  // SRC-01b: gate failures must be visible, never a silent no-op click.
-  const [convertErrors, setConvertErrors] = useState<Record<number, string>>({});
-  // SRC-01b: under-MOQ is a soft gate — one confirm, then an explicit override.
-  const [moqConfirmGroup, setMoqConfirmGroup] = useState<SupplierAccumulation | null>(null);
-
-  const [createPoOpen, setCreatePoOpen] = useState(false);
-  const [poVariantId, setPoVariantId] = useState<string | undefined>(undefined);
-  const [poSupplierId, setPoSupplierId] = useState<number | undefined>(undefined);
-
-  const [assignTarget, setAssignTarget] = useState<AssignSupplierTarget | null>(null);
-  const [assignOpen, setAssignOpen] = useState(false);
-  // §8: per-supplier queue button state — 'idle' | 'adding' | 'added'
-  const [queueButtonState, setQueueButtonState] = useState<Record<number, 'idle' | 'adding' | 'added'>>({});
-
-  /**
-   * SOURCING-UX-COGNITIVE-01 Slice 2 — UNIFIED SOURCING WORKLIST state.
-   * Generic (no-variantId) mode only. Declared unconditionally (Rules of
-   * Hooks) even though only read/used when !activeVariantId below.
-   */
-  const [worklist, setWorklist] = useState<SourcingWorklistResult | null>(null);
-  const [isLoadingWorklist, setIsLoadingWorklist] = useState(false);
-  const [worklistQuery, setWorklistQuery] = useState('');
-  const [worklistCategory, setWorklistCategory] = useState<SourcingWorklistCategory | undefined>(undefined);
-  const [worklistSupplierReadiness, setWorklistSupplierReadiness] =
-    useState<SourcingWorklistParams['supplier_readiness']>(undefined);
-  const [worklistPurchasingStage, setWorklistPurchasingStage] =
-    useState<SourcingWorklistParams['purchasing_stage']>(undefined);
-  const [worklistCoverage, setWorklistCoverage] = useState<SourcingWorklistParams['coverage']>(undefined);
-  const [worklistSort, setWorklistSort] = useState<SourcingWorklistParams['sort']>('action_priority');
-  const [worklistPage, setWorklistPage] = useState(1);
-  const [worklistPageSize, setWorklistPageSize] = useState(50);
-  /** Supplier settings is a secondary access point, collapsed by default. */
-  const [supplierSettingsOpen, setSupplierSettingsOpen] = useState(false);
-  /**
-   * SOURCING-UX-COGNITIVE-01 Slice 2B — bumped after a successful Level-1
-   * supplier assignment so the worklist is RE-FETCHED from the server rather
-   * than having its category locally mutated. The row's new category
-   * (needs_purchase / plan_ahead / excluded) is server-derived truth — see
-   * handleAssignSave below.
-   */
-  const [worklistRefreshKey, setWorklistRefreshKey] = useState(0);
-
-  useEffect(() => {
-    if (activeVariantId) return;
-    setIsLoadingWorklist(true);
-    onFetchSourcingWorklist({
-      q: worklistQuery || undefined,
-      category: worklistCategory,
-      supplier_readiness: worklistSupplierReadiness,
-      purchasing_stage: worklistPurchasingStage,
-      coverage: worklistCoverage,
-      sort: worklistSort,
-      page: worklistPage,
-      page_size: worklistPageSize,
-    })
-      .then(setWorklist)
-      .finally(() => setIsLoadingWorklist(false));
-  }, [
-    activeVariantId,
-    onFetchSourcingWorklist,
-    worklistQuery,
-    worklistCategory,
-    worklistSupplierReadiness,
-    worklistPurchasingStage,
-    worklistCoverage,
-    worklistSort,
-    worklistPage,
-    worklistPageSize,
-    worklistRefreshKey,
-  ]);
-
-  // §7.6: fetch preferences for default/no-variantId state
-  useEffect(() => {
-    setIsLoadingPrefs(true);
-    onFetchPreferences().then(setPreferences).finally(() => setIsLoadingPrefs(false));
-  }, [onFetchPreferences]);
-
-  // §8: fetch pending reorder requests on mount
-  useEffect(() => {
-    onFetchReorderRequests().then(setReorderRequests);
-  }, [onFetchReorderRequests]);
-
-  // §8: add variant+supplier to accumulator — uses alert qty when available
-  const handleAddToQueue = async (variantId: string, supplierId: number) => {
-    setQueueButtonState((prev) => ({ ...prev, [supplierId]: 'adding' }));
-    try {
-      /**
-       * OUTCOME-INV-01 — the SERVER-VALIDATED originating order, not the raw
-       * URL value. sourcing-recommendations checks `?orderId=` against this
-       * variant's canonical blocking orders and echoes back
-       * `originating_order_id`, returning null when the order does not belong.
-       * Deferring to that answer means a deep link cannot assert an
-       * attribution the server would refuse.
-       */
-      const originatingOrderId = targeted?.originating_order_id ?? null;
-
-      await onCreateReorderRequest({
-        lasyncro_variant_id: variantId,
-        supplier_id: supplierId,
-        qty_requested: queueQty,
-        source: triggerVariantId ? 'alert' : 'manual',
-        ...(originatingOrderId ? { originating_order_id: originatingOrderId } : {}),
-        ...(originatingOrderId && triggerTreatmentKey
-          ? { shown_treatment_key: triggerTreatmentKey }
-          : {}),
-      });
-      const updated = await onFetchReorderRequests();
-      setReorderRequests(updated);
-      // Flash "Added ✓" for 1.5s so merchant knows the click registered
-      setQueueButtonState((prev) => ({ ...prev, [supplierId]: 'added' }));
-      setTimeout(() => setQueueButtonState((prev) => ({ ...prev, [supplierId]: 'idle' })), 1500);
-    } catch {
-      setQueueButtonState((prev) => ({ ...prev, [supplierId]: 'idle' }));
-    }
-  };
-
-  // §8: convert all pending for a supplier → draft PO, then clear from accumulator
-  const handleConvert = async (supplierId: number, overrideMoq = false) => {
-    setConvertingSupplierIds((prev) => new Set(prev).add(supplierId));
-    setConvertErrors((prev) => { const e = { ...prev }; delete e[supplierId]; return e; });
-    try {
-      // onConvertReorderRequests sets lastConvertedPoId at page level
-      // before refetch so banner survives the re-render
-      await onConvertReorderRequests(supplierId, overrideMoq);
-      const updated = await onFetchReorderRequests();
-      setReorderRequests(updated);
-    } catch (err) {
-      // SRC-01b: surface the server's gate reason inline on the group row.
-      const message = err instanceof Error ? err.message : 'Failed to create purchase order';
-      setConvertErrors((prev) => ({ ...prev, [supplierId]: message }));
-    } finally {
-      setConvertingSupplierIds((prev) => { const s = new Set(prev); s.delete(supplierId); return s; });
-    }
-  };
-
-  // SRC-01b: hard gates block the click entirely; the soft MOQ gate routes
-  // through a confirm dialog so the override is a deliberate act.
-  const handleConvertClick = (group: SupplierAccumulation) => {
-    if (!group.gates.moq_met) {
-      setMoqConfirmGroup(group);
-      return;
-    }
-    void handleConvert(group.supplier_id);
-  };
-
-  useEffect(() => {
-    if (!activeVariantId) return;
-    setIsLoadingRecs(true);
-    setTargetFetchState('ok');
-    onFetchSourcingRecommendations(activeVariantId)
-      .then((result) => {
-        setTargetFetchState('ok');
-        setTargeted(result);
-        setRecommendations(result.recommendations);
-        setShortfall(result.shortfall);
-        setShortfallBasis(result.shortfall_basis);
-        // SRC-12: prefill from the trusted quantity, not the reactive
-        // shortfall. The old Math.max(1, ...) floor queued 1 unit against a
-        // zero requirement, fabricating MOQ contribution from nothing.
-        // Deliberate over-ordering stays possible — it just stops being
-        // automatic.
-        setQuantityBasis(result.quantity_basis);
-        setPlanningContext(result.planning_context);
-        /**
-         * SRC-ACT-UI-07/10: in targeted recovery the quantity that still needs
-         * a purchasing decision is `unplanned` — what remains after the units
-         * already queued or drafted. Prefilling the full requirement would ask
-         * the merchant to buy the same units twice. Falls back to the Slice 1A
-         * queue quantity when the server has not supplied the workflow facts.
-         * The field stays editable, and BOTH purchasing actions read the
-         * edited value, so a deliberate override is never silently discarded.
-         */
-        const targetedQty = result.unplanned ?? result.queue_qty;
-        setPrefillQty(targetedQty);
-        setQueueQty(targetedQty);
-      })
-      .catch((err: unknown) => {
-        // Only a 404 means "this target does not exist". Any other failure is
-        // unknown territory: claiming "no supplier history" would tell the
-        // merchant something false about their own catalogue.
-        const status =
-          (err as { status?: number; response?: { status?: number } })?.status
-          ?? (err as { response?: { status?: number } })?.response?.status;
-        setTargeted(null);
-        setRecommendations([]);
-        setTargetFetchState(status === 404 ? 'not_found' : 'error');
-      })
-      .finally(() => setIsLoadingRecs(false));
-  }, [activeVariantId, onFetchSourcingRecommendations, targetRefreshKey]);
-
-  const handleCreatePoFromRec = (variantId: string, supplierId: number) => {
-    setPoVariantId(variantId);
-    setPoSupplierId(supplierId);
-    setCreatePoOpen(true);
-  };
-
-  const handleAssignOpen = (v: typeof neverOrdered[0]) => {
-    setAssignTarget({ lasyncro_variant_id: v.lasyncro_variant_id, title: v.title, sku: v.sku, product_id: v.product_id, product_type: v.product_type });
-    setAssignOpen(true);
-  };
-
-  /**
-   * SRC-ACT-UI-04A/05: assigning from targeted recovery. The target is built
-   * from the canonical identity already on screen — `product_id` and
-   * `product_type` are genuinely unknown here, and variant scope is the
-   * default anyway, so their absence must not block the assignment.
-   */
-  const handleTargetedAssignOpen = () => {
-    if (!activeVariantId) return;
-    setAssignTarget({
-      lasyncro_variant_id: activeVariantId,
-      title: targeted?.variant_title ?? targeted?.product_title ?? 'this variant',
-      sku: targeted?.sku ?? null,
-      product_id: null,
-      product_type: null,
-    });
-    setAssignOpen(true);
-  };
-
-  /**
-   * SOURCING-UX-COGNITIVE-01 Slice 2B — assigning directly from a Level 1
-   * needs_supplier worklist row. Reuses the SAME AssignSupplierDialog and
-   * handleAssignSave/onCreatePreference path as targeted mode above;
-   * product_id/product_type are unknown at Level 1 (not part of the
-   * worklist response) so, exactly like handleTargetedAssignOpen, the
-   * dialog degrades to "this variant only" scope — no new backend field.
-   */
-  const handleWorklistAssignOpen = (item: SourcingWorklistItem) => {
-    setAssignTarget({
-      lasyncro_variant_id: item.lasyncro_variant_id,
-      title: item.variant_title ?? item.product_title ?? 'this variant',
-      sku: item.sku,
-      product_id: null,
-      product_type: null,
-    });
-    setAssignOpen(true);
-  };
-
-  const handleAssignSave = async (input: { supplier_id: number; scope_type: string; scope_id: string; priority: number; note?: string }) => {
-    await onCreatePreference(input);
-    const updated = await onFetchPreferences();
-    setPreferences(updated);
-    // SRC-ACT-UI-05: the assignment changes what this variant's recommendations
-    // ARE, so re-read the target. Refreshing the preference list alone would
-    // leave the merchant looking at the "no usable supplier" state they just
-    // resolved.
-    if (activeVariantId) setTargetRefreshKey((n) => n + 1);
-    // SOURCING-UX-COGNITIVE-01 Slice 2B: assigning from a Level 1 worklist row
-    // (activeVariantId is null there) changes that row's server-derived
-    // category (needs_supplier -> needs_purchase/plan_ahead, or out of the
-    // current filter entirely) — refetch the worklist rather than guessing.
-    if (!activeVariantId) setWorklistRefreshKey((n) => n + 1);
-  };
-
-  const handleDeletePreference = async (id: string) => {
-    await onDeletePreference(id);
-    setPreferences((prev) => prev.filter((p) => p.id !== id));
-  };
-
-  // SRC-06: one list. Splitting on MOQ pushed suppliers with a minimum into a
-  // dimmed group whose only action was "Create PO anyway" — steering the
-  // merchant toward an under-minimum order instead of toward pooling, which
-  // is what the accumulator exists for. The gap is shown per row instead.
-  const goodMatches = recommendations;
-
-  /**
-   * SRC-ACT-UI-01…08 — TARGETED ACTION RESOLVER
-   * -------------------------------------------
-   * The old surface offered "Add to queue" and "Create PO" on every supplier
-   * row, in every state, including states where starting a new purchase is
-   * exactly wrong: fully covered by inbound, or already queued, or already
-   * drafted. Two equally-weighted buttons per row is not a decision aid.
-   *
-   * One target, one dominant next action. Precedence is deliberate and reads
-   * top to bottom: nothing to buy → already bought → already being bought →
-   * cannot buy → how to buy.
-   *
-   * This resolver governs TARGETED mode only. Generic Sourcing keeps its
-   * existing row actions untouched.
-   */
-  const targetedAction = (() => {
-    if (!activeVariantId || targetFetchState !== 'ok' || !targeted) return null;
-
-    const stillToSource   = targeted.still_to_source ?? 0;
-    const committedInbound = targeted.committed_inbound ?? 0;
-    const unplanned       = targeted.unplanned ?? stillToSource;
-    const queuedQty       = targeted.pending_queue_qty ?? 0;
-    const draftQty        = targeted.draft_po_qty ?? 0;
-    const topRec          = goodMatches[0] ?? null;
-
-    // 1. Nothing left to buy, and stock is already on the way. Offering a new
-    //    purchase here asks the merchant to pay twice for the same units.
-    if (stillToSource === 0 && committedInbound > 0) {
-      return {
-        kind: 'inbound' as const,
-        primary: { label: 'View inbound →', onClick: () => sourcingNavigate('/suppliers-portal') },
-        secondary: null,
-        // Inbound is not fulfillment capacity. The order stays blocked until
-        // the stock is actually pickable — arrival alone clears nothing.
-        note: `${committedInbound} units already on the way. This order stays blocked until enough stock becomes pickable.`,
-      };
-    }
-
-    // 2. Already being bought. A draft is further along than a queue entry, so
-    //    when both cover the need the draft is the one to continue.
-    if (stillToSource > 0 && unplanned === 0 && draftQty > 0) {
-      return {
-        kind: 'draft' as const,
-        primary: { label: 'Review draft PO →', onClick: () => sourcingNavigate('/suppliers-portal') },
-        secondary: null,
-        note: `${draftQty} units are already on a draft purchase order. Nothing is on the way until it is sent.`,
-      };
-    }
-
-    if (stillToSource > 0 && unplanned === 0 && queuedQty > 0) {
-      return {
-        kind: 'queue' as const,
-        primary: {
-          label: 'Review queue →',
-          onClick: () => pendingReordersRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-        },
-        secondary: null,
-        note: `${queuedQty} units are already queued for reorder.`,
-      };
-    }
-
-    // 3. There is work to do but nobody to buy from. Note this is about a
-    //    USABLE recommendation, not about a saved preference: demanding an
-    //    assignment from a merchant who already has a supplier they have
-    //    bought from would block purchasing on bookkeeping.
-    if (!topRec) {
-      return {
-        kind: 'needs_supplier' as const,
-        primary: { label: 'Assign supplier', onClick: handleTargetedAssignOpen },
-        secondary: null,
-        note: 'No supplier is set up for this product yet.',
-      };
-    }
-
-    // 4. Buying is possible. MOQ decides which path leads: below a minimum,
-    //    pooling is the cheaper move and ordering early is the deliberate
-    //    exception — not the other way round.
-    const belowMoq = topRec.moq != null && topRec.units_to_moq > 0;
-
-    if (belowMoq) {
-      return {
-        kind: 'below_moq' as const,
-        primary: {
-          label: 'Add to queue →',
-          onClick: () => void handleAddToQueue(activeVariantId, topRec.id),
-        },
-        secondary: {
-          label: 'Order now instead',
-          onClick: () => handleCreatePoFromRec(activeVariantId, topRec.id),
-        },
-        note: `${topRec.units_to_moq} more units reach ${topRec.name}'s ${topRec.moq} minimum.`,
-      };
-    }
-
-    return {
-      kind: 'ready' as const,
-      primary: {
-        label: 'Prepare PO →',
-        onClick: () => handleCreatePoFromRec(activeVariantId, topRec.id),
-      },
-      secondary: {
-        label: 'Add to queue →',
-        onClick: () => void handleAddToQueue(activeVariantId, topRec.id),
-      },
-      note: `${topRec.name} · a draft purchase order. Nothing is ordered until you send it.`,
-    };
-  })();
-
-  /** True only in targeted mode, where the resolver owns purchasing actions. */
-  const isTargetedMode = Boolean(activeVariantId && targetFetchState === 'ok' && targeted);
-
-  /**
-   * SRC-ACT-UI-12/13: only these two states start NEW purchasing work. The
-   * continuation states — inbound, draft, queue — and the no-supplier state
-   * have no quantity to spend, so they render no quantity control.
-   */
-  const isNewPurchaseAction =
-    targetedAction?.kind === 'below_moq' || targetedAction?.kind === 'ready';
-
-  /**
-   * SRC-ACT-UI-07 — what Prepare PO actually hands the dialog.
-   *
-   * This used to be an empty description and a hardcoded quantity of 1, and
-   * CreatePoDialog only seeded a line when the description was truthy — so a
-   * targeted hand-off seeded nothing at all: a blank line, and a single unit
-   * against a real requirement. Send the identity already on screen, the
-   * canonical variant, and the quantity the merchant is looking at.
-   */
-  const targetedPoLineItem = poVariantId
-    ? {
-        description:
-          [targeted?.product_title, targeted?.variant_title, targeted?.sku]
-            .filter(Boolean)
-            .join(' · ') || 'Targeted sourcing line',
-        quantity_ordered: queueQty,
-        lasyncro_variant_id: poVariantId,
-      }
-    : undefined;
-
-  const prefsByScope = {
-    variant:      preferences.filter(p => p.scope_type === 'variant'),
-    product:      preferences.filter(p => p.scope_type === 'product'),
-    product_type: preferences.filter(p => p.scope_type === 'product_type'),
-  };
-  const scopeLabels: Record<string, string> = { variant: 'Variant', product: 'Product', product_type: 'Product Type' };
-
-  /**
-   * SOURCING-UX-COGNITIVE-01 Slice 2 — UNIFIED SOURCING WORKLIST.
-   * Generic (no-variantId) mode renders this instead of the Level-2 targeted
-   * decision card below. Targeted mode (activeVariantId truthy) is entirely
-   * unchanged — everything from here down in the function's remaining
-   * `return` is the same Slice 1A/1B JSX it always was.
-   */
-  if (!activeVariantId) {
-    const worklistCategoryCounts: Array<{ key: SourcingWorklistCategory; label: string }> = [
-      { key: 'needs_supplier', label: 'Needs supplier' },
-      { key: 'needs_purchase', label: 'Needs purchase' },
-      { key: 'in_purchasing',  label: 'In purchasing' },
-      { key: 'covered_inbound', label: 'Covered inbound' },
-      { key: 'plan_ahead',     label: 'Plan ahead' },
-    ];
-
-    // modules-ux-playbook.md §2 — Tier 1 (commits/resolves) and Tier 2
-    // (navigates to a related surface) CTA treatments, applied via MUI
-    // Button `sx` per §7 ("Adding a new CTA").
-    const tier1Sx = {
-      bgcolor: 'var(--accent)',
-      color: 'var(--accent-ink)',
-      fontWeight: 600,
-      fontSize: 11,
-      textTransform: 'none' as const,
-      borderRadius: '6px',
-      boxShadow: 'none',
-      '&:hover': { bgcolor: 'var(--accent)', opacity: 0.88, boxShadow: 'none' },
-    };
-    const tier2Sx = {
-      color: 'var(--accent-text)',
-      border: '0.5px solid var(--accent)',
-      bgcolor: 'transparent',
-      fontWeight: 500,
-      fontSize: 11,
-      textTransform: 'none' as const,
-      borderRadius: '6px',
-      boxShadow: 'none',
-      '&:hover': { bgcolor: 'transparent', opacity: 0.75, boxShadow: 'none' },
-    };
-    const selectStyle: React.CSSProperties = {
-      padding: '6px 10px',
-      fontSize: 12,
-      fontFamily: 'inherit',
-      border: '1px solid var(--rule)',
-      borderRadius: '8px',
-      background: 'var(--surface)',
-      color: 'var(--ink)',
-    };
-
-    const goToLevel2 = (variantId: string) =>
-      sourcingNavigate(`/suppliers-portal/sourcing?variantId=${encodeURIComponent(variantId)}`);
-    // Existing Level-2 targetedAction destination for draft/queue/inbound
-    // review — no new purchasing route is invented here (SRC-WL-2B-10/11).
-    const goToPurchasingHub = () => sourcingNavigate('/suppliers-portal');
-
-    /**
-     * SOURCING-UX-COGNITIVE-01 Slice 2B row-action model (SRC-WL-2B-06/09/10/11/13).
-     * needs_supplier is the one category with two actions — Assign supplier
-     * (primary, resolves the row) plus Review (secondary, Level 2). Every
-     * other category keeps exactly one action. Prepare PO is deliberately
-     * absent everywhere here — it needs ranked supplier data the worklist
-     * must not fetch (SRC-WL-UI-14) and stays Level-2-only.
-     */
-    const rowActions = (item: SourcingWorklistItem) => {
-      switch (item.category) {
-        case 'needs_supplier':
-          return (
-            <>
-              <Button size="small" variant="contained" sx={tier1Sx} onClick={() => handleWorklistAssignOpen(item)}>
-                Assign supplier
-              </Button>
-              <Button size="small" variant="outlined" sx={tier2Sx} onClick={() => goToLevel2(item.lasyncro_variant_id)}>
-                Review
-              </Button>
-            </>
-          );
-        case 'in_purchasing':
-          // Draft wins over queue — matches Level 2's targetedAction resolver
-          // ("a draft is further along than a queue entry").
-          if (item.draft_po_qty > 0) {
-            return (
-              <Button size="small" variant="outlined" sx={tier2Sx} onClick={goToPurchasingHub}>
-                Review draft PO
-              </Button>
-            );
-          }
-          if (item.pending_queue_qty > 0) {
-            return (
-              <Button size="small" variant="outlined" sx={tier2Sx} onClick={goToPurchasingHub}>
-                Review queue
-              </Button>
-            );
-          }
-          return (
-            <Button size="small" variant="outlined" sx={tier2Sx} onClick={() => goToLevel2(item.lasyncro_variant_id)}>
-              Review
-            </Button>
-          );
-        case 'covered_inbound':
-          return (
-            <Button size="small" variant="outlined" sx={tier2Sx} onClick={goToPurchasingHub}>
-              View inbound
-            </Button>
-          );
-        case 'needs_purchase':
-        case 'plan_ahead':
-        default:
-          return (
-            <Button size="small" variant="outlined" sx={tier2Sx} onClick={() => goToLevel2(item.lasyncro_variant_id)}>
-              Review
-            </Button>
-          );
-      }
-    };
-
-    /**
-     * SRC-WL-2B-12: needs_supplier reason copy branches on WHICH precedence
-     * branch produced the category (see sourcing-recommendation-playbook.md
-     * §13.19/§13.20). unplanned>0 -> reactive; unplanned===0 -> reached only
-     * via the planning branch (still_to_source and in_purchasing are both
-     * necessarily 0 there), so "0 still to source" is never shown.
-     */
-    const reasonFor = (item: SourcingWorklistItem): string => {
-      switch (item.category) {
-        case 'needs_supplier':
-          if (item.unplanned > 0) {
-            return `${item.still_to_source} still to source · no supplier assigned`;
-          }
-          return item.days_of_stock_remaining != null
-            ? `Stockout projected in ${item.days_of_stock_remaining} days · no supplier assigned`
-            : 'Replenishment due · no supplier assigned';
-        case 'needs_purchase':
-          return `${item.still_to_source} still to source · ${item.blocked_order_count} orders waiting`;
-        case 'in_purchasing':
-          return `${item.in_purchasing} in purchasing · ${item.still_to_source} still to source`;
-        case 'covered_inbound':
-          return `${item.committed_inbound} inbound · customer shortage covered`;
-        case 'plan_ahead':
-          return item.days_of_stock_remaining != null
-            ? `Stockout projected in ${item.days_of_stock_remaining} days`
-            : 'Stockout projected soon';
-        default:
-          return '';
-      }
-    };
-
-    /**
-     * SRC-WL-UI-03 defensive invariant: when no explicit category filter is
-     * selected, covered_inbound rows must never render in the default
-     * immediate-action view — even if the server response includes one.
-     * Selecting category=covered_inbound explicitly still renders them.
-     * Summary counts are untouched (derived straight from worklist.summary).
-     */
-    const items = (worklist?.items ?? []).filter(
-      (item) => worklistCategory === 'covered_inbound' || item.category !== 'covered_inbound'
-    );
-    const summary = worklist?.summary ?? {
-      needs_supplier: 0, needs_purchase: 0, in_purchasing: 0, covered_inbound: 0, plan_ahead: 0,
-    };
-
-    const totalItems = worklist?.total ?? 0;
-    const effectivePageSize = worklist?.page_size ?? worklistPageSize;
-    const currentPage = worklist?.page ?? worklistPage;
-    const totalPages = Math.max(1, Math.ceil(totalItems / Math.max(1, effectivePageSize)));
-    const rangeStart = totalItems === 0 ? 0 : (currentPage - 1) * effectivePageSize + 1;
-    const rangeEnd = Math.min(currentPage * effectivePageSize, totalItems);
-
-    return (
-      <Box data-testid="sourcing-worklist" sx={{ p: 2 }}>
-        {/* 1. Title + secondary Supplier settings */}
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
-          <Typography sx={{ fontSize: 18, fontWeight: 600, color: 'var(--ink)' }}>Sourcing</Typography>
-          <Button
-            data-testid="supplier-settings-entry"
-            size="small"
-            variant="outlined"
-            sx={tier2Sx}
-            onClick={() => setSupplierSettingsOpen((v) => !v)}
-          >
-            Supplier settings
-          </Button>
-        </Box>
-
-        {/* Supplier settings — secondary access; preferences no longer dominate generic Sourcing. */}
-        {supplierSettingsOpen && (
-          <Box
-            data-testid="supplier-preferences-panel"
-            sx={{ mb: 2, p: 1.5, border: '1px solid var(--rule)', borderRadius: '10px' }}
-          >
-            <Typography sx={{ fontSize: 12.5, fontWeight: 500, color: 'var(--ink)' }}>Supplier preferences</Typography>
-            {preferences.length === 0 && (
-              <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', mt: 0.5 }}>None set</Typography>
-            )}
-            {preferences.map((pref) => (
-              <Box key={pref.id} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mt: 0.5 }}>
-                <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
-                  {scopeLabels[pref.scope_type]} · {pref.supplier_name}
-                </Typography>
-                <IconButton size="small" onClick={() => void onDeletePreference(pref.id)}>
-                  <Trash2 size={14} />
-                </IconButton>
-              </Box>
-            ))}
-          </Box>
-        )}
-
-        {/* 2. Category/count controls — precede search/filter controls (SRC-WL-2B-03). */}
-        <Box data-testid="sourcing-worklist-category-counts" sx={{ display: 'flex', gap: 0.75, mb: 1.5, flexWrap: 'wrap' }}>
-          {worklistCategoryCounts.map(({ key, label }) => {
-            const active = worklistCategory === key;
-            return (
-              <Box
-                key={key}
-                component="button"
-                type="button"
-                data-testid={`sourcing-worklist-category-${key}`}
-                onClick={() => { setWorklistPage(1); setWorklistCategory(key); }}
-                sx={{
-                  display: 'inline-flex', alignItems: 'center', gap: 0.5,
-                  px: 1.25, py: 0.5, fontSize: 10.5, fontWeight: 600, fontFamily: 'inherit',
-                  border: '1px solid', borderRadius: '999px', cursor: 'pointer',
-                  borderColor: active ? 'var(--accent)' : 'var(--rule)',
-                  bgcolor: active ? 'var(--accent-ghost)' : 'var(--surface)',
-                  color: active ? 'var(--accent)' : 'var(--ink)',
-                }}
-              >
-                {label} · {summary[key]}
-              </Box>
-            );
-          })}
-          {worklistCategory && (
-            <Box
-              component="button"
-              type="button"
-              onClick={() => { setWorklistPage(1); setWorklistCategory(undefined); }}
-              sx={{
-                px: 1.25, py: 0.5, fontSize: 10.5, fontWeight: 500, fontFamily: 'inherit',
-                border: '0.5px solid var(--rule)', borderRadius: '999px', cursor: 'pointer',
-                bgcolor: 'transparent', color: 'var(--ink-3)',
-              }}
-            >
-              Clear
-            </Box>
-          )}
-        </Box>
-
-        {/* 3. Search */}
-        <Box sx={{ mb: 1.5 }}>
-          <TextField
-            size="small"
-            placeholder="Search product, variant, or SKU"
-            value={worklistQuery}
-            onChange={(e) => { setWorklistPage(1); setWorklistQuery(e.target.value); }}
-            sx={{
-              minWidth: 240,
-              '& .MuiOutlinedInput-root': {
-                bgcolor: 'var(--surface)',
-                fontSize: 12,
-                '& fieldset': { borderColor: 'var(--rule)' },
-                '&:hover fieldset': { borderColor: 'var(--accent-border)' },
-                '&.Mui-focused fieldset': { borderColor: 'var(--accent)' },
-              },
-            }}
-            slotProps={{ htmlInput: { 'data-testid': 'sourcing-worklist-search' } }}
-          />
-        </Box>
-
-        {/* 4. Filters + sort */}
-        <Box sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row' }, gap: 1.5, mb: 1.5, alignItems: { md: 'center' } }}>
-          <Box data-testid="sourcing-worklist-filters" sx={{ display: 'flex', gap: 1 }}>
-            <select
-              aria-label="Supplier readiness"
-              style={selectStyle}
-              value={worklistSupplierReadiness ?? ''}
-              onChange={(e) => { setWorklistPage(1); setWorklistSupplierReadiness((e.target.value || undefined) as SourcingWorklistParams['supplier_readiness']); }}
-            >
-              <option value="">Any supplier readiness</option>
-              <option value="ready">Ready</option>
-              <option value="needs_supplier">Needs supplier</option>
-              <option value="no_history">No history</option>
-            </select>
-            <select
-              aria-label="Purchasing stage"
-              style={selectStyle}
-              value={worklistPurchasingStage ?? ''}
-              onChange={(e) => { setWorklistPage(1); setWorklistPurchasingStage((e.target.value || undefined) as SourcingWorklistParams['purchasing_stage']); }}
-            >
-              <option value="">Any purchasing stage</option>
-              <option value="not_started">Not started</option>
-              <option value="queued">Queued</option>
-              <option value="draft">Draft</option>
-              <option value="committed">Committed</option>
-            </select>
-            <select
-              aria-label="Coverage"
-              style={selectStyle}
-              value={worklistCoverage ?? ''}
-              onChange={(e) => { setWorklistPage(1); setWorklistCoverage((e.target.value || undefined) as SourcingWorklistParams['coverage']); }}
-            >
-              <option value="">Any coverage</option>
-              <option value="short">Short</option>
-              <option value="covered_inbound">Covered inbound</option>
-            </select>
-          </Box>
-          <select
-            data-testid="sourcing-worklist-sort"
-            aria-label="Sort"
-            style={selectStyle}
-            value={worklistSort}
-            onChange={(e) => { setWorklistPage(1); setWorklistSort(e.target.value as SourcingWorklistParams['sort']); }}
-          >
-            <option value="action_priority">Action priority</option>
-            <option value="oldest_demand">Oldest demand</option>
-            <option value="still_to_source">Still to source</option>
-            <option value="stockout_soonest">Stockout soonest</option>
-            <option value="product_az">Product A–Z</option>
-          </select>
-        </Box>
-
-        {isLoadingWorklist && !worklist && (
-          <Typography sx={{ fontSize: 12.5, color: 'var(--ink-3)' }}>Loading sourcing worklist…</Typography>
-        )}
-
-        {!isLoadingWorklist && worklist && items.length === 0 && (
-          <Box data-testid="sourcing-worklist-empty-state" sx={{ p: 3, textAlign: 'center', border: '1px dashed var(--rule)', borderRadius: '10px' }}>
-            <Typography sx={{ fontSize: 13.5, fontWeight: 500, color: 'var(--ink)' }}>Nothing needs sourcing right now</Typography>
-            <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', mt: 0.5 }}>
-              Every SKU in this view is covered, in progress, or has no open demand.
-            </Typography>
-          </Box>
-        )}
-
-        {/* 5. Worklist rows */}
-        <Box>
-          {items.map((item) => (
-            <Box
-              key={item.lasyncro_variant_id}
-              data-testid={`sourcing-worklist-row-${item.lasyncro_variant_id}`}
-              sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 1.25, borderBottom: '1px solid var(--rule)' }}
-            >
-              {item.image_url ? (
-                <Box component="img" src={item.image_url} alt={item.variant_title ?? item.product_title ?? ''} sx={{ width: 36, height: 36, objectFit: 'contain', borderRadius: '6px', border: '1px solid var(--rule)' }} />
-              ) : (
-                <Box data-testid="sourcing-worklist-image-placeholder" sx={{ width: 36, height: 36, borderRadius: '6px', border: '1px solid var(--rule)', bgcolor: 'var(--bg-3)' }} />
-              )}
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Typography sx={{ fontSize: 13, fontWeight: 500, color: 'var(--ink)' }}>{item.product_title}</Typography>
-                <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.5 }}>
-                  <Typography component="span" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>{item.variant_title}</Typography>
-                  <Typography component="span" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>·</Typography>
-                  <Typography component="span" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>{item.sku}</Typography>
-                </Box>
-                <Typography data-testid="sourcing-worklist-row-reason" sx={{ fontSize: 12, color: 'var(--ink-3)', mt: 0.25 }}>
-                  {reasonFor(item)}
-                </Typography>
-              </Box>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0 }}>
-                {rowActions(item)}
-              </Box>
-            </Box>
-          ))}
-        </Box>
-
-        {/* 6. Canonical pagination footer — modules-ux-playbook.md §6. */}
-        {totalItems > 0 && (
-          <Box
-            data-testid="sourcing-worklist-pagination"
-            sx={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-              px: 2, py: 1, mt: 1.5, bgcolor: 'var(--bg)', border: '1px solid var(--rule)', borderRadius: '10px',
-              flexWrap: 'wrap', gap: 1,
-            }}
-          >
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-              <Typography sx={{ fontSize: 11, color: 'var(--ink-3)' }}>
-                {rangeStart}–{rangeEnd} of {totalItems}
-              </Typography>
-              <Box data-testid="sourcing-worklist-page-size" sx={{ display: 'flex', gap: 0.5 }}>
-                {[10, 25, 50, 100].map((n) => (
-                  <Box
-                    key={n}
-                    component="button"
-                    type="button"
-                    onClick={() => { setWorklistPageSize(n); setWorklistPage(1); }}
-                    sx={{
-                      px: 1, py: 0.25, fontSize: 10, fontFamily: 'inherit',
-                      border: '0.5px solid',
-                      borderColor: n === effectivePageSize ? 'var(--accent)' : 'var(--rule)',
-                      borderRadius: '4px',
-                      bgcolor: n === effectivePageSize ? 'var(--accent-ghost)' : 'var(--surface)',
-                      color: n === effectivePageSize ? 'var(--accent)' : 'var(--ink-3)',
-                      cursor: 'pointer', fontWeight: n === effectivePageSize ? 600 : 400,
-                    }}
-                  >
-                    {n}
-                  </Box>
-                ))}
-              </Box>
-            </Box>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-              {totalPages > 1 && (
-                <Box
-                  component="button"
-                  type="button"
-                  disabled={currentPage <= 1}
-                  onClick={() => setWorklistPage((p) => Math.max(1, p - 1))}
-                  sx={{
-                    px: 1.5, py: 0.5, borderRadius: '6px', fontFamily: 'inherit',
-                    cursor: currentPage > 1 ? 'pointer' : 'not-allowed',
-                    border: '0.5px solid var(--rule)', bgcolor: 'var(--surface)', fontSize: 12,
-                    color: 'var(--ink-3)', opacity: currentPage > 1 ? 1 : 0.4,
-                  }}
-                >
-                  Previous
-                </Box>
-              )}
-              {totalPages > 1 && Array.from({ length: totalPages }, (_, i) => (
-                <Box
-                  key={i}
-                  component="button"
-                  type="button"
-                  onClick={() => setWorklistPage(i + 1)}
-                  sx={{
-                    px: 1.5, py: 0.5, fontSize: 11, fontFamily: 'inherit',
-                    border: '0.5px solid',
-                    borderColor: i + 1 === currentPage ? 'var(--accent)' : 'var(--rule)',
-                    borderRadius: '6px',
-                    bgcolor: i + 1 === currentPage ? 'var(--accent)' : 'var(--surface)',
-                    color: i + 1 === currentPage ? 'var(--accent-ink)' : 'var(--ink-3)',
-                    cursor: 'pointer', fontWeight: i + 1 === currentPage ? 600 : 400,
-                  }}
-                >
-                  {i + 1}
-                </Box>
-              ))}
-              {totalPages > 1 && (
-                <Box
-                  component="button"
-                  type="button"
-                  disabled={currentPage >= totalPages}
-                  onClick={() => setWorklistPage((p) => Math.min(totalPages, p + 1))}
-                  sx={{
-                    px: 1.5, py: 0.5, borderRadius: '6px', fontFamily: 'inherit',
-                    cursor: currentPage < totalPages ? 'pointer' : 'not-allowed',
-                    border: '0.5px solid var(--rule)', bgcolor: 'var(--surface)', fontSize: 12,
-                    color: 'var(--ink-3)', opacity: currentPage < totalPages ? 1 : 0.4,
-                  }}
-                >
-                  Next
-                </Box>
-              )}
-            </Box>
-          </Box>
-        )}
-
-        {/* 7. MOQ grouped purchasing — approved exception, grouped by supplier,
-            not per-SKU. Absent entirely when there is nothing queued (SRC-WL-2B-01). */}
-        {reorderRequests.length > 0 && (
-          <Box
-            data-testid="moq-accumulator-entry"
-            sx={{ mt: 2, p: 1.5, border: '1px solid var(--rule)', borderRadius: '10px', bgcolor: 'var(--surface)' }}
-          >
-            <Typography sx={{ fontSize: 12.5, fontWeight: 500, color: 'var(--ink)' }}>
-              Reorder queue · {reorderRequests.length} supplier{reorderRequests.length === 1 ? '' : 's'} pooling MOQ
-            </Typography>
-            {reorderRequests.map((group) => (
-              <Box key={group.supplier_id} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mt: 0.75 }}>
-                <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
-                  {group.supplier_name} · {group.total_qty}{group.moq ? ` / ${group.moq}` : ''} pooled
-                </Typography>
-                <Button
-                  size="small"
-                  variant="contained"
-                  sx={tier1Sx}
-                  disabled={convertingSupplierIds.has(group.supplier_id)}
-                  onClick={() => handleConvertClick(group)}
-                >
-                  Convert to PO
-                </Button>
-                {convertErrors[group.supplier_id] && (
-                  <Typography sx={{ fontSize: 11, color: 'error.main' }}>{convertErrors[group.supplier_id]}</Typography>
-                )}
-              </Box>
-            ))}
-          </Box>
-        )}
-
-        <AssignSupplierDialog
-          open={assignOpen}
-          target={assignTarget}
-          suppliers={suppliers}
-          onClose={() => setAssignOpen(false)}
-          onSubmit={handleAssignSave}
-        />
-      </Box>
-    );
-  }
-
-  return (
-    <Box sx={{ p: 2 }}>
-      <Box sx={{ display: 'flex', flexDirection: { xs: 'column', lg: 'row' }, flexWrap: { xs: 'nowrap', lg: 'wrap' }, gap: 2.25, alignItems: 'stretch' }}>
-
-        {/* DECISION CARD */}
-        <Box sx={{ flex: { xs: '1 1 auto', lg: '1 1 0' }, minWidth: 0, bgcolor: 'var(--surface)', border: '1px solid var(--rule)', borderRadius: '14px', overflow: 'hidden' }}>
-          <Box sx={{ p: '18px 20px', borderBottom: '1px solid var(--rule)' }}>
-            <Typography sx={{ fontSize: 16, fontWeight: 500, color: 'var(--ink)' }}>Sourcing recommendations</Typography>
-            <Typography sx={{ fontSize: 12, fontWeight: 300, color: 'var(--ink-3)', mt: 0.25 }}>
-              {activeVariantId ? 'Ranked by supplier reliability — on-time rate, fill rate, defect rate' : 'Select a stockout alert to see ranked supplier options'}
-            </Typography>
-          </Box>
-
-          {/* SRC-L3-15: the deep link points at something this tenant does not
-              own. Distinct from "no supplier history" — which is a statement
-              about a product that DOES exist. */}
-          {targetFetchState === 'not_found' && (
-            <Box data-testid="sourcing-target-not-found" sx={{ px: 2.5, py: 2.5, borderBottom: '1px solid var(--rule)' }}>
-              <Typography sx={{ fontSize: 13.5, fontWeight: 500, color: 'var(--ink)' }}>
-                We couldn’t find that product
-              </Typography>
-              <Typography sx={{ fontSize: 12, fontWeight: 300, color: 'var(--ink-3)', mt: 0.5 }}>
-                The link may be out of date, or the product may have been removed.
-              </Typography>
-            </Box>
-          )}
-
-          {/* SRC-L3-15A: we do not know what happened. Saying anything about
-              the merchant's catalogue here would be a guess. */}
-          {targetFetchState === 'error' && (
-            <Box data-testid="sourcing-target-load-error" sx={{ px: 2.5, py: 2.5, borderBottom: '1px solid var(--rule)' }}>
-              <Typography sx={{ fontSize: 13.5, fontWeight: 500, color: 'var(--ink)' }}>
-                Couldn’t load sourcing details
-              </Typography>
-              <Typography sx={{ fontSize: 12, fontWeight: 300, color: 'var(--ink-3)', mt: 0.5 }}>
-                Something went wrong on our side — the product and its suppliers are unaffected.
-              </Typography>
-            </Box>
-          )}
-
-          {/* SRC-L3-02/04/10/11/14 — TARGETED RECOVERY HEADER.
-              Identity first (what am I looking at?), then purchasing truth
-              (how many do I actually need to buy?), and only then the ranked
-              suppliers below. Every number is the server's; none is
-              recomputed here. */}
-          {activeVariantId && targetFetchState === 'ok' && targeted && (
-            <>
-              {/* MEDIA + DECISION. The media column exists to let a merchant
-                  recognise the SKU on sight; everything to its right answers
-                  what to do about it. */}
-              <Box data-testid="sourcing-identity" sx={{ display: 'flex', flexDirection: { xs: 'column', lg: 'row' }, alignItems: 'stretch', borderBottom: '1px solid var(--rule)' }}>
-                {targeted.image_url && (
-                  /* SRC-ACT-UI-10: a 48px chip is an icon, not recognition.
-                     `contain`, never `cover` — a product cropped to a square
-                     can read as a different product. Bounded height so a
-                     low-resolution image is not stretched to absurdity. */
-                  <Box
-                    data-testid="sourcing-product-media"
-                    sx={{
-                      flex: { xs: '1 1 auto', lg: '0 0 32%' },
-                      minWidth: 0,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      bgcolor: 'var(--bg-2)',
-                      borderBottom: { xs: '1px solid var(--rule)', lg: 'none' },
-                      borderRight: { xs: 'none', lg: '1px solid var(--rule)' },
-                      p: 2,
-                    }}
-                  >
-                    <Box
-                      component="img"
-                      src={targeted.image_url}
-                      alt={targeted.product_title ?? 'Product'}
-                      sx={{ maxWidth: '100%', maxHeight: 220, objectFit: 'contain', borderRadius: 1 }}
-                    />
-                  </Box>
-                )}
-
-                {/* The decision column. With no image it takes the full width
-                    rather than sharing it with an empty frame (SRC-ACT-UI-11). */}
-                <Box sx={{ flex: '1 1 0', minWidth: 0 }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, px: 2.5, py: 2 }}>
-                    {!targeted.image_url && (
-                      /* SRC-L3-03: an explicit placeholder, never an <img> with
-                         no source — a broken-image glyph reads as a bug, not as
-                         "this product has no photo". */
-                      <Box
-                        data-testid="sourcing-identity-placeholder"
-                        aria-hidden="true"
-                        sx={{ width: 48, height: 48, borderRadius: 1, flexShrink: 0, bgcolor: 'var(--bg-2)', border: '1px solid var(--rule)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                      >
-                        <Package size={18} color="var(--ink-4)" />
-                      </Box>
-                    )}
-                    <Box sx={{ minWidth: 0 }}>
-                      <Typography sx={{ fontSize: 14, fontWeight: 500, color: 'var(--ink)' }}>{targeted.product_title}</Typography>
-                      <Typography sx={{ fontSize: 12.5, fontWeight: 300, color: 'var(--ink-2)' }}>{targeted.variant_title}</Typography>
-                      <Typography sx={{ fontSize: 11.5, fontWeight: 300, color: 'var(--ink-4)', mt: 0.25 }}>{targeted.sku}</Typography>
-                    </Box>
-                  </Box>
-
-                  {/* Truth beside action on a wide screen; stacked when narrow.
-                      No horizontal scroll at any width. */}
-                  <Box sx={{ display: 'flex', flexDirection: { xs: 'column', lg: 'row' }, alignItems: 'stretch', borderTop: '1px solid var(--rule)' }}>
-
-              <Box data-testid="sourcing-gap-summary" sx={{ flex: { xs: '1 1 auto', lg: '1 1 0' }, minWidth: 0, px: 2.5, py: 2, bgcolor: 'var(--bg-2)' }}>
-                <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 3, flexWrap: 'wrap' }}>
-                  {/* Still to source is the number the merchant acts on, so it
-                      is the one that carries the visual weight. */}
-                  <Box>
-                    <Typography sx={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--ink-3)' }}>
-                      Still to source
-                    </Typography>
-                    <Typography sx={{ fontSize: 26, fontWeight: 600, lineHeight: 1.1, color: 'var(--ink)' }}>
-                      {targeted.still_to_source}
-                    </Typography>
-                  </Box>
-                  <Box sx={{ display: 'flex', gap: 2.5, flexWrap: 'wrap', pb: 0.5 }}>
-                    {([
-                      ['Open demand', targeted.open_demand],
-                      ['Available',   targeted.available],
-                      ['Inbound',     targeted.committed_inbound],
-                      ['Short now',   targeted.short_now],
-                    ] as const).map(([label, value]) => (
-                      <Box key={label}>
-                        <Typography sx={{ fontSize: 10.5, fontWeight: 500, letterSpacing: '0.03em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>
-                          {label}
-                        </Typography>
-                        <Typography sx={{ fontSize: 14, fontWeight: 500, color: 'var(--ink-2)' }}>{value}</Typography>
-                      </Box>
-                    ))}
-                  </Box>
-                </Box>
-
-                {/* SRC-L3-10/11: who is waiting, and which order sent you here.
-                    Both are server-derived context — never inputs to the
-                    numbers above. */}
-                {targeted.blocking_orders && targeted.blocking_orders.length > 0 && (() => {
-                  const originating = targeted.originating_order_id
-                    ? targeted.blocking_orders.find(o => o.order_id === targeted.originating_order_id)
-                    : undefined;
-                  const count = targeted.blocking_orders.length;
-                  return (
-                    <Typography sx={{ fontSize: 11.5, fontWeight: 300, color: 'var(--ink-3)', mt: 1.25 }}>
-                      {count} {count === 1 ? 'order' : 'orders'} blocked
-                      {originating && (
-                        <> · you came from order {orderReference(originating.external_order_name, originating.external_order_id, originating.order_id)}</>
-                      )}
-                    </Typography>
-                  );
-                })()}
-              </Box>
-              {/* SRC-ACT-UI-01…08 — ONE DOMINANT NEXT ACTION.
-                  The resolver above decides which; this only renders it. A
-                  secondary path appears when the ratified state has one, and
-                  is deliberately quieter — same row, plain text, no fill. */}
-              {targetedAction && (
-                <Box sx={{ flex: { xs: '1 1 auto', lg: '0 0 40%' }, minWidth: 0, px: 2.5, py: 2, borderTop: { xs: '1px solid var(--rule)', lg: 'none' }, borderLeft: { xs: 'none', lg: '1px solid var(--rule)' } }}>
-                  {/* SRC-ACT-UI-12/13: the quantity belongs to the action that
-                      spends it. In a continuation state — inbound already
-                      covering the need, a queue or a draft already carrying it
-                      — there is no new purchase, so asking "how many?" is a
-                      question with no answer. It appears only when a new
-                      purchasing action is on offer. */}
-                  {isNewPurchaseAction && (
-                    <Box sx={{ mb: 1.75 }}>
-                      <Typography sx={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-2)' }}>
-                        Order quantity
-                      </Typography>
-                      {/* SRC-12: the line states WHICH number is in the box. A
-                          fallback that looks like a forecast is worse than no
-                          number at all. */}
-                      <Typography sx={{ fontSize: 11, color: 'var(--ink-4)', mt: 0.25 }}>
-                        {quantityBasis === 'planning_data_required' ? (
-                          <>
-                            No supplier lead time —{' '}
-                            <Box
-                              component="span"
-                              onClick={() => sourcingNavigate('/suppliers-portal/suppliers')}
-                              sx={{ color: 'var(--accent-text)', cursor: 'pointer', textDecoration: 'underline', '&:hover': { opacity: 0.75 } }}
-                            >
-                              set one
-                            </Box>
-                            {' '}for a forecast
-                          </>
-                        ) : quantityBasis === 'no_signal'
-                          ? 'No sales history · enter a quantity if you know the demand'
-                          : quantityBasis === 'preventive'
-                            ? (planningContext?.target_coverage_days != null
-                                ? `${shortfallBasis?.demand ?? 0} ordered · ${shortfallBasis?.available ?? 0} in stock · covers ${planningContext.target_coverage_days} days`
-                                : `${shortfallBasis?.demand ?? 0} ordered · ${shortfallBasis?.available ?? 0} in stock · forecast incl. lead time`)
-                            : shortfall > 0
-                              ? `${shortfallBasis?.demand ?? 0} ordered · ${shortfallBasis?.available ?? 0} in stock · ${shortfall} short`
-                              : `${shortfallBasis?.demand ?? 0} ordered · ${shortfallBasis?.available ?? 0} in stock · covered`}
-                      </Typography>
-                      {/* SRC-12: no input when the merchant has a supplier but no
-                          lead time on it. There is no honest quantity to propose
-                          and no operator knowledge that fills the gap — the
-                          missing piece is data, and the line above links to where
-                          it is entered. Every other state keeps the input,
-                          including no_signal: a brand-new product has no history,
-                          but the merchant may well know they are launching it. */}
-                      {quantityBasis !== 'planning_data_required' && (
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 0.75 }}>
-                        <Box
-                          component="input"
-                          data-testid="sourcing-purchase-quantity"
-                          type="number"
-                          min={0}
-                          value={queueQty}
-                          onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                            const next = parseInt(e.target.value, 10);
-                            setQueueQty(Number.isNaN(next) || next < 0 ? 0 : next);
-                          }}
-                          sx={{ width: 72, fontSize: 13, textAlign: 'right', color: 'var(--ink)', bgcolor: 'var(--surface)', border: '0.5px solid var(--rule)', borderRadius: '6px', px: 1, py: 0.75, '&:focus': { outline: 'none', borderColor: 'var(--accent)' } }}
-                        />
-                        <Typography sx={{ fontSize: 12, color: 'var(--ink-4)' }}>units</Typography>
-                        {queueQty !== prefillQty && (
-                          <Box component="button" onClick={() => setQueueQty(prefillQty)}
-                            sx={{ fontSize: 11, color: 'var(--accent-text)', bgcolor: 'transparent', border: 'none', cursor: 'pointer', px: 0.5, '&:hover': { opacity: 0.75 } }}>
-                            Reset
-                          </Box>
-                        )}
-                      </Box>
-                      )}
-                    </Box>
-                  )}
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
-                    <Box
-                      component="button"
-                      data-testid="sourcing-primary-action"
-                      onClick={targetedAction.primary.onClick}
-                      sx={{ display: 'inline-flex', alignItems: 'center', fontSize: 13, fontWeight: 600,
-                        color: 'var(--accent-ink)', bgcolor: 'var(--accent)', border: 'none',
-                        borderRadius: '6px', px: 2, py: 1, cursor: 'pointer',
-                        '&:hover': { opacity: 0.88 } }}
-                    >
-                      {targetedAction.primary.label}
-                    </Box>
-                    {targetedAction.secondary && (
-                      <Box
-                        component="button"
-                        data-testid="sourcing-secondary-action"
-                        onClick={targetedAction.secondary.onClick}
-                        sx={{ display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 400,
-                          color: 'var(--ink-3)', bgcolor: 'transparent', border: 'none',
-                          textDecoration: 'underline', px: 0.5, py: 1, cursor: 'pointer',
-                          '&:hover': { color: 'var(--ink)' } }}
-                      >
-                        {targetedAction.secondary.label}
-                      </Box>
-                    )}
-                  </Box>
-                  {targetedAction.note && (
-                    <Typography sx={{ fontSize: 11.5, fontWeight: 300, color: 'var(--ink-3)', mt: 1 }}>
-                      {targetedAction.note}
-                    </Typography>
-                  )}
-                </Box>
-              )}
-
-                  </Box>
-                </Box>
-              </Box>
-            </>
-          )}
-
-          {/* §7.6 ISS-SR-06: no variantId → show preferences + never-ordered instead of empty state.
-              Slice 1A: preference ADMINISTRATION is portfolio housekeeping. It
-              competed with a single urgent recovery, so it stays where it
-              belongs — the untargeted view. Unchanged when no variantId. */}
-          {!activeVariantId && (
-            <Box sx={{ borderBottom: '1px solid var(--rule)' }}>
-              <Box sx={{ px: 2.5, py: 1.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Typography sx={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-3)' }}>
-                  Supplier preferences
-                </Typography>
-                {!isLoadingPrefs && preferences.length === 0 && (
-                  <Typography sx={{ fontSize: 12, color: 'var(--ink-4)' }}>None set</Typography>
-                )}
-              </Box>
-              {isLoadingPrefs && <Box sx={{ px: 2.5, pb: 2 }}><ModuleLoadingSkeleton rows={1} height={16} /></Box>}
-              {!isLoadingPrefs && preferences.length > 0 && (
-                <>
-                  {(['variant', 'product', 'product_type'] as const).map((scope) => {
-                    const rows = prefsByScope[scope];
-                    if (!rows.length) return null;
-                    return (
-                      <Box key={scope}>
-                        <Box sx={{ px: 2.5, py: 0.75, bgcolor: 'var(--bg-2)' }}>
-                          <Typography sx={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>
-                            {scopeLabels[scope]}
-                          </Typography>
-                        </Box>
-                        {rows.map((pref) => (
-                          <Box key={pref.id} sx={{ display: 'flex', alignItems: 'center', px: 2.5, py: 1.5, borderTop: '1px solid var(--rule)', gap: 1.5 }}>
-                            <Box sx={{ flex: 1, minWidth: 0 }}>
-                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                <Typography sx={{ fontSize: 13, fontWeight: 500, color: 'var(--ink)' }}>{pref.supplier_name}</Typography>
-                                <Chip label={pref.priority === 1 ? 'Primary' : 'Backup'} size="small"
-                                  sx={{ fontSize: 10, height: 18, bgcolor: pref.priority === 1 ? 'rgba(255,107,43,0.12)' : 'action.hover', color: pref.priority === 1 ? 'var(--accent)' : 'text.secondary' }} />
-                              </Box>
-                              <Typography sx={{ fontSize: 11, color: 'var(--ink-4)', fontFamily: 'monospace', mt: 0.25 }}>{pref.scope_id}</Typography>
-                              {pref.note && <Typography sx={{ fontSize: 11, color: 'var(--ink-3)', mt: 0.25, fontStyle: 'italic' }}>{pref.note}</Typography>}
-                            </Box>
-                            <IconButton size="small" onClick={() => void handleDeletePreference(pref.id)}
-                              sx={{ color: 'text.disabled', '&:hover': { color: 'error.main' } }}>
-                              <Trash2 size={14} />
-                            </IconButton>
-                          </Box>
-                        ))}
-                      </Box>
-                    );
-                  })}
-                </>
-              )}
-            </Box>
-          )}
-
-          {activeVariantId && isLoadingRecs && (
-            <Box sx={{ p: 4, textAlign: 'center' }}>
-              <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>Loading recommendations…</Typography>
-            </Box>
-          )}
-
-          {/* SRC-L3-15: a statement about a product that EXISTS. Gated on a
-              successful fetch so a 404 or a 5xx can never borrow it. */}
-          {activeVariantId && targetFetchState === 'ok' && targeted && !isLoadingRecs && recommendations.length === 0 && (
-            <Box sx={{ p: 4, textAlign: 'center' }}>
-              <Typography sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-3)' }}>No supplier history for this product yet.</Typography>
-            </Box>
-          )}
-
-          {/* SRC-ACT-UI-08: the "Your best supplier, ranked automatically"
-              coachmark was gated on activeVariantId, so it only ever appeared
-              during a targeted recovery — precisely where a portfolio
-              onboarding card competes with the purchasing decision. Removed
-              rather than relocated: there was no generic-mode instance to
-              preserve. */}
-          {/* SRC-03: gated on recommendations, not goodMatches — the shortfall
-              belongs to the VARIANT, so it must show even when every candidate
-              is demoted for exceeding MOQ. Gating on goodMatches hid both the
-              quantity and its basis in exactly the case where the operator most
-              needs them: deciding whether to order under a large minimum. */}
-          {/* SRC-12: no longer gated on recommendations.length. A variant with
-              no supplier and no history rendered NOTHING — the operator saw a
-              blank space and could not tell whether the page was broken or the
-              data was missing. It now says which. */}
-          {/* SRC-ACT-UI-12/13: the standalone "Order quantity" row used to render
-              for every targeted state, including ones with nothing left to buy —
-              a zero-unit input beside "covered by inbound". It now lives with the
-              action that spends it, inside the Next Action area above, and only
-              when a new purchase is actually on offer. */}
-
-          {/* SRC-L3-14: suppliers answer the question AFTER identity and
-              purchasing truth have framed it. */}
-          <Box data-testid="sourcing-supplier-candidates">
-          {goodMatches.map((rec) => (
-            <Box key={rec.id} sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', px: 2.5, py: 1.75, borderTop: '1px solid var(--rule)' }}>
-              <Box>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  <Typography sx={{ fontSize: 13.5, fontWeight: 500, color: 'var(--ink)' }}>{rec.name}</Typography>
-                  {rec.is_preferred && (
-                    <Chip label="★ Preferred" size="small"
-                      sx={{ fontSize: 10, height: 18, bgcolor: 'var(--accent-ghost)', color: 'var(--accent-text)' }} />
-                  )}
-                </Box>
-                <Typography sx={{ fontSize: 12, fontWeight: 300, color: 'var(--ink-4)' }}>
-                  {(() => {
-                    const parts = [
-                      rec.on_time_rate != null && `On-time ${rec.on_time_rate}%`,
-                      rec.fill_rate != null && `Fill ${rec.fill_rate}%`,
-                      rec.lead_time_days != null && `Lead ${rec.lead_time_days}d`,
-                      // SRC-06: the actionable number. "445 more units to reach
-                      // their 500 minimum" tells the merchant what queueing
-                      // achieves; "Exceeds MOQ" told them to go elsewhere.
-                      rec.moq != null && rec.units_to_moq > 0 &&
-                        `${rec.units_to_moq} more to reach their ${rec.moq} minimum`,
-                      rec.moq != null && rec.units_to_moq === 0 &&
-                        `Meets their ${rec.moq} minimum`,
-                    ].filter(Boolean);
-                    return parts.length > 0 ? parts.join(' · ') : 'No order history yet';
-                  })()}
-                </Typography>
-              </Box>
-              {/* SRC-ACT-UI-08: in targeted mode the target-level resolver owns
-                  purchasing action hierarchy. Two equally-weighted buttons on
-                  every row is what made the surface unreadable from a blocked
-                  order. Generic Sourcing keeps its row actions unchanged. */}
-              {!isTargetedMode && (
-              <Box sx={{ display: 'flex', gap: 1, flexShrink: 0 }}>
-                {/* §8: queue to accumulator — loading + added flash states prevent ghost clicks */}
-                {(() => {
-                  const btnState = queueButtonState[rec.id] ?? 'idle';
-                  const isAdding = btnState === 'adding';
-                  const isAdded  = btnState === 'added';
-                  return (
-                    <Box component="button"
-                      onClick={() => activeVariantId && btnState === 'idle' && void handleAddToQueue(activeVariantId, rec.id)}
-                      sx={{ display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 500,
-                        color: isAdded ? 'var(--confirm-ink)' : 'var(--accent)',
-                        bgcolor: isAdded ? 'var(--confirm-ghost)' : 'transparent',
-                        border: `0.5px solid ${isAdded ? 'var(--confirm-border)' : 'var(--accent)'}`,
-                        borderRadius: '6px', px: 1.25, py: 0.75,
-                        cursor: btnState === 'idle' ? 'pointer' : 'default',
-                        transition: 'all 0.2s',
-                        '&:hover': { opacity: btnState === 'idle' ? 0.75 : 1 } }}>
-                      {isAdding ? 'Adding…' : isAdded ? 'Added ✓' : 'Add to queue →'}
-                    </Box>
-                  );
-                })()}
-                <Box component="button" onClick={() => activeVariantId && handleCreatePoFromRec(activeVariantId, rec.id)}
-                  sx={{ display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 600, color: 'var(--accent-ink)', bgcolor: 'var(--accent)', border: 'none', borderRadius: '6px', px: 1.25, py: 0.75, cursor: 'pointer', '&:hover': { opacity: 0.88 } }}>
-                  Create PO →
-                </Box>
-              </Box>
-              )}
-            </Box>
-          ))}
-          </Box>
-
-
-          {/* §8 post-convert confirmation — state lives at page level to survive refetch */}
-          {lastConvertedPoId && (
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 2.5, py: 1.5, borderTop: '1px solid var(--rule)', bgcolor: 'var(--accent-ghost)' }}>
-              <Typography sx={{ fontSize: 12, color: 'var(--accent-text)', fontWeight: 500 }}>
-                Draft PO created — check Open POs to review and send.
-              </Typography>
-              <Box component="button" onClick={() => onDismissConvertedPo?.()}
-                sx={{ display: 'inline-flex', alignItems: 'center', fontSize: 11, fontWeight: 500, color: 'var(--accent-text)', bgcolor: 'transparent', border: '0.5px solid var(--accent)', borderRadius: '6px', px: 1, py: 0.5, cursor: 'pointer', '&:hover': { opacity: 0.75 } }}>
-                Dismiss
-              </Box>
-            </Box>
-          )}
-
-          {/* §8 Pending Reorders — always visible when accumulator has items */}
-          {reorderRequests.length > 0 && (
-            <Box ref={pendingReordersRef} sx={{ borderTop: '1px solid var(--rule)' }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, px: 2.5, py: 1.5, bgcolor: 'var(--bg-2)' }}>
-                <Typography sx={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-3)' }}>
-                  Pending reorders · {reorderRequests.length} supplier{reorderRequests.length > 1 ? 's' : ''}
-                </Typography>
-                {/* SRC-09: a colour that needs decoding is not a signal. Local
-                    rather than FT2Legend, whose item type carries no colour and
-                    whose contract reads "Never instructional. Never semantic." */}
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-                  {([
-                    ['var(--good-ink)',     'Ready to send'],
-                    ['var(--warning-ink)',  'Below minimum'],
-                    ['var(--critical-ink)', 'Blocked'],
-                  ] as const).map(([tone, label]) => (
-                    <Box key={label} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                      <Box sx={{ width: 8, height: 3, borderRadius: 1.5, bgcolor: tone, flexShrink: 0 }} />
-                      <Typography sx={{ fontSize: 10, color: 'var(--ink-4)', whiteSpace: 'nowrap' }}>{label}</Typography>
-                    </Box>
-                  ))}
-                </Box>
-              </Box>
-              {/* Spotlight 3 — fires first time accumulator has items */}
-              {spotlights && !spotlights.accumulator.isDismissed && (
-                <Box sx={{ px: 2.5, pt: 1.5 }}>
-                  <SpotlightCoachMark
-                    title="Building up your order before sending"
-                    body="Products queue here by supplier. Create PO unlocks once the supplier has a delivery time set and every line has a SKU. If you're under their minimum order, you can still send early — we'll note it on the PO."
-                    isDismissed={spotlights.accumulator.isDismissed}
-                    onDismiss={spotlights.accumulator.dismiss}
-                    step={3}
-                    totalSteps={3}
-                  />
-                </Box>
-              )}
-              {reorderRequests.map((group) => {
-                const moqPct = group.moq ? Math.min(100, Math.round((group.total_qty / group.moq) * 100)) : null;
-                const converting = convertingSupplierIds.has(group.supplier_id);
-                // SRC-01b: hard gates (G3 lead time, G4 SKU) disable the button.
-                // The soft MOQ gate leaves it enabled and routes to a confirm.
-                const hardBlocked = !group.gates.lead_time_set || !group.gates.all_lines_have_sku;
-                const hardReason  = !group.gates.lead_time_set
-                  ? 'Set a delivery time for this supplier to order'
-                  : 'Some queued lines have no SKU — add one to order';
-                const convertError = convertErrors[group.supplier_id];
-
-                // SRC-09: one live-status colour drives both the bar and its
-                // label. Grey-for-everything hid the difference between 5/500
-                // and 480/500, and between "queue more" and "you cannot order
-                // at all until you fix something".
-                //
-                // --good/--warning/--critical are the theme's live-status
-                // family (see themes/index.tsx). Deliberately NOT --confirm-*,
-                // which the theme scopes to confirmed ACTIONS ("Added ✓") —
-                // this is a computed condition, and the two tokens diverge in
-                // dark theme (#4CAF7A vs #66BB6A).
-                const moqTone = hardBlocked
-                  ? 'var(--critical-ink)'
-                  : group.po_ready
-                    ? 'var(--good-ink)'
-                    : 'var(--warning-ink)';
-                
-                return (
-                  <Box key={group.supplier_id} sx={{ px: 2.5, py: 1.75, borderTop: '1px solid var(--rule)' }}>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1, mb: 1 }}>
-                      <Box sx={{ minWidth: 0, flex: 1 }}>
-                        <Typography sx={{ fontSize: 13.5, fontWeight: 500, color: 'var(--ink)' }}>{group.supplier_name}</Typography>
-                        <Typography sx={{ fontSize: 11, color: 'var(--ink-4)', mt: 0.25 }}>
-                          {group.requests.slice(0, 3).map(r => `${r.sku ?? r.title ?? '?'} ${r.qty_requested}u`).join(' · ')}
-                          {group.requests.length > 3 ? ` · +${group.requests.length - 3} more` : ''}
-                        </Typography>
-                      </Box>
-                      {hardBlocked ? (
-                        <Box component="button" disabled title={hardReason}
-                          sx={{ display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 500, color: 'var(--ink-4)', bgcolor: 'transparent', border: '0.5px solid var(--rule)', borderRadius: '6px', px: 1.25, py: 0.75, cursor: 'not-allowed', flexShrink: 0 }}>
-                          Create PO →
-                        </Box>
-                      ) : group.po_ready ? (
-                        <Box component="button" onClick={() => !converting && handleConvertClick(group)}
-                          sx={{ display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 600, color: 'var(--accent-ink)', bgcolor: 'var(--accent)', border: 'none', borderRadius: '6px', px: 1.25, py: 0.75, cursor: converting ? 'wait' : 'pointer', '&:hover': { opacity: 0.88 }, flexShrink: 0 }}>
-                          {converting ? 'Creating…' : 'Create PO →'}
-                        </Box>
-                      ) : (
-                        <Box component="button" onClick={() => !converting && handleConvertClick(group)}
-                          sx={{ display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 500, color: 'var(--accent-text)', bgcolor: 'transparent', border: '0.5px solid var(--accent)', borderRadius: '6px', px: 1.25, py: 0.75, cursor: converting ? 'wait' : 'pointer', '&:hover': { opacity: 0.75 }, flexShrink: 0 }}>
-                          {converting ? 'Creating…' : 'Create PO anyway →'}
-                        </Box>
-                      )}
-                    </Box>
-                    {/* MOQ progress bar — only when supplier has a set MOQ */}
-                    {group.moq !== null && (
-                      <Box>
-                        <Box sx={{ height: 4, borderRadius: 2, bgcolor: 'var(--bg-3)', overflow: 'hidden', mb: 0.5 }}>
-                          <Box sx={{ height: '100%', width: `${moqPct}%`, bgcolor: moqTone, borderRadius: 2, transition: 'width 0.3s, background-color 0.3s' }} />
-                        </Box>
-                        <Typography sx={{ fontSize: 10, fontWeight: 500, color: moqTone }}>
-                          {group.total_qty} / {group.moq} units{group.moq_met ? ' — MOQ met' : ' — MOQ not met'}
-                        </Typography>
-                      </Box>
-                    )}
-                    {/* SRC-01b: name the blocking gate inline — the disabled
-                        button alone does not tell the operator what to fix. */}
-                    {hardBlocked && (
-                      <Typography sx={{ fontSize: 10, color: 'var(--ink-4)', mt: 0.5 }}>
-                        {hardReason}
-                      </Typography>
-                    )}
-                    {convertError && (
-                      <Typography sx={{ fontSize: 10, color: 'var(--critical-text)', mt: 0.5 }}>
-                        {convertError}
-                      </Typography>
-                    )}
-                  </Box>
-                );
-              })}
-            </Box>
-          )}
-
-          {/* SRC-01b: under-MOQ confirm — the override is recorded on the
-                  PO notes, so it must be a deliberate choice, not a stray click. */}
-              <Dialog open={moqConfirmGroup !== null} onClose={() => setMoqConfirmGroup(null)} fullWidth maxWidth="xs">
-                <DialogTitle>Order below minimum?</DialogTitle>
-                <DialogContent>
-                  <Typography sx={{ fontSize: 13.5 }}>
-                    {moqConfirmGroup?.supplier_name} asks for {moqConfirmGroup?.moq} units minimum.
-                    You have {moqConfirmGroup?.total_qty} queued.
-                  </Typography>
-                  <Typography sx={{ fontSize: 12, color: 'var(--ink-4)', mt: 1 }}>
-                    The PO will be marked as a below-minimum order so you and the supplier both see why.
-                  </Typography>
-                </DialogContent>
-                <DialogActions>
-                  <Button onClick={() => setMoqConfirmGroup(null)}>Cancel</Button>
-                  <Button
-                    onClick={() => {
-                      const id = moqConfirmGroup!.supplier_id;
-                      setMoqConfirmGroup(null);
-                      void handleConvert(id, true);
-                    }}
-                  >
-                    Order anyway
-                  </Button>
-                </DialogActions>
-              </Dialog>
-
-          {/*
-            §6a Branch B: never-ordered group.
-            SOURCING-UX-COGNITIVE-01 Slice 1A: hidden in targeted mode. It is
-            portfolio backlog about OTHER products, and it competed for
-            attention with an urgent single-variant recovery. Unchanged when
-            no variantId is supplied.
-          */}
-          {!activeVariantId && neverOrderedCount > 0 && (
-            <Box sx={{ borderTop: '1px solid var(--rule)' }}>
-              <Box sx={{ px: 2.5, py: 1.5, bgcolor: 'var(--bg-2)' }}>
-                <Typography sx={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-3)' }}>
-                  Never ordered before · {neverOrderedCount}
-                </Typography>
-              </Box>
-              {/* Spotlight 1 — fires on first visit when never-ordered list is non-empty */}
-              {spotlights && !spotlights.neverOrdered.isDismissed && (
-                <Box sx={{ px: 2.5, pt: 1.5 }}>
-                  <SpotlightCoachMark
-                    title="These products have no supplier yet"
-                    body="Assign a supplier to each one — so when stock runs low, you already know who to order from."
-                    isDismissed={spotlights.neverOrdered.isDismissed}
-                    onDismiss={spotlights.neverOrdered.dismiss}
-                    step={1}
-                    totalSteps={3}
-                  />
-                </Box>
-              )}
-              {neverOrdered.slice(0, 4).map((v) => (
-                <Box key={v.lasyncro_variant_id} sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', px: 2.5, py: 1.75, borderTop: '1px solid var(--rule)' }}>
-                  <Box sx={{ minWidth: 0 }}>
-                    <Typography sx={{ fontSize: 13.5, fontWeight: 500, color: 'var(--ink)' }}>
-                      {v.product_title ?? v.title} {v.sku ? `· ${v.sku}` : ''}
-                    </Typography>
-                    {!v.has_sku && (
-                      <Typography sx={{ fontSize: 11, color: 'var(--ink-4)', mt: 0.25 }}>
-                        No SKU — add one in Shopify to enable ordering
-                      </Typography>
-                    )}
-                  </Box>
-                  {/* §7.6 ISS-SR-03: wired — opens AssignSupplierDialog */}
-                  <Box component="button" onClick={() => handleAssignOpen(v)}
-                    sx={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 500, color: 'var(--accent-text)', bgcolor: 'transparent', border: '0.5px solid var(--accent)', borderRadius: '6px', px: 1.25, py: 0.75, cursor: 'pointer', '&:hover': { opacity: 0.75 } }}>
-                    Assign a supplier →
-                  </Box>
-                </Box>
-              ))}
-            </Box>
-          )}
-        </Box>
-
-        {/*
-          PULSE CARD — migrated to shared PulseCard, PULSE-01.
-          Slice 1A: suppressed in targeted mode — a portfolio summary beside
-          one urgent recovery task is competing noise. Unchanged otherwise.
-        */}
-        {!activeVariantId && (
-        <Box sx={{ flex: { xs: '1 0 300px', lg: '0 0 300px' }, minWidth: 0 }}>
-          <PulseCard
-            title="Sourcing pulse"
-            headline={{
-              value: String(neverOrderedCount),
-              tone: neverOrderedCount > 0 ? 'warning' : 'good',
-              subtext: neverOrderedCount > 0 ? 'never ordered — no supplier assigned yet' : 'all SKUs have a supplier',
-            }}
-            rows={[
-              {
-                id: 'never-ordered',
-                label: 'Never ordered before',
-                value: neverOrderedCount,
-                tone: neverOrderedCount > 0 ? 'warning' : 'good',
-              },
-              {
-                id: 'ready-to-order',
-                label: 'Ready to order',
-                value: goodMatches.length,
-              },
-              {
-                id: 'preferences-set',
-                label: 'Preferences set',
-                value: preferences.length,
-              },
-              {
-                id: 'queued-for-reorder',
-                label: 'Queued for reorder',
-                value: reorderRequests.reduce((sum, g) => sum + g.requests.length, 0),
-              },
-            ]}
-          />
-        </Box>
-        )}
-      </Box>
-
-      <CreatePoDialog
-        open={createPoOpen}
-        suppliers={suppliers}
-        onClose={() => setCreatePoOpen(false)}
-        onCreatePo={onCreatePo}
-        onSearchVariants={onSearchVariants}
-        prefilledLineItem={targetedPoLineItem}
-        prefilledSupplierId={poSupplierId}
-      />
-
-      <AssignSupplierDialog
-        open={assignOpen}
-        target={assignTarget}
-        suppliers={suppliers}
-        onClose={() => setAssignOpen(false)}
-        onSubmit={handleAssignSave}
-      />
-    </Box>
-  );
-}
-
 function SuppliersPortalModuleFT2Inner(props: SuppliersPortalPageProps) {  
   if (props.view === 'suppliers') return <PurchasingSuppliersView {...props} />;
-  if (props.view === 'sourcing') return <PurchasingSourcingView {...props} />;
   return <PurchasingPosView {...props} />;
 };
 
@@ -6058,6 +4308,8 @@ export default function SuppliersPortalModuleFT2(props: SuppliersPortalPageProps
         lasyncro_variant_id: searchParams.get('variantId') ?? undefined,
       }
     : undefined;
+  const supplierParam = Number(searchParams.get('supplierId'));
+  const prefilledSupplierId = autoOpenCreatePo && Number.isSafeInteger(supplierParam) && supplierParam > 0 ? supplierParam : undefined;
   return (
     <ModuleErrorBoundary moduleName="suppliers-portal">
       <SuppliersPortalModuleFT2Inner
@@ -6065,6 +4317,7 @@ export default function SuppliersPortalModuleFT2(props: SuppliersPortalPageProps
         autoOpenCreatePo={autoOpenCreatePo}
         autoOpenReceivePoId={autoOpenReceivePoId}
         prefilledLineItem={prefilledLineItem}
+        prefilledSupplierId={prefilledSupplierId}
       />
     </ModuleErrorBoundary>
   );

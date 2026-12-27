@@ -1197,7 +1197,7 @@ describe('GH-1241 S3-B — grouped Receive reconciliation (RED)', () => {
     }
     expect(await jobEffects(j)).toEqual(before);
 
-    // Capability: purchasing.core requires Growth; the current authoritative tier decides (GH-1136).
+    // PLAN-ACCESS-01 B3: receiving is on every plan, so a lower plan keeps the job and its owner's access.
     const original = await withTenant(shop.shopId, (trx) =>
       trx('shop_subscriptions').where({ shop_id: shop.shopId }).first('tier'));
     expect(original?.tier).toBeTruthy();
@@ -1206,15 +1206,13 @@ describe('GH-1241 S3-B — grouped Receive reconciliation (RED)', () => {
         trx('shop_subscriptions').where({ shop_id: shop.shopId }).update({ tier }));
       expect(updated).toBe(1);
     };
-    await setTier('core');
     try {
-      for (const res of [
-        await httpDraft(j, null, group),
-        await httpFinalize(j, null, group),
-        await httpReadReconciliation(j),
-      ]) {
-        expect(res.status).toBe(403);
-        expect(res.body.error).toBe('COMMERCIAL_ACCESS_DENIED');
+      for (const tier of ['starter', 'core']) {
+        await setTier(tier);
+        expect((await httpReadReconciliation(j)).status).toBe(200);
+        expectSemanticRefusal(await httpReadReconciliation(j, other.token), 404);
+        const res = await httpFinalize(j, null, group, crypto.randomUUID(), intruder.token);
+        expect({ status: res.status, error: res.body.error }).toEqual({ status: 409, error: 'JOB_CLAIMED_BY_OTHER' });
       }
     } finally {
       await setTier(original!.tier);

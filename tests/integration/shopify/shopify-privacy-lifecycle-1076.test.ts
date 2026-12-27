@@ -7,6 +7,7 @@ import { createApp } from 'api-src/bootstrap/express';
 import knexFactory from 'knex';
 import { handleAppUninstalled } from 'api-src/api/shopify/handlers/handleAppUninstalled';
 import { WebhookRouter } from 'api-src/api/webhooks/webhookRouter';
+import { createStowTask } from 'api-src/services/wms/stow.service';
 import { assertSecurityPostconditions } from '../../../apps/backend/migrations/20261222120000_0266_shopify_customer_redaction';
 
 jest.setTimeout(180_000);
@@ -241,5 +242,42 @@ describe('Attempt 20 personal-data coverage', () => {
     expect(evidence.evidence.external_label_references).toEqual([{ provider: 'shippo', object_id: 'txn_lc_0001' }]);
     expect(evidence.evidence.outstanding).toEqual(['historical_application_logs', 'external_label_files', 'backups']);
     expect(await adminDb('carrier_label_purchase_attempts').where({ shop_id: s.shopId }).first()).toBeUndefined();
+  });
+
+  it('shop erasure removes a stow task that is linked to its return (0294), claimed or not, and leaves another shop alone', async () => {
+    const linkedStow = async (s: Shop) => {
+      const [orderId, productId, variantId] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+      const now = new Date();
+      return withTenant(s.shopId, async trx => {
+        await trx('orders').insert({ lasyncro_order_id: orderId, shop_id: s.shopId, currency: 'USD', total_price: '1.00',
+          subtotal_price: '1.00', total_tax: '0.00', payment_state: 'paid', order_created_at: now, order_updated_at: now,
+          created_at: now, updated_at: now });
+        await trx('products').insert({ shop_id: s.shopId, lasyncro_product_id: productId, title: 'Return fixture', status: 'active',
+          product_type: 'physical' });
+        await trx('variants').insert({ shop_id: s.shopId, lasyncro_product_id: productId, lasyncro_variant_id: variantId,
+          sku: `ret-${s.shopId}`, title: 'Fixture', status: 'active', unit_cost: '5.00' });
+        const [job] = await trx('return_jobs').insert({ shop_id: s.shopId, origin: trx.raw('(enum_range(NULL::return_job_origin_type))[1]'),
+          lasyncro_order_id: orderId, status: 'in_progress', claimed_by: s.ownerId, claimed_at: now }).returning('return_job_id');
+        const create = () => createStowTask(trx, { shopId: s.shopId, lasyncroVariantId: variantId, quantity: 1,
+          trigger: 'return_restock', lasyncroOrderId: orderId, returnJobId: job.return_job_id });
+        await create();
+        const claimed = await create();
+        await trx('stow_tasks').where({ stow_task_id: claimed }).update({ status: 'in_progress', claimed_by: s.ownerId, claimed_at: now });
+      });
+    };
+    const rows = async (s: Shop) => ({
+      linked: (await adminDb('stow_tasks').where({ shop_id: s.shopId }).whereNotNull('return_job_id')).length,
+      stow: (await adminDb('stow_tasks').where({ shop_id: s.shopId })).length,
+      returns: (await adminDb('return_jobs').where({ shop_id: s.shopId })).length,
+    });
+    const [s, other] = [await shop(), await shop()];
+    await linkedStow(s);
+    await linkedStow(other);
+    expect(await rows(s)).toEqual({ linked: 2, stow: 2, returns: 1 });
+    await uninstall(s);
+    expect((await signed(s, 'shop/redact', { shop_id: s.shopId, shop_domain: s.domain }).req).status).toBe(200);
+    expect(await adminDb('shopify_privacy_shop_erasures').where({ shop_id: s.shopId }).first()).toBeDefined();
+    expect(await rows(s)).toEqual({ linked: 0, stow: 0, returns: 0 });
+    expect(await rows(other)).toEqual({ linked: 2, stow: 2, returns: 1 });
   });
 });

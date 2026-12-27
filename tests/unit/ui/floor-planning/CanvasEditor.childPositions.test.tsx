@@ -170,11 +170,11 @@ describe('Inspector child position configuration', () => {
     const update = jest.fn().mockResolvedValue(undefined);
     const { container } = render(<CanvasEditor zones={[warehouse, rack]} allowChildPositionConfiguration onCreateZone={create} onUpdateZone={update} />);
     selectRack(container);
-    fireEvent.change(screen.getByLabelText('Levels'), { target: { value: '5' } });
-    fireEvent.blur(screen.getByLabelText('Levels'));
+    fireEvent.change(screen.getByLabelText('Number of shelves'), { target: { value: '5' } });
+    fireEvent.blur(screen.getByLabelText('Number of shelves'));
     expect(update).toHaveBeenCalledWith('RACK-A', { rack_levels: 5 });
     expect(create).not.toHaveBeenCalled();
-    expect(screen.getByText('Visual levels only. Add shelf/bin positions separately to give them individual location codes.')).toBeVisible();
+    expect(within(screen.getByRole('region', { name: 'Shelves' })).getByText(/^Stock is tracked for the whole rack\.$/)).toBeVisible();
   });
 
   it('does not offer creation beneath inactive racks', () => {

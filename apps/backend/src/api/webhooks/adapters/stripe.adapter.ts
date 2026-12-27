@@ -19,11 +19,11 @@ export class StripeWebhookAdapter {
   static toEnvelope(req: any): WebhookEnvelope {
     const event = req.body;
     const metadata = event?.data?.object?.metadata ?? {};
-    const isPaidInvoice = event?.type === 'invoice.payment_succeeded';
+    const isInvoice = ['invoice.payment_succeeded', 'invoice.payment_failed'].includes(event?.type);
 
     let shopId: number | undefined;
 
-    if (isPaidInvoice) {
+    if (isInvoice) {
       // FI-002: Stripe copies subscription metadata into the invoice's
       // subscription_details snapshot, not necessarily invoice.metadata.
       const parent = event?.data?.object?.parent;

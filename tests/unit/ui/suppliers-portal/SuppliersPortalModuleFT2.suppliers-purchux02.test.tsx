@@ -55,11 +55,11 @@ it('searches contact fields; filters and stable sorts retain selected detail and
   expect(screen.queryByTestId('supplier-row-1')).toBeNull(); expect(details()).toHaveAccessibleName('Supplier details: Alpha');
   expect(screen.getByRole('status')).toHaveTextContent('Showing 1 of 2');
   fireEvent.click(screen.getByRole('button', { name: 'Show Alpha' }));
-  menu('filters', 'Missing MOQ'); expect(row(1)).toBeVisible(); expect(screen.queryByTestId('supplier-row-2')).toBeNull();
+  menu('filters', 'Missing minimum'); expect(row(1)).toBeVisible(); expect(screen.queryByTestId('supplier-row-2')).toBeNull();
   menu('filters', 'Missing lead time'); expect(row(2)).toBeVisible();
-  menu('filters', 'Open POs'); expect(screen.getAllByTestId(/supplier-row-/)).toHaveLength(2);
+  menu('filters', 'Open purchase orders'); expect(screen.getAllByTestId(/supplier-row-/)).toHaveLength(2);
   menu('filters', 'All'); menu('sort', 'Name'); expect(screen.getAllByTestId(/supplier-row-/).map((el) => el.textContent?.startsWith('Alpha'))).toEqual([true, false]);
-  menu('sort', 'Open PO count'); expect(screen.getAllByTestId(/supplier-row-/)[0]).toBe(row(2));
+  menu('sort', 'Open purchase order count'); expect(screen.getAllByTestId(/supplier-row-/)[0]).toBe(row(2));
   menu('sort', 'Default'); expect(screen.getAllByTestId(/supplier-row-/)[0]).toBe(row(2));
   fireEvent.change(screen.getByRole('textbox', { name: 'Search suppliers' }), { target: { value: 'no match' } });
   expect(screen.getByText('No suppliers match these filters.')).toBeVisible();
@@ -84,7 +84,7 @@ it('refreshes valid narrow links and replaces invalid IDs safely', async () => {
 it('opens a valid supplier deep link and preserves every metric', () => {
   width = 400; setup('/?supplier=1');
   expect(details()).toHaveAccessibleName('Supplier details: Alpha');
-  ['Contact: Alice', 'Email: alice@example.com', 'Phone: 123', 'Open POs: 2', 'Received POs: 8', 'Defect rate: 3%', 'MOQ: —', 'Lead time: 4 days'].forEach((text) => expect(within(details()).getByText(text)).toBeVisible());
+  ['Contact: Alice', 'Email: alice@example.com', 'Phone: 123', 'Open purchase orders: 2', 'Received purchase orders: 8', 'Defect rate: 3%', 'Minimum order: —', 'Lead time: 4 days'].forEach((text) => expect(within(details()).getByText(text)).toBeVisible());
   expect(within(details()).getByText(/90/)).toBeVisible(); expect(within(details()).getByText(/95/)).toBeVisible();
 });
 it('creates and selects the returned supplier before refetch completes; preserves name validation', async () => {
@@ -108,7 +108,7 @@ it('edits the selected record and retains entered values on failure', async () =
 });
 it('requires named removal confirmation, deletes once and selects a remaining supplier', async () => {
   const { props } = setup('/?keep=yes&supplier=2'); fireEvent.click(screen.getByRole('button', { name: 'Remove supplier…' }));
-  expect(window.confirm).toHaveBeenCalledWith('Remove Beta? Past purchase orders are kept; the supplier is hidden from new POs.'); expect(props.onDeleteSupplier).not.toHaveBeenCalled();
+  expect(window.confirm).toHaveBeenCalledWith('Remove Beta? Past purchase orders are kept; the supplier is hidden from new purchase orders.'); expect(props.onDeleteSupplier).not.toHaveBeenCalled();
   jest.mocked(window.confirm).mockReturnValue(true); fireEvent.click(screen.getByRole('button', { name: 'Remove supplier…' }));
   await waitFor(() => expect(details()).toHaveAccessibleName('Supplier details: Alpha')); expect(props.onDeleteSupplier).toHaveBeenCalledTimes(1); expect(props.onDeleteSupplier).toHaveBeenCalledWith(2);
   await waitFor(() => expect(search).toBe('?keep=yes&supplier=1'));
@@ -170,11 +170,11 @@ it('keeps contextual actions accessible in desktop and narrow focus order', () =
 });
 it('uses singular and plural PO counts in supplier identities', () => {
   setup('/', { data: { suppliers: [{ ...alpha, open_po_count: 1, total_pos: 1 }, beta], purchase_orders: [], never_ordered: [], never_ordered_count: 0 } });
-  expect(row(1)).toHaveTextContent('1 open PO');
-  expect(row(1)).not.toHaveTextContent('1 open POs');
-  expect(row(1)).toHaveTextContent('1 received PO');
-  expect(row(2)).toHaveTextContent('5 open POs');
-  expect(row(2)).toHaveTextContent('8 received POs');
+  expect(row(1)).toHaveTextContent('1 open purchase order');
+  expect(row(1)).not.toHaveTextContent('1 open purchase orders');
+  expect(row(1)).toHaveTextContent('1 received purchase order');
+  expect(row(2)).toHaveTextContent('5 open purchase orders');
+  expect(row(2)).toHaveTextContent('8 received purchase orders');
 });
 
 it('initializes every edit field in the canonical light-theme modal and resets add fields', async () => {
@@ -185,7 +185,7 @@ it('initializes every edit field in the canonical light-theme modal and resets a
   expect(within(dialog).getByLabelText('Contact name')).toHaveValue('Bob');
   expect(within(dialog).getByLabelText('Email')).toHaveValue('bob@example.com');
   expect(within(dialog).getByLabelText('Phone')).toHaveValue('456');
-  expect(within(dialog).getByLabelText('Min order qty (MOQ)')).toHaveValue(10);
+  expect(within(dialog).getByLabelText('Minimum order')).toHaveValue(10);
   expect(within(dialog).getByLabelText('Lead time (days)')).toHaveValue(null);
   expect(within(dialog).getByText('Units this supplier requires per order. Leave blank for no minimum.')).toBeVisible();
   expect(within(dialog).getByText('Days from PO sent to goods received. Used to compute the best reorder date.')).toBeVisible();
@@ -196,9 +196,28 @@ it('initializes every edit field in the canonical light-theme modal and resets a
     const add = screen.getByRole('dialog', { name: 'Add supplier' });
     expect(within(add).getByLabelText('Name *')).toHaveValue('');
     expect(within(add).getByLabelText('Email')).toHaveValue('');
-    expect(within(add).getByLabelText('Min order qty (MOQ)')).toHaveValue(null);
+    expect(within(add).getByLabelText('Minimum order')).toHaveValue(null);
   });
 });
+it('sends an explicit null when clearing a saved minimum and preserves lead time', async () => {
+  const saved = { ...beta, lead_time_days: 7 };
+  const save = jest.fn().mockResolvedValue({ ...saved, moq: null });
+  setup('/?supplier=2', {
+    data: { suppliers: [saved], purchase_orders: [], never_ordered: [], never_ordered_count: 0 },
+    onUpdateSupplier: save,
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Edit supplier' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Edit supplier' }));
+  const minimum = dialog.getByLabelText('Minimum order');
+  expect(minimum).toHaveValue(10);
+  fireEvent.change(minimum, { target: { value: '' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(JSON.stringify(save.mock.calls[0][1]))).toMatchObject({ moq: null, lead_time_days: 7 });
+  expect(within(details()).getByText('Minimum order: —')).toBeVisible();
+});
+
 it('renders the accessible shared shell in dark mode and submits all supplier fields once', async () => {
   let resolve!: (value: Supplier) => void;
   const save = jest.fn(() => new Promise<Supplier>((done) => { resolve = done; }));
@@ -207,7 +226,7 @@ it('renders the accessible shared shell in dark mode and submits all supplier fi
   const dialog = screen.getByRole('dialog', { name: 'Edit supplier' });
   expect(within(dialog).getByRole('button', { name: 'Close' })).toBeVisible();
   fireEvent.change(within(dialog).getByLabelText('Name *'), { target: { value: ' Alpha changed ' } });
-  fireEvent.change(within(dialog).getByLabelText('Min order qty (MOQ)'), { target: { value: '12' } });
+  fireEvent.change(within(dialog).getByLabelText('Minimum order'), { target: { value: '12' } });
   const submit = within(dialog).getByRole('button', { name: 'Save changes' });
   fireEvent.click(submit);
   expect(submit).toBeDisabled();

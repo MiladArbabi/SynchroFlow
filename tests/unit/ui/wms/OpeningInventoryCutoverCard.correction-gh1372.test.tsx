@@ -11,7 +11,10 @@ import {
   type OpeningInventoryCutoverView,
 } from '../../../../modules/wms/src/ui/components/OpeningInventoryCutoverCard';
 
-const CORRECT_LABEL = 'Correct opening count';
+// OPS-UX-01: the same entry and limits, now a step of the opening count window.
+const CORRECT_LABEL = 'Count again';
+const openDetails = () => fireEvent.click(screen.getByRole('button', { name: 'View details' }));
+const openChoice = () => { openDetails(); fireEvent.click(screen.getByRole('button', { name: CORRECT_LABEL })); };
 
 function bin(
   locationCode: string,
@@ -79,14 +82,17 @@ function renderCard(props: {
 describe('GH-1372 correct opening count entry', () => {
   it('offers the entry to an owner or admin before the Shopify sync', () => {
     renderCard({ view: view(), onCorrectBin: jest.fn() });
+    openDetails();
     expect(screen.getByRole('button', { name: CORRECT_LABEL })).toBeInTheDocument();
   });
 
   it('is not offered without the callback, or to a non-approver', () => {
     const { unmount } = renderCard({ view: view() });
+    openDetails();
     expect(screen.queryByRole('button', { name: CORRECT_LABEL })).not.toBeInTheDocument();
     unmount();
     renderCard({ view: view(), canApprove: false, onCorrectBin: jest.fn() });
+    openDetails();
     expect(screen.queryByRole('button', { name: CORRECT_LABEL })).not.toBeInTheDocument();
   });
 
@@ -102,6 +108,8 @@ describe('GH-1372 correct opening count entry', () => {
     })],
   ])('is withdrawn once the sync is %s', (_label, synced) => {
     renderCard({ view: synced, onCorrectBin: jest.fn() });
+    // A finished sync shows no card at all, so there may be no details to open.
+    if (screen.queryByRole('button', { name: 'View details' })) openDetails();
     expect(screen.queryByRole('button', { name: CORRECT_LABEL })).not.toBeInTheDocument();
   });
 
@@ -109,14 +117,14 @@ describe('GH-1372 correct opening count entry', () => {
     const onCorrectBin = jest.fn();
     renderCard({ view: view({ bins: [bin('A-1'), bin('A-2')] }), onCorrectBin });
 
-    fireEvent.click(screen.getByRole('button', { name: CORRECT_LABEL }));
+    openChoice();
     expect(onCorrectBin).not.toHaveBeenCalled();
     // Opening the dialog is not a correction; the action stays disabled until a
     // bin is picked, so a stray confirm can never correct an unnamed bin.
-    expect(screen.getByRole('button', { name: 'Start correction count' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Count bins' })).toBeDisabled();
 
     fireEvent.click(screen.getByRole('button', { name: 'A-2' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Start correction count' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Count 1 bin' }));
     expect(onCorrectBin).toHaveBeenCalledTimes(1);
     expect(onCorrectBin).toHaveBeenCalledWith('A-2');
   });
@@ -125,12 +133,12 @@ describe('GH-1372 correct opening count entry', () => {
     const onCorrectBin = jest.fn();
     renderCard({ view: view({ bins: [bin('A-1'), bin('A-2'), bin('A-3')] }), onCorrectBin });
 
-    fireEvent.click(screen.getByRole('button', { name: CORRECT_LABEL }));
+    openChoice();
     fireEvent.click(screen.getByRole('button', { name: 'A-1' }));
     fireEvent.click(screen.getByRole('button', { name: 'A-2' }));
 
-    expect(screen.getByRole('button', { name: 'Start correction count for 2 bins' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Start correction count for 2 bins' }));
+    expect(screen.getByRole('button', { name: 'Count 2 bins' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Count 2 bins' }));
     expect(onCorrectBin).toHaveBeenCalledWith(['A-1', 'A-2']);
   });
 
@@ -138,20 +146,20 @@ describe('GH-1372 correct opening count entry', () => {
     const onCorrectBin = jest.fn();
     renderCard({ view: view({ bins: [bin('A-1'), bin('A-2')] }), onCorrectBin });
 
-    fireEvent.click(screen.getByRole('button', { name: CORRECT_LABEL }));
+    openChoice();
     fireEvent.click(screen.getByRole('button', { name: 'A-1' }));
     fireEvent.click(screen.getByRole('button', { name: 'A-1' }));
 
-    expect(screen.getByRole('button', { name: 'Start correction count' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Count bins' })).toBeDisabled();
     expect(onCorrectBin).not.toHaveBeenCalled();
   });
 
   it('cancelling corrects nothing', () => {
     const onCorrectBin = jest.fn();
     renderCard({ view: view(), onCorrectBin });
-    fireEvent.click(screen.getByRole('button', { name: CORRECT_LABEL }));
+    openChoice();
     fireEvent.click(screen.getByRole('button', { name: 'A-1' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onCorrectBin).not.toHaveBeenCalled();
   });
 
@@ -162,12 +170,15 @@ describe('GH-1372 correct opening count entry', () => {
       onCorrectBin,
     });
 
-    expect(screen.getByText(/Bin B-NEW has never been counted/i)).toBeInTheDocument();
-    expect(screen.getByText(/is not published as empty/i)).toBeInTheDocument();
+    openDetails();
+    const dialog = screen.getByRole('dialog', { name: 'Opening count' });
+    expect(dialog).toHaveTextContent('1 bin never counted');
+    expect(dialog).toHaveTextContent('so their stock never shows as empty');
 
-    fireEvent.click(screen.getByRole('button', { name: CORRECT_LABEL }));
-    fireEvent.click(screen.getByRole('button', { name: /B-NEW — never counted/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Start correction count' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Count missing bins' }));
+    expect(screen.getByRole('button', { name: 'B-NEW' })).toHaveAttribute('aria-pressed', 'true');
+    expect(onCorrectBin).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Count 1 bin' }));
     expect(onCorrectBin).toHaveBeenCalledWith('B-NEW');
   });
 
@@ -176,22 +187,23 @@ describe('GH-1372 correct opening count entry', () => {
       view: view({ uncounted_locations: ['B-NEW', 'C-NEW'], all_bins_settled: false }),
       onCorrectBin: jest.fn(),
     });
-    expect(screen.getByText(/2 bins have never been counted \(B-NEW, C-NEW\)/i)).toBeInTheDocument();
+    openDetails();
+    expect(screen.getByRole('dialog', { name: 'Opening count' })).toHaveTextContent('2 bins never counted');
   });
 });
 
 describe('GH1372-CONSOLIDATION selection scope', () => {
-  it('Select all bins starts one consolidated correction for every eligible bin, and clears again', () => {
+  it('Select all starts one consolidated correction for every eligible bin, and clears again', () => {
     const onCorrectBin = jest.fn();
     renderCard({ view: view({ bins: [bin('A-1'), bin('A-2'), bin('A-3')] }), onCorrectBin });
 
-    fireEvent.click(screen.getByRole('button', { name: CORRECT_LABEL }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select all bins' }));
-    expect(screen.getByText('3 of 3 bins selected.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
-    expect(screen.getByText('No bins selected.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Select all bins' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Start correction count for 3 bins' }));
+    openChoice();
+    fireEvent.click(screen.getByRole('button', { name: 'Select all 3' }));
+    expect(screen.getByRole('button', { name: 'Count 3 bins' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear 3' }));
+    expect(screen.getByRole('button', { name: 'Count bins' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Select all 3' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Count 3 bins' }));
     expect(onCorrectBin).toHaveBeenCalledTimes(1);
     expect(onCorrectBin).toHaveBeenCalledWith(['A-1', 'A-2', 'A-3']);
   });

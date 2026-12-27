@@ -8,6 +8,7 @@ let mockEligibility: { eligible: boolean; error?: string } | undefined;
 let mockActorId = 1;
 let mockShopId = 1;
 let mockRole = 'owner';
+let mockTier = 'starter';
 let mockCanManage = true;
 let mockBillingProvider: 'stripe' | 'shopify' | null = null;
 let mockUsage = {
@@ -46,7 +47,7 @@ jest.mock('api/axiosConfig', () => ({
       Promise.resolve({
         data: url.endsWith('/subscription')
           ? {
-              tier: 'starter',
+              tier: mockTier,
               status: 'active',
               billing_interval: 'monthly',
               current_period_start: mockBillingProvider === 'stripe' ? '2026-09-01T00:00:00Z' : null,
@@ -65,10 +66,16 @@ jest.mock('api/axiosConfig', () => ({
   },
 }));
 
+// B6: plan actions live on the Plans tab.
+const upgradeToCore = async () => {
+  fireEvent.click(await screen.findByRole('tab', { name: 'Plans' }));
+  return screen.findByRole('button', { name: 'Upgrade to Core' });
+};
+
 describe('BillingSettings provider routing', () => {
   beforeEach(() => {
     mockPost.mockReset().mockResolvedValue({ data: { url: 'https://admin.shopify.com/store/test/charges/lasyncro/pricing_plans' } });
-    mockRole = 'owner';
+    mockRole = 'owner'; mockTier = 'starter';
     mockActorId = 1; mockShopId = 1;
     mockEligibility = { eligible: true };
     window.history.replaceState({}, '', '/settings/billing');
@@ -117,7 +124,7 @@ describe('BillingSettings provider routing', () => {
   it('owner plan changes use only the protected Shopify destination, never the GET URL', async () => {
     mockBillingProvider = 'shopify';
     render(<BillingSettings />);
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Upgrade to Core' }))[0]);
+    fireEvent.click(await upgradeToCore());
     await waitFor(() => expect(__billingSettingsTestHooks.navigateSameTab).toHaveBeenCalledWith('https://admin.shopify.com/store/test/charges/lasyncro/pricing_plans'));
     expect(mockPost.mock.calls).toEqual([['/api/v1/billing/manage']]);
   });
@@ -125,7 +132,7 @@ describe('BillingSettings provider routing', () => {
   it.each(['SHOPIFY_CONNECTION_REQUIRED', 'BILLING_OWNERSHIP_MISMATCH', 'BILLING_PROVIDER_UNRESOLVED', 'SHOPIFY_BILLING_CONFIGURATION_UNAVAILABLE', 'BILLING_OWNER_REQUIRED', 'ACTION_FORBIDDEN'])('management refusal %s invalidates obsolete eligibility', async error => {
     mockPost.mockRejectedValue({ response: { data: { error } } });
     render(<BillingSettings />);
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Upgrade to Core' }))[0]);
+    fireEvent.click(await upgradeToCore());
     await waitFor(() => expect(screen.queryByRole('button', { name: /Upgrade|Downgrade|Manage billing/i })).not.toBeInTheDocument());
     expect(mockPost.mock.calls).toEqual([['/api/v1/billing/manage']]);
     expect(__billingSettingsTestHooks.navigateSameTab).not.toHaveBeenCalled();
@@ -134,9 +141,9 @@ describe('BillingSettings provider routing', () => {
   it('transient failure preserves eligibility and permits a fresh authorized retry', async () => {
     mockPost.mockRejectedValueOnce(new Error('Network unavailable'));
     render(<BillingSettings />);
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Upgrade to Core' }))[0]);
+    fireEvent.click(await upgradeToCore());
     expect(await screen.findByText(/Unable to open Shopify billing/i)).toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Upgrade to Core' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Upgrade to Core' }));
     await waitFor(() => expect(__billingSettingsTestHooks.navigateSameTab).toHaveBeenCalledTimes(1));
     expect(mockPost.mock.calls).toEqual([['/api/v1/billing/manage'], ['/api/v1/billing/manage']]);
   });
@@ -167,7 +174,7 @@ describe('BillingSettings provider routing', () => {
   it('rejects non-Shopify destinations even if returned by the API', async () => {
     mockPost.mockResolvedValue({ data: { url: 'https://checkout.stripe.com/c/pay/test' } });
     render(<BillingSettings />);
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Upgrade to Core' }))[0]);
+    fireEvent.click(await upgradeToCore());
     expect(await screen.findByText(/Unable to open Shopify billing/i)).toBeInTheDocument();
     expect(__billingSettingsTestHooks.navigateSameTab).not.toHaveBeenCalled();
   });
@@ -175,7 +182,7 @@ describe('BillingSettings provider routing', () => {
   it('management uses the protected route rather than the stored GET destination', async () => {
     mockBillingProvider = 'stripe';
     render(<BillingSettings />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Manage billing' }));
+    fireEvent.click(await upgradeToCore());
     await waitFor(() => expect(mockPost).toHaveBeenCalledWith('/api/v1/billing/manage'));
     expect(mockPost.mock.calls).toHaveLength(1);
   });
@@ -184,7 +191,7 @@ describe('BillingSettings provider routing', () => {
     let finish!: (value: unknown) => void;
     mockPost.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
     const view = render(<BillingSettings />);
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Upgrade to Core' }))[0]);
+    fireEvent.click(await upgradeToCore());
     await waitFor(() => expect(mockPost).toHaveBeenCalledWith('/api/v1/billing/manage'));
     mockRole = 'admin'; view.rerender(<BillingSettings />);
     expect(await screen.findByText(/Contact your.*owner/i)).toBeInTheDocument();
@@ -192,18 +199,19 @@ describe('BillingSettings provider routing', () => {
     expect(__billingSettingsTestHooks.navigateSameTab).not.toHaveBeenCalled();
   });
 
-  it('shows canonical processed-order usage and says additional orders are not currently charged below 100%', async () => {
+  it('shows canonical processed-order usage and tells a Stripe-billed shop that additional orders are not added to its bill', async () => {
+    mockTier = 'core';
     mockBillingProvider = 'stripe';
     render(<BillingSettings />);
 
     expect(await screen.findByText(/1,500/i)).toBeInTheDocument();
-    expect(screen.getByText(/500 included processed orders remaining/i)).toBeInTheDocument();
-    expect(screen.getByText('Additional processed orders are counted, but not currently charged.')).toBeInTheDocument();
+    expect(screen.getByRole('meter', { name: 'Processed orders' })).toHaveAttribute('aria-valuetext', '1,500 of 2,000');
+    expect(screen.getByText('Additional orders are counted, but not charged.')).toBeInTheDocument();
     expect(screen.queryByText(/overage|automatic ·/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/Processing continues normally/i)).toBeInTheDocument();
   });
 
   it('shows additional units without an estimated charge above 100%', async () => {
+    mockTier = 'core';
     mockBillingProvider = 'stripe';
     mockUsage = {
       ...mockUsage,
@@ -217,8 +225,8 @@ describe('BillingSettings provider routing', () => {
 
     render(<BillingSettings />);
 
-    expect(await screen.findByText(/Additional: 50/i)).toBeInTheDocument();
-    expect(screen.getByText('Additional processed orders are counted, but not currently charged.')).toBeInTheDocument();
+    expect(await screen.findByText('50 additional orders')).toBeInTheDocument();
+    expect(screen.getByText('Additional orders are counted, but not charged.')).toBeInTheDocument();
     expect(screen.queryByText(/Estimated overage|\$4\.00/i)).not.toBeInTheDocument();
   });
 });
@@ -228,7 +236,7 @@ describe('billing context changes and eligibility loading', () => {
   const { axiosInstance } = require('api/axiosConfig');
   const originalGet = axiosInstance.get.getMockImplementation();
   beforeEach(() => {
-    mockRole = 'owner'; mockActorId = 1; mockShopId = 1; mockCanManage = true;
+    mockRole = 'owner'; mockTier = 'starter'; mockActorId = 1; mockShopId = 1; mockCanManage = true;
     mockEligibility = { eligible: true }; mockBillingProvider = 'shopify';
     mockPost.mockReset().mockResolvedValue({ data: { url: 'https://admin.shopify.com/store/test/charges/lasyncro/pricing_plans' } });
     __billingSettingsTestHooks.navigateSameTab = jest.fn();
@@ -266,17 +274,17 @@ describe('billing context changes and eligibility loading', () => {
           } }));
         }
         const view = render(<BillingSettings />);
-        if (entry === 'management') fireEvent.click((await screen.findAllByRole('button', { name: 'Upgrade to Core' }))[0]);
+        if (entry === 'management') fireEvent.click(await upgradeToCore());
         await waitFor(() => expect(mockPost).toHaveBeenCalledWith('/api/v1/billing/manage'));
         changeContext(context); view.rerender(<BillingSettings />);
-        await screen.findByRole('button', { name: 'Manage billing' });
+        await upgradeToCore();
         await act(async () => {
           if (outcome === 'success') finish({ data: { url: 'https://admin.shopify.com/store/test/charges/lasyncro/pricing_plans' } });
           else fail({ response: { data: { error: 'SHOPIFY_CONNECTION_REQUIRED' } } });
         });
         expect(__billingSettingsTestHooks.navigateSameTab).not.toHaveBeenCalled();
         expect(screen.queryByRole('link', { name: /Connect Shopify/i })).not.toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Manage billing' })).toBeEnabled();
+        expect(screen.getByRole('button', { name: 'Upgrade to Core' })).toBeEnabled();
         expect(mockPost).toHaveBeenCalledTimes(1);
       });
     }
@@ -286,9 +294,9 @@ describe('billing context changes and eligibility loading', () => {
     axiosInstance.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const view = render(<BillingSettings />);
     changeContext(context); view.rerender(<BillingSettings />);
-    await screen.findByRole('button', { name: 'Manage billing' });
+    await upgradeToCore();
     await act(async () => finish({ data: { can_manage_billing: true, billing_eligibility: { eligible: false, error: 'SHOPIFY_CONNECTION_REQUIRED' } } }));
     expect(screen.queryByRole('link', { name: /Connect Shopify/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Manage billing' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Upgrade to Core' })).toBeEnabled();
   });
 });

@@ -82,6 +82,15 @@ export {
 export type { CapabilityStatus, CatalogEntry } from './catalog.js';
 
 export {
+  resolveAccountStanding,
+} from './standing.js';
+export type {
+  AccountStanding,
+  AccountStandingState,
+  SubscriptionFacts,
+} from './standing.js';
+
+export {
   isEffectivePersistedGrant,
 } from './persisted-grants.js';
 export type { PersistedGrantInput } from './persisted-grants.js';

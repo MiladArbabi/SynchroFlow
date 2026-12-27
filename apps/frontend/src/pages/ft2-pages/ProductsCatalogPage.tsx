@@ -21,6 +21,11 @@ export function itemSignals(item: CatalogVariant): string[] {
 const panel = { border: '0.5px solid var(--rule)', borderRadius: '10px', bgcolor: 'var(--surface)', minWidth: 0 };
 const control = { fontFamily: 'inherit', fontSize: 12, textTransform: 'none' as const, color: 'var(--ink-2)' };
 
+/** Same rule as the low-stock alert: active, with recorded stock, 3 or fewer available. */
+function isLowStock(item: CatalogVariant): boolean {
+  return item.status === 'active' && item.has_inventory_record && item.available_quantity != null && item.available_quantity <= 3;
+}
+
 export default function ProductsCatalogPage(_props: { range: FT2DateRange; onChange: (range: FT2DateRange) => void }) {
   const { state: { isOpsConsoleOpen } } = useConfig();
   const query = useProductsCatalog();
@@ -52,6 +57,7 @@ export default function ProductsCatalogPage(_props: { range: FT2DateRange; onCha
   const matchesFilter = (item: CatalogVariant) => {
     if (filter === 'missing-cost') return itemCostState(item) === 'missing';
     if (filter === 'not-received') return !item.has_inventory_record;
+    if (filter === 'low-stock') return isLowStock(item);
     if (filter === 'missing-sku') return !item.sku?.trim();
     if (filter === 'identity-issues') return item.scan_identity_issue === true;
     return true;
@@ -61,7 +67,7 @@ export default function ProductsCatalogPage(_props: { range: FT2DateRange; onCha
   const pages = Math.max(1, Math.ceil(filtered.length / 10));
   const requestedPage = Number(params.get('page'));
   const page = Math.min(pages, Math.max(1, Number.isFinite(requestedPage) ? Math.floor(requestedPage) : 1));
-  const choices = [['all', 'All'], ['identity-issues', 'Identity issues'], ['missing-cost', 'Missing cost'], ['not-received', 'Not received'], ['missing-sku', 'Missing SKU']]
+  const choices = [['all', 'All'], ['identity-issues', 'Identity issues'], ['missing-cost', 'Missing cost'], ['not-received', 'Not received'], ['low-stock', 'Low stock'], ['missing-sku', 'Missing SKU']]
     .filter(([key]) => canViewFinancials || key !== 'missing-cost');
   // Inventory / Shipping state anatomy; retain domain grouping rather than
   // PulseCard's severity sorting. Rows only filter the existing ledger.

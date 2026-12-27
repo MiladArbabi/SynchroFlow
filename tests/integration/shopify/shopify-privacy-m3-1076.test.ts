@@ -187,6 +187,8 @@ describe('M3 shop/redact', () => {
     }, 'founder@test.invalid')).toBe('sent');
     expect(operatorDeliveries).toHaveLength(1);
     expect(operatorDeliveries[0]).toContain(String(receipt.id));
+    expect(operatorDeliveries[0]).toContain('LaSyncro privacy erasure completed');
+    expect(operatorDeliveries[0]).not.toMatch(/escalated/i);
     expect(operatorDeliveries[0]).not.toMatch(/@test\.example|Recipient|myshopify|erase-a/);
     expect(await adminDb('users').where({ id: shared.id }).first()).toBeDefined();
     expect(await adminDb('shop_memberships').where({ shop_id: b.shopId, user_id: shared.id }).first()).toBeDefined();

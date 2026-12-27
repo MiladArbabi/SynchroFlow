@@ -22,10 +22,14 @@ const plans: Plan[] = [
   {
     tier: 'Basic',
     monthly: 0,
-    desc: 'See what you have in stock.',
+    desc: 'Run your stockroom, up to 50 orders a month.',
     features: [
-      'Real-time inventory sync',
-      'Real-time stock alerts',
+      '50 orders per month, with no extra charges',
+      'Real-time inventory sync and stock alerts',
+      'Purchase orders and receiving',
+      'Barcode scanning: store, pick, pack and ship',
+      'Returns and stock counts',
+      'Floor plan, locations and stock per bin',
       'Owner only',
       '1 location',
       '30-day history',
@@ -37,16 +41,16 @@ const plans: Plan[] = [
   {
     tier: 'Core',
     monthly: 99,
-    desc: 'Manage stock and orders with barcode scanning.',
+    desc: 'Handle more orders with a small team.',
     features: [
       'Everything in Basic',
       '2,000 orders processed per month',
-      '$0.08 per additional processed order',
+      'Additional orders are counted, but not charged.',
       '3 additional team members included',
       '1 location',
       '90-day history',
-      'Receive, store, pick, pack and ship',
-      'Barcode scanning',
+      'Multiply and group floor editing',
+      'Returns overview, warehouse analytics and exports',
     ],
     featured: false,
     badge: null,
@@ -59,12 +63,12 @@ const plans: Plan[] = [
     features: [
       'Everything in Core',
       '7,500 orders processed per month',
-      '$0.06 per additional processed order',
+      'Additional orders are counted, but not charged.',
       '10 additional team members included',
-      '3 locations',
       '365-day history',
+      'Supplier sourcing',
       'Demand forecasting',
-      'Floor planning',
+      'Live warehouse maps',
     ],
     featured: true,
     badge: 'Recommended',
@@ -73,13 +77,12 @@ const plans: Plan[] = [
   {
     tier: 'Scale',
     monthly: 599,
-    desc: 'Manage more orders, locations and team members.',
+    desc: 'Manage more orders with a larger team.',
     features: [
       'Everything in Growth',
       '20,000 orders processed per month',
-      '$0.04 per additional processed order',
+      'Additional orders are counted, but not charged.',
       '25 additional team members included',
-      '10 locations',
       '730-day history',
     ],
     featured: false,
@@ -298,9 +301,10 @@ export default function PricingPlans() {
         }}
       >
         <strong style={{ color: 'var(--ink-2)' }}>How usage is counted:</strong>{' '}
-        Shopify orders sync without counting toward your plan. Orders count
-        when packing is complete. Additional processed orders are counted, but
-        not currently charged. The rates above are plan pricing.
+        Shopify orders sync without counting toward your plan. On Basic, an
+        order uses one of your 50 places when it is released for picking, and
+        there are no extra charges. On paid plans, an order counts when packing
+        is complete. Additional orders are counted, but not charged.
       </div>
 
       <div

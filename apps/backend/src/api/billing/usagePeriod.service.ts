@@ -30,16 +30,20 @@ export async function getOrRotateOpenUsagePeriod(
   // because withTenant() currently widens its runtime transaction callback.
   trx: Knex,
   shopId: number,
-  now = new Date()
+  now = new Date(),
+  recording = false,
 ): Promise<UsagePeriodRow> {
+  // A plan transition takes the subscription row before the usage lock.
+  // Pin the same row first so packing cannot observe two different plans.
+  const subscription = await trx('shop_subscriptions')
+    .where({ shop_id: shopId })
+    .forShare()
+    .first('tier', 'status', 'current_period_end', 'trial_ends_at', 'billing_provider');
+
   await trx.raw(
     'SELECT pg_advisory_xact_lock(?, ?)',
     [USAGE_PERIOD_LOCK_NAMESPACE, shopId]
   );
-
-  const subscription = await trx('shop_subscriptions')
-    .where({ shop_id: shopId })
-    .first('tier');
 
   const rawTier = subscription?.tier ?? 'starter';
   const tier: Tier = isValidTier(rawTier) ? rawTier : 'starter';
@@ -57,35 +61,36 @@ export async function getOrRotateOpenUsagePeriod(
   const openPeriodStart = openPeriod
     ? new Date(openPeriod.period_starts_at)
     : null;
-  const starterPeriodIsCurrent =
-    openPeriodStart !== null &&
-    openPeriodStart.getTime() >= currentMonthStart.getTime();
-
-  if (
-    openPeriod &&
-    (tier !== 'starter' || starterPeriodIsCurrent)
-  ) {
-    return openPeriod;
-  }
+  // A late renewal must not leave new work in the old cycle. The first
+  // write opens a provisional period at the known boundary. Confirmation
+  // of that same boundary then reuses its counters, even on replay.
+  const end = subscription?.status === 'trialing'
+    ? subscription.trial_ends_at : subscription?.current_period_end;
+  const boundary = end && new Date(end) <= now ? new Date(end) : null;
+  const ended = boundary && subscription && (subscription.status === 'trialing' || subscription.status === 'canceled' ||
+    (subscription.status === 'past_due' && subscription.billing_provider === 'shopify'));
+  const basic = tier === 'starter' || ended;
+  const nextStart = basic
+    ? (boundary && boundary > currentMonthStart ? boundary : currentMonthStart)
+    : recording ? boundary : null;
+  if (openPeriod && (!nextStart || openPeriodStart! >= nextStart)) return openPeriod;
 
   if (openPeriod) {
     await trx('shop_usage_metrics')
       .where({ id: openPeriod.id, shop_id: shopId })
       .whereNull('period_ends_at')
       .update({
-        period_ends_at: currentMonthStart,
+        period_ends_at: nextStart,
         updated_at: now,
       });
   }
 
-  const periodStart = tier === 'starter'
-    ? currentMonthStart
-    : now;
+  const periodStart = nextStart ?? now;
 
   const [newPeriod] = await trx<UsagePeriodRow>('shop_usage_metrics')
     .insert({
       shop_id: shopId,
-      tier_at_period_start: tier,
+      tier_at_period_start: basic ? 'starter' : tier,
       period_starts_at: periodStart,
       period_ends_at: null,
     })
@@ -102,25 +107,25 @@ export async function getOrRotateOpenUsagePeriod(
     tier,
     periodStart,
     reason: openPeriod
-      ? 'starter_calendar_month_rotated'
+      ? 'usage_boundary_advanced'
       : 'missing_open_period',
   });
 
   return newPeriod;
 }
 /**
- * FI-001: Rotate Shopify-paid usage only when the authoritative provider
+ * FI-001 / FI-002: Rotate paid usage only when the authoritative provider
  * cycle advances. Uses the same per-shop transaction lock as order ingestion
  * and pack-complete, protecting both counters and the one-open-period index.
  */
-export async function rotateShopifyPaidUsagePeriod(
+export async function rotatePaidUsagePeriod(
   trx: Knex,
   shopId: number,
   cycleStart: Date,
   tier: Tier
 ): Promise<void> {
   if (tier === 'starter' || !Number.isFinite(cycleStart.getTime())) {
-    throw new Error('[billing][usage_period] invalid Shopify paid cycle');
+    throw new Error('[billing][usage_period] invalid paid cycle');
   }
 
   await trx.raw(

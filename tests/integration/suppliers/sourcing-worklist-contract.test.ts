@@ -70,7 +70,7 @@ import { createTenantShop } from '@lasyncro/backend-core/services/pre-tenant.ser
 import { issueTestToken } from '../../unit/helpers/auth';
 
 const app = createApp();
-const now = new Date('2026-09-03T12:00:00.000Z');
+const now = new Date(Date.now() - 3_600_000);
 
 const WORKLIST_PATH = '/api/v1/suppliers/sourcing-worklist';
 
@@ -1150,12 +1150,12 @@ describe('STOCK-SUPPLY-01 worklist purchasing evidence', () => {
     const productId = crypto.randomUUID(), variantId = crypto.randomUUID();
     await seedProduct(f.shopId, productId, 'Stock supply F2');
     await seedVariant(f.shopId, productId, { variantId, sku: `SS-F2-${unique}`, title: 'Live purchasing demand' });
-    const partialDate = new Date('2026-09-02T12:00:00.000Z');
+    const partialDate = new Date(now.getTime() - 1 * 86_400_000);
     const partial = await seedOpenDemand(f.shopId, productId, variantId, 7, '401', partialDate);
     const missing = await seedOpenDemand(f.shopId, productId, variantId, 3, '402');
     const pending = await seedOpenDemand(f.shopId, productId, variantId, 2, '403');
-    const cancelled = await seedOpenDemand(f.shopId, productId, variantId, 100, '404', new Date('2026-08-01T12:00:00.000Z'));
-    const fulfilled = await seedOpenDemand(f.shopId, productId, variantId, 80, '405', new Date('2026-07-01T12:00:00.000Z'));
+    const cancelled = await seedOpenDemand(f.shopId, productId, variantId, 100, '404', new Date(now.getTime() - 33 * 86_400_000));
+    const fulfilled = await seedOpenDemand(f.shopId, productId, variantId, 80, '405', new Date(now.getTime() - 64 * 86_400_000));
     await withTenant(f.shopId, async (trx) => {
       await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
       await trx('order_revenue_units').where({ lasyncro_order_id: partial }).update({ fulfilled_quantity: 2 });

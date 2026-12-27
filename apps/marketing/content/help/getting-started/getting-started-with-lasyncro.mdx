@@ -144,17 +144,19 @@ Some suggestions carry a label or a note:
 
 The top of the screen shows which location you are on and how many locations are complete across the whole warehouse, for example **Location 1 of 4** and **0 of 4 locations complete**, with one progress segment per location. If your warehouse is mapped, a map shows the location you are counting in amber and completed locations in green; on a phone, select **Show map** to see it. Scanning a location does not complete it. Select **Exit** at any time: your saved counts stay recorded and the count is not closed; choose **Keep counting** to return to the scanner. When a location is done, select **Review & Complete Bin**. Check the products and quantities listed. Select **Go back** to change anything, or **Confirm & Continue** to save them and complete the location. If nothing is there, select **Confirm bin is empty** and confirm. Completing records what you counted as that location's opening stock. You can't change it afterwards, and Shopify isn't updated yet. If another location is waiting for you, LaSyncro starts it straight away so you can scan its label. Locations another person is counting aren't offered. If that location can't be started, your completed location stays recorded and you can select **Claim & Start Count** to try again or **Exit**. After the last location, LaSyncro returns you to Warehouse Operations. Select **Exit** whenever you want to stop and continue later.
 
-When every bin is counted, an owner or admin selects **Review Shopify sync** in Warehouse Operations. The review shows each product's current Shopify quantity next to your physical count and the adjustment Shopify will receive. To continue, tick **Update Shopify to match my physical count** and select **Sync opening inventory to Shopify**. If the quantities change before you sync, LaSyncro clears the tick so you review again.
+When every bin is counted, an owner or admin selects **Review Shopify sync** in Warehouse Operations. The review shows each product's current Shopify quantity next to your physical count and the adjustment Shopify will receive. To continue, tick **Update Shopify to match my physical count** and select **Update Shopify**. The list opens on the products that will change; choose **All products** to see the rest. If the quantities change before you update, LaSyncro clears the tick so you review again.
 
 If the review shows **Inventory setup needs attention**, some counted products are not configured for inventory tracking at this Shopify location. The review lists each affected product and what needs fixing: not stocked at this location, inventory tracking off, or inactive at this location. Your counts are kept. Fix each product's inventory settings for this location in Shopify, then refresh the review. Syncing stays unavailable until every listed product is resolved.
 
 ## Correct an opening count before you sync
 
-Completing a location records its opening stock and you can't edit it afterwards — but until you sync to Shopify, you can count a location **again**. In Warehouse Operations, an owner or admin selects **Correct opening count**, then selects one location, several locations, or **Select all bins**.
+Completing a location records its opening stock and you can't edit it afterwards — but until you sync to Shopify, you can count a location **again**. In Warehouse Operations, an owner or admin opens **View details** on the **Opening count** card and selects **Count again**, then selects one or more bins and presses **Count bins**.
+
+To count bins that were never counted, select **Count missing bins** on the card. The first 50 are already selected; add or remove any, then press the count button. When you finish them, the next bins are ready to start.
 
 LaSyncro creates a fresh count for each selected location and assigns it to **you**, the person who requested the correction. When every selected location is ready, the first count opens and you work through them one at a time. If someone else should do the counting, an owner or admin can reassign a count in the usual way.
 
-If a selected location already has an open correction held by another person, or one waiting for review, LaSyncro names it and does not open the counts. Finish, review or reassign that correction, then select the locations again. Retrying never creates a second correction for the same location.
+If a selected location already has an open correction held by another person, or one waiting for review, LaSyncro names it and keeps the rest ready. Select **Leave out** to start without it, or finish, review or reassign that count and try again. Retrying never creates a second count for the same location.
 
 What the new count means:
 
@@ -164,7 +166,7 @@ What the new count means:
 - The original count is kept as a record. Locations you did not select are untouched.
 - A location shows as not settled until its new count is completed, so the sync waits for it.
 
-Use it when you discover a miscount, find products that were missed, or map a stock location after the opening count began. A location mapped later has never been counted, so it appears with **never been counted** and blocks the sync: without a count, syncing would tell Shopify that location holds nothing.
+Use it when you discover a miscount, find products that were missed, or map a stock location after the opening count began. A location mapped later has never been counted, so it appears under **Never counted** and blocks the update: without a count, syncing would tell Shopify that location holds nothing.
 
 **If the units have labels and there are fewer of them,** LaSyncro asks you to scan each unit that is still there before it completes the location, so it removes exactly the missing ones. If you counted none, you confirm that none are there. Once you finish the scan, that quantity can't be changed. If you can't scan the units, choose **I can't scan these units**: the count goes to review and the location's stock stays as it was.
 

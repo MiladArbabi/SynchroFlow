@@ -1,5 +1,6 @@
 // apps/backend/src/services/wms/packOrderSession.service.ts
 import type { Knex } from 'knex';
+import { assertAssigneeHasSeat, assertMayStartWork, continuesOrders } from '../billing/workSeat.service.js';
 import { anchorPackOrders, assertPackOrdersAnchored, enterPackBatchPhase } from './packOrderAnchor.service.js';
 import { isActionAllowed } from '../permissions/permissionCache.service.js';
 import { dispatchNotification } from '../notifications/notificationDispatch.service.js';
@@ -556,6 +557,8 @@ export async function startPackOrderSession(
     }
     throw await heldByOther(trx, shopId, batchId, active, userId);
   }
+  // B4: packing continues the member's own pick.
+  await assertMayStartWork(trx, shopId, userId, continuesOrders([orderId]));
 
   const previous = await latestSession(trx, shopId, orderId);
   const custodyAckRequired = !!previous && previous.operator_id !== userId;
@@ -631,6 +634,7 @@ export async function takeOverPackOrderSession(
   }
   if (active.operator_id === userId) return { session: active, idempotent: true, basis: null, notifications: [] };
   await assertOrderStartable(trx, { shopId, batchId, orderId, batch });
+  await assertMayStartWork(trx, shopId, userId);
 
   // C3 (owner ruling on OD-4): exactly two bases — server-recorded idleness, or a
   // named authorization on THIS generation. Owner/admin have no direct bypass;
@@ -711,6 +715,7 @@ export async function authorizePackOrderTakeover(
     throw new PackSessionError('PACK_SESSION_SUPERSEDED', undefined, { current_generation: active?.generation ?? null });
   }
   if (assignee !== null && assignee === active.operator_id) throw new PackSessionError('INVALID_PACK_ASSIGNEE');
+  if (assignee !== null) await assertAssigneeHasSeat(trx, shopId, assignee);
 
   const [updated] = await trx('pack_order_sessions')
     .where({ id: active.id, shop_id: shopId, status: 'active' })

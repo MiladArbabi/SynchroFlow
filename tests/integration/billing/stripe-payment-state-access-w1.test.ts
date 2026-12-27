@@ -11,6 +11,8 @@ import { handleSubscriptionUpsert } from 'api-src/api/billing/handlers/handleSub
 import { attributeStripeSubscription } from 'api-src/services/billing/stripeSubscriptionAuthority.service';
 import { issueTestToken } from '../../unit/helpers/auth';
 const app = createApp();
+// Growth+. PLAN-ACCESS-01: the floor layout is on every plan, so it no longer shows a lost plan.
+const PAID_ONLY_ROUTE = '/api/v1/wms/live-activity';
 afterAll(async () => { await db.destroy(); });
 
 it('A-PAYMENT: all eight Stripe states enforce effective access using the same pre-change Growth token', async () => {
@@ -35,7 +37,7 @@ it('A-PAYMENT: all eight Stripe states enforce effective access using the same p
     const token = issueTestToken({ shopId, userId, tier: 'growth', roles: ['owner'] });
     await withTenant(shopId, trx => trx('warehouses').insert({ shop_id: shopId, name: `W1 retained ${suffix}`, root_location_code: `w1_${suffix}`, is_default: false }));
     const warehouseBefore = await withTenant(shopId, trx => trx('warehouses').where({ shop_id: shopId }).orderBy('warehouse_id'));
-    const before = await request(app).get('/api/v1/floor-planning/layout').set('Authorization', `Bearer ${token}`);
+    const before = await request(app).get(PAID_ONLY_ROUTE).set('Authorization', `Bearer ${token}`);
     expect(before.status).toBe(200);
     const rawPayload = { id: `sub_${suffix}`, customer: `cus_${suffix}`, status: status.endsWith('_trial') ? 'trialing' : status, trial_end: status === 'invalid_trial' ? null : Math.floor(Date.now() / 1000) + (status === 'expired_trial' ? -60 : 86400), metadata: { shopId: String(shopId) }, items: { data: [{ price: { id: 'price_w1_growth' }, quantity: 1, current_period_start: 1900000000, current_period_end: 1990000000 }] } };
     mockRetrieve.mockReset().mockResolvedValue(rawPayload);
@@ -51,12 +53,12 @@ it('A-PAYMENT: all eight Stripe states enforce effective access using the same p
     const canonical = await withTenant(shopId, trx => trx('shop_subscriptions').where({ shop_id: shopId }).first('tier', 'status'));
     expect(['trialing', 'active', 'past_due', 'canceled', 'unpaid']).toContain(canonical.status);
     expect(await withTenant(shopId, trx => trx('warehouses').where({ shop_id: shopId }).orderBy('warehouse_id'))).toEqual(warehouseBefore);
-    const after = await request(app).get('/api/v1/floor-planning/layout').set('Authorization', `Bearer ${token}`);
+    const after = await request(app).get(PAID_ONLY_ROUTE).set('Authorization', `Bearer ${token}`);
     const allowed = ['active', 'trialing', 'past_due'].includes(status);
     // Also mint a current token: persisted canonical tier and live middleware
     // must agree, independently of the earlier Growth claim.
     const currentToken = issueTestToken({ shopId, userId, tier: canonical.tier, roles: ['owner'] });
-    const current = await request(app).get('/api/v1/floor-planning/layout').set('Authorization', `Bearer ${currentToken}`);
+    const current = await request(app).get(PAID_ONLY_ROUTE).set('Authorization', `Bearer ${currentToken}`);
     const result = { status, handlerError, http: after.status, currentHttp: current.status, tier: canonical.tier, denial: allowed ? null : after.body?.error, currentTier: allowed ? null : after.body?.currentTier };
     if (status.endsWith('_trial')) {
       const ledger = await withTenant(shopId, trx => trx('shop_subscription_transitions').where({ shop_id: shopId }).first('metadata'));

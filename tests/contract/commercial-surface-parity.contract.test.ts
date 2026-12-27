@@ -42,15 +42,17 @@ describe('MON-REM-01B-4 — commercial surface parity', () => {
       const limits = PLAN_LIMITS[tier];
       const dollars = PLAN_PRICING_CENTS[tier] / 100;
 
-      // Canonical price, finite location and history horizon.
+      // Canonical price and history horizon. PLAN-ACCESS-01: one warehouse is what the product supports,
+      // so no plan sells the policy's larger location limits.
       expect(block).toMatch(new RegExp(`monthly:\\s*${dollars}\\b`));
-      expect(block).toMatch(new RegExp(`\\b${limits.locationLimit} locations?\\b`, 'i'));
+      expect(block).not.toMatch(/\b(?!1 )\d+ locations?\b/i);
       expect(block).toMatch(new RegExp(`\\b${limits.historyDays}[- ]day\\b`, 'i'));
 
       if (tier === 'starter') {
-        // No seats and no warehouse-processing allowance or overage on the free tier.
+        // No seats and no overage. PLAN-ACCESS-01: 50 orders are the policy, but no page may
+        // promise them before the limit is enforced and Basic can process orders (B2, B6).
         expect(limits.seatLimit).toBe(0);
-        expect(limits.shippedOrderCap).toBe(0);
+        expect(limits.shippedOrderCap).toBe(50);
         expect(PLAN_PROCESSED_ORDER_OVERAGE_CENTS.starter).toBeNull();
         expect(block).toMatch(/owner only/i);
         expect(block).not.toMatch(/\bprocessed\b/i);
@@ -59,7 +61,8 @@ describe('MON-REM-01B-4 — commercial surface parity', () => {
 
       const overage = PLAN_PROCESSED_ORDER_OVERAGE_CENTS[tier] as number;
       expect(block).toMatch(new RegExp(`\\b${us(limits.shippedOrderCap)}\\b[^'\\n]*\\bprocessed\\b`, 'i'));
-      expect(block).toMatch(new RegExp(`\\$${(overage / 100).toFixed(2)}\\b[^'\\n]*\\bprocessed order`, 'i'));
+      expect(block).toContain('Additional orders are counted, but not charged.');
+      expect(block).not.toContain(`$${(overage / 100).toFixed(2)}`);
       expect(block).toMatch(new RegExp(`\\b${limits.seatLimit}\\b[^'\\n]*\\b(?:seats|team members)\\b`, 'i'));
     }
     expect(blocks.scale).not.toMatch(/priority support/i);
@@ -113,7 +116,7 @@ describe('MON-REM-01B-4 — commercial surface parity', () => {
 
   it('processed-order usage UX never claims paid fulfillment is paused or requires opt-in overage', () => {
     expect(shippedBanner).not.toMatch(
-      /paused|blocked|enable pay-per-order|setup-payment-method|avoid an interruption/i
+      /\bpaused\b|blocked|enable pay-per-order|setup-payment-method|avoid an interruption/i
     );
     expect(shippedBanner).not.toMatch(/tier\s*===\s*['"]scale['"]/);
     expect(shippedBanner).toMatch(/overage/i);
@@ -319,7 +322,7 @@ describe('MON-REM-01B-FINAL-02 — current commercial truth residue', () => {
 
     expect(backendFlow).toMatch(/Historical Pay-Per-Order Setup[\s\S]{0,120}RETIRED by MON-REM-01B/i);
     expect(backendFlow).toMatch(/POST \/api\/v1\/billing\/setup-payment-method no longer enables Starter PPO/i);
-    expect(backendFlow).toMatch(/Starter has no WMS processed-order allowance/i);
+    expect(backendFlow).toMatch(/Starter starts up to 50 orders per UTC calendar month, enforced at release, never at packing/i);
     expect(backendFlow).toMatch(/paid tiers continue above allowance using automatic overage economics/i);
     expect(backendFlow).not.toMatch(/Starter is the primary caller/i);
     expect(backendFlow).not.toMatch(/Enable pay-per-order/i);

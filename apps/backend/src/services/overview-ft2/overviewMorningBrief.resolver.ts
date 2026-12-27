@@ -25,6 +25,7 @@
 //   Never query raw tables here — always read from `alerts`.
 //   Deep links must stay in sync with frontend routes.
 
+import { lowStockAlertAction } from '../alerts/lowStockAlertAction.js';
 import db from '@lasyncro/backend-core/db.js';
 import { getTrustFt2Snapshot } from '../trust-ft2/trustFt2.resolver.js';
 import { resolveTierForShop } from '@lasyncro/backend-core/services/shop-resolution.service.js';
@@ -116,7 +117,7 @@ const ACTION_LABEL_MAP: Record<string, string> = {
   customer:              'Fix addresses',
   operational:           'Inspect orders',
   stockout_risk:         'Reorder now',
-  low_stock_reorder:     'Reorder now',
+  low_stock_reorder:     'See low stock',
   missing_cogs:          'Add costs',
 };
 
@@ -164,12 +165,11 @@ const DEEP_LINK_MAP: Record<string, { module: string; deepLink: string }> = {
   // ── Supplier signals
   wms_supplier_rating:      { module: 'suppliers-portal', deepLink: '/suppliers-portal' },
   // ── Demand signals
-  stockout_risk:            { module: 'demand',           deepLink: '/inventory/replenishment?filter=critical' },
-  // FP-OV-10b: shop-level low-stock summary (AL-01 aggregator, scheduled),
-  // distinct alert_type from stockout_risk (per-variant, order-triggered) —
-  // same landing page and operator action, kept as a separate map entry so
-  // the two can diverge independently without a breaking change to either.
-  low_stock_reorder:        { module: 'demand',           deepLink: '/inventory/replenishment?filter=critical' },
+  stockout_risk:            { module: 'demand',           deepLink: '/inventory?view=reorder&filter=critical' },
+  // FP-OV-10b: shop-level low-stock summary, distinct from stockout_risk
+  // (per-variant, order-triggered). INV-03: without a saved destination it opens
+  // Stock, which every plan has.
+  low_stock_reorder:        { module: 'inventory',        deepLink: '/inventory?view=low' },
 };
 
 const SEVERITY_PRIORITY: Record<string, number> = {
@@ -307,6 +307,12 @@ export async function computeMorningBrief(input: {
           deepLink: '/overview',
         };
         actionLabel = ACTION_LABEL_MAP[alert.alert_type] ?? undefined;
+        // INV-01: same plan-safe destination as the alert list.
+        const lowStock = lowStockAlertAction(alert, commercialContext);
+        if (lowStock) {
+          destination = { module: 'inventory', deepLink: lowStock.route };
+          actionLabel = lowStock.label;
+        }
       }
 
       // Assign priority: first two criticals = P1/P2, first two warnings = P3/P4, rest = P5

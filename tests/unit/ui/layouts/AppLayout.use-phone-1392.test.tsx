@@ -74,9 +74,10 @@ const later = async (ms: number) => { jest.setSystemTime(Date.now() + ms - 2_000
 const tap = async (name: string) => { fireEvent.click(screen.getByRole('button', { name })); await pass(0); };
 const dialog = (name: string) => screen.getByRole('dialog', { name });
 
-describe('nothing shows before Slice 3 (R30)', () => {
-  it('the shipped registry of phone workflows is empty', () => {
-    expect(jest.requireActual('../../../../apps/frontend/src/phone/phoneWorkflows').PHONE_WORKFLOWS).toEqual({});
+describe('it shows only while the phone has work to offer (R30)', () => {
+  it('the shipped registry offers exactly Pick and Count', () => {
+    const { PHONE_WORKFLOWS } = jest.requireActual('../../../../apps/frontend/src/phone/phoneWorkflows');
+    expect(Object.keys(PHONE_WORKFLOWS).sort()).toEqual(['count', 'pick']);
   });
   it.each(['owner', 'admin', 'operator'] as const)('%s: no entry and no phone request while no workflow exists', async role => {
     mockWorkflows = {}; mockRole = role;

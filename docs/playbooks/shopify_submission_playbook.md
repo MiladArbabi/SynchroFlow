@@ -2254,6 +2254,10 @@ while unresolved. They are **not** operational Blocked orders.
 
 These three models are kept separate and must not be conflated.
 
+> **Updated 2026-12-27 (PLAN-ACCESS-01).** Releases of one shop now run one after another (shop-wide lock 1305). The loser of two competing releases therefore sees the reduced stock
+> at its pre-check and follows the R9 path: HTTP `201`, not released, saved as Out of Stock. The `409` below remains the safeguard for stock changed by something other than a release.
+> When the winning order is cancelled, the waiting order returns to the Order Pool by itself.
+
 ### R9 (known shortage) vs R14 (concurrent change) — intentional distinction
 
 - **R9 — insufficient inventory known at the release-time pre-check.** The
@@ -2374,7 +2378,7 @@ It does not implicate any release-system file and was not repaired here.
 | R11 | Already-batched order cannot enter another batch | PASS |
 | R12 | Fresh root-only warehouse release | PASS |
 | R13 | Configured empty pick-bin transition — root-stock release unaffected | PASS |
-| R14 | Competing / concurrent stock — no over-reservation; loser → HTTP 409 `INVENTORY_CHANGED_DURING_RELEASE` | PASS |
+| R14 | Competing / concurrent stock — no over-reservation; loser → HTTP 201, saved as Out of Stock, and returns when stock does (updated 2026-12-27; previously HTTP 409) | PASS |
 | R15 | Cross-tenant order selection rejected / skipped | PASS |
 | R16 | Forced downstream failure after release writes begin → complete rollback | PASS |
 | R17 | `max_batch_line_items` cap enforced; overflow orders retained for a later wave | PASS |

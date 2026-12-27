@@ -296,7 +296,7 @@ export async function closeOrderPackIfComplete(
 
   // SF-PACK-COMMERCIAL-B1 — commercial enforcement for exactly this newly
   // packed order, in this transaction. A refusal (cancellation before the
-  // first committed scan, Starter cap, unsupported provider) rolls back closure,
+  // first committed scan, unsupported provider) rolls back closure,
   // including the scan that triggered it.
   const metering = await meterPackedOrder(trx, { shopId, pickBatchId, lasyncroOrderId, occurredAt: packedAt });
   const billingNotification = metering.metered ? metering.notification : null;

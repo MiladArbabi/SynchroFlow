@@ -368,4 +368,4 @@ it('asks before leaving a number that is not saved', async () => {
   expect(quantity()).toBe('1');
 });
 
-it('is not offered to merchants yet (R10)', () => expect(PHONE_WORKFLOWS).toEqual({}));
+it('is the released Pick screen (R10)', () => expect(PHONE_WORKFLOWS.pick).toBe(PhonePickPage));

@@ -55,7 +55,14 @@ describe('CI efficiency v2 safety contract', () => {
 
   it('refuses ratified retired suites without a new disposition', () => {
     const { RETIRED } = require('../../scripts/ci/ui-impact.js');
-    expect(RETIRED).toHaveLength(32);
+    expect(RETIRED).toHaveLength(38);
+    expect(RETIRED).toEqual(expect.arrayContaining([
+      'tests/unit/ui/commercial-access/purchasing-sourcing-direct-gate-ux.test.ts',
+      'tests/unit/ui/products/replenishment-screen.test.tsx',
+      'tests/unit/ui/suppliers-portal/SourcingTargetedActions.test.tsx',
+      'tests/unit/ui/suppliers-portal/SourcingTargetedMode.test.tsx',
+      'tests/unit/ui/suppliers-portal/SourcingWorklist.test.tsx',
+    ]));
     for (const file of RETIRED) expect(fs.existsSync(path.join(root, file))).toBe(false);
     for (const [key, entry] of Object.entries<any>(registry.frontendRetirements)) {
       if (key === '_comment') continue;

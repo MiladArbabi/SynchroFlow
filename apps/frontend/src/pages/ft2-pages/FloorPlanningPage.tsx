@@ -1,8 +1,9 @@
 // apps/frontend/src/pages/ft2-pages/FloorPlanningPage.tsx
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Box } from '@mui/material';
 import { useActivationChecklist } from '../../hooks/useActivationChecklist';
-import { useSearchParams } from 'react-router-dom';
+import { useSpotlight } from '../../hooks/useSpotlight';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { axiosInstance } from 'api/axiosConfig';
 import { AxiosError } from 'axios';
 import { printViaQz } from 'utils/qzPrint';
@@ -24,7 +25,13 @@ import {
   usePrintBarcode,
   useBatchPrintBarcodes,
 } from '../floor-planning/useZoneManagement';
+import { useProblemCenter } from '../problem-center/useProblemCenter';
+import { reconcileMapProblems } from '../overview/overviewOperationalState';
+import { STOCK_LEGEND, WORK_LEGEND, projectMapInventoryStates } from '../overview/mapInventoryStates';
+import { useMapNewWork } from '../overview/useNewWork';
+import { useLocationCountWork } from '../wms/useLocationCountWork';
 import { CommercialGate } from '../../components/CommercialGate';
+import { useCommercialAccess } from '../../runtime/commercialContext';
 import { useMapProductInspection } from 'components/OpsConsole/useMapProductInspection';
 
 /**
@@ -42,8 +49,27 @@ import { useMapProductInspection } from 'components/OpsConsole/useMapProductInsp
  * Orders, Products and WMS) still enter Edit layout; every other retired
  * tab / subTab resolves to inspection.
  */
+const STOCK_MAP_LEGEND = [...STOCK_LEGEND, { mark: 'below' as const, label: 'Stock discrepancy' }];
+const MAP_LEGEND = [...STOCK_MAP_LEGEND, ...WORK_LEGEND];
+
+/**
+ * PLAN-ACCESS-01 — every plan gets the editable workspace. Without warehouse.floor_advanced
+ * (Basic) the group tools and bin history are absent; live work is requested only with
+ * warehouse.live_map.
+ */
 export default function FloorPlanningPage() {
+  const { decide } = useCommercialAccess();
+  return (
+    // A direct URL into /floor-planning/* must not bypass the canonical entitlement.
+    <CommercialGate capabilityId="warehouse.floor_planning">
+      <FloorPlanningWorkspace liveMap={decide('warehouse.live_map').allowed} advanced={decide('warehouse.floor_advanced').allowed} />
+    </CommercialGate>
+  );
+}
+
+function FloorPlanningWorkspace({ liveMap, advanced }: { liveMap: boolean; advanced: boolean }) {
   const { minimumMappingReady } = useActivationChecklist();
+  const firstLocationSpotlight = useSpotlight('floor_first_stock_location');
   const [activeBinLog, setActiveBinLog]   = useState<string | undefined>();
   const [selectedBin, setSelectedBin]     = useState<string | undefined>();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -72,10 +98,19 @@ export default function FloorPlanningPage() {
   const productInspection = useMapProductInspection();
   const productThumbnails = productInspection.thumbnails;
   const occupancyData = occupancyQuery.data;
+  // MAP-01: the same stock and work, from the same sources, as the Overview map.
+  const navigate = useNavigate();
+  const inspecting = liveMap && mode === 'inspect' && !isGridLoading;
+  const countWork = useLocationCountWork(inspecting);
+  const problemTasks = useProblemCenter(inspecting, 15_000).data?.tasks;
+  const problems = useMemo(() => reconcileMapProblems(problemTasks ?? [], new Set()).byLocation, [problemTasks]);
+  const inventory = useMemo(() => projectMapInventoryStates(gridData?.locations ?? [], occupancyData?.inventoryInspection, countWork, problems),
+    [gridData?.locations, occupancyData?.inventoryInspection, countWork, problems]);
+  const newWorkCodes = useMapNewWork(inventory, { problems, countWork, problemsKnown: problemTasks != null, stockKnown: gridData != null && occupancyData?.inventoryInspection != null });
   const printBarcode  = usePrintBarcode();
   const batchPrintBarcodes = useBatchPrintBarcodes();
-  const { data: binLogData, isLoading: isBinLogLoading } = useBinLog(activeBinLog);
-  const { data: binStatsData } = useBinStats(selectedBin);
+  const { data: binLogData, isLoading: isBinLogLoading } = useBinLog(advanced ? activeBinLog : undefined);
+  const { data: binStatsData } = useBinStats(liveMap ? selectedBin : undefined);
   const createZone    = useCreateZone();
   const toast = useOptionalToast();
   const deleteZone    = useDeleteZone();
@@ -124,9 +159,6 @@ export default function FloorPlanningPage() {
   };
 
   return (
-    // COMMERCIAL-ACCESS-ARCH-01 P0-A2B: warehouse.floor_planning (Growth+) gate
-    // — a direct URL into /floor-planning/* must not bypass this.
-    <CommercialGate capabilityId="warehouse.floor_planning">
       <Box sx={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         {/* Warehouse-level tab bar — mirrors WmsPage and WmsAnalyticsPage */}
         {/* Warehouse-level tab bar — shared definition, see warehouseModuleTabs.ts.
@@ -139,6 +171,8 @@ export default function FloorPlanningPage() {
           <FloorPlanningModuleFT2
             data={data ?? null}
             minimumMappingReady={minimumMappingReady}
+            // Until the saved answer is known the spotlight stays away.
+            firstLocationGuidance={{ dismissed: firstLocationSpotlight.isLoading || firstLocationSpotlight.isDismissed, onDismiss: () => firstLocationSpotlight.dismiss() }}
             isLoading={isLoading}
             isError={isError}
             onRefresh={refetch}
@@ -149,13 +183,21 @@ export default function FloorPlanningPage() {
             onRetryStock={() => { void occupancyQuery.refetch(); }}
             onInspectProduct={(variantId: string) => productInspection.inspectVariant(variantId)}
             productThumbnails={productThumbnails}
+            stockByLocation={inventory.stock}
+            workStateByLocation={liveMap ? inventory.states : undefined}
+            newWorkCodes={liveMap ? newWorkCodes : undefined}
+            workByLocation={liveMap ? inventory.work : undefined}
+            mapLegend={liveMap ? MAP_LEGEND : STOCK_MAP_LEGEND}
+            onOpenWork={navigate}
             isGridLoading={isGridLoading}
             gridUnavailable={gridQuery.isError}
             onRetryGrid={() => { void gridQuery.refetch(); }}
             binLog={binLogData}
             isBinLogLoading={isBinLogLoading}
-            onBinLogOpen={setActiveBinLog}
+            advancedEditing={advanced}
+            onBinLogOpen={advanced ? setActiveBinLog : undefined}
             binStats={binStatsData}
+            workloadIndicators={liveMap}
             onBinSelect={setSelectedBin}
             variantFocusBins={variantFocusBins.length > 0 ? variantFocusBins : undefined}
             inspectLocationRequest={inspectLocationRequest}
@@ -168,10 +210,10 @@ export default function FloorPlanningPage() {
               return created;
             }}
             onDeleteZone={(code) => deleteZone.mutateAsync(code)}
-            onDeleteZones={(codes) => deleteZones.mutateAsync(codes)}
-            onDuplicateZones={(payload) => duplicateZones.mutateAsync(payload)}
+            onDeleteZones={!advanced ? undefined : (codes) => deleteZones.mutateAsync(codes)}
+            onDuplicateZones={!advanced ? undefined : (payload) => duplicateZones.mutateAsync(payload)}
             onUpdateZone={(code, payload) => updateZone.mutateAsync({ locationCode: code, ...payload })}
-            onUpdateZonePositions={(positions) => updateZonePositions.mutateAsync(positions)}
+            onUpdateZonePositions={!advanced ? undefined : (positions) => updateZonePositions.mutateAsync(positions)}
             onPrintBarcode={(locationCode) => printBarcode.mutateAsync(locationCode)}
             // SHOP-REVIEW-BARCODE-PRINT-05: PDF → optional QZ dispatch → discriminated
             // outcome. No window.open here; the label preview renders the result and
@@ -187,6 +229,5 @@ export default function FloorPlanningPage() {
           />
         </Box>
       </Box>
-    </CommercialGate>
   );
 }

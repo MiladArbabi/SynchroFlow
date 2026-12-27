@@ -16,6 +16,7 @@ import {
 } from './returnJobs.controller.js';
 import { authenticateToken } from '@lasyncro/backend-core/middleware/auth.middleware.js';
 import { requireFt2 } from '../../middleware/require-ft2.middleware.js';
+import { requireWorkSeat, returnInPath } from '../../middleware/require-work-seat.middleware.js';
 import { requireAction } from '../../middleware/require-action.middleware.js';
 import { requireCapability } from '../../middleware/require-entitlement.middleware.js';
 
@@ -71,28 +72,31 @@ router.get('/jobs/:id',
 
 router.post('/jobs/:id/lines',
   authenticateToken, requireFt2, requireCapability('returns.intake'), requireAction('returns:job:process'),
+  requireWorkSeat(returnInPath),
   httpAddManualReturnLine
 );
 
 router.patch('/jobs/:id/lines/:lineId',
   authenticateToken, requireFt2, requireCapability('returns.intake'), requireAction('returns:job:process'),
+  requireWorkSeat(returnInPath),
   httpProcessReturnLine
 );
 
 router.post('/jobs/:id/complete',
   authenticateToken, requireFt2, requireCapability('returns.intake'), requireAction('returns:job:complete'),
+  requireWorkSeat(returnInPath),
   httpCompleteReturnJob
 );
 
 // ── Owner decision surface (web — ReturnsItemsPage) ───────────────────────────
 
 router.get('/items',
-  authenticateToken, requireFt2, requireCapability('returns.core'), requireAction('returns:read'),
+  authenticateToken, requireFt2, requireCapability('returns.intake'), requireAction('returns:read'),
   httpListItemsAwaitingDecision
 );
 
 router.patch('/items/:id/decision',
-  authenticateToken, requireFt2, requireCapability('returns.core'), requireAction('returns:decision:write'),
+  authenticateToken, requireFt2, requireCapability('returns.intake'), requireAction('returns:decision:write'),
   httpSetOwnerDecision
 );
 

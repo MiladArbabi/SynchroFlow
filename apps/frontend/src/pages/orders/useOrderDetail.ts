@@ -76,7 +76,8 @@ export type InventoryTreatmentType =
   | 'continue_purchasing'
   | 'source_remaining'
   | 'find_supplier'
-  | 'investigate_inventory';
+  | 'investigate_inventory'
+  | 'wait_for_stock';
 
 export interface InventoryTreatment {
   type: InventoryTreatmentType;
@@ -116,8 +117,59 @@ export interface InventoryAssistItem {
     pendingQueueQty: number;
     draftPoQty: number;
     supplierOptionCount: number;
-  };
+  } | null;
   treatments: InventoryTreatment[];
+  /** INV-01: shared stock figures and the next step, decided by the server. */
+  supply?: StockSupply;
+  stockRecord?: StockRecordStep | null;
+  nextStep?: StockNextStep;
+}
+
+export interface StockDelivery {
+  stage: 'arrived' | 'on_the_way';
+  quantity: number;
+  /** YYYY-MM-DD, or null when the purchase order has no date. */
+  expectedDate: string | null;
+  partReceived: boolean;
+  poId?: string;
+  poNumber?: string | null;
+}
+
+/** Fields a role or plan may not see are absent. */
+export interface StockSupply {
+  available: number;
+  belowZero: Array<{ locationCode: string; quantity: number }>;
+  needed: number;
+  short: number;
+  arrived: number;
+  onTheWay: number;
+  deliveries: StockDelivery[];
+  toPutAway: number;
+  problemBin?: { quantity: number; unverified: boolean; taskId: string | null };
+  draft?: number;
+  planned?: number;
+  toOrder?: number;
+}
+
+export type StockRecordStep =
+  | { type: 'open_count' | 'review_count'; countTaskId: string; warning: boolean }
+  | { type: 'count'; warning: boolean }
+  /** INV-02: no recorded stock; the merchant says where the item was found. */
+  | { type: 'count_in_bin'; warning: boolean };
+
+export type StockMainStep =
+  | { type: 'receive' | 'open_draft' | 'on_the_way'; poId: string | null }
+  | { type: 'check_problem_bin'; taskId: string | null }
+  | { type: 'open_plan' }
+  /** null: low, but no order says how many. */
+  | { type: 'order'; quantity: number | null }
+  | StockRecordStep;
+
+export interface StockNextStep {
+  main: StockMainStep | null;
+  order: { quantity: number } | null;
+  stillShort: number | null;
+  waiting: 'older_orders_first' | 'waiting_for_stock' | 'stock_covers_orders' | 'ready_to_release' | null;
 }
 
 export interface OrderInventoryAssist {

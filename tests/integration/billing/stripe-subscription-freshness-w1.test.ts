@@ -51,6 +51,50 @@ async function dispatch(shopId: number, rawPayload: any, eventType: string) {
   return envelope;
 }
 
+it('B5: scheduled cancellation follows the retrieved Stripe subscription, including reversal', async () => {
+  const id = await fixture();
+  const active = payload(id, 'sub_w1_B');
+  mockRetrieve.mockResolvedValue({ ...active, cancel_at_period_end: true, cancel_at: 1990000000 });
+  await dispatch(id, active, 'customer.subscription.updated');
+  expect((await read(id)).subscription).toMatchObject({ tier: 'growth', status: 'canceled', current_period_end: new Date(1990000000000) });
+  mockRetrieve.mockResolvedValue(active);
+  await dispatch(id, active, 'customer.subscription.updated');
+  expect((await read(id)).subscription).toMatchObject({ tier: 'growth', status: 'active' });
+});
+
+it('B5: an old invoice failure cannot replace a recovered subscription with past_due', async () => {
+  const id = await fixture();
+  const invoice = { id: 'in_old', customer: `cus_w1_${id}`, metadata: { shopId: String(id) },
+    parent: { type: 'subscription_details', subscription_details: { subscription: 'sub_w1_B' } } };
+  await dispatch(id, invoice, 'invoice.payment_failed');
+  expect((await read(id)).subscription).toMatchObject({ tier: 'growth', status: 'active' });
+});
+
+it('B5: Stripe trial conversion starts its paid allowance once and preserves the trial counters', async () => {
+  const id = await fixture('stripe', 'growth', 'trialing');
+  const start = new Date(Math.floor(Date.now() / 1000) * 1000 - 60000);
+  const trialStart = new Date(start.getTime() - 86400000);
+  await withTenant(id, async trx => {
+    await trx('shop_subscriptions').where({ shop_id: id }).update({
+      current_period_start: trialStart, current_period_end: start, trial_ends_at: start,
+    });
+    await trx('shop_usage_metrics').insert({
+      shop_id: id, tier_at_period_start: 'growth', period_starts_at: trialStart, shipped_orders: 7501,
+    });
+  });
+  const active = payload(id, 'sub_w1_B');
+  active.items.data[0].current_period_start = start.getTime() / 1000;
+  mockRetrieve.mockResolvedValue(active);
+  await dispatch(id, active, 'customer.subscription.updated');
+  await dispatch(id, active, 'customer.subscription.updated');
+  const periods = await withTenant(id, trx => trx('shop_usage_metrics').where({ shop_id: id })
+    .orderBy('period_starts_at').select('period_starts_at', 'period_ends_at', 'shipped_orders'));
+  expect(periods).toEqual([
+    { period_starts_at: trialStart, period_ends_at: start, shipped_orders: 7501 },
+    { period_starts_at: start, period_ends_at: null, shipped_orders: 0 },
+  ]);
+});
+
 it('A-OBSOLETE-DELETE: deleting obsolete A preserves current B and its grants and ledger', async () => {
   const id = await fixture();
   const before = await read(id);

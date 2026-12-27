@@ -74,6 +74,7 @@ import type { PhysicalPresenceAdapter } from '../components/ProblemBinPresenceFl
 import FreeScanModeDialog, { type FreeScanMode } from '../components/FreeScanModeDialog.js';
 import ScanInfoDialog, { ScanEntityPresentation, scanMatchKindLabel, scanMatchName, type ScanEntityRenderer, type ScanInfoResponse } from '../components/ScanInfoDialog.js';
 import CountSetupDialog, { type CountSetupDialogProps } from '../components/CountSetupDialog.js';
+import { OperationsWorkspace, WORKSPACE_FIT_QUERY, WorkStageTag, type WorkspaceColumn, type WorkspaceItem } from '../components/OperationsWorkspace.js';
 import RecountReviewPanel, { type RecountReviewPanelProps } from '../components/RecountReviewPanel.js';
 
 export {
@@ -88,7 +89,9 @@ import ReturnSessionPage, { AddReturnLineInput, CompleteReturnJobInput, ReturnJo
 import { isAllClear, type WorkTallyCounts } from '../components/WorkTally.js';
 import {
   OpeningInventoryCutoverCard,
+  openingInventoryColumn,
   type OpeningInventoryCutoverView,
+  type OpeningCountStartResult,
 } from '../components/OpeningInventoryCutoverCard.js';
 
 /**
@@ -221,23 +224,6 @@ export type WmsStowConfirmResult = {
   placed_now: number;
 };
 
-
-/** WMS-OPS-NEEDS-ATTENTION-01 — presentation-only row; no alert authority. */
-export type WmsNeedsAttentionRow = {
-  id: string;
-  title: string;
-  actionLabel: string;
-  tone: 'critical' | 'warning' | 'info';
-  a11yLabel?: string;
-};
-
-/** `total` is the full canonical actionable count; `rows` are already bounded and ordered. */
-export type WmsNeedsAttention = {
-  total: number;
-  rows: WmsNeedsAttentionRow[];
-  /** PARITY-05 — app-derived (canonical NOW count − visible rows); >0 renders "{n} more". */
-  overflowCount?: number;
-};
 
 export type WmsModuleFT2Props = {
   data: WmsData;
@@ -503,25 +489,6 @@ export type WmsModuleFT2Props = {
   /** L1.3 FS-D47 — the shell host currently owns the scanner. */
   externalExecutionActive?: boolean;
   onFreeScanRequestHandled?: () => void;
-  /**
-   * WMS-OPS-NEEDS-ATTENTION-01 — app-derived, read-only projection of canonical
-   * Ops Console NOW. The app owns eligibility, order, count and routes; this
-   * module only renders what it is given (management shell only). null/absent
-   * = no strip.
-   */
-  needsAttention?: WmsNeedsAttention | null;
-  /** Row action — the app resolves the row id to its canonical destination. */
-  onNeedsAttentionAction?: (rowId: string) => void;
-  /**
-   * PARITY-03 — Needs attention trailing action: opens the app-owned,
-   * read-only canonical History (never the Ops Console).
-   */
-  onOpenHistory?: () => void;
-  /**
-   * PARITY-05 — "{n} more": opens the app-owned, read-only full Needs
-   * attention list (never the Ops Console, never History).
-   */
-  onOpenAllAttention?: () => void;
   /**
    * PARITY-02 — page-owned navigation to carrier setup (/settings/carriers).
    * Ship renders its "Configure carriers" setup action only when provided.
@@ -801,7 +768,9 @@ export type WmsModuleFT2Props = {
   onRefreshOpeningInventory?: () => void | Promise<void>;
   onApproveOpeningInventoryCutover?: (acceptPhysicalTruth: boolean, comparisonToken?: string) => Promise<void>;
   /** GH-1372: start a pre-sync correction count for one opening bin. */
-  onCorrectOpeningInventoryBin?: (selection: string | string[]) => Promise<void>;
+  onCorrectOpeningInventoryBin?: (selection: string | string[]) => Promise<OpeningCountStartResult | void>;
+  /** OPS-UX-01: how many of the chosen bins the page has started. */
+  openingCorrectionProgress?: { done: number; total: number } | null;
   /**
    * GH-1372 consolidation: the bins of the correction the merchant started
    * (from the URL, so it survives refresh). Execution walks only these bins and
@@ -824,19 +793,22 @@ const STATUS_LABELS: Record<string, {
 
 
 /**
- * WMS-OPS-OWNER-1A-VISUAL-PARITY-02 — one overview work-card family for the
- * management pipeline board: flex column (content → status → action), same
- * padding/gap/min-height, CTA pinned to the bottom, nothing absolutely placed.
+ * OPS-UX-01 — one overview work-card family for the management workspace:
+ * content on the left, action on the right, wrapping under it when narrow.
  * minHeight is a shared floor, never a clip: longer content grows.
  */
 const OVERVIEW_WORK_CARD_SX = {
   display: 'flex',
-  flexDirection: 'column',
-  gap: 1,
+  flexDirection: 'row',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  columnGap: 1.5,
+  rowGap: 0.75,
   minWidth: 0,
-  minHeight: 112,
+  minHeight: 64,
   boxSizing: 'border-box',
-  p: '12px 14px',
+  p: '10px 12px',
+  '& > :first-of-type': { flex: '1 1 170px' },
   m: 0,
   borderRadius: '10px',
   borderWidth: '1px',
@@ -851,9 +823,9 @@ const OVERVIEW_WORK_TITLE_SX = {
   overflow: 'hidden',
   overflowWrap: 'anywhere',
 } as const;
-/** Bottom action row: own row, available card width, wraps rather than squeezes. */
+/** Action group: beside the content, wraps rather than squeezes. */
 const OVERVIEW_WORK_ACTION_SX = {
-  mt: 'auto',
+  ml: 'auto',
   display: 'flex',
   alignItems: 'center',
   flexWrap: 'wrap',
@@ -875,6 +847,7 @@ const OVERVIEW_WORK_CTA_SX = {
   boxSizing: 'border-box',
   position: 'static',
   flexShrink: 0,
+  '@media (max-width: 1099.95px)': { minHeight: '44px' },
 } as const;
 
 /**
@@ -908,7 +881,7 @@ function OverviewWorkProgress({ completed, total, verb }: { completed: number; t
       sx={{ mt: 0.75, display: 'grid', gap: 0.5, minWidth: 0 }}
     >
       <Box aria-hidden="true" sx={{ height: 4, borderRadius: '100px', bgcolor: 'var(--rule)', overflow: 'hidden' }}>
-        <Box sx={{ height: '100%', width: `${percent}%`, borderRadius: '100px', bgcolor: 'var(--accent)' }} />
+        <Box sx={{ height: '100%', width: `${percent}%`, borderRadius: '100px', bgcolor: 'var(--work-now-bar, var(--accent))' }} />
       </Box>
       <Typography sx={{ fontSize: 11.5, fontWeight: 400, color: 'var(--ink-2)', fontVariantNumeric: 'tabular-nums' }}>
         {label}
@@ -928,7 +901,7 @@ export function describePickAssignment(batch: WmsBatch, currentUserId?: number |
     ? 'you'
     : batch.assigned_operator_name ?? 'operator';
   if (batch.status === 'pending') {
-    if (assignee === null) return 'First one to claim';
+    if (assignee === null) return 'Open to team';
     return assignee === currentUserId ? 'Assigned to you' : `Assigned to ${assigneeLabel}`;
   }
   if (batch.status === 'picking') {
@@ -940,6 +913,14 @@ export function describePickAssignment(batch: WmsBatch, currentUserId?: number |
     }
   }
   return null;
+}
+
+/** An idle claimed batch this user may take over: not theirs, not reserved for someone else. */
+function canTakeOverPick(batch: WmsBatch, currentUserId?: number | null): boolean {
+  const assignee = batch.assigned_operator_id ?? null;
+  const ownsPick = currentUserId != null && batch.picked_by === currentUserId;
+  const reservedForOther = assignee !== null && assignee !== currentUserId && assignee !== batch.picked_by;
+  return batch.status === 'picking' && !ownsPick && batch.recovery_eligible === true && !reservedForOther;
 }
 
 const BatchCard = memo(function BatchCard({
@@ -972,10 +953,9 @@ const BatchCard = memo(function BatchCard({
   const assignee = batch.assigned_operator_id ?? null;
   const ownsPick = isPicking && currentUserId != null && batch.picked_by === currentUserId;
   const pendingReservedForOther = isPending && assignee !== null && assignee !== currentUserId;
-  const reservedForOther = assignee !== null && assignee !== currentUserId && assignee !== batch.picked_by;
-  const canTakeOver = isPicking && !ownsPick && batch.recovery_eligible === true && !reservedForOther;
+  const canTakeOver = canTakeOverPick(batch, currentUserId);
   const ctaLabel = isPending ? (pendingReservedForOther ? null : 'Start picking →')
-    : isPicking ? (ownsPick ? 'Continue picking →' : canTakeOver ? 'Take over →' : null)
+    : isPicking ? (ownsPick ? 'Resume picking →' : canTakeOver ? 'Take over →' : null)
     : isPickComplete ? 'Start packing →'
     : isPacking ? 'Choose Pack order →'
     : null;
@@ -999,7 +979,7 @@ const BatchCard = memo(function BatchCard({
         </MenuItem>
         {(assignee !== null || isPicking) && (
           <MenuItem onClick={() => { setAssignMenuAnchor(null); onMakeFirstToClaim?.(batch); }}>
-            Make first one to claim
+            Open to team
           </MenuItem>
         )}
       </Menu>
@@ -1034,11 +1014,12 @@ const BatchCard = memo(function BatchCard({
         {...OVERVIEW_WORK_DATA}
         sx={{
           ...OVERVIEW_WORK_CARD_SX,
-          bgcolor: isCurrent ? 'var(--accent-ghost)' : 'var(--surface)',
-          borderColor: isCurrent ? 'var(--accent-border)' : 'var(--rule)',
+          bgcolor: isCurrent ? 'var(--work-now-bg, var(--accent-ghost))' : 'var(--surface)',
+          borderColor: isCurrent ? 'var(--work-now-border, var(--accent-border))' : 'var(--rule)',
         }}
       >
         <Box sx={{ minWidth: 0 }}>
+          <WorkStageTag stage={isPending || isPicking ? 'pick' : 'pack'} />
           <Typography sx={{ ...OVERVIEW_WORK_TITLE_SX, fontSize: 13, fontWeight: 500, color: 'var(--ink)' }}>
             Batch <Box component="span">{batch.pick_batch_id.slice(0, 8).toUpperCase()}</Box>
           </Typography>
@@ -1053,7 +1034,7 @@ const BatchCard = memo(function BatchCard({
           )}
           {assignmentLine && (
             <Typography data-testid={`pick-assignment-${batch.pick_batch_id}`}
-              sx={{ mt: 0.25, fontSize: 12, fontWeight: 400, color: 'var(--ink-3)', overflowWrap: 'anywhere' }}>
+              sx={{ mt: 0.25, fontSize: 12, fontWeight: 400, color: canTakeOver ? 'var(--warning-text)' : 'var(--ink-3)', overflowWrap: 'anywhere' }}>
               {assignmentLine}
             </Typography>
           )}
@@ -1150,7 +1131,7 @@ const BatchCard = memo(function BatchCard({
  */
 function describeStowAssignment(task: WmsStowTask, currentUserId?: number | null): string {
   if (task.status === 'in_progress') return 'In progress';
-  if (task.assigned_operator_id === null) return 'First one to claim';
+  if (task.assigned_operator_id === null) return 'Open to team';
   if (task.assigned_operator_id === currentUserId) return 'Assigned to you';
   return `Assigned to ${task.assigned_operator_name ?? 'operator'}`;
 }
@@ -1249,7 +1230,7 @@ const StowTaskCard = memo(function StowTaskCard({
                 onMakeFirstToClaim?.(task);
               }}
             >
-              Make first one to claim
+              Open to team
             </MenuItem>,
           ]}
         </Menu>
@@ -1259,17 +1240,20 @@ const StowTaskCard = memo(function StowTaskCard({
   if (board) {
     return (
       <Box
+        component="article"
+        aria-label={task.product_title ?? task.variant_title ?? task.sku ?? task.lasyncro_variant_id.slice(0, 8).toUpperCase()}
         data-surface="raised"
         data-emphasis={isCurrent ? 'current' : undefined}
         data-work-state={isClaimed ? 'ongoing' : 'fresh'}
         {...OVERVIEW_WORK_DATA}
         sx={{
           ...OVERVIEW_WORK_CARD_SX,
-          bgcolor: isCurrent ? 'var(--accent-ghost)' : 'var(--surface)',
-          borderColor: isCurrent ? 'var(--accent-border)' : 'var(--rule)',
+          bgcolor: isCurrent ? 'var(--work-now-bg, var(--accent-ghost))' : 'var(--surface)',
+          borderColor: isCurrent ? 'var(--work-now-border, var(--accent-border))' : 'var(--rule)',
         }}
       >
         <Box sx={{ minWidth: 0 }}>
+          <WorkStageTag stage="stow" />
           <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5, minWidth: 0 }}>
             <Typography sx={{ ...OVERVIEW_WORK_TITLE_SX, flex: 1, minWidth: 0, fontSize: 13, fontWeight: 500, color: 'var(--ink)' }}>
               {task.product_title ?? task.variant_title ?? task.sku ?? task.lasyncro_variant_id.slice(0, 8).toUpperCase()}
@@ -1279,10 +1263,10 @@ const StowTaskCard = memo(function StowTaskCard({
           <Typography sx={{ mt: 0.5, fontSize: 12, fontWeight: 400, color: 'var(--ink-3)', overflowWrap: 'anywhere' }}>
             {[task.sku, `Qty ${task.quantity}`, task.location_code ?? 'No location', triggerLabel].filter(Boolean).join(' · ')}
           </Typography>
-          {isClaimed && <OverviewWorkProgress completed={task.quantity_placed} total={task.quantity} verb="put away" />}
+          {isClaimed && <OverviewWorkProgress completed={task.quantity_placed} total={task.quantity} verb="stowed" />}
           <Box sx={{ mt: 0.75, display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-            <Box sx={{ px: 1, py: 0.25, bgcolor: accentOn ? 'var(--accent-ghost)' : 'var(--bg)', border: '0.5px solid', borderColor: accentOn ? 'var(--accent-border)' : 'var(--rule-2)', borderRadius: '100px' }}>
-              <Typography sx={{ fontSize: 10.5, fontWeight: 600, color: accentOn ? 'var(--accent)' : 'var(--ink-2)', letterSpacing: '0.04em' }}>
+            <Box sx={{ px: 1, py: 0.25, bgcolor: accentOn ? 'var(--work-now-bg, var(--accent-ghost))' : 'var(--bg)', border: '0.5px solid', borderColor: accentOn ? 'var(--work-now-border, var(--accent-border))' : 'var(--rule-2)', borderRadius: '100px' }}>
+              <Typography sx={{ fontSize: 10.5, fontWeight: 600, color: accentOn ? 'var(--work-now-text, var(--accent))' : 'var(--ink-2)', letterSpacing: '0.04em' }}>
                 {describeStowAssignment(task, currentUserId)}
               </Typography>
             </Box>
@@ -1464,19 +1448,20 @@ const ReceiveWorkCard = memo(function ReceiveWorkCard({
     // distinct step from assignment, GH-1109).
     return (
       <Box
+        component="article"
+        aria-label={job.supplier_name}
         data-testid={`receive-work-card-${job.receive_job_id}`}
         data-surface="raised"
         data-emphasis={isCurrent ? 'current' : undefined}
         {...OVERVIEW_WORK_DATA}
         sx={{
           ...OVERVIEW_WORK_CARD_SX,
-          bgcolor: isCurrent ? 'var(--accent-ghost)' : 'var(--surface)',
-          borderColor: isCurrent ? 'var(--accent-border)' : 'var(--rule)',
+          bgcolor: isCurrent ? 'var(--work-now-bg, var(--accent-ghost))' : 'var(--surface)',
+          borderColor: isCurrent ? 'var(--work-now-border, var(--accent-border))' : 'var(--rule)',
         }}
       >
         <Box sx={{ minWidth: 0 }}>
-          {/* WMS-OPS-MODAL-PARITY-01 — ⋮ sits top-right of the identity row,
-              matching the Put away card; the CTA stays in the action row. */}
+          <WorkStageTag stage="receive" />
           <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5, minWidth: 0 }}>
             <Typography sx={{ ...OVERVIEW_WORK_TITLE_SX, flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>
               {job.supplier_name}
@@ -1576,7 +1561,7 @@ const ReceiveWorkCard = memo(function ReceiveWorkCard({
 
           <Typography sx={{ mt: 0.25, fontSize: 11.5, color: 'var(--ink-4)' }}>
             {isOwnJob
-              ? (started ? 'Continue receiving shipment' : 'Review shipment and claim Receive')
+              ? (started ? 'Resume receiving this shipment' : 'Review shipment and claim Receive')
               : 'Pending — manage assignment'}
           </Typography>
         </Box>
@@ -1731,15 +1716,21 @@ const CountingTaskCard = memo(function CountingTaskCard({
   task,
   onOpen,
   currentUserId,
+  title,
   canReassignCount,
   onReassignRequest,
+  board = false,
 }: {
   task: CountingTask;
   onOpen: (task: CountingTask) => void;
   currentUserId?: number | null;
   /** RECOUNT-CLAIM-ABANDONED-131: advisory only — backend is authoritative. */
+  /** Shown in the board card in place of the task's own label. */
+  title?: string;
   canReassignCount?: boolean;
   onReassignRequest?: (task: CountingTask) => void;
+  /** OPS-UX-01: rendered as a work card inside the management workspace. */
+  board?: boolean;
 }) {
   const continuing =
     task.status === 'claimed' || task.status === 'counting';
@@ -1762,6 +1753,59 @@ const CountingTaskCard = memo(function CountingTaskCard({
   // (claimed/counting) claim — never dispatched, never the viewer's own
   // task, never manual_review/committed (both fall outside `continuing`).
   const showReassign = Boolean(canReassignCount) && claimedByOther;
+
+  if (board) {
+    const ownership = assignedToOther ? 'Assigned to another operator'
+      : claimedByOther ? 'Being counted by another operator'
+      : continuing ? 'Being counted by you'
+      : task.assigned_to === null ? 'Open to team' : 'Assigned to you';
+    const isCurrent = continuing && !claimedByOther && currentUserId != null;
+    return (
+      <Box
+        component="article"
+        aria-label={title ?? task.label}
+        data-surface="raised"
+        data-emphasis={isCurrent ? 'current' : undefined}
+        data-work-state={continuing ? 'ongoing' : 'fresh'}
+        {...OVERVIEW_WORK_DATA}
+        sx={{
+          ...OVERVIEW_WORK_CARD_SX,
+          bgcolor: isCurrent ? 'var(--work-now-bg, var(--accent-ghost))' : 'var(--surface)',
+          borderColor: isCurrent ? 'var(--work-now-border, var(--accent-border))' : 'var(--rule)',
+        }}
+      >
+        <Box sx={{ minWidth: 0 }}>
+          <WorkStageTag stage="count" />
+          <Typography sx={{ ...OVERVIEW_WORK_TITLE_SX, fontSize: 13, fontWeight: 500, color: 'var(--ink)' }}>
+            {title ?? task.label}
+          </Typography>
+          <Typography sx={{ mt: 0.25, fontSize: 12, color: 'var(--ink-3)', overflowWrap: 'anywhere' }}>
+            {`${task.line_count} ${task.line_count === 1 ? 'item' : 'items'} to count · ${ownership}`}
+          </Typography>
+          {continuing && <OverviewWorkProgress completed={task.counted_count} total={task.line_count} verb="counted" />}
+        </Box>
+        {(!blockedByOwnership || showReassign) && (
+          <Box sx={OVERVIEW_WORK_ACTION_SX}>
+            <Box
+              component="button"
+              type="button"
+              onClick={() => (blockedByOwnership ? onReassignRequest?.(task) : onOpen(task))}
+              data-size="overview-work-action"
+              data-emphasis={isCurrent ? 'primary' : 'secondary'}
+              sx={{
+                ...OVERVIEW_WORK_CTA_EMPHASIS_SX[isCurrent ? 'primary' : 'secondary'], fontFamily: 'inherit',
+                fontWeight: 600, borderRadius: '6px', cursor: 'pointer', ...OVERVIEW_WORK_CTA_SX,
+                '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: 2 },
+                '&:hover': { opacity: 0.88 },
+              }}
+            >
+              {blockedByOwnership ? 'Reassign count' : continuing ? 'Resume count →' : 'Start count →'}
+            </Box>
+          </Box>
+        )}
+      </Box>
+    );
+  }
 
   return (
     <Box sx={{
@@ -1812,7 +1856,7 @@ const CountingTaskCard = memo(function CountingTaskCard({
             : claimedByOther
             ? 'Claimed'
             : continuing
-            ? 'Continue'
+            ? 'Resume count'
             : 'Start count'}
         </Button>
 
@@ -1918,11 +1962,7 @@ export type OperationsLifecycleStage =
   | 'pack'
   | 'ship';
 
-/**
- * WMS-OPS-LIFECYCLE-IA-02 — the lifecycle stage IS the queue. One physical
- * lifecycle representation: no separate flow navigation, no separate Work
- * Queue, no scroll-derived active stage. Order is physical order.
- */
+/** Operator shell orientation list. Owner/Admin stages live in OperationsWorkspace. */
 const OPERATIONS_LIFECYCLE_STAGES: ReadonlyArray<{
   stage: OperationsLifecycleStage;
   label: string;
@@ -1934,52 +1974,8 @@ const OPERATIONS_LIFECYCLE_STAGES: ReadonlyArray<{
   { stage: 'ship', label: 'Ship' },
 ];
 
-/** Overview stages show a bounded preview; View all N opens the full stage list in a modal. */
-const STAGE_PREVIEW_LIMIT = 3;
-/** WMS-OPS-MODAL-PARITY-01 — full stage task-list modal titles (Ship has no work list). */
-const STAGE_LIST_COPY: Record<
-  Exclude<OperationsLifecycleStage, 'ship'>,
-  { title: string; singular: string; plural: string }
-> = {
-  receive: {
-    title: 'Receive',
-    singular: 'receive job',
-    plural: 'receive jobs',
-  },
-  'put-away': {
-    title: 'Put away',
-    singular: 'put-away task',
-    plural: 'put-away tasks',
-  },
-  pick: {
-    title: 'Pick',
-    singular: 'pick batch',
-    plural: 'pick batches',
-  },
-  pack: {
-    title: 'Pack',
-    singular: 'pack batch',
-    plural: 'pack batches',
-  },
-};
 /** Operator Up next is a short list of the next actionable work, not a queue. */
 const OPERATOR_UP_NEXT_LIMIT = 5;
-
-/**
- * Stage count grain (the region's accessible description is the count seam):
- * Receive counts jobs, Put away stow tasks, Pick batches, and Pack batch/group
- * contexts — never contained orders. This is overview grouping only; Pack
- * execution remains order/parcel authority. Ship is structural: no count.
- */
-function describeStageCount(stage: OperationsLifecycleStage, count: number): string {
-  switch (stage) {
-    case 'receive': return `${count} receive ${count === 1 ? 'job' : 'jobs'}`;
-    case 'put-away': return `${count} put-away ${count === 1 ? 'task' : 'tasks'}`;
-    case 'pick': return `${count} pick ${count === 1 ? 'batch' : 'batches'}`;
-    case 'pack': return `${count} pack ${count === 1 ? 'batch' : 'batches'}`;
-    case 'ship': return 'Not tracked in Operations yet';
-  }
-}
 
 /** WMS-OPS-OWNER-1A-VISUAL-PARITY-02 — canonical SR-only text (px strings: MUI reads numeric 1 as 100%). */
 const SR_ONLY_SX = {
@@ -1991,18 +1987,6 @@ const SR_ONLY_SX = {
   overflow: 'hidden',
   clip: 'rect(0 0 0 0)',
   clipPath: 'inset(50%)',
-  whiteSpace: 'nowrap',
-  border: 0,
-} as const;
-
-const VISUALLY_HIDDEN_SX = {
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  p: 0,
-  m: '-1px',
-  overflow: 'hidden',
-  clip: 'rect(0 0 0 0)',
   whiteSpace: 'nowrap',
   border: 0,
 } as const;
@@ -2019,268 +2003,6 @@ const STAGE_TEXT_ACTION_SX = {
   '&:hover': { opacity: 0.75 },
   '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: 2 },
 } as const;
-
-/**
- * One lifecycle stage. Module-level so its DOM node survives parent renders
- * (Ops Console open/close, task-list modal) — never remounted to change state.
- * Stages never own a scroll container; the page owns ordinary scrolling.
- */
-function LifecycleStageRegion({
-  label,
-  count,
-  description,
-  lead,
-  items,
-  empty,
-  onViewAll,
-}: {
-  label: string;
-  /** null = structural stage (Ship): visible "—", no numeric work count. */
-  count: number | null;
-  description: string;
-  /** Stage-scoped guidance shown above the work (not counted as work). */
-  lead?: ReactNode;
-  items: ReactNode[];
-  empty?: ReactNode;
-  onViewAll?: () => void;
-}) {
-  const descriptionId = useId();
-  const visibleItems = items.slice(0, STAGE_PREVIEW_LIMIT);
-  const canViewAll = items.length > STAGE_PREVIEW_LIMIT && onViewAll;
-
-  return (
-    <Box
-      component="section"
-      role="region"
-      aria-label={label}
-      aria-describedby={descriptionId}
-      data-surface="canvas"
-      sx={{
-        // WMS-OPS-OWNER-1A-ALIGNMENT — a column of the shared pipeline board,
-        // not a floating card: the board owns surface/border/radius; stages
-        // are divided by internal rules only.
-        position: 'relative',
-        minWidth: 0,
-        // PARITY-04: flex column so the stage body (Ship empty state) can fill it.
-        display: 'flex',
-        flexDirection: 'column',
-        p: '14px',
-        '&:not(:last-of-type)': { borderRight: '1px solid var(--rule)' },
-      }}
-    >
-      <Box component="span" id={descriptionId} sx={VISUALLY_HIDDEN_SX}>
-        {description}
-      </Box>
-
-      {/* PARITY-02 — [STAGE NAME] … [COUNT]: compact uppercase name, dominant
-          32px count opposite it; 0 and Ship's "—" keep the size but recede. */}
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.25 }}>
-        <Typography
-          component="h2"
-          sx={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-3)', whiteSpace: 'nowrap' }}
-        >
-          {label}
-        </Typography>
-        <Box sx={{ flex: 1 }} />
-        <Typography
-          component="span"
-          aria-hidden="true"
-          sx={{
-            fontSize: 32,
-            fontWeight: 500,
-            lineHeight: 1,
-            letterSpacing: '-0.02em',
-            color: count === null || count === 0 ? 'var(--ink-4)' : 'var(--ink)',
-            fontVariantNumeric: 'tabular-nums',
-          }}
-        >
-          {count === null ? '—' : count}
-        </Typography>
-      </Box>
-
-      {lead}
-
-      {visibleItems.length > 0 ? (
-        <Box sx={{ display: 'grid', rowGap: 1, minWidth: 0 }}>
-          {visibleItems}
-        </Box>
-      ) : empty}
-
-      {canViewAll && (
-        <Box component="button" type="button" onClick={onViewAll} sx={{ ...STAGE_TEXT_ACTION_SX, mt: 0.5, alignSelf: 'flex-start' }}>
-          {`View all ${items.length}`}
-        </Box>
-      )}
-    </Box>
-  );
-}
-
-const NEEDS_ATTENTION_TONE_INK: Record<WmsNeedsAttentionRow['tone'], string> = {
-  critical: 'var(--critical-ink)',
-  warning: 'var(--warning-ink)',
-  info: 'var(--accent)',
-};
-
-/** Visually hidden but announced (px strings: MUI reads numeric 1 as 100%). */
-const NEEDS_ATTENTION_SR_ONLY_SX = {
-  position: 'absolute',
-  width: '1px',
-  height: '1px',
-  overflow: 'hidden',
-  clip: 'rect(0 0 0 0)',
-  whiteSpace: 'nowrap',
-} as const;
-
-/** Rail cell: 18px gutter, separators are CSS borders (never DOM nodes). */
-const NEEDS_ATTENTION_CELL_SX = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 1.25,
-  minWidth: 0,
-  px: '18px',
-  py: { xs: 1.25, md: 0 },
-} as const;
-
-/**
- * WMS-OPS-NEEDS-ATTENTION-01 — bounded overview rail (Owner/Admin 1a). Renders
- * the app-supplied canonical NOW projection verbatim: no allowlist, ranking,
- * grouping, routes, alert lifecycle controls or local alert state live here.
- * Each alert cell has one explicit action control; no cell is clickable.
- *
- * md+: one 48px row — [label + count] [alert]×≤3 [History].
- * <md: two-column grid — [label + count | History], then one full-width
- * row per alert. Never horizontally overflows; no cell is hidden for layout.
- */
-function NeedsAttentionStrip({
-  attention,
-  onAction,
-  onOpenHistory,
-  onOpenAll,
-}: {
-  attention: WmsNeedsAttention;
-  onAction?: (rowId: string) => void;
-  onOpenHistory?: () => void;
-  onOpenAll?: () => void;
-}) {
-  const headingId = useId();
-  const separator = '1px solid var(--rule)';
-  const overflowCount = attention.overflowCount ?? 0;
-  const showMore = overflowCount > 0 && !!onOpenAll;
-  return (
-    <Box
-      component="section"
-      role="region"
-      aria-labelledby={headingId}
-      sx={{
-        display: 'grid',
-        gridTemplateColumns: {
-          xs: 'minmax(0, 1fr) auto',
-          md: `auto repeat(${attention.rows.length}, minmax(0, 1fr))${showMore ? ' auto' : ''} auto`,
-        },
-        alignItems: 'stretch',
-        minHeight: { md: 48 },
-        border: separator,
-        borderRadius: '12px',
-        bgcolor: 'var(--surface)',
-        overflow: 'hidden',
-      }}
-    >
-      <Box sx={{ ...NEEDS_ATTENTION_CELL_SX, gap: 1, gridRow: { xs: 1, md: 'auto' }, gridColumn: { xs: 1, md: 'auto' }, borderRight: { md: separator } }}>
-        <Typography
-          id={headingId}
-          component="h2"
-          sx={{ fontSize: 11, fontWeight: 500, lineHeight: 1, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--accent-text)', whiteSpace: 'nowrap' }}
-        >
-          Needs attention
-        </Typography>
-        <Typography component="span" sx={{ fontSize: 11, fontWeight: 500, lineHeight: 1, color: 'var(--ink-3)', fontVariantNumeric: 'tabular-nums' }}>
-          {attention.total}
-        </Typography>
-      </Box>
-
-      <Box component="ul" role="list" sx={{ display: 'contents', listStyle: 'none', m: 0, p: 0 }}>
-        {attention.rows.map((row, index) => (
-          <Box
-            component="li"
-            key={row.id}
-            sx={{
-              ...NEEDS_ATTENTION_CELL_SX,
-              justifyContent: 'space-between',
-              gridColumn: { xs: '1 / -1', md: 'auto' },
-              borderTop: { xs: separator, md: 0 },
-              borderRight: { md: index < attention.rows.length - 1 || showMore || onOpenHistory ? separator : 0 },
-            }}
-          >
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.125, minWidth: 0 }}>
-              <Box
-                component="span"
-                aria-hidden="true"
-                sx={{ width: 7, height: 7, borderRadius: '50%', flexShrink: 0, bgcolor: NEEDS_ATTENTION_TONE_INK[row.tone] }}
-              />
-              <Typography sx={{ minWidth: 0, fontSize: 13, lineHeight: 1.2, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {row.title}
-              </Typography>
-              {row.a11yLabel && <Box component="span" sx={NEEDS_ATTENTION_SR_ONLY_SX}>{row.a11yLabel}</Box>}
-            </Box>
-            <Box
-              component="button"
-              type="button"
-              onClick={() => onAction?.(row.id)}
-              sx={{ ...STAGE_TEXT_ACTION_SX, fontWeight: 500, lineHeight: 1, flexShrink: 0, whiteSpace: 'nowrap' }}
-            >
-              {row.actionLabel} <span aria-hidden="true">→</span>
-            </Box>
-          </Box>
-        ))}
-      </Box>
-
-      {/* PARITY-05 — ghost "{n} more" between the last visible row and History. */}
-      {showMore && (
-        <Box
-          sx={{
-            ...NEEDS_ATTENTION_CELL_SX,
-            gridColumn: { xs: '1 / -1', md: 'auto' },
-            borderTop: { xs: separator, md: 0 },
-            borderRight: { md: onOpenHistory ? separator : 0 },
-          }}
-        >
-          <Box
-            component="button"
-            type="button"
-            data-emphasis="secondary"
-            onClick={onOpenAll}
-            sx={{
-              ...STAGE_TEXT_ACTION_SX,
-              fontWeight: 500,
-              lineHeight: 1,
-              whiteSpace: 'nowrap',
-              px: 1,
-              py: 0.5,
-              border: '1px solid var(--accent-border)',
-              borderRadius: '6px',
-              '&:hover': { bgcolor: 'var(--accent-ghost)' },
-            }}
-          >
-            {`${overflowCount} more`}
-          </Box>
-        </Box>
-      )}
-
-      {onOpenHistory && (
-        <Box sx={{ ...NEEDS_ATTENTION_CELL_SX, gridRow: { xs: 1, md: 'auto' }, gridColumn: { xs: 2, md: 'auto' } }}>
-          <Box
-            component="button"
-            type="button"
-            onClick={onOpenHistory}
-            sx={{ ...STAGE_TEXT_ACTION_SX, fontWeight: 500, lineHeight: 1, color: 'var(--ink-3)', whiteSpace: 'nowrap' }}
-          >
-            History
-          </Box>
-        </Box>
-      )}
-    </Box>
-  );
-}
 
 /** Small empty-state line inside a stage; never a teaching panel. */
 function StageEmpty({ children }: { children: ReactNode }) {
@@ -2328,7 +2050,7 @@ const UNIT_STATUS_LABELS: Record<string, string> = {
 const SCAN_STAGE_LABELS: Record<string, string> = {
   receiving: 'Receive',
   received: 'Received',
-  stow_pending: 'Waiting to put away',
+  stow_pending: 'Waiting to be stowed',
   stowing: 'Putting away',
   picking: 'Pick',
   pick_complete: 'Ready to pack',
@@ -2419,7 +2141,7 @@ function QuickScanResultBody({ result }: { result: OperationsScanResolution }) {
         <Box role="status">
           <QuickScanRow label="Units">{plural(result.total_units, 'unit', 'units')}</QuickScanRow>
           <QuickScanRow label="Products">{plural(result.total_variants, 'product', 'products')}</QuickScanRow>
-          {result.pending_stow_tasks > 0 && <QuickScanRow label="Waiting to put away">{result.pending_stow_tasks}</QuickScanRow>}
+          {result.pending_stow_tasks > 0 && <QuickScanRow label="Waiting to be stowed">{result.pending_stow_tasks}</QuickScanRow>}
         </Box>
       );
     case 'invoice_scan':
@@ -2502,10 +2224,6 @@ function WmsModuleFT2Inner({
   onStartFreeScanExecution,
   externalExecutionActive = false,
   onFreeScanRequestHandled,
-  needsAttention = null,
-  onNeedsAttentionAction,
-  onOpenHistory,
-  onOpenAllAttention,
   onConnectCarrier,
 
   onCreateReceiveJob,
@@ -2672,10 +2390,12 @@ function WmsModuleFT2Inner({
   renderTaskDevice,
   onApproveOpeningInventoryCutover,
   onCorrectOpeningInventoryBin,
+  openingCorrectionProgress,
   correctionScopeLocations,
   onRefreshOpeningInventory,
 }: WmsModuleFT2Props) {
   const [countDialogOpen, setCountDialogOpen] = useState(false);
+  const [countDialogTitle, setCountDialogTitle] = useState<string | undefined>(undefined);
 
   // RECOUNT-CLAIM-ABANDONED-131
   const [reassignTask, setReassignTask] = useState<CountingTask | null>(null);
@@ -3085,6 +2805,7 @@ function WmsModuleFT2Inner({
       const unfinished = scoped.filter(bin => bin.status !== 'committed');
       if (!unfinished.length) {
         exitedCountTaskIdRef.current = pendingCountTaskId;
+        setFinishedOpeningBatch(selected);
         onSessionExit?.();
         return;
       }
@@ -3427,21 +3148,18 @@ function WmsModuleFT2Inner({
   const [quickScanError, setQuickScanError] = useState<string | null>(null);
   const [quickScanResult, setQuickScanResult] = useState<OperationsScanResolution | null>(null);
   const [quickScanSelected, setQuickScanSelected] = useState<number | null>(null);
-  const [inventoryChecksExpanded, setInventoryChecksExpanded] = useState(false);
-  const [showAllInventoryChecks, setShowAllInventoryChecks] = useState(false);
   // RC04-A — the count under owner review (EntityDetailModal), if any.
   const [reviewTaskId, setReviewTaskId] = useState<string | null>(null);
   useEffect(() => {
     if (pendingReviewCountId) setReviewTaskId(pendingReviewCountId);
   }, [pendingReviewCountId]);
   const closeReview = () => { setReviewTaskId(null); onReviewCountClosed?.(); };
-  // WMS-OPS-MODAL-PARITY-01 — View all N opens the stage's full task list in
-  // the shared EntityDetailModal; the five-stage board never recomposes.
-  // null = no task-list modal open.
-  const [stageListStage, setStageListStage] = useState<Exclude<OperationsLifecycleStage, 'ship'> | null>(null);
-  // Card CTAs inside the modal hand off to their existing workflow/dialog only
-  // after the list modal closes (never stacked). No-op when it is not open.
-  const closeStageList = () => setStageListStage(null);
+  // OPS-UX-01 — every bin of the opening count, opened from its one card.
+  const [openingWindowOpen, setOpeningWindowOpen] = useState(false);
+  const heldOpeningColumn = useRef<ReturnType<typeof openingInventoryColumn>>(null);
+  // JC6: the batch just left; the card reopens for the next one only if all of it is counted.
+  const [finishedOpeningBatch, setFinishedOpeningBatch] = useState<string[] | null>(null);
+  const clearFinishedOpeningBatch = useCallback(() => setFinishedOpeningBatch(null), []);
   // WMS-OPS-OWNER-1A-ALIGNMENT — management header / Reconcile description seams.
   const managementHeadingId = useId();
   const managementSummaryId = useId();
@@ -3501,7 +3219,7 @@ function WmsModuleFT2Inner({
     pendingReturnJobId || pendingPickBatchId || pendingReceiveSession ||
     pendingStowTaskId || pendingCountTaskId ||
     freeScanOpen || scanInfoOpen || countDialogOpen ||
-    packEntryUncertain || quickScanResult || stageListStage || reviewTaskId
+    packEntryUncertain || quickScanResult || openingWindowOpen || reviewTaskId
   );
   // FS-D47: the shell host's execution blocks this module's scanner, but is
   // never re-published as Warehouse ownership (no self-suspension).
@@ -3817,6 +3535,7 @@ function WmsModuleFT2Inner({
     const current = activeSessionRef.current;
     if (current?.type === 'count') {
       exitedCountTaskIdRef.current = current.task.recount_task_id;
+      if (current.task.purpose === 'opening_inventory' && correctionScopeLocations?.length) setFinishedOpeningBatch(correctionScopeLocations);
     }
     // GH-1241 S3C-E1 — exit supersedes every outstanding Receive entry read
     // and fences the exited job against an obsolete URL handoff.
@@ -4496,12 +4215,12 @@ function WmsModuleFT2Inner({
       key={batch.pick_batch_id}
       batch={batch}
       currentUserId={currentUserId}
-      onOpenPick={(id) => { closeStageList(); void enterPickSession(id); }}
-      onOpenPack={(id) => { closeStageList(); enterPackHandoff(id); }}
+      onOpenPick={(id) => { void enterPickSession(id); }}
+      onOpenPack={(id) => { enterPackHandoff(id); }}
       orderCount={readyOrderCount(batch.pick_batch_id)}
       board={!isOperatorShell}
       canAssignPick={!isOperatorShell && Boolean(canAssignPick)}
-      onAssignRequest={(b) => { closeStageList(); void openPickAssignDialog(b); }}
+      onAssignRequest={(b) => { void openPickAssignDialog(b); }}
       onMakeFirstToClaim={(b) => void makePickFirstToClaim(b)}
     />
   );
@@ -4512,8 +4231,8 @@ function WmsModuleFT2Inner({
       job={job}
       isOwnJob={job.assigned_operator_id === currentUserId}
       canManageAssignment={!isOperatorShell && Boolean(canReassignReceive)}
-      onOpen={(jobId) => { closeStageList(); void enterReceiveSession(jobId); }}
-      onReassignRequest={(j) => { closeStageList(); void openReceiveReassignDialog(j); }}
+      onOpen={(jobId) => { void enterReceiveSession(jobId); }}
+      onReassignRequest={(j) => { void openReceiveReassignDialog(j); }}
       board={!isOperatorShell}
     />
   );
@@ -4524,27 +4243,30 @@ function WmsModuleFT2Inner({
       task={task}
       currentUserId={currentUserId}
       canAssignStow={!isOperatorShell && canAssignStow}
-      onOpen={(id) => { closeStageList(); onStowSessionEnter?.(id); setActiveSession({ type: 'stow', taskId: id }); }}
-      onAssignRequest={(t) => { closeStageList(); void openStowAssignDialog(t); }}
+      onOpen={(id) => { onStowSessionEnter?.(id); setActiveSession({ type: 'stow', taskId: id }); }}
+      onAssignRequest={(t) => { void openStowAssignDialog(t); }}
       onMakeFirstToClaim={(t) => void makeStowFirstToClaim(t)}
       board={!isOperatorShell}
     />
   );
 
-  const renderCountCard = (task: CountingTask) => (
+  const renderCountCard = (task: CountingTask, leave: () => void = () => {}, title = task.label) => (
     <CountingTaskCard
       key={task.recount_task_id}
+      title={title}
       task={task}
       currentUserId={currentUserId}
+      canReassignCount={!isOperatorShell && canReassignCount}
+      onReassignRequest={(t) => { leave(); void openReassignDialog(t); }}
       onOpen={(selectedTask) => {
+        leave();
         onCountSessionEnter?.(selectedTask.recount_task_id);
         setActiveSession({ type: 'count', task: selectedTask });
       }}
+      board={!isOperatorShell}
     />
   );
 
-  // Owner/Admin pipeline: each lifecycle stage directly owns its work.
-  // Every batch has exactly one lifecycle home; pack_complete has none here.
   // C2-005 — explicit reprint only; never opens Pack or prints on browse.
   const packedOrdersEntry = onFetchPackedOrders ? (
     <PackedOrdersAccess
@@ -4562,97 +4284,124 @@ function WmsModuleFT2Inner({
     />
   ) : null;
 
-  const stageWork: Record<OperationsLifecycleStage, {
-    count: number | null;
-    lead?: ReactNode;
-    items: ReactNode[];
-    empty?: ReactNode;
-  }> = {
-    receive: {
-      count: receiveWorkJobs.length,
-      lead: receiveWorkJobs.length > 0 &&
-        receiveAssignedWorkSpotlight &&
-        !receiveAssignedWorkSpotlight.isDismissed ? (
-          <SpotlightCoachMark
-            title="Receive work assigned to you"
-            body="Open a shipment to review the Receive Brief, then Claim & Start Receive. Assignment reserves the work for you; it does not start the job."
-            isDismissed={receiveAssignedWorkSpotlight.isDismissed}
-            onDismiss={receiveAssignedWorkSpotlight.dismiss}
-          />
-        ) : undefined,
-      items: receiveWorkJobs.map(renderReceiveCard),
-      empty: <StageEmpty>No shipments to receive.</StageEmpty>,
-    },
-    'put-away': {
-      count: visibleStowTasks.length,
-      items: visibleStowTasks.map(renderStowCard),
-      empty: <StageEmpty>Received stock appears here when it needs a warehouse location.</StageEmpty>,
-    },
-    pick: {
-      count: pickingBatches.length,
-      items: pickingBatches.map(renderBatchCard),
-      empty: <StageEmpty>No batches to pick.</StageEmpty>,
-    },
-    pack: {
-      // Batch/group grain: a ready batch of N orders is one Pack context.
-      count: readyPackBatches.length + packingBatches.length,
-      lead: packedOrdersEntry ?? undefined,
-      items: [...readyPackBatches, ...packingBatches].map(renderBatchCard),
-      empty: <StageEmpty>Picked batches appear here ready to pack.</StageEmpty>,
-    },
-    ship: {
-      count: null,
-      items: [],
-      empty: (
-        <Box
-          data-layout="ship-empty-state"
-          sx={{
-            // PARITY-04: one centered empty-state group filling the stage body.
-            flexGrow: 1,
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'center',
-            alignItems: 'center',
-            textAlign: 'center',
-            gap: 0.5,
-          }}
-        >
-          {/* Status-neutral: Operations has no canonical carrier status. */}
-          <Typography sx={{ fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)' }}>Carrier setup</Typography>
-          <Typography sx={{ fontSize: 12, fontWeight: 300, color: 'var(--ink-4)' }}>
-            Packed orders queue here for label and handoff.
-          </Typography>
-          {onConnectCarrier && (
-            <Box component="button" type="button" onClick={onConnectCarrier} sx={{ ...STAGE_TEXT_ACTION_SX, mt: 0.5 }}>
-              Configure carriers <span aria-hidden="true">→</span>
-            </Box>
-          )}
-        </Box>
-      ),
-    },
-  };
-
-  // WMS-OPS-OWNER-1A-ALIGNMENT — header summary reads the same stage grain the
-  // board reports (jobs, stow tasks, pick batches, Pack contexts). Ship is
-  // structural (null) and Count work is not lifecycle work: neither contributes.
-  const lifecycleStageCounts = OPERATIONS_LIFECYCLE_STAGES
-    .map(({ stage }) => stageWork[stage].count)
-    .filter((count): count is number => count !== null);
-  const openLifecycleWork = lifecycleStageCounts.reduce((sum, count) => sum + count, 0);
-  const activeLifecycleStages = lifecycleStageCounts.filter((count) => count > 0).length;
-  const lifecycleSummary =
-    `${openLifecycleWork} open ${openLifecycleWork === 1 ? 'task' : 'tasks'} across ` +
-    `${activeLifecycleStages} ${activeLifecycleStages === 1 ? 'stage' : 'stages'}`;
-
-  // Reconcile inventory — the single management inventory-maintenance entry.
-  // Due = canonical open Count tasks, shown even while recount is locked.
-  // RC04-A — counts waiting for an owner decision live in the same Reconcile
-  // reveal. Management only, entitled only, and only when wired (fail closed).
+  // RC04-A — counts waiting for an owner decision. Management only, entitled only, and only when wired (fail closed).
   const reviewTasks = !isOperatorShell && canManageRecount && !recountLocked && onFetchRecountReview && onReviewRecountLine && onCommitRecount
     ? (recountTasks ?? []).filter((task) => task.status === 'manual_review')
     : [];
-  const reconcileDueCount = countingTasks.length + reviewTasks.length;
-  const reconcileOpensCountReveal = !recountLocked && reconcileDueCount > 0;
+
+  const renderReviewCard = (task: CountingTask, review = () => setReviewTaskId(task.recount_task_id), title = task.label) => (
+    <Box
+      key={task.recount_task_id}
+      component="article"
+      aria-label={title}
+      data-testid={`recount-review-entry-${task.recount_task_id}`}
+      data-surface="raised"
+      {...OVERVIEW_WORK_DATA}
+      sx={{ ...OVERVIEW_WORK_CARD_SX, bgcolor: 'var(--surface)', borderColor: 'var(--rule)' }}
+    >
+      <Box sx={{ minWidth: 0 }}>
+        <WorkStageTag stage="count" />
+        <Typography sx={{ ...OVERVIEW_WORK_TITLE_SX, fontSize: 13, fontWeight: 500, color: 'var(--ink)' }}>{title}</Typography>
+        <Typography sx={{ mt: 0.25, fontSize: 12, color: 'var(--warning-text)' }}>Count needs review</Typography>
+      </Box>
+      <Box sx={OVERVIEW_WORK_ACTION_SX}>
+        <Box
+          component="button"
+          type="button"
+          data-size="overview-work-action"
+          data-emphasis="primary"
+          onClick={review}
+          sx={{
+            ...OVERVIEW_WORK_CTA_EMPHASIS_SX.primary, fontFamily: 'inherit', fontWeight: 600, borderRadius: '6px',
+            cursor: 'pointer', ...OVERVIEW_WORK_CTA_SX,
+            '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: 2 },
+            '&:hover': { opacity: 0.88 },
+          }}
+        >
+          Review <span aria-hidden="true">→</span>
+        </Box>
+      </Box>
+    </Box>
+  );
+
+  // OPS-UX-01 — the opening count is one card; its bins open from that card.
+  // Without the card (not loaded, or already synced) bins stay ordinary counts,
+  // so no count task can disappear from the page.
+  const currentOpeningColumn = !isOperatorShell && onApproveOpeningInventoryCutover
+    ? openingInventoryColumn(openingInventory ?? null)
+    : null;
+  // Changing column recreates the card and would close its window mid-step, so
+  // the card stays where it is until the window closes.
+  if (!openingWindowOpen || currentOpeningColumn === null || heldOpeningColumn.current === null) heldOpeningColumn.current = currentOpeningColumn;
+  const openingCountColumn = heldOpeningColumn.current;
+  const isOpeningBin = (task: CountingTask) => openingCountColumn !== null && task.purpose === 'opening_inventory';
+  const visibleCounts = isOperatorShell || recountLocked ? [] : countingTasks;
+  const openingBinTasks = [...reviewTasks, ...visibleCounts].filter(isOpeningBin);
+  // An opening count task is one frozen bin; name the bin, not the task number.
+  const openingBinName = (task: CountingTask) => {
+    const code = task.scope_location_code?.trim();
+    return code ? `Bin ${code}` : task.label;
+  };
+  const openingCard = !isOperatorShell && onApproveOpeningInventoryCutover ? (
+    <OpeningInventoryCutoverCard
+      view={openingInventory ?? null}
+      canApprove={Boolean(canApproveOpeningInventoryCutover)}
+      submitting={Boolean(openingInventoryCutoverSubmitting)}
+      error={openingInventoryCutoverError ?? null}
+      onApprove={onApproveOpeningInventoryCutover}
+      onCorrectBin={onCorrectOpeningInventoryBin}
+      onRefresh={onRefreshOpeningInventory}
+      shopId={packShopId}
+      currentUserId={currentUserId}
+      startProgress={openingCorrectionProgress}
+      openBins={openingBinTasks.map((task) => ({
+        key: task.recount_task_id, label: openingBinName(task),
+        render: (review, leave) => (task.status === 'manual_review' ? renderReviewCard(task, review, openingBinName(task)) : renderCountCard(task, leave, openingBinName(task))),
+      }))}
+      renderReview={onFetchRecountReview && onReviewRecountLine && onCommitRecount ? (taskId, done) => (
+        <RecountReviewPanel
+          key={taskId} taskId={taskId} onFetchReview={onFetchRecountReview} onReviewLine={onReviewRecountLine}
+          onCommit={onCommitRecount} onCheckShopify={onCheckShopifyQuantity} onDone={done} floorZones={pickFloorZones}
+        />
+      ) : undefined}
+      finishedBatch={finishedOpeningBatch}
+      onFinishedBatchHandled={clearFinishedOpeningBatch}
+      onOpenChange={setOpeningWindowOpen}
+    />
+  ) : null;
+
+  // Every task has exactly one stage and one column. pack_complete has no home here.
+  const workspaceItems: WorkspaceItem[] = isOperatorShell ? [] : [
+    ...(openingCountColumn ? [{ key: 'opening-count', stage: 'count', column: openingCountColumn, node: openingCard } as const] : []),
+    ...receiveWorkJobs.map((job): WorkspaceItem => ({
+      key: `receive:${job.receive_job_id}`, stage: 'receive', node: renderReceiveCard(job),
+      column: job.status !== 'pending' || job.started_at ? 'progress' : 'ready',
+    })),
+    ...visibleStowTasks.map((task): WorkspaceItem => ({
+      key: `stow:${task.stow_task_id}`, stage: 'stow', node: renderStowCard(task),
+      column: task.status === 'in_progress' ? 'progress' : 'ready',
+    })),
+    ...reviewTasks.filter((task) => !isOpeningBin(task)).map((task): WorkspaceItem => ({
+      key: `count:${task.recount_task_id}`, stage: 'count', column: 'attention', node: renderReviewCard(task),
+    })),
+    ...visibleCounts.filter((task) => !isOpeningBin(task)).map((task): WorkspaceItem => ({
+      key: `count:${task.recount_task_id}`, stage: 'count', node: renderCountCard(task),
+      column: task.status === 'dispatched' ? 'ready' : 'progress',
+    })),
+    ...pickingBatches.map((batch): WorkspaceItem => ({
+      key: `pick:${batch.pick_batch_id}`, stage: 'pick', node: renderBatchCard(batch),
+      column: canTakeOverPick(batch, currentUserId) ? 'attention' : batch.status === 'picking' ? 'progress' : 'ready',
+    })),
+    ...[...readyPackBatches, ...packingBatches].map((batch): WorkspaceItem => ({
+      key: `pack:${batch.pick_batch_id}`, stage: 'pack', node: renderBatchCard(batch),
+      column: batch.status === 'packing' ? 'progress' : 'ready',
+    })),
+  ];
+  const inColumn = (column: WorkspaceColumn) => workspaceItems.filter((item) => item.column === column).length;
+  const attentionTotal = inColumn('attention');
+  const workspaceSummary =
+    `${attentionTotal} ${attentionTotal === 1 ? 'needs' : 'need'} attention · ` +
+    `${inColumn('progress')} in progress · ${inColumn('ready')} ready to start`;
   // Operator shell — Current work (claimed / in progress, resumable by this
   // operator) and Up next (assigned, then available). Ordering is a total
   // order over current data, never input-array order: tier, then oldest,
@@ -4729,9 +4478,11 @@ function WmsModuleFT2Inner({
         p: { xs: '20px 16px', md: '24px' },
         width: '100%',
         maxWidth: 'none',
-        // Management grows with work; AppLayout owns vertical page scrolling.
-        // Preserve the operator execution shell's existing scroll behavior.
+        // OPS-UX-01: at desktop sizes the management workspace fills the window
+        // and pages inside its columns; smaller or zoomed windows grow, and
+        // AppLayout owns the scrolling. The operator shell is unchanged.
         height: isOperatorShell ? '100%' : 'auto',
+        ...(isOperatorShell ? {} : { [`@media ${WORKSPACE_FIT_QUERY}`]: { height: '100%', py: '20px' } }),
         minHeight: 0,
         boxSizing: 'border-box',
         display: 'flex',
@@ -4784,26 +4535,15 @@ function WmsModuleFT2Inner({
       </Box>
       )}
 
-      {/* WORK TALLY — everything waiting on the floor, above the fold */}
-
-      {!isOperatorShell && onApproveOpeningInventoryCutover && (
-        <OpeningInventoryCutoverCard
-          view={openingInventory ?? null}
-          canApprove={Boolean(canApproveOpeningInventoryCutover)}
-          submitting={Boolean(openingInventoryCutoverSubmitting)}
-          error={openingInventoryCutoverError ?? null}
-          onApprove={onApproveOpeningInventoryCutover}
-          onCorrectBin={onCorrectOpeningInventoryBin}
-          onRefresh={onRefreshOpeningInventory}
-          shopId={packShopId}
-        />
-      )}
+      {/* The opening count is a card in the workspace until it is finished;
+          only its temporary "synced" confirmation shows here. */}
+      {openingCountColumn === null && openingCard}
 
       {countDialogOpen && (() => {
-        const countSetupProps: CountSetupDialogProps = { gridLocations,
+        const countSetupProps: CountSetupDialogProps = { title: countDialogTitle, gridLocations,
           onFetchPreview: onFetchCountingPreview, onFetchAssignees: onFetchCountingAssignees,
           onCreate: onCreateCountingTask, onSetupBinsClick,
-          onClose: () => setCountDialogOpen(false) };
+          onClose: () => { setCountDialogOpen(false); setCountDialogTitle(undefined); } };
         // MI-D03/MI-D04: the host supplies stock truth and opening guidance.
         return renderCountSetup ? renderCountSetup(countSetupProps) : <CountSetupDialog {...countSetupProps} />;
       })()}
@@ -5179,7 +4919,7 @@ function WmsModuleFT2Inner({
           // Management grows with visible work; the operator keeps its grid.
           ...(isOperatorShell
             ? { display: 'grid', alignContent: 'start' }
-            : { display: 'flex', flexDirection: 'column', flex: '1 0 auto', minHeight: 'auto' }),
+            : { display: 'flex', flexDirection: 'column', flex: '1 0 auto', minHeight: 'auto', [`@media ${WORKSPACE_FIT_QUERY}`]: { flex: '1 1 0' } }),
           gap: 2,
           // VISUAL-PARITY-02: Operations stays visibly present (same nodes,
           // same geometry) under the Console overlay; inert + aria-hidden +
@@ -5207,6 +4947,8 @@ function WmsModuleFT2Inner({
               rowGap: 1.25,
               alignItems: 'center',
               flexShrink: 0,
+              // One header row on desktop, so the columns keep the height.
+              '@media (min-width: 1100px)': { gridTemplateColumns: 'minmax(0, 1fr) auto minmax(260px, 460px)' },
             }}
         >
       {!isOperatorShell && (
@@ -5216,32 +4958,31 @@ function WmsModuleFT2Inner({
             component="h1"
             sx={{ fontSize: 24, fontWeight: 700, color: 'var(--ink)', lineHeight: 1.1, letterSpacing: '-0.02em' }}
           >
-            Warehouse
+            Operations
           </Typography>
           {!isLoading && !loadingSession && (
             <Typography
               id={managementSummaryId}
               sx={{ mt: 0.5, fontSize: 13, fontWeight: 400, color: 'var(--ink-3)', fontVariantNumeric: 'tabular-nums' }}
             >
-              {lifecycleSummary}
+              {workspaceSummary}
             </Typography>
           )}
         </Box>
       )}
 
-      <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap',
+      <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center',
         justifySelf: { xs: 'stretch', md: 'end' } }}>
-        {!isOperatorShell && canManageRecount && reconcileOpensCountReveal && (
+        {!isOperatorShell && packedOrdersEntry}
+        {!isOperatorShell && canManageRecount && (
           <Button
             variant="outlined"
-            aria-expanded={inventoryChecksExpanded}
-            onClick={() => {
-              if (inventoryChecksExpanded) setShowAllInventoryChecks(false);
-              setInventoryChecksExpanded(value => !value);
-            }}
-            sx={{ minHeight: 44 }}
+            aria-haspopup="dialog"
+            disabled={isLoading || loadingSession || externalExecutionActive}
+            onClick={() => { setCountDialogTitle('New count'); handleReconcile(); }}
+            sx={{ minHeight: 44, textTransform: 'none', borderRadius: '6px', fontWeight: 600, color: 'var(--accent-text)', borderColor: 'var(--accent-border)' }}
           >
-            Count tasks ({reconcileDueCount})
+            New count
           </Button>
         )}
       {(!hideLocalFreeScan || isOperatorShell) && (
@@ -5256,12 +4997,12 @@ function WmsModuleFT2Inner({
 
       {/* Operations overview Quick Scan (Pack) — read-only identification next to
           Scan & Act's Free Scan entry (Scan Info lives inside Free Scan). */}
-      <Box sx={{ gridColumn: '1 / -1', minWidth: 0 }}>
+      <Box sx={{ gridColumn: '1 / -1', minWidth: 0, ...(isOperatorShell ? {} : { '@media (min-width: 1100px)': { gridColumn: 'auto' } }) }}>
       {/* QUICK SCAN — read-only identifier resolution (POST /wms/scan/resolve).
           Stage-neutral: Operations spans the whole lifecycle. Consequential
           Pack scanning lives inside Pack execution, never here. */}
       {/* Operator: the Quick Scan card (unchanged). Management (1a): one 44px
-          group — [icon] [textbox] [Listening] — named by a real, SR-only
+          group — [icon] [textbox] [Ready to scan] — named by a real, SR-only
           "Quick scan" label; no visible title, helper or card anatomy. */}
       <Box
         sx={isOperatorShell
@@ -5365,7 +5106,7 @@ function WmsModuleFT2Inner({
               }),
             }} />
             <Typography sx={{ fontSize: 11.5, fontWeight: 500, color: quickScanError ? 'var(--critical-ink)' : 'var(--accent)' }}>
-              {quickScanLoading ? 'Resolving…' : quickScanError ? 'Hold' : 'Listening'}
+              {quickScanLoading ? 'Resolving…' : quickScanError ? 'Hold' : quickScanResult ? 'Paused' : 'Ready to scan'}
             </Typography>
           </Box>
         </Box>
@@ -5387,7 +5128,7 @@ function WmsModuleFT2Inner({
           footerActions={openQuickScanUnit && quickScanAction ? (
             <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
               <Button variant="contained" disableElevation onClick={openQuickScanUnit} sx={{ textTransform: 'none', minHeight: 44 }}>
-                {quickScanAction.type === 'stow' ? 'Open put-away task' : 'Open order in Pack'}
+                {quickScanAction.type === 'stow' ? 'Open Stow task' : 'Open order in Pack'}
               </Button>
             </Box>
           ) : undefined}
@@ -5406,155 +5147,39 @@ function WmsModuleFT2Inner({
       </Box>
       </Box>
 
-      {/* Existing Count-task reveal, independently accessible. */}
-      {!isOperatorShell && !isLoading && !loadingSession && reconcileOpensCountReveal && inventoryChecksExpanded && (
-        <Box
-          sx={{
-            gridColumn: '1 / -1',
-            border: '1px solid var(--rule)',
-            borderRadius: '10px',
-            bgcolor: 'var(--surface)',
-            overflow: 'hidden',
-          }}
-        >
-          {reviewTasks.map((task) => (
-            <Box
-              key={task.recount_task_id}
-              data-testid={`recount-review-entry-${task.recount_task_id}`}
-              sx={{
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap',
-                px: 2.5, py: 1.25, borderBottom: '1px solid var(--rule)',
-              }}
-            >
-              <Box sx={{ minWidth: 0 }}>
-                <Typography sx={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>{task.label}</Typography>
-                <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>Count needs review</Typography>
-              </Box>
-              <Button
-                variant="contained"
-                disableElevation
-                onClick={() => setReviewTaskId(task.recount_task_id)}
-                sx={{ ...WMS_TIER1_ACTION_SX, minHeight: 44, textTransform: 'none', borderRadius: '6px', fontWeight: 600 }}
-              >
-                Review
-              </Button>
-            </Box>
-          ))}
-
-          {(showAllInventoryChecks ? countingTasks : countingTasks.slice(0, 4)).map((task) => (
-            <CountingTaskCard
-              key={task.recount_task_id}
-              task={task}
-              currentUserId={currentUserId}
-              canReassignCount={canReassignCount}
-              onReassignRequest={(t) => void openReassignDialog(t)}
-              onOpen={(selectedTask) => {
-                onCountSessionEnter?.(selectedTask.recount_task_id);
-                setActiveSession({
-                  type: 'count',
-                  task: selectedTask,
-                });
-              }}
-            />
-          ))}
-
-          {countingTasks.length > 4 && (
-            <Box
-              onClick={() => setShowAllInventoryChecks((value) => !value)}
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 0.5,
-                px: 2.5,
-                py: 1.125,
-                borderTop: '1px solid var(--rule)',
-                color: 'var(--accent-text)',
-                cursor: 'pointer',
-                '&:hover': { opacity: 0.75 },
-              }}
-            >
-              <Typography sx={{ fontSize: 11, fontWeight: 500 }}>
-                {showAllInventoryChecks
-                  ? 'Show less'
-                  : `See ${countingTasks.length - 4} more`}
-              </Typography>
-              {showAllInventoryChecks
-                ? <ChevronUp size={13} />
-                : <ChevronDown size={13} />}
-            </Box>
-          )}
-        </Box>
-      )}
         </Box>
 
-      {/* WMS-OPS-NEEDS-ATTENTION-01 — overview level, outside every lifecycle stage. */}
-      {!isLoading && !loadingSession && !isOperatorShell && needsAttention && needsAttention.rows.length > 0 && (
-        <NeedsAttentionStrip
-          attention={needsAttention}
-          onAction={onNeedsAttentionAction}
-          onOpenHistory={onOpenHistory}
-          onOpenAll={onOpenAllAttention}
+      {!isLoading && !loadingSession && !isOperatorShell && receiveWorkJobs.length > 0 &&
+        receiveAssignedWorkSpotlight && !receiveAssignedWorkSpotlight.isDismissed && (
+        <SpotlightCoachMark
+          title="Receive work assigned to you"
+          body="Open a shipment to review the Receive Brief, then Claim & Start Receive. Assignment reserves the work for you; it does not start the job."
+          isDismissed={receiveAssignedWorkSpotlight.isDismissed}
+          onDismiss={receiveAssignedWorkSpotlight.dismiss}
         />
       )}
 
-      {/* WMS-OPS-OWNER-1A-ALIGNMENT — one pipeline board. The five stages are
-          its direct children on one continuous surface; one stable track
-          definition (no 1/2/5 wrapping). The page scrolls vertically when
-          work exceeds the viewport. Below lg the BOARD also scrolls
-          horizontally — a stage never scrolls. */}
       {!isLoading && !loadingSession && !isOperatorShell && (
-        <Box
-          component="section"
-          role="region"
-          aria-label="Warehouse pipeline"
-          sx={{
-            flex: '1 0 auto',
-            // Keep the horizontal scroll container at least as tall as its work.
-            minHeight: 'min-content',
-            display: 'grid',
-            alignItems: 'stretch',
-            gridTemplateColumns: `repeat(${OPERATIONS_LIFECYCLE_STAGES.length}, minmax(0, 1fr))`,
-            // Below lg five usable tracks no longer fit: tracks get a minimum
-            // width and the BOARD alone scrolls horizontally (never a stage).
-            '@media (max-width: 1199.95px)': {
-              gridTemplateColumns: `repeat(${OPERATIONS_LIFECYCLE_STAGES.length}, minmax(180px, 1fr))`,
-              overflowX: 'auto',
-              overflowY: 'hidden',
-            },
-            // Desktop: no scroll container on either axis (visible on both, so
-            // the browser never promotes one axis to auto).
-            overflowX: 'visible',
-            overflowY: 'visible',
-            // Finite board edge: one outer boundary and radius, longhand so
-            // every side/corner (incl. the bottom) is explicit.
-            borderWidth: '1px',
-            borderStyle: 'solid',
-            borderColor: 'var(--rule)',
-            borderTopLeftRadius: '12px',
-            borderTopRightRadius: '12px',
-            borderBottomLeftRadius: '12px',
-            borderBottomRightRadius: '12px',
-            // PARITY-02: the board is page canvas; only work cards are raised.
-            bgcolor: 'var(--bg)',
+        <OperationsWorkspace
+          items={workspaceItems}
+          unavailable={{
+            ship: 'Not tracked here yet',
+            ...(recountLocked ? { count: 'Not in your plan' }
+              : recountTasksSettled === false && !recountTasks?.length ? { count: 'Not available yet' } : {}),
           }}
-        >
-          {OPERATIONS_LIFECYCLE_STAGES.map(({ stage, label }) => {
-            const work = stageWork[stage];
-            return (
-              <LifecycleStageRegion
-                key={stage}
-                label={label}
-                count={work.count}
-                description={describeStageCount(stage, work.count ?? 0)}
-                lead={work.lead}
-                items={work.items}
-                empty={work.empty}
-                onViewAll={stage === 'ship' ? undefined : () => setStageListStage(stage)}
-              />
-            );
-          })}
-        </Box>
+          shipPanel={(
+            <>
+              <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>
+                Labels and handover are in Packed orders.
+              </Typography>
+              {onConnectCarrier && (
+                <Box component="button" type="button" onClick={onConnectCarrier} sx={{ ...STAGE_TEXT_ACTION_SX, minHeight: 32 }}>
+                  Configure carriers <span aria-hidden="true">→</span>
+                </Box>
+              )}
+            </>
+          )}
+        />
       )}
 
       {/* RC04-A — owner/admin review of a count with discrepancies, inside the
@@ -5577,36 +5202,6 @@ function WmsModuleFT2Inner({
               onDone={closeReview}
               floorZones={pickFloorZones}
             />
-          )}
-        </EntityDetailModal>
-      )}
-
-      {/* WMS-OPS-MODAL-PARITY-01 — full stage task list: the same work-card
-          nodes in the same canonical order, inspection framing only. */}
-      {!isLoading && !loadingSession && !isOperatorShell && (
-        <EntityDetailModal
-          entityId={stageListStage}
-          onClose={closeStageList}
-          title={stageListStage ? STAGE_LIST_COPY[stageListStage].title : ''}
-          subtitle={stageListStage
-            ? `${stageWork[stageListStage].items.length} ${
-                stageWork[stageListStage].items.length === 1
-                  ? STAGE_LIST_COPY[stageListStage].singular
-                  : STAGE_LIST_COPY[stageListStage].plural
-              }`
-            : undefined}
-        >
-          {stageListStage && (
-            <Box
-              sx={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))',
-                gap: 1.5,
-                minWidth: 0,
-              }}
-            >
-              {stageWork[stageListStage].items}
-            </Box>
           )}
         </EntityDetailModal>
       )}

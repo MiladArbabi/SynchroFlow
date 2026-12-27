@@ -45,7 +45,7 @@ import {
 import type { AccessDecision } from '@lasyncro/commercial-policy';
 
 const TIER_LABELS: Record<string, string> = {
-  starter: 'Starter',
+  starter: 'Basic',
   core:    'Core',
   growth:  'Growth',
   scale:   'Scale',
@@ -132,6 +132,22 @@ function resolvePrice(requiredTier: string | undefined, currency: BillingCurrenc
     return formatDisplayPrice(monthly, currency);
   }
   return null;
+}
+
+// ─────────────────────────────────────────────
+// Only the owner manages the plan
+// ─────────────────────────────────────────────
+
+/** Shows plan actions to the owner. Everyone else sees `fallback`, by default who to contact. */
+function OwnerPlanAction({ children, fallback }: { children: React.ReactNode; fallback?: React.ReactNode }) {
+  const { user } = useAuth();
+  if (user?.role === 'owner') return <>{children}</>;
+  if (fallback !== undefined) return <>{fallback}</>;
+  return (
+    <Typography sx={{ fontSize: 13.5, fontWeight: 500, lineHeight: 1.5, color: 'text.primary' }}>
+      Contact your shop owner to change the plan or payment.
+    </Typography>
+  );
 }
 
 // ─────────────────────────────────────────────
@@ -226,6 +242,7 @@ function TeasedOverlay({
             </Typography>
           )}
 
+          <OwnerPlanAction>
           <Button
             variant="contained"
             size="small"
@@ -239,6 +256,7 @@ function TeasedOverlay({
           >
             Upgrade to {tierLabel}{tierPrice ? ` — ${tierPrice}/mo` : ''}
           </Button>
+          </OwnerPlanAction>
         </Box>
       </Box>
     </Box>
@@ -295,9 +313,14 @@ function LockedGate({
         </Typography>
 
         <Typography sx={{ fontSize: 14.5, fontWeight: 300, lineHeight: 1.6, color: 'text.secondary', mb: 2.75 }}>
-          {featureBlurb ?? `Upgrade to ${tierLabel} to unlock this feature and the full intelligence suite.`}
+          {featureBlurb ?? (
+            <OwnerPlanAction fallback={`This feature comes with ${tierLabel}.`}>
+              {`Upgrade to ${tierLabel} to unlock this feature and the full intelligence suite.`}
+            </OwnerPlanAction>
+          )}
         </Typography>
 
+        <OwnerPlanAction>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1.75, mb: 2.25 }}>
           <Button
             variant="contained"
@@ -331,6 +354,7 @@ function LockedGate({
         >
           See all plan features
         </Typography>
+        </OwnerPlanAction>
       </Box>
     </Box>
   );
@@ -348,7 +372,7 @@ function UpgradeModal({
   const theme = useTheme();
   const { tier: currentTier, billingCurrency } = useEntitlements();
   const currency = (billingCurrency ?? 'USD') as BillingCurrency;
-  const currentTierLabel = TIER_LABELS[currentTier ?? 'starter'] ?? 'Starter';
+  const currentTierLabel = TIER_LABELS[currentTier ?? 'starter'] ?? 'Basic';
   const tierPrice = resolvePrice(requiredTierValue, currency);
   const { emit } = useUiEvents();
 
@@ -463,6 +487,7 @@ function UpgradeModal({
         </Box>
 
         {/* CTA */}
+        <OwnerPlanAction>
         <Button
           fullWidth
           variant="contained"
@@ -486,6 +511,7 @@ function UpgradeModal({
             Maybe later
           </Typography>
         </Box>
+        </OwnerPlanAction>
       </DialogContent>
     </Dialog>
   );
@@ -545,9 +571,11 @@ function ModuleDenialModal({
         </Typography>
 
         <Typography sx={{ fontSize: 13.5, fontWeight: 300, lineHeight: 1.55, color: 'text.secondary', mb: 2.25 }}>
-          {featureName ?? 'This feature'} isn't included in your current plan. Contact billing to add it.
+          {featureName ?? 'This feature'} isn't included in your current plan.
+          <OwnerPlanAction fallback={null}> Contact billing to add it.</OwnerPlanAction>
         </Typography>
 
+        <OwnerPlanAction>
         <Button
           fullWidth
           variant="contained"
@@ -556,6 +584,7 @@ function ModuleDenialModal({
         >
           See plan options
         </Button>
+        </OwnerPlanAction>
       </DialogContent>
     </Dialog>
   );
@@ -587,7 +616,12 @@ function ModuleDenialLocked({ featureName, featureBlurb }: Pick<UpgradePromptPro
           {featureName ? `${featureName} isn't on your plan` : "This isn't on your plan"}
         </Typography>
         <Typography sx={{ fontSize: 14.5, fontWeight: 300, lineHeight: 1.6, color: 'text.secondary' }}>
-          {featureBlurb ?? "This isn't included in your current plan. Contact billing to add it."}
+          {featureBlurb ?? (
+            <>
+              This isn't included in your current plan.
+              <OwnerPlanAction fallback={null}> Contact billing to add it.</OwnerPlanAction>
+            </>
+          )}
         </Typography>
       </Box>
     </Box>
