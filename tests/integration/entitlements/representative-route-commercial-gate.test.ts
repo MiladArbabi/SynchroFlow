@@ -156,7 +156,7 @@ function expectCommercialDenied(
 // contract this block used to carry. Ratified split
 // (COMMERCIAL-REMODEL-ALIGN-01):
 //
-//   purchasing.core     Growth+  representative: GET /api/v1/suppliers/
+//   purchasing.core     every plan (PLAN-ACCESS-01 B3)  representative: GET /api/v1/suppliers/
 //   purchasing.sourcing Growth+  representative: GET /api/v1/suppliers/sourcing-worklist
 //
 // ALLOW keeps the meaning it has everywhere in this file: the request PASSED
@@ -167,16 +167,8 @@ function expectCommercialDenied(
 const PURCHASING_CORE_ROUTE = '/api/v1/suppliers/';
 const PURCHASING_SOURCING_ROUTE = '/api/v1/suppliers/sourcing-worklist';
 
-describe('P0-A3-5 purchasing.core (Growth+) — GET /api/v1/suppliers/', () => {
-  it.each<[Tier]>([['starter'], ['core']])(
-    'DENY: %s => COMMERCIAL_ACCESS_DENIED / TIER_TOO_LOW / purchasing.core',
-    async (tier) => {
-      const res = await get(PURCHASING_CORE_ROUTE, tier);
-      expectCommercialDenied(res, 'purchasing.core', tier);
-    },
-  );
-
-  it.each<[Tier]>([['growth'], ['scale']])(
+describe('purchasing.core (every plan) — GET /api/v1/suppliers/', () => {
+  it.each<[Tier]>([['starter'], ['core'], ['growth'], ['scale']])(
     'ALLOW: %s clears the commercial gate',
     async (tier) => {
       const res = await get(PURCHASING_CORE_ROUTE, tier);
@@ -227,15 +219,10 @@ describe('P0-A3-5 sourcing RBAC separation — commercial and role denial stay d
 });
 
 // ===========================================================================
-// WMS base  ->  warehouse.operations  (Core+)
+// WMS base  ->  warehouse.operations  (every plan, PLAN-ACCESS-01 B2)
 // ===========================================================================
 describe('warehouse.operations — GET /api/v1/wms/batches', () => {
-  it('DENY: Starter => COMMERCIAL_ACCESS_DENIED / TIER_TOO_LOW', async () => {
-    const res = await get('/api/v1/wms/batches', 'starter');
-    expectCommercialDenied(res, 'warehouse.operations', 'starter');
-  });
-
-  it.each<[Tier]>([['core'], ['growth'], ['scale']])(
+  it.each<[Tier]>([['starter'], ['core'], ['growth'], ['scale']])(
     'ALLOW: %s clears the commercial gate',
     async (tier) => {
       const res = await get('/api/v1/wms/batches', tier);
@@ -263,18 +250,21 @@ describe('warehouse.analytics — GET /api/v1/wms/analytics', () => {
 });
 
 // ===========================================================================
-// WMS problem center  ->  warehouse.problem_center  (Growth+)
+// The problems of an order  ->  warehouse.operations  (every plan, B3).
+// The replacement finder keeps warehouse.problem_center  (Growth+).
 // ===========================================================================
-describe('warehouse.problem_center — GET /api/v1/wms/problem-center/pick-exceptions', () => {
+describe('warehouse.problem_center — GET /api/v1/wms/problem-center/:taskId/replacement', () => {
   it.each<[Tier]>([['starter'], ['core']])(
     'DENY: %s => COMMERCIAL_ACCESS_DENIED / TIER_TOO_LOW',
     async (tier) => {
-      const res = await get('/api/v1/wms/problem-center/pick-exceptions', tier);
+      const res = await get('/api/v1/wms/problem-center/00000000-0000-4000-8000-000000000000/replacement', tier);
       expectCommercialDenied(res, 'warehouse.problem_center', tier);
     },
   );
+});
 
-  it.each<[Tier]>([['growth'], ['scale']])(
+describe('warehouse.operations — GET /api/v1/wms/problem-center/pick-exceptions', () => {
+  it.each<[Tier]>([['starter'], ['core'], ['growth'], ['scale']])(
     'ALLOW: %s clears the commercial gate',
     async (tier) => {
       const res = await get('/api/v1/wms/problem-center/pick-exceptions', tier);
@@ -284,17 +274,24 @@ describe('warehouse.problem_center — GET /api/v1/wms/problem-center/pick-excep
 });
 
 // ===========================================================================
-// floor planning  ->  warehouse.floor_planning  (Growth+; closes the audited
-// Starter/Core leak — Core is now DENY)
+// floor planning  ->  warehouse.floor_planning  (every plan) and
+// warehouse.floor_advanced (Core+). PLAN-ACCESS-01 A2, owner 2026-12-26.
 // ===========================================================================
 describe('warehouse.floor_planning — GET /api/v1/floor-planning/layout', () => {
-  it('DENY: Core => COMMERCIAL_ACCESS_DENIED / TIER_TOO_LOW (leak closed)', async () => {
-    const res = await get('/api/v1/floor-planning/layout', 'core');
-    expectCommercialDenied(res, 'warehouse.floor_planning', 'core');
+  it.each<[Tier]>([['starter'], ['core'], ['growth'], ['scale']])('ALLOW: %s clears the commercial gate', async (tier) => {
+    const res = await get('/api/v1/floor-planning/layout', tier);
+    expect(commercialGatePassed(res)).toBe(true);
+  });
+});
+
+describe('warehouse.floor_advanced — GET /api/v1/floor-planning/bin/:locationCode/log', () => {
+  it('DENY: Basic => COMMERCIAL_ACCESS_DENIED / TIER_TOO_LOW', async () => {
+    const res = await get('/api/v1/floor-planning/bin/A-1/log', 'starter');
+    expectCommercialDenied(res, 'warehouse.floor_advanced', 'starter');
   });
 
-  it('ALLOW: Growth clears the commercial gate', async () => {
-    const res = await get('/api/v1/floor-planning/layout', 'growth');
+  it.each<[Tier]>([['core'], ['growth'], ['scale']])('ALLOW: %s clears the commercial gate', async (tier) => {
+    const res = await get('/api/v1/floor-planning/bin/A-1/log', tier);
     expect(commercialGatePassed(res)).toBe(true);
   });
 });
@@ -370,8 +367,8 @@ describe('demand.forecasting — GET /api/v1/modules/demand/', () => {
 // P0-A3-3 — Returns commercial classes (RED)
 //
 // One representative REAL route per ratified Returns capability class:
-//   returns.intake   (Core+)     GET /api/v1/modules/returns/jobs
-//   returns.core     (Core+)     GET /api/v1/modules/returns/items
+//   returns.intake   (every plan, B3)  GET /api/v1/modules/returns/jobs
+//   returns.core     (Core+)     GET /api/v1/modules/returns/settings
 //   returns.analysis (Growth+)   GET /api/v1/modules/returns/correlation
 //
 // All three representatives are GETs, so the existing `get()` helper, the
@@ -384,7 +381,7 @@ describe('demand.forecasting — GET /api/v1/modules/demand/', () => {
 // ===========================================================================
 
 const RETURNS_INTAKE_ROUTE = '/api/v1/modules/returns/jobs';
-const RETURNS_CORE_ROUTE = '/api/v1/modules/returns/items';
+const RETURNS_CORE_ROUTE = '/api/v1/modules/returns/settings';
 const RETURNS_ANALYSIS_ROUTE = '/api/v1/modules/returns/correlation';
 
 /**
@@ -405,13 +402,8 @@ function expectNoTierDenial(res: request.Response) {
   expect(res.body?.error).not.toBe('TIER_INSUFFICIENT');
 }
 
-describe('P0-A3-3 returns.intake (Core+) — GET /api/v1/modules/returns/jobs', () => {
-  it('DENY: Starter => COMMERCIAL_ACCESS_DENIED / TIER_TOO_LOW / returns.intake', async () => {
-    const res = await get(RETURNS_INTAKE_ROUTE, 'starter');
-    expectCommercialDenied(res, 'returns.intake', 'starter');
-  });
-
-  it.each<[Tier]>([['core'], ['growth'], ['scale']])(
+describe('P0-A3-3 returns.intake (every plan) — GET /api/v1/modules/returns/jobs', () => {
+  it.each<[Tier]>([['starter'], ['core'], ['growth'], ['scale']])(
     'EXPECTED RED: %s clears the commercial gate',
     async (tier) => {
       const res = await get(RETURNS_INTAKE_ROUTE, tier);
@@ -420,7 +412,7 @@ describe('P0-A3-3 returns.intake (Core+) — GET /api/v1/modules/returns/jobs', 
   );
 });
 
-describe('P0-A3-3 returns.core (Core+) — GET /api/v1/modules/returns/items', () => {
+describe('P0-A3-3 returns.core (Core+) — GET /api/v1/modules/returns/settings', () => {
   it('EXPECTED RED: Starter => COMMERCIAL_ACCESS_DENIED / TIER_TOO_LOW / returns.core', async () => {
     const res = await get(RETURNS_CORE_ROUTE, 'starter');
     expectCommercialDenied(res, 'returns.core', 'starter');

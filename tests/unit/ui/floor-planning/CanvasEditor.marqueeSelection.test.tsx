@@ -37,6 +37,12 @@ const second = zone({ location_code: 'LANE-01', type: 'lane', position_x: 4, pos
 const outside = zone({ location_code: 'BIN-OUTSIDE', position_x: 9, position_y: 9 });
 const unpositioned = zone({ location_code: 'BIN-UNPOSITIONED', position_x: null, position_y: null });
 
+/** A floor position in metres as a pointer position at 100%, read from the plan as it is drawn. */
+function at(x: number, y: number) {
+  const [, left, top] = screen.getByTestId('floor-plan-viewport').getAttribute('transform')!.match(/translate\(([-\d.]+),([-\d.]+)\)/)!;
+  return { clientX: Number(left) + x * 60, clientY: Number(top) + y * 60 };
+}
+
 function selectedOutline(container: HTMLElement, code: string) {
   return container.querySelector(`[data-zone-code="${code}"] rect[stroke="var(--accent)"]`);
 }
@@ -68,7 +74,7 @@ describe('CanvasEditor marquee and multi-selection', () => {
 
     fireEvent.mouseDown(firstNode, { clientX: 320, clientY: 100 });
     fireEvent.mouseUp(window);
-    expect(screen.getByTitle('Duplicate zone')).toBeInTheDocument();
+    expect(screen.getByTitle('Multiply location')).toBeInTheDocument();
 
     fireEvent.mouseDown(secondNode, { clientX: 500, clientY: 100 });
     fireEvent.mouseUp(window);
@@ -79,10 +85,10 @@ describe('CanvasEditor marquee and multi-selection', () => {
     expect(screen.getByTestId('bulk-selection-panel')).toHaveTextContent('2 selected');
     fireEvent.mouseDown(secondNode, { clientX: 500, clientY: 100, shiftKey: true });
     expect(screen.queryByTestId('bulk-selection-panel')).not.toBeInTheDocument();
-    expect(screen.getByTitle('Duplicate zone')).toBeInTheDocument();
+    expect(screen.getByTitle('Multiply location')).toBeInTheDocument();
 
     fireEvent.mouseDown(canvas, { clientX: 900, clientY: 400 });
-    expect(screen.queryByTitle('Duplicate zone')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Multiply location')).not.toBeInTheDocument();
   });
 
   it('renders a marquee and selects only intersecting positioned non-warehouse zones', async () => {
@@ -91,8 +97,8 @@ describe('CanvasEditor marquee and multi-selection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Marquee mode' }));
     const canvas = screen.getByTestId('floor-planning-canvas');
 
-    fireEvent.mouseDown(canvas, { clientX: 290, clientY: 70 });
-    fireEvent.mouseMove(window, { clientX: 650, clientY: 240 });
+    fireEvent.mouseDown(canvas, at(0.8, 0.5));
+    fireEvent.mouseMove(window, at(6.8, 3.3));
     expect(screen.getByTestId('selection-marquee')).toBeInTheDocument();
     fireEvent.mouseUp(window);
 
@@ -112,8 +118,8 @@ describe('CanvasEditor marquee and multi-selection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Marquee mode' }));
     const canvas = screen.getByTestId('floor-planning-canvas');
 
-    fireEvent.mouseDown(canvas, { clientX: 450, clientY: 70, shiftKey: true });
-    fireEvent.mouseMove(window, { clientX: 650, clientY: 240 });
+    fireEvent.mouseDown(canvas, { ...at(3.5, 0.5), shiftKey: true });
+    fireEvent.mouseMove(window, at(6.8, 3.3));
     fireEvent.mouseUp(window);
 
     expect(screen.getByTestId('bulk-selection-panel')).toHaveTextContent('2 selected');
@@ -121,8 +127,8 @@ describe('CanvasEditor marquee and multi-selection', () => {
     expect(selectedOutline(container, 'LANE-01')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Marquee mode' }));
-    fireEvent.mouseDown(canvas, { clientX: 450, clientY: 70, shiftKey: true });
-    fireEvent.mouseMove(window, { clientX: 650, clientY: 240 });
+    fireEvent.mouseDown(canvas, { ...at(3.5, 0.5), shiftKey: true });
+    fireEvent.mouseMove(window, at(6.8, 3.3));
     fireEvent.mouseUp(window);
 
     expect(screen.queryByTestId('bulk-selection-panel')).not.toBeInTheDocument();
@@ -144,8 +150,8 @@ describe('CanvasEditor marquee and multi-selection', () => {
     expect(marqueeButton).toHaveAttribute('aria-pressed', 'true');
     expect(pointerButton).toHaveAttribute('aria-pressed', 'false');
 
-    fireEvent.mouseDown(canvas, { clientX: 290, clientY: 70 });
-    fireEvent.mouseMove(window, { clientX: 650, clientY: 240 });
+    fireEvent.mouseDown(canvas, at(0.8, 0.5));
+    fireEvent.mouseMove(window, at(6.8, 3.3));
     fireEvent.mouseUp(window);
 
     expect(pointerButton).toHaveAttribute('aria-pressed', 'true');
@@ -169,7 +175,7 @@ describe('CanvasEditor marquee and multi-selection', () => {
     fireEvent.mouseMove(window, { clientX: 570, clientY: 210 });
     fireEvent.mouseUp(window);
 
-    expect(screen.getByTitle('Duplicate zone')).toBeInTheDocument();
+    expect(screen.getByTitle('Multiply location')).toBeInTheDocument();
     expect(selectedOutline(container, 'BIN-01')).toBeInTheDocument();
   });
 
@@ -182,8 +188,10 @@ describe('CanvasEditor marquee and multi-selection', () => {
 
     fireEvent.mouseDown(canvas, { clientX: 10, clientY: 10 });
     fireEvent.mouseMove(window, { clientX: 80, clientY: 80 });
-    expect(screen.queryByTestId('selection-marquee')).not.toBeInTheDocument();
+    // MAP-02 01.5 (ratified 2026-12-26): in Pointer mode a drag on empty floor selects. It never pans.
+    expect(screen.getByTestId('selection-marquee')).toBeInTheDocument();
     fireEvent.mouseUp(window);
+    expect(viewport).toHaveAttribute('transform', initialTransform);
 
     fireEvent.click(screen.getByRole('button', { name: 'Marquee mode' }));
     fireEvent.mouseDown(canvas, { clientX: 10, clientY: 10 });
@@ -196,7 +204,7 @@ describe('CanvasEditor marquee and multi-selection', () => {
     fireEvent.mouseDown(node, { clientX: 100, clientY: 100 });
     fireEvent.mouseMove(window, { clientX: 150, clientY: 150 });
     fireEvent.mouseUp(window);
-    expect(screen.queryByTitle('Duplicate zone')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Multiply location')).not.toBeInTheDocument();
     expect(screen.queryByTestId('selection-marquee')).not.toBeInTheDocument();
     expect(viewport.getAttribute('transform')).not.toBe(initialTransform);
   });
@@ -477,6 +485,35 @@ describe('CanvasEditor marquee and multi-selection', () => {
   });
 
 
+  it.each([
+    ['one half step', { x: 0.75, y: 0.55 }],
+    ['three decimals', { x: 1.234, y: 0.017 }],
+  ])('MAP-02 03.1: keeps typed, off-grid distances exact in the preview and in the save (%s)', async (_name, gap) => {
+    const onUpdateZonePositions = jest.fn().mockResolvedValue(undefined);
+    const a = zone({ location_code: 'GAP-A', position_x: 1, position_y: 1, width: 1, depth: 1 });
+    const b = zone({ location_code: 'GAP-B', position_x: 2 + gap.x, position_y: 2 + gap.y, width: 1, depth: 1 });
+    const { container } = render(<CanvasEditor zones={[warehouse, a, b]} onUpdateZonePositions={onUpdateZonePositions} />);
+    await waitFor(() => expect(screen.getByText('100%')).toBeInTheDocument());
+    const node = (code: string) => container.querySelector(`[data-zone-code="${code}"]`) as SVGGElement;
+    const metres = (code: string) => (node(code).getAttribute('transform')!.match(/-?[\d.]+/g) as string[]).map(v => Number(v) / 60);
+
+    fireEvent.mouseDown(node('GAP-A'), { clientX: 320, clientY: 100 });
+    fireEvent.mouseDown(node('GAP-B'), { clientX: 500, clientY: 100, shiftKey: true });
+    fireEvent.mouseDown(node('GAP-A'), { clientX: 320, clientY: 100 });
+    fireEvent.mouseMove(window, { clientX: 350, clientY: 136 });
+    const [previewA, previewB] = [metres('GAP-A'), metres('GAP-B')];
+    fireEvent.mouseUp(window);
+    await waitFor(() => expect(onUpdateZonePositions).toHaveBeenCalledTimes(1));
+
+    const saved = Object.fromEntries(onUpdateZonePositions.mock.calls[0][0].map(
+      (item: { location_code: string; position_x: number; position_y: number }) => [item.location_code, item]));
+    expect(saved['GAP-A'].position_x).toBeGreaterThan(1); // it did move
+    const distances = [previewB[0] - previewA[0], previewB[1] - previewA[1],
+      saved['GAP-B'].position_x - saved['GAP-A'].position_x, saved['GAP-B'].position_y - saved['GAP-A'].position_y];
+    [1 + gap.x, 1 + gap.y, 1 + gap.x, 1 + gap.y].forEach((expected, i) =>
+      expect(Math.abs(distances[i] - expected)).toBeLessThanOrEqual(0.001 + 1e-9));
+  });
+
   it('clamps the complete selection before an unselected operational blocker', () => {
     const movingA = zone({
       location_code: 'MOVE-A',
@@ -628,8 +665,8 @@ describe('CanvasEditor marquee and multi-selection', () => {
     fireEvent.mouseDown(secondNode, { shiftKey: true });
 
     expect(screen.getByTestId('bulk-selection-panel')).toHaveTextContent('2 selected');
-    expect(screen.getByTestId('bulk-selection-panel')).toHaveTextContent('pick');
-    expect(screen.getByTestId('bulk-selection-panel')).toHaveTextContent('lane');
+    expect(screen.getByTestId('bulk-selection-panel')).toHaveTextContent('Stock location1');
+    expect(screen.getByTestId('bulk-selection-panel')).toHaveTextContent('Aisle1');
     fireEvent.click(screen.getByText('Deselect all'));
     expect(screen.queryByTestId('bulk-selection-panel')).not.toBeInTheDocument();
 
@@ -662,9 +699,9 @@ describe('CanvasEditor marquee and multi-selection', () => {
     const content = panel.textContent ?? '';
 
     expect(content.indexOf('Deselect all')).toBeLessThan(
-      content.indexOf('Duplicate selected'),
+      content.indexOf('Multiply selected'),
     );
-    expect(content.indexOf('Duplicate selected')).toBeLessThan(
+    expect(content.indexOf('Multiply selected')).toBeLessThan(
       content.indexOf('Delete selected'),
     );
   });
@@ -700,15 +737,15 @@ describe('CanvasEditor marquee and multi-selection', () => {
     );
 
     fireEvent.click(
-      screen.getByRole('button', { name: 'Duplicate selected' }),
+      screen.getByRole('button', { name: 'Multiply selected' }),
     );
 
     expect(
-      screen.getByText('Duplicate 2 components?'),
+      screen.getByText('Multiply 2 components'),
     ).toBeInTheDocument();
 
     fireEvent.click(
-      screen.getByRole('button', { name: 'Duplicate' }),
+      screen.getByRole('button', { name: /^Create \d+ cop(y|ies)$/ }),
     );
 
     await waitFor(() => {

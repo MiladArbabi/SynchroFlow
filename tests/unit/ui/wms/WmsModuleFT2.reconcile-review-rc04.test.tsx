@@ -36,17 +36,15 @@ function props(overrides: Record<string, unknown> = {}) {
   } as any;
 }
 
-function openReconcile() {
-  fireEvent.click(screen.getByRole('button', { name: /^Count tasks \(1\)$/i }));
-}
+// OPS-UX-01: a count waiting for review is already on the page, in Needs attention.
+function needsAttention() { return screen.getByRole('region', { name: 'Needs attention' }); }
 
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
 
-test('RC04-UI-M1 owner reviews a count from Reconcile Inventory', async () => {
+test('RC04-UI-M1 owner reviews a count from Needs attention', async () => {
   const p = props();
   render(<WmsModuleFT2 {...p} />);
-  openReconcile();
-  const entry = await screen.findByTestId('recount-review-entry-task-review');
+  const entry = await within(needsAttention()).findByTestId('recount-review-entry-task-review');
   expect(within(entry).getByText('Count needs review')).toBeInTheDocument();
   fireEvent.click(within(entry).getByRole('button', { name: 'Review' }));
   expect(await screen.findByRole('dialog', { name: /Review count/i })).toBeInTheDocument();
@@ -94,14 +92,13 @@ test('RC04 recount replacement returns from review to the existing Continue coun
     onFetchCountingLines: jest.fn().mockResolvedValue([old, replacement]),
   });
   const { rerender } = render(<WmsModuleFT2 {...p} />);
-  openReconcile();
-  fireEvent.click(within(await screen.findByTestId('recount-review-entry-task-review')).getByRole('button', { name: 'Review' }));
+  fireEvent.click(within(await within(needsAttention()).findByTestId('recount-review-entry-task-review')).getByRole('button', { name: 'Review' }));
   const modal = await screen.findByRole('dialog', { name: /Review count/i });
   fireEvent.click(await within(modal).findByRole('button', { name: 'Recount' }));
   expect(await within(modal).findByText('Count not yet recorded.')).toBeInTheDocument();
   rerender(<WmsModuleFT2 {...p} recountTasks={[{ ...reviewTask, status: 'counting', line_count: 2, counted_count: 1 }]} />);
   fireEvent.click(within(modal).getByRole('button', { name: 'Continue counting' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Resume count/ }));
   expect(await screen.findByPlaceholderText('Scan bin barcode')).toBeInTheDocument();
   expect(p.onFetchCountingLines).toHaveBeenCalledWith('task-review');
   expect(p.onClaimCountingTask).not.toHaveBeenCalled();
@@ -209,6 +206,71 @@ test('correction refresh exits when every selected bin is committed, ignoring un
   render(<WmsModuleFT2 {...p} />);
   await waitFor(() => expect(p.onSessionExit).toHaveBeenCalledTimes(1));
   expect(p.onCountSessionEnter).not.toHaveBeenCalled();
+});
+
+test('JC6: after the last bin of a batch, the window returns for the next bins once progress is refreshed', async () => {
+  const committed = { ...countingTask, recount_task_id: 'committed', status: 'committed', purpose: 'opening_inventory', scope_location_code: 'A-1' };
+  const progress = (state: string) => ({
+    progress: { bootstrap_model: 'reconcile_opening_expectation_v2', reconciliation_required: true, started_at: '2026-12-26T08:00:00.000Z', state: 'counting',
+      total_bins: 1, complete_bins: 1, in_progress_bins: 0, needs_review_bins: 0, not_started_bins: 0, remaining_bins: 0, progress_pct: 100, all_bins_settled: false,
+      difference_count: 0, differences: [], uncounted_locations: ['B-1', 'B-2'],
+      bins: [{ recount_task_id: 'committed', warehouse_id: 'w', location_code: 'A-1', status: 'committed', progress_state: state, assigned_to: 9, claimed_by: 9 }] },
+    cutover: null, shopify_synced_at: null, comparison: { status: 'ready', token: 't', resume: false, lines: [] },
+  });
+  const p = props({ pendingCountTaskId: 'committed', recountTasks: [committed], correctionScopeLocations: ['A-1'], canApproveOpeningInventoryCutover: true,
+    onApproveOpeningInventoryCutover: jest.fn(), onCorrectOpeningInventoryBin: jest.fn(), openingInventory: progress('in_progress') });
+  const view = render(<WmsModuleFT2 {...p} />);
+  await waitFor(() => expect(p.onSessionExit).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  view.rerender(<WmsModuleFT2 {...p} pendingCountTaskId={null} correctionScopeLocations={undefined} openingInventory={progress('complete')} />);
+  expect(await screen.findByRole('dialog', { name: 'Choose bins to count' })).toHaveTextContent('1 bin counted. 2 left.');
+  expect(p.onCorrectOpeningInventoryBin).not.toHaveBeenCalled();
+});
+
+test('JC5: the window and its refusal stay when the started bins move the card to another column', async () => {
+  const bin = (code: string, x = {}) => ({ recount_task_id: `t-${code}`, warehouse_id: 'w', location_code: code, status: 'committed', progress_state: 'complete', assigned_to: 9, claimed_by: 9, ...x });
+  const progress = (uncounted: string[], bins: unknown[], x = {}) => ({
+    progress: { bootstrap_model: 'reconcile_opening_expectation_v2', reconciliation_required: true, started_at: '2026-12-26T08:00:00.000Z', state: 'counting',
+      total_bins: bins.length, complete_bins: 1, in_progress_bins: 0, needs_review_bins: 0, not_started_bins: 0, remaining_bins: bins.length - 1, progress_pct: 50, all_bins_settled: false,
+      difference_count: 0, differences: [], uncounted_locations: uncounted, bins, ...x },
+    cutover: null, shopify_synced_at: null, comparison: null,
+  });
+  const start = jest.fn().mockResolvedValue({ entered: false, ready: 1, failures: [{ locationCode: 'B-2', kind: 'ownership', message: 'is being counted by someone else.' }] });
+  const p = props({ recountTasks: [], canApproveOpeningInventoryCutover: true, onApproveOpeningInventoryCutover: jest.fn(), onCorrectOpeningInventoryBin: start,
+    openingInventory: progress(['B-1', 'B-2'], [bin('A-1')]) });
+  const view = render(<WmsModuleFT2 {...p} />);
+  const column = (name: string) => screen.getByRole('region', { name, hidden: true });
+  expect(within(column('Needs attention')).getByRole('article', { name: 'Opening count' })).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', { name: 'Count missing bins' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Count 2 bins' }));
+  await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+  view.rerender(<WmsModuleFT2 {...p} openingInventory={progress([], [bin('A-1'), bin('B-1', { status: 'dispatched', progress_state: 'not_started', claimed_by: null }), bin('B-2', { status: 'claimed', progress_state: 'in_progress', assigned_to: 10, claimed_by: 10 })])} />);
+  const open = await screen.findByRole('dialog', { name: 'Choose bins to count' });
+  expect(open).toHaveTextContent('1 of 2 bins is ready. B-2 is being counted by someone else.');
+  fireEvent.click(within(open).getByRole('button', { name: 'Leave out B-2' }));
+  fireEvent.click(within(open).getByRole('button', { name: 'Count 1 bin' }));
+  await waitFor(() => expect(start).toHaveBeenLastCalledWith('B-1'));
+  fireEvent.click(within(open).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(within(column('In progress')).getByRole('article', { name: 'Opening count' })).toBeInTheDocument());
+});
+
+test('Bins still open names the bin, not the task number, and keeps the reassignment rule', async () => {
+  const held = { ...countingTask, recount_task_id: 'held', label: 'CNT-1-0005', status: 'dispatched', purpose: 'opening_inventory', scope_location_code: 'PICK-01', claimed_by: null, assigned_to: 10 };
+  const review = { ...held, recount_task_id: 'review', label: 'CNT-1-0006', status: 'manual_review', scope_location_code: 'PICK-02' };
+  const legacy = { ...held, recount_task_id: 'legacy', label: 'CNT-1-0007', scope_location_code: null };
+  const p = props({ recountTasks: [held, review, legacy], canApproveOpeningInventoryCutover: true, canReassignCount: true, onApproveOpeningInventoryCutover: jest.fn(), onCorrectOpeningInventoryBin: jest.fn(),
+    openingInventory: { progress: { bootstrap_model: 'reconcile_opening_expectation_v2', reconciliation_required: true, started_at: '2026-12-26T08:00:00.000Z', state: 'counting',
+      total_bins: 3, complete_bins: 0, in_progress_bins: 0, needs_review_bins: 1, not_started_bins: 2, remaining_bins: 3, progress_pct: 0, all_bins_settled: false, difference_count: 0, differences: [], uncounted_locations: [], bins: [] },
+      cutover: null, shopify_synced_at: null, comparison: null } });
+  render(<WmsModuleFT2 {...p} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'View details' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View bins' }));
+  const open = await screen.findByRole('dialog', { name: 'Bins still open' });
+  expect(within(open).getByRole('article', { name: 'Bin PICK-01' })).toHaveTextContent('Assigned to another operator');
+  expect(within(open).getByRole('article', { name: 'Bin PICK-02' })).toHaveTextContent('Count needs review');
+  expect(within(open).getByRole('article', { name: 'CNT-1-0007' })).toBeInTheDocument();
+  expect(open).not.toHaveTextContent('CNT-1-0005');
+  expect(within(open).queryByRole('button', { name: 'Reassign count' })).toBeNull();
 });
 
 test('correction refresh surfaces a selected bin owned by another operator', async () => {

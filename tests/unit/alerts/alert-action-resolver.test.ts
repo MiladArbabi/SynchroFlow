@@ -69,7 +69,7 @@ describe('resolveAlertAction', () => {
     expect(resolveAlertAction(baseAlert({ treatment: 'reorder_now' }), FULL_ACCESS)).toEqual({
       key: 'stock_protection_reorder_now',
       label: 'Reorder now',
-      route: '/suppliers-portal/sourcing?variantId=variant-123',
+      route: '/inventory?variant=variant-123',
       module: 'suppliers-portal',
     });
   });
@@ -91,7 +91,7 @@ describe('resolveAlertAction', () => {
     expect(result).toEqual({
       key: 'stock_protection_finish_reorder',
       label: 'Finish reorder',
-      route: '/suppliers-portal/sourcing?variantId=variant-123',
+      route: '/inventory?variant=variant-123',
       module: 'suppliers-portal',
     });
   });
@@ -160,6 +160,6 @@ describe('resolveAlertAction', () => {
 
   it('variantId is safely URL-encoded', () => {
     const result = resolveAlertAction(baseAlert({ entity_id: 'variant with spaces/slash' }), FULL_ACCESS);
-    expect(result?.route).toBe('/suppliers-portal/sourcing?variantId=variant%20with%20spaces%2Fslash');
+    expect(result?.route).toBe('/inventory?variant=variant%20with%20spaces%2Fslash');
   });
 });

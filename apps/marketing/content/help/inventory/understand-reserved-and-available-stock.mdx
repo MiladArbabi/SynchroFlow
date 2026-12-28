@@ -19,7 +19,7 @@ searchAliases:
   - "available quantity"
   - "order stock hold"
 order: 3
-lastReviewed: "2026-08-17"
+lastReviewed: "2026-12-27"
 relatedArticles:
   - "/help/inventory/understand-inventory-quantities"
   - "/help/inventory/view-inventory-by-location"
@@ -56,6 +56,17 @@ Available stock is calculated from the physical on-hand quantity after reservati
 `Available = On-hand - Reserved`
 
 LaSyncro uses available inventory when evaluating whether stock can satisfy additional demand.
+
+## What the status in Stock means
+
+In **Inventory > Stock**, an item that orders are waiting for can show one of these:
+
+- **Ready to release:** there is enough for every waiting order, and all of them can be released.
+- **Stock available:** there is enough, but at least one of those orders is held back by something else, such as an incomplete address.
+- **Older orders come first:** seen on an order. There is stock, but orders ahead of it need it.
+- **Waiting for stock:** there is not enough yet.
+
+Stock is reserved when you release the orders, not before.
 
 ## When a reservation is released
 

@@ -1,3 +1,4 @@
+import { enqueueShopSnapshotJob } from '../shop-snapshot/enqueueShopSnapshotJob.js';
 import type { Knex } from 'knex';
 import { v5 as uuidv5 } from 'uuid';
 import { anchorPackOrders, enterPackBatchPhase } from './packOrderAnchor.service.js';
@@ -127,5 +128,7 @@ export async function settleConfirmedMissingResidual(trx: Knex.Transaction,input
     source_location:allocation.location_code,disposition:'confirmed_missing',quantity:q,residual_before:q,residual_after:0,
     requester_id:source.raised_by,resolver_id:actorId,authority,loss_movement_id:lossId,reservation_release_movement_id:releaseId,
     loss_already_accounted:accounted,evidence:JSON.stringify({version:1,request:input,allocation,source,count,recount_task:task,balance,stock_unit_ids:units,truth_before:truth}),result:JSON.stringify(result)});
+  // Settling a loss that was already counted can free stock for waiting orders.
+  await enqueueShopSnapshotJob(trx,shopId);
   return {...result,replayed:false};
 }

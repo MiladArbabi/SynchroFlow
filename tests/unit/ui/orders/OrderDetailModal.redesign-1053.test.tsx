@@ -314,7 +314,7 @@ describe('ORD-MODAL-FOOTER-1053 — blocker remediation lives in footerActions',
     expect(mockExecute).not.toHaveBeenCalled();
   });
 
-  it('inventory/oversell — "Source this item" moves to the footer and keeps target_id-specific routing', () => {
+  it('inventory/oversell — "Open item" moves to the footer and keeps target_id-specific routing', () => {
     setDecision(decisionResponse([INVENTORY_CONSTRAINT], 'open_sourcing'));
     setOrderDetail(null);
 
@@ -322,17 +322,17 @@ describe('ORD-MODAL-FOOTER-1053 — blocker remediation lives in footerActions',
 
     expect(body().getByText(/Out of stock/i)).toBeInTheDocument();
 
-    const footerCta = footer().getByRole('button', { name: 'Source this item' });
+    const footerCta = footer().getByRole('button', { name: 'Open item' });
     expect(footerCta).toBeInTheDocument();
     expect(
-      body().queryByRole('button', { name: 'Source this item' })
+      body().queryByRole('button', { name: 'Open item' })
     ).not.toBeInTheDocument();
 
     fireEvent.click(footerCta);
 
-    // Unchanged contract (see inventory-sourcing.test.tsx INV-RED-06/07).
+    // The fallback keeps both the affected variant and the originating order.
     expect(mockNavigate).toHaveBeenCalledWith(
-      '/suppliers-portal/sourcing?variantId=variant-a&orderId=order-1'
+      '/inventory?variant=variant-a&orderId=order-1'
     );
     expect(mockExecute).not.toHaveBeenCalled();
   });
@@ -348,12 +348,12 @@ describe('ORD-MODAL-FOOTER-1053 — blocker remediation lives in footerActions',
 
     renderModal();
 
-    const footerCtas = footer().getAllByRole('button', { name: /Source (this )?item/i });
+    const footerCtas = footer().getAllByRole('button', { name: 'Open item' });
     expect(footerCtas).toHaveLength(2);
 
     fireEvent.click(footerCtas[1]);
     expect(mockNavigate).toHaveBeenLastCalledWith(
-      '/suppliers-portal/sourcing?variantId=variant-b&orderId=order-1'
+      '/inventory?variant=variant-b&orderId=order-1'
     );
     expect(mockExecute).not.toHaveBeenCalled();
   });

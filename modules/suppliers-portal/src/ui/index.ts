@@ -1,5 +1,5 @@
 // modules/suppliers-portal/src/ui/index.ts
-export { default as SuppliersPortalModuleFT2 } from './pages/SuppliersPortalModuleFT2.js';
+export { default as SuppliersPortalModuleFT2, AssignSupplierDialog } from './pages/SuppliersPortalModuleFT2.js';
 export type {
   SuppliersPortalPageProps,
   SuppliersPortalData,
@@ -10,7 +10,6 @@ export type {
   CreateSupplierInput,
   CreatePoInput,
   SourcingRecommendation,
-  SourcingResult,
   PreferenceRow,
   ReorderRequest,
   SupplierAccumulation,

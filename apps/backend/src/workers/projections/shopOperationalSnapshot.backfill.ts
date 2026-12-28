@@ -1,4 +1,5 @@
-import db from '@lasyncro/backend-core/db.js';
+import type { Knex } from 'knex';
+import { withTenant } from '@lasyncro/backend-core/db.js';
 import { computeShopOperationalSnapshot } from './shopOperationalSnapshot.worker.js';
 
 /**
@@ -16,7 +17,10 @@ import { computeShopOperationalSnapshot } from './shopOperationalSnapshot.worker
  * - Deterministic reconstruction
  * - Idempotent via (shop_id, snapshot_date) PK merge
  */
-export async function backfillShopOperationalSnapshots(shopId: number) {
+export async function backfillShopOperationalSnapshots(
+  shopId: number,
+  onTransaction?: (trx: Knex.Transaction) => Promise<void>
+) {
 
   console.info('[shop-snapshot-backfill] started', { shopId });
 
@@ -31,11 +35,14 @@ export async function backfillShopOperationalSnapshots(shopId: number) {
    * Correct usage:
    * - chain .min() / .max() directly on query builder
    */
-  const bounds = await db('orders')
-    .where({ shop_id: shopId })
-    .min('order_created_at as min')
-    .max('order_created_at as max')
-    .first();
+  const bounds = await withTenant(shopId, async (trx) => {
+    await onTransaction?.(trx);
+    return trx('orders')
+      .where({ shop_id: shopId })
+      .min('order_created_at as min')
+      .max('order_created_at as max')
+      .first();
+  });
 
   console.debug('[SNAPSHOT_BACKFILL_BOUNDS_QUERY_RESULT]', {
     shopId,
@@ -93,7 +100,7 @@ export async function backfillShopOperationalSnapshots(shopId: number) {
     await computeShopOperationalSnapshot(
       String(shopId),
       new Date(cursor),
-      { allowMutation: true }
+      { allowMutation: true, onTransaction }
     );
 
     cursor.setUTCDate(cursor.getUTCDate() + 1);

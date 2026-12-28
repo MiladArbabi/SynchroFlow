@@ -8,6 +8,9 @@ import type { ReactNode } from 'react';
 
 const mockCanvas = jest.fn();
 jest.mock('@lasyncro/shared/ui', () => ({
+  ActionButton: jest.requireActual('../../../../modules/shared/src/ui/ActionButton').ActionButton,
+  InlineNotice: jest.requireActual('../../../../modules/shared/src/ui/InlineNotice').InlineNotice,
+  FilterChipGroup: jest.requireActual('../../../../modules/shared/src/ui/FilterChipGroup').FilterChipGroup,
   IsometricCanvas: (props: { zones: Array<{ location_code: string }>; onZoneClick?: (code: string) => void; focusedBins?: string[] }) => {
     mockCanvas(props);
     return (

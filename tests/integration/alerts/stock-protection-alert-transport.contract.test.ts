@@ -125,7 +125,7 @@ describe('GET /api/v1/alerts — stock_protection treatment/action transport', (
     expect(row.action).toEqual({
       key: 'stock_protection_reorder_now',
       label: 'Reorder now',
-      route: `/suppliers-portal/sourcing?variantId=${variantId}`,
+      route: `/inventory?variant=${variantId}`,
       module: 'suppliers-portal',
     });
   });

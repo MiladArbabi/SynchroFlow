@@ -24,12 +24,19 @@ export async function httpListPreferences(req: Request, res: Response) {
         await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
         return trx('supplier_product_preferences as spp')
           .join('suppliers as s', 's.id', 'spp.supplier_id')
+          // The name of what the preference is for; a product type is its own name.
+          .leftJoin('variants as v', (on) => on.on('v.shop_id', 'spp.shop_id')
+            .andOn(trx.raw(`spp.scope_type = 'variant' AND v.lasyncro_variant_id::text = spp.scope_id`)))
+          .leftJoin('products as p', (on) => on.on('p.shop_id', 'spp.shop_id')
+            .andOn(trx.raw(`p.lasyncro_product_id::text = CASE spp.scope_type
+              WHEN 'product' THEN spp.scope_id WHEN 'variant' THEN v.lasyncro_product_id::text END`)))
           .where('spp.shop_id', shopId)
           .orderBy(['spp.scope_type', 'spp.scope_id', 'spp.priority'])
           .select(
             'spp.id', 'spp.scope_type', 'spp.scope_id', 'spp.priority',
             'spp.note', 'spp.created_at', 'spp.updated_at',
-            'spp.supplier_id', 's.name as supplier_name'
+            'spp.supplier_id', 's.name as supplier_name',
+            'p.title as product_title', 'v.title as variant_title', 'v.sku'
           );
       })) as any[];
     })();

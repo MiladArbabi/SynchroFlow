@@ -6,6 +6,22 @@ import {
   sumReleaseCapacityByVariant,
 } from '../../inventory/releaseCapacity.service.js';
 
+/** Units each order still needs, per variant. Shared with blocked-order recovery. */
+export async function readInventoryDemand(trx: Knex.Transaction, orderIds: string[]): Promise<Array<{
+  lasyncro_order_id: string;
+  lasyncro_variant_id: string;
+  remaining_quantity: number | string;
+}>> {
+  return trx('order_revenue_units as oru')
+    .whereIn('lasyncro_order_id', orderIds)
+    .select(
+      'lasyncro_order_id',
+      'lasyncro_variant_id',
+      trx.raw(`SUM(${EFFECTIVE_ORDER_DEMAND_SQL}) as remaining_quantity`)
+    )
+    .groupBy('lasyncro_order_id', 'lasyncro_variant_id');
+}
+
 export async function evaluateInventoryConstraint(
   trx: Knex.Transaction,
   orderId: string,
@@ -28,18 +44,7 @@ export async function evaluateInventoryConstraint(
    *
    * shop_id scoping via RLS — SET LOCAL must be called by caller.
    */
-  const demandRows: Array<{
-    lasyncro_variant_id: string;
-    remaining_quantity: number | string;
-  }> = await trx('order_revenue_units as oru')
-    .where('lasyncro_order_id', orderId)
-    .select(
-      'lasyncro_variant_id',
-      trx.raw(
-        `SUM(${EFFECTIVE_ORDER_DEMAND_SQL}) as remaining_quantity`
-      )
-    )
-    .groupBy('lasyncro_variant_id');
+  const demandRows = await readInventoryDemand(trx, [orderId]);
 
   const capacityByVariant = sumReleaseCapacityByVariant(
     await readReleaseCapacity(trx, {

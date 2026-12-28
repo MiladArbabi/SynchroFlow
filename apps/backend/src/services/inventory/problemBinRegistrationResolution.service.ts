@@ -1,3 +1,4 @@
+import { enqueueShopSnapshotJob } from '../shop-snapshot/enqueueShopSnapshotJob.js';
 import { assertScanActOperationOpen } from './scanActTerminalNoncommitment.service.js';
 import { productIdentity, quantityRestrictions } from '../wms/freeStow.service.js';
 import { assertRegistrationHierarchy, assertProblemBinBacking, cohortMembershipFingerprint } from './problemBinRegistration.service.js';
@@ -65,6 +66,7 @@ export async function settleExactRegistration(trx: Knex.Transaction, shopId: num
   await trx('problem_bin_registration_resolutions').insert({shop_id:shopId,operation_id:body.operation_id,registration_id:body.registration_id,operator_id:actorId,request:body,result});
   await trx('inventory_units').where({shop_id:shopId,lasyncro_unit_id:body.lasyncro_unit_id}).update({status:destination?'stowed':'written_off',current_location_code:destination,quarantined_from_location:null,quarantined_from_status:null,updated_at:now});
   await writeAuditLog(trx,{shopId,operatorId:actorId,actionType:destination?'problem_bin_release':'problem_bin_write_off',entityType:'inventory_unit',entityId:body.lasyncro_unit_id,metadata:result});
+  await enqueueShopSnapshotJob(trx,shopId);
   return result;
 }
 
@@ -153,6 +155,7 @@ export async function settleAggregateRegistration(trx:Knex.Transaction,shopId:nu
  // the receipt INSERT's AFTER trigger. Any failure rolls back all effects.
  await trx('problem_bin_registration_resolutions').insert({shop_id:shopId,operation_id:body.operation_id,registration_id:body.registration_id,operator_id:actorId,request:body,result});
  await writeAuditLog(trx,{shopId,operatorId:actorId,actionType:destination?'problem_bin_release':'problem_bin_write_off',entityType:'variant',entityId:body.variant_id,metadata:result});
+ await enqueueShopSnapshotJob(trx,shopId);
  return result;
 }
 
@@ -251,5 +254,6 @@ export async function settleCohortRegistration(trx:Knex.Transaction,shopId:numbe
  // 0238 validates and settles every original member and this lot's balance in the receipt INSERT.
  await trx('problem_bin_registration_resolutions').insert({shop_id:shopId,operation_id:body.operation_id,registration_id:body.registration_id,operator_id:actorId,request:body,result});
  await writeAuditLog(trx,{shopId,operatorId:actorId,actionType:destination?'problem_bin_release':'problem_bin_write_off',entityType:'variant',entityId:body.variant_id,metadata:result});
+ await enqueueShopSnapshotJob(trx,shopId);
  return result;
 }

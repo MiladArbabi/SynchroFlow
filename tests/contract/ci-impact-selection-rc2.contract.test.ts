@@ -160,6 +160,16 @@ describe('RC2 frontend coverage enforcement', () => {
     expect(frontendInventory().files).toEqual(listed);
   });
 
+  it('selects all ten inventory treatment cases alongside purchasing evidence', () => {
+    const args = registry.targets['stock-supply-01'].commands[0];
+    const pattern = new RegExp(args[args.indexOf('--testNamePattern') + 1]);
+    const source = fs.readFileSync('tests/integration/orders/inventory-treatment-assist-contract.test.ts', 'utf8');
+    const cases = [...source.matchAll(/it\('(INV-TREAT-01-\d+)\b/g)].map(match => match[1]);
+    expect(cases).toHaveLength(10);
+    expect(cases.filter(name => pattern.test(name))).toEqual(cases);
+    expect(pattern.test('STOCK-SUPPLY-01 assist purchasing evidence')).toBe(true);
+  });
+
   it('removing a frontend suite without a retirement disposition fails the selection', () => {
     expect(() => selectFrontendTests(['tests/unit/ui/wms/removed-without-disposition.test.tsx']))
       .toThrow(/FRONTEND_COVERAGE_REMOVED/);

@@ -247,7 +247,7 @@ describe('Morning Brief — stock_protection actionable prefilter', () => {
     expect(brief!.signals[0]).toMatchObject({
       alertType: 'stock_protection',
       module: 'suppliers-portal',
-      deepLink: `/suppliers-portal/sourcing?variantId=${variantId}`,
+      deepLink: `/inventory?variant=${variantId}`,
     });
     expect((brief!.signals[0] as any).actionLabel).toBe('Reorder now');
     // Never the generic /overview fallback for a resolvable SP action.

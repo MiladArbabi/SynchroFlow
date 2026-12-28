@@ -2,7 +2,7 @@
 
 ## Current implementation cross-reference — 2026-12-04
 
-Retain the historical UX proposals and sprint chronology below. Current ProductsFT2Page routes Inventory to Intelligence and Items; catalog/costs/data-quality paths have legacy redirects. Do not apply old navigation, PlanGate or module-wide tier claims to the current capability registry. Physical ledger, release capacity and exact-unit custody remain separate authorities.
+Retain the historical UX proposals and sprint chronology below. Current ProductsFT2Page opens Stock at /inventory, Intelligence at /inventory/intelligence and Items at /inventory/items. Catalog, costs and data-quality paths retain legacy redirects. The Stock list uses GET /api/v1/modules/products/stock with view, search, page and limit. Its page and the item panel share readStockPositions with order assistance. Release capacity includes positive stock in active pick bins and at the warehouse root, including received units awaiting stow. Location-level physical counts and custody retain their own meanings. Do not apply old navigation, PlanGate or module-wide tier claims to the current capability registry. Physical ledger, release capacity and exact-unit custody remain separate authorities.
 
 See the [source-backed WMS E2E reference](wms_end_to_end_decision_contract.md) at baseline `45d1555ecb54553e3e36633b1dda1b74cc4ee380` (`SF-WMS-E2E-DOCUMENTATION-001`). This notice does not change ratified product decisions or certify runtime behavior.
 
@@ -18,7 +18,8 @@ See the [source-backed WMS E2E reference](wms_end_to_end_decision_contract.md) a
 
 **Routes:**
 
-- `/inventory` → Intelligence (ProductsFT2Page → ProductsModuleFT2)
+- `/inventory` → Stock (ProductsFT2Page → StockWorkspace)
+- `/inventory/intelligence` → Intelligence (ProductsFT2Page → ProductsModuleFT2)
 - `/inventory/catalog` → Catalog (ProductsCatalogPage)
 - `/demand` → Demand (DemandPage → DemandModuleFT2) — *nested under Inventory in nav; route itself unchanged*
 - `/inventory/costs` → Costs (ProductsCostsPage)
@@ -39,6 +40,7 @@ See the [source-backed WMS E2E reference](wms_end_to_end_decision_contract.md) a
 
 | Method | Path | Status | Notes |
 | --- | --- | --- | --- |
+| GET | `/api/v1/modules/products/stock` | Local source | Up to 50 item positions and filtered view totals |
 | GET | `/api/v1/modules/products/ft2` | ✅ Live | 12-key intelligence snapshot |
 | GET | `/api/v1/modules/products/operator-summary` | ✅ Live | Sellability, dead weight, top returned, demand signals |
 | GET | `/api/v1/modules/products/catalog` | ✅ Live | `{variants: [40 items]}` |

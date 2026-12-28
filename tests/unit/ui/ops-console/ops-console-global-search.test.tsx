@@ -12,6 +12,8 @@ const mockUsePickBatches = jest.fn();
 const mockFreeScan = { current: null as null | { active: boolean; scannerOwned: boolean; executionActive: boolean } };
 const mockScannerBusy = { current: false };
 
+// OPS-UX-01: the Console reads the count entitlement; App.tsx always provides it.
+jest.mock('hooks/usePlanEntitlement', () => ({ usePlanEntitlement: () => ({ can: () => false }) }));
 jest.mock('react-router-dom', () => ({ useNavigate: () => mockNavigate }));
 
 // MI-D21 — Free Scan and Warehouse scanner ownership suspend Global Search.

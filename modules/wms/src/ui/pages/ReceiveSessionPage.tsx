@@ -1,5 +1,6 @@
 // modules/wms/src/ui/pages/ReceiveSessionPage.tsx
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { seatRefusalMessage } from '../seatRefusal.js';
 import {
   Alert,
   Box,
@@ -1378,7 +1379,7 @@ function ReceiveSessionFlow({
         setClaimError(
           code === 'JOB_CLAIMED_BY_OTHER'
             ? 'This Receive is already claimed by another operator.'
-            : 'Could not claim this Receive job. Please retry.'
+            : seatRefusalMessage(err) ?? 'Could not claim this Receive job. Please retry.'
         );
         return;
       } finally {
@@ -4372,7 +4373,7 @@ function GroupedReceiveCount({ props }: { props: ReceiveSessionPageProps }) {
           severity: 'error',
           text: code === 'JOB_CLAIMED_BY_OTHER'
             ? 'This Receive is already claimed by another operator.'
-            : "Couldn't start this Receive. Please try again.",
+            : seatRefusalMessage(err) ?? "Couldn't start this Receive. Please try again.",
         });
       }
       return;

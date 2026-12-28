@@ -5,7 +5,6 @@ import type {
 import { formatLocationAddress, isLocationOnMap } from '@lasyncro/shared';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  Alert,
   Avatar,
   Box,
   Button,
@@ -30,7 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import {
-  DecisionConfirmationModal, ProductSearchField, SpotlightCoachMark } from '@lasyncro/shared/ui';
+  DecisionConfirmationModal, InlineNotice, ProductSearchField, SpotlightCoachMark } from '@lasyncro/shared/ui';
 import type { WarehouseZone } from '@lasyncro/shared/ui';
 import { WmsSessionBrief } from '../components/WmsSessionBrief.js';
 import { ScannerField, ScannerIconTile, ScannerStatusPill, scannerFrameSx } from '../components/ScannerField.js';
@@ -2547,13 +2546,13 @@ export default function CountingSessionPage({
   )&&!(openingInterrupted&&!loading&&phase!=='brief')){
     return (
       <Box sx={{p:3,maxWidth:720,mx:'auto'}}>
-        <Alert severity="warning" role="status">
+        <InlineNotice tone="warning" role="status">
           {recountStopped||(!navigator.onLine
             ?'Waiting for connection. Count preserved.'
             :recountBlocked
              ?'Verifying count confirmation. Do not repeat the operation.'
              :'Verifying current count.')}
-        </Alert>
+        </InlineNotice>
       </Box>
     );
   }
@@ -2624,10 +2623,10 @@ export default function CountingSessionPage({
         steps={briefSteps}
         notice={
           isOpening && (
-            <Alert severity="info" sx={{ mb: 2 }}>
+            <InlineNotice tone="info" spacing={{ mb: 2 }}>
               Shopify stock is a reference only. Your physical warehouse count is
               what LaSyncro records as the opening stock for this bin.
-            </Alert>
+            </InlineNotice>
           )
         }
         error={error}
@@ -2717,7 +2716,8 @@ export default function CountingSessionPage({
               fontSize: 12,
               lineHeight: 1.35,
               color: 'var(--ink)',
-              whiteSpace: 'nowrap',
+              // A phone shows the whole name; similar items differ at the end.
+              whiteSpace: { xs: 'normal', sm: 'nowrap' }, overflowWrap: 'anywhere',
               flexWrap: 'wrap',
               width: { xs: '100%', sm: 'auto' },
               justifyContent: 'flex-end',
@@ -3071,27 +3071,27 @@ export default function CountingSessionPage({
       )}
 
       {interruptionMessage && quantityTarget === null && (
-        <Alert severity="warning" role="status" sx={{ mb: 2, borderRadius: '10px' }}>
+        <InlineNotice tone="warning" role="status" spacing={{ mb: 2 }}>
           {interruptionMessage}
-        </Alert>
+        </InlineNotice>
       )}
 
       {!openingInterrupted && error && quantityTarget === null && (
-        <Alert severity="error" sx={{ mb: 2, borderRadius: '10px' }}>
+        <InlineNotice tone="error" spacing={{ mb: 2 }}>
           {error}
-        </Alert>
+        </InlineNotice>
       )}
 
       {!openingInterrupted&&recountGuidance&&!error&&(
-        <Alert severity="info" sx={{mb:2,borderRadius:'10px'}}>
+        <InlineNotice tone="info" spacing={{ mb: 2 }}>
           {recountGuidance}
-        </Alert>
+        </InlineNotice>
       )}
 
       {!openingInterrupted && notice && !error && (
-        <Alert severity="success" role="status" sx={{ mb: 2, borderRadius: '10px' }}>
+        <InlineNotice tone="success" role="status" spacing={{ mb: 2 }}>
           {notice}
-        </Alert>
+        </InlineNotice>
       )}
 
       {activeBin && (
@@ -3382,17 +3382,17 @@ export default function CountingSessionPage({
                       }}
                     />
                     {productSearchBusy && <Typography role="status" sx={{ mt: 0.5, fontSize: 12 }}>Loading products…</Typography>}
-                    {productSearchError && <Alert severity="error" sx={{ mt: 1 }}>{productSearchError}</Alert>}
+                    {productSearchError && <InlineNotice tone="error" spacing={{ mt: 1 }}>{productSearchError}</InlineNotice>}
                     {!productSearchBusy && !productSearchError && productQuery.trim() && productResults.length === 0 &&
                       <Typography sx={{ mt: 0.5, fontSize: 12 }}>No products found.</Typography>}
                     {productResults.some(product => product.countable === false) && (
-                      <Alert severity="warning" sx={{ mt: 1 }}>
+                      <InlineNotice tone="warning" role="alert" spacing={{ mt: 1 }}>
                         Not counted here: these items are not physical products but have stock recorded. An owner must
                         resolve them before syncing to Shopify:{' '}
                         {productResults.filter(product => product.countable === false)
                           .map(product => [product.product_title, product.variant_title === 'Default Title' ? null : product.variant_title]
                             .filter(Boolean).join(' · ')).join(', ')}
-                      </Alert>
+                      </InlineNotice>
                     )}
                   </Box>
               ) : !openingBinReviewReady && (
@@ -3498,8 +3498,8 @@ export default function CountingSessionPage({
             ? 'Enter the total counted, not additional units. This replaces the unsaved tally. Enter 0 if none are here, then save the bin count when finished.'
             : 'Count every item present. Enter 0 if none are here.'}</Typography>
           {interruptionMessage
-            ? <Alert severity="warning" role="status" sx={{ mb: 2 }}>{interruptionMessage}</Alert>
-            : error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+            ? <InlineNotice tone="warning" role="status" spacing={{ mb: 2 }}>{interruptionMessage}</InlineNotice>
+            : error && <InlineNotice tone="error" spacing={{ mb: 2 }}>{error}</InlineNotice>}
           <TextField
             autoFocus fullWidth label="Quantity counted" value={quantityInput}
             disabled={locked}
@@ -3601,9 +3601,9 @@ export default function CountingSessionPage({
 
         <DialogContent>
           {error && (
-            <Alert severity="error" sx={{ mb: 2 }}>
+            <InlineNotice tone="error" spacing={{ mb: 2 }}>
               {error}
-            </Alert>
+            </InlineNotice>
           )}
 
           <Typography

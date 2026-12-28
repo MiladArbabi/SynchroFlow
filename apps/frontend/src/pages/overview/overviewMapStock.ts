@@ -1,5 +1,5 @@
 import type { LocationPulse, LocationStockDetail, LocationStockVariant, WarehouseZone } from '@lasyncro/shared/ui';
-import { locationProductMatches, mapSearchLocationCodes, normalizeProductQuery, productDisplayName, productStockLabel, variantMatchesProductQuery } from '@lasyncro/shared';
+import { locationProductMatches, mapSearchLocationCodes, normalizeProductQuery, productDisplayName, productStockLabel, rackLevelIndex, variantMatchesProductQuery } from '@lasyncro/shared';
 import { parentInventoryInspection } from '../floor-planning/parentInventoryInspection';
 
 export type StockQuality = 'Phantom' | 'Physically empty' | 'Fully reserved' | 'Confirmed';
@@ -44,6 +44,7 @@ export function projectOverviewStock(zones: readonly WarehouseZone[], inspection
   const zoneByCode = new Map(zones.map(z => [z.location_code, z]));
   // Package 4 (MI-D16): placed bins plus addressable levels of placed racks.
   const mapScope = new Set(mapSearchLocationCodes(zones));
+  const levels = rackLevelIndex(zones);
   for (const [code, detail] of Object.entries(inspection ?? {})) {
     const zone = zoneByCode.get(code);
     if (!zone || zone.type !== 'bin' || !mapScope.has(code)) continue;
@@ -58,8 +59,8 @@ export function projectOverviewStock(zones: readonly WarehouseZone[], inspection
       previewRemainder: Math.max(0, detail.variants.length - 3),
       table: selectedCode === code ? {
         columns: stockColumns,
-        rows: [{label: 'Total', values: stockValues(detail), tone: quality === 'Phantom' ? 'critical' as const : 'muted' as const}, ...contents(detail.variants).shown.map(v => ({
-          label: variantName(v), values: stockValues(v),
+        rows: [{label: 'Total', summary: true, values: stockValues(detail), tone: quality === 'Phantom' ? 'critical' as const : 'muted' as const}, ...contents(detail.variants).shown.map(v => ({
+          label: variantName(v), variantId: v.lasyncro_variant_id, values: stockValues(v),
           tone: v.on_hand_quantity < 0 || v.available_quantity < 0 ? 'critical' as const : 'muted' as const,
         }))],
       } : undefined,
@@ -68,7 +69,7 @@ export function projectOverviewStock(zones: readonly WarehouseZone[], inspection
         {label: 'Available', value: units(detail.available_quantity)},
         ...(selectedCode === code ? [
           {label: 'Reserved', value: units(detail.reserved_quantity)},
-          ...(quality === 'Confirmed' ? [] : [{label: 'Condition', value: quality, tone: quality === 'Phantom' ? 'critical' as const : 'muted' as const}]),
+          ...(quality === 'Confirmed' ? [] : [quality === 'Phantom' ? {label: 'Stock discrepancy', value: 'Recorded below zero', tone: 'critical' as const} : {label: 'Condition', value: quality, tone: 'muted' as const}]),
           ...contents(detail.variants).note,
           ...(contents(detail.variants).shown.length ? [{label: 'Product', value: 'On hand · Available · Reserved', tone: 'muted' as const}] : []),
           ...contents(detail.variants).shown.map(v => ({label: variantName(v), value: variantCounts(v), tone: v.on_hand_quantity < 0 || v.available_quantity < 0 ? 'critical' as const : 'muted' as const})),
@@ -78,10 +79,20 @@ export function projectOverviewStock(zones: readonly WarehouseZone[], inspection
   }
   for (const zone of zones) {
     if (zone.position_x == null || zone.position_y == null) continue;
-    if (zone.type !== 'shelf' && !(zone.type === 'bin' && zones.some(child => child.parent_location_code === zone.location_code))) continue;
-    const aggregate = parentInventoryInspection(zone.location_code, zones, inspection);
+    if (zone.type !== 'shelf' && zone.type !== 'lane' && !(zone.type === 'bin' && zones.some(child => child.parent_location_code === zone.location_code))) continue;
+    const recorded = parentInventoryInspection(zone.location_code, zones, inspection);
+    // An aisle is a way between locations, and a rack whose levels have codes of their own is only their frame: without a
+    // stock record of its own neither is one more unknown location.
+    const passage = (zone.type === 'lane' || levels.has(zone.location_code)) && !inspection?.[zone.location_code];
+    // The location itself first, then what is recorded, then what is unknown; each in the order people read codes.
+    const aggregate = { ...recorded, locations: recorded.locations.filter(row => !(passage && row.direct)).sort((a, b) =>
+      Number(b.direct) - Number(a.direct) || Number(b.detail != null) - Number(a.detail != null) || a.code.localeCompare(b.code, undefined, { numeric: true })) };
     inspectable.add(zone.location_code);
-    const unknownLocations = aggregate.unknownLocations;
+    const unknownLocations = recorded.unknownLocations - (passage ? 1 : 0);
+    if (aggregate.locations.length === 0) {
+      pulses[zone.location_code] = { title: zone.location_code, qualification: zone.type === 'lane' ? 'Aisle' : 'Rack', rows: [{label: 'Locations', value: 'None assigned'}] };
+      continue;
+    }
     const phantom = aggregate.locations.some(row => row.detail && stockQuality(row.detail) === 'Phantom');
     presentation[zone.location_code] = {state: phantom ? 'critical' : 'neutral', primaryBadge: phantom ? {label: 'Phantom stock'} : null};
     pulses[zone.location_code] = {
@@ -91,14 +102,15 @@ export function projectOverviewStock(zones: readonly WarehouseZone[], inspection
       table: selectedCode === zone.location_code ? {
         columns: stockColumns,
         rows: [
-          {label: unknownLocations ? 'Recorded sum (partial)' : 'Total', values: aggregate.locations.every(row => !row.detail) ? [null, null, null] as [null, null, null] : stockValues(aggregate.total)},
+          {label: unknownLocations ? 'Recorded sum (partial)' : 'Total', summary: true, values: aggregate.locations.every(row => !row.detail) ? [null, null, null] as [null, null, null] : stockValues(aggregate.total)},
           ...aggregate.locations.map(row => ({
             label: row.code,
+            isLocation: true,
             values: row.detail ? stockValues(row.detail) : [null, null, null] as [null, null, null],
             tone: row.detail && stockQuality(row.detail) === 'Phantom' ? 'critical' as const : 'muted' as const,
           })),
           ...contents(aggregate.total.variants).shown.map(v => ({
-            label: variantName(v), values: stockValues(v),
+            label: variantName(v), variantId: v.lasyncro_variant_id, values: stockValues(v),
             tone: v.on_hand_quantity < 0 || v.available_quantity < 0 ? 'critical' as const : 'muted' as const,
           })),
         ],
@@ -133,6 +145,17 @@ export function projectOverviewStock(zones: readonly WarehouseZone[], inspection
       ],
     };
   }
+  // Unknown stock is an answer too: the location can still be inspected, and nothing is claimed about its quantity.
+  for (const zone of zones) {
+    const code = zone.location_code;
+    if (zone.type !== 'bin' || !mapScope.has(code) || pulses[code]) continue;
+    inspectable.add(code);
+    pulses[code] = {
+      title: zone.zone_type ? `${code} · ${zone.zone_type.toUpperCase()}` : code,
+      qualification: inspection === undefined ? 'Stock quantities not loaded' : 'No stock recorded here yet',
+      rows: [{label: 'Stock', value: 'Unknown'}],
+    };
+  }
   const unknownStandaloneLocations = inspection === undefined
     ? null
     : zones.filter(zone =>
@@ -140,6 +163,7 @@ export function projectOverviewStock(zones: readonly WarehouseZone[], inspection
         zone.position_x != null &&
         zone.position_y != null &&
         inspection[zone.location_code] == null &&
+        !levels.has(zone.location_code) &&
         !zones.some(parent =>
           parent.location_code === zone.parent_location_code &&
           (parent.type === 'bin' || parent.type === 'shelf')

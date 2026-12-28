@@ -34,7 +34,8 @@ import { issueTestToken } from '../../unit/helpers/auth';
 
 const app = createApp();
 
-const FLOOR_PLANNING_ROUTE = '/api/v1/floor-planning/layout';
+// Growth+ (PLAN-ACCESS-01): the layout itself is on every plan.
+const FLOOR_PLANNING_ROUTE = '/api/v1/floor-planning/bin/A-1/stats';
 
 let SHOP_ID: number;
 let USER_ID: number;
@@ -93,7 +94,7 @@ function commercialGatePassed(res: request.Response): boolean {
 }
 
 describe('GH-1136 — authoritative commercial downgrade must invalidate a still-valid Growth JWT', () => {
-  it('a pre-downgrade Growth token loses warehouse.floor_planning access the instant the shop is authoritatively downgraded to Starter', async () => {
+  it('a pre-downgrade Growth token loses warehouse.live_map access the instant the shop is authoritatively downgraded to Starter', async () => {
     await seedFt2Shop();
 
     // Authoritative commercial state: growth/active/shopify — established
@@ -125,7 +126,7 @@ describe('GH-1136 — authoritative commercial downgrade must invalidate a still
     // PRECONDITION — the Growth token clears the commercial gate on a
     // Growth-only representative route (same route
     // representative-route-commercial-gate.test.ts uses for
-    // warehouse.floor_planning). Not asserting a domain 200: only that the
+    // warehouse.live_map). Not asserting a domain 200: only that the
     // commercial middleware did not turn it away.
     const before = await request(app)
       .get(FLOOR_PLANNING_ROUTE)
@@ -161,7 +162,7 @@ describe('GH-1136 — authoritative commercial downgrade must invalidate a still
     expect(after.status).toBe(403);
     expect(after.body).toMatchObject({
       error: 'COMMERCIAL_ACCESS_DENIED',
-      capabilityId: 'warehouse.floor_planning',
+      capabilityId: 'warehouse.live_map',
       currentTier: 'starter',
       reason: 'TIER_TOO_LOW',
     });

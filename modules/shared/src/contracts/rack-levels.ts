@@ -149,10 +149,10 @@ export function aggregateRackStock(
 export function rackLevelErrorMessage(failure: unknown): string | null {
   const data = (failure as { response?: { data?: { error?: unknown } } })?.response?.data;
   switch (typeof data?.error === 'string' ? data.error : null) {
-    case 'LOCATION_RACK_LEVEL_CONFLICT': return 'This level already has a location. Refresh the layout and choose another level.';
-    case 'LOCATION_RACK_LEVEL_INVALID': return 'This level is not available on this rack. Check the rack’s Levels and try again.';
-    case 'LOCATION_RACK_LEVEL_IN_USE': return 'Addressable levels use these rack levels. Remove or move their stock and locations first.';
-    case 'LOCATION_RACK_LEVEL_STOCKED': return 'This level holds stock or open work, so it cannot move. Nothing was changed.';
+    case 'LOCATION_RACK_LEVEL_CONFLICT': return 'This shelf already has a location. Refresh the layout and choose another shelf.';
+    case 'LOCATION_RACK_LEVEL_INVALID': return 'This shelf is not available on this rack. Check the number of shelves and try again.';
+    case 'LOCATION_RACK_LEVEL_IN_USE': return 'Some of these shelves are tracked. Remove or move their stock and locations first.';
+    case 'LOCATION_RACK_LEVEL_STOCKED': return 'This shelf holds stock or open work, so it cannot move. Nothing was changed.';
     default: return null;
   }
 }

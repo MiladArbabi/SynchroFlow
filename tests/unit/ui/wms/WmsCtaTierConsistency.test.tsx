@@ -37,6 +37,10 @@ const wmsModuleSrc = fs.readFileSync(
   'utf8'
 );
 // L1.3 OD-1: the Reconcile (Count) setup moved verbatim into a shared component.
+const binPickerSrc = fs.readFileSync(
+  path.resolve(__dirname, '../../../../modules/wms/src/ui/components/BinPicker.tsx'),
+  'utf8'
+);
 const countSetupSrc = fs.readFileSync(
   path.resolve(__dirname, '../../../../modules/wms/src/ui/components/CountSetupDialog.tsx'),
   'utf8'
@@ -89,9 +93,9 @@ describe('CONTRACT-WMS-CTA-01 — mutation/workflow CTAs use the Tier-1 token pa
 
   it.each([
     ['Start count', wmsModuleSrc],
-    ['Continue', wmsModuleSrc],
+    ['Resume count', wmsModuleSrc],
   ])('%s (counting-task card) references WMS_TIER1_ACTION_SX at its call site', (label, src) => {
-    const block = ctaBlock(src, label === 'Continue' ? "'Continue'" : "'Start count'");
+    const block = ctaBlock(src, label === 'Resume count' ? "'Resume count'" : "'Start count'");
     expect(block).toMatch(/WMS_TIER1_ACTION_SX/);
   });
 });
@@ -138,11 +142,11 @@ describe('CONTRACT-WMS-CTA-03 — secondary controls stay non-Tier-1', () => {
     expect(block).not.toMatch(/wmsTier2SelectionSx/);
   });
 
-  it('"Select all suggested bins" (CountSetupDialog) keeps its existing ghost treatment', () => {
-    const block = ctaBlock(countSetupSrc, 'Select all suggested bins');
-    expect(block).toMatch(/var\(--rule\)/);
-    expect(block).toMatch(/var\(--ink\)/);
-    expect(block).not.toMatch(/var\(--accent\)/);
+  it('"Select all" (BinPicker, used by CountSetupDialog) stays a secondary action', () => {
+    expect(countSetupSrc).toMatch(/<BinPicker\b/);
+    const select = binPickerSrc.slice(0, binPickerSrc.indexOf('`Select all ${')).lastIndexOf('<ActionButton');
+    const block = binPickerSrc.slice(select, binPickerSrc.indexOf('</ActionButton>', select));
+    expect(block).toMatch(/tone="secondary"/);
     expect(block).not.toMatch(/WMS_TIER1_ACTION_SX/);
   });
 

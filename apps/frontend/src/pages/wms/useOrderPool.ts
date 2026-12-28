@@ -74,7 +74,8 @@ export type SkippedReleaseOrderReason =
   | 'blocked'
   | 'already_batched'
   | 'status_changed'
-  | 'not_in_pool';
+  | 'not_in_pool'
+  | 'order_limit';
 
 export interface SkippedReleaseOrder {
   order_id: string;
@@ -104,6 +105,8 @@ export interface ReleaseBatchResult {
   total_units: number;
   skipped_orders: SkippedReleaseOrder[];
   newly_blocked_orders: NewlyBlockedOrder[];
+  /** Basic's monthly orders after this release; null when the plan has no limit. */
+  order_limit?: { limit: number; remaining: number; not_started_count: number } | null;
 }
 
 /**

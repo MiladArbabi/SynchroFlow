@@ -109,8 +109,18 @@ function renderAs(role: 'owner' | 'admin' | 'operator', wms: Record<string, unkn
   );
 }
 
-const STAGES = ['Receive', 'Put away', 'Pick', 'Pack', 'Ship'] as const;
-const stageRegion = (name: string) => screen.getByRole('region', { name: new RegExp(`^${name}$`, 'i') });
+const STAGES = ['Receive', 'Stow', 'Pick', 'Pack', 'Ship'] as const;
+/**
+ * OPS-UX-01: the stage board became stage filters over three columns. A stage's
+ * work is what the columns show once that filter is pressed.
+ */
+const columns = () => screen.getByRole('region', { name: 'Needs attention' }).parentElement as HTMLElement;
+const stageFilter = (name: string) => within(screen.getByRole('group', { name: 'Filter by stage' }))
+  .getByRole('button', { name: new RegExp(`^${name}\\b`) });
+function stageRegion(name: string) {
+  if (stageFilter(name).getAttribute('aria-pressed') !== 'true') fireEvent.click(stageFilter(name));
+  return columns();
+}
 const scanner = () => screen.getByPlaceholderText(/scan an item or invoice barcode/i);
 // Pack × Scan & Act integration: the management inventory-maintenance entry is
 // Free Scan (its launcher holds Reconcile Inventory); due Count work is the
@@ -119,46 +129,20 @@ const freeScan = () => screen.getByRole('button', { name: /^free scan$/i });
 // S8.1: owners/admins use the canonical global (topnav) Free Scan entry; the
 // Warehouse header renders no second, local trigger for them.
 const localFreeScans = () => screen.queryAllByRole('button', { name: /^free scan$/i });
-const countTasksControl = () => screen.queryByRole('button', { name: /^count tasks \(\d+\)$/i });
-const header = () => screen.getByRole('region', { name: /^warehouse$/i });
-const board = () => screen.getByRole('region', { name: /^(warehouse )?pipeline$/i });
-function isScrollContainer(node: Element) {
-  const style = getComputedStyle(node);
-  return /auto|scroll/.test(`${style.overflowX} ${style.overflowY} ${style.overflow}`);
-}
-function trackCount(columns: string) {
-  const repeat = /^repeat\((\d+),/.exec(columns.trim());
-  if (repeat) return Number(repeat[1]);
-  return columns.trim() ? columns.trim().split(/\s+(?![^(]*\))/).length : 0;
-}
-
+const newCount = () => screen.queryByRole('button', { name: 'New count' });
+const header = () => screen.getByRole('region', { name: 'Operations' });
 beforeEach(() => { jest.clearAllMocks(); });
 
-describe('fixture sanity — existing canonical stage grain (owned by lifecycle-IA)', () => {
-  it('stage seams already report the fixture grain the summary must add up', () => {
-    renderAs('owner');
-    expect(stageRegion('Receive')).toHaveAccessibleDescription(/\b2 receive jobs\b/i);
-    expect(stageRegion('Put away')).toHaveAccessibleDescription(/\b0 put-away tasks\b/i);
-    expect(stageRegion('Pick')).toHaveAccessibleDescription(/\b3 pick batches\b/i);
-    expect(stageRegion('Pack')).toHaveAccessibleDescription(/\b2 pack batches\b/i);
-    expect(stageRegion('Ship')).not.toHaveAccessibleDescription(/\d/);
-    // jsdom resolves non-responsive emotion sx, so structural style checks below are evaluable.
-    expect(getComputedStyle(stageRegion('Ship').parentElement as Element).display).toMatch(/grid|flex/);
-  });
-});
-
 describe('A — compact Owner header composition', () => {
-  it.each(['owner', 'admin'] as const)('%s: one Warehouse header holds the heading, Quick Scan, Listening state and Count tasks; Free Scan is the global entry', (role) => {
+  it.each(['owner', 'admin'] as const)('%s: one Operations header holds the heading, Quick Scan, Ready to scan state and New count; Free Scan is the global entry', (role) => {
     renderAs(role);
     const composition = header();
-    expect(within(composition).getByRole('heading', { name: /^warehouse$/i })).toBeInTheDocument();
+    expect(within(composition).getByRole('heading', { name: 'Operations' })).toBeInTheDocument();
     expect(composition).toContainElement(scanner());
-    expect(within(composition).getByText(/^listening$/i)).toBeInTheDocument();
+    expect(within(composition).getByText(/^ready to scan$/i)).toBeInTheDocument();
     expect(localFreeScans()).toHaveLength(0);
-    expect(composition).toContainElement(countTasksControl());
-    for (const name of STAGES) {
-      expect(stageRegion(name).contains(countTasksControl())).toBe(false);
-    }
+    expect(composition).toContainElement(newCount());
+    expect(columns().contains(newCount())).toBe(false);
   });
 
   it('default Owner overview has no Warehouse control shell and no Inventory checks dropdown', () => {
@@ -168,50 +152,13 @@ describe('A — compact Owner header composition', () => {
   });
 });
 
-describe('B — operational summary', () => {
-  it('states open lifecycle work and active stages from the stage grain, excluding Ship and inventory checks', () => {
-    renderAs('owner');
-    const composition = header();
-    expect(composition).toHaveAccessibleDescription(new RegExp(`\\b${EXPECTED_TOTAL}\\b`));
-    expect(composition).toHaveAccessibleDescription(new RegExp(`\\b${EXPECTED_ACTIVE_STAGES} stages\\b`, 'i'));
-    expect(composition).not.toHaveAccessibleDescription(/\b(9|11)\b/);
-    expect(composition).not.toHaveAccessibleDescription(/\b[45] stages\b/i);
-  });
-});
-
-describe('C — inventory maintenance stays outside the lifecycle and is due-aware', () => {
-  it('0 due: no Count tasks control, no local Free Scan (global entry), and render creates no count task', () => {
+describe('C — creating a count is always offered to management and is never automatic', () => {
+  it('with no counts: New count is offered, no local Free Scan (global entry), and render creates no count task', () => {
     renderAs('owner', ownerWms({ recountTasks: [] }));
-    expect(countTasksControl()).not.toBeInTheDocument();
+    expect(newCount()).toBeEnabled();
     expect(localFreeScans()).toHaveLength(0);
     expect(axiosInstance.post).not.toHaveBeenCalled();
     expect(axiosInstance.patch).not.toHaveBeenCalled();
-  });
-
-  it('>0 due: exposes the canonical open count-task total', () => {
-    renderAs('owner');
-    expect(countTasksControl()).toHaveAccessibleName(`Count tasks (${OPEN_COUNT_TASKS})`);
-  });
-});
-
-describe('D — one pipeline board', () => {
-  it.each(['owner', 'admin'] as const)('%s: one board whose direct children are exactly the five stages in order', (role) => {
-    renderAs(role);
-    const pipeline = board();
-    expect(screen.getAllByRole('region', { name: /^(warehouse )?pipeline$/i })).toHaveLength(1);
-    expect(Array.from(pipeline.children)).toEqual(STAGES.map(stageRegion));
-  });
-});
-
-describe('E — responsive structure: the board, not a stage, owns overflow', () => {
-  // PARITY-04: the base desktop board is not a scroll container; only the
-  // narrower responsive breakpoint may own horizontal overflow (see Q).
-  it('base desktop board is not a scroll container, has one five-track definition; stages never scroll', () => {
-    renderAs('owner');
-    const pipeline = board();
-    expect(isScrollContainer(pipeline)).toBe(false);
-    expect(trackCount(getComputedStyle(pipeline).gridTemplateColumns)).toBe(STAGES.length);
-    for (const name of STAGES) expect(isScrollContainer(stageRegion(name))).toBe(false);
   });
 });
 
@@ -220,7 +167,8 @@ describe('F — operator non-regression control', () => {
     renderAs('operator');
     expect(screen.getByRole('region', { name: /^current work$/i })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: /^up next$/i })).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: /^warehouse$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Operations' })).not.toBeInTheDocument();
+    expect(newCount()).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^reconcile inventory$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^inventory checks\b/i })).not.toBeInTheDocument();
     // S8.1: operators keep their local Free Scan entry, at the 44px control height.
@@ -240,12 +188,12 @@ function isVisuallyHidden(node: HTMLElement) {
 }
 
 describe('B — management Quick Scan is one compact 44px control', () => {
-  it.each(['owner', 'admin'] as const)('%s: header holds one Quick Scan group with the textbox and Listening, no visible label or helper', (role) => {
+  it.each(['owner', 'admin'] as const)('%s: header holds one Quick Scan group with the textbox and Ready to scan, no visible label or helper', (role) => {
     renderAs(role);
     const composition = header();
     const group = within(composition).getByRole('group', { name: /^quick scan$/i });
     expect(group).toContainElement(scanner());
-    expect(within(group).getByText(/^listening$/i)).toBeInTheDocument();
+    expect(within(group).getByText(/^ready to scan$/i)).toBeInTheDocument();
     expect(scanner()).toHaveAccessibleName(/quick scan/i);
     expect(scanner()).toHaveAttribute('placeholder', 'Scan an item or invoice barcode');
     for (const label of within(composition).queryAllByText(/^quick scan$/i)) expect(isVisuallyHidden(label)).toBe(true);
@@ -263,41 +211,21 @@ describe('B — management Quick Scan is one compact 44px control', () => {
   });
 });
 
-describe('C — pipeline surface hierarchy', () => {
-  it('stages are canvas surfaces on one board; every rendered work card is a raised surface', () => {
+describe('C — workspace surface hierarchy', () => {
+  it('the three columns are canvas surfaces; every rendered work card is a raised surface', () => {
     renderAs('owner');
-    expect(screen.getAllByRole('region', { name: /^(warehouse )?pipeline$/i })).toHaveLength(1);
-    for (const name of STAGES) expect(stageRegion(name)).toHaveAttribute('data-surface', 'canvas');
-    const articles = STAGES.flatMap((name) => within(stageRegion(name)).queryAllByRole('article'));
-    expect(articles.length).toBeGreaterThan(0);
-    for (const article of articles) expect(article).toHaveAttribute('data-surface', 'raised');
-    const receiveCard = within(stageRegion('Receive')).getByText('Supplier oa-rcv-own').closest('[data-surface="raised"]');
-    expect(receiveCard).not.toBeNull();
-    expect(stageRegion('Receive').contains(receiveCard)).toBe(true);
-  });
-
-  it('operator control: no pipeline board in the operator shell', () => {
-    renderAs('operator');
-    expect(screen.queryByRole('region', { name: /^(warehouse )?pipeline$/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('region', { name: /^current work$/i })).toBeInTheDocument();
-  });
-});
-
-describe('D — stage header: uppercase stage name opposite a dominant 32px count', () => {
-  it('each stage header row pairs the uppercase name with its count; 0 is kept; Ship is "—"', () => {
-    renderAs('owner');
-    const expected: Record<(typeof STAGES)[number], string> = { Receive: '2', 'Put away': '0', Pick: '3', Pack: '2', Ship: '—' };
-    for (const name of STAGES) {
-      const region = stageRegion(name);
-      const heading = within(region).getByRole('heading', { name: new RegExp(`^${name}$`, 'i') });
-      expect(getComputedStyle(heading).textTransform).toBe('uppercase');
-      const row = heading.parentElement as HTMLElement;
-      const count = within(row).getByText(expected[name], { exact: true });
-      expect(count.parentElement).toBe(row);
-      expect(followsInDocumentOrder(heading, count)).toBe(true);
-      expect(getComputedStyle(count).fontSize).toBe('32px');
+    for (const name of ['Needs attention', 'In progress', 'Ready to start']) {
+      expect(screen.getByRole('region', { name })).toHaveAttribute('data-surface', 'canvas');
     }
-    expect(stageRegion('Ship')).not.toHaveAccessibleDescription(/\d/);
+    const articles = within(columns()).getAllByRole('article');
+    for (const article of articles) expect(article).toHaveAttribute('data-surface', 'raised');
+  });
+
+  it('operator control: no stage filters or columns in the operator shell', () => {
+    renderAs('operator');
+    expect(screen.queryByRole('group', { name: 'Filter by stage' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Needs attention' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /^current work$/i })).toBeInTheDocument();
   });
 });
 
@@ -333,7 +261,7 @@ describe('E — current-user active work emphasis (canonical custody predicates 
   it('own started Receive, own claimed Stow and own picking work are current; Pack ownership is order-scoped', () => {
     renderAs('owner', emphasisWms());
     expect(card('Receive', 'Supplier em-rcv-started')).not.toBeNull();
-    expect(card('Put away', 'Claimed stow widget')).not.toBeNull();
+    expect(card('Stow', 'Claimed stow widget')).not.toBeNull();
     expect(batchArticle('Pick', 'mypick')).toHaveAttribute('data-emphasis', 'current');
     expect(batchArticle('Pack', 'mypack')).not.toHaveAttribute('data-emphasis', 'current');
   });
@@ -342,12 +270,12 @@ describe('E — current-user active work emphasis (canonical custody predicates 
     renderAs('owner', emphasisWms());
     // Fixture sanity: every "current" candidate is rendered in its lifecycle home.
     expect(within(stageRegion('Receive')).getByText('Supplier em-rcv-started')).toBeInTheDocument();
-    expect(within(stageRegion('Put away')).getByText('Claimed stow widget')).toBeInTheDocument();
+    expect(within(stageRegion('Stow')).getByText('Claimed stow widget')).toBeInTheDocument();
     expect(batchArticle('Pick', 'mypick')).toBeInTheDocument();
     expect(batchArticle('Pack', 'mypack')).toBeInTheDocument();
     expect(card('Receive', 'Supplier em-rcv-assigned')).toBeNull();
     expect(card('Receive', 'Supplier em-rcv-other')).toBeNull();
-    expect(card('Put away', 'Assigned stow widget')).toBeNull();
+    expect(card('Stow', 'Assigned stow widget')).toBeNull();
     for (const [stage, prefix] of [['Pick', 'pend3a'], ['Pick', 'otpick'], ['Pack', 'ready3a'], ['Pack', 'otpack']] as const) {
       expect(batchArticle(stage, prefix)).not.toHaveAttribute('data-emphasis', 'current');
     }
@@ -368,8 +296,7 @@ const NORDIC = {
   ...receiveJob('em-nordic', 3), supplier_name: 'Nordic Textile Works', po_number: 1005,
   total_variants: 3, total_units: 180, status: 'in_progress', started_at: '2026-10-07T08:00:00Z',
 };
-const raisedCards = () => STAGES.flatMap((name) =>
-  Array.from(stageRegion(name).querySelectorAll<HTMLElement>('[data-surface="raised"]')));
+const raisedCards = () => Array.from(columns().querySelectorAll<HTMLElement>('[data-surface="raised"]'));
 const isActionButton = (button: HTMLElement) => !/options/i.test(button.getAttribute('aria-label') ?? '');
 const pxValue = (value: string) => Number.parseFloat(value);
 let lastPath = '';
@@ -390,7 +317,7 @@ describe('F — compact work-card content', () => {
 });
 
 describe('G — safe compact work-card layout family', () => {
-  it('every management work card is a compact-work / overview-work flex column with content before a bottom action region', () => {
+  it('every management work card is a compact-work / overview-work flex row with content before an action region', () => {
     renderAs('owner', ownerWms({ openReceiveJobs: [NORDIC, receiveJob('oa-rcv-other', 9)] }));
     const cards = raisedCards();
     expect(cards.length).toBeGreaterThan(3);
@@ -399,7 +326,8 @@ describe('G — safe compact work-card layout family', () => {
       expect(card).toHaveAttribute('data-size', 'overview-work');
       const style = getComputedStyle(card);
       expect(style.display).toBe('flex');
-      expect(style.flexDirection).toBe('column');
+      expect(style.flexDirection).toBe('row');
+      expect(style.flexWrap).toBe('wrap');
       expect(style.minWidth).toMatch(/^0(px)?$/);
       for (const action of within(card).queryAllByRole('button').filter(isActionButton)) {
         expect(card.children.length).toBeGreaterThan(1);
@@ -411,7 +339,7 @@ describe('G — safe compact work-card layout family', () => {
 });
 
 describe('H — scan balance', () => {
-  it('44px scanner is width-capped, Listening never grows or shrinks, header controls match at 44px', () => {
+  it('44px scanner is width-capped, Ready to scan never grows or shrinks, header controls match at 44px', () => {
     renderAs('owner');
     const group = within(header()).getByRole('group', { name: /^quick scan$/i });
     const style = getComputedStyle(group);
@@ -419,63 +347,32 @@ describe('H — scan balance', () => {
     expect(style.maxWidth).toMatch(/px$/);
     expect(pxValue(style.maxWidth)).toBeGreaterThanOrEqual(400);
     expect(pxValue(style.maxWidth)).toBeLessThanOrEqual(520);
-    const pill = within(group).getByText(/^listening$/i).parentElement as HTMLElement;
+    const pill = within(group).getByText(/^ready to scan$/i).parentElement as HTMLElement;
     expect(['', '0']).toContain(getComputedStyle(pill).flexGrow);
     expect(getComputedStyle(pill).flexShrink).toBe('0');
     expect(localFreeScans()).toHaveLength(0);
-    expect(getComputedStyle(countTasksControl() as HTMLElement).minHeight).toBe('44px');
+    expect(getComputedStyle(newCount() as HTMLElement).minHeight).toBe('44px');
   });
 });
 
 describe('I — Ship carrier-setup orientation (structural, status-neutral, no execution)', () => {
-  it('Ship offers one contextual Configure carriers setup action to /settings/carriers, with no count, work, carrier-status claim or execution', () => {
+  it('the Ship filter offers one Configure carriers action to /settings/carriers, says Ship is not tracked, and shows no count, work or carrier-status claim', () => {
     lastPath = '';
     renderAs('owner', ownerWms(), <PathProbe />);
-    const ship = stageRegion('Ship');
-    expect(within(ship).getByText('—')).toBeInTheDocument();
-    expect(within(ship).getByText('Carrier setup')).toBeInTheDocument();
-    expect(within(ship).getByText('Packed orders queue here for label and handoff.')).toBeInTheDocument();
-    // Operations has no canonical carrier status: no connected/not-connected claim.
+    const ship = stageRegion('Ship').parentElement as HTMLElement;
+    expect(stageFilter('Ship')).toHaveTextContent('—');
+    expect(stageFilter('Ship')).not.toHaveTextContent(/\d|nothing/i);
+    // "Nothing in progress" would claim zero shipping work; Ship is not tracked here.
+    expect(columns()).not.toHaveTextContent(/nothing/i);
+    for (const name of ['Needs attention', 'In progress', 'Ready to start']) {
+      expect(screen.getByRole('region', { name })).toHaveAccessibleDescription('Not tracked here yet');
+    }
     expect(within(ship).queryByText(/no carrier connected|carrier connected/i)).not.toBeInTheDocument();
-    expect(ship).not.toHaveAccessibleDescription(/\d/);
     expect(within(ship).queryAllByRole('article')).toHaveLength(0);
-    const actions = [...within(ship).queryAllByRole('button'), ...within(ship).queryAllByRole('link')];
-    expect(actions).toHaveLength(1);
-    expect(actions[0]).toHaveAccessibleName(/^configure carriers/i);
-    fireEvent.click(actions[0]);
+    fireEvent.click(within(ship).getByRole('button', { name: /^configure carriers/i }));
     expect(lastPath).toBe('/settings/carriers');
     expect(axiosInstance.post).not.toHaveBeenCalled();
     expect(axiosInstance.patch).not.toHaveBeenCalled();
-  });
-});
-
-describe('J — scroll ownership', () => {
-  // PARITY-04: base board overflowX is not auto/scroll; the narrower
-  // responsive breakpoint may own horizontal scrolling (see Q).
-  it('desktop board is five minmax(0,1fr) tracks with no base horizontal overflow; nothing scrolls inside it', () => {
-    renderAs('owner');
-    const pipeline = board();
-    const style = getComputedStyle(pipeline);
-    expect(style.gridTemplateColumns).toBe('repeat(5, minmax(0, 1fr))');
-    expect(style.overflowX).not.toMatch(/auto|scroll/);
-    expect(style.overflowY).not.toMatch(/auto|scroll/);
-    for (const node of Array.from(pipeline.querySelectorAll('*'))) expect(isScrollContainer(node)).toBe(false);
-  });
-});
-
-describe('K — finite pipeline board edge', () => {
-  it('the board alone owns the outer boundary and bottom radius; stages carry no lower shell of their own', () => {
-    renderAs('owner');
-    const pipeline = getComputedStyle(board());
-    expect(pipeline.borderBottomStyle).toBe('solid');
-    expect(pipeline.borderBottomLeftRadius).toBe('12px');
-    expect(pipeline.borderBottomRightRadius).toBe('12px');
-    for (const name of STAGES) {
-      const stage = getComputedStyle(stageRegion(name));
-      expect(['', 'none']).toContain(stage.borderBottomStyle);
-      expect(['', '0', '0px']).toContain(stage.borderBottomLeftRadius);
-      expect(['', '0', '0px']).toContain(stage.borderBottomRightRadius);
-    }
   });
 });
 
@@ -524,14 +421,14 @@ describe('L — active progress vs fresh work', () => {
   it('ongoing Pick and Put away expose persisted completion as one active progress anatomy', () => {
     renderAs('owner', progressWms());
     expectActive(article('Pick', 'acpick'), 2, 5, 'picked');
-    expectActive(cardOf('Put away', 'Active stow widget'), 1, 4, 'put away');
+    expectActive(cardOf('Stow', 'Active stow widget'), 1, 4, 'stowed');
   });
 
   it('fresh, ready and Receive work show no progress rail and no fabricated 0/N or percentage', () => {
     renderAs('owner', progressWms());
     expectFresh(article('Pick', 'frpend'));
     expectFresh(article('Pack', 'frready'));
-    expectFresh(cardOf('Put away', 'Fresh stow widget'));
+    expectFresh(cardOf('Stow', 'Fresh stow widget'));
     const started = cardOf('Receive', 'Nordic Textile Works');
     expectFresh(started);
     expect(started).not.toHaveTextContent(/\b\d+ of \d+\b|%/);
@@ -567,7 +464,7 @@ describe('M — state-aware work-card height (fresh vs ongoing)', () => {
   const batchCard = (stage: string, prefix: string) =>
     within(stageRegion(stage)).getByRole('article', { name: `Batch ${id(prefix).slice(0, 8).toUpperCase()}` });
   const stowCard = (text: string) =>
-    within(stageRegion('Put away')).getByText(text).closest('[data-surface="raised"]') as HTMLElement;
+    within(stageRegion('Stow')).getByText(text).closest('[data-surface="raised"]') as HTMLElement;
 
   function expectFresh(card: HTMLElement) {
     expect(card).toHaveAttribute('data-work-state', 'fresh');
@@ -677,7 +574,7 @@ describe('N — Receive overview card consistency', () => {
 describe('O — overview task CTA parity', () => {
   it('Receive, Put away, Pick and Pack task CTAs share a wrapping 36px-minimum family beneath card content and progress', () => {
     renderAs('owner', ownerWms({
-      openReceiveJobs: [NORDIC],
+      openReceiveJobs: [NORDIC], recountTasks: [],
       data: { batches: [
         batch('ctapend', 'pending'),
         batch('ctapick', 'picking', { picked_by: 3, units_picked: 2 }),
@@ -691,13 +588,13 @@ describe('O — overview task CTA parity', () => {
           status: 'in_progress', trigger: 'receive', assigned_operator_id: 3, claimed_by: 3, sku: 'CTA-2', product_title: 'Ongoing CTA stow' },
       ],
     }));
-    const receiveCta = within(stageRegion('Receive')).getByRole('button', { name: 'Resume receive →' });
-    const freshStow = within(stageRegion('Put away')).getByRole('button', { name: 'Start stow →' });
-    const ongoingStow = within(stageRegion('Put away')).getByRole('button', { name: 'Resume stow →' });
-    const freshPick = within(stageRegion('Pick')).getByRole('button', { name: 'Start picking →' });
-    const ongoingPick = within(stageRegion('Pick')).getByRole('button', { name: 'Continue picking →' });
-    const freshPack = within(stageRegion('Pack')).getByRole('button', { name: 'Start packing →' });
-    const ongoingPack = within(stageRegion('Pack')).getByRole('button', { name: 'Choose Pack order →' });
+    const receiveCta = within(columns()).getByRole('button', { name: 'Resume receive →' });
+    const freshStow = within(columns()).getByRole('button', { name: 'Start stow →' });
+    const ongoingStow = within(columns()).getByRole('button', { name: 'Resume stow →' });
+    const freshPick = within(columns()).getByRole('button', { name: 'Start picking →' });
+    const ongoingPick = within(columns()).getByRole('button', { name: 'Resume picking →' });
+    const freshPack = within(columns()).getByRole('button', { name: 'Start packing →' });
+    const ongoingPack = within(columns()).getByRole('button', { name: 'Choose Pack order →' });
     const taskCtas = [receiveCta, freshStow, ongoingStow, freshPick, ongoingPick, freshPack, ongoingPack];
 
     function dimensions(cta: HTMLElement) {
@@ -752,7 +649,7 @@ describe('O — overview task CTA parity', () => {
 describe('P — task CTA hierarchy by lifecycle state', () => {
   it('ongoing/resume/continue CTAs are primary; fresh/start CTAs are secondary; all keep the shared action size', () => {
     renderAs('owner', ownerWms({
-      openReceiveJobs: [NORDIC],
+      openReceiveJobs: [NORDIC], recountTasks: [],
       data: { batches: [
         batch('hipend', 'pending'),
         batch('hipick', 'picking', { picked_by: 3, units_picked: 2 }),
@@ -766,16 +663,16 @@ describe('P — task CTA hierarchy by lifecycle state', () => {
           status: 'in_progress', trigger: 'receive', assigned_operator_id: 3, claimed_by: 3, sku: 'HI-2', product_title: 'Ongoing hierarchy stow' },
       ],
     }));
-    const cta = (stage: string, name: string) => within(stageRegion(stage)).getByRole('button', { name });
+    const cta = (_stage: string, name: string) => within(columns()).getByRole('button', { name });
     const ongoing = [
-      cta('Receive', 'Resume receive →'), cta('Pick', 'Continue picking →'),
-      cta('Put away', 'Resume stow →'),
+      cta('Receive', 'Resume receive →'), cta('Pick', 'Resume picking →'),
+      cta('Stow', 'Resume stow →'),
     ];
     const fresh = [
       cta('Pick', 'Start picking →'),
       cta('Pack', 'Start packing →'),
       cta('Pack', 'Choose Pack order →'),
-      cta('Put away', 'Start stow →'),
+      cta('Stow', 'Start stow →'),
     ];
     for (const button of ongoing) {
       expect(button).toHaveAttribute('data-size', 'overview-work-action');
@@ -786,122 +683,7 @@ describe('P — task CTA hierarchy by lifecycle state', () => {
       expect(button).toHaveAttribute('data-emphasis', 'secondary');
     }
     // Ship's structural setup action is outside the task-CTA hierarchy.
-    const configure = within(stageRegion('Ship')).getByRole('button', { name: /^configure carriers/i });
+    const configure = within(stageRegion('Ship').parentElement as HTMLElement).getByRole('button', { name: /^configure carriers/i });
     expect(configure).not.toHaveAttribute('data-size', 'overview-work-action');
-  });
-});
-
-// jsdom does not evaluate @media, so computed style is the base (desktop)
-// layout; the responsive rules are read from the emotion CSSOM by class.
-function boardRules(node: Element) {
-  const classes = Array.from(node.classList).map((c) => `.${c}`);
-  const base: CSSStyleDeclaration[] = [];
-  const media: { condition: string; style: CSSStyleDeclaration }[] = [];
-  const matches = (rule: CSSStyleRule) => classes.some((c) => rule.selectorText.split(',').map((s) => s.trim()).includes(c));
-  for (const sheet of Array.from(document.styleSheets)) {
-    for (const rule of Array.from(sheet.cssRules)) {
-      if (rule instanceof CSSStyleRule && matches(rule)) base.push(rule.style);
-      if (rule instanceof CSSMediaRule) {
-        for (const inner of Array.from(rule.cssRules)) {
-          if (inner instanceof CSSStyleRule && matches(inner)) media.push({ condition: rule.media.mediaText, style: inner.style });
-        }
-      }
-    }
-  }
-  return { base, media };
-}
-
-describe('Q — board overflow and containment contract (structural only)', () => {
-  it('base board is five minmax(0,1fr) tracks with no min-width track and no horizontal scroll; overflow only at the narrower breakpoint', () => {
-    renderAs('owner');
-    const pipeline = board();
-    const style = getComputedStyle(pipeline);
-    expect(style.gridTemplateColumns).toBe('repeat(5, minmax(0, 1fr))');
-    expect(style.gridTemplateColumns).not.toMatch(/minmax\(\s*\d+px/);
-    // Base (desktop) layout does not require horizontal scrolling.
-    expect(style.overflowX).not.toMatch(/auto|scroll/);
-    expect(style.overflow).not.toMatch(/auto|scroll/);
-
-    const { base, media } = boardRules(pipeline);
-    expect(base.length).toBeGreaterThan(0);
-    for (const rule of base) {
-      expect(rule.getPropertyValue('grid-template-columns')).not.toMatch(/minmax\(\s*\d+px/);
-      expect(rule.getPropertyValue('overflow-x')).not.toMatch(/auto|scroll/);
-    }
-    // Horizontal overflow (and min-width tracks) exist only inside the
-    // existing narrower max-width breakpoint.
-    const narrow = media.filter(({ condition }) => /max-width/.test(condition));
-    expect(narrow.some(({ style: s }) => /auto|scroll/.test(s.getPropertyValue('overflow-x')))).toBe(true);
-    for (const { condition, style: s } of media) {
-      if (/auto|scroll/.test(s.getPropertyValue('overflow-x'))) expect(condition).toMatch(/max-width/);
-    }
-  });
-
-  it('board and management retain content height; page owns vertical scrolling and stages never scroll', () => {
-    renderAs('owner');
-    const pipeline = board();
-    const column = pipeline.parentElement as HTMLElement;
-    expect(getComputedStyle(column).display).toBe('flex');
-    expect(getComputedStyle(column).flexDirection).toBe('column');
-    for (const node of [pipeline, column]) {
-      const style = getComputedStyle(node);
-      expect(style.flexShrink).toBe('0');
-      expect(style.flexBasis).toBe('auto');
-    }
-    // Intrinsic height protects the narrow horizontal scroller from clipping work.
-    expect(getComputedStyle(pipeline).minHeight).toBe('min-content');
-    expect(getComputedStyle(column).minHeight).toBe('auto');
-    const root = column.parentElement as HTMLElement;
-    expect(getComputedStyle(root).height).toBe('auto');
-    expect(getComputedStyle(root).overflowY).toBe('visible');
-    for (const { style } of boardRules(pipeline).media) {
-      expect(style.getPropertyValue('height')).toBe('');
-      expect(style.getPropertyValue('max-height')).toBe('');
-      expect(style.getPropertyValue('min-height')).not.toBe('0');
-      expect(style.getPropertyValue('flex-shrink')).not.toBe('1');
-    }
-    for (const name of STAGES) {
-      const stage = stageRegion(name);
-      expect(isScrollContainer(stage)).toBe(false);
-      for (const node of Array.from(stage.querySelectorAll('*'))) expect(isScrollContainer(node)).toBe(false);
-    }
-  });
-});
-
-describe('R — Ship carrier setup is a centered empty state', () => {
-  it('structural Ship renders one centered empty-state group with heading, description and Configure carriers', () => {
-    lastPath = '';
-    renderAs('owner', ownerWms(), <PathProbe />);
-    const ship = stageRegion('Ship');
-    expect(within(ship).getByText('—')).toBeInTheDocument();
-    expect(within(ship).queryAllByRole('article')).toHaveLength(0);
-
-    const groups = ship.querySelectorAll<HTMLElement>('[data-layout="ship-empty-state"]');
-    expect(groups).toHaveLength(1);
-    const group = groups[0];
-    expect(group).toContainElement(within(ship).getByText('Carrier setup'));
-    expect(group).toContainElement(within(ship).getByText('Packed orders queue here for label and handoff.'));
-    const configure = within(group).getByRole('button', { name: /^configure carriers/i });
-
-    const style = getComputedStyle(group);
-    expect(style.textAlign).toBe('center');
-    // Fills the available Ship-stage body space.
-    const parent = getComputedStyle(group.parentElement as HTMLElement);
-    const growsInFlex = parent.display === 'flex' && parent.flexDirection === 'column' && Number(style.flexGrow) >= 1;
-    expect(growsInFlex || style.height === '100%').toBe(true);
-    // Vertically and horizontally centered (flex column or grid).
-    if (style.display === 'flex') {
-      expect(style.flexDirection).toBe('column');
-      expect(style.justifyContent).toBe('center');
-      expect(style.alignItems).toBe('center');
-    } else {
-      expect(style.display).toBe('grid');
-      expect([style.alignContent, style.placeContent.split(' ')[0]]).toContain('center');
-      expect([style.justifyItems, style.placeItems.split(' ').pop()]).toContain('center');
-    }
-
-    fireEvent.click(configure);
-    expect(lastPath).toBe('/settings/carriers');
-    expect(axiosInstance.post).not.toHaveBeenCalled();
   });
 });

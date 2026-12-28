@@ -34,8 +34,9 @@ function superviseWorker(name: string, start: () => unknown): void {
 
 async function startWorkersInternal(): Promise<void> {
   // worker-entry owns the combined outbox loop. HTTP app processes must own
-  // only Shopify delivery and webhook-registration recovery, leaving historical
-  // generic/billing rows untouched.
+  // only Shopify delivery, webhook-registration recovery and billing overage
+  // delivery, leaving historical generic rows untouched. Billing sends nothing
+  // without BILLING_OVERAGE_CHARGE_START_AT and refuses events recorded before it.
   if (process.env.WORKER_RUNTIME !== 'true') {
     const dispatcher = await import('../workers/domain-event-outbox.dispatcher.js');
     if (stopRequested) return;
@@ -47,6 +48,7 @@ async function startWorkersInternal(): Promise<void> {
         drain = Promise.all([
           dispatcher.stopShopifySyncIntentDispatcher(),
           dispatcher.stopShopifyWebhookRecoveryDispatcher(),
+          dispatcher.stopBillingOverageDispatcher(),
         ]).then(() => undefined);
       }
       return drain;
@@ -54,6 +56,7 @@ async function startWorkersInternal(): Promise<void> {
     workerStopFns.push(stopShopifySyncDispatcher);
     superviseWorker('shopify-sync-dispatch', () => dispatcher.startShopifySyncIntentDispatcher());
     superviseWorker('shopify-webhook-recovery', () => dispatcher.startShopifyWebhookRecoveryDispatcher());
+    superviseWorker('billing-overage-dispatch', () => dispatcher.startBillingOverageDispatcher());
   }
 
   // start api worker

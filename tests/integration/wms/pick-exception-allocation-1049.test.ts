@@ -204,7 +204,8 @@ function report(
   a = f.B,
   type = 'item_missing',
   found = 0,
-  deviceEventId = crypto.randomUUID()
+  deviceEventId = crypto.randomUUID(),
+  scannedProduct?: string
 ) {
   return request(app)
     .post(`/api/v1/wms/batch/${f.batchId}/exception`)
@@ -221,6 +222,7 @@ function report(
       device_event_id: deviceEventId,
       notes: 'GH1049 observed stock at allocation location',
       pick_claim_generation: f.generation,
+      ...(scannedProduct ? { scanned_product_value: scannedProduct } : {}),
     });
 }
 
@@ -394,14 +396,24 @@ it('item-missing exception keeps the affected order in the batch and picker cont
 
 it('short-pick is one atomic composite outcome: physically found quantity plus missing exception quantity', async () => {
   const f = await fixture();
+  const { barcode } = await withTenant(f.shopId, trx => trx('variants')
+    .where({ shop_id: f.shopId, lasyncro_variant_id: f.B.lasyncro_variant_id }).first('barcode'));
+  expect(barcode).toBeTruthy();
   const before = await snapshot(f);
+
+  // #1359: found units need a real product scan; without one nothing is written.
+  const unscanned = await report(f, f.B, 'short_pick', 3);
+  expect(unscanned.status).toBe(409);
+  expect(unscanned.body.code).toBe('PICK_PRODUCT_VERIFICATION_REQUIRED');
+  expect(await snapshot(f)).toEqual(before);
 
   const result = await report(
     f,
     f.B,
     'short_pick',
     3,
-    crypto.randomUUID()
+    crypto.randomUUID(),
+    barcode
   );
 
   expect({

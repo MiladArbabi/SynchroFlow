@@ -36,9 +36,13 @@ export function zoomViewportAtCenter(viewport: WarehouseViewport, delta: number,
   bounds: ViewportBounds | null, minimum: number, maximum: number, margin: number): WarehouseViewport {
   // A fitted large floor can start below the manual minimum; minus must not zoom in.
   const zoom = Math.min(maximum, Math.max(Math.min(minimum, viewport.zoom), viewport.zoom + delta));
+  return zoomViewportAt(viewport, zoom, { x: size.w / 2, y: size.h / 2 }, size, bounds, margin);
+}
+/** Zooms to `zoom` and keeps `point` (screen) over the same spot of the floor. */
+export function zoomViewportAt(viewport: WarehouseViewport, zoom: number, point: { x: number; y: number }, size: ViewportSize,
+  bounds: ViewportBounds | null, margin: number): WarehouseViewport {
   const ratio = zoom / viewport.zoom;
-  const offset = { x: size.w / 2 - (size.w / 2 - viewport.offset.x) * ratio,
-    y: size.h / 2 - (size.h / 2 - viewport.offset.y) * ratio };
+  const offset = { x: point.x - (point.x - viewport.offset.x) * ratio, y: point.y - (point.y - viewport.offset.y) * ratio };
   return { zoom, offset: clampViewportOffset(offset, zoom, bounds, size, margin) };
 }
 export function preserveViewport(viewport: WarehouseViewport, previous: ViewportSize, next: ViewportSize,

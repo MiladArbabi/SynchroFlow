@@ -1,4 +1,5 @@
 // apps/backend/src/services/shopify.service.ts
+import { enqueueShopSnapshotJob } from './shop-snapshot/enqueueShopSnapshotJob.js';
 import db, { withTenant } from '@lasyncro/backend-core/db.js';
 import { createShopifyGraphQLClient } from './shopify/shopifyClient.service.js';
 import {
@@ -225,6 +226,7 @@ export const performInitialSync = async (
           new Date()
         );
 
+        await enqueueShopSnapshotJob(trx, shopId);
         console.info('[INVENTORY_TRUTH_SEEDED]', {
           shopId,
           variantCount: variantIds.length,

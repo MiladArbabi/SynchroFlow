@@ -88,6 +88,7 @@ describe('TopnavbarContent billing usage indicator', () => {
       overage_units: 0,
       overage_rate_cents: 6,
       estimated_overage_cents: 0,
+      overage_charged: true,
       period_starts_at: '2026-09-01T00:00:00Z',
       period_ends_at: '2026-10-01T00:00:00Z',
     };
@@ -113,10 +114,26 @@ describe('TopnavbarContent billing usage indicator', () => {
     fireEvent.click(screen.getByText('76%'));
     expect(await screen.findByText('5,700 / 7,500')).toBeInTheDocument();
     expect(screen.getByText('1,800 remaining')).toBeInTheDocument();
-    expect(screen.getByText('Additional processed orders are counted, but not currently charged.')).toBeInTheDocument();
+    expect(screen.getByText('Additional processed orders are charged at $0.06 each.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Go to billing →'));
     expect(mockNavigate).toHaveBeenCalledWith('/settings/billing');
+  });
+
+  it('a renewal that is not confirmed yet: no charge is announced and no past reset date is shown', async () => {
+    mockUsage = { ...mockUsage, overage_charged: false, overage_paused_since: '2020-01-15T12:00:00Z', period_ends_at: '2020-01-15T12:00:00Z' };
+    renderTopnav();
+    fireEvent.click(screen.getByText('76%'));
+    expect(await screen.findByText('No additional order charges while renewal is unconfirmed.')).toBeInTheDocument();
+    expect(screen.queryByText(/are charged at|not added to your bill|Resets/)).not.toBeInTheDocument();
+  });
+
+  it('D4: a shop that is not charged for additional orders is not told that it is', async () => {
+    mockUsage = { ...mockUsage, overage_charged: false };
+    renderTopnav();
+    fireEvent.click(screen.getByText('76%'));
+    expect(await screen.findByText('Additional orders are counted, but not charged.')).toBeInTheDocument();
+    expect(screen.queryByText(/are charged/)).not.toBeInTheDocument();
   });
 
   it('does not render the retired trial countdown chip', () => {
@@ -159,7 +176,7 @@ describe('TopnavbarContent billing usage indicator', () => {
     expect(await screen.findByText('Included allowance used')).toBeInTheDocument();
     expect(screen.getByText('7,500 / 7,500')).toBeInTheDocument();
     expect(screen.getByText('Your included processed-order allowance has been used.')).toBeInTheDocument();
-    expect(screen.getByText('Additional processed orders are counted, but not currently charged.')).toBeInTheDocument();
+    expect(screen.getByText('Additional processed orders are charged at $0.06 each.')).toBeInTheDocument();
     expect(screen.getByText('Processing continues normally.')).toBeInTheDocument();
     expect(screen.queryByText('Approaching your allowance')).not.toBeInTheDocument();
     expect(screen.queryByText('Above your allowance')).not.toBeInTheDocument();
@@ -181,7 +198,7 @@ describe('TopnavbarContent billing usage indicator', () => {
     expect(await screen.findByText('Above your allowance')).toBeInTheDocument();
     expect(screen.getByText('7,830 processed orders')).toBeInTheDocument();
     expect(screen.getByText('330 additional')).toBeInTheDocument();
-    expect(screen.getByText('Additional processed orders are counted, but not currently charged.')).toBeInTheDocument();
+    expect(screen.getByText('Additional processed orders are charged at $0.06 each.')).toBeInTheDocument();
     expect(screen.queryByText(/overage|\$19\.80/i)).not.toBeInTheDocument();
     expect(screen.queryByText('101%')).not.toBeInTheDocument();
     expect(screen.queryByText('104%')).not.toBeInTheDocument();

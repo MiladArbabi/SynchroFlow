@@ -165,7 +165,7 @@ describe('RC04-I2 review data exposure', () => {
     expect((await reviewLines(fx, fx.operator, taskId)).status).toBe(403);
     const starter = await fixture('starter');
     const s = await reviewTask(starter, [{}]);
-    expect((await reviewLines(starter, starter.owner, s.taskId)).status).toBe(403);
+    expect((await reviewLines(starter, starter.owner, s.taskId)).status).toBe(200); // PLAN-ACCESS-01 B2: counts are on Basic
   });
 
   it('the operator line read stays blind', async () => {

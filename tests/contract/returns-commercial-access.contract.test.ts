@@ -9,8 +9,8 @@
 // never boots a server.
 //
 // Ratified model (P0-A3-3):
-//   returns.intake   -> Core+     returns receiving/intake workflow
-//   returns.core     -> Core+     returns control/resolution workflow
+//   returns.intake   -> every plan  scan, inspect, decide, restock (PLAN-ACCESS-01 B3)
+//   returns.core     -> Core+     returns overview and settings
 //   returns.analysis -> Growth+   returns analytical intelligence
 //   Scale inherits every lower capability.
 //
@@ -111,10 +111,10 @@ describe('RET-A1 — the canonical registry declares all three Returns capabilit
     expect(REGISTRY['returns.intake']).toBeDefined();
   });
 
-  it('EXPECTED RED: returns.intake requirement is { moduleId: returns, minimumTier: core }', () => {
+  it('PLAN-ACCESS-01 B3: returns.intake requirement is { moduleId: returns }, on every plan', () => {
     const req = requirementOrFail('returns.intake');
     expect(req.moduleId).toBe('returns');
-    expect(req.minimumTier).toBe('core');
+    expect(req.minimumTier).toBeUndefined();
   });
 
   it('GREEN CONTROL: returns.core remains { moduleId: returns, minimumTier: core }', () => {
@@ -135,13 +135,13 @@ describe('RET-A1 — the canonical registry declares all three Returns capabilit
 // The ratified standard-plan matrix.
 //
 //                     Starter   Core   Growth   Scale
-//   returns.intake     DENY     ALLOW   ALLOW    ALLOW
+//   returns.intake     ALLOW    ALLOW   ALLOW    ALLOW
 //   returns.core       DENY     ALLOW   ALLOW    ALLOW
 //   returns.analysis   DENY     DENY    ALLOW    ALLOW
 // ---------------------------------------------------------------------------
 
 const RATIFIED_MATRIX: Record<string, Record<Tier, boolean>> = {
-  'returns.intake': { starter: false, core: true, growth: true, scale: true },
+  'returns.intake': { starter: true, core: true, growth: true, scale: true },
   'returns.core': { starter: false, core: true, growth: true, scale: true },
   'returns.analysis': { starter: false, core: false, growth: true, scale: true },
 };
@@ -176,14 +176,14 @@ const INTAKE_ROUTES: Array<[string, string]> = [
   ['post', '/jobs/:id/lines'],
   ['patch', '/jobs/:id/lines/:lineId'],
   ['post', '/jobs/:id/complete'],
+  ['get', '/items'],
+  ['patch', '/items/:id/decision'],
 ];
 
 const CORE_ROUTES: Array<[string, string]> = [
   ['get', '/'],
   ['get', '/settings'],
   ['patch', '/settings'],
-  ['get', '/items'],
-  ['patch', '/items/:id/decision'],
 ];
 
 const ANALYSIS_ROUTES: Array<[string, string]> = [['get', '/correlation']];
@@ -277,10 +277,10 @@ describe('RET-B3 — RBAC ownership is preserved, never absorbed by the commerci
 // ===========================================================================
 
 describe('RET-D1 — navBootstrap Returns nav declares canonical capability ids', () => {
-  it('EXPECTED RED: the Returns parent declares capabilityId returns.core', () => {
+  it('the Returns parent declares capabilityId returns.intake', () => {
     const chunk = navItemChunk(read(NAV_BOOTSTRAP), 'returns-resolution');
     expect(chunk.length).toBeGreaterThan(0);
-    expect(/capabilityId:\s*'returns\.core'/.test(chunk)).toBe(true);
+    expect(/capabilityId:\s*'returns\.intake'/.test(chunk.split('children:')[0])).toBe(true);
   });
 
   it('EXPECTED RED: the Returns parent no longer declares a raw requiredTier', () => {
@@ -293,7 +293,7 @@ describe('RET-D1 — navBootstrap Returns nav declares canonical capability ids'
 
   it.each([
     ['returns', 'returns.core'],
-    ['return-items', 'returns.core'],
+    ['return-items', 'returns.intake'],
     ['supplier-ratings', 'returns.analysis'],
   ])('EXPECTED RED: nav child %s declares capabilityId %s', (id, capabilityId) => {
     const chunk = navChildChunk(read(NAV_BOOTSTRAP), id);
@@ -309,21 +309,21 @@ describe('RET-D1 — navBootstrap Returns nav declares canonical capability ids'
 });
 
 describe('RET-D3 — the Returns route subtree is gated, not merely its nav entries', () => {
-  it('EXPECTED RED: ReturnsFT2Page wraps its route subtree in CommercialGate returns.core', () => {
+  it('ReturnsFT2Page gates its subtree with returns.intake and the overview with returns.core', () => {
     // Nav/tab presentation is not a security boundary: ReturnsFT2Page mounts
     // ModuleTabBar + <Routes> with no gate, so a direct URL bypasses the
     // commercial decision entirely. CommercialGate exists precisely so a direct
     // URL resolves the SAME AccessDecision as the nav click.
     const src = read(RETURNS_FT2_PAGE);
     expect(/CommercialGate/.test(src)).toBe(true);
-    expect(/capabilityId=["']returns\.core["']/.test(src)).toBe(true);
+    expect(src).toMatch(/capabilityId="returns\.intake"[\s\S]*path="\/" element=\{\s*<CommercialGate capabilityId="returns\.core"[\s\S]*path="\/items"/);
   });
 });
 
 describe('RET-D2 — returnsSubTabs declares canonical capability ids', () => {
   it.each([
     ['returns-overview', 'returns.core'],
-    ['returns-items', 'returns.core'],
+    ['returns-items', 'returns.intake'],
     ['returns-suppliers', 'returns.analysis'],
   ])('EXPECTED RED: sub-tab %s declares capabilityId %s', (id, capabilityId) => {
     const chunk = subTabChunk(read(RETURNS_SUB_TABS), id);

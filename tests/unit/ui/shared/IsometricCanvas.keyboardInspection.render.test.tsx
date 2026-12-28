@@ -93,7 +93,9 @@ describe('IsometricCanvas keyboard inspection — inspectable bin', () => {
     expect(onSelect).toHaveBeenLastCalledWith('A-1');
     expect(pinnedCard()).toHaveAttribute('data-pinned', 'true');
     expect(target).toHaveAttribute('aria-pressed', 'true');
-    expect(target.querySelector('polygon[stroke-dasharray="4 2"]')).toHaveAttribute('stroke-width', '2');
+    // VISUAL-SEMANTICS-01: a dashed line means work in progress, so a selection is a solid ink outline above the structures.
+    // VC10: the ink edge of its shelf, not a box around it.
+    expect(document.querySelector('[data-selection="A-1"]')).toHaveAttribute('stroke', 'var(--ink)');
 
     fireEvent.keyDown(target, { key: 'Enter' });
     expect(onSelect).toHaveBeenLastCalledWith(null);
@@ -121,9 +123,9 @@ describe('IsometricCanvas keyboard inspection — non-inspectable geometry', () 
     const { container } = renderCanvas();
 
     expect(screen.queryByRole('button', { name: /B-1/ })).toBeNull();
-    const label = Array.from(container.querySelectorAll('text')).find((t) => t.textContent === 'B-1');
-    expect(label).toBeDefined();
-    expect(label!.closest('[tabindex]')).toBeNull();
+    const box = container.querySelector('[data-location-code="B-1"]');
+    expect(box).not.toBeNull();
+    expect(box!.closest('[tabindex]')).toBeNull();
   });
 });
 
@@ -144,8 +146,7 @@ describe('IsometricCanvas keyboard inspection — Escape', () => {
 describe('IsometricCanvas keyboard inspection — pointer regression', () => {
   it('pointer click still selects, pins and toggles off', () => {
     const { container, onSelect } = renderCanvas();
-    const label = Array.from(container.querySelectorAll('text')).find((t) => t.textContent === 'A-1');
-    const boxGroup = label!.closest('g')!;
+    const boxGroup = container.querySelector('[data-location-code="A-1"]')!;
 
     fireEvent.click(boxGroup);
     expect(onSelect).toHaveBeenLastCalledWith('A-1');

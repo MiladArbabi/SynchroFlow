@@ -81,7 +81,10 @@ jest.mock('components/UpgradePrompt', () => {
 });
 
 import { ModuleTabBar } from 'components/ModuleTabBar';
-import { PURCHASING_SUB_TABS } from 'pages/ft2-pages/purchasingSubTabs';
+import type { ModuleTab } from 'components/ModuleTabBar';
+
+// INV-04B removed the Sourcing menu item. A locked item elsewhere must still behave this way.
+const LOCKED_TABS: ModuleTab[] = [{ id: 'locked', label: 'Sourcing', path: '/locked', capabilityId: 'purchasing.sourcing' }];
 
 beforeEach(() => {
   mockTier = 'core';
@@ -93,7 +96,7 @@ describe('PUR-COMM-UX-01 — locked Sourcing tab upgrade UX', () => {
   it('EXPECTED RED: Core keeps Sourcing visible, does not navigate, and opens a Growth modal with Sourcing-specific benefits', () => {
     render(
       <MemoryRouter initialEntries={['/suppliers-portal']}>
-        <ModuleTabBar tabs={PURCHASING_SUB_TABS} />
+        <ModuleTabBar tabs={LOCKED_TABS} />
       </MemoryRouter>,
     );
 
@@ -107,20 +110,20 @@ describe('PUR-COMM-UX-01 — locked Sourcing tab upgrade UX', () => {
     const prompt = screen.getByTestId('upgrade-prompt');
 
     expect(prompt.getAttribute('data-mode')).toBe('modal');
-    expect(prompt.getAttribute('data-feature')).toBe('Sourcing');
+    expect(prompt.getAttribute('data-feature')).toBe('Supplier planning');
     expect(prompt.getAttribute('data-required-tier')).toBe('growth');
 
     expect(prompt.textContent).toContain(
-      'Prioritize sourcing work from current inventory demand',
+      'Sort what to buy by what waiting orders need',
     );
     expect(prompt.textContent).toContain(
-      'Compare supplier recommendations by product',
+      'Compare suppliers for each item',
     );
     expect(prompt.textContent).toContain(
-      'Use supplier-product preferences',
+      'Set a first choice and a backup supplier',
     );
     expect(prompt.textContent).toContain(
-      'Accumulate reorder quantities against MOQ',
+      'Plan orders until the supplier minimum is reached',
     );
   });
 
@@ -129,13 +132,13 @@ describe('PUR-COMM-UX-01 — locked Sourcing tab upgrade UX', () => {
 
     render(
       <MemoryRouter initialEntries={['/suppliers-portal']}>
-        <ModuleTabBar tabs={PURCHASING_SUB_TABS} />
+        <ModuleTabBar tabs={LOCKED_TABS} />
       </MemoryRouter>,
     );
 
     fireEvent.click(screen.getByText('Sourcing'));
 
-    expect(mockNav).toHaveBeenCalledWith('/suppliers-portal/sourcing');
+    expect(mockNav).toHaveBeenCalledWith('/locked');
     expect(screen.queryByTestId('upgrade-prompt')).toBeNull();
   });
 });

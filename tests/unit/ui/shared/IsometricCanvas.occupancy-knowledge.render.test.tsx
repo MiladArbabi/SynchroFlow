@@ -41,13 +41,9 @@ function makeZone(overrides: Partial<WarehouseZone> = {}): WarehouseZone {
 }
 
 function topFaceFill(container: HTMLElement, locationCode: string): string | null {
-  const textEl = Array.from(container.querySelectorAll('text')).find(
-    (t) => t.textContent === locationCode
-  );
-  if (!textEl) throw new Error(`No rendered label found for ${locationCode}`);
-  const boxGroup = textEl.closest('g');
+  const boxGroup = container.querySelector(`[data-location-code="${locationCode}"]`);
   if (!boxGroup) throw new Error(`No enclosing <g> found for ${locationCode}`);
-  const polygon = boxGroup.querySelector('polygon');
+  const polygon = boxGroup.querySelector('[data-face="top"]');
   if (!polygon) throw new Error(`No top-face polygon found for ${locationCode}`);
   return polygon.getAttribute('fill');
 }

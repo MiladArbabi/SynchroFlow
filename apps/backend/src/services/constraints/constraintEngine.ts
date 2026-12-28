@@ -13,14 +13,57 @@
 
 import { Knex } from 'knex';
 import { ConstraintEvaluationResult, ConstraintType } from './constraint.types.js';
-import { evaluateInventoryConstraint } from './evaluators/inventoryConstraintEvaluator.js';
+import { missingStockForEntry } from '../wms/blockedOrderRecovery.service.js';
+import { ordersForPool } from '../orders/orderPoolEligibility.js';
+import { evaluateInventoryConstraint, readInventoryDemand } from './evaluators/inventoryConstraintEvaluator.js';
 import { evaluateCustomerConstraint } from './evaluators/customerConstraintEvaluator.js';
 import { evaluateOperationalConstraint } from './evaluators/operationalConstraintEvaluator.js';
 
+/**
+ * PLAN-ACCESS-01: one order alone cannot tell whether returned stock is already
+ * needed by orders ahead of it. A waiting order therefore keeps its stock block
+ * until recoverBlockedOrders lifts it, unless it no longer needs the variant.
+ */
+async function keepWaitingForStock(
+  trx: Knex.Transaction,
+  orderId: string,
+  shopId: number,
+  evaluated: ConstraintEvaluationResult[]
+): Promise<ConstraintEvaluationResult[]> {
+  if (evaluated.every((result) => result.isActive)) return evaluated;
+  const blocked = new Set<string>(await trx('order_constraints')
+    .where({ lasyncro_order_id: orderId, constraint_type: 'inventory', is_active: true }).pluck('target_id'));
+  if (blocked.size === 0) return evaluated;
+  if (!await ordersForPool(trx, shopId).where('o.lasyncro_order_id', orderId).first('o.lasyncro_order_id')) return evaluated;
+  const needed = new Set((await readInventoryDemand(trx, [orderId]))
+    .filter((row) => Number(row.remaining_quantity) > 0).map((row) => row.lasyncro_variant_id));
+  return evaluated.map((result) => !result.isActive && result.targetId && blocked.has(result.targetId) && needed.has(result.targetId)
+    ? { ...result, isActive: true, meta: { ...result.meta, blockType: 'oversell' } }
+    : result);
+}
+
+/**
+ * An order that enters the pool, or needs more units than it had a place for,
+ * competes with every other order. Not when something else already blocks it.
+ */
+async function competeForStock(
+  trx: Knex.Transaction, orderId: string, shopId: number, place: ReadonlyMap<string, number>, results: ConstraintEvaluationResult[]
+): Promise<ConstraintEvaluationResult[]> {
+  if (results.some((result) => result.isActive)) return results;
+  if (await trx('order_constraints').where({ lasyncro_order_id: orderId, constraint_type: 'operational', is_active: true })
+    .first('constraint_id')) return results;
+  const missing = await missingStockForEntry(trx, shopId, orderId, place);
+  return results.map((result) => result.type === 'inventory' && result.targetId && missing.has(result.targetId)
+    ? { ...result, isActive: true, meta: { ...result.meta, blockType: 'oversell' } }
+    : result);
+}
+
+/** Pass `place` (readPoolPlace, read before the change) when the result decides whether the order is in the pool. */
 export async function evaluateOrderConstraints(
   trx: Knex.Transaction,
   orderId: string,
-  shopId: number
+  shopId: number,
+  place?: ReadonlyMap<string, number>
 ): Promise<ConstraintEvaluationResult[]> {
 
   /**
@@ -67,7 +110,7 @@ export async function evaluateOrderConstraints(
      * -------------------------------
      * Inventory constraints are variant-scoped.
      */
-    results.push(...inventoryResults);
+    results.push(...await keepWaitingForStock(trx, orderId, shopId, inventoryResults));
   } catch (error) {
     console.error('[CONSTRAINT_ENGINE_EVALUATOR_FAILURE]', {
       orderId,
@@ -176,5 +219,5 @@ export async function evaluateOrderConstraints(
     results
   }); */
 
-  return results;
+  return place ? competeForStock(trx, orderId, shopId, place, results) : results;
 }

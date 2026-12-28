@@ -25,7 +25,10 @@ export type CapabilityId =
   | 'warehouse.analytics'
   | 'exports.core'
   | 'demand.forecasting'
+  | 'warehouse.floor_map'
   | 'warehouse.floor_planning'
+  | 'warehouse.floor_advanced'
+  | 'warehouse.live_map'
   | 'warehouse.problem_center'
   | 'purchasing.core'
   | 'purchasing.sourcing'
@@ -38,19 +41,27 @@ export const CAPABILITY_REQUIREMENTS: Readonly<Record<CapabilityId, AccessRequir
   'inventory.core':           { moduleId: 'products' },
   'inventory.live_map':       { moduleId: 'products', minimumTier: 'growth' },
   'alerts.inbox':             { moduleId: 'alerts' },
-  'orders.core':              { moduleId: 'order-nexus', minimumTier: 'core' },
+  'orders.core':              { moduleId: 'order-nexus' },
   'orders.live_map':          { moduleId: 'order-nexus', minimumTier: 'growth' },
   'warehouse.free_scan':      { moduleId: 'products' },
-  'warehouse.operations':     { moduleId: 'wms', minimumTier: 'core' },
-  'returns.intake':           { moduleId: 'returns', minimumTier: 'core' },
+  // PLAN-ACCESS-01 B2: every plan. Basic's 50 orders are enforced at release, never here.
+  'warehouse.operations':     { moduleId: 'wms' },
+  // PLAN-ACCESS-01 B3: every plan processes returns and buys, receives and stows stock.
+  // The returns overview and settings start at Core; sourcing and supplier performance at Growth.
+  'returns.intake':           { moduleId: 'returns' },
   'returns.core':             { moduleId: 'returns', minimumTier: 'core' },
   'returns.analysis':         { moduleId: 'returns', minimumTier: 'growth', feature: 'returns.analysis' },
   'warehouse.analytics':      { moduleId: 'wms', minimumTier: 'core' },
   'exports.core':             { minimumTier: 'core' },
   'demand.forecasting':       { moduleId: 'demand', minimumTier: 'growth', feature: 'demand.forecasting' },
-  'warehouse.floor_planning': { moduleId: 'floor-planning', minimumTier: 'growth' },
+  // PLAN-ACCESS-01: every plan draws and edits its floor one location at a time and sees bin stock.
+  // Multiply, group edits and bin history start at Core; live work and workload indicators at Growth.
+  'warehouse.floor_map':      { moduleId: 'overview' },
+  'warehouse.floor_planning': { moduleId: 'floor-planning' },
+  'warehouse.floor_advanced': { moduleId: 'floor-planning', minimumTier: 'core' },
+  'warehouse.live_map':       { moduleId: 'floor-planning', minimumTier: 'growth' },
   'warehouse.problem_center': { moduleId: 'problem-center', minimumTier: 'growth' },
-  'purchasing.core':          { moduleId: 'suppliers-portal', minimumTier: 'growth' },
+  'purchasing.core':          { moduleId: 'suppliers-portal' },
   'purchasing.sourcing':      { moduleId: 'suppliers-portal', minimumTier: 'growth' },
   'alerts.rules':             { moduleId: 'alerts', minimumTier: 'growth', feature: 'alerts.rules' },
   'exports.column_selection':  { minimumTier: 'growth', feature: 'exports.column_selection' },

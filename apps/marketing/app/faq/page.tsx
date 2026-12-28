@@ -33,7 +33,7 @@ const faqs = [
   },
   {
     q: 'Can LaSyncro handle multiple warehouse locations?',
-    a: 'Paid plans support multiple warehouse locations: Growth includes three and Scale includes ten. Bin-level tracking depends on configured locations and confirmed stock placement; do not assume every product has an assigned bin before receiving and stowing.',
+    a: 'LaSyncro currently works with one warehouse per shop, on every plan. Inside it you can set up many areas, shelves and bins. Bin-level tracking depends on configured locations and confirmed stock placement; do not assume every product has an assigned bin before receiving and stowing.',
   },
   {
     q: 'What is demand intelligence?',
@@ -49,7 +49,7 @@ const faqs = [
   },
   {
     q: 'Is there a free plan?',
-    a: 'The published pricing includes a free Starter tier and a 14-day Growth trial. Public self-service installation is not yet open; join the launch list for availability updates.',
+    a: 'The published pricing includes a free Basic plan with 50 orders a month and a 14-day Growth trial. Public self-service installation is not yet open; join the launch list for availability updates.',
   },
   {
     q: 'What happens if I disconnect my store?',
@@ -61,7 +61,7 @@ const faqs = [
   },
   {
     q: 'What is the 2D/3D warehouse map?',
-    a: 'LaSyncro has floor-planning and location-management functionality, with availability depending on your plan and configured warehouse. A visual layout does not by itself confirm stock placement; operators still need accurate location and scan records.',
+    a: 'It shows your floor plan, locations and stock per bin. Every plan can draw it and manage locations and labels. Core and higher add Multiply, group editing and bin movement history. A visual layout does not by itself confirm stock placement; operators still need accurate location and scan records.',
   },
 ]
 

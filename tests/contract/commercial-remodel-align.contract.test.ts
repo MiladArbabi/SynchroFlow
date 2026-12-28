@@ -78,18 +78,25 @@ describe('CRA-C2 — active standard module matrix', () => {
     }
   });
 
-  it('EXPECTED RED: Starter has no full Orders Flow, WMS/barcode execution, or Returns', () => {
-    for (const m of ['order-nexus', 'fulfillment', 'wms', 'barcodes', 'returns']) {
+  it('PLAN-ACCESS-01 B2: Starter has Orders and WMS execution for its monthly orders', () => {
+    for (const m of ['order-nexus', 'fulfillment', 'wms']) {
+      expect(modules('starter').has(m)).toBe(true);
+    }
+  });
+
+  it('PLAN-ACCESS-01 B3: Starter has Returns processing and simple Purchasing', () => {
+    for (const m of ['returns', 'suppliers-portal']) {
+      expect(modules('starter').has(m)).toBe(true);
+    }
+  });
+
+  it('Starter has no internal barcode module and no intelligence module', () => {
+    for (const m of ['barcodes', 'demand', 'problem-center']) {
       expect(modules('starter').has(m)).toBe(false);
     }
   });
 
-  it('EXPECTED RED: Starter has NO Purchasing — suppliers-portal is Growth+', () => {
-    // Ratified remodel: Starter has no Purchasing surface at all.
-    expect(modules('starter').has('suppliers-portal')).toBe(false);
-  });
-
-  it('EXPECTED RED: Core adds orders, WMS, returns and exports foundations', () => {
+  it('Core has orders, WMS, returns and exports foundations', () => {
     for (const m of ['order-nexus', 'fulfillment', 'wms', 'returns']) {
       expect(modules('core').has(m)).toBe(true);
     }
@@ -198,11 +205,11 @@ describe('CRA-C3 — commercial lifecycle distinguishes paused from deprecated',
 // C4 — PURCHASING SPLIT
 // ===========================================================================
 
-describe('CRA-C4 — purchasing.core and purchasing.sourcing are Growth+', () => {
-  it('EXPECTED RED: purchasing.core requires module suppliers-portal at minimumTier growth', () => {
+describe('CRA-C4 — purchasing.core is on every plan; purchasing.sourcing is Growth+', () => {
+  it('PLAN-ACCESS-01 B3: purchasing.core requires module suppliers-portal and no minimum tier', () => {
     const req = requirementOrFail('purchasing.core');
     expect(req.moduleId).toBe('suppliers-portal');
-    expect(req.minimumTier).toBe('growth');
+    expect(req.minimumTier).toBeUndefined();
   });
 
   it('EXPECTED RED: purchasing.sourcing exists and requires suppliers-portal at growth', () => {
@@ -215,7 +222,7 @@ describe('CRA-C4 — purchasing.core and purchasing.sourcing are Growth+', () =>
   });
 
   const MATRIX: Record<string, Record<Tier, boolean>> = {
-    'purchasing.core': { starter: false, core: false, growth: true, scale: true },
+    'purchasing.core': { starter: true, core: true, growth: true, scale: true },
     'purchasing.sourcing': { starter: false, core: false, growth: true, scale: true },
   };
 
@@ -232,8 +239,7 @@ describe('CRA-C4 — purchasing.core and purchasing.sourcing are Growth+', () =>
   // P0-A3-5 / PUR-C1 — an ADDITIVE module grant is not a tier upgrade.
   //
   // `suppliers-portal` is the module BOTH purchasing capabilities require, and
-  // it is grantable additively (persisted shop_module_entitlements union with
-  // the tier floor). Holding the module must never unlock either capability
+  // every plan has it. Holding the module must never unlock sourcing
   // below its ratified minimum tier: evaluateAccess is FIRST-FAILURE-WINS and
   // checks minimumTier before moduleId, so the denial must stay TIER_TOO_LOW.
   // -------------------------------------------------------------------------
@@ -242,12 +248,6 @@ describe('CRA-C4 — purchasing.core and purchasing.sourcing are Growth+', () =>
     const base = CP.standardContextForTier(tier);
     return { ...base, modules: new Set([...base.modules, 'suppliers-portal']) };
   }
-
-  it('GREEN CONTROL: an additive suppliers-portal grant does not unlock purchasing.core below Growth', () => {
-    const d = CP.evaluateAccess(requirementOrFail('purchasing.core'), tierFloorPlusSuppliersPortal('starter'));
-    expect({ allowed: d.allowed, reason: d.reason, requiredTier: d.requiredTier })
-      .toEqual({ allowed: false, reason: 'TIER_TOO_LOW', requiredTier: 'growth' });
-  });
 
   it.each<[Tier]>([['starter'], ['core']])(
     'GREEN CONTROL: an additive suppliers-portal grant does not unlock purchasing.sourcing at %s',
@@ -263,10 +263,6 @@ describe('CRA-C4 — purchasing.core and purchasing.sourcing are Growth+', () =>
       expect({ tier, has: tierFloorPlusSuppliersPortal(tier).modules.has('suppliers-portal') })
         .toEqual({ tier, has: true });
     }
-    // ...and the Starter/Core FLOOR genuinely lacks it — Purchasing is Growth+.
-    expect(modules('starter').has('suppliers-portal')).toBe(false);
-    expect(modules('core').has('suppliers-portal')).toBe(false);
-    expect(modules('growth').has('suppliers-portal')).toBe(true);
   });
 });
 

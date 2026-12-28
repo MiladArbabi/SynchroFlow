@@ -3,13 +3,13 @@
 // Free Scan host. Creating a count is the only write; Count execution stays
 // the existing assigned-task session (FS-D42).
 import { useEffect, useState } from 'react';
-import { Alert, Box, Button, CircularProgress, MenuItem, TextField, Typography } from '@mui/material';
-import { EntityDetailModal } from '@lasyncro/shared/ui';
+import { Box, CircularProgress, MenuItem, TextField, Typography } from '@mui/material';
+import { ActionButton, EntityDetailModal, InlineNotice } from '@lasyncro/shared/ui';
+import { BinPicker, type PickerGroup } from './BinPicker.js';
 import { IsometricCanvas, type WarehouseLocation } from '@lasyncro/shared/ui';
 import {
   buildCountSetupFloor,
   classifyRecountBinAvailability,
-  selectAllRecountBins,
   toggleRecountBinSelection,
   type RecountPreviewBin,
 } from '../pages/recountSelection.js';
@@ -31,6 +31,8 @@ export interface CountSetupCreateInput {
 }
 
 export interface CountSetupDialogProps {
+  /** The window carries the name of the action that opened it. */
+  title?: string;
   gridLocations?: WarehouseLocation[];
   onFetchPreview: () => Promise<RecountPreviewBin[]>;
   onFetchAssignees: () => Promise<CountSetupAssignee[]>;
@@ -52,6 +54,7 @@ export interface CountSetupOpeningGuidance {
 
 /** Mounted only while open; it loads its setup data on mount. */
 export default function CountSetupDialog({
+  title = 'Reconcile inventory',
   gridLocations, onFetchPreview, onFetchAssignees, onCreate, onSetupBinsClick, onClose, onBack,
   inventoryInspection, openingGuidance,
 }: CountSetupDialogProps) {
@@ -63,6 +66,7 @@ export default function CountSetupDialog({
   const [countAssignedTo, setCountAssignedTo] = useState<number | ''>('');
   const [countNotes, setCountNotes] = useState('');
   const [countCreating, setCountCreating] = useState(false);
+  const [binGroup, setBinGroup] = useState<'suggested' | 'stocked'>('suggested');
 
   const load = async () => {
     setCountDialogLoading(true);
@@ -91,10 +95,6 @@ export default function CountSetupDialog({
     setSelectedCountBins((current) =>
       toggleRecountBinSelection(current, locationCode)
     );
-  };
-
-  const selectAllSuggestedCountBins = () => {
-    setSelectedCountBins(selectAllRecountBins(countPreviewBins));
   };
 
   const createCount = async () => {
@@ -140,32 +140,45 @@ export default function CountSetupDialog({
     countPreviewBins
   );
 
+  // OPS-UX-01: the same picker as the opening count. The map and the list share one
+  // selection, so every selectable bin can also be reached by keyboard.
+  const units = (n: number) => `${n} ${n === 1 ? 'unit' : 'units'}`;
+  const binGroups: PickerGroup<'suggested' | 'stocked'>[] = [
+    { key: 'suggested', label: 'Suggested', bins: countPreviewBins.map((bin) => ({
+      code: bin.location_code,
+      detail: `${bin.variant_count} variant${bin.variant_count === 1 ? '' : 's'} · ${units(bin.units)} · ${bin.reason.replace(/_/g, ' ')}`,
+    })) },
+    { key: 'stocked', label: 'With stock', bins: countBinCanvasSelection.stockedCodes.map((code) => ({
+      code, detail: units(inventoryInspection?.[code]?.on_hand_quantity ?? 0),
+    })) },
+  ];
+  const hasBins = binGroups.some((group) => group.bins.length > 0);
+  const hasMap = countBinCanvasSelection.canvasZones.length > 0;
+  const narrow = typeof window !== 'undefined' && window.innerWidth <= 600;
+
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
-    <EntityDetailModal entityId="reconcile-inventory" title="Reconcile inventory" maxWidth="md"
-      onClose={() => { if (!countCreating) onClose(); }}
-      parentNavigation={onBack ? { label: 'Free Scan', onNavigate: () => { if (!countCreating) onBack(); } } : undefined}
-      footerActions={<Box sx={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 1 }}>
-        <Button onClick={onClose} disabled={countCreating} sx={{ color: 'var(--accent-text)' }}>Cancel</Button>
-        <Button variant="outlined" onClick={selectAllSuggestedCountBins}
-          disabled={countDialogLoading || countCreating || countPreviewBins.length === 0}
-          sx={{ borderColor: 'var(--rule)', color: 'var(--ink)', borderRadius: '6px', fontWeight: 600 }}>
-          Select all suggested bins
-        </Button>
-        <Button variant="contained" onClick={() => { void createCount(); }}
+    <EntityDetailModal entityId="reconcile-inventory" title={title} maxWidth="md"
+      onClose={onClose}
+      dismissDisabled={countCreating}
+      placement={narrow ? 'bottom' : 'center'}
+      parentNavigation={onBack ? { label: 'Free Scan', onNavigate: onBack } : undefined}
+      footerActions={<Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.25 }}>
+        <Typography role="status" sx={{ flex: '1 1 200px', fontSize: 13, color: 'var(--ink-2)' }}>
+          {`${selectedCountBins.length} selected. Creating a count changes no stock.`}
+        </Typography>
+        <Box sx={{ ml: 'auto' }}>
+        <ActionButton tone="primary" size="adaptive" onClick={() => { void createCount(); }}
           disabled={countDialogLoading || countCreating || selectedCountBins.length === 0}>
           {`Create count · ${selectedCountBins.length} ${selectedCountBins.length === 1 ? 'bin' : 'bins'}`}
-        </Button>
+        </ActionButton>
+        </Box>
       </Box>}>
-      <Box sx={{ display: 'grid', gap: 2 }}>
-        <Typography sx={{ fontSize: 13, color: 'var(--ink-3)', mb: 2 }}>
-          Count what’s physically in your warehouse and compare it with system stock.
-        </Typography>
-
+      <Box sx={{ display: 'grid', gap: 1.5, minWidth: 0 }}>
         {countDialogLoading && (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
             <CircularProgress size={24} />
@@ -173,23 +186,18 @@ export default function CountSetupDialog({
         )}
 
         {countDialogError && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {countDialogError}
-          </Alert>
+          <InlineNotice tone="error">{countDialogError}</InlineNotice>
         )}
 
         {!countDialogLoading && (
           <>
             {openingGuidance && (
-              <Alert severity="info" sx={{ mb: 1 }}
-                action={openingGuidance.action && (
-                  <Button color="inherit" size="small" onClick={openingGuidance.action.onOpen}>
-                    {openingGuidance.action.label}
-                  </Button>
-                )}>
+              <InlineNotice tone="info" action={openingGuidance.action && (
+                <ActionButton tone="secondary" size="adaptive" onClick={openingGuidance.action.onOpen}>{openingGuidance.action.label}</ActionButton>
+              )}>
                 <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{openingGuidance.title}</Typography>
                 <Typography sx={{ fontSize: 12.5 }}>{openingGuidance.body}</Typography>
-              </Alert>
+              </InlineNotice>
             )}
 
             {!(openingGuidance && recountBinAvailability === 'no_suggestions') && (
@@ -199,16 +207,10 @@ export default function CountSetupDialog({
               />
             )}
 
-            {recountBinAvailability === 'suggestions_available' && (
-              <Typography
-                sx={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-3)', mb: 1 }}
-              >
-                Suggested bins
-              </Typography>
-            )}
-
-            {countBinCanvasSelection.canvasZones.length > 0 && (
-              <>
+            <Box sx={{ display: 'grid', gap: 2, minWidth: 0, gridTemplateColumns: hasMap && hasBins ? 'minmax(0, 1fr) minmax(0, 1fr)' : 'minmax(0, 1fr)',
+              '@media (max-width: 760px)': { gridTemplateColumns: 'minmax(0, 1fr)' } }}>
+            {hasMap && (
+              <Box sx={{ minWidth: 0 }}>
                 <Box
                   aria-label="Warehouse map"
                   sx={{
@@ -247,65 +249,24 @@ export default function CountSetupDialog({
                   />
                 </Box>
                 {floorSelectionHint && (
-                  <Typography role="status" sx={{ fontSize: 12, color: 'var(--ink-3)', mb: 2 }}>
+                  <Typography role="status" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
                     {floorSelectionHint}
                   </Typography>
                 )}
-              </>
+              </Box>
             )}
+            {hasBins && (
+              <Box sx={{ minWidth: 0 }}>
+                {countPreviewBins.length > 0 && countBinCanvasSelection.stockedCodes.length === 0 && (
+                  <Typography sx={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-3)', mb: 1 }}>Suggested bins</Typography>
+                )}
+                <BinPicker<'suggested' | 'stocked'> groups={binGroups} group={binGroup} onGroup={setBinGroup} disabled={countCreating}
+                  selected={new Set(selectedCountBins)} onChange={(next) => setSelectedCountBins([...next])} />
+              </Box>
+            )}
+            </Box>
 
-              {countBinCanvasSelection.fallbackBins.length > 0 && (
-                <Box sx={{ display: 'grid', gap: 0.75, mb: 2.5 }}>
-                  {countBinCanvasSelection.fallbackBins.map((bin) => {
-                    const selected = selectedCountBins.includes(bin.location_code);
-
-                    return (
-                      <Box
-                        key={bin.location_code}
-                        component="button"
-                        type="button"
-                        onClick={() => toggleCountBin(bin.location_code)}
-                        sx={{
-                          width: '100%',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 2,
-                          px: 1.5,
-                          py: 1.25,
-                          borderRadius: '10px',
-                          border: selected
-                            ? '2px solid var(--accent)'
-                            : '1px solid var(--rule)',
-                          bgcolor: selected
-                            ? 'var(--bg-3)'
-                            : 'var(--bg-2)',
-                          color: 'var(--ink)',
-                          font: 'inherit',
-                          textAlign: 'left',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <Box>
-                          <Typography sx={{ fontSize: 14, fontWeight: 600 }}>
-                            {bin.location_code}
-                          </Typography>
-                          <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
-                            {bin.variant_count} variant{bin.variant_count === 1 ? '' : 's'}
-                            {' · '}
-                            {bin.reason.replace(/_/g, ' ')}
-                          </Typography>
-                        </Box>
-
-                        <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
-                          {bin.units} units
-                        </Typography>
-                      </Box>
-                    );
-                  })}
-                </Box>
-              )}
-
+            <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', '@media (max-width: 600px)': { gridTemplateColumns: 'minmax(0, 1fr)' } }}>
             <TextField
               select
               fullWidth
@@ -316,7 +277,6 @@ export default function CountSetupDialog({
                 const value = event.target.value;
                 setCountAssignedTo(value === '' ? '' : Number(value));
               }}
-              sx={{ mb: 2 }}
             >
               <MenuItem value="">Anyone can claim</MenuItem>
               {countAssignees.map((operator) => {
@@ -338,10 +298,11 @@ export default function CountSetupDialog({
               label="Notes"
               placeholder="Optional note"
               multiline
-              minRows={2}
+              maxRows={3}
               value={countNotes}
               onChange={(event) => setCountNotes(event.target.value)}
             />
+            </Box>
           </>
         )}
       </Box>

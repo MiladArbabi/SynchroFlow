@@ -1,7 +1,8 @@
 // modules/wms/src/ui/components/RecountReviewPanel.tsx
 import { formatLocationAddress, type AddressableLocation } from '@lasyncro/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Box, Button, CircularProgress, TextField, Typography } from '@mui/material';
+import { Box, CircularProgress, TextField, Typography } from '@mui/material';
+import { ActionButton, InlineNotice } from '@lasyncro/shared/ui';
 import { ReceiveCta } from './receive/ReceiveSessionShell.js';
 import { recountCopyForCode, recountErrorCode, recountErrorLines, recountErrorMessage } from './recountErrorCopy.js';
 
@@ -190,21 +191,21 @@ function ShopifyCheck({ taskId, line, onCheck }: {
           LaSyncro is corrected. The change was not sent to Shopify, because Shopify may already have made it. Compare the two quantities.
         </Typography>
       )}
-      {answer?.status === 'wait' && <Alert severity="info" role="status">{WAIT_COPY[answer.reason] ?? 'Something for this product is still in progress. Check again later.'}</Alert>}
+      {answer?.status === 'wait' && <InlineNotice tone="info" role="status">{WAIT_COPY[answer.reason] ?? 'Something for this product is still in progress. Check again later.'}</InlineNotice>}
       {answer && answer.status !== 'wait' && (
-        <Alert severity={answer.status === 'matched' ? 'success' : 'warning'} role="status">
+        <InlineNotice tone={answer.status === 'matched' ? 'success' : 'warning'} role="status">
           {`On hand in Shopify: ${answer.shopify_quantity}. Expected: ${answer.expected_quantity}. `}
           {answer.status === 'matched' ? 'They match. Nothing more to do.'
             : `In Shopify, adjust On hand by ${signed(answer.adjustment)} at your connected location, then check again.`}
           {` Checked at ${new Date(answer.checked_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`}
-        </Alert>
+        </InlineNotice>
       )}
       {expired && <Typography role="status" sx={{ fontSize: 13, color: 'var(--ink-2)' }}>The last answer is out of date. Check again.</Typography>}
-      {error && <Alert severity="error">{error}</Alert>}
+      {error && <InlineNotice tone="error">{error}</InlineNotice>}
       {answer?.status !== 'matched' && (
-        <Button variant="outlined" color="inherit" disabled={busy} onClick={() => void check()} sx={{ textTransform: 'none', borderColor: 'var(--rule-2)' }}>
+        <ActionButton tone="secondary" size="lg" disabled={busy} onClick={() => void check()}>
           {busy ? 'Checking Shopify…' : answer || error || expired ? 'Check again' : 'Check Shopify quantity'}
-        </Button>
+        </ActionButton>
       )}
     </Box>
   );
@@ -327,7 +328,7 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
   if (done) {
     return (
       <Box sx={{ display: 'grid', gap: 1.5, ...TOUCH_SX }}>
-        <Alert severity="success" role="status">Corrections applied.</Alert>
+        <InlineNotice tone="success" role="status">Corrections applied.</InlineNotice>
         <Typography sx={{ fontSize: 14, color: 'var(--ink-2)' }}>
           {done.corrections === 0 ? 'No stock changed.' : `${plural(done.corrections, 'bin', 'bins')} corrected.`}
         </Typography>
@@ -342,7 +343,7 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
 
   if (!lines) {
     return error
-      ? <Alert severity="error">{error}</Alert>
+      ? <InlineNotice tone="error">{error}</InlineNotice>
       : <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress size={24} /></Box>;
   }
 
@@ -357,10 +358,10 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
             : open > 0 ? `Decide ${plural(open, 'item', 'items')} before applying corrections.` : 'Every item is decided.'}
       </Typography>
 
-      {error && <Alert severity="error">{error}</Alert>}
+      {error && <InlineNotice tone="error">{error}</InlineNotice>}
       {taskStatus === 'counting' && (
         <>
-          <Alert severity="info">Recount requested. Continue counting before reviewing corrections.</Alert>
+          <InlineNotice tone="info">Recount requested. Continue counting before reviewing corrections.</InlineNotice>
           <ReceiveCta disabled={busy} onClick={onDone}>Continue counting</ReceiveCta>
         </>
       )}
@@ -417,15 +418,9 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
             )}
 
             {correction && taskStatus === 'manual_review' && (counted || skipped) && (
-              <Button
-                variant="outlined"
-                color="inherit"
-                disabled={busy}
-                onClick={() => void decide(line, { decision: 'recount' })}
-                sx={{ textTransform: 'none', borderColor: 'var(--rule-2)', justifySelf: 'start' }}
-              >
+              <ActionButton tone="secondary" size="lg" disabled={busy} onClick={() => void decide(line, { decision: 'recount' })}>
                 Count again
-              </Button>
+              </ActionButton>
             )}
 
             {counted && !correction && line.variance === 0 && !line.requires_disposition && !decided && (
@@ -459,40 +454,22 @@ export default function RecountReviewPanel({ taskId, onFetchReview, onReviewLine
                 )}
                 <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', flexDirection: { xs: 'column', sm: 'row' } }}>
                   {!decided && (
-                    <Button
-                      variant="contained"
-                      disableElevation
-                      disabled={busy || !reason || Boolean(applyBlock)}
-                      onClick={() => void decide(line, { decision: 'accept', variance_reason: reason })}
-                      sx={{ bgcolor: 'var(--accent)', color: 'var(--accent-ink)', textTransform: 'none', '&:hover': { bgcolor: 'var(--accent-hover)' } }}
-                    >
+                    <ActionButton tone="primary" size="lg" disabled={busy || !reason || Boolean(applyBlock)} onClick={() => void decide(line, { decision: 'accept', variance_reason: reason })}>
                       {skipped ? 'Record skip' : 'Apply correction'}
-                    </Button>
+                    </ActionButton>
                   )}
-                  <Button
-                    variant="outlined"
-                    color="inherit"
-                    disabled={busy}
-                    onClick={() => void decide(line, { decision: 'recount' })}
-                    sx={{ textTransform: 'none', borderColor: 'var(--rule-2)' }}
-                  >
+                  <ActionButton tone="secondary" size="lg" disabled={busy} onClick={() => void decide(line, { decision: 'recount' })}>
                     Recount
-                  </Button>
-                  <Button
-                    variant="outlined"
-                    color="inherit"
-                    disabled={busy || !canEscalate}
-                    onClick={() => void decide(line, { decision: 'escalate' })}
-                    sx={{ textTransform: 'none', borderColor: 'var(--rule-2)' }}
-                  >
+                  </ActionButton>
+                  <ActionButton tone="secondary" size="lg" disabled={busy || !canEscalate} onClick={() => void decide(line, { decision: 'escalate' })}>
                     Send to Problem Center
-                  </Button>
+                  </ActionButton>
                 </Box>
               </Box>
             )}
 
             {lineErrors[line.recount_line_id] && (
-              <Alert severity="warning" sx={{ py: 0 }}>{lineErrors[line.recount_line_id]}</Alert>
+              <InlineNotice tone="warning" role="alert">{lineErrors[line.recount_line_id]}</InlineNotice>
             )}
           </Box>
         );

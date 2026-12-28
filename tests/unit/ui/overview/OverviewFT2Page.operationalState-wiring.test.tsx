@@ -14,7 +14,7 @@
 // and the shared-ui barrel are never imported.
 
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 
 import OverviewPageFT2 from 'pages/ft2-pages/OverviewFT2Page';
 
@@ -31,6 +31,7 @@ const mockOverviewModuleFT2 = jest.fn((_props: Record<string, unknown>) => <div 
 
 // GH-1179: preserve this operational page fixture's mature onboarding state.
 // UX-C15 harness: the map product-inspection seam is inert here.
+jest.mock('pages/wms/useLocationCountWork', () => ({ useLocationCountWork: () => ({}) }));
 jest.mock('components/OpsConsole/useMapProductInspection', () => ({
   useMapProductInspection: () => ({ inspectVariant: jest.fn(), thumbnails: {}, modal: null }),
 }));
@@ -150,6 +151,12 @@ jest.mock('pages/floor-planning/useWarehouseGrid', () => ({
   }),
 }));
 
+// MAP-01 B3: the page reads its blocked orders here; the blocked_count of the order pool is another population.
+jest.mock('pages/orders/useConstrainedOrders', () => ({
+  ...jest.requireActual('pages/orders/useConstrainedOrders'),
+  useConstrainedOrders: () => ({ data: { data: [], pagination: { page: 1, limit: 100 } }, isLoading: false, isError: false }),
+}));
+
 jest.mock('pages/wms/useOrderPool', () => ({
   useOrderPool: () => ({
     data: {
@@ -252,27 +259,16 @@ function renderMapContentAndGetIsometricCanvasProps(): Record<string, unknown> {
   return mockIsometricCanvas.mock.calls[0][0];
 }
 
-function renderOperationsAndGetCanvasProps(): Record<string, unknown> {
-  const page = render(<OverviewPageFT2 />);
-  const initial = mockOverviewModuleFT2.mock.calls.at(-1)![0].mapContent as React.ReactNode;
-  const controls = render(<>{initial}</>);
-  fireEvent.click(screen.getByRole('button', { name: 'Operations' }));
-  controls.unmount();
-  const content = mockOverviewModuleFT2.mock.calls.at(-1)![0].mapContent as React.ReactNode;
-  render(<>{content}</>);
-  page.unmount();
-  return mockIsometricCanvas.mock.calls.at(-1)![0];
-}
-
 describe('9: OverviewFT2Page wires the Slice B operational-state projections into IsometricCanvas', () => {
-  it('passes operationalStateByLocation exactly as derived (open problem at A-1 -> critical)', () => {
+  it('passes the open problem at A-1 as work that needs attention', () => {
     const props = renderMapContentAndGetIsometricCanvasProps();
-    expect(props.operationalStateByLocation).toBeDefined();
-    expect((props.operationalStateByLocation as Record<string, string>)['A-1']).toBe('critical');
+    // VISUAL-SEMANTICS-01 VS04/VS06: one work outline replaces the critical ring and the count badge of a location.
+    expect((props.workStateByLocation as Record<string, string>)['A-1']).toBe('attention');
+    expect((props.operationalStateByLocation as Record<string, string>)['A-1']).toBeUndefined();
   });
 
   it('passes operationalStateByStation with an entry per rendered synthetic station id', () => {
-    const props = renderOperationsAndGetCanvasProps();
+    const props = renderMapContentAndGetIsometricCanvasProps();
     const byStation = props.operationalStateByStation as Record<string, string>;
     expect(byStation).toBeDefined();
     // pool has eligible orders -> active; shipped has shippedToday -> healthy.

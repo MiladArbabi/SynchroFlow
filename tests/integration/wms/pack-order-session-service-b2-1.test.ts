@@ -44,7 +44,8 @@ async function batch(count = 3, opts: { pickComplete?: boolean } = {}): Promise<
   const fx = await fixture();
   const shopId = fx.shop.shopId;
   const periodId = await withTenant(shopId, async (trx) => {
-    const sub = { tier: 'core', allow_overage: true, billing_provider: 'stripe', stripe_customer_id: 'cus_b2s_svc' };
+    const sub = { tier: 'core', allow_overage: true, billing_provider: 'stripe', stripe_customer_id: 'cus_b2s_svc',
+      extra_seats: 10 }; // B4: Core includes three; these shops have more people working.
     const existing = await trx('shop_subscriptions').where({ shop_id: shopId }).first('id');
     if (existing) await trx('shop_subscriptions').where({ shop_id: shopId }).update(sub);
     else await trx('shop_subscriptions').insert({ shop_id: shopId, ...sub });
@@ -637,7 +638,7 @@ describe('packOrderSession.service — order-scoped Pack sessions (r5, IMPL-B)',
       .toEqual({ overlap: 'established', exactlyOne: true, outcome: expect.anything() });
   });
 
-  it('V17 (C4) — session operations never print, mark printed, dispatch or duplicate the invoice; only the explicit invoice action marks it printed', async () => {
+  it('V17 (C4) — session operations never print, mark printed, dispatch or duplicate the invoice; the explicit invoice action records printing, never proof of a print', async () => {
     const p = await batch(2);
     const jobs = async (orderId: string) => (await withTenant(p.shopId, (trx) => trx('barcode_print_jobs')
       .where({ shop_id: p.shopId, lasyncro_order_id: orderId, label_type: 'invoice' }).select('status', 'printed_at')))
@@ -653,7 +654,8 @@ describe('packOrderSession.service — order-scoped Pack sessions (r5, IMPL-B)',
     const c = await takeover(p, p.C.userId, sid(b)); // returns a notification INTENT only
     await ack(p, p.C.userId, sid(c));
     const afterOwnershipChanges = { order0: await jobs(p.orders[0]), sibling: await jobs(p.orders[1]), dispatches: mockDispatchNotification.mock.calls.length };
-    // The explicit invoice action (the UI calls it after the first valid scan) is the only writer of `printed`.
+    // The explicit invoice action (the UI calls it after the first valid scan) moves the job to `printing`.
+    // F-03B: a generated PDF does not prove that a printer delivered it.
     await withTenant(p.shopId, async (trx) => {
       if (await trx('shopify_app_installations').where({ shop_id: p.shopId }).first('id')) return;
       const integration = await trx('integrations').where({ shop_id: p.shopId, platform: 'shopify' }).first('platform_shop_name');
@@ -666,7 +668,7 @@ describe('packOrderSession.service — order-scoped Pack sessions (r5, IMPL-B)',
     }).toEqual({
       afterStart: { order0: ['pending:not_printed'], sibling: [] },
       afterOwnershipChanges: { order0: ['pending:not_printed'], sibling: [], dispatches: 0 },
-      intents: 1, invoiceStatus: 200, afterInvoice: ['printed:printed_at'],
+      intents: 1, invoiceStatus: 200, afterInvoice: ['printing:not_printed'],
     });
   });
 });

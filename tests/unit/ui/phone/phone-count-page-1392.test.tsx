@@ -344,8 +344,8 @@ it('never shows a recorded quantity, even if one were sent (PC-15)', async () =>
   expect(document.body.textContent).not.toMatch(/773\d|expected quantity|recorded/i);
 });
 
-it('merchants still have no way in, and the computer explains a Count that is on a phone (PC-16)', () => {
-  expect(PHONE_WORKFLOWS).toEqual({});
+it('is the released Count screen, and the computer explains a Count that is on a phone (PC-16)', () => {
+  expect(PHONE_WORKFLOWS.count).toBe(PhoneCountPage);
   expect(openingScanErrorCopy({ response: { data: { code: 'TASK_ON_PHONE' } } })).toBe('This count is on a phone. Choose “Continue here” to scan the labels.');
   act(() => undefined);
 });

@@ -273,3 +273,20 @@ describe('WAREHOUSE-SESSION-FOCUS-02A — AppLayout focused Pick session', () =>
     expect(screen.getByTestId('post-trial-stub')).toBeInTheDocument();
   });
 });
+
+// MAP-02 08.1 — Edit layout is a focused workspace; the map itself keeps the normal shell.
+describe('Floor Planning edit workspace (MAP-02 08.1)', () => {
+  it.each(['/warehouse/floor-planning?tab=setup&view=canvas', '/floor-planning?tab=setup&view=canvas', '/warehouse/floor-planning?tab=setup'])(
+    'hides the top bar and side menu at %s', path => {
+      renderAt(path);
+      expect(screen.getByTestId('page-content')).toBeInTheDocument();
+      expect(screen.queryByTestId('topnav-stub')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('sidenav-stub')).not.toBeInTheDocument();
+    });
+
+  it.each(['/warehouse/floor-planning', '/warehouse/operations?tab=setup&view=canvas'])('keeps both at %s (protects existing behaviour)', path => {
+    renderAt(path);
+    expect(screen.getByTestId('topnav-stub')).toBeInTheDocument();
+    expect(screen.getByTestId('sidenav-stub')).toBeInTheDocument();
+  });
+});

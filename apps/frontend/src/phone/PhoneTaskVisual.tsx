@@ -29,7 +29,7 @@ function LocationVisual({ code, zones, accepted }: Extract<PhoneTaskVisualProps,
   return (
     <Box role="img" aria-label={`Map of ${code}`} data-testid="phone-visual-map" sx={{ ...frame, pointerEvents: 'none' }}>
       <IsometricCanvas zones={zones} selectedLocationCode={code} inspectableLocationCodes={only} destinationHighlight={highlight}
-        showLegend={false} showControls={false} disablePan autoFit fitPadding={0.95} minDestinationWidth={24} />
+        showLegend={false} showControls={false} disablePan autoFit fitPadding={0.95} minDestinationWidth={92} />
     </Box>
   );
 }

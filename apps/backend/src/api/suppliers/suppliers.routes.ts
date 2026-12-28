@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { authenticateToken } from '@lasyncro/backend-core/middleware/auth.middleware.js';
 import { requireFt2 } from '../../middleware/require-ft2.middleware.js';
 import { requireCapability } from '../../middleware/require-entitlement.middleware.js';
+import { requireWorkSeat } from '../../middleware/require-work-seat.middleware.js';
 import { requireAction } from '../../middleware/require-action.middleware.js';
 import { requireReceiveJobOwner } from '../../middleware/require-receive-job-owner.middleware.js';
 import {
@@ -127,6 +128,7 @@ router.post(
   requireFt2,
   requireCapability('purchasing.core'),
   requireAction('po:write'),
+  requireWorkSeat(),
   httpCreatePurchaseOrder
 );
 
@@ -163,6 +165,7 @@ router.post(
   requireFt2,
   requireCapability('purchasing.core'),
   requireAction('po:receive'),
+  requireWorkSeat(),
   httpReceiveShipment
 );
 
@@ -376,6 +379,7 @@ router.delete(
 router.post(
   '/reorder-requests/convert',
   authenticateToken, requireFt2, requireCapability('purchasing.sourcing'), requireAction('suppliers:write'),
+  requireWorkSeat(),
   httpConvertReorderRequests
 );
 router.get(

@@ -25,8 +25,11 @@
  *   (SF-PACK-COMMERCIAL-B1-CORRECTION-001 P2-1): it is never packed unmetered;
  * - getOrRotateOpenUsagePeriod takes the shop-scoped advisory lock, and the
  *   open usage row is pinned FOR UPDATE for the cap decision;
- * - Starter: defensive cap (warehouse.operations is Core+ at the route);
- *   exceeding it refuses the closure and rolls everything back;
+ * - PLAN-ACCESS-01 B2: packing never refuses a started order. Basic's limit is
+ *   enforced only at release (orderAdmission.service.ts);
+ * - an order started on Basic (orders.admitted_plan = 'starter'), and any order
+ *   packed while the shop is on Basic, is recorded once and never charged. An
+ *   order started on Basic also uses none of the paid allowance after an upgrade;
  * - Core/Growth/Scale: crossing the included allowance never blocks
  *   execution; each newly over-allowance order writes one immutable
  *   billing/overage domain_event (the 0062 trigger adds its outbox row);
@@ -40,29 +43,29 @@
  */
 import { Knex } from 'knex';
 import crypto from 'crypto';
-import { getTierConfig, isValidTier } from '@lasyncro/backend-core/config/tiers.js';
+import { getTierConfig } from '@lasyncro/backend-core/config/tiers.js';
+import { readAccountStanding } from '@lasyncro/backend-core/services/account-standing.service.js';
 import { getOrRotateOpenUsagePeriod } from '../../api/billing/usagePeriod.service.js';
 import {
   persistBillingUsageThresholdAlert,
   type BillingUsageNotificationIntent,
 } from './billingUsageThreshold.service.js';
+import { activeOverageCutoff } from './overageChargeWindow.js';
 
 export const PACK_ORDER_CANCELLED = 'PACK_ORDER_CANCELLED';
 export const PACK_ORDER_FULFILLMENT_STATUS_MISSING = 'PACK_ORDER_FULFILLMENT_STATUS_MISSING';
 
-export class ShippedOrderCapReachedError extends Error {
-  constructor(
-    readonly details: {
-      current: number;
-      orders: number;
-      limit: number;
-      tier: 'starter';
-      ppoAvailable: boolean;
-    }
-  ) {
-    super('SHIPPED_ORDER_CAP_REACHED');
-    this.name = 'ShippedOrderCapReachedError';
-  }
+/**
+ * Only a confirmed paid cycle can carry a charge. A Shopify trial has none, and
+ * a cycle that ended stays closed until its renewal is confirmed. Packing and
+ * Billing use this one rule.
+ */
+export function isWithinPaidCycle(
+  subscription: { current_period_start?: Date | string | null; current_period_end?: Date | string | null } | null | undefined,
+  at: Date,
+): boolean {
+  return !!subscription?.current_period_start && !!subscription.current_period_end
+    && at >= new Date(subscription.current_period_start) && at < new Date(subscription.current_period_end);
 }
 
 export class OverageBillingUnavailableError extends Error {
@@ -88,6 +91,22 @@ export type PackOrderMeteringResult =
       notification: BillingUsageNotificationIntent | null;
     };
 
+/**
+ * Orders started on Basic and recorded since `since`. They are part of
+ * shop_usage_metrics.shipped_orders but never use a paid allowance.
+ */
+export async function countRecordedBasicOrders(
+  trx: Knex.Transaction, shopId: number, since: Date | string, exceptOrderId?: string,
+): Promise<number> {
+  const query = trx('orders as o')
+    .join('order_warehouse_status as ows', 'ows.lasyncro_order_id', 'o.lasyncro_order_id')
+    .where({ 'o.shop_id': shopId, 'o.admitted_plan': 'starter' })
+    .where('ows.packed_at', '>=', since);
+  if (exceptOrderId) query.whereNot('o.lasyncro_order_id', exceptOrderId);
+  const [row] = await query.count<{ count: string }[]>('* as count');
+  return Number(row.count);
+}
+
 /** Stable per-order, per-period provider idempotency key. */
 export function orderOverageIdempotencyKey(
   shopId: number,
@@ -106,8 +125,7 @@ export function orderOverageIdempotencyKey(
 
 /**
  * Meter one order that THIS transaction just transitioned to `packed`.
- * Throws on cancellation before the first committed Pack scan, the Starter
- * cap, or an unsupported billing provider. Later cancellation preserves Pack. Caller must hold a transaction with
+ * Throws on cancellation before the first committed Pack scan or an unsupported billing provider. Later cancellation preserves Pack. Caller must hold a transaction with
  * `app.current_tenant` set and the order's pick_batches row lock.
  */
 export async function meterPackedOrder(
@@ -135,7 +153,7 @@ export async function meterPackedOrder(
     throw new Error(`${PACK_ORDER_FULFILLMENT_STATUS_MISSING}:${lasyncroOrderId}`);
   }
 
-  const usagePeriod = await getOrRotateOpenUsagePeriod(trx, shopId);
+  const usagePeriod = await getOrRotateOpenUsagePeriod(trx, shopId, occurredAt, true);
   const usageRow = await trx('shop_usage_metrics')
     .where({ id: usagePeriod.id, shop_id: shopId })
     .whereNull('period_ends_at')
@@ -145,32 +163,30 @@ export async function meterPackedOrder(
 
   const subscription = await trx('shop_subscriptions')
     .where({ shop_id: shopId })
-    .first('tier', 'billing_provider', 'stripe_customer_id');
-  const rawTier = subscription?.tier ?? 'starter';
-  const tier = isValidTier(rawTier) ? rawTier : 'starter';
+    .first('billing_provider', 'stripe_customer_id', 'current_period_start', 'current_period_end');
+  const { effectiveTier: tier, state } = await readAccountStanding(trx, shopId);
+  const withinCycle = isWithinPaidCycle(subscription, occurredAt);
+  const order = await trx('orders')
+    .where({ shop_id: shopId, lasyncro_order_id: lasyncroOrderId })
+    .first('admitted_plan');
+  const startedOnBasic = order?.admitted_plan === 'starter';
 
   const processedBefore = Number(usageRow.shipped_orders ?? 0);
   const processedAfter = processedBefore + 1;
   let overageUnits = 0;
   let overagePayload: Record<string, unknown> | null = null;
 
-  if (tier === 'starter') {
-    const { shippedOrderCap } = getTierConfig('starter');
-    if (processedAfter > shippedOrderCap) {
-      throw new ShippedOrderCapReachedError({
-        current: processedBefore,
-        orders: 1,
-        limit: shippedOrderCap,
-        tier: 'starter',
-        ppoAvailable: false,
-      });
-    }
-  }
+  let notification: BillingUsageNotificationIntent | null = null;
 
-  if (tier === 'core' || tier === 'growth' || tier === 'scale') {
+  if (!startedOnBasic && withinCycle && (state === 'active' || state === 'ending') &&
+      (tier === 'core' || tier === 'growth' || tier === 'scale')) {
     const { shippedOrderCap } = getTierConfig(tier);
+    // The usage row lock above serializes this count with every other closure.
+    const allowanceBefore = Math.max(0, processedBefore
+      - await countRecordedBasicOrders(trx, shopId, usagePeriod.period_starts_at, lasyncroOrderId));
+    const allowanceAfter = allowanceBefore + 1;
     overageUnits =
-      Math.max(0, processedAfter - shippedOrderCap) - Math.max(0, processedBefore - shippedOrderCap);
+      Math.max(0, allowanceAfter - shippedOrderCap) - Math.max(0, allowanceBefore - shippedOrderCap);
 
     if (overageUnits > 0) {
       const provider = subscription?.billing_provider;
@@ -179,9 +195,15 @@ export async function meterPackedOrder(
         idempotency_key: orderOverageIdempotencyKey(shopId, usagePeriod.id, lasyncroOrderId),
         tier,
         included_allowance: shippedOrderCap,
-        current_before: processedBefore,
-        projected_after: processedAfter,
+        current_before: allowanceBefore,
+        projected_after: allowanceAfter,
         usage_period_id: usagePeriod.id,
+        // Events recorded while D4 is deferred cannot become chargeable
+        // later by setting a retrospective cutoff.
+        charge_starts_at: process.env.BILLING_OVERAGE_CHARGE_START_AT ?? null,
+        // Delivery compares the start with the cycle Shopify reports.
+        cycle_starts_at: subscription?.current_period_start ?? null,
+        cycle_ends_at: subscription?.current_period_end ?? null,
         lasyncro_order_id: lasyncroOrderId,
         batch_id: pickBatchId,
       };
@@ -205,15 +227,16 @@ export async function meterPackedOrder(
         throw new OverageBillingUnavailableError({ tier, billingProvider: provider ?? null });
       }
     }
-  }
 
-  const notification = await persistBillingUsageThresholdAlert(trx, {
-    shopId,
-    tier,
-    usagePeriodId: usagePeriod.id,
-    previousProcessed: processedBefore,
-    projectedProcessed: processedAfter,
-  });
+    notification = await persistBillingUsageThresholdAlert(trx, {
+      shopId,
+      tier,
+      usagePeriodId: usagePeriod.id,
+      previousProcessed: allowanceBefore,
+      projectedProcessed: allowanceAfter,
+      charged: subscription?.billing_provider === 'shopify' && !!activeOverageCutoff(occurredAt),
+    });
+  }
 
   const updated = await trx('shop_usage_metrics')
     .where({ id: usagePeriod.id, shop_id: shopId })

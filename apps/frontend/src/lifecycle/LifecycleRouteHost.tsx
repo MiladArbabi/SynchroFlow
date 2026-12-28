@@ -24,6 +24,7 @@
 import { lazy, Suspense, useEffect, useRef } from 'react';
 import { ProblemCenterAccessBoundary } from 'pages/problem-center/ProblemCenterAccessBoundary';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { LegacyStockRedirect } from './legacyStockAddress';
 import { canonicalWarehouseBrowserPath } from '../runtime/warehouseBrowserRoutes';
 import { useShopLifecycle } from './ShopLifecycleContext';
 import { CircularProgress, Box } from '@mui/material';
@@ -70,7 +71,6 @@ const ReturnsFT2Page = lazy(() => import('pages/ft2-pages/ReturnsFT2Page'));
 const OrdersOutboundPage = lazy(() => import('pages/ft2-pages/OrdersOutboundPage'));
 const OrdersInboundPage = lazy(() => import('pages/ft2-pages/OrdersInboundPage'));
 /* const CashFlowPage = lazy(() => import('pages/ft2-pages/CashFlowPage')); */
-const DemandPage = lazy(() => import('pages/ft2-pages/DemandPage'));
 const WmsFT2Page = lazy(() => import('pages/ft2-pages/WmsFT2Page'));
 const SuppliersPortalPage = lazy(() => import('pages/ft2-pages/SuppliersPortalPage'));
 const FloorPlanningPage = lazy(() => import('pages/ft2-pages/FloorPlanningPage'));
@@ -311,9 +311,10 @@ export function LifecycleRouteHost() {
       {/* CASH FLOW */}
       {/* <Route path="/cashflow/*" element={<CashFlowPage />} /> */}
 
-      {/* REPLENISHMENT — retain legacy Demand URLs as compatibility redirects. */}
-      <Route path="/inventory/replenishment" element={<DemandPage />} />
-      <Route path="/demand/*" element={<Navigate to={{ pathname: "/inventory/replenishment", search: location.search, hash: location.hash }} replace />} />
+      {/* INV-04B — retired buying screens open Stock. */}
+      <Route path="/inventory/replenishment" element={<LegacyStockRedirect screen="replenishment" />} />
+      <Route path="/suppliers-portal/sourcing" element={<LegacyStockRedirect screen="sourcing" />} />
+      <Route path="/demand/*" element={<LegacyStockRedirect screen="replenishment" />} />
 
       {/* Canonical Warehouse routes and legacy browser-link compatibility. */}
       <Route path="/warehouse/*" element={<WmsFT2Page />} />

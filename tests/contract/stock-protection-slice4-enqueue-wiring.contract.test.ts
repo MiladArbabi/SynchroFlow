@@ -124,6 +124,35 @@ describe('Slice 4 — enqueueShopSnapshotJob function-scoped wiring', () => {
   });
 
 
+  describe('PLAN-ACCESS-01 — every path that can free pickable stock or lift another block schedules the shop job', () => {
+    it.each([
+      ['services/wms/fulfillmentStockEvidence.service.ts', 'releaseReviewedStock', 1],
+      ['services/inventory/problemBinRegistrationResolution.service.ts', 'settleExactRegistration', 1],
+      ['services/inventory/problemBinRegistrationResolution.service.ts', 'settleAggregateRegistration', 1],
+      ['services/inventory/problemBinRegistrationResolution.service.ts', 'settleCohortRegistration', 1],
+      ['services/wms/pickResidualSettlement.service.ts', 'settleConfirmedMissingResidual', 1],
+      ['services/returns/returnJobs.service.ts', 'setOwnerDecision', 1],
+      ['services/returns/returnJobs.service.ts', 'setLineOwnerDecision', 1],
+    ])('%s: %s', (file, fnName, calls) => {
+      expect(countEnqueueCalls(readSource(`apps/backend/src/${file}`), fnName)).toBe(calls);
+    });
+
+    it.each([
+      ['services/shopify.service.ts', 'rebuildInventoryProjectionForVariants('],
+      ['services/wms/openingInventoryCutoverExecution.service.ts', 'Completion marker could not be written'],
+    ])('%s enqueues right after "%s"', (file, anchor) => {
+      const source = readSource(`apps/backend/src/${file}`);
+      const after = source.slice(source.lastIndexOf(anchor));
+      expect(after.slice(0, 400)).toContain('enqueueShopSnapshotJob(trx,');
+    });
+
+    it('no caller writes shop_snapshot_jobs around the shared helper', () => {
+      for (const file of ['projection/projection.engine.ts', 'events/processDomainEvent.ts', 'execution/handlers/resolve_operational_block.handler.ts']) {
+        expect(readSource(`apps/backend/src/${file}`)).not.toMatch(/\('shop_snapshot_jobs'\)/);
+      }
+    });
+  });
+
   describe('RETIRED RECEIVE ROUTE — handoff fence must not enqueue', () => {
     it('httpReceiveShipment refuses direct receipt instead of publishing a snapshot', () => {
       const source = readSource('apps/backend/src/api/suppliers/suppliers.controller.ts');

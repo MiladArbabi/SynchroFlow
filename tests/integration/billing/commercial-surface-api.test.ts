@@ -139,6 +139,33 @@ describe('MON-REM-01B-4 — merchant billing API surface', () => {
     expect(res.body.period_ends_at).toBeTruthy();
   });
 
+  it.each([
+    ['a Shopify plan in a paid cycle with charging dormant', { billing_provider: 'shopify' }, false],
+    ['a Shopify trial, which has no paid cycle', { billing_provider: 'shopify', current_period_start: null, current_period_end: null }, false],
+    ['an older Stripe subscription', {}, false],
+  ])('D4 R6: usage says whether additional orders are charged: %s', async (_name, subscription, charged) => {
+    const f = await fixture();
+    await withTenant(f.shopId, (trx) => trx('shop_usage_metrics').where({ shop_id: f.shopId }).update({ shipped_orders: 2010 }));
+    await withTenant(f.shopId, (trx) => trx('shop_subscriptions').where({ shop_id: f.shopId }).update({
+      current_period_start: new Date(Date.now() - 86_400_000), current_period_end: new Date(Date.now() + 86_400_000), ...subscription }));
+    const res = await request(app).get('/api/v1/billing/usage').set('Authorization', `Bearer ${f.token}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ tier: 'core', overage_charged: charged, overage_units: 10, estimated_overage_cents: 0 });
+  });
+
+  it.each([
+    ['active', 'shopify', 'its end'],
+    ['active', 'stripe', null], // Never charged for these, so nothing is waiting either.
+  ])('a period that ended without a confirmed renewal (%s, %s) charges nothing for new additional orders', async (status, billing_provider, since) => {
+    const f = await fixture();
+    const end = new Date(Date.now() - 2 * 86_400_000);
+    await withTenant(f.shopId, (trx) => trx('shop_subscriptions').where({ shop_id: f.shopId }).update({
+      status, billing_provider, current_period_start: new Date(Date.now() - 32 * 86_400_000), current_period_end: end }));
+    const res = await request(app).get('/api/v1/billing/usage').set('Authorization', `Bearer ${f.token}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ tier: 'core', overage_charged: false, overage_paused_since: since && end.toISOString() });
+  });
+
   it('billing usage threshold alerts are period scoped, owner-audience, highest-only, and idempotent', async () => {
     const f = await fixture();
     const usagePeriod = await withTenant(f.shopId, (trx) =>

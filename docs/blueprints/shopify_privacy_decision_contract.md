@@ -276,6 +276,12 @@ Privacy escalations use the existing Resend email delivery transport with a conf
 
 Focused disposable PostgreSQL verification: an escalated shop request remained discoverable and its mocked operator delivery succeeded after all merchant memberships were absent; duplicate delivery was suppressed. A missing recipient and mocked provider failure were persisted as retryable visibility while the privacy request remained `ESCALATED`. No real email was sent. The disposable database and containers were removed. The test is registered in the CI privacy certification inventory.
 
+**Successful erasures are not escalations (owner, 2026-12-26).** When the database erasure succeeded
+(`EXTERNAL_ERASURE_OUTSTANDING` with `db_redacted_at`) or was already recorded (`ERASURE_ALREADY_RECORDED`),
+the one notice is titled "LaSyncro privacy erasure completed" and names the follow-up, if any. All other
+stopped requests keep the title "LaSyncro privacy request escalated". Statuses, retries and the external
+obligations are unchanged.
+
 ## Attempt 25 restricted founder completion
 
 The only completion path is the operational `scripts/privacy/complete-shopify-privacy.cjs` command, run by a founder with migration-role database credentials. It requires an exact request-ID confirmation, an operator ID listed in `PRIVACY_COMPLETION_FOUNDERS`, and a private (mode 0600) JSON evidence file. There is no runtime or merchant route. `sf_app` and `sf_privacy_executor` have no EXECUTE privilege on `complete_shopify_privacy_request`; the command uses the migration role and a parameterized call. This is an operational founder boundary, not a new database login or service. Migration credentials remain powerful and must stay founder restricted.

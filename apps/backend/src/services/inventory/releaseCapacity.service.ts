@@ -52,16 +52,8 @@ export async function readReleaseCapacity(
 
   if (variantIds.length === 0) return [];
 
-  const query = trx('inventory_truth as it')
-    .join('warehouse_locations as wl', function () {
-      this.on('wl.location_code', '=', 'it.location_code')
-        .andOn('wl.shop_id', '=', trx.raw('?', [shopId]))
-        .andOnVal('wl.active', true)
-        .andOn(pickableLocationCondition(trx));
-    })
-    .where('it.shop_id', shopId)
+  const query = releaseCapacityRows(trx, shopId)
     .whereIn('it.lasyncro_variant_id', variantIds)
-    .where('it.available_quantity', '>', 0)
     .select(
       'it.lasyncro_variant_id',
       'it.location_code',
@@ -124,4 +116,24 @@ export function sumReleaseCapacityByVariant(
   }
 
   return totals;
+}
+
+/** Shared eligibility for locked allocation, stock reads and set-based totals. */
+function releaseCapacityRows(trx: Knex.Transaction, shopId: number) {
+  return trx('inventory_truth as it')
+    .join('warehouse_locations as wl', function () {
+      this.on('wl.location_code', '=', 'it.location_code')
+        .andOn('wl.shop_id', '=', trx.raw('?', [shopId]))
+        .andOnVal('wl.active', true)
+        .andOn(pickableLocationCondition(trx));
+    })
+    .where('it.shop_id', shopId)
+    .where('it.available_quantity', '>', 0);
+}
+
+export function releaseCapacityTotals(trx: Knex.Transaction, shopId: number) {
+  return releaseCapacityRows(trx, shopId)
+    .groupBy('it.lasyncro_variant_id')
+    .select('it.lasyncro_variant_id')
+    .sum({ available: 'it.available_quantity' });
 }

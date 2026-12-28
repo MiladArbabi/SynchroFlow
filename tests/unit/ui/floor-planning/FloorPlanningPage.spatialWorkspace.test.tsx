@@ -45,6 +45,8 @@ const mockNestedZones: WarehouseZone[] = [
 beforeEach(() => { mockRealCanvas = false; mockS4GridState = undefined; mockS4OccupancyState = undefined; mockS4OccupancyRetry.mockClear(); });
 
 const mockFloorPlanningModule = jest.fn();
+jest.mock('pages/wms/useLocationCountWork', () => ({ useLocationCountWork: () => ({}) }));
+jest.mock('pages/problem-center/useProblemCenter', () => ({ useProblemCenter: () => ({ data: undefined }) }));
 jest.mock('@lasyncro/floor-planning', () => {
   // Resolve directly to current source, not a potentially stale package dist.
   const Actual = jest.requireActual('../../../../modules/floor-planning/src/ui/pages/FloorPlanningModuleFT2').default;
@@ -73,9 +75,12 @@ const mockInspectProduct = jest.fn();
 jest.mock('components/OpsConsole/useMapProductInspection', () => ({
   useMapProductInspection: () => ({ inspectVariant: (id: string) => mockInspectProduct({ type: 'variant', id }), thumbnails: { 'v-1': 'https://cdn.example/1.png' }, modal: null }),
 }));
+// Every capability allowed: plan differences are proven in commercial-access/floor-planning-plan-access.
+jest.mock('runtime/commercialContext', () => ({ useCommercialAccess: () => ({ isResolved: true, decide: () => ({ allowed: true, reason: 'ALLOWED' }) }) }));
 jest.mock('components/CommercialGate', () => ({
   CommercialGate: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
+jest.mock('hooks/useSpotlight', () => ({ useSpotlight: () => ({ isDismissed: false, isLoading: false, dismiss: jest.fn() }) }));
 jest.mock('hooks/useActivationChecklist', () => ({
   useActivationChecklist: () => ({ minimumMappingReady: true }),
 }));
@@ -225,11 +230,11 @@ it('passes canonical signed occupancy from the page query into the location Insp
 it('S1 renders nested positions through the actual Floor Planning page and preserves location labels and inspection', () => {
   mockRealCanvas = true;
   renderPage();
-  expect(screen.queryByText('NESTED-POSITIONED', { selector: 'text' })).not.toBeInTheDocument();
-  expect(screen.getByText('INDEPENDENT', { selector: 'text' })).toBeInTheDocument();
+  expect(document.querySelector('[data-location-code="NESTED-POSITIONED"]')).not.toBeInTheDocument();
+  expect(document.querySelector('[data-location-code="INDEPENDENT"]')!).toBeInTheDocument();
   expect(screen.getByText('1 location not placed on the floor')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Labels for 5 locations' })).toBeVisible();
-  fireEvent.click(screen.getByText('STOCK-RED-01', { selector: 'text' }));
+  fireEvent.click(document.querySelector('[data-location-code="STOCK-RED-01"]')!);
   expect(screen.getByText('-2 units')).toBeVisible();
   expect(screen.getByRole('button', { name: /^Edit layout$/i })).toBeVisible();
 });
@@ -262,7 +267,7 @@ it('S4 reports a failed location-list request without hiding known layout geomet
   mockS4GridState = { data: undefined, isLoading: false, isError: true, refetch: mockS4GridRetry };
   renderPage();
   expect(screen.getByRole('status', { name: 'Map data' })).toHaveTextContent("Couldn't load the location list.");
-  expect(screen.getByText('STOCK-RED-01', { selector: 'text' })).toBeInTheDocument();
+  expect(document.querySelector('[data-location-code="STOCK-RED-01"]')!).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(mockS4GridRetry).toHaveBeenCalledTimes(1);
 });

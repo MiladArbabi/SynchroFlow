@@ -119,7 +119,7 @@ describe('UX-D04/D05 actionable states and truth are unaffected', () => {
     window.localStorage.setItem(openingInventorySyncAckKey(7), SYNCED_AT);
     jest.setSystemTime(T0 + 48 * HOUR);
     renderCard(view({ shopify_synced_at: null, cutover: { status: 'failed', physical_truth_accepted: true, error_code: 'X', error_message: 'Shopify rejected the update.', completed_at: SYNCED_AT } }));
-    expect(screen.getByText(/opening inventory/i)).toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Opening count' })).toHaveTextContent('Shopify sync failed');
     expect(screen.queryByText(SUCCESS)).toBeNull();
     expect(screen.queryByRole('button', DISMISS)).toBeNull();
   });

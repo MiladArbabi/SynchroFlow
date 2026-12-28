@@ -1,7 +1,12 @@
-import db, { systemQuery } from '@lasyncro/backend-core/db.js';
-import { deliverStripeOverageEvent } from '../api/billing/stripe.meter.service.js';
+import db, { systemQuery, withTenant } from '@lasyncro/backend-core/db.js';
+import type { deliverStripeOverageEvent } from '../api/billing/stripe.meter.service.js';
 import { deliverShopifyOverageEvent } from '../api/billing/shopify.events.service.js';
+import { activeOverageCutoff, BILLING_OVERAGE_REFUSALS } from '../services/billing/overageChargeWindow.js';
 import { getQueueChannel } from '../queue.js';
+import {
+  fetchShopifyBillingState,
+  type ShopifyBillingState,
+} from '../services/shopify/shopifyBillingReconciliation.service.js';
 import { dispatchShopifyWebhookRegistrationRecoveryOnce } from '../services/shopify/shopifyWebhookRegistrationRecovery.service.js';
 
 const POLL_INTERVAL_MS = 500;
@@ -35,11 +40,97 @@ export interface BillingOverageDeliveryDependencies {
   deliverShopify: typeof deliverShopifyOverageEvent;
 }
 
+class BillingOverageRefusedError extends Error {
+  constructor(reason: (typeof BILLING_OVERAGE_REFUSALS)[number]) {
+    super(reason);
+    this.name = 'BillingOverageRefusedError';
+  }
+}
+
+const isRefusal = (reason: unknown): boolean =>
+  (BILLING_OVERAGE_REFUSALS as readonly unknown[]).includes(reason);
+
+// D4: only Shopify is charged. Stripe has no plan-change check, so its events are refused.
 const defaultBillingOverageDeliveryDependencies: BillingOverageDeliveryDependencies =
   {
-    deliverStripe: deliverStripeOverageEvent,
+    deliverStripe: async () => {
+      throw new BillingOverageRefusedError('BILLING_OVERAGE_STRIPE_DELIVERY_DISABLED');
+    },
     deliverShopify: deliverShopifyOverageEvent,
   };
+
+interface ShopifyPlanObservation {
+  observedAt: number;
+  state: Promise<ShopifyBillingState>;
+}
+
+/** Shopify's answers during one pass, by shop. */
+type ShopifyPlanObservations = Map<number, ShopifyPlanObservation>;
+
+async function observeShopifyPlan(shopId: number): Promise<ShopifyBillingState> {
+  const state = await fetchShopifyBillingState(shopId);
+  const cycleStart = state.currentPeriodStart?.toISOString();
+  if (state.meteredUnits == null || !cycleStart) return state;
+
+  // Every attempted unit counts: Shopify may hold one whose answer was lost.
+  const attempted = await withTenant(shopId, (trx) => trx.raw(
+    `SELECT COALESCE(SUM((event.event_payload->>'overage_units')::integer), 0) AS attempted_units
+       FROM domain_events AS event
+       JOIN domain_event_outbox AS outbox ON outbox.domain_event_id = event.id
+      WHERE event.shop_id = ? AND event.event_type = 'billing/overage'
+        AND event.event_payload->>'cycle_starts_at' = ?
+        AND outbox.first_attempt_at IS NOT NULL
+        AND NOT (COALESCE(outbox.last_error, '') = ANY(?))`,
+    [shopId, cycleStart, [...BILLING_OVERAGE_REFUSALS]]
+  ));
+  const attemptedUnits = Number(attempted.rows[0].attempted_units);
+  if (state.meteredUnits > attemptedUnits) {
+    console.error('[BILLING_OVERAGE_PROVIDER_USAGE_MISMATCH]', {
+      shopId, providerUnits: state.meteredUnits, attemptedUnits,
+    });
+    throw new Error('BILLING_OVERAGE_PROVIDER_USAGE_MISMATCH');
+  }
+  return state;
+}
+
+/**
+ * Shopify starts a new cycle at once when a merchant buys a higher plan, and the shop may not be
+ * reconciled yet. The charge is valid only if Shopify, asked after the order was packed, still
+ * reports the plan and cycle recorded at packing. A later upgrade is safe: Shopify does not bill a
+ * timestamp from before its open cycle. One answer covers all earlier orders of the shop.
+ */
+async function assertShopifyPlanUnchanged(
+  row: BillingOverageOutboxRow,
+  observations: ShopifyPlanObservations,
+): Promise<void> {
+  const recorded = row.event_payload as { tier?: string; cycle_starts_at?: string };
+  if (!recorded.tier || !recorded.cycle_starts_at) {
+    throw new BillingOverageRefusedError('BILLING_OVERAGE_PLAN_OR_CYCLE_CHANGED');
+  }
+
+  let observation = observations.get(row.shop_id);
+  if (!observation || observation.observedAt < new Date(row.event_time).getTime()) {
+    observation = { observedAt: Date.now(), state: observeShopifyPlan(row.shop_id) };
+    observations.set(row.shop_id, observation);
+  }
+
+  const state = await observation.state;
+  if (
+    !state.planHandle || state.tier !== recorded.tier || state.trialEndsAt ||
+    state.currentPeriodStart?.getTime() !== new Date(recorded.cycle_starts_at).getTime()
+  ) {
+    throw new BillingOverageRefusedError('BILLING_OVERAGE_PLAN_OR_CYCLE_CHANGED');
+  }
+}
+
+async function readRecordedRefusal(row: BillingOverageOutboxRow): Promise<string | null> {
+  if (Number(row.retry_count) === 0) return null;
+  const result = await withTenant(row.shop_id, (trx) => trx.raw(
+    'SELECT last_error FROM domain_event_outbox WHERE id = ?', [row.outbox_id]
+  ));
+  const reason = result.rows[0]?.last_error ?? null;
+  return isRefusal(reason) ? reason : null;
+}
 
 function parseBillingPayload(raw: unknown): BillingOveragePayload {
   if (!raw || typeof raw !== 'object') {
@@ -90,6 +181,7 @@ function errorMessage(error: unknown): string {
 async function deliverBillingOverage(
   row: BillingOverageOutboxRow,
   delivery: BillingOverageDeliveryDependencies,
+  observations: ShopifyPlanObservations,
 ): Promise<void> {
   const payload = parseBillingPayload(row.event_payload);
 
@@ -104,6 +196,7 @@ async function deliverBillingOverage(
     return;
   }
 
+  await assertShopifyPlanUnchanged(row, observations);
   await delivery.deliverShopify({
     shopId: row.shop_id,
     shopGid: payload.shop_gid ?? '',
@@ -113,20 +206,43 @@ async function deliverBillingOverage(
   });
 }
 
+/** Handles one event. Returns the outbox id, or null when nothing is due. */
 export async function dispatchBillingOverageOnce(
   delivery: BillingOverageDeliveryDependencies =
     defaultBillingOverageDeliveryDependencies,
-): Promise<void> {
+  observations: ShopifyPlanObservations = new Map(),
+): Promise<string | null> {
+  // D4 is opt-in. A missing, ambiguous or future date leaves the queue
+  // untouched. The cutoff applies to the original event, never retry time.
+  const cutoff = activeOverageCutoff(new Date());
+  if (!cutoff) return null;
+  const chargeStart = new Date(cutoff);
+
   const claimed = await systemQuery(
     db.raw('SELECT * FROM public.claim_billing_overage_outbox()')
   );
 
   const row = claimed.rows?.[0] as BillingOverageOutboxRow | undefined;
 
-  if (!row) return;
+  if (!row) return null;
 
+  let recordedRefusal: string | null = null;
+  let accepted = false;
   try {
-    await deliverBillingOverage(row, delivery);
+    recordedRefusal = await readRecordedRefusal(row);
+    if (recordedRefusal) throw new Error(recordedRefusal);
+
+    const occurred = new Date(row.event_time);
+    const window = row.event_payload as { charge_starts_at?: string; cycle_ends_at?: string };
+    const cycleEnd = new Date(window?.cycle_ends_at ?? '');
+    if (window?.charge_starts_at !== cutoff || !Number.isFinite(occurred.getTime()) || occurred < chargeStart ||
+        !Number.isFinite(cycleEnd.getTime()) || occurred >= cycleEnd || new Date() >= cycleEnd) {
+      // Preserve the immutable event for audit. Never mark it published or
+      // submit it in a later cycle, even if a retry becomes eligible.
+      throw new BillingOverageRefusedError('BILLING_OVERAGE_OUTSIDE_CHARGE_WINDOW');
+    }
+    await deliverBillingOverage(row, delivery, observations);
+    accepted = true;
 
     await systemQuery(
       db.raw(
@@ -143,20 +259,49 @@ export async function dispatchBillingOverageOnce(
   } catch (error) {
     const message = errorMessage(error);
 
+    // Report before writing, so the operator sees it even if the database is unavailable.
+    // A refusal is reported once, when it is first decided.
+    if (!recordedRefusal) {
+      const label = accepted
+        // The provider has the unit. The retry repeats the same key, which Shopify never bills twice.
+        ? '[BILLING_OVERAGE_ACCEPTED_NOT_RECORDED]'
+        : error instanceof BillingOverageRefusedError
+          ? '[BILLING_OVERAGE_REFUSED]'
+          : '[BILLING_OVERAGE_DELIVERY_FAILED]';
+      console.error(label, {
+        outboxId: row.outbox_id,
+        domainEventId: row.domain_event_id,
+        shopId: row.shop_id,
+        retryCount: row.retry_count,
+        reason: message,
+      });
+    }
+
     await systemQuery(
       db.raw(
         'SELECT public.record_billing_overage_outbox_failure(?, ?)',
         [row.outbox_id, message]
       )
     );
+  }
+  return String(row.outbox_id);
+}
 
-    console.error('[domain-event-outbox] billing overage delivery failed', {
-      outboxId: row.outbox_id,
-      domainEventId: row.domain_event_id,
-      shopId: row.shop_id,
-      retryCount: row.retry_count,
-      error: message,
-    });
+/**
+ * Handles every due event once, so refused events never delay a valid one, and asks Shopify at most
+ * once per shop unless an order was packed after its answer.
+ */
+export async function dispatchBillingOveragePass(
+  delivery?: BillingOverageDeliveryDependencies,
+  shouldStop: () => boolean = () => false,
+): Promise<void> {
+  const observations: ShopifyPlanObservations = new Map();
+  const handled = new Set<string>();
+  while (!shouldStop()) {
+    const outboxId = await dispatchBillingOverageOnce(delivery, observations);
+    // A long pass can meet its first failures again after their backoff.
+    if (outboxId === null || handled.has(outboxId)) return;
+    handled.add(outboxId);
   }
 }
 
@@ -246,8 +391,8 @@ export async function dispatchShopifySyncIntentOnce(
   return { kind: 'PUBLISHED', ...claim };
 }
 
-// The HTTP runtime owns only Shopify intent delivery and webhook-registration
-// recovery. The standalone worker owns the combined dispatcher below; bootstrap
+// The HTTP runtime owns only Shopify intent delivery, webhook-registration
+// recovery and billing overage delivery. The standalone worker owns the combined dispatcher below; bootstrap
 // never starts it beside these loops.
 let shopifySyncStopped = true;
 let shopifySyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -340,6 +485,51 @@ export function stopShopifyWebhookRecoveryDispatcher(): Promise<void> {
   return webhookRecoveryStop;
 }
 
+// Charges are not urgent within a cycle. The interval collects a shop's orders, so
+// one Shopify answer covers them.
+const BILLING_OVERAGE_INTERVAL_MS = 30_000;
+let billingOverageStopped = true;
+let billingOverageTimer: ReturnType<typeof setTimeout> | null = null;
+let billingOverageCycle: Promise<void> | null = null;
+let billingOverageStop: Promise<void> | null = null;
+
+function scheduleBillingOverageDispatch(delay: number): void {
+  if (billingOverageStopped) return;
+  billingOverageTimer = setTimeout(() => {
+    billingOverageTimer = null;
+    if (billingOverageStopped) return;
+
+    billingOverageCycle = dispatchBillingOveragePass(undefined, () => billingOverageStopped)
+      .catch((error) => {
+        console.error('[billing-overage-dispatch] iteration failed:', error);
+      })
+      .finally(() => {
+        billingOverageCycle = null;
+        scheduleBillingOverageDispatch(BILLING_OVERAGE_INTERVAL_MS);
+      });
+  }, delay);
+}
+
+export function startBillingOverageDispatcher(): void {
+  if (!billingOverageStopped || billingOverageStop) return;
+  billingOverageStopped = false;
+  scheduleBillingOverageDispatch(0);
+  console.info('[billing-overage-dispatch] Dispatcher started');
+}
+
+export function stopBillingOverageDispatcher(): Promise<void> {
+  billingOverageStopped = true;
+  if (billingOverageTimer) clearTimeout(billingOverageTimer);
+  billingOverageTimer = null;
+  if (billingOverageStop) return billingOverageStop;
+
+  const activeCycle = billingOverageCycle;
+  billingOverageStop = Promise.resolve(activeCycle).then(() => undefined).finally(() => {
+    billingOverageStop = null;
+  });
+  return billingOverageStop;
+}
+
 export async function startDomainEventOutboxDispatcher() {
   if (running) return;
   running = true;
@@ -357,7 +547,7 @@ export async function startDomainEventOutboxDispatcher() {
       );
 
       // billing/overage is durable: claim → provider → success/failure state.
-      await dispatchBillingOverageOnce();
+      await dispatchBillingOveragePass();
     } catch (error) {
       console.error('[domain-event-outbox] error:', error);
     }

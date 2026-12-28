@@ -1,3 +1,4 @@
+import { readWaitingOrders } from '../../services/inventory/effectiveOrderDemand.js';
 import { pendingDeliveryQuantitySql } from '../../services/purchasing/purchasingEvidence.js';
 // apps/backend/src/api/suppliers/suppliers.controller.ts
 import { Request, Response } from 'express';
@@ -5,6 +6,7 @@ import db from '@lasyncro/backend-core/db.js';
 import { fireReceiveArrivedAlert } from '../../services/wms/wmsAlerts.service.js';
 import { recomputeSupplierRating } from '../../services/suppliers/supplierRating.service.js';
 import { enqueueShopSnapshotJob } from '../../services/shop-snapshot/enqueueShopSnapshotJob.js';
+import { resolveCapabilityDecision } from '../../middleware/require-entitlement.middleware.js';
 import {
   PurchaseOrderCreationError,
   createPurchaseOrderIdempotently,
@@ -27,6 +29,25 @@ import {
  * are computed automatically on every receive action — never set manually.
  * defect_rate updated separately by WMS pick exception flow (future sprint).
  */
+
+/**
+ * PLAN-ACCESS-01 B3 — every plan has suppliers and purchase orders; measured
+ * supplier performance stays with purchasing.sourcing. Without it the fields
+ * are null, the same value a supplier without history has.
+ */
+const SUPPLIER_PERFORMANCE_FIELDS = [
+  'on_time_rate', 'fill_rate', 'defect_rate', 'avg_delivery_days',
+  'supplier_on_time_rate', 'supplier_fill_rate', 'supplier_avg_delivery_days',
+] as const;
+
+async function withPlanSupplierPerformance<T extends Record<string, unknown>>(req: Request, rows: T[]): Promise<T[]> {
+  const { decision } = await resolveCapabilityDecision(req, 'purchasing.sourcing');
+  if (decision.allowed) return rows;
+  return rows.map((row) => ({
+    ...row,
+    ...Object.fromEntries(SUPPLIER_PERFORMANCE_FIELDS.filter((field) => field in row).map((field) => [field, null])),
+  }));
+}
 
 // ─────────────────────────────────────────────
 // SUPPLIERS
@@ -58,7 +79,7 @@ export async function httpGetSuppliers(req: Request, res: Response) {
         );
     });
 
-    return res.json({ suppliers });
+    return res.json({ suppliers: await withPlanSupplierPerformance(req, suppliers as unknown as Record<string, unknown>[]) });
   } catch (err) {
     console.error('[suppliers] httpGetSuppliers failed', err);
     return res.status(500).json({ error: 'Failed to fetch suppliers' });
@@ -145,7 +166,7 @@ export async function httpUpdateSupplier(req: Request, res: Response) {
       await enqueueShopSnapshotJob(trx, shopId);
       return result;
     });
-    return res.json({ supplier });
+    return res.json({ supplier: (await withPlanSupplierPerformance(req, [supplier]))[0] });
   } catch (err: any) {
     if (err.statusCode === 404) return res.status(404).json({ error: 'Supplier not found' });
     if (err?.code === '23505') return res.status(409).json({ error: 'A supplier with this name already exists' });
@@ -267,7 +288,7 @@ export async function httpGetPurchaseOrders(req: Request, res: Response) {
         );
     });
 
-    return res.json({ purchase_orders });
+    return res.json({ purchase_orders: await withPlanSupplierPerformance(req, purchase_orders as unknown as Record<string, unknown>[]) });
   } catch (err) {
     console.error('[suppliers] httpGetPurchaseOrders failed', err);
     return res.status(500).json({ error: 'Failed to fetch purchase orders' });
@@ -300,6 +321,9 @@ export async function httpCreatePurchaseOrder(req: Request, res: Response) {
   }
 }
 
+/** As in the item panel, which lists the rest. */
+const WAITING_ORDERS_PER_LINE = 2;
+
 export async function httpGetPoLineItems(req: Request, res: Response) {
   const shopId = req.user?.shopId;
   if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
@@ -310,7 +334,7 @@ export async function httpGetPoLineItems(req: Request, res: Response) {
     const line_items = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
 
-      return trx('purchase_order_line_items as li')
+      const lines: Array<{ lasyncro_variant_id: string | null }> = await trx('purchase_order_line_items as li')
         .leftJoin('variants as v', 'li.lasyncro_variant_id', 'v.lasyncro_variant_id')
         .leftJoin('products as p', 'p.lasyncro_product_id', 'v.lasyncro_product_id')
         .where({ 'li.po_id': poId, 'li.shop_id': shopId })
@@ -320,6 +344,20 @@ export async function httpGetPoLineItems(req: Request, res: Response) {
           'li.quantity_ordered', 'li.quantity_received', 'li.quantity_pending_delivery', 'li.unit_cost_cents',
           'v.sku', 'v.image_url', 'p.title as product_title', 'v.title as variant_title'
         );
+      const variantIds = [...new Set(lines.flatMap((line) => line.lasyncro_variant_id ?? []))];
+      const waiting = await readWaitingOrders(trx, shopId, variantIds, WAITING_ORDERS_PER_LINE);
+      return lines.map((line) => {
+        // Without a linked item nobody knows which orders wait: null, never 0.
+        if (!line.lasyncro_variant_id) return { ...line, waiting_orders: null };
+        const item = waiting.get(line.lasyncro_variant_id);
+        return {
+          ...line,
+          waiting_orders: {
+            needed: item?.needed ?? 0, order_count: item?.orderCount ?? 0,
+            orders: (item?.orders ?? []).map((o) => ({ order_id: o.orderId, reference: o.reference, needed: o.needed })),
+          },
+        };
+      });
     });
 
     const deliveries = await db.transaction(async (trx) => {

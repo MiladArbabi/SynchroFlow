@@ -19,11 +19,11 @@ import type { CustodyItem, SettlementRecovery } from '../problemBinResolutionRec
 // - Only actions the backend supports are offered (problemCenterModel.ts).
 import {
   useCallback, useEffect, useMemo, useRef, useState,
-  type ChangeEvent, type KeyboardEvent, type ReactNode, type Ref,
+  type ChangeEvent, type KeyboardEvent, type ReactNode,
 } from 'react';
 import { Box, useMediaQuery } from '@mui/material';
 import { ArrowRight, Check, Search } from 'lucide-react';
-import { FilterChipGroup, ModuleErrorBoundary, ModuleLoadingSkeleton } from '@lasyncro/shared/ui';
+import { ActionButton, FilterChipGroup, ModuleErrorBoundary, ModuleLoadingSkeleton } from '@lasyncro/shared/ui';
 import {
   PACK_PROBLEM_LABEL,
   STAGES,
@@ -55,6 +55,7 @@ import {
 
 export type { ProblemTask, PackDecisionItem, PackDecisionCopy, RecoverySync, PackCycle, PackCycleLine, PackCycleRegistration, ShippingProblem } from './problemCenterModel.js';
 export { lineName, packOrderRef, PACK_PROBLEM_LABEL } from './problemCenterModel.js';
+export { ActionButton };
 
 /** Host-rendered Pack cycle journey: body in the detail scroll, footer in the action bar. */
 export type PackCycleDetailParts = { body: ReactNode; footer?: ReactNode };
@@ -194,43 +195,6 @@ const sameAction = (a: ItemAction, b: ItemAction) => {
   if (a.kind === 'shipping_open' && b.kind === 'shipping_open') return a.target === b.target;
   return false;
 };
-
-type ActionButtonProps = {
-  tone: 'primary' | 'secondary' | 'destructive';
-  size?: 'md' | 'lg';
-  disabled?: boolean;
-  onClick: () => void;
-  children: ReactNode;
-  grow?: boolean;
-  ref?: Ref<HTMLButtonElement>;
-};
-
-export function ActionButton({ ref, tone, size = 'md', disabled, onClick, children, grow }: ActionButtonProps) {
-  return (
-    <Box
-      component="button"
-      type="button"
-      ref={ref}
-      disabled={disabled}
-      onClick={onClick}
-      sx={{
-        flex: grow ? 1 : undefined, height: size === 'lg' ? 44 : 36, px: 1.5, borderRadius: '6px',
-        fontFamily: 'inherit', cursor: 'pointer', fontSize: size === 'lg' ? 15 : 13,
-        fontWeight: tone === 'primary' ? 600 : 500, whiteSpace: 'nowrap',
-        display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 1,
-        ...(tone === 'primary'
-          ? { border: 'none', bgcolor: 'var(--accent)', color: 'var(--accent-ink)', '&:hover:not(:disabled)': { bgcolor: 'var(--accent-hover)' } }
-          : tone === 'destructive'
-            ? { border: '1px solid var(--critical-border)', bgcolor: 'transparent', color: 'var(--critical-text)', '&:hover:not(:disabled)': { bgcolor: 'var(--critical-ghost)' } }
-            : { border: '1px solid var(--rule-2)', bgcolor: 'transparent', color: 'var(--ink-2)', '&:hover:not(:disabled)': { bgcolor: 'var(--tile-hover)' } }),
-        '&:disabled': { cursor: 'not-allowed', opacity: 0.55 },
-        '&:focus-visible': FOCUS_RING,
-      }}
-    >
-      {children}
-    </Box>
-  );
-}
 
 function StateChip({ item }: { item: QueueItem }) {
   const tone = TONE[item.bucket];

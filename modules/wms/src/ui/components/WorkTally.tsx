@@ -33,8 +33,8 @@ export interface WorkTallyCounts {
 export interface WorkTallyProps {
   counts: WorkTallyCounts;
   /**
-   * Counting is Core-tier: a Starter tenant gets 403 from the recount routes
-   * rather than an empty list. Locked renders the row as unavailable instead
+   * Counting is on every plan (PLAN-ACCESS-01); the count list can still be
+   * refused or fail to load. Locked renders the row as unavailable instead
    * of as zero — a zero would be a lie about work that may exist.
   */
   countingLocked?: boolean;

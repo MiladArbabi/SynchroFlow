@@ -47,20 +47,24 @@ const ACTIVE_CAPABILITY_POLICY: Record<string, CapPolicy> = {
   'inventory.core':              { moduleId: 'products' },
   'inventory.live_map':          { moduleId: 'products',        minTier: 'growth' },
   'alerts.inbox':                { moduleId: 'alerts' },
-  'orders.core':                 { moduleId: 'order-nexus',     minTier: 'core' },
+  'orders.core':                 { moduleId: 'order-nexus' },
   'orders.live_map':             { moduleId: 'order-nexus',     minTier: 'growth' },
   // D1 (owner-ratified): narrow Free Scan entry, no tier floor; does not lower Operations.
   'warehouse.free_scan':         { moduleId: 'products' },
-  'warehouse.operations':        { moduleId: 'wms',             minTier: 'core' },
-  'returns.intake':              { moduleId: 'returns',         minTier: 'core' },
+  'warehouse.operations':        { moduleId: 'wms' }, // PLAN-ACCESS-01 B2: Basic's 50 orders are enforced at release
+  'returns.intake':              { moduleId: 'returns' }, // PLAN-ACCESS-01 B3
   'returns.core':                { moduleId: 'returns',         minTier: 'core' },
   'returns.analysis':            { moduleId: 'returns',         minTier: 'growth', feature: 'returns.analysis' },
   'warehouse.analytics':         { moduleId: 'wms',             minTier: 'core' },
   'exports.core':                {                             minTier: 'core' },
   'demand.forecasting':          { moduleId: 'demand',          minTier: 'growth', feature: 'demand.forecasting' },
-  'warehouse.floor_planning':    { moduleId: 'floor-planning',  minTier: 'growth' },
+  // PLAN-ACCESS-01 (owner, 2026-12-26): foundational planning on every plan, group tools from Core, live work from Growth.
+  'warehouse.floor_map':         { moduleId: 'overview' },
+  'warehouse.floor_planning':    { moduleId: 'floor-planning' },
+  'warehouse.floor_advanced':    { moduleId: 'floor-planning',  minTier: 'core' },
+  'warehouse.live_map':          { moduleId: 'floor-planning',  minTier: 'growth' },
   'warehouse.problem_center':    { moduleId: 'problem-center',  minTier: 'growth' },
-  'purchasing.core':             { moduleId: 'suppliers-portal', minTier: 'growth' },
+  'purchasing.core':             { moduleId: 'suppliers-portal' }, // PLAN-ACCESS-01 B3
   'purchasing.sourcing':         { moduleId: 'suppliers-portal', minTier: 'growth' },
   'alerts.rules':                { moduleId: 'alerts',          minTier: 'growth', feature: 'alerts.rules' },
   'exports.column_selection':    {                             minTier: 'growth', feature: 'exports.column_selection' },
@@ -205,19 +209,10 @@ describe('A1-C5 — canonical ModuleId registry', () => {
     expect(ids).not.toContain('wms-lite');
   });
 
-  // SUPERSEDED 2026-09-06 by COMMERCIAL-REMODEL-ALIGN-01.
-  //
-  // This previously asserted `suppliers-portal` was a STARTER/Core standard
-  // module inherited by every tier. The ratified commercial foundation moves
-  // Purchasing to Growth. The old assertion is therefore obsolete
-  // product truth, not a regression guard, and is rewritten rather than left to
-  // contradict the new matrix in commercial-remodel-align.contract.test.ts.
-  //
+  // PLAN-ACCESS-01 B3 (owner, 2026-12-26): simple purchasing is on every plan.
   // LEGACY_MODULES_BY_TIER stays frozen and is deliberately NOT asserted here.
-  it('EXPECTED RED: `suppliers-portal` is a Growth+ standard module, absent before Growth', () => {
-    expect(modulesForTier('starter').has('suppliers-portal')).toBe(false);
-    expect(modulesForTier('core').has('suppliers-portal')).toBe(false);
-    for (const t of ['growth', 'scale'] as const) {
+  it('`suppliers-portal` is a standard module on every plan', () => {
+    for (const t of ['starter', 'core', 'growth', 'scale'] as const) {
       expect(modulesForTier(t).has('suppliers-portal')).toBe(true);
     }
   });

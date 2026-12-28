@@ -14,6 +14,7 @@ jest.mock('@lasyncro/shared/ui', () => ({
   WarehouseGrid: () => null,
   DecisionConfirmationModal: () => null,
   SpotlightCoachMark: jest.requireActual('../../../../modules/shared/src/ui/SpotlightCoachMark').SpotlightCoachMark,
+  structureKind: jest.requireActual('../../../../modules/shared/src/ui/warehouseStructures').structureKind,
   // Pure geometry helpers consumed by the real Floor Planning canvas.
   ...jest.requireActual('../../../../modules/shared/src/ui/warehouseGeometry'),
 }));

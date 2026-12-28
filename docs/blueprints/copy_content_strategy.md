@@ -434,10 +434,10 @@ Each module gets a dedicated section. The structure is: **outcome headline → o
 
 **Tier names and headlines:**
 
-- **Starter — Free:** "See what needs attention." Owner-only visibility, 1 location, 30-day history, and no warehouse-processed order allowance.
+- **Basic — Free:** "See what needs attention." Owner-only visibility, 1 location, 30-day history, and no warehouse-processed order allowance.
 - **Core — $99/month:** "Run the warehouse with structure." 2,000 processed orders/month, $0.08 per additional processed order, 3 non-owner seats, 1 location, and 90-day history.
-- **Growth — $249/month:** "Predict and optimize before problems compound." 7,500 processed orders/month, $0.06 per additional processed order, 10 non-owner seats, 3 locations, and 365-day history.
-- **Scale — $599/month:** "Run higher-volume operations with more capacity." 20,000 processed orders/month, $0.04 per additional processed order, 25 non-owner seats, 10 locations, and 730-day history.
+- **Growth — $249/month:** "Predict and optimize before problems compound." 7,500 processed orders/month, $0.06 per additional processed order, 10 non-owner seats, and 365-day history.
+- **Scale — $599/month:** "Run higher-volume operations with more capacity." 20,000 processed orders/month, $0.04 per additional processed order, 25 non-owner seats, and 730-day history.
 
 **Pricing reassurance line (below the tier table):**
 > New self-service purchases are USD monthly. A 14-day Growth trial is available, and no credit card is required to start the trial.
@@ -1051,9 +1051,9 @@ If you haven't set it up yet, it takes 30 seconds.
 
 Hi [First name],
 
-Your 14-day Growth trial ends on [date]. After that, you'll move to the free Starter tier unless you choose a plan.
+Your 14-day Growth trial ends on [date]. After that, you'll move to the free Basic tier unless you choose a plan.
 
-**What you'd lose on Starter:**
+**What you'd lose on Basic:**
 
 - Cash flow projection
 - Demand intelligence and stock-out risk signals
@@ -1068,7 +1068,7 @@ If LaSyncro has already shown you a stock-out risk you didn't know about, or sur
 → [Keep Growth — $249/month]
 → [See all plans]
 
-If you're not ready to commit, the free Starter tier stays available — you won't lose your data or your configuration.
+If you're not ready to commit, the free Basic tier stays available — you won't lose your data or your configuration.
 
 — The LaSyncro team
 
@@ -1198,7 +1198,7 @@ Watch: [Supplier] — [X]% on-time (below your 90% threshold)
 
 ### 12.2 Tier Copy
 
-**Starter — Free**
+**Basic — Free**
 > For merchants who need operational visibility before warehouse execution.
 > Owner only · 1 location · 30-day history · No warehouse-processed order allowance
 > Overview, inventory visibility, and alerts form the operational foundation.
@@ -1207,18 +1207,18 @@ Watch: [Supplier] — [X]% on-time (below your 90% threshold)
 **Core — $99/month**
 > For merchants ready to run structured warehouse execution.
 > 2,000 processed orders/month · $0.08 per additional processed order · 3 non-owner seats · 1 location · 90-day history
-> Receive · stow · pick · pack · ship · barcode scanning
+> Receive · stow · pick · pack · ship · barcode scanning · floor planning and bin stock
 > *The execution tier — structured workflows for the warehouse floor.*
 
 **Growth — $249/month** *(Most merchants end up here)*
 > For growing teams that need more capacity plus prediction and optimization.
-> 7,500 processed orders/month · $0.06 per additional processed order · 10 non-owner seats · 3 locations · 365-day history
-> Demand forecasting · floor planning · advanced operational intelligence
+> 7,500 processed orders/month · $0.06 per additional processed order · 10 non-owner seats · 365-day history
+> Demand forecasting · live warehouse map · advanced operational intelligence
 > *Use operational signals to prevent problems instead of only reacting to them.*
 
 **Scale — $599/month**
 > For higher-volume operations that need greater capacity without a separate capability wall.
-> 20,000 processed orders/month · $0.04 per additional processed order · 25 non-owner seats · 10 locations · 730-day history
+> 20,000 processed orders/month · $0.04 per additional processed order · 25 non-owner seats · 730-day history
 > Everything in Growth
 > *Growth capability with substantially higher operating capacity.*
 
@@ -1227,7 +1227,7 @@ Watch: [Supplier] — [X]% on-time (below your 90% threshold)
 ### 12.3 Pricing Page FAQ Copy
 
 **Q: What happens at the end of my 14-day Growth trial?**
-> You move to the Starter free tier automatically. You won't be charged anything, and your data stays intact. You can upgrade to a paid plan any time from your settings.
+> You move to the free Basic tier automatically. You won't be charged anything, and your data stays intact. You can upgrade to a paid plan any time from your settings.
 
 **Q: Can I change plans later?**
 > Yes — upgrade or downgrade any time. Upgrades take effect immediately. Downgrades take effect at the end of your current billing period.

@@ -136,7 +136,7 @@ The wording is intentional: the merchant goal is to reconcile physical warehouse
 Current terminology:
 
 - Warehouse header CTA: `Reconcile inventory`
-- Dialog title: `Reconcile inventory`
+- Dialog title: `Reconcile inventory` (since OPS-UX-01, `New count` when opened by the Operations **New count** button)
 - Helper copy: `Count what’s physically in your warehouse and compare it with system stock.`
 - Existing task family: `Inventory checks`
 - WorkTally metric remains `COUNTING`
@@ -191,7 +191,7 @@ The broader Operations-page consolidation is tracked separately as `WMS-OPS-QUEU
 
 - The dialog renders suggested recount bins on the same `IsometricCanvas` used elsewhere in Warehouse; see `overview-live-map-playbook.md` §6.13 for the underlying `onZoneClick` contract.
 - Clicking a suggested bin toggles that bin independently. Any number of bins may be selected at once and stay highlighted; clicking a selected bin again deselects it.
-- `Select all suggested bins` (renamed from `Check suggested bins`) selects every suggested bin. It is selection-only — it does not create a recount task and does not close the dialog.
+- Since OPS-UX-01 (2026-12-26, local, not released) a list beside the map offers the same bins, grouped as **Suggested** and **With stock**, with search and pages. The map and the list share one selection. `Select all N` replaces `Select all suggested bins` and acts on the group and search shown. It is selection-only: it creates no recount task and does not close the dialog.
 - Creation remains a separate, explicit action: `Create count · N bin(s)`.
 
 ### Backend contract
@@ -325,7 +325,21 @@ Verified on 2026-08-23:
 - conflicting reuse of the same event ID returned HTTP 409;
 - invalid finding/line relationships returned HTTP 400 rather than 500.
 
-## Counting is a Core+ capability — RECOUNT-TIER-CONFLICT-97, 2026-08-23
+## Counting is on every plan — PLAN-ACCESS-01, 2026-12-26
+
+The owner-ratified plan table (`monetization_billing_playbook.md`, "PLAN-ACCESS-01 — Final commercial contract") gives "Counts and opening inventory" to Basic, Core, Growth and Scale. The server (`inventory.core` and `warehouse.operations`) and the screens (`'wms.recount': 'starter'`) both follow it. `requireFt2` and the `wms:recount:*` role checks are unchanged. The Core+ decision below is superseded and kept as history.
+
+## Counting an item with no recorded stock — INV-02, 2026-12-27
+
+The item panel offers **Count bin** for an item that has no recorded stock. The count service accepts a found item only with a count of its whole bin (`scope=location`), so a count of that item alone is not possible. The merchant answers "Where did you find it?" with a bin; the screen sends `scope=location`, that bin and `discovered_variant_ids`. This is the existing count, so:
+
+- it covers everything recorded in that bin plus the found item. The button, and the text beside the bin, say so before the count starts. **Count** stays the name for a count of one item with recorded stock;
+- Problem Bin and quarantine bins are not offered, and are refused if sent;
+- a found quantity changes stock only after approval. The approval rule for unlabelled stock (`RECOUNT_AGGREGATE_UNVERIFIED`) is unchanged.
+
+Each refusal has its own code and its own message (`countRefusalCopy.ts`). When the item is still being put away, picked or handled by Problem Center, the code is that reason (`RECOUNT_CUSTODY_…`).
+
+## Superseded: counting was a Core+ capability — RECOUNT-TIER-CONFLICT-97, 2026-08-23
 
 > **Mechanism superseded 2026-09-06 by `P0-A3-4`; the PRODUCT decision below is
 > unchanged.** Counting is still Core+ — that reasoning stands and is not
@@ -900,7 +914,7 @@ Owner ratified D1 to D6 on 2026-12-24. M3.2a built the server rules and the shar
 | D2 | A phone may look up a code only inside the Count active on it, and gets only the product and how the code matched | Built |
 | D3 | One unit label (`LSU-`) counts once per product. Scanning a repeated product barcode still adds one | Built |
 | D4 | Unit labels are scanned on the computer. The phone saves all counts first, then sends the worker to the computer | Built |
-| D5 | Merchants get no entry to phone work until release: `PHONE_WORKFLOWS` stays empty | In force |
+| D5 | Entry to phone work follows the release gate, `PHONE_WORKFLOWS`. The owner opened Pick and Count for Release C on 2026-12-24 | Built; not deployed |
 | D6 | No phone Count screen shows a recorded quantity, before or after counting. "Counted 12, recorded 14" (prototype L44) is rejected; L30 applies | Built |
 | Option 1 | A phone can report an unexpected item. It is told the product's name, never its stock | Built |
 
@@ -1029,6 +1043,86 @@ It gives no quantity while a review is open, an order placed before the count is
 product is on its way. A match closes the correction permanently; a difference states the adjustment for the merchant to
 make, and the alert stays until a later check matches. LaSyncro writes nothing to Shopify. The screen withdraws an answer
 after five minutes.
+
+### Unit records after a direct Shopify fulfilment — GH-1391, ratified 2026-12-24, not built
+
+Owner-ratified workshop, revision 3. **Production does not behave this way yet.** Today a direct Shopify fulfilment lowers stock and leaves the
+internal unit records, so Pick refuses that product at that bin. Mandatory before the first external merchant. Risk: HIGH; needs an independent review.
+
+**Binding safeguards (owner):**
+
+1. **Recovery authority.** Fulfilment evidence must be scoped to the exact shop, product and bin, with consumed evidence unavailable for subsequent recovery.
+2. **Transactional integrity.** Retirement, replacement identities and consumption of recovery evidence must settle atomically. Concurrent inventory or custody
+   changes must invalidate stale approval.
+3. **UX consistency.** Reuse existing Count, review and Problem Center patterns. Preserve blind counting, existing task ownership and smartphone execution
+   boundaries.
+
+**Milestones (owner), certified together within Release C:**
+
+- **M1:** external fulfilment identity reconciliation, Pick and Stow consistency.
+- **M2:** migration 0293, mixed-bin recovery and owner/admin settlement.
+
+"Labelled" here means a label was printed **or** issued.
+
+| # | Decision |
+|---|---|
+| D1 | In the transaction that deducts the stock, retire unlabelled unit records as `shipped`: never more than were deducted, and never below the remaining stock. In a mixed bin this assumes unlabelled items left first, as Pick does. Equal totals therefore do not prove that the labels are right |
+| D2 | Never guess which labelled item left. Labelled, held and quarantined records are never retired automatically |
+| D3 | When records exceed stock, every picked item must be scanned; picking by quantity is refused. Other bins keep today's rules. All ownership, allocation, reservation and stock checks stay. When Pick needs a scan and a Shopify fulfilment has reduced that bin since its last settled count, it also offers "No label? Count this bin" |
+| D4 | Received stock not yet stowed is included. Its open Stow task shrinks by the same quantity, as after a Pick |
+| D5 | Each retirement is written to the existing audit log. That log is best-effort: a trace, not proof |
+| D6 | Repair of existing test-shop records is waived, including `PICK-04`. A merchant recovery count is mandatory (below) |
+
+**Recovery count (D6, migration 0293).** It extends the existing count checks; no new table or workflow.
+
+1. Allowed when a Shopify fulfilment has reduced that product at that bin since its last settled count. An open review is not needed, and neither is a
+   difference in totals.
+2. The operator scans every label present and confirms that the remaining items have none.
+3. Missing labels are retired, never more than those fulfilments removed. Unlabelled items without a record get one. This supersedes, for this count only, the
+   D6 rule above that an unlabelled item makes the count ambiguous.
+4. The limit restarts after each completed recovery count, although such a count may write no stock movement. This is part of the migration.
+5. When labels are missing, the count waits for an owner or admin to confirm, also when the totals match.
+6. When the recovery leaves stock unchanged, reserved stock and an open missing-item report do not block it. A stock movement during the count does.
+7. Records created by a recovery count are treated as unlabelled in later counts.
+
+**Invariant.** Stock is never negative and each fulfilled unit is deducted once. After a deduction, records exceed stock only when every record left there is
+labelled. That excess, and the number of wrong labels when totals match, never exceeds the units Shopify fulfilments removed since the last settled count.
+Picks never increase it. Bins already affected before the correction are outside this rule.
+
+**Regression contract** (real PostgreSQL, in the existing D6, Pick quantity and review-settlement suites; one shard at a time):
+
+| # | Must hold |
+|---|---|
+| R1 | Count 5, fulfil 2 in Shopify, then pick another order from that bin by product scan and by bin scan |
+| R2 | The same with received stock not yet stowed; Stow then offers only what is left |
+| R3 | 5 labelled, 2 fulfilled: scanned picks work until stock is 0. Unscanned, repeated, wrong-bin and over-reserved picks write nothing. Short pick behaves the same |
+| R4 | Only unlabelled records are retired automatically. 3 labelled and 2 unlabelled, the 2 labelled items fulfilled: totals match at 3, the remaining label can be picked, unlabelled items are refused without a write, and Pick offers the count |
+| R5 | Repeated or simultaneous webhooks retire records once |
+| R6 | A fulfilment and a pick at the same moment, in both orders and with several products: the invariant holds, with no deadlock |
+| R7 | Moving the remaining stock works afterwards |
+| R8a | All-labelled bin: a matching count with every item scanned clears the excess without moving stock |
+| R8b | The R4 case, counted as 3 with one label scanned: 2 labels retired, 2 records created, stock unchanged, and all 3 items can then be picked |
+| R8c | Refused: no fulfilment since the last settled count, more missing labels than fulfilled units, an unfinished scan, held or quarantined items, another shop |
+| R8d | Migration 0293 applies and rolls back safely; existing review counts behave as before |
+| R8e | Recovery works with stock reserved and a missing-item report open. A pick during the count makes it refuse |
+| R8f | A second recovery cannot reuse the same fulfilment; a new fulfilment allows a new one |
+| R8g | Nothing is retired before an owner or admin confirms. A matching count with no missing label still closes by itself |
+| R8h | A later count does not ask for scans of the new unlabelled records |
+| R9 | Control: nothing is retired for a fulfilment from another location, one that goes to review, one before the opening stock, or LaSyncro's own shipment |
+| R10 | Control: if any step fails, stock, records and Stow tasks stay unchanged; other shops are untouched |
+| R11 | Control: cancelling and refulfilling in Shopify deducts stock once |
+
+After deployment: fulfil one new test order in Shopify, then pick a second one from the same bin. Never #1011.
+
+**Agent notes, for confirmation in the implementation brief:**
+
+- R1 to R7 and R9 to R11 belong to M1; R8a to R8h, and the count offer in D3 and R4, belong to M2.
+- D5's audit log cannot be the record of consumed evidence, because it is best-effort. That record must commit with the settlement (safeguard 2).
+- R8e covers a change during the count. Safeguard 2 also covers a change after the count and before approval; no contract above tests that yet.
+
+**Cancelled fulfilments are a separate pre-launch blocker** (GH-1399). When a fulfilment is cancelled and unit-tracked items return to the shelf, no count, Problem Center action or
+return can add them back, and the review stays open. Its contract is R12: returned items can be added back once, up to the cancelled quantity, without doubling
+Shopify stock. It has its own design and is not part of migration 0293.
 
 ### Accounting and historical-attribution invariant
 

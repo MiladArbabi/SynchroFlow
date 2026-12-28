@@ -6,6 +6,7 @@ import {
     createMember, 
     listMembers, 
     updateMemberRole, 
+    updateMemberSeats,
     updateMyCurrencyPreference, 
     revokeMember, 
     getOperatorPerformance,
@@ -33,6 +34,9 @@ router.get('/', authenticateToken, requireAction('members:read'), listMembers);
 
 // Update a member's role
 router.patch('/:userId/role', authenticateToken, requireAction('members:write'), updateMemberRole);
+
+// Choose who has a work seat when the plan includes fewer (B4)
+router.put('/seats', authenticateToken, requireAction('members:write'), updateMemberSeats);
 
 // Create a new shop member and send invite email
 router.post('/', authenticateToken, requireAction('members:write'), createMember);

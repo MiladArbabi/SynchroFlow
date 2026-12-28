@@ -20,11 +20,13 @@ import fs from 'fs';
 import path from 'path';
 
 const WMS_CONTROLLER = 'apps/backend/src/api/wms/wms.controller.ts';
+const SHARED_RULE = 'apps/backend/src/services/orders/orderPoolEligibility.ts';
+const RECOVERY = 'apps/backend/src/services/wms/blockedOrderRecovery.service.ts';
 const PICK_BATCH_SERVICE = 'apps/backend/src/services/wms/pickBatch.service.ts';
 
 const CANONICAL_RANKING = [
   'ofs.is_priority_flagged DESC',
-  '${currentSla.rank} DESC',
+  '${rank} DESC',
   'o.order_created_at ASC',
   'o.lasyncro_order_id ASC',
 ];
@@ -42,28 +44,24 @@ function exportedBody(relative: string, declaration: string): string {
   return src.slice(start, next < 0 ? undefined : next);
 }
 
-/** The ORDER BY keys of every orderByRaw ranking on is_priority_flagged. */
-function rankingClauses(body: string): string[][] {
-  return [...body.matchAll(/\.orderByRaw\(\s*`([^`]*)`\s*\)/g)]
-    .map((m) => m[1])
-    .filter((clause) => clause.includes('is_priority_flagged'))
-    .map((clause) => clause.split(',').map((key) => key.replace(/\s+/g, ' ').trim()));
-}
+/** Every ranking on the priority flag that a body still writes by itself. */
+const ownRankings = (body: string) => body.match(/is_priority_flagged\s+DESC/g) ?? [];
+const usesSharedRule = (body: string) => body.match(/\.orderByRaw\(orderPoolRankingSql\(/g) ?? [];
 
 describe('D3-B — canonical Order Pool / release ranking ends with a stable tie-break', () => {
-  it('A — Order Pool (httpGetOrderPool) ranks priority > SLA > oldest > lasyncro_order_id', () => {
-    const clauses = rankingClauses(
-      exportedBody(WMS_CONTROLLER, 'export const httpGetOrderPool')
-    );
-    expect(clauses).toHaveLength(1);
-    expect(clauses[0]).toEqual(CANONICAL_RANKING);
+  it('the shared rule ranks priority > SLA > oldest > lasyncro_order_id', () => {
+    const body = exportedBody(SHARED_RULE, 'export function orderPoolRankingSql');
+    const clause = /return `([^`]*)`/.exec(body)?.[1] ?? '';
+    expect(clause.split(',').map((key) => key.trim())).toEqual(CANONICAL_RANKING);
   });
 
-  it('B — releaseBatch eligibleOrders ranks priority > SLA > oldest > lasyncro_order_id', () => {
-    const clauses = rankingClauses(
-      exportedBody(PICK_BATCH_SERVICE, 'export async function releaseBatch')
-    );
-    expect(clauses).toHaveLength(1);
-    expect(clauses[0]).toEqual(CANONICAL_RANKING);
+  it.each([
+    ['A — Order Pool', WMS_CONTROLLER, 'export const httpGetOrderPool'],
+    ['B — releaseBatch', PICK_BATCH_SERVICE, 'export async function releaseBatch'],
+    ['C — blocked-order recovery', RECOVERY, 'async function readPool('],
+  ])('%s uses the shared rule and no ranking of its own', (_name, file, declaration) => {
+    const body = exportedBody(file, declaration);
+    expect(usesSharedRule(body)).toHaveLength(1);
+    expect(ownRankings(body)).toHaveLength(0);
   });
 });

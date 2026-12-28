@@ -108,7 +108,7 @@ it('GH-1381 does not expose a recorded action when its workflow permission is de
   expect(response.body.recent_activity.some((r: any) => r.action === 'stow_confirm')).toBe(false);
 });
 
-it('GH-1381 does not expose warehouse actions when the current commercial capability is unavailable', async () => {
+it('GH-1381 retains warehouse activity at Starter where WMS operations are available', async () => {
   const a = await fixture();
   await withTenant(a.shopId, async trx => {
     await trx('shop_subscriptions').where({ shop_id: a.shopId }).update({ tier: 'starter' });
@@ -117,7 +117,7 @@ it('GH-1381 does not expose warehouse actions when the current commercial capabi
   });
   const response = await request(app).get(`/api/v1/members/${a.userId}`).set('Authorization', `Bearer ${a.token}`);
   expect(response.status).toBe(200);
-  expect(response.body.recent_activity.some((r: any) => r.action === 'stow_confirm')).toBe(false);
+  expect(response.body.recent_activity.some((r: any) => r.action === 'stow_confirm')).toBe(true);
 });
 
 it('B2: human-readable search, category and date filters apply before pagination', async () => {

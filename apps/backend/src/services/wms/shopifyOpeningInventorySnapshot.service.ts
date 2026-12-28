@@ -27,6 +27,7 @@ import crypto from 'crypto';
 import type { Knex } from 'knex';
 
 import { withTenant } from '@lasyncro/backend-core/db.js';
+import { assertMayStartWork } from '../billing/workSeat.service.js';
 
 import { resolveShopifyAdminCredentialForConsumer } from '../shopify/shopifyAdminCredentialConsumer.service.js';
 import type { createShopifyGraphQLClient as CreateShopifyGraphQLClient } from '../shopify/shopifyClient.service.js';
@@ -377,6 +378,7 @@ async function reserveOpeningInventorySnapshot(
         });
     }
 
+    await assertMayStartWork(trx, shopId, params.createdBy);
     const scope = await resolveOpeningInventoryStartScope(trx, {
       shopId,
       assignedTo: params.assignedTo,
@@ -1011,6 +1013,7 @@ async function finalizeOpeningInventorySnapshot(
         updated_at: trx.fn.now(),
       });
 
+    await assertMayStartWork(trx, shopId, params.createdBy);
     return createOpeningInventoryCohort(trx, {
       shopId,
       createdBy: params.createdBy,

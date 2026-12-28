@@ -370,11 +370,14 @@ function OverviewModuleV1({
           Pulse ~25%; single column below lg. Suppression withdraws only the
           rail content, so the map surface is never remounted. ── */}
       {mapContent ? (
-        <OperationalContextShell
-          primary={mapContent}
-          rail={<OperationsPulse pulse={operationsPulse} currency={currency} onNavigate={onNavigate} />}
-          suppressRail={suppressOperationsPulse}
-        />
+        // VC21: beside each other, both fill the height the window has left; the grid keeps them equally high.
+        <Box data-overview-body="" sx={{ flex: { lg: '1 1 auto' }, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', minWidth: 0 }}>
+          <OperationalContextShell
+            primary={mapContent}
+            rail={<OperationsPulse pulse={operationsPulse} currency={currency} onNavigate={onNavigate} />}
+            suppressRail={suppressOperationsPulse}
+          />
+        </Box>
       ) : (
         <Box sx={{ minWidth: 0, maxWidth: 560 }}>
           {!suppressOperationsPulse && <OperationsPulse pulse={operationsPulse} currency={currency} onNavigate={onNavigate} />}

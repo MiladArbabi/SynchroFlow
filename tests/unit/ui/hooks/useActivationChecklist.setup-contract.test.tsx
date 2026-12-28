@@ -288,7 +288,7 @@ describe('useActivationChecklist — Opening Inventory canonical lifecycle (GH-1
       const item = openingItem(result.current.items);
       expect(item?.complete).toBe(false);
       expect(item?.meta).toBe('6 / 17 bins');
-      expect(item?.subtitle).toBe('Warehouse Operations · Inventory checks');
+      expect(item?.subtitle).toBe('Operations · Opening count');
       // #1164: plain /wms never enters a count session.
       expect(item?.action).toEqual({ kind: 'navigate', label: 'Continue', route: '/warehouse/operations?countTaskId=t-2&warehouseFocus=count' });
     }

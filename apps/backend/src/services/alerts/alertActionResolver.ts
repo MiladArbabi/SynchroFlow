@@ -100,9 +100,9 @@ export function getActionableStockProtectionTreatments(
  * unrecognized, or the shop's commercial context doesn't currently permit
  * the destination that treatment implies.
  *
- * finish_reorder resolves to the SAME route as reorder_now (targeted
- * Sourcing already resolves pending-request-vs-draft-PO internally once the
- * merchant lands there — ratified STOCK-PROTECT-03 Slice 3 design) — only
+ * finish_reorder resolves to the SAME route as reorder_now (the item
+ * panel already offers the draft or the plan once the merchant lands there —
+ * ratified STOCK-PROTECT-03 Slice 3 design) — only
  * the action key/label differ.
  */
 export function resolveAlertAction(
@@ -123,7 +123,7 @@ export function resolveAlertAction(
       return {
         key: 'stock_protection_reorder_now',
         label: 'Reorder now',
-        route: `/suppliers-portal/sourcing?variantId=${variantId}`,
+        route: `/inventory?variant=${variantId}`,
         module: 'suppliers-portal',
       };
 
@@ -132,7 +132,7 @@ export function resolveAlertAction(
       return {
         key: 'stock_protection_finish_reorder',
         label: 'Finish reorder',
-        route: `/suppliers-portal/sourcing?variantId=${variantId}`,
+        route: `/inventory?variant=${variantId}`,
         module: 'suppliers-portal',
       };
 

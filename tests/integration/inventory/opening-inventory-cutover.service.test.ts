@@ -150,6 +150,10 @@ async function createFixture(
       },
     ]);
 
+    // The operator who runs the count needs a seat.
+    await trx('shop_subscriptions').insert({
+      shop_id: shopId, tier: 'core', allow_overage: true, billing_provider: 'shopify', stripe_customer_id: null,
+    });
     await trx('shop_wms_settings').insert({
       shop_id: shopId,
       bootstrap_model: 'reconcile_opening_expectation_v2',

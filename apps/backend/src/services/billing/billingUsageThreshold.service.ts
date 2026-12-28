@@ -47,10 +47,13 @@ function copyForThreshold(params: {
   used: number;
   included: number;
   rateCents: number;
+  charged: boolean;
 }): { title: string; message: string } {
-  const { threshold, used, included, rateCents } = params;
+  const { threshold, used, included, rateCents, charged } = params;
   const remaining = Math.max(0, included - used);
-  const rate = formatMoney(rateCents);
+  const additional = charged
+    ? `Additional processed orders are charged at $${formatMoney(rateCents)} each.`
+    : 'Additional orders are counted, but not charged.';
 
   if (threshold === 75) {
     return {
@@ -62,13 +65,13 @@ function copyForThreshold(params: {
   if (threshold === 90) {
     return {
       title: 'Approaching your included allowance',
-      message: `You've processed ${used.toLocaleString('en-US')} of ${included.toLocaleString('en-US')} included orders. Additional processed orders are counted, but not currently charged. Plan rate: $${rate} each.`,
+      message: `You've processed ${used.toLocaleString('en-US')} of ${included.toLocaleString('en-US')} included orders. ${additional}`,
     };
   }
 
   return {
     title: 'Included allowance used',
-    message: `You've used your ${included.toLocaleString('en-US')} included processed orders. Processing continues normally. Additional processed orders are counted, but not currently charged. Plan rate: $${rate} each.`,
+    message: `You've used your ${included.toLocaleString('en-US')} included processed orders. Processing continues normally. ${additional}`,
   };
 }
 
@@ -80,6 +83,8 @@ export async function persistBillingUsageThresholdAlert(
     usagePeriodId: number;
     previousProcessed: number;
     projectedProcessed: number;
+    /** Charging is active for this Shopify paid cycle at packing time. */
+    charged?: boolean;
   },
 ): Promise<BillingUsageNotificationIntent | null> {
   const includedAllowance = standardLimits(params.tier).shippedOrderCap;
@@ -98,6 +103,7 @@ export async function persistBillingUsageThresholdAlert(
     used: params.projectedProcessed,
     included: includedAllowance,
     rateCents,
+    charged: params.charged ?? false,
   });
 
   const inserted = await trx('alerts')

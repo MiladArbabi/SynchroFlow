@@ -117,13 +117,16 @@ describe('valid selections run allowlisted argv only, without a shell', () => {
   });
 
   it('reports failure when any command fails, a spawn error, or a signal kill', () => {
-    const outcomes = [{ status: 0 }, { status: 0 }, { status: 3 }, { error: new Error('ENOENT'), status: null }, { status: null, signal: 'SIGKILL' }];
+    // The last command of the first target fails; its number of commands follows the registry.
+    const passing = allowlist['smb-merchant-stress'].commands.slice(1).map(() => ({ status: 0 }));
+    const total = passing.length + 3;
+    const outcomes = [...passing, { status: 3 }, { error: new Error('ENOENT'), status: null }, { status: null, signal: 'SIGKILL' }];
     const spawn = jest.fn(() => outcomes.shift());
     const lines: string[] = [];
     const ids = ['smb-merchant-stress', 'fresh-install', 'stow-barcode-projection'];
     expect(runTargets(ids, allowlist, { spawn, log: (l: string) => lines.push(l) })).toBe(3);
     expect(lines.filter((l) => / status=FAIL /.test(l))).toHaveLength(3);
     expect(lines.filter((l) => l.startsWith('TARGETED_REPRODUCE '))).toHaveLength(3);
-    expect(spawn).toHaveBeenCalledTimes(5);
+    expect(spawn).toHaveBeenCalledTimes(total);
   });
 });

@@ -196,14 +196,14 @@ describe('MI-D13 — validation: parent, bounds, conflicts, tenant', () => {
     expect((await rows(b, 'warehouse_locations')).some((l: any) => l.location_code === 'A-L1')).toBe(false);
   });
 
-  // The whole zone-write route is Growth-only today (403 before the field gate),
-  // so this proves Starter cannot write rack_level; rack_level is also listed in
-  // GROWTH_SPATIAL_FIELDS for when that route-level restriction changes.
-  it('a Starter shop cannot write rack_level (route-level Growth capability)', async () => {
+  // PLAN-ACCESS-01 A2 (owner, 2026-12-26): Basic edits its own floor, under the same geometry rules.
+  it('a Basic shop writes rack_level under the same parent rules as every plan', async () => {
     const f = await fixture('starter');
-    const r = await level(f, 'RACK-L1', 1);
-    expect(r.status).toBe(403);
-    expect((await rows(f, 'warehouse_locations')).some((l: any) => l.location_code === 'RACK-L1')).toBe(false);
+    expect((await level(f, 'RACK-L1', 1)).status).toBe(201);
+    const orphan = await level(f, 'RACK-L99', 99);
+    expect(orphan.status).toBeGreaterThanOrEqual(400);
+    expect(orphan.status).toBeLessThan(500);
+    expect((await rows(f, 'warehouse_locations')).some((l: any) => l.location_code === 'RACK-L99')).toBe(false);
   });
 });
 

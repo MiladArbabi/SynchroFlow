@@ -49,6 +49,7 @@ WebhookRouter.register({
 WebhookRouter.register({
   integration: 'stripe',
   eventType: 'invoice.payment_failed',
+  attribute: attributeStripeSubscription,
   handle: handlePaymentFailed,
 });
 

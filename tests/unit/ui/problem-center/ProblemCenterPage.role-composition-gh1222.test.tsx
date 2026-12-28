@@ -4,7 +4,7 @@
 // ==========================================================================
 // Ratified:
 //   - Problem Center is NOT blanket-hidden from operators. BASE page access is
-//     operational and follows warehouse.operations (Core+); Growth-only
+//     operational and follows warehouse.operations (all plans); Growth-only
 //     functionality is gated inside the surface, not around the whole page.
 //   - Operators see their scoped operational task pool, but cannot make
 //     management/destructive resolution decisions and cannot resolve pack
@@ -235,11 +235,11 @@ describe('GH-1222 E1 — AUTHORIZED OPERATOR enters the operational Problem Cent
     await waitFor(() => expect(taskRowsVisible()).toBe(true));
   });
 
-  it('E1 GREEN CONTROL: operator @ Starter — base page follows warehouse.operations and stays commercially denied', async () => {
+  it('E1 GREEN CONTROL: operator @ Starter — base page follows warehouse.operations and shows the scoped pool', async () => {
     await renderPage('operator', 'starter');
 
-    expect(pageCommerciallyBlocked()).toBe(true);
-    expect(taskRowsVisible()).toBe(false);
+    expect(pageCommerciallyBlocked()).toBe(false);
+    await waitFor(() => expect(taskRowsVisible()).toBe(true));
   });
 
   it('E1 EXPECTED RED: operator @ Growth — PendingDecisionsStrip never issues the owner/admin pack-decision query', async () => {

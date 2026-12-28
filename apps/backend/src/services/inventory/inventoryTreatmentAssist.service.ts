@@ -1,13 +1,14 @@
 import { EFFECTIVE_ORDER_DEMAND_SQL } from './effectiveOrderDemand.js';
 import { Knex } from 'knex';
 
-import { pickableLocationCondition } from './pickableLocation.js';
+import { readReleaseCapacity, sumReleaseCapacityByVariant } from './releaseCapacity.service.js';
+import { getUnreleasedDemandByVariant } from './effectiveOrderDemand.js';
+import { readStockPositions, type StockPosition, type StockViewer } from './stockSupply.service.js';
 import {
   countSupplierOptions,
   getCommittedInboundQty,
   getDraftPoQty,
   getPendingQueueQty,
-  getVariantOpenDemandQty,
 } from '../purchasing/purchasingEvidence.js';
 
 /**
@@ -27,8 +28,11 @@ import {
  *     reorder request is created, no decision is executed, no job is enqueued.
  *     Every statement below is a SELECT.
  *   - it introduces NO second inventory blocker formula: pickable stock comes
- *     from pickableLocationCondition, the same predicate
- *     inventoryConstraintEvaluator and batchReservation use.
+ *     from readReleaseCapacity, the same read inventoryConstraintEvaluator and
+ *     batchReservation use.
+ *   - INV-01: variant-wide need covers orders that are not released yet. A
+ *     released order's units already left pickable stock; counting its need
+ *     again would double it.
  *   - committed inbound is FUTURE supply. It is never added to
  *     pickableAvailableQty and never reduces shortageQty.
  *   - pending reorder intent and draft PO work are WORKFLOW. They are reported,
@@ -42,7 +46,7 @@ export type InventoryTreatmentType =
   | 'continue_purchasing'
   | 'source_remaining'
   | 'find_supplier'
-  | 'investigate_inventory';
+  | 'wait_for_stock';
 
 export type InventoryTreatmentAction = {
   type: 'open_sourcing';
@@ -79,8 +83,12 @@ export type InventoryAssistItem = {
     pendingQueueQty: number;
     draftPoQty: number;
     supplierOptionCount: number;
-  };
+  } | null;
   treatments: InventoryTreatment[];
+  /** INV-01: shared stock figures and the next step (stockSupply.service.ts). */
+  supply: StockPosition['supply'];
+  stockRecord: StockPosition['stockRecord'];
+  nextStep: StockPosition['nextStep'];
 };
 
 export type InventoryAssist = {
@@ -135,22 +143,18 @@ function rankTreatments(input: {
   };
 
   /**
-   * (A) STALE / CONTRADICTORY BLOCKER.
-   * Fresh canonical stock already covers this order, yet the oversell is still
-   * active — the blocker has not been re-evaluated. Say so plainly. This GET
-   * deliberately does NOT reconcile or resolve it: read paths do not own
-   * constraint lifecycle, and a read that silently healed state would hide a
-   * projection problem instead of surfacing it.
+   * (A) STOCK COVERS THIS ORDER, BUT IT IS STILL WAITING.
+   * Usually older orders are first in line, or the block has not been checked
+   * again yet. Neither is a counting problem, so no recheck is advised. This
+   * GET does not resolve the block: read paths do not own its lifecycle.
    */
   if (shortageQty <= 0) {
     return primary({
-      type: 'investigate_inventory',
+      type: 'wait_for_stock',
       quantity: null,
       reason:
-        `Stock now covers this order's remaining ${orderRemainingQty} ` +
-        `${orderRemainingQty === 1 ? 'unit' : 'units'} ` +
-        `(${pickableAvailableQty} available to pick), but the shortage blocker ` +
-        `has not cleared. Recheck inventory for this item.`,
+        `${pickableAvailableQty} available, and this order needs ${orderRemainingQty}. ` +
+        `It is waiting its turn.`,
       automationLevel: 'inform',
       action: null,
     });
@@ -277,7 +281,8 @@ function rankTreatments(input: {
 export async function buildInventoryAssist(
   trx: Knex.Transaction,
   shopId: number,
-  lasyncroOrderId: string
+  lasyncroOrderId: string,
+  viewer: StockViewer = { userId: null, canPurchase: false, canPlan: false }
 ): Promise<InventoryAssist | null> {
   const oversellConstraints = await trx('order_constraints')
     .where({
@@ -325,39 +330,17 @@ export async function buildInventoryAssist(
     );
   }
 
-  /**
-   * CANONICAL PICKABLE AVAILABILITY.
-   * The join applies pickableLocationCondition — active pick bins plus the
-   * warehouse root — so quarantine, receive, returns, pack, ship and problem
-   * zones contribute nothing. This is the SAME predicate the constraint
-   * evaluator and batch reservation use; if it ever changes, all three move
-   * together, which is the entire point of the shared helper.
-   */
-  const availabilityRows = await trx('inventory_truth as it')
-    .join('warehouse_locations as wl', function () {
-      this.on('wl.location_code', '=', 'it.location_code')
-        .andOn('wl.shop_id', '=', trx.raw('?', [shopId]))
-        .andOnVal('wl.active', true)
-        .andOn(pickableLocationCondition(trx));
-    })
-    .where('it.shop_id', shopId)
-    .whereIn('it.lasyncro_variant_id', variantIds)
-    .groupBy('it.lasyncro_variant_id')
-    .select(
-      'it.lasyncro_variant_id',
-      trx.raw('COALESCE(SUM(it.available_quantity), 0) as available_quantity')
-    );
-
-  const availableByVariant = new Map<string, number>();
-  for (const row of availabilityRows as Array<{
-    lasyncro_variant_id: string;
-    available_quantity: string | number;
-  }>) {
-    availableByVariant.set(
-      row.lasyncro_variant_id,
-      Number(row.available_quantity ?? 0)
-    );
-  }
+  // Canonical pickable stock: positive rows only, so a bin recorded below zero
+  // never hides stock that is really available in another bin.
+  const availableByVariant = sumReleaseCapacityByVariant(
+    await readReleaseCapacity(trx, { shopId, variantIds, lock: 'none' })
+  );
+  const openDemandByVariant = await getUnreleasedDemandByVariant(trx, shopId, variantIds);
+  const positions = await readStockPositions(trx, {
+    shopId, orderId: lasyncroOrderId, variantIds, orderNeed: remainingByVariant,
+    // The order shows no forecast; its item panel does.
+    viewer: { ...viewer, canForecast: false },
+  });
 
   const identityRows = await trx('variants as v')
     .leftJoin('products as p', 'p.lasyncro_product_id', 'v.lasyncro_product_id')
@@ -405,14 +388,14 @@ export async function buildInventoryAssist(
     const pickableAvailableQty = availableByVariant.get(variantId) ?? 0;
     const shortageQty = Math.max(0, orderRemainingQty - pickableAvailableQty);
 
+    const variantOpenDemandQty = openDemandByVariant.get(variantId) ?? 0;
+
     const [
-      variantOpenDemandQty,
       committedInboundQty,
       pendingQueueQty,
       draftPoQty,
       supplierOptionCount,
     ] = await Promise.all([
-      getVariantOpenDemandQty(trx, shopId, variantId),
       getCommittedInboundQty(trx, shopId, variantId),
       getPendingQueueQty(trx, shopId, variantId),
       getDraftPoQty(trx, shopId, variantId),
@@ -438,14 +421,16 @@ export async function buildInventoryAssist(
         pickableAvailableQty,
         shortageQty,
       },
-      purchasingEvidence: {
+      // Purchasing details are for the people who buy (owner and admin).
+      purchasingEvidence: !viewer.canPurchase ? null : {
         variantOpenDemandQty,
         committedInboundQty,
         pendingQueueQty,
         draftPoQty,
         supplierOptionCount,
       },
-      treatments: rankTreatments({
+      ...positions.get(variantId)!,
+      treatments: !viewer.canPurchase ? [] : rankTreatments({
         orderId: lasyncroOrderId,
         variantId,
         orderRemainingQty,

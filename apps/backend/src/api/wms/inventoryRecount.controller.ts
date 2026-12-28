@@ -4,6 +4,7 @@ import { Request, Response } from 'express';
 import db, { withTenant } from '@lasyncro/backend-core/db.js';
 import { getErrorMessage } from '@lasyncro/backend-core';
 import { writeAuditLog } from '../../services/audit/operatorAudit.service.js';
+import { assertAssigneeHasSeat, assertMayStartWork, respondWorkSeatError } from '../../services/billing/workSeat.service.js';
 import { refusedOtherTask } from '../../services/phone/taskDeviceLock.service.js';
 import {
   createRecountTask,
@@ -114,6 +115,9 @@ function recountErrorCode(message: string): string | undefined {
   if (message.includes('different operator')) return 'RECOUNT_OWNERSHIP_CHANGED';
   if (message.includes('RECOUNT_LOCATION_PROTECTED')) return 'RECOUNT_LOCATION_PROTECTED';
   if (message.includes('RECOUNT_LOCATION_INELIGIBLE')) return 'RECOUNT_LOCATION_INELIGIBLE';
+  // INV-02: a found item that cannot be counted in this bin; the custody reason, when there is one, is the clearer code.
+  const discovered = /RECOUNT_CUSTODY_[A-Z_]+/.exec(message)?.[0] ?? /RECOUNT_DISCOVERED_VARIANT_[A-Z_]+/.exec(message)?.[0];
+  if (message.includes('RECOUNT_DISCOVERED_VARIANT_') && discovered) return discovered;
   // RC04-A (F12/F14): stable codes so clients never parse engineering prose.
   if (message === 'PROBLEM_BIN_NOT_CONFIGURED') return 'PROBLEM_BIN_NOT_CONFIGURED';
   if (message.includes('already resolved')) return 'RECOUNT_LINE_ALREADY_RESOLVED';
@@ -133,6 +137,7 @@ function respondRecountError(
   operation: string,
   error: unknown,
 ) {
+  if (respondWorkSeatError(res, error)) return res;
   if (error && typeof error === 'object' && 'errorCode' in error && 'statusCode' in error) {
     return res.status(Number(error.statusCode)).json({ error: error.errorCode, code: error.errorCode });
   }
@@ -280,6 +285,8 @@ export const httpCreateRecountTask = async (req: Request, res: Response) => {
     const task = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
 
+      await assertMayStartWork(trx, shopId, userId);
+      if (assigned_to != null) await assertAssigneeHasSeat(trx, shopId, assigned_to);
       const created = await createRecountTask(trx, {
         shopId,
         warehouseId: warehouse_id,

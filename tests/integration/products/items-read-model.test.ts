@@ -39,6 +39,19 @@ beforeAll(async () => {
   foreignShopId = other.shopId; foreignToken = other.token;
   await withTenant(shopId, async trx => {
     const digitalProduct = crypto.randomUUID();
+    // The two recorded locations must be active pick bins to contribute to release capacity.
+    const warehouse_id = crypto.randomUUID();
+    const root = `WH-${shopId}-ROOT`;
+    await trx('warehouses').insert({
+      shop_id: shopId, warehouse_id, name: 'Items warehouse', root_location_code: root, is_default: true,
+    });
+    await trx('warehouse_locations').insert([
+      { shop_id: shopId, warehouse_id, location_code: root, type: 'warehouse', active: true },
+      ...['A-01', 'A-04'].map(location_code => ({
+        shop_id: shopId, warehouse_id, location_code, type: 'bin', active: true, zone_type: 'pick',
+        parent_location_code: root, barcode: `${location_code}-BC`,
+      })),
+    ]);
     await trx('products').insert([
       { shop_id: shopId, lasyncro_product_id: productId, title: 'Physical items', product_type: 'physical' },
       { shop_id: shopId, lasyncro_product_id: digitalProduct, title: 'Digital item', product_type: 'digital' },

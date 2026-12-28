@@ -19,10 +19,10 @@ export const CAPABILITY_PRESENTATION: Partial<Record<CapabilityId, CapabilityPre
   'warehouse.floor_planning': {
     featureName: 'Floor Planning',
     benefits: [
-      'Map warehouse bins, zones, and current occupancy',
-      'See where a product is stored across warehouse locations',
-      'Create and manage warehouse zones and locations',
-      'Generate and print location and product barcode labels',
+      'Draw your warehouse floor and bins',
+      'See where each product is stored, and how much',
+      'Create and manage warehouse locations',
+      'Print location and product barcode labels',
     ],
   },
   'warehouse.analytics': {
@@ -44,12 +44,12 @@ export const CAPABILITY_PRESENTATION: Partial<Record<CapabilityId, CapabilityPre
     ],
   },
   'purchasing.sourcing': {
-    featureName: 'Sourcing',
+    featureName: 'Supplier planning',
     benefits: [
-      'Prioritize sourcing work from current inventory demand',
-      'Compare supplier recommendations by product',
-      'Use supplier-product preferences',
-      'Accumulate reorder quantities against MOQ',
+      'Sort what to buy by what waiting orders need',
+      'Compare suppliers for each item',
+      'Set a first choice and a backup supplier',
+      'Plan orders until the supplier minimum is reached',
     ],
   },
 };

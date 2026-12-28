@@ -163,10 +163,12 @@ export function useUpdateZonePositions() {
 
 export interface DuplicateZonesPayload {
   location_codes: string[];
-  offset: {
-    x: number;
-    y: number;
-  };
+  /** One copy of the selection. */
+  offset?: { x: number; y: number };
+  /** Several copies, created together or not at all. */
+  offsets?: Array<{ x: number; y: number }>;
+  /** Name of the only copy of one location; otherwise the server numbers copies. */
+  location_code?: string;
 }
 
 export interface DuplicateZonesResult {
@@ -187,8 +189,8 @@ export function useDuplicateZones() {
         .post('/api/v1/floor-planning/zones/duplicate', payload)
         .then(r => r.data as DuplicateZonesResult),
 
-    onError: () => {
-      show('Failed to duplicate selected components.', 'error');
+    onError: (err) => {
+      show(geometryErrorMessage(err, 'Could not create the copies. Try again.'), 'error');
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['floor-planning'] });

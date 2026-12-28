@@ -25,9 +25,10 @@ jest.mock('@lasyncro/backend-core/services/redis.client.js', () => ({
 }));
 
 import crypto from 'crypto';
+import knexFactory from 'knex';
 import request from 'supertest';
 import { createApp } from 'api-src/bootstrap/express';
-import db, { systemQuery, systemTransaction, setTenantContext, withTenant } from '@lasyncro/backend-core/db.js';
+import db, { runWithTenantContext, systemQuery, systemTransaction, setTenantContext, tenantQuery, withTenant } from '@lasyncro/backend-core/db.js';
 import { createTenantShop } from '@lasyncro/backend-core/services/pre-tenant.service.js';
 import { requireShopContextForUser } from '@lasyncro/backend-core/services/shop-resolution.service.js';
 import { resolveShopifyAdminCredentialForConsumer } from 'api-src/services/shopify/shopifyAdminCredentialConsumer.service';
@@ -253,5 +254,74 @@ describe('AUTH-TENANT-01 real PostgreSQL certification', () => {
     expect(await protectedState(shopB)).toEqual(beforeB);
     expect(await withTenant(shopA.shopId, trx => trx('domain_events')
       .where({ shop_id: shopA.shopId, event_type: 'integration/sync_dispatch_requested' }))).toHaveLength(1);
+  });
+});
+
+/**
+ * The tenant guard runs a standalone `await db(...)` in its own transaction.
+ * The caller may continue only once that transaction has ended. A deferred
+ * constraint trigger moves the delay or the failure into COMMIT itself.
+ */
+describe('tenant guard: a standalone query settles with its transaction', () => {
+  const owner = knexFactory({ client: 'pg', pool: { min: 0, max: 1 }, connection: {
+    host: process.env.PGHOST, port: Number(process.env.PGPORT), database: process.env.PGDATABASE,
+    user: process.env.PGMIGRATION_USER, password: process.env.PGMIGRATION_PASSWORD,
+  } });
+  const grant = (shop: Shop) => ({ shop_id: shop.shopId, action: 'integrations:write', role: 'operator', granted: true, locked: false });
+  const inA = <T>(work: () => Promise<T>) => runWithTenantContext(shopA.shopId, work);
+  const grants = (shop: Shop) => withTenant(shop.shopId, trx => trx('shop_role_permissions').where({ shop_id: shop.shopId }));
+  async function atCommit(body: string) {
+    await owner.raw(`CREATE FUNCTION guard_commit_probe() RETURNS trigger LANGUAGE plpgsql AS $probe$ BEGIN ${body} RETURN NULL; END $probe$`);
+    await owner.raw(`CREATE CONSTRAINT TRIGGER guard_commit_probe AFTER INSERT OR DELETE ON shop_role_permissions
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION guard_commit_probe()`);
+  }
+  afterEach(() => owner.raw('DROP FUNCTION IF EXISTS guard_commit_probe() CASCADE'));
+  afterAll(() => owner.destroy());
+
+  it('a write is committed before the caller continues, so the next read sees it', async () => {
+    await atCommit('PERFORM pg_sleep(0.5);');
+    await inA(async () => {
+      await db('shop_role_permissions').insert(grant(shopA));
+      expect(await grants(shopA)).toHaveLength(1);
+      expect(await db('shop_role_permissions').where({ shop_id: shopA.shopId }).delete()).toBe(1);
+      expect(await grants(shopA)).toEqual([]);
+    });
+  });
+
+  it('a write whose commit fails is reported as failed, to await, then and catch', async () => {
+    await atCommit("RAISE EXCEPTION 'GUARD_COMMIT_REFUSED';");
+    await inA(async () => {
+      const write = () => db('shop_role_permissions').insert(grant(shopA));
+      await expect((async () => { await write(); })()).rejects.toThrow('GUARD_COMMIT_REFUSED');
+      expect(await write().then(() => 'success', (error: Error) => error.message)).toContain('GUARD_COMMIT_REFUSED');
+      expect(await write().catch((error: Error) => error.message)).toContain('GUARD_COMMIT_REFUSED');
+    });
+    expect(await grants(shopA)).toEqual([]);
+  });
+
+  it('a failing statement keeps its own error and leaves nothing behind', async () => {
+    await inA(async () => {
+      await db('shop_role_permissions').insert(grant(shopA));
+      await expect((async () => { await db('shop_role_permissions').insert(grant(shopA)); })()).rejects.toMatchObject({ code: '23505' });
+    });
+    expect(await grants(shopA)).toHaveLength(1);
+  });
+
+  it('results and tenant isolation are unchanged, and a refused query rejects', async () => {
+    await withTenant(shopB.shopId, trx => trx('shop_role_permissions').insert(grant(shopB)));
+    const before = await protectedState(shopB);
+    await inA(async () => {
+      expect(await db('shop_role_permissions').where({ shop_id: shopB.shopId }).delete()).toBe(0);
+      expect(await db('shop_role_permissions').where({ shop_id: shopB.shopId })).toEqual([]);
+      await expect((async () => { await db('shop_role_permissions').insert(grant(shopB)); })()).rejects.toThrow(/row-level security/);
+      expect(await db('integrations').where({ id: shopA.integrationId }).first().then((row: any) => Number(row.shop_id))).toBe(shopA.shopId);
+      const setting = await db.raw("SELECT current_setting('app.current_tenant', true) AS tenant");
+      expect(setting.rows[0].tenant).toBe(String(shopA.shopId));
+      await expect((async () => { await tenantQuery(shopB.shopId, db('integrations')); })()).rejects.toThrow('TENANT_CONTEXT_MISMATCH');
+    });
+    await expect((async () => { await db('integrations'); })()).rejects.toThrow('TENANT_CONTEXT_MISSING');
+    const leaked = await systemQuery(db.raw("SELECT current_setting('app.current_tenant', true) AS tenant"));
+    expect(Number(leaked.rows[0].tenant)).toBe(0); // tenant zero sees nothing
+    expect(await protectedState(shopB)).toEqual(before);
   });
 });

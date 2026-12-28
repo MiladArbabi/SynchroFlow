@@ -11,9 +11,10 @@
 //      - If the shop was Shopify-billed, not already Starter, and its
 //        stored grace period has already lapsed (or was never set):
 //        downgrade immediately.
-//      - If still within a stored grace period: leave tier as-is — the
-//        shopify-uninstall-grace sweep worker will catch it later,
-//        purely from DB state, same as this check.
+//      - If still within a stored grace period: keep the plan and record
+//        the cancellation, so access ends at the stored period end and the
+//        shopify-uninstall-grace worker, which reads only canceled and
+//        past_due shops, can record that end from DB state.
 //   3. app_subscriptions/update may ALSO fire around uninstall and
 //      attempt a live reconciliation via applyShopifyBillingState — if
 //      the token is already dead by then, that call fails and retries
@@ -28,6 +29,7 @@
 import type { Knex } from 'knex';
 import { ShopifyAppService } from '@lasyncro/backend-core/services/shopify-app.service.js';
 import { forceDowngradeShopToStarter } from '../../../services/shopify/forceDowngradeToStarter.service.js';
+import { lockShopSubscriptionTransition, transitionShopSubscription } from '../../../services/billing/subscriptionTransition.service.js';
 
 /**
  * GH-979 C owner disconnect: the exact authority Shopify confirmed uninstalled.
@@ -91,19 +93,30 @@ export async function handleAppUninstalled(
   }
 
   // 2. DB-only safety-net downgrade check
+  await lockShopSubscriptionTransition(trx, shopId);
   const subRow = await trx('shop_subscriptions')
     .where({ shop_id: shopId })
-    .first('tier', 'current_period_end', 'billing_provider');
+    .first('tier', 'status', 'current_period_end', 'billing_provider');
 
   if (subRow && subRow.billing_provider === 'shopify' && subRow.tier !== 'starter') {
     const periodEnd = subRow.current_period_end as Date | null;
-    const stillInGrace = periodEnd !== null && new Date(periodEnd).getTime() > now.getTime();
+    const stillInGrace = subRow.status !== 'trialing' && periodEnd !== null && new Date(periodEnd).getTime() > now.getTime();
 
     if (stillInGrace) {
       console.log('[shopify][app_uninstalled] grace period active, deferring to sweep worker', {
         shopId,
         currentPeriodEnd: periodEnd,
       });
+      if (subRow.status !== 'canceled') {
+        await transitionShopSubscription({
+          shopId,
+          to: { tier: subRow.tier, status: 'canceled' },
+          source: 'shopify_app_uninstalled',
+          reason: 'app_uninstalled_paid_until_period_end',
+          actorType: 'shopify',
+          actingProvider: 'shopify',
+        }, trx);
+      }
     } else {
       // F4 A2: this verified uninstall fence is the only producer of the trial-interruption binding.
       await forceDowngradeShopToStarter(shopId, trx, 'app_uninstalled_no_grace_remaining',

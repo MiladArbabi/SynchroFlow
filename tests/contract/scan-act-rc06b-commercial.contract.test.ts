@@ -2,10 +2,11 @@ import fs from 'fs';
 import path from 'path';
 import { CAPABILITY_REQUIREMENTS, evaluateAccess, modulesForTier, flagsForTier } from '@lasyncro/commercial-policy';
 const read = (p: string) => fs.readFileSync(path.resolve(__dirname, '../..', p), 'utf8');
-test('Starter Free Scan is narrow and does not lower Operations', () => {
+test('Starter has Free Scan, and Operations for its monthly orders (PLAN-ACCESS-01 B2)', () => {
   const context = { tier: 'starter' as const, modules: new Set(modulesForTier('starter')), flags: new Set(flagsForTier('starter')) };
   expect(evaluateAccess((CAPABILITY_REQUIREMENTS as any)['warehouse.free_scan'], context).allowed).toBe(true);
-  expect(evaluateAccess(CAPABILITY_REQUIREMENTS['warehouse.operations'], context).allowed).toBe(false);
+  expect(evaluateAccess(CAPABILITY_REQUIREMENTS['warehouse.operations'], context).allowed).toBe(true);
+  expect(evaluateAccess(CAPABILITY_REQUIREMENTS['warehouse.analytics'], context).allowed).toBe(false);
 });
 test('reconciliation retains inventory/action authority and adds Operations commercial authority', () => {
  const src = read('apps/backend/src/api/wms/wms.routes.ts');

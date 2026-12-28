@@ -10,13 +10,9 @@ import type { ModuleTab } from '../../components/ModuleTabBar';
 // the shared commercial adapter is authoritative, never a local tier/module rule.
 //
 // COMMERCIAL-REMODEL-ALIGN-01 ratified split:
-//   purchasing.core     (suppliers-portal, Core+)   Open POs / Suppliers
-//   purchasing.sourcing (suppliers-portal, Growth+) Sourcing
-// A Core merchant therefore sees Open POs and Suppliers, but not Sourcing.
+//   purchasing.core     (every plan)  Purchase orders / Suppliers
+//   purchasing.sourcing (Growth+)     Planned and Preferred for, inside those pages
 export const PURCHASING_SUB_TABS: ModuleTab[] = [
-  { id: 'purchasing-pos',       label: 'Open POs',  path: '/suppliers-portal',           capabilityId: 'purchasing.core' },
+  { id: 'purchasing-pos',       label: 'Purchase orders', path: '/suppliers-portal',           capabilityId: 'purchasing.core' },
   { id: 'purchasing-suppliers', label: 'Suppliers', path: '/suppliers-portal/suppliers', capabilityId: 'purchasing.core' },
-  {
-    id: 'purchasing-sourcing', label: 'Sourcing', path: '/suppliers-portal/sourcing', capabilityId: 'purchasing.sourcing',
-  },
 ];

@@ -21,6 +21,11 @@
 //   - Stripe webhook handler reads metadata.shopId to route events
 //   - Never grant entitlements here — that is the webhook handler's job
 
+import { readAccountStanding } from '@lasyncro/backend-core/services/account-standing.service.js';
+import { readOrderAdmission } from '../../services/wms/orderAdmission.service.js';
+import { resolveSeatCapacity } from '../../services/billing/seat-capacity.service.js';
+import { activeOverageCutoff, BILLING_OVERAGE_REFUSALS } from '../../services/billing/overageChargeWindow.js';
+import { countRecordedBasicOrders, isWithinPaidCycle } from '../../services/billing/packOrderMetering.service.js';
 import { Request, Response } from 'express';
 import Stripe from 'stripe';
 import db, { withTenant } from '@lasyncro/backend-core/db.js';
@@ -442,28 +447,63 @@ export async function getUsage(req: Request, res: Response) {
     // context, so RLS silently returned zero rows for the shop's own
     // data. withTenant() sets SET LOCAL app.current_tenant for this
     // transaction only, matching RLS_blueprint.md §3.
-    const { usage, subscription } = await withTenant(shopId, async (trx) => {
+    const { usage, subscription, basicOrders, tier, admission, seats, overageCharged, cycleEnded, eligibleUnits } = await withTenant(shopId, async (trx) => {
       // Reads also rotate stale Starter periods so an idle shop sees a
       // fresh monthly allowance before its next order or shipment.
       const usage = await getOrRotateOpenUsagePeriod(trx, shopId);
       const subscription = await trx('shop_subscriptions')
         .where({ shop_id: shopId })
-        .first('tier', 'current_period_start', 'current_period_end');
-      return { usage, subscription };
+        .first('current_period_start', 'current_period_end', 'billing_provider', trx.raw('clock_timestamp() AS read_at'));
+      // Orders started on Basic are recorded but never use a paid allowance.
+      const basicOrders = usage ? await countRecordedBasicOrders(trx, shopId, usage.period_starts_at) : 0;
+      // The plan in force, not the stored one: an ended trial is Basic at once.
+      const { effectiveTier: tier, state } = await readAccountStanding(trx, shopId);
+      const admission = tier === 'starter' ? await readOrderAdmission(trx, shopId) : null;
+      const seats = await resolveSeatCapacity(trx, shopId);
+      const readAt = new Date(subscription?.read_at ?? Date.now());
+      const paidShopify = PLAN_PROCESSED_ORDER_OVERAGE_CENTS[tier] != null
+        && subscription?.billing_provider === 'shopify' && (state === 'active' || state === 'ending')
+        && !!subscription.current_period_start && !!subscription.current_period_end;
+      const cycleEnded = paidShopify && readAt >= new Date(subscription.current_period_end);
+      const cutoff = paidShopify && isWithinPaidCycle(subscription, readAt) ? activeOverageCutoff(readAt) : null;
+
+      // The allowance includes earlier orders. Only events recorded under this
+      // activation can contribute to the estimate, even within the same cycle.
+      let eligibleUnits = 0;
+      if (cutoff && usage && Number(usage.shipped_orders) > standardLimits(tier).shippedOrderCap) {
+        const result = await trx.raw(
+          `SELECT COALESCE(SUM((event.event_payload->>'overage_units')::integer), 0) AS units
+             FROM domain_events AS event
+             JOIN domain_event_outbox AS outbox ON outbox.domain_event_id = event.id
+            WHERE event.shop_id = ? AND event.event_type = 'billing/overage'
+              AND event.event_payload->>'billing_provider' = 'shopify'
+              AND event.event_payload->>'usage_period_id' = ?
+              AND event.event_payload->>'tier' = ?
+              AND event.event_payload->>'cycle_starts_at' = ?
+              AND event.event_payload->>'charge_starts_at' = ?
+              AND event.event_time >= ? AND event.event_time <= ?
+              AND event.event_time < (event.event_payload->>'cycle_ends_at')::timestamptz
+              AND (outbox.published_at IS NOT NULL OR (event.event_payload->>'cycle_ends_at')::timestamptz > ?)
+              AND NOT (COALESCE(outbox.last_error, '') = ANY(?))`,
+          [shopId, String(usage.id), tier, new Date(subscription.current_period_start).toISOString(),
+            cutoff, cutoff, readAt, readAt, [...BILLING_OVERAGE_REFUSALS]],
+        );
+        eligibleUnits = Number(result.rows[0].units);
+      }
+      return { usage, subscription, basicOrders, tier, admission, seats, overageCharged: !!cutoff, cycleEnded, eligibleUnits };
     });
 
-    const rawTier = subscription?.tier ?? usage?.tier_at_period_start ?? 'starter';
-    const tier = isValidTier(rawTier) ? rawTier : 'starter';
     const processedOrders = Number(usage?.shipped_orders ?? 0);
     const includedAllowance = standardLimits(tier).shippedOrderCap;
-    const remainingIncluded = Math.max(0, includedAllowance - processedOrders);
-    const overageUnits = Math.max(0, processedOrders - includedAllowance);
+    const allowanceUsed = tier === 'starter' ? processedOrders : Math.max(0, processedOrders - basicOrders);
+    const remainingIncluded = Math.max(0, includedAllowance - allowanceUsed);
+    // Basic has no additional orders: its limit applies when an order is started.
+    const overageUnits = tier === 'starter' ? 0 : Math.max(0, allowanceUsed - includedAllowance);
     const overageRateCents = PLAN_PROCESSED_ORDER_OVERAGE_CENTS[tier];
-    const estimatedOverageCents =
-      overageRateCents == null ? 0 : overageUnits * overageRateCents;
+    const estimatedOverageCents = Math.min(overageUnits, eligibleUnits) * (overageRateCents ?? 0);
     const usagePercent =
       includedAllowance > 0
-        ? Math.min(100, Math.floor((processedOrders / includedAllowance) * 100))
+        ? Math.min(100, Math.floor((allowanceUsed / includedAllowance) * 100))
         : 0;
 
     return res.json({
@@ -477,8 +517,19 @@ export async function getUsage(req: Request, res: Response) {
       overage_units: overageUnits,
       overage_rate_cents: overageRateCents,
       estimated_overage_cents: estimatedOverageCents,
+      overage_charged: overageCharged,
+      // The renewal is not confirmed yet: nothing packed since this time is charged.
+      overage_paused_since: cycleEnded ? subscription.current_period_end : null,
       period_starts_at: usage?.period_starts_at ?? null,
-      period_ends_at: subscription?.current_period_end ?? null,
+      period_ends_at: admission ? admission.resetsAt : subscription?.current_period_end ?? null,
+      // PLAN-ACCESS-01 B6: Basic's 50 orders are counted when they start, not when they are packed.
+      order_admission: admission && admission.limit != null ? {
+        limit: admission.limit,
+        used: admission.limit - admission.remaining,
+        remaining: admission.remaining,
+        resets_at: admission.resetsAt,
+      } : null,
+      team: { current: seats.current, limit: seats.limit },
     });
   } catch (err: any) {
     console.error('[billing] getUsage failed', { shopId, err: err.message });
@@ -496,7 +547,8 @@ export async function getSubscription(req: Request, res: Response) {
   const shopId = req.user!.shopId!;
 
   try {
-    const row = await db('shop_subscriptions')
+    const { row, standing } = await withTenant(shopId, async (trx) => ({
+      row: await trx('shop_subscriptions')
       .where({ shop_id: shopId })
       .first(
         'tier',
@@ -508,7 +560,15 @@ export async function getSubscription(req: Request, res: Response) {
         'canceled_at',
         // SHB-03/04: provider drives frontend billing-surface branching
         'billing_provider'
-      );
+      ),
+      // PLAN-ACCESS-01 B6: Billing shows the same standing that decides access.
+      standing: await readAccountStanding(trx, shopId).then((s) => ({
+        state: s.state,
+        plan_tier: s.planTier,
+        effective_tier: s.effectiveTier,
+        access_ends_at: s.accessEndsAt?.toISOString() ?? null,
+      })),
+    }));
     res.setHeader('Cache-Control', 'no-store');
     if (!row) {
       return res.json({
@@ -521,13 +581,14 @@ export async function getSubscription(req: Request, res: Response) {
         canceled_at: null,
         billing_provider: null,
         manage_billing_url: null,
+        standing,
         ...await projectBillingEligibility(req),
       });
     }
 
     // Read access never exposes a subscription-changing destination.
     // Every navigation obtains fresh owner authority through POST /manage.
-    return res.json({ ...row, manage_billing_url: null, ...await projectBillingEligibility(req) });
+    return res.json({ ...row, manage_billing_url: null, standing, ...await projectBillingEligibility(req) });
   } catch (err: any) {
     console.error('[billing] getSubscription failed', { shopId, err: err.message });
     return res.status(500).json({ error: 'SUBSCRIPTION_FETCH_FAILED' });

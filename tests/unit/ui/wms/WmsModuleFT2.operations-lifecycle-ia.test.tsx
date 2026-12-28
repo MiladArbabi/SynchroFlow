@@ -62,6 +62,9 @@ jest.mock('@lasyncro/wms', () => ({
   ...jest.requireActual('../../../../modules/wms/src/ui/problemBinPendingRecovery'),
   isUncertainPickOutcome: jest.requireActual('../../../../modules/wms/src/ui/pages/PickSessionPage').isUncertainPickOutcome,
   WmsModuleFT2: jest.requireActual('../../../../modules/wms/src/ui/pages/WmsModuleFT2').default,
+  // GH-1392: PhoneTaskGate wraps a running Pick or Count with these.
+  ExecutionDeviceAction: jest.requireActual('../../../../modules/wms/src/ui/components/ExecutionSessionShell').ExecutionDeviceAction,
+  ReceiveFooterButton: jest.requireActual('../../../../modules/wms/src/ui/components/receive/ReceiveSessionShell').ReceiveFooterButton,
   useOfflineScanQueue: () => ({ isOnline: true, queuedCount: 0, submitScan: mockSubmitScan }),
   useWebPush: jest.fn(), WmsConnectionBadge: () => null,
 }));
@@ -191,13 +194,6 @@ function countTasks() {
     line_count: 1, counted_count: 0,
   }));
 }
-// Pack × Scan & Act integration — due Count work is revealed by the header's
-// "Count tasks (N)" control; Reconcile Inventory moved into the Free Scan launcher.
-function revealCountTasks(root: HTMLElement = document.body) {
-  const control = within(root).getByRole('button', { name: /^count tasks \(\d+\)$/i });
-  if (control.getAttribute('aria-expanded') !== 'true') fireEvent.click(control);
-  return control;
-}
 function openReconcileFromFreeScan() {
   fireEvent.click(screen.getByRole('button', { name: /^free scan$/i }));
   const launcher = screen.getByRole('dialog', { name: 'Free Scan' });
@@ -280,7 +276,17 @@ function renderOperationsAs(
     </MemoryRouter>, { wrapper: alertsQueryWrapper() });
 }
 
-function stageRegion(name: string) { return screen.getByRole('region', { name: new RegExp(`^${name}$`, 'i') }); }
+/**
+ * OPS-UX-01: the stage board became stage filters over three columns. A stage's
+ * work is what the columns show once that filter is pressed.
+ */
+const columns = () => screen.getByRole('region', { name: 'Needs attention' }).parentElement as HTMLElement;
+const stageFilter = (name: string) => within(screen.getByRole('group', { name: 'Filter by stage' }))
+  .getByRole('button', { name: new RegExp(`^${name}\\b`) });
+function stageRegion(name: string) {
+  if (stageFilter(name).getAttribute('aria-pressed') !== 'true') fireEvent.click(stageFilter(name));
+  return columns();
+}
 function queryStageRegion(name: string) { return screen.queryByRole('region', { name: new RegExp(`^${name}$`, 'i') }); }
 function batchName(batchId: string) { return `Batch ${batchId.slice(0, 8).toUpperCase()}`; }
 function articleNames(root: HTMLElement) {
@@ -315,156 +321,9 @@ describe('WMS-OPS-LIFECYCLE-IA-02 — inherited orientation guard', () => {
   });
 });
 
-describe('OWNER-PIPELINE-01 — Owner/Admin default five-stage pipeline overview', () => {
-  it.each(['owner', 'admin'] as const)(
-    '%s — default Operations is one five-stage pipeline in physical order, with no separate flow navigation, Work Queue or accordion families',
-    (role) => {
-      renderOperationsAs(role, lifecycleWms(), readyOrders);
-      const regions = STAGES.map(stageRegion);
-      for (let i = 1; i < regions.length; i += 1) expect(followsInDocument(regions[i - 1], regions[i])).toBe(true);
-      for (const a of regions) for (const b of regions) if (a !== b) expect(a.contains(b)).toBe(false);
-      expect(screen.queryByRole('navigation', { name: /warehouse flow/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('region', { name: /^work queue$/i })).not.toBeInTheDocument();
-      expect(screen.queryAllByRole('button', { name: /^(Receiving|Putting away|Picking|Packing)\b/i })).toHaveLength(0);
-    },
-  );
-
-  it('each stage owns its bounded work preview; every batch has exactly one lifecycle home; previews are not independent scroll regions', () => {
-    renderOperationsAs('owner', lifecycleWms(), readyOrders);
-    expect(stageRegion('Receive')).toHaveTextContent('IA Supplier');
-    expect(stageRegion('Put away')).toHaveTextContent('IA stow widget');
-    expect(articleNames(stageRegion('Pick')).sort()).toEqual([batchName(PENDING_ID), batchName(PICKING_ID)].sort());
-    expect(articleNames(stageRegion('Pack')).sort())
-      .toEqual([batchName(READY_ID), batchName(OWN_PACK_ID), batchName(OTHER_PACK_ID)].sort());
-    expect(articleNames(stageRegion('Ship'))).toEqual([]);
-    for (const id of [PENDING_ID, PICKING_ID, READY_ID, OWN_PACK_ID, OTHER_PACK_ID]) {
-      expect(screen.getAllByRole('article', { name: batchName(id) })).toHaveLength(1);
-    }
-    expect(screen.queryByText(DONE_ID.slice(0, 8).toUpperCase())).not.toBeInTheDocument();
-    for (const name of STAGES) {
-      const region = stageRegion(name);
-      expect([region, ...Array.from(region.querySelectorAll('*'))].filter(isScrollContainer)).toHaveLength(0);
-    }
-  });
-
-  it('D — an empty Put away stage stays in the pipeline and teaches its Receive cause', () => {
-    renderOperationsAs('owner');
-    const putAway = stageRegion('Put away');
-    // Assert the workflow cause, not an incidental sentence or heading.
-    expect(putAway).toHaveTextContent(/receiv/i);
-    expect(putAway).toHaveTextContent(/put away|putting away/i);
-  });
-
-  it('high volume View all opens the canonical Pick-batch EntityDetailModal while the five-stage overview stays unchanged', async () => {
-    const many = Array.from({ length: 8 }, (_, i) => wmsBatch(`focus00${i}-0000-4000-8000-00000000000${i}`, 'pending'));
-    renderOperationsAs('owner', lifecycleWms({ data: { batches: [...many, readyBatch()] } }), readyOrders);
-
-    // Capture the actual overview DOM nodes BEFORE opening the modal.
-    // EntityDetailModal correctly makes the background application tree
-    // aria-hidden while open, so accessibility queries must not rediscover
-    // those background regions during the modal. The invariant is that the
-    // same nodes remain mounted and unchanged underneath it.
-    const stageRegionsBefore = STAGES.map((name) => stageRegion(name));
-    const pickRegionBefore = stageRegion('Pick');
-    const packRegionBefore = stageRegion('Pack');
-
-    // These exact DOM nodes must remain mounted underneath the modal.
-    // Do not use role queries for the modal-open assertion because MUI
-    // correctly aria-hides the background application subtree.
-    const pickArticlesBefore = Array.from(
-      pickRegionBefore.querySelectorAll('article')
-    );
-    const packArticlesBefore = Array.from(
-      packRegionBefore.querySelectorAll('article')
-    );
-    const pickPreviewBefore = pickArticlesBefore.map(
-      (node) => node.getAttribute('aria-label')
-    );
-    const packPreviewBefore = packArticlesBefore.map(
-      (node) => node.getAttribute('aria-label')
-    );
-
-    expect(pickPreviewBefore.length).toBeGreaterThan(0);
-    expect(pickPreviewBefore.length).toBeLessThan(many.length);
-
-    fireEvent.click(
-      within(stageRegion('Pick')).getByRole('button', {
-        name: new RegExp(`^view all ${many.length}$`, 'i'),
-      }),
-    );
-
-    const dialog = await screen.findByRole('dialog', { name: /^pick$/i });
-
-    expect(within(dialog).getByText(`${many.length} pick batches`)).toBeInTheDocument();
-    expect(articleNames(dialog))
-      .toEqual(many.map((batch) => batchName(batch.pick_batch_id)));
-
-    // Every full-list task remains a distinct raised work-card surface.
-    for (const article of within(dialog).getAllByRole('article')) {
-      expect(article).toHaveAttribute('data-surface', 'raised');
-    }
-
-    // View all is inspection only: the exact underlying five-stage DOM
-    // remains mounted and unchanged. It is intentionally absent from the
-    // accessibility tree while the modal owns focus.
-    for (const region of stageRegionsBefore) {
-      expect(region).toBeInTheDocument();
-    }
-
-    expect(
-      Array.from(pickRegionBefore.querySelectorAll('article')).map(
-        (node) => node.getAttribute('aria-label')
-      )
-    ).toEqual(pickPreviewBefore);
-
-    expect(
-      Array.from(packRegionBefore.querySelectorAll('article')).map(
-        (node) => node.getAttribute('aria-label')
-      )
-    ).toEqual(packPreviewBefore);
-
-    // Stronger persistence proof: the exact preview article nodes captured
-    // before opening are still connected to the same stage regions.
-    for (const node of pickArticlesBefore) {
-      expect(node).toBeInTheDocument();
-      expect(pickRegionBefore).toContainElement(node);
-    }
-    for (const node of packArticlesBefore) {
-      expect(node).toBeInTheDocument();
-      expect(packRegionBefore).toContainElement(node);
-    }
-
-    expect(
-      screen.queryByRole('button', { name: /^all stages$/i })
-    ).toBeNull();
-
-    fireEvent.click(within(dialog).getByRole('button', { name: /^close$/i }));
-
-    // EntityDetailModal uses MUI's exit transition. Its accessible title can
-    // disappear before the Dialog node is actually unmounted and before MUI
-    // restores the background application to the accessibility tree. Wait
-    // for the captured modal node itself to leave the DOM.
-    await waitFor(() => expect(dialog).not.toBeInTheDocument());
-
-    expect(articleNames(stageRegion('Pick'))).toEqual(pickPreviewBefore);
-    expect(articleNames(stageRegion('Pack'))).toEqual(packPreviewBefore);
-  });
-
-  // VISUAL-PARITY-02 — superseded "zero buttons/links": Ship may expose exactly
-  // one contextual carrier-setup navigation; still no work, count or execution.
-  it('Ship is a visible structural stage with no fabricated count, work or execution; only a carrier-setup action', () => {
-    renderOperationsAs('owner', lifecycleWms(), readyOrders);
-    const ship = stageRegion('Ship');
-    expect(ship).not.toHaveTextContent(/\d/);
-    const actions = [...within(ship).queryAllByRole('button'), ...within(ship).queryAllByRole('link')];
-    expect(actions).toHaveLength(1);
-    expect(actions[0]).toHaveAccessibleName(/^configure carriers/i);
-    expect(within(ship).queryAllByRole('button', { name: /ship|label|confirm|handoff|dispatch/i })).toHaveLength(0);
-    expect(within(ship).queryAllByRole('article')).toHaveLength(0);
-    expect(axiosInstance.post).not.toHaveBeenCalled();
-    expect(axiosInstance.patch).not.toHaveBeenCalled();
-  });
-
+// OPS-UX-01 — placement, filters, paging and Ship are owned by
+// WmsOperationsPage.workspace-opsux01.test.tsx; only the count grain stays here.
+describe('OWNER-PIPELINE-01 — stage count grain', () => {
   it('stage counts use the ratified work grain: jobs, stow tasks, pick batches, Pack batch contexts; Ship is structural', () => {
     // Every count differs from the alternative grains (units, orders) so the
     // grain itself is under test. Overview Pack count is batch/group grain;
@@ -490,17 +349,15 @@ describe('OWNER-PIPELINE-01 — Owner/Admin default five-stage pipeline overview
     }, readyOrders);
 
     expect(readyOrders).toHaveLength(3);
-    // Ratified count seam: the stage region's accessible description states
-    // count and grain; visible layout stays free.
-    expect(stageRegion('Receive')).toHaveAccessibleDescription(/\b2 receive jobs\b/i);
-    expect(stageRegion('Put away')).toHaveAccessibleDescription(/\b3 put-away tasks\b/i);
-    expect(stageRegion('Pick')).toHaveAccessibleDescription(/\b2 pick batches\b/i);
+    expect(stageFilter('Receive')).toHaveAccessibleName(/^Receive\D+2\b/);
+    expect(stageFilter('Stow')).toHaveAccessibleName(/^Stow\D+3\b/);
+    expect(stageFilter('Pick')).toHaveAccessibleName(/^Pick\D+2\b/);
     // Critical: one Ready-to-Pack batch of 3 orders is ONE Pack work/group, not 3.
-    expect(stageRegion('Pack')).toHaveAccessibleDescription(/\b1 pack batch\b/i);
-    expect(stageRegion('Pack')).not.toHaveAccessibleDescription(/\b3\b/);
-    // Ship is structural for current scope: no numeric work count.
-    expect(stageRegion('Ship')).not.toHaveAccessibleDescription(/\d/);
-    expect(stageRegion('Ship')).toHaveTextContent('—');
+    expect(stageFilter('Pack')).toHaveAccessibleName(/^Pack\D+1\b/);
+    expect(stageFilter('Pack')).not.toHaveAccessibleName(/\b3\b/);
+    // Ship is not tracked here: no number, and never shown as zero.
+    expect(stageFilter('Ship')).not.toHaveAccessibleName(/\d/);
+    expect(stageFilter('Ship')).toHaveTextContent('—');
   });
 });
 
@@ -535,7 +392,7 @@ describe('OWNER-PIPELINE-02 — Pick and Pack entry from the pipeline keep exist
     expect(axiosInstance.post).not.toHaveBeenCalled();
   });
 
-  it('Pick stage: picking → Continue Picking resumes execution directly without a duplicate claim', async () => {
+  it('Pick stage: picking → Resume picking resumes execution directly without a duplicate claim', async () => {
     serveLineItems();
     renderOperationsAs('owner', lifecycleWms(), readyOrders);
     const picking = within(stageRegion('Pick')).getByRole('article', { name: batchName(PICKING_ID) });
@@ -549,7 +406,7 @@ describe('OWNER-PIPELINE-02 — Pick and Pack entry from the pipeline keep exist
         takeover: null,
       },
     });
-    fireEvent.click(within(picking).getByRole('button', { name: /^continue picking/i }));
+    fireEvent.click(within(picking).getByRole('button', { name: /^resume picking/i }));
     expect(await screen.findByPlaceholderText(/^scan location$/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^start picking/i })).not.toBeInTheDocument();
     expect(param('batchId')).toBe(PICKING_ID);
@@ -573,7 +430,7 @@ describe('OPERATOR-SHELL-01 — Operator task-focused shell', () => {
     renderOperationsAs('operator', { data: { batches: operatorBatches() } });
     const current = screen.getByRole('region', { name: /^current work$/i });
     const currentCard = within(current).getByRole('article', { name: batchName(PICKING_ID) });
-    expect(within(currentCard).getByRole('button', { name: /^continue picking/i })).toBeEnabled();
+    expect(within(currentCard).getByRole('button', { name: /^resume picking/i })).toBeEnabled();
 
     const upNext = screen.getByRole('region', { name: /^up next$/i });
     expect(articleNames(upNext).length).toBeGreaterThan(0);
@@ -640,7 +497,7 @@ describe('OPERATOR-SHELL-01 — Operator task-focused shell', () => {
         takeover: null,
       },
     });
-    fireEvent.click(within(current).getByRole('button', { name: /^continue picking/i }));
+    fireEvent.click(within(current).getByRole('button', { name: /^resume picking/i }));
     expect(await screen.findByPlaceholderText(/^scan location$/i)).toBeInTheDocument();
     expect(param('batchId')).toBe(PICKING_ID);
     expect((axiosInstance.post as jest.Mock).mock.calls).toEqual([
@@ -785,7 +642,7 @@ describe('QUICK-SCAN-AUTHORITY-01 — overview Quick Scan identifies read-only v
   ];
 
   it.each([
-    { action: { type: 'stow', task_id: 'ia-stow-1' }, button: 'Open put-away task', route: 'stowTaskId', id: 'ia-stow-1', status: 'received', label: 'Received' },
+    { action: { type: 'stow', task_id: 'ia-stow-1' }, button: 'Open Stow task', route: 'stowTaskId', id: 'ia-stow-1', status: 'received', label: 'Received' },
     { action: { type: 'pack', batch_id: READY_ID, order_id: 'order-ready-1' }, button: 'Open order in Pack', route: 'packOrderId', id: 'order-ready-1', status: 'picked', label: 'Picked' },
   ])('renders an exact LSU in the canonical Product detail and waits for explicit navigation to $route', async ({ action, button, route, id, status, label }) => {
     const post = jest.mocked(axiosInstance.post);
@@ -828,7 +685,7 @@ describe('QUICK-SCAN-AUTHORITY-01 — overview Quick Scan identifies read-only v
     const unit = screen.getByRole('region', { name: 'Physical unit' });
     expect(within(unit).getByText('On hold')).toBeInTheDocument();
     expect(within(unit).getByText('No location recorded')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /open put-away task|open order in pack/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /open stow task|open order in pack/i })).toBeNull();
     expect(lastSearch).toBe('');
     expect(axiosInstance.post).toHaveBeenCalledTimes(1);
   });
@@ -956,12 +813,12 @@ describe('SF-QUICK-SCAN-ENTITY-MODAL-001 — Quick Scan results open the canonic
     const dialog = await scan('DUP-1', { status: 'ambiguous', matches: [productMatch(), lsuMatch({ status: 'received' }, { type: 'stow', task_id: 'ia-stow-1' })] });
     expect(within(dialog).getByText('2 matches')).toBeInTheDocument();
     expect(within(dialog).getByRole('list', { name: 'Scan matches' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Open put-away task' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open Stow task' })).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: /Product \/ variant: Floor lamp/ }));
-    expect(screen.queryByRole('button', { name: 'Open put-away task' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open Stow task' })).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Back to 2 matches' }));
     fireEvent.click(within(dialog).getByRole('button', { name: /Exact LSU: LSU-READY1/ }));
-    expect(screen.getByRole('button', { name: 'Open put-away task' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open Stow task' })).toBeInTheDocument();
     expect(lastSearch).toBe('');
   });
 
@@ -986,7 +843,7 @@ describe('SF-QUICK-SCAN-ENTITY-MODAL-001 — Quick Scan results open the canonic
   it('workflow entry requires the explicit action and closes the modal first', async () => {
     await scan('LSU-M1', { status: 'found', matches: [lsuMatch({ identity: 'LSU-M1', status: 'received', location_code: null }, { type: 'stow', task_id: 'ia-stow-1' })] });
     expect(lastSearch).toBe('');
-    fireEvent.click(screen.getByRole('button', { name: 'Open put-away task' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Stow task' }));
     await waitFor(() => expect(param('stowTaskId')).toBe('ia-stow-1'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(axiosInstance.post).toHaveBeenCalledTimes(1);
@@ -994,17 +851,15 @@ describe('SF-QUICK-SCAN-ENTITY-MODAL-001 — Quick Scan results open the canonic
 });
 
 describe('H — inventory maintenance preserves Count and reconciliation authority outside the lifecycle', () => {
-  it('Free Scan is the single management inventory-maintenance entry and Count tasks sit outside every lifecycle stage', () => {
+  it('Free Scan has no second local entry, and every open count is a task in the Count stage', () => {
     renderOperationsAs('owner', lifecycleWms({ recountTasks: countTasks() }), readyOrders);
     expect(screen.queryByRole('button', { name: /^inventory checks\b/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^reconcile inventory$/i })).not.toBeInTheDocument();
     // S8.1: the single management Free Scan entry is the canonical global
     // (topnav) one — Operations renders no second, local trigger for owners.
     expect(screen.queryAllByRole('button', { name: /^free scan$/i })).toHaveLength(0);
-    const count = screen.getByRole('button', { name: /^count tasks \(6\)$/i });
-    for (const name of STAGES) {
-      expect(stageRegion(name).contains(count)).toBe(false);
-    }
+    expect(stageFilter('Count')).toHaveAccessibleName(/^Count\D+6\b/);
+    expect(within(stageRegion('Count')).getAllByRole('article').length).toBeGreaterThan(0);
   });
 
   it('S8.1 entry ownership: admins have no local Free Scan; operators keep exactly one, outside every lifecycle stage', () => {
@@ -1020,25 +875,19 @@ describe('H — inventory maintenance preserves Count and reconciliation authori
     }
   });
 
-  it('Count due: Count tasks opens the bounded Count reveal with full count and reset after collapse', () => {
+  it('Count due: every open count is reachable by paging its column', () => {
     render(<WmsModuleFT2 {...baseProps({ canManageRecount: true, recountTasks: countTasks() })} />);
-    const control = revealCountTasks();
-    expect(control).toHaveAccessibleName('Count tasks (6)');
-    expect(screen.getAllByRole('button', { name: /^start count$/i })).toHaveLength(4);
-    fireEvent.click(screen.getByText('See 2 more'));
-    expect(screen.getAllByRole('button', { name: /^start count$/i })).toHaveLength(6);
-    fireEvent.click(control);
-    fireEvent.click(control);
-    expect(screen.getAllByRole('button', { name: /^start count$/i })).toHaveLength(4);
+    expect(screen.getAllByRole('button', { name: /^start count/i })).toHaveLength(5);
+    fireEvent.click(screen.getByRole('button', { name: 'Next page, Ready to start' }));
+    expect(screen.getAllByRole('button', { name: /^start count/i })).toHaveLength(1);
   });
 
-  it('Count due: Start count via Count tasks still enters the exact task without a reconciliation write', async () => {
+  it('Count due: Start count enters the exact task without a reconciliation write', async () => {
     const props = baseProps({ canManageRecount: true, recountTasks: countTasks(), onCountSessionEnter: jest.fn(),
       onFetchCountingLines: jest.fn().mockResolvedValue([]), onFetchCountingFindings: jest.fn().mockResolvedValue([]),
     });
     render(<WmsModuleFT2 {...props} />);
-    revealCountTasks();
-    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: /^start count$/i })[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: /^start count/i })[0]); });
     expect(props.onCountSessionEnter).toHaveBeenCalledWith('ia-count-0');
     expect(props.onCreateCountingTask).not.toHaveBeenCalled();
   });
@@ -1048,7 +897,7 @@ describe('H — inventory maintenance preserves Count and reconciliation authori
     render(<WmsModuleFT2 {...props} />);
     openReconcileFromFreeScan();
     expect(props.onRecountUpgrade).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('button', { name: /^start count$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^start count/i })).not.toBeInTheDocument();
     expect(props.onFetchCountingPreview).not.toHaveBeenCalled();
     expect(props.onFetchCountingAssignees).not.toHaveBeenCalled();
     expect(props.onCreateCountingTask).not.toHaveBeenCalled();

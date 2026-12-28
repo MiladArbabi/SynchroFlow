@@ -21,6 +21,7 @@
 
 import type { Knex } from 'knex';
 import { withTenant } from '../db.js'
+import { readAccountStanding } from './account-standing.service.js';
 import { resolveActiveShopMemberships } from './pre-tenant.service.js';
 
 /**
@@ -152,10 +153,10 @@ export async function resolveSessionCutoff(shopId: number, userId: number): Prom
 }
 
 /**
- * Resolve the active subscription tier for a shop.
+ * Resolve the effective tier for a shop: the stored plan until its confirmed end,
+ * then 'starter' (PLAN-ACCESS-01, readAccountStanding).
  *
  * Falls back to 'starter' if no subscription row exists.
- * Never throws — degrading to free tier is always safe.
  *
  * Used by:
  *   - token.service.ts (JWT tier claim, MON-03)
@@ -165,21 +166,17 @@ export async function resolveTierForShop(
   shopId: number,
   transaction?: Knex.Transaction
 ): Promise<string> {
-  const readTier = (trx: Knex.Transaction) =>
-    trx('shop_subscriptions')
-      .where({ shop_id: shopId })
-      .first('tier');
+  const read = (trx: Knex.Transaction) => readAccountStanding(trx, shopId);
+  const standing = transaction
+    ? await read(transaction)
+    : await withTenant(shopId, read);
 
-  const row = transaction
-    ? await readTier(transaction)
-    : await withTenant(shopId, readTier);
-
-  if (!row) {
+  if (!standing.hasSubscription) {
     console.warn('[shop-resolution] no subscription row for shop, defaulting to starter', { shopId });
     return 'starter';
   }
 
-  return row.tier;
+  return standing.effectiveTier;
 }
 
 /**

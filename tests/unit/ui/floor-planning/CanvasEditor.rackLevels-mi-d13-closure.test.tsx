@@ -30,35 +30,35 @@ function select(container: HTMLElement, code: string) {
   fireEvent.mouseDown(container.querySelector(`[data-zone-code="${code}"]`)!, { clientX: 200, clientY: 150 });
   fireEvent.mouseUp(window);
 }
-const section = () => screen.getByRole('region', { name: 'Rack levels' });
+const section = () => screen.getByRole('region', { name: 'Shelves' });
 const rowState = (n: number) => section().querySelector(`[data-rack-level-row="${n}"]`)?.getAttribute('data-state');
 
 it('a rack without assigned levels is shown as decorative; every level is unassigned', () => {
   const { container } = render(<CanvasEditor zones={[warehouse, rack]} allowRackLevelAssignment onCreateZone={jest.fn()} />);
   select(container, 'RACK-A');
-  expect(within(section()).getByText(/Decorative · 3 levels, none tracked individually/)).toBeVisible();
+  expect(within(section()).getByText('Stock is tracked for the whole rack.')).toBeVisible();
   expect([3, 2, 1].map(rowState)).toEqual(['unassigned', 'unassigned', 'unassigned']);
-  expect(within(section()).getAllByRole('button', { name: /^Assign level \d$/ })).toHaveLength(3);
+  expect(within(section()).getAllByRole('button', { name: /^Track shelf \d$/ })).toHaveLength(3);
 });
 
 it('a flat bin (no rack levels) shows no level configuration', () => {
   const { container } = render(<CanvasEditor zones={[warehouse, flat]} allowRackLevelAssignment onCreateZone={jest.fn()} />);
   select(container, 'FLAT-1');
-  expect(screen.queryByRole('region', { name: 'Rack levels' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Shelves' })).not.toBeInTheDocument();
 });
 
 it('assigns a level through existing location creation, with the shared suggestion and no optimistic row', async () => {
   const create = jest.fn().mockResolvedValue(undefined);
   const { container } = render(<CanvasEditor zones={[warehouse, rack]} allowRackLevelAssignment onCreateZone={create} />);
   select(container, 'RACK-A');
-  fireEvent.click(within(section()).getByRole('button', { name: 'Assign level 2' }));
-  const code = within(section()).getByLabelText(/^Level 2 location code/) as HTMLInputElement;
+  fireEvent.click(within(section()).getByRole('button', { name: 'Track shelf 2' }));
+  const code = within(section()).getByLabelText(/^Shelf 2 location code/) as HTMLInputElement;
   expect(code.value).toBe('RACK-A-B-01');
   expect(create).not.toHaveBeenCalled();
-  fireEvent.click(within(section()).getByRole('button', { name: 'Create level position' }));
+  fireEvent.click(within(section()).getByRole('button', { name: 'Create shelf location' }));
   await waitFor(() => expect(create).toHaveBeenCalledWith({ location_code: 'RACK-A-B-01', type: 'bin',
     zone_type: 'storage', parent_location_code: 'RACK-A', rack_level: 2 }));
-  await waitFor(() => expect(within(section()).queryByLabelText(/^Level 2 location code/)).not.toBeInTheDocument());
+  await waitFor(() => expect(within(section()).queryByLabelText(/^Shelf 2 location code/)).not.toBeInTheDocument());
   expect(rowState(2)).toBe('unassigned');
 });
 
@@ -66,7 +66,7 @@ it('shows addressable levels with their exact code and label printing; others st
   const print = jest.fn().mockResolvedValue(new Blob());
   const { container } = render(<CanvasEditor zones={[warehouse, rack, level2]} allowRackLevelAssignment onCreateZone={jest.fn()} onPrintBarcode={print} />);
   select(container, 'RACK-A');
-  expect(within(section()).getByText('1 of 3 levels addressable · unassigned levels stay decorative')).toBeVisible();
+  expect(within(section()).getByText('1 of 3 shelves tracked. Other stock stays with the rack.')).toBeVisible();
   expect([3, 2, 1].map(rowState)).toEqual(['unassigned', 'addressable', 'unassigned']);
   const row = section().querySelector('[data-rack-level-row="2"]') as HTMLElement;
   expect(within(row).getByText('RACK-A-B-01')).toBeVisible();
@@ -80,27 +80,27 @@ it('without the assignment capability levels are visible but read-only', () => {
   const { container } = render(<CanvasEditor zones={[warehouse, rack, level2]} onCreateZone={jest.fn()} />);
   select(container, 'RACK-A');
   expect(rowState(2)).toBe('addressable');
-  expect(within(section()).queryByRole('button', { name: /^Assign level/ })).not.toBeInTheDocument();
+  expect(within(section()).queryByRole('button', { name: /^Track shelf/ })).not.toBeInTheDocument();
 });
 
 it('explains a level conflict from the server without guessing', async () => {
   const create = jest.fn().mockRejectedValue({ response: { status: 409, data: { error: 'LOCATION_RACK_LEVEL_CONFLICT' } } });
   const { container } = render(<CanvasEditor zones={[warehouse, rack]} allowRackLevelAssignment onCreateZone={create} />);
   select(container, 'RACK-A');
-  fireEvent.click(within(section()).getByRole('button', { name: 'Assign level 1' }));
-  fireEvent.click(within(section()).getByRole('button', { name: 'Create level position' }));
-  expect(await within(section()).findByRole('alert')).toHaveTextContent('This level already has a location. Refresh the layout and choose another level.');
+  fireEvent.click(within(section()).getByRole('button', { name: 'Track shelf 1' }));
+  fireEvent.click(within(section()).getByRole('button', { name: 'Create shelf location' }));
+  expect(await within(section()).findByRole('alert')).toHaveTextContent('This shelf already has a location. Refresh the layout and choose another shelf.');
 });
 
-it('reducing Levels below an addressable level explains why it was refused', async () => {
+it('reducing the shelves below a tracked shelf explains why it was refused', async () => {
   const update = jest.fn().mockRejectedValue({ response: { status: 409, data: { error: 'LOCATION_RACK_LEVEL_IN_USE' } } });
   const { container } = render(<CanvasEditor zones={[warehouse, rack, level2]} allowRackLevelAssignment onCreateZone={jest.fn()} onUpdateZone={update} />);
   select(container, 'RACK-A');
-  const levels = screen.getByLabelText('Levels');
+  const levels = screen.getByLabelText('Number of shelves');
   fireEvent.change(levels, { target: { value: '1' } });
   fireEvent.keyDown(levels, { key: 'Enter' });
   await waitFor(() => expect(update).toHaveBeenCalledWith('RACK-A', { rack_levels: 1 }));
-  expect(await screen.findByText(/Addressable levels use these rack levels\. Remove or move their stock and locations first\./)).toBeVisible();
+  expect(await screen.findByText(/Some of these shelves are tracked\. Remove or move their stock and locations first\./)).toBeVisible();
 });
 
 // ── SF-UX-ISOMETRIC-MAP-INTEGRITY-001 final acceptance B — storage only ──────
@@ -109,14 +109,14 @@ describe('B: rack-level assignment is offered only for genuine storage locations
     const station = zone({ location_code: 'STATION-1', zone_type: zoneType, rack_levels: 1 });
     const { container } = render(<CanvasEditor zones={[warehouse, station]} allowRackLevelAssignment onCreateZone={jest.fn()} />);
     select(container, 'STATION-1');
-    expect(screen.queryByRole('region', { name: 'Rack levels' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Shelves' })).not.toBeInTheDocument();
   });
 
-  it.each(['storage', 'pick', 'quarantine', 'kitting'])('a %s rack still offers Assign', (zoneType) => {
+  it.each(['storage', 'pick', 'quarantine', 'kitting'])('a %s rack still offers "Track shelf"', (zoneType) => {
     const storageRack = zone({ location_code: 'RACK-S', zone_type: zoneType, rack_levels: 2 });
     const { container } = render(<CanvasEditor zones={[warehouse, storageRack]} allowRackLevelAssignment onCreateZone={jest.fn()} />);
     select(container, 'RACK-S');
-    expect(within(section()).getAllByRole('button', { name: /^Assign level \d$/ })).toHaveLength(2);
+    expect(within(section()).getAllByRole('button', { name: /^Track shelf \d$/ })).toHaveLength(2);
   });
 
   it('an existing valid level on a station is preserved and shown, but no new assignment is offered', () => {
@@ -127,6 +127,37 @@ describe('B: rack-level assignment is offered only for genuine storage locations
     select(container, 'PACK-R');
     expect(rowState(1)).toBe('addressable');
     expect(within(section()).getByText('PACK-R-L1')).toBeVisible();
-    expect(within(section()).queryAllByRole('button', { name: /^Assign level \d$/ })).toHaveLength(0);
+    expect(within(section()).queryAllByRole('button', { name: /^Track shelf \d$/ })).toHaveLength(0);
+  });
+});
+
+describe('MAP-02 11.7: stations show no invented levels', () => {
+  it.each(['pack', 'receive', 'ship', 'returns', 'problem'])('a %s station without recorded shelves has no shelf field and no shelf mark', (zoneType) => {
+    const station = zone({ location_code: 'STATION-2', zone_type: zoneType, rack_levels: null });
+    const { container } = render(<CanvasEditor zones={[warehouse, station]} allowRackLevelAssignment onCreateZone={jest.fn()} />);
+    select(container, 'STATION-2');
+    expect(screen.getByLabelText('Width')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Number of shelves')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^L\d+$/)).not.toBeInTheDocument();
+    expect(container.querySelector('[data-zone-code="STATION-2"]')).not.toHaveAccessibleName(/shel(f|ves)/);
+  });
+
+  // MAP-02 C3: a saved number alone is irrelevant on a station; it matters, and stays editable, while a shelf is tracked.
+  it('a station with a tracked shelf keeps its number visible; a saved number alone is hidden and never changed', () => {
+    const update = jest.fn(), tracked = zone({ location_code: 'PACK-9-A', parent_location_code: 'PACK-9', zone_type: 'pack', rack_level: 1,
+      position_x: null, position_y: null, width: null, depth: null, rack_levels: null });
+    const { container } = render(<CanvasEditor zones={[warehouse, zone({ location_code: 'PACK-9', zone_type: 'pack', rack_levels: 2 }), tracked,
+      zone({ location_code: 'PACK-8', zone_type: 'pack', rack_levels: 2, position_x: 8 })]} onUpdateZone={update} />);
+    select(container, 'PACK-9');
+    expect((screen.getByLabelText('Number of shelves') as HTMLInputElement).value).toBe('2');
+    select(container, 'PACK-8');
+    expect(screen.queryByLabelText('Number of shelves')).not.toBeInTheDocument();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it.each(['pick', 'storage', 'quarantine', 'kitting'])('a %s rack keeps its number of shelves', (zoneType) => {
+    const { container } = render(<CanvasEditor zones={[warehouse, zone({ location_code: 'RACK-9', zone_type: zoneType, rack_levels: null })]} onUpdateZone={jest.fn()} />);
+    select(container, 'RACK-9');
+    expect(screen.getByLabelText('Number of shelves')).toBeInTheDocument();
   });
 });

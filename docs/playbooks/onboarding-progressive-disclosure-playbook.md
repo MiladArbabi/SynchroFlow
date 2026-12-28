@@ -323,7 +323,10 @@ Current action mappings include:
 ```text
 customer          → Fix addresses     → /overview?resolution=address
 inventory         → Resolve stockouts → /orders/flow?constraint=inventory
-low_stock_reorder → Reorder now       → /demand?filter=critical
+low_stock_reorder → See low stock     → /inventory/items?filter=low-stock  (Basic and Core, several items, INV-02)
+low_stock_reorder → Open item         → /inventory/items?variant=<id>      (Basic and Core, one item, INV-02)
+low_stock_reorder → See low stock     → /inventory?view=low                (any plan, alert without a saved destination, INV-03)
+low_stock_reorder → Open item         → /inventory?variant=<id>            (same, when the alert names one item)
 ```
 
 The customer action now opens the guided Address Resolution Session instead of
@@ -1050,6 +1053,8 @@ and client-side order search wired into the existing `filteredPool` → `sortedP
 ---
 
 ## 17. Sourcing Module Spotlights — 2026-07-11
+
+> **Retired 2026-12-27 (INV-04B):** the Sourcing screen and its three spotlights (`sourcing_never_ordered`, `sourcing_alert_triggered`, `sourcing_accumulator`) are gone. Kept as history. `po_send_flow` is unchanged.
 
 > **Surface:** `/suppliers-portal/sourcing`
 > **Component:** `SpotlightCoachMark` (now in `modules/shared/src/ui/` — portable,

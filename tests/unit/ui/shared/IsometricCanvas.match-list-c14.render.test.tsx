@@ -1,5 +1,5 @@
 // SF-UX-ISOMETRIC-MAP-INTEGRITY-001 UX-C14 — one anchored match list on the
-// pinned location card: vertically stacked, thumbnail where available, product,
+// pinned location card: vertically stacked, without imagery (MAP-01 F03), product,
 // variant/SKU and local quantity; activating an item inspects that variant.
 import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
@@ -20,7 +20,7 @@ const pin = () => fireEvent.keyDown(screen.getByRole('button', { name: 'Inspect 
 const renderCanvas = (onInspectProduct = jest.fn()) => {
   render(<IsometricCanvas zones={[zone('A-1', 1)]} enableHoverFocus inspectableLocationCodes={new Set(['A-1'])}
     locationPulseByCode={PULSES} onSelect={jest.fn()}
-    onInspectProduct={onInspectProduct} productThumbnails={{ v1: 'https://cdn.example/mug-l.png' }} />);
+    onInspectProduct={onInspectProduct} />);
   pin();
   return onInspectProduct;
 };
@@ -34,8 +34,7 @@ it('renders the matches once, stacked, on the pinned card', () => {
   ]);
   expect(items[0]).toHaveTextContent('Large · SKU MUG-L');
   expect(items[0]).toHaveTextContent('5 on hand · 5 available');
-  expect(items[0].querySelector('img')).toHaveAttribute('src', 'https://cdn.example/mug-l.png');
-  expect(items[1].querySelector('img')).toBeNull();
+  expect(list.querySelector('img')).toBeNull();
   expect(items[1]).toHaveAttribute('data-tone', 'critical');
   expect(screen.getAllByRole('list', { name: 'Matching products' })).toHaveLength(1);
 });

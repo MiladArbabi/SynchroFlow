@@ -125,6 +125,17 @@ export interface LiveBinActivity {
    */
   lastActivityAt?: number;
 }
+/** What is recorded at one exact address. An address that is absent has no record: it is unknown, never empty. */
+export type MapStockState = 'stocked' | 'empty' | 'below';
+/** What one exact address needs. Independent of its stock. */
+export type MapWorkState = 'action' | 'progress' | 'attention';
+/** One line of the map legend. */
+export type MapLegendItem = {
+  mark: MapWorkState | MapStockState | 'unknown'; label: string;
+  /** With both, the entry is a control that shows or hides its layer of the map. It is always listed, whatever is on the map. */
+  shown?: boolean; onToggle?: () => void;
+};
+
 /**
  * SyntheticStation — virtual apron projected in isometric space,
  * not backed by a warehouse_locations row. Used by Overview live map
@@ -166,6 +177,10 @@ export interface SyntheticStation {
    * Defaults to 1.5 x 0.75 when omitted.
    */
   footprint?: { tw: number; td: number };
+  /** 'corner': this work has no place in the warehouse, so it is a notice in the corner of the map and not an object beside the floor. */
+  placement?: 'corner';
+  /** A stage beside the floor that is also named in that corner, with these words and in the colour of work in progress. For a 'corner' notice: its words, shown even when the count is not known. */
+  notice?: string;
   /** Optional route hint retained for legacy callers; Overview keeps routing outside the renderer. */
   deepLink?: string;
 }
@@ -191,12 +206,20 @@ export interface LocationPulse {
       label: string;
       values: readonly [number | null, number | null, number | null];
       tone?: 'critical' | 'muted';
+      /** The totals of the location: shown large above the table, not as a row of it. */
+      summary?: boolean;
+      /** A location inside the selected one, listed apart from the products. */
+      isLocation?: boolean;
+      /** The product of this row, so that it can open its own inspection. */
+      variantId?: string;
     }[];
   };
   rows: {
     label: string;
     value: string;
     tone?: 'default' | 'muted' | 'warning' | 'critical';
+    /** Shown beside a detail table too. */
+    besideTable?: boolean;
   }[];
   /**
    * UX-C14 — product search matches recorded at THIS location (local

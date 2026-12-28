@@ -199,10 +199,10 @@ describe('RC04-UI-R7 — one click, one decision', () => {
 });
 
 describe('RC04-UI-R8 — 44px touch targets', () => {
-  it('line actions have a 44px minimum height', async () => {
+  it('line actions are 44px high', async () => {
     render(<RecountReviewPanel {...props([reviewLine({})])} />);
     const l1 = await row('l1');
-    expect(getComputedStyle(within(l1).getByRole('button', { name: 'Recount' })).minHeight).toBe('44px');
+    expect(getComputedStyle(within(l1).getByRole('button', { name: 'Recount' })).height).toBe('44px');
   });
 });
 

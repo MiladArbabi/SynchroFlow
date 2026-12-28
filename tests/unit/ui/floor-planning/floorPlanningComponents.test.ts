@@ -18,7 +18,7 @@ describe('Floor Planning component registry', () => {
       'Pack',
       'Receive',
       'Ship',
-      'Problem Area',
+      'Problem Bin',
       'Returns',
       'Quarantine',
       'Materials',
@@ -43,7 +43,7 @@ describe('Floor Planning component registry', () => {
   });
 
   it.each([
-    ['Problem Area', 'bin', 'problem'],
+    ['Problem Bin', 'bin', 'problem'],
     ['Quarantine', 'bin', 'quarantine'],
     ['Materials', 'bin', 'kitting'],
   ])('%s owns its creation semantics', (label, type, zoneType) => {
@@ -132,5 +132,20 @@ describe('GH1177 merchant-first palette hierarchy', () => {
       label: 'Materials',
       description: 'Packing/kitting supplies',
     });
+  });
+});
+
+describe('MAP-02 defaults for new locations', () => {
+  // Size in metres and rack levels. Stations have no levels; racks start with one.
+  it.each([
+    ['pick', 1, 0.5, 1], ['aisle', 4.4, 1, null], ['pack', 2, 1.5, null], ['receive', 2, 1.5, null], ['ship', 2, 1.5, null],
+    ['problem-area', 1, 1, null], ['returns', 1.5, 1, null], ['quarantine', 1, 1, 1], ['materials', 2, 1, 1],
+  ] as const)('%s starts at %s x %s m with levels %s', (id, defaultW, defaultD, defaultRackLevels) => {
+    expect(FLOOR_PLANNING_COMPONENTS.find((item) => item.id === id)).toMatchObject({ defaultW, defaultD, defaultRackLevels });
+  });
+
+  it('keeps the saved role and code prefix behind the names Materials and Problem Bin', () => {
+    expect(FLOOR_PLANNING_COMPONENTS.find((item) => item.id === 'materials')).toMatchObject({ zone_type: 'kitting', codePrefix: 'MATERIALS' });
+    expect(FLOOR_PLANNING_COMPONENTS.find((item) => item.id === 'problem-area')).toMatchObject({ zone_type: 'problem', codePrefix: 'PROBLEM' });
   });
 });

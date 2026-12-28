@@ -8,6 +8,7 @@
 // subscription-transition -> usage-rotation order.
 
 import type { Knex } from 'knex';
+import { rotatePaidUsagePeriod } from '../usagePeriod.service.js';
 import type { WebhookEnvelope } from '../../webhooks/types.js';
 import { isValidTier } from '@lasyncro/backend-core/config/tiers.js';
 import {
@@ -15,7 +16,7 @@ import {
 } from '../../../services/billing/providerPriceResolver.service.js';
 
 const TRANSITION_LOCK = 91002;
-const USAGE_LOCK = 91001;
+
 
 function stripeId(value: unknown): string | null {
   if (typeof value === 'string' && value.length > 0) {
@@ -148,11 +149,6 @@ export async function handleInvoicePaid(
     shopId,
   ]);
 
-  await trx.raw('SELECT pg_advisory_xact_lock(?, ?)', [
-    USAGE_LOCK,
-    shopId,
-  ]);
-
   const sub = await trx('shop_subscriptions')
     .where({ shop_id: shopId })
     .first(
@@ -197,40 +193,7 @@ export async function handleInvoicePaid(
     return;
   }
 
-  const existing = await trx('shop_usage_metrics')
-    .where({ shop_id: shopId })
-    .whereNull('period_ends_at')
-    .orderBy('period_starts_at', 'desc')
-    .first('id', 'period_starts_at');
-
-  if (existing) {
-    const openStart = new Date(existing.period_starts_at).getTime();
-
-    // Replay or out-of-order invoice: preserve existing counters.
-    if (openStart >= periodStart.getTime()) {
-      return;
-    }
-
-    await trx('shop_usage_metrics')
-      .where({ id: existing.id, shop_id: shopId })
-      .whereNull('period_ends_at')
-      .update({
-        period_ends_at: periodStart,
-        updated_at: new Date(),
-      });
-  }
-
-  await trx('shop_usage_metrics').insert({
-    shop_id: shopId,
-    tier_at_period_start: rawTier,
-    period_starts_at: periodStart,
-    period_ends_at: null,
-    ingested_orders: 0,
-    shipped_orders: 0,
-    storage_bytes: 0,
-    barcodes_generated: 0,
-    pruned_rows: 0,
-  });
+  await rotatePaidUsagePeriod(trx, shopId, periodStart, rawTier);
 
   console.info('[billing][invoice_paid] paid cycle rotated', {
     shopId,

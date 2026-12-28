@@ -88,10 +88,34 @@ export function parseGeometryInput(raw: string, field: GeometryInputField): { va
   return { value };
 }
 
+const LOCATION_REFUSALS: Record<string, string> = {
+  LOCATION_PARENT_INVALID: 'The parent of this location is inactive or no longer exists. Activate the parent first, then try again.',
+  LOCATION_PARENT_IN_USE: 'This location still has active locations inside it. Deactivate or move those first.',
+  LOCATION_HIERARCHY_CYCLE: 'A location cannot be inside itself. Choose another parent.',
+  LOCATION_IDENTITY_COLLISION: 'This name or barcode is already used by another location. Choose a different one.',
+  LOCATION_ROOT_REQUIRED: 'This location is not connected to your warehouse floor. Refresh the page and try again.',
+  LOCATION_LIFECYCLE_BLOCKED: 'This location, or the one it belongs to, is still in use. Finish the stock or open work there first.',
+};
+const LIFECYCLE_REFUSALS: Record<string, string> = {
+  stow: 'Products are being put away at this location, or at the one it belongs to. Finish that work first, then try again.',
+  location_history: 'Work is already recorded under this name, so it cannot be used again or removed. Choose a different name, or deactivate the location instead.',
+};
+
+/** A server refusal (409) in the merchant's words. Null when it is not a refusal we know. */
+export function refusalMessage(failure: unknown): string | null {
+  const response = (failure as { response?: { status?: number; data?: { error?: unknown } } })?.response;
+  if (response?.status !== 409 || typeof response.data?.error !== 'string') return null;
+  const [code, dependency] = response.data.error.split(':').map(part => part.trim());
+  const known = (code === 'LOCATION_LIFECYCLE_BLOCKED' && LIFECYCLE_REFUSALS[dependency]) || LOCATION_REFUSALS[code];
+  if (known) return known;
+  // Already a sentence, for example "Location already exists"; a bare code is not.
+  return /[A-Za-z]_[A-Za-z]/.test(response.data.error) ? null : response.data.error;
+}
+
 /** Preserve actionable validation details without exposing arbitrary server failures. */
 export function geometryErrorMessage(failure: unknown, fallback = 'Could not save geometry. Please try again.'): string {
   const response = (failure as { response?: { status?: number; data?: { message?: unknown; error?: unknown; location_codes?: unknown } } })?.response;
-  if (response?.status !== 400 && response?.status !== 422) return fallback;
+  if (response?.status !== 400 && response?.status !== 422) return refusalMessage(failure) ?? fallback;
   const data = response.data;
   const message = typeof data?.message === 'string' ? data.message : typeof data?.error === 'string' ? data.error : fallback;
   const codes = Array.isArray(data?.location_codes) ? data.location_codes.filter((code): code is string => typeof code === 'string') : [];

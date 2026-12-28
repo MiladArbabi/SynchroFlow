@@ -12,10 +12,11 @@ import { pendingDeliveryQuantitySql } from '../../services/purchasing/purchasing
 // SRC-03 — DERIVED SHORTFALL
 // The per-variant endpoint also returns `shortfall` and `shortfall_basis`:
 //   shortfall = max(0, open_demand - available)
-//   open_demand = SUM(quantity - fulfilled_quantity) across the variant's
-//     order lines. order_revenue_units enforces fulfilled <= quantity, so a
-//     shipped line contributes 0. Known fulfilled/cancelled orders are excluded;
-//     missing fulfillment-status rows retain legacy demand.
+//   open_demand = Needed, as Stock shows it (effectiveOrderDemand.ts): what
+//     orders that are not released yet still need. A released order's units
+//     already left Available. An order edited in Shopify needs only what is
+//     left. Fulfilled/cancelled orders are excluded; missing
+//     fulfillment-status rows retain legacy demand.
 //   available = canonical release capacity at active pick bins and warehouse
 //     roots. Exception/staging/inactive locations cannot satisfy a shortage.
 // This replaced a `?needed=` query param that no caller ever set, which meant
@@ -45,15 +46,14 @@ import { pendingDeliveryQuantitySql } from '../../services/purchasing/purchasing
 
 import { Request, Response } from 'express';
 import { readReleaseCapacity, sumReleaseCapacityByVariant } from '../../services/inventory/releaseCapacity.service.js';
+import { readWaitingDemand, readWaitingOrders } from '../../services/inventory/effectiveOrderDemand.js';
 import db from '@lasyncro/backend-core/db.js';
 import { computeVariantPlanning } from '../../services/demand/demandIntelligence.service.js';
 import type { DemandVelocity } from '../../services/demand/demandIntelligence.service.js';
 import {
-  COMMITTED_INBOUND_PO_STATUSES,
-  getCommittedInboundQty,
   getDraftPoQty,
+  readInboundByStage,
   getPendingQueueQty,
-  getVariantOpenDemandQty,
 } from '../../services/purchasing/purchasingEvidence.js';
 
 /**
@@ -108,6 +108,7 @@ export async function httpGetSourcingRecommendations(req: Request, res: Response
     let identity: TargetedIdentity | null = null as TargetedIdentity | null;
     let notFound = false;
     let committedInbound = 0;
+    let inbound = { arrived: 0, onTheWay: 0 };
     /**
      * SLICE 1B — PURCHASING WORKFLOW FACTS
      * ------------------------------------
@@ -172,13 +173,9 @@ export async function httpGetSourcingRecommendations(req: Request, res: Response
       };
 
       // ── SRC-03: SHORTFALL RESOLVER ──────────────────────────────────────
-      // Shared live-order demand preserves missing-status compatibility.
+      // The same waiting orders give the total and the blocking orders below.
       const variantIdForEvidence = Array.isArray(variantId) ? variantId[0] : variantId;
-      const openDemandQty = await getVariantOpenDemandQty(
-        trx,
-        shopId,
-        variantIdForEvidence
-      );
+      const waiting = (await readWaitingOrders(trx, shopId, [variantIdForEvidence])).get(variantIdForEvidence);
 
       const capacity = await readReleaseCapacity(trx, {
         shopId,
@@ -186,7 +183,7 @@ export async function httpGetSourcingRecommendations(req: Request, res: Response
         lock: 'none',
       });
 
-      demandQty    = openDemandQty;
+      demandQty    = waiting?.needed ?? 0;
       availableQty = sumReleaseCapacityByVariant(capacity).get(variantIdForEvidence) ?? 0;
       neededQty    = Math.max(0, demandQty - availableQty);
 
@@ -206,11 +203,8 @@ export async function httpGetSourcingRecommendations(req: Request, res: Response
        * reorder_requests are NOT consulted: a queued request is buying intent
        * pooled for MOQ, with no supplier commitment and no ETA.
        */
-      committedInbound = await getCommittedInboundQty(
-        trx,
-        shopId,
-        variantIdForEvidence
-      );
+      inbound = (await readInboundByStage(trx, shopId, [variantIdForEvidence])).get(variantIdForEvidence) ?? inbound;
+      committedInbound = inbound.arrived + inbound.onTheWay;
 
       /**
        * SRC-ACT-BE-01 — PENDING QUEUE INTENT.
@@ -240,32 +234,11 @@ export async function httpGetSourcingRecommendations(req: Request, res: Response
        * query string. This is both the "who is waiting" context and the
        * allow-list that validates an incoming originating orderId.
        */
-      blockingOrders = (
-        await trx('order_revenue_units as oru')
-          .join('orders as o', 'o.lasyncro_order_id', 'oru.lasyncro_order_id')
-          .leftJoin('order_fulfillment_status as ofs', 'ofs.lasyncro_order_id', 'o.lasyncro_order_id')
-          .where(function () {
-            this.whereNull('ofs.status').orWhereNotIn('ofs.status', ['fulfilled', 'cancelled']);
-          })
-          .leftJoin(
-            'external_order_identity_map as eim',
-            'eim.lasyncro_order_id',
-            'o.lasyncro_order_id'
-          )
-          .where('o.shop_id', shopId)
-          .andWhere('oru.lasyncro_variant_id', variantId)
-          .groupBy('o.lasyncro_order_id', 'eim.external_order_id', 'eim.external_order_name')
-          .havingRaw('SUM(oru.quantity - oru.fulfilled_quantity) > 0')
-          .select(
-            'o.lasyncro_order_id as order_id',
-            'eim.external_order_id', 'eim.external_order_name',
-            trx.raw('SUM(oru.quantity - oru.fulfilled_quantity)::integer as units')
-          )
-      ).map((r: { order_id: string; external_order_id: string | null; external_order_name: string | null; units: number }) => ({
-        order_id:          r.order_id,
-        external_order_id: r.external_order_id ?? null,
-        external_order_name: r.external_order_name ?? null,
-        units:             Number(r.units),
+      blockingOrders = (waiting?.orders ?? []).map((o) => ({
+        order_id:            o.orderId,
+        external_order_id:   o.externalId,
+        external_order_name: o.name,
+        units:               o.needed,
       }));
 
       // ── SRC-06: POOLED QUANTITY PER SUPPLIER ────────────────────────────
@@ -502,6 +475,9 @@ export async function httpGetSourcingRecommendations(req: Request, res: Response
       open_demand:       demandQty,
       available:         availableQty,
       committed_inbound: committedInbound,
+      // The same two figures Stock shows; together they are committed_inbound.
+      arrived:           inbound.arrived,
+      on_the_way:        inbound.onTheWay,
       short_now:         Math.max(0, demandQty - availableQty),
       still_to_source:   Math.max(0, demandQty - availableQty - committedInbound),
 
@@ -649,7 +625,10 @@ type WorklistItem = {
   blocked_order_count: number;
   oldest_open_order_at: string | null;
   available: number;
+  /** Always arrived + on_the_way. */
   committed_inbound: number;
+  arrived: number;
+  on_the_way: number;
   short_now: number;
   still_to_source: number;
   pending_queue_qty: number;
@@ -795,22 +774,8 @@ export async function httpGetSourcingWorklist(req: Request, res: Response) {
           'p.product_type'
         );
 
-      // ── OPEN DEMAND per variant (only lines with outstanding quantity) ──
-      const demandRows = await trx('order_revenue_units as oru')
-        .join('orders as o', 'o.lasyncro_order_id', 'oru.lasyncro_order_id')
-        .leftJoin('order_fulfillment_status as ofs', 'ofs.lasyncro_order_id', 'o.lasyncro_order_id')
-        .where(function () {
-          this.whereNull('ofs.status').orWhereNotIn('ofs.status', ['fulfilled', 'cancelled']);
-        })
-        .where('o.shop_id', shopId)
-        .whereRaw('oru.quantity > oru.fulfilled_quantity')
-        .groupBy('oru.lasyncro_variant_id')
-        .select(
-          'oru.lasyncro_variant_id',
-          trx.raw('SUM(oru.quantity - oru.fulfilled_quantity)::integer as open_demand'),
-          trx.raw('COUNT(DISTINCT oru.lasyncro_order_id)::integer as blocked_order_count'),
-          trx.raw('MIN(o.order_created_at) as oldest_open_order_at')
-        );
+      // ── OPEN DEMAND per variant — the Needed that Stock shows ───────────
+      const demandMap = await readWaitingDemand(trx, shopId);
 
       // One canonical capacity read for the catalogue; never one query per item.
       const capacity = await readReleaseCapacity(trx, {
@@ -820,15 +785,7 @@ export async function httpGetSourcingWorklist(req: Request, res: Response) {
       });
 
       // ── COMMITTED INBOUND — same status domain as the targeted endpoint ──
-      const committedRows = await trx('purchase_order_line_items as poli')
-        .join('purchase_orders as po', 'po.id', 'poli.po_id')
-        .where('po.shop_id', shopId)
-        .whereIn('po.status', COMMITTED_INBOUND_PO_STATUSES as unknown as string[])
-        .groupBy('poli.lasyncro_variant_id')
-        .select(
-          'poli.lasyncro_variant_id',
-          trx.raw(`SUM(${pendingDeliveryQuantitySql()})::integer as committed_inbound`)
-        );
+      const inboundMap = await readInboundByStage(trx, shopId);
 
       // ── DRAFT PO workflow qty ────────────────────────────────────────────
       const draftRows = await trx('purchase_order_line_items as poli')
@@ -871,9 +828,7 @@ export async function httpGetSourcingWorklist(req: Request, res: Response) {
       const planningRows = await computeVariantPlanning(trx, shopId);
 
       // ── build lookup maps (all set-wise; zero per-variant queries) ───────
-      const demandMap = new Map(demandRows.map((r: any) => [r.lasyncro_variant_id, r]));
       const availMap = sumReleaseCapacityByVariant(capacity);
-      const committedMap = new Map(committedRows.map((r: any) => [r.lasyncro_variant_id, Number(r.committed_inbound)]));
       const draftMap = new Map(draftRows.map((r: any) => [r.lasyncro_variant_id, Number(r.draft_po_qty)]));
       const queueMap = new Map(queueRows.map((r: any) => [r.lasyncro_variant_id, Number(r.pending_queue_qty)]));
       const historySet = new Set(historyRows.map((r: any) => r.lasyncro_variant_id));
@@ -893,9 +848,10 @@ export async function httpGetSourcingWorklist(req: Request, res: Response) {
       for (const v of variantRows as any[]) {
         const vid = v.lasyncro_variant_id;
         const demand = demandMap.get(vid);
-        const open_demand = demand ? Number(demand.open_demand) : 0;
+        const open_demand = demand?.needed ?? 0;
         const available = availMap.get(vid) ?? 0;
-        const committed_inbound = committedMap.get(vid) ?? 0;
+        const { arrived = 0, onTheWay: on_the_way = 0 } = inboundMap.get(vid) ?? {};
+        const committed_inbound = arrived + on_the_way;
         const draft_po_qty = draftMap.get(vid) ?? 0;
         const pending_queue_qty = queueMap.get(vid) ?? 0;
         const in_purchasing = pending_queue_qty + draft_po_qty;
@@ -931,12 +887,12 @@ export async function httpGetSourcingWorklist(req: Request, res: Response) {
           image_url: v.image_url ?? null,
           category,
           open_demand,
-          blocked_order_count: demand ? Number(demand.blocked_order_count) : 0,
-          oldest_open_order_at: demand?.oldest_open_order_at
-            ? new Date(demand.oldest_open_order_at).toISOString()
-            : null,
+          blocked_order_count: demand?.orderCount ?? 0,
+          oldest_open_order_at: demand?.oldestOrderAt?.toISOString() ?? null,
           available,
           committed_inbound,
+          arrived,
+          on_the_way,
           short_now,
           still_to_source,
           pending_queue_qty,

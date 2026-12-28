@@ -17,7 +17,8 @@ import { useSystemHealth } from 'hooks/useSystemHealth';
 import { SystemHealthBanner } from 'components/SystemHealthBanner';
 import { PostTrialInterstitial } from '../../components/PostTrialInterstitial';
 import { UsePhoneButton } from '../../components/UsePhone/UsePhoneButton';
-import { getWarehouseFocusSession } from '../../utils/warehouseFocus';
+import { getWarehouseFocusSession, isFloorPlanningEditRoute } from '../../utils/warehouseFocus';
+import { useCommercialAccess } from 'runtime/commercialContext';
 import { useAuth } from 'contexts/AuthContext';
 import { useIdleTimeout } from 'hooks/useIdleTimeout';
 import { ChevronLeft, LogOut, X } from "lucide-react";
@@ -60,6 +61,12 @@ const AppLayout = (props: AppLayoutProps) => {
     return getWarehouseFocusSession(new URLSearchParams(location.search));
   }, [location.pathname, location.search]);
   const isExecutionFocused = focusedSession !== null;
+  // MAP-02 08.1: Edit layout uses the whole window. A shop without the editor
+  // sees an upgrade page at the same address and must keep its navigation.
+  const { decide, isResolved } = useCommercialAccess();
+  const isLayoutEditing = isFloorPlanningEditRoute(location.pathname, new URLSearchParams(location.search))
+    && isResolved && decide('warehouse.floor_planning').allowed;
+  const isChromeHidden = isExecutionFocused || isLayoutEditing;
   // WAREHOUSE-SESSION-FOCUS-02A — a focused Pick hides post-trial
   // commercial chrome. Scoped to Pick in this slice:
   // stow/receive/count focus keeps its existing shell unchanged.
@@ -114,8 +121,8 @@ const AppLayout = (props: AppLayoutProps) => {
    * - FT2 → sidenav allowed
   */
   const isSidenavAllowed = phase === 'FT2_READY';
-  const showTopnav = !isExecutionFocused && !isOperator;
-  const showSidenav = isSidenavAllowed && !isExecutionFocused && !isOperator;
+  const showTopnav = !isChromeHidden && !isOperator;
+  const showSidenav = isSidenavAllowed && !isChromeHidden && !isOperator;
   const hasAutoOpenedRef = React.useRef(false); // audit: prevent re-open after manual close
 
   /**

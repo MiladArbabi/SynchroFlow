@@ -78,7 +78,8 @@ const TABLE_ABSENT = 'PACK_ORDER_SESSIONS_TABLE_ABSENT';
 
 async function setCommercial(shopId: number, used: number): Promise<number> {
   return withTenant(shopId, async (trx) => {
-    const sub = { tier: 'core', allow_overage: true, billing_provider: 'stripe', stripe_customer_id: 'cus_b2s_fixture' };
+    const sub = { tier: 'core', allow_overage: true, billing_provider: 'stripe', stripe_customer_id: 'cus_b2s_fixture',
+      extra_seats: 10 }; // B4: Core includes three; these shops have more people working.
     const existing = await trx('shop_subscriptions').where({ shop_id: shopId }).first('id');
     if (existing) await trx('shop_subscriptions').where({ shop_id: shopId }).update(sub);
     else await trx('shop_subscriptions').insert({ shop_id: shopId, ...sub });
@@ -1077,12 +1078,12 @@ describe('SF-PACK-B2-1-ORDER-SESSION — order-scoped Pack sessions (r5)', () =>
     const t = r(takeoverRes);
     expect({
       a: a.observed, overlap, cancel: cancelResult, o1Fulfillment: fulfillment?.status, o1: await owsOf(p, p.o1.orderId),
-      takeoverAllowedOutcome: [JSON.stringify({ status: 200, error: undefined }), JSON.stringify({ status: 409, error: 'PACK_ORDER_NOT_STARTABLE' })]
-        .includes(JSON.stringify(t)),
+      takeover: t,
       takeoverWroteNoEvidence: after.packScans,
     }).toEqual({
-      a: A_STARTED_O1, overlap: 'established', cancel: 'ok', o1Fulfillment: 'cancelled', o1: 'cancelled',
-      takeoverAllowedOutcome: true, takeoverWroteNoEvidence: scansBefore,
+      a: A_STARTED_O1, overlap: 'established', cancel: 'ok', o1Fulfillment: 'cancelled', o1: 'packing',
+      // Owner-ratified 2026-12-07: after the first Pack scan packing continues; the cancellation is recorded separately.
+      takeover: { status: 200, error: undefined }, takeoverWroteNoEvidence: scansBefore,
     });
   });
 
@@ -1093,7 +1094,7 @@ describe('SF-PACK-B2-1-ORDER-SESSION — order-scoped Pack sessions (r5)', () =>
    * FORCED and each winner's contract is asserted. Both operations are queued, one after the other, behind a held
    * FOR UPDATE on the ORDER anchor (the first lock both paths take); PostgreSQL grants the row lock to the first
    * queued waiter. R11's guarantees are kept in both cases: real overlap, no deadlock (bounded), cancellation always
-   * persists, no Pack evidence is written, and neither effect is lost.
+   * persists, and neither effect is lost. The outcome depends on the first committed Pack scan (S17b-1 after, S17b-3 before).
    */
   async function queuedOnOrderAnchor<A, B>(shopId: number, orderId: string, first: () => Promise<A>, second: () => Promise<B>) {
     const holder = await holdRowLock(shopId, 'orders', { shop_id: shopId, lasyncro_order_id: orderId });
@@ -1121,12 +1122,12 @@ describe('SF-PACK-B2-1-ORDER-SESSION — order-scoped Pack sessions (r5)', () =>
   const cancelOutcome = (p: PackFx) => () =>
     cancelCanonically(p.shopId, p.o1.orderId).then(() => 'ok', (e: any) => `ERR:${e?.code ?? ''}:${e?.message}`);
 
-  it('S17b-1 (R11, cancellation wins the ORDER anchor) — takeover is refused, cancellation persists, A\'s session is untouched', async () => {
+  it('S17b-1 (R11, cancellation wins the ORDER anchor) — after the first Pack scan both persist: packing continues and the cancellation is recorded separately', async () => {
     const p = await labelledBatch();
     const a = await aStartsO1(p);
     await ageSession(p, p.o1.orderId, { activityMinutes: p.threshold + 1 });
     await ensureProblemBin(p.shopId);
-    const before = { evidence: await packEvidence(p), sessions: await sessionView(p, p.o1.orderId) };
+    const before = { evidence: await packEvidence(p) };
     const run = await queuedOnOrderAnchor(p.shopId, p.o1.orderId,
       cancelOutcome(p),
       () => send(takeover(p.B.token, p.batchId, p.o1.orderId, a.token)));
@@ -1140,6 +1141,38 @@ describe('SF-PACK-B2-1-ORDER-SESSION — order-scoped Pack sessions (r5)', () =>
       audits: { takeover: await auditOps(p, 'pack_session_takeover', p.o1.orderId) },
     }).toEqual({
       a: A_STARTED_O1, overlap: 'established', cancel: 'ok',
+      // Owner-ratified 2026-12-07: the first committed scan is the cutoff.
+      takeover: { status: 200, error: undefined },
+      o1Fulfillment: 'cancelled', o1: 'packing',
+      sessions: [
+        { generation: 1, operator_id: p.A.userId, status: 'superseded', origin: 'start' },
+        { generation: 2, operator_id: p.B.userId, status: 'active', origin: 'takeover' },
+      ],
+      evidence: packOnly(before.evidence),
+      audits: { takeover: [p.B.userId] },
+    });
+  });
+
+  it('S17b-3 (R11, cancellation wins before the first Pack scan) — takeover is refused, cancellation persists, A\'s session is untouched', async () => {
+    const p = await labelledBatch();
+    const a = sid(await open(p.A.token, p.batchId, p.o1.orderId)); // an open session is not the cutoff; the first scan is
+    expect(a).toBeDefined();
+    await ageSession(p, p.o1.orderId, { activityMinutes: p.threshold + 1 });
+    await ensureProblemBin(p.shopId);
+    const before = { evidence: await packEvidence(p), sessions: await sessionView(p, p.o1.orderId) };
+    const run = await queuedOnOrderAnchor(p.shopId, p.o1.orderId,
+      cancelOutcome(p),
+      () => send(takeover(p.B.token, p.batchId, p.o1.orderId, a)));
+    const fulfillment = await withTenant(p.shopId, (trx) =>
+      trx('order_fulfillment_status').where({ lasyncro_order_id: p.o1.orderId }).first('status'));
+    console.info('[S17b-3]', JSON.stringify({ overlap: run.overlap, cancel: run.first, takeover: r(run.second as any) }));
+    expect({
+      overlap: run.overlap, cancel: run.first, takeover: r(run.second as any),
+      o1Fulfillment: fulfillment?.status, o1: await owsOf(p, p.o1.orderId),
+      sessions: await sessionView(p, p.o1.orderId), evidence: packOnly(await packEvidence(p)),
+      audits: { takeover: await auditOps(p, 'pack_session_takeover', p.o1.orderId) },
+    }).toEqual({
+      overlap: 'established', cancel: 'ok',
       takeover: { status: 409, error: 'PACK_ORDER_NOT_STARTABLE' },
       o1Fulfillment: 'cancelled', o1: 'cancelled',
       sessions: before.sessions, // no new generation, A's session not superseded
@@ -1148,7 +1181,7 @@ describe('SF-PACK-B2-1-ORDER-SESSION — order-scoped Pack sessions (r5)', () =>
     });
   });
 
-  it('S17b-2 (R11, takeover wins the ORDER anchor) — the authorized takeover persists, then cancellation applies and fences Pack writes', async () => {
+  it('S17b-2 (R11, takeover wins the ORDER anchor) — the authorized takeover persists, then cancellation is recorded and only the new holder can finish packing', async () => {
     const p = await labelledBatch();
     const a = await aStartsO1(p);
     await ageSession(p, p.o1.orderId, { activityMinutes: p.threshold + 1 });
@@ -1161,31 +1194,36 @@ describe('SF-PACK-B2-1-ORDER-SESSION — order-scoped Pack sessions (r5)', () =>
     const fulfillment = await withTenant(p.shopId, (trx) =>
       trx('order_fulfillment_status').where({ lasyncro_order_id: p.o1.orderId }).first('status'));
     const sessionsAfterCancel = await sessionView(p, p.o1.orderId);
-    // Session contract after cancellation: the session row is history; no Pack write is accepted for a cancelled order.
+    const o1AfterCancel = await owsOf(p, p.o1.orderId);
+    // Owner-ratified 2026-12-07: after the first Pack scan packing continues, still fenced to the current holder.
     const ack = r(await custodyAck(p.B.token, p.batchId, p.o1.orderId, sid(t)));
+    const aScan = r(await lsu(p.A.token, p.o1.units[1], p.o1.orderId, a.token)); // first, so only the fence can refuse it
     const bScan = r(await lsu(p.B.token, p.o1.units[1], p.o1.orderId, sid(t)));
-    const aScan = r(await lsu(p.A.token, p.o1.units[1], p.o1.orderId, a.token));
+    const evidence = await packEvidence(p);
+    const added = evidence.packScans.filter((x: any) => !before.evidence.packScans.some((y: any) => y.scan_id === x.scan_id));
     console.info('[S17b-2]', JSON.stringify({ overlap: run.overlap, takeover: r(t), cancel: run.second, ack, bScan, aScan }));
     expect({
       a: a.observed, overlap: run.overlap,
       takeover: { status: t.status, session: sess(t), fresh: sid(t) !== undefined && sid(t) !== a.token },
-      cancel: run.second, o1Fulfillment: fulfillment?.status, o1: await owsOf(p, p.o1.orderId),
+      cancel: run.second, o1Fulfillment: fulfillment?.status, o1: o1AfterCancel,
       sessions: sessionsAfterCancel,
       audits: { takeover: await auditOps(p, 'pack_session_takeover', p.o1.orderId) },
-      writesAfterCancel: { ackRefused: ack.status !== 200, bScanRefused: bScan.status >= 400, aScanRefused: aScan.status >= 400 },
-      evidence: packOnly(await packEvidence(p)),
+      writesAfterCancel: { ack: ack.status, aScan, bScan: bScan.status },
+      kept: evidence.packScans.filter((x: any) => !added.includes(x)),
+      added: added.map((x: any) => ({ by: x.scanned_by, order: x.lasyncro_order_id })),
     }).toEqual({
       a: A_STARTED_O1, overlap: 'established',
       takeover: { status: 200, session: { generation: 2, operator_id: p.B.userId, custody_ack_required: true }, fresh: true },
-      cancel: 'ok', o1Fulfillment: 'cancelled', o1: 'cancelled',
+      cancel: 'ok', o1Fulfillment: 'cancelled', o1: 'packing',
       // The takeover's authorized effect is not lost by the later cancellation.
       sessions: [
         { generation: 1, operator_id: p.A.userId, status: 'superseded', origin: 'start' },
         { generation: 2, operator_id: p.B.userId, status: 'active', origin: 'takeover' },
       ],
       audits: { takeover: [p.B.userId] },
-      writesAfterCancel: { ackRefused: true, bScanRefused: true, aScanRefused: true },
-      evidence: packOnly(before.evidence), // no Pack evidence written by either operation or by the refused writes
+      writesAfterCancel: { ack: 200, aScan: { status: 409, error: 'PACK_SESSION_SUPERSEDED' }, bScan: 200 },
+      kept: before.evidence.packScans, // neither operation changed earlier Pack evidence
+      added: [{ by: p.B.userId, order: p.o1.orderId }],
     });
   });
 
@@ -1429,7 +1467,7 @@ describe('SF-PACK-B2-1-ORDER-SESSION — order-scoped Pack sessions (r5)', () =>
     });
   });
 
-  it('S24c — the first valid Pack scan is followed by the holder\'s invoice action: PDF served, job printed once, resume knows', async () => {
+  it('S24c — the first valid Pack scan is followed by the holder\'s invoice action: PDF served, one job set to printing, resume knows', async () => {
     const p = await labelledBatch();
     await ensureShopifyInstallation(p.shopId);
     const a = await aStartsO1(p); // first valid Pack scan of o1
@@ -1451,7 +1489,7 @@ describe('SF-PACK-B2-1-ORDER-SESSION — order-scoped Pack sessions (r5)', () =>
     }).toEqual({
       a: A_STARTED_O1,
       invoice: { status: 200, contentType: expect.stringContaining('application/pdf'), isPdf: true, failure: null },
-      printJobs: ['printed'],
+      printJobs: ['printing'], // F-03B: a generated PDF does not prove a print
       resume: { status: 200, invoicePrinted: true, sameSession: true },
     });
   });

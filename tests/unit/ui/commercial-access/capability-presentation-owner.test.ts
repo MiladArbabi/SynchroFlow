@@ -4,12 +4,12 @@ import { CAPABILITY_PRESENTATION } from '../../../../apps/frontend/src/commercia
 
 const approvedPresentation = {
   'purchasing.sourcing': {
-    featureName: 'Sourcing',
+    featureName: 'Supplier planning',
     benefits: [
-      'Prioritize sourcing work from current inventory demand',
-      'Compare supplier recommendations by product',
-      'Use supplier-product preferences',
-      'Accumulate reorder quantities against MOQ',
+      'Sort what to buy by what waiting orders need',
+      'Compare suppliers for each item',
+      'Set a first choice and a backup supplier',
+      'Plan orders until the supplier minimum is reached',
     ],
   },
   'demand.forecasting': {
@@ -24,10 +24,10 @@ const approvedPresentation = {
   'warehouse.floor_planning': {
     featureName: 'Floor Planning',
     benefits: [
-      'Map warehouse bins, zones, and current occupancy',
-      'See where a product is stored across warehouse locations',
-      'Create and manage warehouse zones and locations',
-      'Generate and print location and product barcode labels',
+      'Draw your warehouse floor and bins',
+      'See where each product is stored, and how much',
+      'Create and manage warehouse locations',
+      'Print location and product barcode labels',
     ],
   },
   'warehouse.analytics': {
@@ -64,7 +64,7 @@ it('the presentation registry contains all five approved canonical definitions e
   expect(CAPABILITY_PRESENTATION).toEqual(approvedPresentation);
 });
 
-it('the frontend presentation registry is the single production owner of all approved benefits, including unchanged Sourcing benefits', () => {
+it('the frontend presentation registry is the single production owner of all approved benefits', () => {
   const sources = sourceFiles(frontendRoot).map((file) => ({ file, source: fs.readFileSync(file, 'utf8') }));
   const benefits = Object.values(approvedPresentation).flatMap((presentation) => presentation.benefits);
 

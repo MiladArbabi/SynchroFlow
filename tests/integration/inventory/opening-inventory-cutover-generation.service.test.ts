@@ -301,6 +301,10 @@ async function createFixture(): Promise<Fixture> {
       },
     ]);
 
+    // The operator who runs the count needs a seat.
+    await trx('shop_subscriptions').insert({
+      shop_id: shopId, tier: 'core', allow_overage: true, billing_provider: 'stripe', stripe_customer_id: null,
+    });
     await trx('shop_wms_settings').insert({
       shop_id: shopId,
       bootstrap_model:

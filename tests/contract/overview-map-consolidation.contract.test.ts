@@ -10,6 +10,7 @@ const orders = () => [
   source('apps/frontend/src/pages/ft2-pages/OrderFlowPage.tsx'),
   source('apps/frontend/src/pages/ft2-pages/OrdersOutboundPage.tsx'),
 ];
+const stock = () => source('apps/frontend/src/pages/products/StockWorkspace.tsx');
 const inventory = () => source('apps/frontend/src/pages/ft2-pages/ProductsFT2Page.tsx');
 
 describe('SF-UX-MAP-CONSOLIDATION-001 dashboard map boundary', () => {
@@ -22,10 +23,11 @@ describe('SF-UX-MAP-CONSOLIDATION-001 dashboard map boundary', () => {
       expect(page).not.toContain('<IsometricCanvas');
     }
     expect(inventory()).not.toContain('<IsometricCanvas');
+    expect(stock()).not.toContain('<IsometricCanvas');
   });
 
   it('W1.2/W6.12: Orders and Inventory stop map-only acquisition and teaser composition', () => {
-    for (const page of [...orders(), inventory()]) {
+    for (const page of [...orders(), inventory(), stock()]) {
       expect(page).not.toMatch(/useFloorPlanning\s*\(/);
       expect(page).not.toMatch(/useWarehouseGridOccupancy\s*\(/);
       expect(page).not.toMatch(/useOrdersLiveActivity\s*\(/);
@@ -42,8 +44,8 @@ describe('SF-UX-MAP-CONSOLIDATION-001 dashboard map boundary', () => {
     expect(orders()[1]).not.toContain('<ExportDrawer');
     expect(source('apps/frontend/src/config/exportReports.ts'))
       .toContain("'orders-all'");
-    expect(inventory()).toContain('<ProductsModuleFT2');
-    expect(inventory()).toContain('<ExportDrawer');
+    expect(inventory()).toContain('<StockWorkspace');
+    expect(stock()).toContain('<ExportDrawer');
     expect(inventory()).toContain('ProductsCatalogPage');
   });
 
@@ -55,11 +57,13 @@ describe('SF-UX-MAP-CONSOLIDATION-001 dashboard map boundary', () => {
     expect(overview()).not.toMatch(/\boperatorCount\s*:(?!\s*0\s*[,}])/);
   });
 
-  it('W5.2: Overview declares the four approved perspectives', () => {
+  it('W5.2 (VC20): Overview offers one map with three layers, all shown at first, and no exclusive views', () => {
     const page = overview();
-    for (const label of ['Needs attention', 'Stock', 'Operations', 'Layout']) {
-      expect(page).toContain(label);
-    }
+    expect(page).toContain('{ stock: true, action: true, progress: true }');
+    for (const layer of ['stock', 'action', 'progress']) expect(page).toContain(`toggle('${layer}')`);
+    expect(page).not.toContain('PerspectivePicker');
+    const legend = source('apps/frontend/src/pages/overview/mapInventoryStates.ts');
+    for (const label of ['Stock recorded', 'Action required', 'In progress']) expect(legend).toContain(label);
   });
 
   it('W1.3/W5.1: shared operational canvas consumers remain present', () => {

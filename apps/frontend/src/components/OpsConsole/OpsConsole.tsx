@@ -78,6 +78,7 @@ import { axiosInstance } from '../../api/axiosConfig';
 import { AuthContext } from '../../contexts/AuthContext';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import useConfig from '../../hooks/useConfig';
+import { useCountReviewRows } from '../../hooks/useCountReviewRows';
 import {
   useActivationChecklist,
   openingInventoryCountRoute,
@@ -85,7 +86,7 @@ import {
   type OpeningInventoryBin,
 } from '../../hooks/useActivationChecklist';
 import { type Alert } from '../../pages/alerts/useAlerts';
-import { alertDeepLink } from '../../pages/alerts/alertDeepLink';
+import { alertDeepLink, itemPanelVariantId } from '../../pages/alerts/alertDeepLink';
 import { useWaiting, type WaitingItem } from '../../pages/operations/useWaiting';
 import { useHistory, type HistoryItem } from '../../pages/operations/useHistory';
 import { useEntityInspection } from './useEntityInspection';
@@ -671,7 +672,12 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
   const resolvedHistoryItems = historyItems ?? historyQuery.data?.items ?? [];
 
   // Actionable-only, in backend rank order — no client-side sorting anywhere.
-  const nowRows = useMemo(() => buildNowRows(alerts, deepLink), [alerts, deepLink]);
+  // OPS-UX-01 — counts waiting for review raise no alert; they follow the alerts.
+  const countReviewRows = useCountReviewRows();
+  const nowRows = useMemo(
+    () => [...buildNowRows(alerts, deepLink), ...countReviewRows],
+    [alerts, deepLink, countReviewRows],
+  );
   // OPS-CONSOLE-WAITING-01 — canonical shop-wide WAITING feed. `waitingItems`
   // is override-only (tests); production always reads the live query result.
   // A loading/error/empty feed resolves to [] and therefore never renders a
@@ -701,6 +707,11 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
     // OpsConsolePanel Slide then reverses out to the right.
     nav(route);
     onClose();
+  };
+  /** INV-02: an alert about one item shows it here; closing it returns to the console. */
+  const openNowRow = (route: string) => {
+    const variantId = itemPanelVariantId(route);
+    if (variantId) inspection.inspect({ type: 'variant', id: variantId }); else goto(route);
   };
 
   // GH-1156 — console-owned command execution.
@@ -1121,7 +1132,7 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
             <SectionHeader label="NOW" count={nowRows.length} />
             {nowRows.length === 0
               ? <StateLine>No operational items require action.</StateLine>
-              : nowVisibleRows.map((row) => <OpsConsoleRow key={row.id} row={row} onNavigate={goto} />)}
+              : nowVisibleRows.map((row) => <OpsConsoleRow key={row.id} row={row} onNavigate={openNowRow} />)}
 
             {nowHiddenCount > 0 && (
               <DisclosureLine
@@ -2161,8 +2172,10 @@ export function OpsConsoleButton({
     setMapCountActive(false);
   }, []);
 
+  const countReviewRows = useCountReviewRows();
   const badge = openAttentionCount([
     ...buildNowRows(alerts, deepLink),
+    ...countReviewRows,
     ...(firstEntry
       ? buildSetupRows(firstEntryItems ?? [])
       : setupDismissed ? [] : buildSetupRows(items)),

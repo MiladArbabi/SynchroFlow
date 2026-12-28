@@ -5,6 +5,7 @@ import { authEmailExists } from '@lasyncro/backend-core/services/pre-tenant.serv
 import bcrypt from 'bcrypt';
 import { sendOperatorInviteEmail } from '../../services/email/email.service.js';
 import { resolveSeatCapacity, type SeatCapacity } from '../../services/billing/seat-capacity.service.js';
+import { chooseWorkSeats, readWorkSeats, respondWorkSeatError } from '../../services/billing/workSeat.service.js';
 import { resolveCapabilityDecision } from '../../middleware/require-entitlement.middleware.js';
 import { isActionAllowed } from '../../services/permissions/permissionCache.service.js';
 import {
@@ -62,9 +63,12 @@ export const listMembers = async (req: Request, res: Response) => {
           'sm.created_at as member_since',
         );
 
-      const seatCapacity = await resolveSeatCapacity(trx, shopId!);
+      const { capacity: seatCapacity, holders } = await readWorkSeats(trx, shopId!);
 
-      return { members, seatCapacity };
+      return {
+        members: members.map((m: { user_id: number; role: string }) => ({ ...m, has_seat: m.role === 'owner' || holders.has(Number(m.user_id)) })),
+        seatCapacity,
+      };
     });
 
     return res.json({
@@ -73,6 +77,26 @@ export const listMembers = async (req: Request, res: Response) => {
     });
   } catch (err) {
     console.error('[MEMBERS] listMembers failed:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+/**
+ * PUT /api/v1/members/seats — PLAN-ACCESS-01 B4
+ * The owner chooses who has a work seat when the shop has more members than the
+ * plan includes. Memberships, roles and work in hand do not change.
+ *
+ * Body: { user_ids: number[] } — the whole choice; it replaces the earlier one.
+ */
+export const updateMemberSeats = async (req: Request, res: Response) => {
+  const shopId = req.user!.shopId!;
+  try {
+    const { capacity, holders } = await withTenant(shopId, (trx) => chooseWorkSeats(trx, shopId, req.body?.user_ids));
+    console.info('[MEMBERS] Work seats chosen', { shopId, chosenBy: req.user!.userId, seats: holders.size });
+    return res.json({ seat_user_ids: [...holders], seat_capacity: serializeSeatCapacity(capacity) });
+  } catch (err) {
+    if (respondWorkSeatError(res, err)) return res;
+    console.error('[MEMBERS] updateMemberSeats failed:', err);
     return res.status(500).json({ error: 'Internal server error' });
   }
 };

@@ -23,6 +23,8 @@ async function createShopWithUser(prefix: string, role: 'operator' | 'owner' | '
   const shopId = await systemTransaction(async (trx) => {
     const id = await createTenantShop(trx, `${prefix}-${unique}`);
     await setTenantContext(trx, id);
+    // B4: operators need a plan with work seats.
+    await trx('shop_subscriptions').insert({ shop_id: id, tier: 'growth', allow_overage: true, billing_provider: 'stripe', stripe_customer_id: null }).onConflict('shop_id').merge(['tier', 'allow_overage', 'billing_provider']);
     await trx('shop_wms_settings')
       .insert({ shop_id: id, bootstrap_model: 'reconcile_opening_expectation_v2' })
       .onConflict('shop_id').ignore();
@@ -220,8 +222,10 @@ test('Starter mutation is denied while same-actor receipt GET survives downgrade
  const foreign=await fixture();expect((await outcome(f,body.operation_id,foreign.token)).body.status).toBe('unresolved');
  await withTenant(f.shopId,trx=>trx('shop_subscriptions').where({shop_id:f.shopId}).update({tier:'starter'}));
  const starter=issueTestToken({shopId:f.shopId,userId:f.operatorId,tier:'starter',roles:['operator']});
- const before=await state(f);expect((await post(f,{...body,operation_id:crypto.randomUUID()},starter)).status).toBe(403);
+ const before=await state(f);
  expect((await outcome(f,body.operation_id,starter)).body.status).toBe('recorded');expect(await state(f)).toEqual(before);
+ // PLAN-ACCESS-01 B2: stowing is on Basic; only the stock rules can refuse it.
+ expect((await post(f,{...body,operation_id:crypto.randomUUID()},starter)).body.error).not.toBe('COMMERCIAL_ACCESS_DENIED');
  expect((await request(app).post('/api/v1/wms/free-stow/placements').send(body)).status).toBe(401);
 });
 test('closed Receive placement requires proven root stock and no live assigned obligation',async()=>{
@@ -345,7 +349,7 @@ test('RC02B barcode policy, strict quantity bounds, size refusal and downgrade G
  const lspBody=await quantityEnvelope(f,1,'A','B',f.lsp);expect((await post(f,lspBody)).status).toBe(200);
  await withTenant(f.shopId,trx=>trx('shop_subscriptions').where({shop_id:f.shopId}).update({tier:'starter'}));
  const starter=issueTestToken({shopId:f.shopId,userId:f.operatorId,tier:'starter',roles:['owner']});const before=await state(f);
- expect((await post(f,{...lspBody,operation_id:crypto.randomUUID()},starter)).status).toBe(403);const receipt=await outcome(f,lspBody.operation_id,starter);expect(receipt.body.status).toBe('recorded');expect(Buffer.byteLength(JSON.stringify(receipt.body),'utf8')).toBeLessThanOrEqual(16384);expect(await state(f)).toEqual(before);
+ const receipt=await outcome(f,lspBody.operation_id,starter);expect(receipt.body.status).toBe('recorded');expect(Buffer.byteLength(JSON.stringify(receipt.body),'utf8')).toBeLessThanOrEqual(16384);expect(await state(f)).toEqual(before);
 });
 
 test('RC02B a post-write dependency failure rolls back both legs, custody and receipt',async()=>{

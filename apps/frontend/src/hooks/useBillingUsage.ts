@@ -12,8 +12,16 @@ export type BillingUsageData = {
   overage_units: number;
   overage_rate_cents: number | null;
   estimated_overage_cents: number;
+  /** Charging is active for new additional orders in the current paid cycle. */
+  overage_charged?: boolean;
+  /** The paid period ended and its renewal is not confirmed: later orders are not charged. */
+  overage_paused_since?: string | null;
   period_starts_at: string | null;
   period_ends_at: string | null;
+  /** Basic only: the orders started this month and the places left. */
+  order_admission?: { limit: number; used: number; remaining: number; resets_at: string } | null;
+  /** Members besides the owner. */
+  team?: { current: number; limit: number };
 };
 
 export function useBillingUsage(options: {

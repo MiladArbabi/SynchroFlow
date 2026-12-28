@@ -94,7 +94,7 @@ beforeEach(() => {
 });
 
 it.each([
-  ['starter', 'Starter plan'],
+  ['starter', 'Basic plan'],
   ['core', 'Core plan'],
   ['growth', 'Growth plan'],
   ['scale', 'Scale plan'],
@@ -114,6 +114,6 @@ it('does not show a plan label while commercial context is unresolved', () => {
 
   expect(within(menu).getByText('contact@lasyncro.com')).toBeInTheDocument();
   expect(
-    within(menu).queryByText(/^(Starter|Core|Growth|Scale) plan$/),
+    within(menu).queryByText(/^(Starter|Basic|Core|Growth|Scale) plan$/),
   ).not.toBeInTheDocument();
 });

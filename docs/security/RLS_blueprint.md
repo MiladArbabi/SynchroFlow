@@ -417,6 +417,19 @@ Without it, the table owner (the role that created the table) bypasses RLS. In P
 **Why database-level default `app.current_tenant = '0'`?**
 Setting `ALTER DATABASE synchroflow_db SET app.current_tenant = '0'` ensures the GUC is always recognized by non-superuser roles. Without this, `current_setting('app.current_tenant')` throws "unrecognized configuration parameter" for `sf_app`. The value `'0'` is safe because no shop has ID 0.
 
+### A standalone `await db(...)` settles with its transaction
+
+The guard in `db.ts` runs each standalone query in its own tenant transaction.
+Since 2026-12-28 the caller continues only after that transaction ends: a write
+is committed before the next line runs, a failed commit rejects, and a refused
+query (`TENANT_CONTEXT_MISSING`, `TENANT_CONTEXT_MISMATCH`) rejects to its own
+caller. Before, callbacks were passed to the inner query, so writes returned
+before `COMMIT`, failed commits looked successful and refusals never settled
+(the off-chain rejections in WORKER-CRASH-01 and WORKER-ALS-01). Never pass a
+caller's callbacks to a query inside the guard's transaction. Two standalone
+queries are still two transactions; use `withTenant` when they must be atomic.
+Proof: `tests/integration/auth/auth-tenant-01.db.test.ts`.
+
 ### `systemQuery()` does not bypass RLS — only the app-level guard
 
 **Cause:** `systemQuery()` (in `db.ts`) sets `__skipTenantCheck = true`,

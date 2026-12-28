@@ -23,6 +23,7 @@ jest.mock('hooks/useAppTheme', () => ({ useAppTheme: () => ({}) }));
 jest.mock('contexts/EntitlementsContext', () => ({
   useEntitlements: () => ({ tier: 'starter', billingCurrency: 'USD' }),
 }));
+jest.mock('contexts/AuthContext', () => ({ useAuth: () => ({ user: { role: 'owner' } }) }));
 jest.mock('../../../../apps/frontend/src/analytics/adapter', () => ({ sendEvent: jest.fn() }));
 
 import { UpgradePrompt } from 'components/UpgradePrompt';

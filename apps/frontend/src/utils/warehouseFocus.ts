@@ -32,6 +32,11 @@ export function getWarehouseFocusSession(
   return null;
 }
 
+/** MAP-02 08.1: Edit layout is a workspace of its own. The URL decides, so refresh and Back agree. */
+export function isFloorPlanningEditRoute(pathname: string, searchParams: URLSearchParams): boolean {
+  return /^(\/warehouse)?\/floor-planning\/?$/.test(pathname) && searchParams.get('tab') === 'setup';
+}
+
 export function isWarehouseExecutionFocused(
   searchParams: URLSearchParams
 ): boolean {

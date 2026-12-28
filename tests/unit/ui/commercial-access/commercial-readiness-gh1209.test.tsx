@@ -181,39 +181,30 @@ describe('GH-1209 A — Sidenav while commercial truth is UNRESOLVED', () => {
 
 describe('GH-1209 B — Sidenav RESOLVED DENY control', () => {
   // Warehouse is gated by `warehouse.free_scan` (no paid floor; WMS E2E
-  // decision contract §74), so resolved Starter keeps the Warehouse entry open
-  // and the Core lock moves to Operations (`warehouse.operations`, Core+).
-  it('GREEN CONTROL: resolved Starter keeps Warehouse open and Operations Core lock, badge and upgrade prompt', async () => {
+  // decision contract §74), and Operations is on every plan since PLAN-ACCESS-01 B2.
+  it('PLAN-ACCESS-01 B2: resolved Starter opens Warehouse and Operations without a lock or prompt', async () => {
     await renderSidenav({ tier: 'starter' });
-    const warehouse = navRow('Warehouse');
-    expect(tierBadge(warehouse)).toBeNull();
-    expect(warehouse).not.toHaveStyle({ opacity: LOCKED_OPACITY });
+    for (const name of ['Warehouse', 'Operations']) {
+      expect(tierBadge(navRow(name))).toBeNull();
+      expect(navRow(name)).not.toHaveStyle({ opacity: LOCKED_OPACITY });
+    }
 
-    const row = navRow('Operations');
-    expect(tierBadge(row)).toHaveTextContent('Core');
-    expect(row).toHaveStyle({ opacity: LOCKED_OPACITY });
-
-    const before = screen.getByTestId('location').textContent;
-    fireEvent.click(row);
-    expect(screen.getByTestId('upgrade-prompt')).toHaveAttribute('data-required-tier', 'core');
-    expect(screen.getByTestId('location').textContent).toBe(before);
+    fireEvent.click(navRow('Operations'));
+    expect(screen.queryByTestId('upgrade-prompt')).toBeNull();
+    expect(screen.getByTestId('location').textContent).toBe('/warehouse/operations');
   });
 
-  // GH-1222: Problem Center was removed from this list. Its BASE navigation is
-  // operational (warehouse.operations, Core+) under the ratified compositional
-  // Problem Center contract — see the GH-1222 case below. Floor Planning keeps
-  // its Growth lock unchanged.
-  it.each([
-    ['Floor Planning', 'Growth', 'growth'],
-  ])('GREEN CONTROL: resolved Core keeps %s locked with its %s badge and upgrade prompt', async (title, badge, requiredTier) => {
-    await renderSidenav({ tier: 'core' });
-    const row = navRow(title);
-    expect(tierBadge(row)).toHaveTextContent(badge);
-    expect(row).toHaveStyle({ opacity: LOCKED_OPACITY });
+  // PLAN-ACCESS-01 (owner, 2026-12-26) replaces the Growth lock on Floor Planning: Core
+  // edits it and Basic opens the map it already has, so neither sees a lock in navigation.
+  it.each(['starter', 'core'] as const)('PLAN-ACCESS-01: resolved %s opens Floor Planning without a lock or prompt', async (tier) => {
+    await renderSidenav({ tier });
+    const row = navRow('Floor Planning');
+    expect(tierBadge(row)).toBeNull();
+    expect(row).not.toHaveStyle({ opacity: LOCKED_OPACITY });
 
     fireEvent.click(row);
-    expect(screen.getByTestId('upgrade-prompt')).toHaveAttribute('data-required-tier', requiredTier);
-    expect(screen.getByTestId('location').textContent).toBe('/warehouse/operations');
+    expect(screen.queryByTestId('upgrade-prompt')).toBeNull();
+    expect(screen.getByTestId('location').textContent).toBe('/warehouse/floor-planning');
   });
 });
 
@@ -264,13 +255,23 @@ describe('GH-1209 D — ModuleTabBar while commercial truth is UNRESOLVED', () =
 });
 
 describe('GH-1209 E — ModuleTabBar RESOLVED controls', () => {
-  it('GREEN CONTROL: resolved Core keeps the Floor Planning Growth badge and upgrade prompt without navigating', async () => {
+  // PLAN-ACCESS-01: the lock control moves from Floor Planning (now open) to Operations on Basic.
+  it('PLAN-ACCESS-01 B2: resolved Basic has Operations without a badge or prompt', async () => {
+    await renderTabs({ tier: 'starter' });
+    expect(tierBadge(tab('Operations'))).toBeNull();
+
+    fireEvent.click(tab('Operations'));
+    expect(screen.queryByTestId('upgrade-prompt')).toBeNull();
+    expect(screen.getByTestId('location').textContent).toBe('/warehouse/operations');
+  });
+
+  it('PLAN-ACCESS-01: resolved Core opens Floor Planning from its tab without a prompt', async () => {
     await renderTabs({ tier: 'core' });
-    expect(tierBadge(tab('Floor Planning'))).toHaveTextContent('Growth');
+    expect(tierBadge(tab('Floor Planning'))).toBeNull();
 
     fireEvent.click(tab('Floor Planning'));
-    expect(screen.getByTestId('upgrade-prompt')).toHaveAttribute('data-required-tier', 'growth');
-    expect(screen.getByTestId('location').textContent).toBe('/warehouse/operations');
+    expect(screen.queryByTestId('upgrade-prompt')).toBeNull();
+    expect(screen.getByTestId('location').textContent).toBe('/warehouse/floor-planning');
   });
 
   it('GREEN CONTROL: resolved Growth navigates from the Floor Planning tab without a prompt', async () => {

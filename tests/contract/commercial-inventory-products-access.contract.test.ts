@@ -96,7 +96,10 @@ describe('IPA-C1 — inventory.core is products + Starter+', () => {
 
   it('CONTROL: inventory.core and warehouse.operations remain different boundaries', () => {
     expect(decide('inventory.core', 'starter').allowed).toBe(true);
-    expect(decide('warehouse.operations', 'starter').allowed).toBe(false);
+    // PLAN-ACCESS-01 B2: both open on Basic, but each still needs its own module.
+    expect(requirementOrFail('inventory.core').moduleId).toBe('products');
+    expect(requirementOrFail('warehouse.operations').moduleId).toBe('wms');
+    expect(decide('warehouse.operations', 'starter').allowed).toBe(true);
   });
 });
 
@@ -147,10 +150,10 @@ describe('IPA-C1B — inventory.live_map is Products + Growth+', () => {
 
 /** Standard Inventory children/tabs inherit the parent boundary. */
 const INHERITING_NAV_CHILDREN = [
-  'products-intelligence',
+  'products-stock',
   'products-items',
 ] as const;
-const INHERITING_TABS = ['intelligence', 'items'] as const;
+const INHERITING_TABS = ['stock', 'items'] as const;
 
 /** A nav child's single-line declaration. */
 function navChildLine(id: string): string {
@@ -207,14 +210,15 @@ describe('IPA-C2 — Inventory nav resolves inventory.core', () => {
     },
   );
 
-  it('GREEN CONTROL: Demand is the deliberate exception — its own demand.forecasting, in nav', () => {
-    // Demand is NOT URL-nested under /inventory and is a Growth capability, so
-    // it must NOT inherit the Core boundary. Its explicit capability is correct.
-    expect(/capabilityId:\s*'demand\.forecasting'/.test(navChildLine('demand'))).toBe(true);
+  it('forecast access belongs to Stock, independently of the Inventory parent', () => {
+    expect(navItemChunk(read(NAV_BOOTSTRAP), 'inventory')).not.toMatch(/id:\s*'demand'/);
+    expect(read(INVENTORY_PAGE)).toContain("forecast: canViewFinancials && decide('demand.forecasting').allowed");
+    expect(read(INVENTORY_PAGE)).toContain('<StockWorkspace has={stockAccess}');
   });
 
-  it('GREEN CONTROL: Demand is the deliberate exception — its own demand.forecasting, in tabs', () => {
-    expect(/capabilityId:\s*'demand\.forecasting'/.test(tabEntry('demand'))).toBe(true);
+  it('the Inventory tabs have no separate Demand entry or inherited forecast grant', () => {
+    expect(read(INVENTORY_TABS)).not.toMatch(/id:\s*'demand'/);
+    expect(tabEntry('stock')).not.toContain('demand.forecasting');
   });
 
   it('GREEN CONTROL: inheritance is real — a child with no capability contributes no gate', () => {

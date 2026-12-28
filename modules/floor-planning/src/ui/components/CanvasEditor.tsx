@@ -5,24 +5,27 @@
  * Canvas-first workspace with responsive editing context:
  *   LEFT  — ComponentPalette: compact component rows + anchored placement popover
  *   CENTER — SVG canvas: positioned racks, pan/zoom, drag-to-reposition, metre rulers
- *   RIGHT  — selected editing context; canvas-local overlay below lg
+ *   RIGHT  — editing context, floating over the plan so the canvas never changes size
  *
  * Coordinate system: metres from top-left origin, rendered at SCALE px/m.
- * Snap grid: 0.5m.
+ * Grid spacing and snapping: precision.ts (MAP-02 M03).
  * Collision: warehouse zones are frames (no collision). All other zones clamp
  * to nearest non-overlapping edge during drag and resize.
  *
  * Phase 3: same WarehouseLocation data feeds Three.js renderer unchanged.
  */
-import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
-import { Box, Typography, Divider, Chip, IconButton, Paper, TextField, InputAdornment, Dialog, DialogTitle, DialogActions, Button, Popper, ToggleButton, ToggleButtonGroup } from '@mui/material';
-import { X, RotateCw, Copy, Trash2, Tag, Settings2, MousePointer2, BoxSelect, Hand } from 'lucide-react';
+import { memo, useState, useRef, useCallback, useEffect, useMemo, type ReactNode } from 'react';
+import { Alert, Box, Typography, Divider, Chip, IconButton, Paper, TextField, InputAdornment, Button, Popper, ToggleButton, ToggleButtonGroup } from '@mui/material';
+import {
+  X, Copy, Trash2, Tag, Settings2, MousePointer2, BoxSelect, Hand, MapPinOff, Power, RotateCw,
+  PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, ChevronRight,
+} from 'lucide-react';
 import type { WarehouseZone } from '../pages/FloorPlanningModuleFT2.js';
-import { rackLevelAssignmentOffered, rackLevelErrorMessage, rackLevelIndex, suggestChildPositionCode } from '@lasyncro/shared';
+import { RACK_LEVEL_EXCLUDED_ZONE_TYPES, rackLevelAssignmentOffered, rackLevelErrorMessage, rackLevelIndex, suggestChildPositionCode } from '@lasyncro/shared';
 import {
   DecisionConfirmationModal,
   floorObjects,
-  clampViewportOffset, preserveViewport, zoomViewportAtCenter,
+  clampViewportOffset, preserveViewport, zoomViewportAt, zoomViewportAtCenter,
   DEFAULT_COMPONENT_FOOTPRINT as componentFootprint,
   SpotlightCoachMark,
   WarehouseLocationType,
@@ -30,17 +33,32 @@ import {
 import { IsometricCanvas } from './IsometricCanvas.js';
 import {
   componentFootprintEdge,
-  parseGeometryInput, geometryErrorMessage, type GeometryInputField,
+  parseGeometryInput, geometryErrorMessage, refusalMessage, type GeometryInputField,
   componentsExcludedByResize,
   projectWarehouseRoot,
   warehouseRootOrigin,
 } from './warehouseBoundary.js';
+import { floorOverlap, nearestFreePosition, noRoomMessage, overlappingPairs, toMillimetre, worsenedOverlapCodes, zonesOutsideFloor } from './floorSpace.js';
 import {
+  COMPONENT_GUIDANCE,
   FLOOR_PLANNING_COMPONENT_GROUPS,
   FLOOR_PLANNING_COMPONENTS,
   nextFloorPlanningLocationCode,
   type FloorPlanningComponentDefinition,
 } from './floorPlanningComponents.js';
+import { COACH_CARD_SX, COMPONENT_ICONS, FirstLocationSpotlight, GuidanceFooter } from './ComponentGuidance.js';
+import { FloorSummary } from './FloorSummary.js';
+import { PLAN_NAME_SIZE, PlanShape, componentInk, componentLabel, nearestSide, drawnZone, planNameSizes, planNames, planNameWidth, zoneChannel, type PlanName } from './PlanShapes.js';
+import {
+  INSPECTOR_ROOM_MIN_CANVAS, INSPECTOR_WIDTH, NARROW_WORKSPACE_QUERY, PALETTE_STRIP_WIDTH, PALETTE_WIDTH, PANEL_GAP, PANEL_SX,
+} from './workspaceLayout.js';
+import { MultiplyPanel } from './MultiplyPanel.js';
+import { initialMultiplyForm, planMultiply, type MultiplyForm } from './multiplyPlan.js';
+import {
+  DEFAULT_PRECISION, boundsOf, gridLineSteps, limitStep, planArrange, rotateQuarter, snapToObjects, snapToStep,
+  type ArrangeAction, type Moves, type PrecisionSettings,
+} from './precision.js';
+import { ArrangeButtons, PrecisionMenu } from './PrecisionControls.js';
 
 // ── Constants ────────────────────────────────────────────────────────────────
 const SCALE      = 60;
@@ -52,9 +70,36 @@ const CANVAS_H   = 15;
 const RULER_SIZE = 24;
 const DEFAULT_VIEWPORT = { zoom: 1, offset: { x: 40, y: 40 } };
 const VIEWPORT_PADDING_RATIO_PER_SIDE = 0.05;
+/** 01.2: a pause this long ends a series of arrow keys and saves it once. */
+const NUDGE_PAUSE_MS = 500;
+/** A press that moves less is a click: it never moves a location. */
+const DRAG_START_PX = 3;
+/** Escape belongs to these; no shortcut acts in them. */
+const OWN_KEYS = 'input,textarea,select,[contenteditable="true"],[role="dialog"],[role="menu"],[role="listbox"]';
+const TOOL_BUTTON_SX = {
+  height: 26, display: 'flex', alignItems: 'center', justifyContent: 'center', p: 0, border: '1px solid var(--rule)', borderRadius: 1, cursor: 'pointer',
+  font: 'inherit', color: 'var(--ink-3)', bgcolor: 'var(--bg)', '&:hover': { borderColor: 'var(--accent)', color: 'var(--accent-text)' },
+  '&:focus-visible': { outline: '2px solid var(--accent-text)', outlineOffset: '1px' },
+} as const;
 // Field pairs wrap according to the actual panel width, including overlay width.
 const FIELD_GRID_SX = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 112px), 1fr))', gap: 1 } as const;
-const FIELD_SX = { minWidth: 0, width: '100%', '& .MuiInputBase-root': { minWidth: 0 }, '& .MuiInputBase-input': { minWidth: 0, width: '100%' } } as const;
+const FIELD_SX = { minWidth: 0, width: '100%', '& .MuiInputLabel-root, & .MuiOutlinedInput-notchedOutline': { fontSize: 13 }, '& .MuiInputBase-root': { minWidth: 0 }, '& .MuiInputBase-input': { minWidth: 0, width: '100%' } } as const;
+
+const SECTION_SX = { fontSize: 12, fontWeight: 600, color: 'var(--ink)' } as const;
+const QUIET_BUTTON_SX = { minWidth: 0, minHeight: 28, px: 1.25, py: 0, fontSize: 11, fontWeight: 500, textTransform: 'none', color: 'var(--ink-2)', borderColor: 'var(--rule-2)', '&:hover': { borderColor: 'var(--accent-text)', color: 'var(--accent-text)' } } as const;
+/** C4: one look for every action on a location. Only the border answers to hover and press. */
+const ACTION_BUTTON_SX = {
+  minWidth: 0, minHeight: 32, px: 0.75, py: 0, fontSize: 11, fontWeight: 500, textTransform: 'none', whiteSpace: 'nowrap',
+  color: 'var(--ink)', backgroundColor: 'transparent', borderColor: 'var(--rule-2)', transition: 'border-color 140ms ease',
+  '& .MuiButton-startIcon': { ml: 0, mr: 0.625 },
+  '&:hover': { borderColor: 'var(--ink-3)', backgroundColor: 'transparent' },
+  '&:active': { borderColor: 'var(--ink)' },
+  '&.Mui-focusVisible': { outline: '2px solid var(--accent-text)', outlineOffset: '1px' },
+  '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
+} as const;
+/** The label stands inside the field, so a pair of fields takes one short row. */
+const INLINE_FIELD_SX = { minWidth: 0, width: '100%', '& .MuiOutlinedInput-root': { minWidth: 0, px: 1, bgcolor: 'var(--surface)', borderRadius: '6px' }, '& .MuiFormHelperText-root': { mx: 0, fontSize: 11 } } as const;
+const INLINE_INPUT = { fontFamily: 'monospace', fontSize: 12, padding: '6px 0', textAlign: 'right' } as const;
 
 export type FloorPlanningViewport = {
   zoom: number;
@@ -79,6 +124,8 @@ export function fitWarehouseToViewport(
   warehouse: WarehouseBounds | null | undefined,
   viewportWidth: number,
   viewportHeight: number,
+  /** Width on the right that stays free for the inspector. */
+  reservedRight = 0,
 ): FloorPlanningViewport | null {
   const x = Number(warehouse?.position_x);
   const y = Number(warehouse?.position_y);
@@ -95,7 +142,8 @@ export function fitWarehouseToViewport(
     return null;
   }
 
-  const usableWidth = viewportWidth * (1 - VIEWPORT_PADDING_RATIO_PER_SIDE * 2);
+  const freeWidth = viewportWidth - reservedRight;
+  const usableWidth = freeWidth * (1 - VIEWPORT_PADDING_RATIO_PER_SIDE * 2);
   const usableHeight = viewportHeight * (1 - VIEWPORT_PADDING_RATIO_PER_SIDE * 2);
   // GH-1176: auto-fit shows the COMPLETE boundary, so it is not floored at
   // the manual MIN_ZOOM — a large warehouse would otherwise start clipped.
@@ -107,7 +155,7 @@ export function fitWarehouseToViewport(
   return {
     zoom,
     offset: {
-      x: (viewportWidth - width * SCALE * zoom) / 2 - x * SCALE * zoom,
+      x: (freeWidth - width * SCALE * zoom) / 2 - x * SCALE * zoom,
       y: (viewportHeight - depth * SCALE * zoom) / 2 - y * SCALE * zoom,
     },
   };
@@ -163,6 +211,7 @@ interface DragState {
   startMouseY: number;
   startPosX: number;
   startPosY: number;
+  moved?: boolean;
   groupStartPositions?: Record<string, { x: number; y: number }>;
 }
 
@@ -181,6 +230,8 @@ interface MarqueeState {
   currentX: number;
   currentY: number;
   shiftKey: boolean;
+  /** 01.5: started on empty floor in Pointer mode; nothing is drawn until it moves. */
+  fromPointer?: boolean;
   baseSelection: Set<string>;
 }
 
@@ -199,6 +250,11 @@ interface CanvasEditorProps {
   /** Package 4 — optional addressable rack-level assignment. */
   allowRackLevelAssignment?: boolean;
   minimumMappingReady?: boolean | null;
+  /** 09.4: the location selected on the map when the editor opens. */
+  initialSelection?: string;
+  onSelectionChange?: (locationCodes: string[]) => void;
+  /** 11.16: whether this person has dismissed the spotlight on the first stock location, and how to remember it. */
+  firstLocationGuidance?: { dismissed: boolean; onDismiss: () => void };
   zones: WarehouseZone[];
   onEditingBlockedChange?: (blocked: boolean) => void;
   onUpdateZone?: (locationCode: string, payload: {
@@ -223,9 +279,14 @@ interface CanvasEditorProps {
     success: true;
     deleted: number;
   }>;
+  /** One offset per copy of the whole selection; `location_code` names a single copy. */
+  /** PLAN-ACCESS-01: false edits one location at a time: no Marquee, group selection or Multiply. */
+  advancedEditing?: boolean;
   onDuplicateZones?: (payload: {
     location_codes: string[];
-    offset: { x: number; y: number };
+    offset?: { x: number; y: number };
+    offsets?: Array<{ x: number; y: number }>;
+    location_code?: string;
   }) => Promise<{
     success: true;
     created: Array<{
@@ -262,13 +323,57 @@ function isSelectableZone(zone: WarehouseZone | undefined): zone is WarehouseZon
   return !!zone && zone.type !== 'warehouse';
 }
 
+/** A refusal in the merchant's words, raised before anything is sent. */
+class EditorNotice extends Error {}
+
+const ERROR_MS = 8000;
+/**
+ * 13.1 to 13.4: why an action was refused. It leaves after 8 seconds or when dismissed, and waits while it is
+ * pointed at or has focus. Warnings about the layout and about a field have their own place and stay.
+ */
+function TransientError({ message, id, onDismiss }: { message: string; id: number; onDismiss: (hadFocus: boolean) => void }) {
+  const [hovered, setHovered] = useState(false), [focused, setFocused] = useState(false);
+  const area = useRef<HTMLDivElement>(null), left = useRef({ id, ms: ERROR_MS }), dismiss = useRef(onDismiss);
+  dismiss.current = onDismiss;
+  const paused = hovered || focused;
+  useEffect(() => {
+    if (left.current.id !== id) left.current = { id, ms: ERROR_MS };
+    if (paused) return;
+    const from = Date.now(), timer = window.setTimeout(() => dismiss.current(false), left.current.ms);
+    return () => { window.clearTimeout(timer); left.current.ms = Math.max(0, left.current.ms - (Date.now() - from)); };
+  }, [id, paused]);
+  return (
+    <Alert ref={area} severity="error" variant="outlined" icon={false} closeText="Dismiss message" onClose={() => dismiss.current(!!area.current?.contains(document.activeElement))}
+      onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+      sx={{ position: 'absolute', top: 12, left: 12, zIndex: 11, maxWidth: 'min(420px, calc(100% - 24px))', px: 1.25, py: 0.25, alignItems: 'center', borderRadius: '8px', borderColor: 'var(--critical-text)',
+        bgcolor: 'var(--surface)', color: 'var(--critical-text)', fontSize: 12, lineHeight: 1.4, '& .MuiAlert-message': { py: 0.5 }, '& .MuiAlert-action': { pt: 0, pl: 1, mr: -0.5 } }}>
+      <span key={id}>{message}</span>
+    </Alert>
+  );
+}
+
+const ARRANGE_ACTIONS: readonly ArrangeAction[] = ['left', 'right', 'top', 'bottom', 'horizontal', 'vertical'];
+const isPlacedSelectable = (zone: WarehouseZone, floor: readonly WarehouseZone[]) =>
+  isSelectableZone(zone) && zone.position_x != null && zone.position_y != null && floor.some(item => item.location_code === zone.location_code);
+
 function selectableCodes(codes: Iterable<string>, zones: readonly WarehouseZone[]): Set<string> {
   const zoneByCode = new Map(zones.map((zone) => [zone.location_code, zone]));
   return new Set([...codes].filter((code) => isSelectableZone(zoneByCode.get(code))));
 }
+/** A component as the plan draws it, small: the same shape in the legend and in lists. */
+function ComponentMark({ zone }: { zone: Pick<WarehouseZone, 'type' | 'zone_type'> }) {
+  const square = zone.type === 'bin' && (zone.zone_type === 'problem' || zone.zone_type === 'quarantine'), w = square ? 13 : 22;
+  return (
+    <svg width={w + 2} height={15} viewBox={`-1 -1 ${w + 2} 15`} aria-hidden style={{ flexShrink: 0 }}>
+      <PlanShape zone={{ ...zone, rack_levels: zone.type === 'bin' && (zone.zone_type === 'pick' || zone.zone_type === 'storage' || !zone.zone_type) ? 2 : null, dock_face: null }} w={w} h={13} />
+    </svg>
+  );
+}
+
 // ── ComponentPalette ─────────────────────────────────────────────────────────
-function ComponentPalette({ zones, codeSourceZones, unpositionedZones, onPlace, onCreateComponent, openItemRequest, onStockLocationAnchor, onCreateOpenChange, workspaceRef }: {
-  zones: WarehouseZone[];
+function ComponentPalette({ stockSpotlightOpen, codeSourceZones, unpositionedZones, onPlace, onCreateComponent, openItemRequest, onStockLocationAnchor, onCreateOpenChange, workspaceRef }: {
+  /** The setup spotlight already explains Stock location; one explanation at a time. */
+  stockSpotlightOpen: boolean;
   codeSourceZones: readonly Pick<WarehouseZone, 'location_code'>[];
   unpositionedZones: WarehouseZone[];
   onPlace: (zone: WarehouseZone) => void;
@@ -279,10 +384,7 @@ function ComponentPalette({ zones, codeSourceZones, unpositionedZones, onPlace, 
   onCreateOpenChange?: (open: boolean) => void;
   workspaceRef: { current: HTMLDivElement | null };
 }) {
-  // Layout health — real checks computed from live zone state (WMS-FP-06).
-  const healthIssues: string[] = [];
-  const unpositioned = zones.filter((z) => z.type !== 'warehouse' && z.position_x == null).length;
-  if (unpositioned > 0) healthIssues.push(`${unpositioned} zone${unpositioned !== 1 ? 's' : ''} not placed on the floor`);
+  const [collapsed, setCollapsed] = useState(() => typeof window.matchMedia === 'function' && !!window.matchMedia(NARROW_WORKSPACE_QUERY)?.matches);
   const [activeItem, setActiveItem] = useState<string | null>(null);
   const [locationCode, setLocationCode] = useState('');
   const [creating, setCreating] = useState(false);
@@ -291,17 +393,31 @@ function ComponentPalette({ zones, codeSourceZones, unpositionedZones, onPlace, 
   const handledOpenRequestNonceRef = useRef(0);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const placementAnchor = activeItem ? rowRefs.current.get(activeItem) : null;
-  useEffect(() => { onCreateOpenChange?.(activeItem !== null); }, [activeItem, onCreateOpenChange]);
+  // 11.11: the explanation of the row under the pointer or with keyboard focus.
+  const [hint, setHint] = useState<string | null>(null);
+  const hintTimer = useRef<number | undefined>(undefined);
+  const returningFocus = useRef(false);
+  /** Back to the row after the Add panel, without explaining it a second time. */
+  const returnFocus = () => { returningFocus.current = true; placementAnchor?.focus(); returningFocus.current = false; };
+  const showHint = (id: string) => { if (returningFocus.current) return; window.clearTimeout(hintTimer.current); setHint(id); };
+  // The short wait lets the pointer travel to the Help link.
+  const hideHint = () => { window.clearTimeout(hintTimer.current); hintTimer.current = window.setTimeout(() => setHint(null), 150); };
+  useEffect(() => () => window.clearTimeout(hintTimer.current), []);
+  const hintItem = activeItem || hint === 'pick' && stockSpotlightOpen ? undefined : FLOOR_PLANNING_COMPONENTS.find(item => item.id === hint);
+  const hintAnchor = hintItem ? rowRefs.current.get(hintItem.id) : null;
+  const explaining = activeItem !== null || hintItem != null;
+  useEffect(() => { onCreateOpenChange?.(explaining); }, [explaining, onCreateOpenChange]);
 
   function cancelCreate() {
     if (creating) return;
-    placementAnchor?.focus();
+    returnFocus();
     setActiveItem(null);
     setError(null);
   }
 
   function openCreate(item: FloorPlanningComponentDefinition) {
     if (creating) return;
+    setHint(null);
     setActiveItem(item.id);
     setLocationCode(nextFloorPlanningLocationCode(item.codePrefix, codeSourceZones));
     setError(null);
@@ -329,11 +445,14 @@ function ComponentPalette({ zones, codeSourceZones, unpositionedZones, onPlace, 
     setError(null);
     try {
       await onCreateComponent(item, normalizedCode);
-      placementAnchor?.focus();
+      returnFocus();
       setActiveItem(null);
       setLocationCode('');
     } catch (createError: any) {
-      setError(createError?.response?.data?.error ?? 'Failed to create');
+      setError(createError instanceof EditorNotice ? createError.message
+        : createError?.response?.status === 422 ? geometryErrorMessage(createError, 'Failed to create')
+        : createError?.response?.status === 409 ? refusalMessage(createError) ?? 'Failed to create'
+        : createError?.response?.data?.error ?? 'Failed to create');
     } finally {
       setCreating(false);
     }
@@ -341,27 +460,28 @@ function ComponentPalette({ zones, codeSourceZones, unpositionedZones, onPlace, 
 
   return (
     <Box role="region" aria-label="Component palette" sx={{
-      width: { xs: 112, sm: 176 }, minHeight: 0, flexShrink: 0, borderRight: '1px solid var(--rule)',
+      width: collapsed ? PALETTE_STRIP_WIDTH : PALETTE_WIDTH, boxSizing: 'border-box', minHeight: 0, flexShrink: 0, borderRight: '1px solid var(--rule)',
       bgcolor: 'var(--bg)', display: 'flex', flexDirection: 'column',
     }}>
-      <Box sx={{ px: 1.25, py: 1, flexShrink: 0, borderBottom: '1px solid var(--rule)' }}>
-        <Typography sx={{ fontSize: 9, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>
+      <Box sx={{ pl: collapsed ? 0 : 1.25, pr: collapsed ? 0 : 0.5, height: 33, flexShrink: 0, borderBottom: '1px solid var(--rule)', display: 'flex', alignItems: 'center', justifyContent: collapsed ? 'center' : 'space-between' }}>
+        {!collapsed && <Typography sx={{ fontSize: 11, fontWeight: 600, color: 'var(--ink)' }}>
           Click to add
-        </Typography>
+        </Typography>}
+        <IconButton size="small" aria-label={collapsed ? 'Expand palette' : 'Collapse palette'} title={collapsed ? 'Expand palette' : 'Collapse palette'} aria-expanded={!collapsed}
+          disabled={activeItem !== null} onClick={() => { setHint(null); setCollapsed(value => !value); }} sx={{ color: 'var(--ink-3)' }}>
+          {collapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
+        </IconButton>
       </Box>
       <Box sx={{ p: 1, flex: 1, minHeight: 0, overflowY: 'auto' }}>
         {FLOOR_PLANNING_COMPONENT_GROUPS.map((group) => (
           <Box key={group} sx={{ mb: 0.5 }}>
-            <Typography sx={{ px: 0.25, mb: 0.25, fontSize: 8, fontWeight: 700, letterSpacing: '0.08em', color: 'var(--ink-4)' }}>
-              {group}
-            </Typography>
+            {!collapsed && <Typography sx={{ px: 0.75, mt: 0.75, mb: 0.25, fontSize: 11, fontWeight: 600, color: 'var(--ink-3)' }}>
+              {group[0] + group.slice(1).toLowerCase()}
+            </Typography>}
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.25 }}>
               {FLOOR_PLANNING_COMPONENTS.filter((item) => item.group === group).map((item) => {
-                // Frame types (lane) use type-based colour — matches canvas render.
-                const colorKey = item.type === 'lane' ? 'lane' : item.zone_type;
-                const fill = ZONE_COLORS[colorKey] ?? ZONE_COLORS.storage;
-                const stroke = ZONE_STROKE[colorKey] ?? ZONE_STROKE.storage;
                 const isActive = activeItem === item.id;
+                const Icon = COMPONENT_ICONS[item.id];
                 return (
                   <Box key={item.id}
                     ref={(node: HTMLDivElement | null) => {
@@ -375,25 +495,30 @@ function ComponentPalette({ zones, codeSourceZones, unpositionedZones, onPlace, 
                     aria-disabled={creating}
                     aria-pressed={isActive}
                     aria-controls={isActive ? `component-placement-${item.id}` : undefined}
+                    aria-describedby={hintItem?.id === item.id ? `component-hint-${item.id}` : undefined}
+                    onFocus={() => showHint(item.id)} onBlur={hideHint}
+                    onMouseEnter={() => showHint(item.id)} onMouseLeave={hideHint}
                     onClick={() => openCreate(item)}
                     onKeyDown={(event) => {
+                      if (event.key === 'Escape') setHint(null);
                       if (event.key === 'Enter' || event.key === ' ') openCreate(item);
                     }}
-                    sx={{ px: 0.75, height: 40, boxSizing: 'border-box', flexShrink: 0, minWidth: 0, borderRadius: 1, border: `1px solid ${isActive ? 'var(--accent)' : stroke}`,
-                      bgcolor: isActive ? 'var(--accent-ghost)' : fill, cursor: creating ? 'wait' : 'pointer',
-                      display: 'flex', alignItems: 'center', gap: 0.75, userSelect: 'none',
-                      '&:hover': { opacity: creating ? 1 : 0.8 }, transition: 'all 0.12s' }}>
-                    <Box sx={{ width: 12, height: 16, flexShrink: 0, borderRadius: 0.5, border: `1px solid ${stroke}`, bgcolor: fill }} />
-                    <Box sx={{ minWidth: 0 }}>
-                      <Typography sx={{ fontSize: 10, fontWeight: 600, color: isActive ? 'var(--accent)' : 'var(--ink-2)', lineHeight: 1.2 }}>
+                    sx={{ px: 0.75, py: 0.5, minHeight: 40, boxSizing: 'border-box', flexShrink: 0, minWidth: 0, borderRadius: 1, border: '1px solid transparent',
+                      bgcolor: 'transparent', ...(isActive ? { borderColor: 'var(--accent-text)', background: 'var(--accent-ghost)' } : {}), cursor: creating ? 'wait' : 'pointer',
+                      display: 'flex', alignItems: 'center', justifyContent: collapsed ? 'center' : 'flex-start', gap: 0.75, userSelect: 'none',
+                      '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '1px' },
+                      '&:hover': creating ? {} : { bgcolor: 'var(--bg-2)', borderColor: 'var(--rule-2)' }, transition: 'background-color 0.12s' }}>
+                    <Box sx={{ display: 'flex', flexShrink: 0, color: componentInk(zoneChannel(item)) }}><Icon size={17} strokeWidth={1.75} aria-hidden /></Box>
+                    {!collapsed && <Box sx={{ minWidth: 0 }}>
+                      <Typography sx={{ fontSize: 12, fontWeight: 600, color: 'var(--ink)', lineHeight: 1.3 }}>
                         {item.label}
                       </Typography>
                       {item.description && (
-                        <Typography sx={{ display: { xs: 'none', sm: 'block' }, fontSize: 8, color: 'var(--ink-4)', lineHeight: 1.2, mt: 0.25 }}>
+                        <Typography sx={{ fontSize: 11, color: 'var(--ink-3)', lineHeight: 1.35 }}>
                           {item.description}
                         </Typography>
                       )}
-                    </Box>
+                    </Box>}
                   </Box>
                 );
               })}
@@ -402,24 +527,26 @@ function ComponentPalette({ zones, codeSourceZones, unpositionedZones, onPlace, 
         ))}
 
         {/* Unpositioned zones — click to place at canvas centre */}
-        {unpositionedZones.length > 0 && (
+        {collapsed && unpositionedZones.length > 0 && (
+          <Button size="small" onClick={() => setCollapsed(false)} title={`${unpositionedZones.length} not on the floor. Open the palette to place them.`}
+            aria-label={`Show ${unpositionedZones.length} locations that are not on the floor`} sx={{ minWidth: 0, width: '100%', p: 0.5, gap: 0.5, fontSize: 11, color: 'var(--ink-3)' }}>
+            <MapPinOff size={12} aria-hidden />{unpositionedZones.length}
+          </Button>
+        )}
+        {!collapsed && unpositionedZones.length > 0 && (
           <>
             <Divider />
             <Box sx={{ p: 1.5, borderBottom: '1px solid var(--rule)' }}>
-              <Typography sx={{ fontSize: 9, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)', mb: 1 }}>
+              <Typography sx={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)', mb: 1 }}>
                 Unpositioned · {unpositionedZones.length}
               </Typography>
               {unpositionedZones.map((zone) => {
-                const colorKey = (zone.type === 'lane' || zone.type === 'warehouse' || zone.type === 'shelf') ? zone.type : (zone.zone_type ?? 'storage');
-                const stroke = ZONE_STROKE[colorKey] ?? ZONE_STROKE.storage;
-                const fill   = ZONE_COLORS[colorKey] ?? ZONE_COLORS.storage;
                 return (
                   <Box key={zone.location_code} onClick={() => onPlace(zone)} title="Click to place on canvas"
                     sx={{ display: 'flex', alignItems: 'center', gap: 0.75, py: 0.6, px: 1, mb: 0.5, borderRadius: 1,
-                      border: `1px solid ${stroke}`, bgcolor: fill, cursor: 'pointer', userSelect: 'none',
-                      '&:hover': { opacity: 0.8 }, transition: 'opacity 0.12s' }}>
-                    <Box sx={{ width: 8, height: 8, borderRadius: 0.5, border: `1px solid ${stroke}`, bgcolor: fill, flexShrink: 0 }} />
-                    <Typography sx={{ fontSize: 10, fontFamily: 'monospace', fontWeight: 600, color: 'var(--ink-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      border: '1px solid var(--rule-2)', cursor: 'pointer', userSelect: 'none', '&:hover': { bgcolor: 'var(--bg-2)' } }}>
+                    <ComponentMark zone={zone} />
+                    <Typography sx={{ fontSize: 11, fontFamily: 'monospace', fontWeight: 600, color: 'var(--ink-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {zone.location_code}
                     </Typography>
                   </Box>
@@ -429,25 +556,20 @@ function ComponentPalette({ zones, codeSourceZones, unpositionedZones, onPlace, 
           </>
         )}
 
-        <Divider />
-        <Box sx={{ p: 1, mt: 'auto', bgcolor: 'var(--bg-2)' }}>
-          <Typography sx={{ fontSize: 9, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)', mb: 0.5 }}>
-            Layout health
-          </Typography>
-          {healthIssues.length === 0 ? (
-            <Typography sx={{ fontSize: 10, color: 'var(--ink-4)', fontStyle: 'italic', lineHeight: 1.4 }}>
-              All good — no issues detected.
-            </Typography>
-          ) : (
-            healthIssues.map((issue, i) => (
-              <Box key={i} sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5, mb: 0.5 }}>
-                <Box sx={{ width: 4, height: 4, borderRadius: '50%', bgcolor: 'var(--accent)', flexShrink: 0, mt: 0.5 }} />
-                <Typography sx={{ fontSize: 10, color: 'var(--ink-3)', lineHeight: 1.4 }}>{issue}</Typography>
-              </Box>
-            ))
-          )}
-        </Box>
       </Box>
+
+      {hintItem && hintAnchor && (
+        <Popper open anchorEl={hintAnchor} placement="right-start" container={() => workspaceRef.current}
+          modifiers={[{ name: 'offset', options: { offset: [0, 8] } }, { name: 'preventOverflow', options: { boundary: workspaceRef.current, padding: 8 } }]}
+          sx={{ zIndex: 20 }}>
+          <Box id={`component-hint-${hintItem.id}`} onMouseEnter={() => showHint(hintItem.id)} onMouseLeave={hideHint}
+            sx={{ ...PANEL_SX, width: 224, boxSizing: 'border-box', p: '10px 12px', bgcolor: 'var(--surface)' }}>
+            <Typography sx={{ fontSize: 12, fontWeight: 600, color: 'var(--ink)' }}>{hintItem.label}</Typography>
+            <Typography sx={{ mt: 0.25, fontSize: 11, lineHeight: 1.45, color: 'var(--ink-3)' }}>{COMPONENT_GUIDANCE[hintItem.id].definition}</Typography>
+            <GuidanceFooter {...COMPONENT_GUIDANCE[hintItem.id]} label={hintItem.label} />
+          </Box>
+        </Popper>
+      )}
 
       {activeComponent && placementAnchor && (
         <Popper
@@ -466,8 +588,10 @@ function ComponentPalette({ zones, codeSourceZones, unpositionedZones, onPlace, 
           onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); cancelCreate(); } }}
           sx={{ width: 224, maxWidth: '100%', boxSizing: 'border-box', p: '10px 12px', border: '1px solid var(--accent-border)', borderRadius: '8px', background: 'linear-gradient(var(--accent-ghost), var(--accent-ghost)), var(--surface)', boxShadow: '0 4px 16px rgba(0,0,0,0.12)' }}
         >
-          <Typography sx={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)', lineHeight: 1.35, mb: 1 }}>{activeComponent.label}</Typography>
-          <Typography component="label" htmlFor={`location-code-${activeComponent.id}`} sx={{ display: 'block', fontSize: 10, color: 'var(--ink-3)', mb: 0.5 }}>Location code</Typography>
+          <Typography sx={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)', lineHeight: 1.35 }}>{activeComponent.label}</Typography>
+          <Typography sx={{ mt: 0.25, fontSize: 11, lineHeight: 1.45, color: 'var(--ink-3)' }}>{COMPONENT_GUIDANCE[activeComponent.id].definition}</Typography>
+          <Box sx={{ mb: 1 }}><GuidanceFooter {...COMPONENT_GUIDANCE[activeComponent.id]} label={activeComponent.label} /></Box>
+          <Typography component="label" htmlFor={`location-code-${activeComponent.id}`} sx={{ display: 'block', fontSize: 11, color: 'var(--ink-3)', mb: 0.5 }}>Location code</Typography>
             <input
               key={activeComponent.id}
               id={`location-code-${activeComponent.id}`}
@@ -478,10 +602,10 @@ function ComponentPalette({ zones, codeSourceZones, unpositionedZones, onPlace, 
               onKeyDown={(event) => { if (event.key === 'Enter') void handleCreate(activeComponent); }}
               style={{ minWidth: 0, width: '100%', fontSize: 11, fontFamily: 'monospace', padding: '7px 8px', borderRadius: 6, border: '1px solid var(--rule)', background: 'var(--bg)', color: 'var(--ink)', boxSizing: 'border-box' }}
             />
-          {error && <Typography role="alert" sx={{ fontSize: 10, color: 'var(--critical-ink)', mt: 0.5 }}>{error}</Typography>}
+          {error && <Typography role="alert" sx={{ fontSize: 11, color: 'var(--critical-ink)', mt: 0.5 }}>{error}</Typography>}
           <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.75, mt: 1 }}>
-            <Button size="small" variant="outlined" disabled={creating} onClick={cancelCreate} sx={{ minWidth: 0, px: 1, py: 0.25, fontSize: 10, textTransform: 'none', color: 'var(--accent-text)', borderColor: 'var(--accent-border)', borderRadius: '6px' }}>Cancel</Button>
-            <Button size="small" variant="contained" disabled={creating || !locationCode.trim()} onClick={() => void handleCreate(activeComponent)} sx={{ flexShrink: 0, minWidth: 0, px: 1, py: 0.25, fontSize: 10, whiteSpace: 'nowrap' }}>{creating ? 'Adding…' : 'Add'}</Button>
+            <Button size="small" variant="outlined" disabled={creating} onClick={cancelCreate} sx={{ minWidth: 0, px: 1, py: 0.25, fontSize: 11, textTransform: 'none', color: 'var(--accent-text)', borderColor: 'var(--accent-border)', borderRadius: '6px' }}>Cancel</Button>
+            <Button size="small" variant="contained" disabled={creating || !locationCode.trim()} onClick={() => void handleCreate(activeComponent)} sx={{ flexShrink: 0, minWidth: 0, px: 1, py: 0.25, fontSize: 11, whiteSpace: 'nowrap' }}>{creating ? 'Adding…' : 'Add'}</Button>
           </Box>
         </Box>
         </Popper>
@@ -508,8 +632,12 @@ function FloorSettingsPanel({ root, components, onClose, onUpdateZone, onDraftBl
   const [depth, setDepth] = useState(String(root.depth ?? ''));
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  // The size of the last successful save, until the saved floor itself arrives.
+  const [acceptedSize, setAcceptedSize] = useState<{ width: number; depth: number } | null>(null);
+
   const dirty = useRef(false);
   useEffect(() => {
+    setAcceptedSize(null);
     if (dirty.current || savingRef.current) return;
     setWidth(String(root.width ?? ''));
     setDepth(String(root.depth ?? ''));
@@ -528,9 +656,18 @@ function FloorSettingsPanel({ root, components, onClose, onUpdateZone, onDraftBl
   const dimensionError = excluded.length > 0
     ? `${excluded.length === 1 ? excluded[0].location_code : `${excluded.length} mapped components`} would fall outside the warehouse. Minimum width: ${Number((Math.max(...excluded.map((zone) => componentFootprintEdge(zone, 'width'))) - origin.x).toFixed(2))} m. Minimum depth: ${Number((Math.max(...excluded.map((zone) => componentFootprintEdge(zone, 'depth'))) - origin.y).toFixed(2))} m.`
     : null;
-  useEffect(() => { onDraftBlockedChange(!!widthInput.error || !!depthInput.error || !!dimensionError || !!saveError); }, [widthInput.error, depthInput.error, dimensionError, saveError, onDraftBlockedChange]);
+  const savedSize = acceptedSize ?? {
+    width: root.width == null ? null : Number(root.width), depth: root.depth == null ? null : Number(root.depth),
+  };
+  const hasSavedSize = Number(savedSize.width) > 0 && Number(savedSize.depth) > 0;
+  const sizeChanged = validDimensions && (candidate.width !== savedSize.width || candidate.depth !== savedSize.depth);
+  // Anything typed that differs from the saved floor: 20 and 20.0 are equal.
+  const unsaved = ([[width, savedSize.width], [depth, savedSize.depth]] as const)
+    .some(([draft, saved]) => draft.trim() === '' ? saved != null : Number(draft) !== saved);
+  const blocked = unsaved || !!saveError;
+  useEffect(() => { onDraftBlockedChange(blocked); }, [blocked, onDraftBlockedChange]);
   useEffect(() => () => onDraftBlockedChange(false), [onDraftBlockedChange]);
-  const canSave = validDimensions && !dimensionError && !!onUpdateZone && !saving;
+  const canSave = sizeChanged && !dimensionError && !!onUpdateZone && !saving;
 
   async function saveDimensions() {
     if (!canSave || !candidate || !onUpdateZone || savingRef.current) return;
@@ -538,9 +675,12 @@ function FloorSettingsPanel({ root, components, onClose, onUpdateZone, onDraftBl
     setSaving(true);
     setSaveError(null);
     try {
-      const changed = candidate.width !== Number(root.width) || candidate.depth !== Number(root.depth);
-      if (changed) await onUpdateZone(root.location_code, { width: candidate.width, depth: candidate.depth });
+      const next = { width: Number(candidate.width), depth: Number(candidate.depth) };
+      await onUpdateZone(root.location_code, next);
       dirty.current = false;
+      setAcceptedSize(next);
+      setWidth(String(next.width));
+      setDepth(String(next.depth));
     } catch (failure) {
       setSaveError(geometryErrorMessage(failure, 'Could not save floor settings. Please try again.'));
     } finally {
@@ -553,10 +693,10 @@ function FloorSettingsPanel({ root, components, onClose, onUpdateZone, onDraftBl
     <Box data-testid="floor-settings-panel" sx={{ width: '100%', minWidth: 0, bgcolor: 'var(--bg)', display: 'flex', flexDirection: 'column' }}>
       <Box sx={{ position: 'sticky', top: 0, zIndex: 1, bgcolor: 'var(--bg)', px: 1.5, py: 1.25, borderBottom: '1px solid var(--rule)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <Box>
-          <Typography sx={{ fontSize: 9, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>Floor settings</Typography>
+          <Typography sx={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>Floor settings</Typography>
           <Typography sx={{ mt: 0.25, fontFamily: 'monospace', fontSize: 12, fontWeight: 700, color: 'var(--ink)' }}>{root.location_code}</Typography>
         </Box>
-        <IconButton size="small" title="Close floor settings" disabled={saving || !!widthInput.error || !!depthInput.error || !!dimensionError || !!saveError} onClick={onClose} sx={{ color: 'var(--ink-4)' }}><X size={13} /></IconButton>
+        <IconButton size="small" title="Close floor settings" disabled={saving || blocked} onClick={onClose} sx={{ width: 26, height: 26, color: 'var(--ink-3)' }}><X size={13} /></IconButton>
       </Box>
       <Box sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
         <TextField
@@ -567,8 +707,8 @@ function FloorSettingsPanel({ root, components, onClose, onUpdateZone, onDraftBl
         />
         <Box sx={FIELD_GRID_SX}>
           {([
-            { label: 'Width', field: 'width' as const, value: width, set: setWidth },
-            { label: 'Depth', field: 'depth' as const, value: depth, set: setDepth },
+            { label: 'Width', short: 'Width', field: 'width' as const, value: width, set: setWidth },
+            { label: 'Depth', short: 'Depth', field: 'depth' as const, value: depth, set: setDepth },
           ]).map((dimension) => (
             <TextField
               key={dimension.field}
@@ -592,17 +732,17 @@ function FloorSettingsPanel({ root, components, onClose, onUpdateZone, onDraftBl
                 'aria-describedby': dimensionError ? FLOOR_DIMENSION_ERROR_ID : undefined,
                 style: { fontFamily: 'monospace', fontSize: 11, padding: '8px 8px 4px', textAlign: 'center' },
               }}
-              InputProps={{ endAdornment: <InputAdornment position="end"><Typography sx={{ fontSize: 9, color: 'var(--ink-4)' }}>m</Typography></InputAdornment> }}
+              InputProps={{ endAdornment: <InputAdornment position="end"><Typography sx={{ fontSize: 11, color: 'var(--ink-4)' }}>m</Typography></InputAdornment> }}
             />
           ))}
         </Box>
         {dimensionError && (
-          <Typography id={FLOOR_DIMENSION_ERROR_ID} role="alert" sx={{ fontSize: 10, lineHeight: 1.4, color: 'rgba(239,68,68,0.9)' }}>
+          <Typography id={FLOOR_DIMENSION_ERROR_ID} role="alert" sx={{ fontSize: 11, lineHeight: 1.4, color: 'rgba(239,68,68,0.9)' }}>
             {dimensionError}
           </Typography>
         )}
         {saveError && (
-          <Typography role="alert" sx={{ fontSize: 10, lineHeight: 1.4, color: 'rgba(239,68,68,0.9)' }}>
+          <Typography role="alert" sx={{ fontSize: 11, lineHeight: 1.4, color: 'rgba(239,68,68,0.9)' }}>
             {saveError}
           </Typography>
         )}
@@ -613,21 +753,29 @@ function FloorSettingsPanel({ root, components, onClose, onUpdateZone, onDraftBl
           disabled={!canSave}
           onClick={() => void saveDimensions()}
           sx={{
-            textTransform: 'none', fontSize: 10, fontWeight: 600, borderRadius: '6px',
+            textTransform: 'none', fontSize: 11, fontWeight: 600, borderRadius: '6px',
             bgcolor: 'var(--accent)', color: 'var(--accent-ink)', boxShadow: 'none',
             transition: 'transform 150ms ease, opacity 150ms ease, background-color 150ms ease',
             '&:hover': { bgcolor: 'var(--accent)', opacity: 0.88, boxShadow: 'none' },
             '&:active': { transform: 'scale(0.97)' },
             '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '2px' },
             '&.Mui-disabled': {
-              bgcolor: 'var(--accent)', color: 'var(--accent-ink)', opacity: 0.5,
+              bgcolor: 'var(--bg-2)', color: 'var(--ink-3)',
               boxShadow: 'none',
+              // Saving is work in progress, and an incomplete size cannot be saved yet; "Saved" is at rest.
+              ...(saving && { bgcolor: 'var(--accent)', color: 'var(--accent-ink)' }),
+              ...((saving || unsaved || !hasSavedSize) && { opacity: 0.5 }),
             },
           }}
         >
-          {saving ? 'Saving…' : 'Save & continue'}
+          {saving ? 'Saving…' : !hasSavedSize ? 'Save & continue' : unsaved ? 'Save' : 'Saved'}
         </Button>
-        <Button size="small" disabled={saving} onClick={() => { dirty.current = false; setWidth(String(root.width ?? '')); setDepth(String(root.depth ?? '')); setSaveError(null); }}>Reset draft</Button>
+        {blocked && !saving && (<>
+          <Button size="small" sx={{ textTransform: 'none' }} onClick={() => { dirty.current = false; setWidth(String(savedSize.width ?? '')); setDepth(String(savedSize.depth ?? '')); setSaveError(null); }}>Revert changes</Button>
+          <Typography role="status" sx={{ fontSize: 11, lineHeight: 1.4, color: 'var(--ink-3)' }}>
+            Unsaved changes. Save or revert them to continue.
+          </Typography>
+        </>)}
       </Box>
     </Box>
   );
@@ -638,18 +786,22 @@ function BulkSelectionPanel({
   onClear,
   onDuplicate,
   onDelete,
+  onArrange,
+  arrangeReasons,
   pending,
+  collapseButton,
 }: {
+  onArrange?: (action: ArrangeAction) => void;
+  arrangeReasons: Partial<Record<ArrangeAction, string>>;
   zones: WarehouseZone[];
+  collapseButton: ReactNode;
   onClear: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
   pending: boolean;
 }) {
   const summary = [...zones.reduce((counts, zone) => {
-    const role = zone.type === 'lane' || zone.type === 'shelf'
-      ? zone.type
-      : (zone.zone_type ?? zone.type);
+    const role = componentLabel(zone);
     counts.set(role, (counts.get(role) ?? 0) + 1);
     return counts;
   }, new Map<string, number>())]
@@ -659,24 +811,28 @@ function BulkSelectionPanel({
     <Box data-testid="bulk-selection-panel" sx={{ width: '100%', minWidth: 0, bgcolor: 'var(--bg)', display: 'flex', flexDirection: 'column' }}>
       <Box sx={{ position: 'sticky', top: 0, zIndex: 1, bgcolor: 'var(--bg)', px: 1.5, py: 1.25, borderBottom: '1px solid var(--rule)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <Box>
-          <Typography sx={{ fontSize: 9, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>Selection</Typography>
+          <Typography sx={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>Selection</Typography>
           <Typography sx={{ mt: 0.25, fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>{zones.length} selected</Typography>
         </Box>
-        <IconButton size="small" title="Deselect all" onClick={onClear} sx={{ color: 'var(--ink-4)' }}><X size={13} /></IconButton>
+        <Box sx={{ display: 'flex', flexShrink: 0 }}>
+          {collapseButton}
+          <IconButton size="small" title="Deselect all" onClick={onClear} sx={{ color: 'var(--ink-4)' }}><X size={13} /></IconButton>
+        </Box>
       </Box>
       <Box sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
         {summary.map(([role, count]) => (
           <Box key={role} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-            <Typography sx={{ fontSize: 10, textTransform: 'capitalize', color: 'var(--ink-3)' }}>{role}</Typography>
-            <Typography sx={{ fontSize: 10, fontFamily: 'monospace', fontWeight: 700, color: 'var(--ink-2)' }}>{count}</Typography>
+            <Typography sx={{ fontSize: 11, color: 'var(--ink-3)' }}>{role}</Typography>
+            <Typography sx={{ fontSize: 11, fontFamily: 'monospace', fontWeight: 700, color: 'var(--ink-2)' }}>{count}</Typography>
           </Box>
         ))}
+        {onArrange && <ArrangeButtons count={zones.length} disabled={pending} reasons={arrangeReasons} onArrange={onArrange} />}
         <Button
           size="small"
           variant="outlined"
           onClick={onClear}
           disabled={pending}
-          sx={{ mt: 0.75, textTransform: 'none', fontSize: 10 }}
+          sx={{ mt: 0.75, textTransform: 'none', fontSize: 11 }}
         >
           Deselect all
         </Button>
@@ -686,9 +842,9 @@ function BulkSelectionPanel({
           startIcon={<Copy size={12} />}
           onClick={onDuplicate}
           disabled={pending}
-          sx={{ textTransform: 'none', fontSize: 10 }}
+          sx={{ textTransform: 'none', fontSize: 11 }}
         >
-          Duplicate selected
+          Multiply selected
         </Button>
         <Button
           size="small"
@@ -697,7 +853,7 @@ function BulkSelectionPanel({
           startIcon={<Trash2 size={12} />}
           onClick={onDelete}
           disabled={pending}
-          sx={{ textTransform: 'none', fontSize: 10 }}
+          sx={{ textTransform: 'none', fontSize: 11 }}
         >
           Delete selected
         </Button>
@@ -711,8 +867,12 @@ function BulkSelectionPanel({
  * A level is a storage position only when a location claims it (rack_level).
  * Assignment reuses location creation, the shared code suggestion and labels;
  * the persisted layout is authoritative (no optimistic rows). */
-function RackLevelPositions({ rack, allZones, enabled, onCreateZone, onPrintBarcode }: {
+function RackLevelPositions({ rack, allZones, enabled, countField, listed, onCreateZone, onPrintBarcode }: {
   rack: WarehouseZone;
+  /** The number of shelves, next to what it controls. */
+  countField: ReactNode;
+  /** Whether the shelves themselves are listed: a place without recorded shelves only has the number. */
+  listed: boolean;
   allZones: WarehouseZone[];
   enabled: boolean;
   onCreateZone?: CanvasEditorProps['onCreateZone'];
@@ -736,51 +896,51 @@ function RackLevelPositions({ rack, allZones, enabled, onCreateZone, onPrintBarc
     } catch (failure: unknown) {
       const serverError = (failure as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
       setError(rackLevelErrorMessage(failure)
-        ?? (typeof serverError === 'string' ? serverError : 'Could not create the level position. Try again.'));
+        ?? (typeof serverError === 'string' ? serverError : 'Could not track the shelf. Try again.'));
     } finally { setPending(false); }
   }
 
   return (
-    <Box component="section" aria-label="Rack levels" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-      <Typography sx={{ fontSize: 11, fontWeight: 600 }}>Rack levels</Typography>
-      <Typography sx={{ fontSize: 10, color: 'var(--ink-3)' }}>
-        {byLevel.size === 0
-          ? `Decorative · ${total} levels, none tracked individually. Stock stays at ${rack.location_code}.`
-          : `${byLevel.size} of ${total} levels addressable · unassigned levels stay decorative`}
-      </Typography>
-      {levels.map(level => {
+    <Box component="section" aria-label={listed ? 'Shelves' : undefined} sx={{ display: 'flex', flexDirection: 'column' }}>
+      <Box data-testid="geometry-levels-row" sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1 }}>
+        <Typography sx={{ ...SECTION_SX, lineHeight: '30px' }}>Shelves</Typography>
+        {countField}
+      </Box>
+      {listed && <Typography sx={{ mt: 0.25, mb: 0.75, fontSize: 11, color: 'var(--ink-3)' }}>
+        {byLevel.size === 0 ? 'Stock is tracked for the whole rack.' : `${byLevel.size} of ${total} shelves tracked. Other stock stays with the rack.`}
+      </Typography>}
+      {listed && levels.map(level => {
         const levelCode = byLevel.get(level);
         return (
           <Box key={level} data-rack-level-row={level} data-state={levelCode ? 'addressable' : 'unassigned'}
-            sx={{ display: 'grid', gridTemplateColumns: '28px 1fr auto', alignItems: 'center', gap: 0.75,
-              minHeight: 28, px: 0.75, border: '1px solid var(--rule)', borderStyle: levelCode ? 'solid' : 'dashed' }}>
-            <Typography sx={{ fontSize: 10, fontFamily: 'monospace', color: 'var(--ink-3)' }}>L{level}</Typography>
+            sx={{ display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr) auto', alignItems: 'center', gap: 1, minHeight: 36, borderTop: '1px solid var(--rule)' }}>
+            <Typography sx={{ minWidth: 44, fontSize: 12, fontWeight: 500, color: 'var(--ink)' }}>Shelf {level}</Typography>
             {levelCode
-              ? <Typography sx={{ fontSize: 11, fontFamily: 'monospace' }}>{levelCode}</Typography>
-              : <Typography sx={{ fontSize: 10, color: 'var(--ink-3)' }}>Unassigned</Typography>}
+              ? <Typography sx={{ fontSize: 11, fontFamily: 'monospace', overflowWrap: 'anywhere' }}>{levelCode}</Typography>
+              : <Typography sx={{ fontSize: 11, color: 'var(--ink-3)' }}>Not tracked</Typography>}
             {levelCode ? (
-              <Button size="small" disabled={!onPrintBarcode || pending} aria-label={`Print label for ${levelCode}`}
+              <Button size="small" variant="outlined" sx={QUIET_BUTTON_SX} disabled={!onPrintBarcode || pending} aria-label={`Print label for ${levelCode}`}
                 onClick={async () => {
                   setPending(true); setError(null);
                   try { await onPrintBarcode?.(levelCode); }
-                  catch { setError('Could not print the level label. Try again.'); }
+                  catch { setError('Could not print the shelf label. Try again.'); }
                   finally { setPending(false); }
                 }}>Print label</Button>
             ) : enabled && onCreateZone && assigning == null ? (
-              <Button size="small" aria-label={`Assign level ${level}`}
-                onClick={() => { setError(null); setCode(suggestChildPositionCode(rack.location_code, allZones)); setAssigning(level); }}>Assign</Button>
+              <Button size="small" variant="outlined" sx={QUIET_BUTTON_SX} aria-label={`Track shelf ${level}`}
+                onClick={() => { setError(null); setCode(suggestChildPositionCode(rack.location_code, allZones)); setAssigning(level); }}>Track shelf</Button>
             ) : <span />}
           </Box>
         );
       })}
       {assigning != null && (
-        <Box component="form" onSubmit={event => { event.preventDefault(); void create(); }} sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-          <TextField label={`Level ${assigning} location code`} value={code} onChange={event => setCode(event.target.value)}
+        <Box component="form" onSubmit={event => { event.preventDefault(); void create(); }} sx={{ mt: 1, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+          <TextField label={`Shelf ${assigning} location code`} value={code} onChange={event => setCode(event.target.value)}
             disabled={pending} required size="small" helperText="Suggested code — edit or enter your own." />
-          <Typography sx={{ fontSize: 10 }}>Creates one location for level {assigning} of {rack.location_code}. Existing rack stock stays at the rack.</Typography>
+          <Typography sx={{ fontSize: 11 }}>Creates one location for shelf {assigning} of {rack.location_code}. Existing rack stock stays at the rack.</Typography>
           <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 0.75 }}>
             <Button disabled={pending} onClick={() => { setAssigning(null); setCode(''); setError(null); }}>Cancel</Button>
-            <Button type="submit" variant="contained" disabled={pending || !code.trim()}>Create level position</Button>
+            <Button type="submit" variant="contained" disabled={pending || !code.trim()}>Create shelf location</Button>
           </Box>
         </Box>
       )}
@@ -833,13 +993,13 @@ function ChildPositions({ parent, children, allZones, enabled, onCreateZone, onP
   return (
     <Box component="section" aria-label="Shelf and bin positions" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
       <Typography sx={{ fontSize: 11, fontWeight: 600 }}>Shelf / bin positions</Typography>
-      <Typography sx={{ fontSize: 10, color: 'var(--ink-3)' }}>
+      <Typography sx={{ fontSize: 11, color: 'var(--ink-3)' }}>
         {children.length === 0 ? 'Track this rack as one location, or explicitly add positions.' : 'Positions have their own location codes. Existing rack stock stays at the rack.'}
       </Typography>
       {children.map(child => (
         <Box key={child.location_code} sx={{ border: '1px solid var(--rule)', p: 0.75 }}>
           <Typography sx={{ fontSize: 11, fontFamily: 'monospace' }}>{child.location_code}</Typography>
-          <Typography sx={{ fontSize: 10 }}>{child.active ? 'Active' : 'Inactive'} · Barcode: {child.barcode ?? child.location_code}</Typography>
+          <Typography sx={{ fontSize: 11 }}>{child.active ? 'Active' : 'Inactive'} · Barcode: {child.barcode ?? child.location_code}</Typography>
           <Button size="small" disabled={!child.active || !onPrintBarcode || pending}
             onClick={async () => {
               setPending(true); setError(null);
@@ -856,7 +1016,7 @@ function ChildPositions({ parent, children, allZones, enabled, onCreateZone, onP
         <Box component="form" onSubmit={event => { event.preventDefault(); void createPosition(); }} sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
           <TextField label="Position code" value={code} onChange={event => setCode(event.target.value)} disabled={pending} required size="small" helperText="Suggested code — edit or enter your own." />
           <TextField label="Barcode override (optional)" value={barcode} onChange={event => setBarcode(event.target.value)} disabled={pending} size="small" />
-          <Typography sx={{ fontSize: 10 }}>Creates one pick bin inside {parent.location_code}. Rack levels and existing inventory stay unchanged.</Typography>
+          <Typography sx={{ fontSize: 11 }}>Creates one pick bin inside {parent.location_code}. Shelves and existing stock stay unchanged.</Typography>
           <Button type="submit" disabled={pending || !code.trim()}>Create position</Button>
           <Button disabled={pending} onClick={() => { setOpen(false); setCode(''); setBarcode(''); setError(null); }}>Cancel</Button>
         </Box>
@@ -866,25 +1026,38 @@ function ChildPositions({ parent, children, allZones, enabled, onCreateZone, onP
   );
 }
 
-function RackInspector({ zone, childPositions, allZones, allowChildPositionConfiguration, allowRackLevelAssignment = false, onClose, onUpdateZone, onDeleteZone, onPrintBarcode, onCreateZone }: {
+function RackInspector({ zone, floorZones, onDuplicate, childPositions, allZones, allowChildPositionConfiguration, allowRackLevelAssignment = false, onClose, onUpdateZone, onRotate, onRequestDelete, onPrintBarcode, onCreateZone, collapseButton, guidance }: {
   childPositions: WarehouseZone[];
   allZones: WarehouseZone[];
   allowChildPositionConfiguration: boolean;
   allowRackLevelAssignment?: boolean;
+  /** Everything placed on the floor, as the canvas shows it. */
+  floorZones: readonly WarehouseZone[];
+  onDuplicate?: () => void;
   zone: WarehouseZone;
   onClose: () => void;
   onUpdateZone?: CanvasEditorProps['onUpdateZone'];
-  onDeleteZone?: CanvasEditorProps['onDeleteZone'];
+  /** 03.5: a quarter turn around the centre. */
+  onRotate?: () => void;
+  /** The editor owns the confirmation, so that the Delete key opens the same one. */
+  onRequestDelete?: () => void;
   onPrintBarcode?: CanvasEditorProps['onPrintBarcode'];
-  // onCreateZone: required to power the Duplicate action — offsets copy by 1.1m to avoid overlap
+  /** Creates child positions and rack levels. */
   onCreateZone?: CanvasEditorProps['onCreateZone'];
+  collapseButton: ReactNode;
+  /** 11.14: explains the shop's first stock location. Inside the panel, so it covers neither the plan nor a field. */
+  guidance?: ReactNode;
 }) {
-  const zoneColor = ZONE_STROKE[zone.zone_type ?? 'storage'] ?? ZONE_STROKE.storage;
-  const roleLabel = FLOOR_PLANNING_COMPONENTS.find(
-    (item) => item.type === zone.type && item.zone_type === zone.zone_type,
-  )?.label ?? zone.zone_type ?? zone.type;
+  // C3: shelves belong to storage. A station shows them only while it has tracked ones from before; a saved number alone stays saved, unseen.
+  const hasTrackedShelves = (rackLevelIndex(allZones).get(zone.location_code)?.length ?? 0) > 0;
+  const showLevels = zone.type !== 'lane' && zone.type !== 'warehouse' && (hasTrackedShelves || !RACK_LEVEL_EXCLUDED_ZONE_TYPES.has(zone.zone_type ?? ''));
+  const roleLabel = componentLabel(zone);
+  const Icon = COMPONENT_ICONS[FLOOR_PLANNING_COMPONENTS.find(item => item.label === roleLabel)?.id ?? 'pick'];
+  const parent = zone.parent_location_code ? allZones.find(item => item.location_code === zone.parent_location_code) : undefined;
+  /** Shelves are listed for racks and shelf areas; older ones on a station stay listed while any is tracked. */
+  const shelvesListed = (zone.type === 'shelf' || zone.type === 'bin') && zone.rack_levels != null
+    && (rackLevelAssignmentOffered(zone) || hasTrackedShelves);
   const [saving, setSaving]           = useState(false);
-  const [deleteOpen, setDeleteOpen]   = useState(false);
   // Package 4: levels are listed under Rack levels, not again as generic positions.
   const levelCodes = new Set((rackLevelIndex(allZones).get(zone.location_code) ?? []).map(l => l.code));
   const unlevelledChildren = childPositions.filter(child => !levelCodes.has(child.location_code));
@@ -896,6 +1069,7 @@ function RackInspector({ zone, childPositions, allZones, allowChildPositionConfi
   const busy = useRef(false);
   const accepted = useRef<Partial<Record<GeometryInputField, number | null>>>({});
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [overlapError, setOverlapError] = useState<{ field: GeometryInputField; message: string } | null>(null);
   const draftGeneration = useRef(0);
   // Props can temporarily contain the optimistic payload. Retain accepted
   // geometry separately so rejection and Reset never read that preview.
@@ -908,8 +1082,10 @@ function RackInspector({ zone, childPositions, allZones, allowChildPositionConfi
     accepted.current = {};
     setDrafts({ ...resetGeometry.current });
     setSaveError(null);
+    setOverlapError(null);
   }
-  const errors = Object.fromEntries(Object.entries(drafts).map(([field, raw]) => [field, parseGeometryInput(raw, field as GeometryInputField).error]));
+  const errors = Object.fromEntries(Object.entries(drafts).map(([field, raw]) => [field,
+    parseGeometryInput(raw, field as GeometryInputField).error ?? (overlapError?.field === field ? overlapError.message : undefined)]));
   useEffect(() => {
     const incoming = { width: String(zone.width ?? ''), depth: String(zone.depth ?? ''), position_x: String(zone.position_x ?? ''), position_y: String(zone.position_y ?? ''), rack_levels: String(zone.rack_levels ?? '') };
     const request = inFlight.current;
@@ -942,7 +1118,16 @@ function RackInspector({ zone, childPositions, allZones, allowChildPositionConfi
   }, [zone.width, zone.depth, zone.position_x, zone.position_y, zone.rack_levels]);
   function changeDraft(field: GeometryInputField, raw: string) {
     dirtyFields.current.add(field);
+    setOverlapError(null);
     setDrafts(current => ({ ...current, [field]: raw }));
+  }
+  /** 05.4: a typed value may not create or enlarge an overlap. Nothing is sent; the field says what is in the way. */
+  function refusesOverlap(field: GeometryInputField, payload: Partial<Record<GeometryInputField, number>>): boolean {
+    const saved = Object.fromEntries((['position_x', 'position_y', 'width', 'depth'] as const)
+      .map(key => [key, accepted.current[key] !== undefined ? accepted.current[key] : zone[key]]));
+    const codes = worsenedOverlapCodes({ ...zone, ...saved }, { ...zone, ...saved, ...payload }, floorZones);
+    setOverlapError(codes.length ? { field, message: `Overlaps ${codes.slice(0, 3).join(', ')}${codes.length > 3 ? ` and ${codes.length - 3} more` : ''}. Choose a free space.` } : null);
+    return codes.length > 0;
   }
   async function submit(payload: Partial<Record<GeometryInputField, number | null>>) {
     if (!onUpdateZone || busy.current) return;
@@ -999,9 +1184,10 @@ function RackInspector({ zone, childPositions, allZones, allowChildPositionConfi
       if (x.error || y.error) return;
       const px = x.value ?? (accepted.current.position_x !== undefined ? accepted.current.position_x : zone.position_x);
       const py = y.value ?? (accepted.current.position_y !== undefined ? accepted.current.position_y : zone.position_y);
-      if (px == null || py == null) { setSaveError('Set both X and Y, or use Clear position.'); return; }
-      await submit({ position_x: Number(px), position_y: Number(py) });
-    } else await submit({ [field]: parsed.value });
+      if (px == null || py == null) { setSaveError('Set both X and Y, or use Remove from floor.'); return; }
+      const position = { position_x: Number(px), position_y: Number(py) };
+      if (!refusesOverlap(field, position)) await submit(position);
+    } else if (field === 'rack_levels' || !refusesOverlap(field, { [field]: parsed.value })) await submit({ [field]: parsed.value });
   }
   // Location lifecycle — owned by the Edit layout Inspector (the retired
   // Setup list toggled directly, without confirmation). Same patch contract.
@@ -1013,168 +1199,79 @@ function RackInspector({ zone, childPositions, allZones, allowChildPositionConfi
     finally { setSaving(false); }
   }
 
-  async function handleDelete() {
-    if (!onDeleteZone || saving) return;
-    setDeleteOpen(true);
-  }
-
-  async function confirmDelete() {
-    if (!onDeleteZone || saving) return;
-    setDeleteOpen(false);
-    await onDeleteZone(zone.location_code);
-    onClose();
-  }
-
-  // Duplicate: opens a Dialog so the user can set a unique code before creation.
-  // location_code is the PK and immutable post-creation — must be set here.
-  const [duplicateOpen, setDuplicateOpen]   = useState(false);
-  const [duplicateCode, setDuplicateCode]   = useState('');
-  const [duplicating, setDuplicating]       = useState(false);
-  const [duplicateError, setDuplicateError] = useState<string | null>(null);
-
-  function openDuplicate() {
-    if (saving) return;
-    setDuplicateCode(`${zone.location_code}-COPY`);
-    setDuplicateError(null);
-    setDuplicateOpen(true);
-  }
-
-  async function confirmDuplicate() {
-    if (!onCreateZone || !duplicateCode.trim() || saving) return;
-    setDuplicating(true);
-    setDuplicateError(null);
-    try {
-      await onCreateZone({
-        location_code: duplicateCode.trim().toUpperCase(),
-        type: zone.type as WarehouseLocationType,
-        zone_type: zone.zone_type ?? undefined,
-        position_x: Number((Number(zone.position_x ?? 0) + 1.1).toFixed(3)),
-        position_y: parseFloat(String(zone.position_y ?? 0)),
-        width: parseFloat(String(zone.width ?? componentFootprint.width)),
-        depth: parseFloat(String(zone.depth ?? 0.5)),
-        rack_levels: zone.rack_levels ?? undefined,
-      });
-      setDuplicateOpen(false);
-    } catch {
-      setDuplicateError('Code already exists or is invalid.');
-    } finally {
-      setDuplicating(false);
-    }
-  }
-
   return (
     <Box sx={{ width: '100%', minWidth: 0, bgcolor: 'var(--bg)', display: 'flex', flexDirection: 'column' }}>
       <Box sx={{ position: 'sticky', top: 0, zIndex: 1, bgcolor: 'var(--bg)', px: 1.5, py: 1, flexShrink: 0, borderBottom: '1px solid var(--rule)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Box sx={{ minWidth: 0 }}>
-          <Typography sx={{ fontSize: 8, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>
-            {zone.type} · {roleLabel}
-          </Typography>
-          <Typography sx={{ mt: 0.2, fontFamily: 'monospace', fontSize: 12, fontWeight: 700, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {zone.location_code}
-          </Typography>
+        <Box sx={{ minWidth: 0, flex: 1, display: 'flex', alignItems: 'center', gap: 1.25 }}>
+          <Box sx={{ display: 'flex', flexShrink: 0, color: componentInk(zoneChannel(zone)) }}><Icon size={18} strokeWidth={1.75} aria-hidden /></Box>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography sx={{ fontFamily: 'monospace', fontSize: 14, fontWeight: 700, lineHeight: 1.3, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {zone.location_code}
+            </Typography>
+            <Typography sx={{ fontSize: 11, color: 'var(--ink-3)' }}>
+              {roleLabel}{zone.parent_location_code && parent?.type !== 'warehouse' && <> · <span>In {zone.parent_location_code}</span></>}
+            </Typography>
+          </Box>
         </Box>
-        <IconButton size="small" title="Close inspector" disabled={saving} onClick={onClose} sx={{ color: 'var(--ink-4)' }}>
-          <X size={13} />
-        </IconButton>
+        <Box sx={{ display: 'flex', flexShrink: 0 }}>
+          {collapseButton}
+          <IconButton size="small" title="Close inspector" disabled={saving} onClick={onClose} sx={{ width: 26, height: 26, color: 'var(--ink-3)' }}>
+            <X size={13} />
+          </IconButton>
+        </Box>
       </Box>
-      <Box data-testid="zone-inspector-content" sx={{ p: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
-            <Typography sx={{ mr: 0.25, fontSize: 8, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>Role</Typography>
-            <Chip label={roleLabel} size="small" sx={{ fontSize: 10, height: 20, bgcolor: zone.zone_type ? ZONE_COLORS[zone.zone_type] : 'transparent', color: zoneColor, border: `1px solid ${zoneColor}` }} />
-            <Chip label={zone.type} size="small" sx={{ fontSize: 10, height: 20 }} />
-        </Box>
+      {guidance}
+      <Box data-testid="zone-inspector-content" sx={{ p: 1.5, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         {/* The warehouse root is passive — never a lifecycle target. */}
         {zone.type !== 'warehouse' && (
-          <Box data-testid="zone-lifecycle-row" sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-            <Typography sx={{ mr: 0.25, fontSize: 8, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>Status</Typography>
-            <Box sx={{ width: 6, height: 6, borderRadius: '50%', flexShrink: 0, bgcolor: isActive ? 'var(--accent)' : 'transparent', border: isActive ? 'none' : '1px solid var(--ink-4)' }} />
-            <Typography sx={{ fontSize: 11, fontWeight: isActive ? 600 : 500, color: isActive ? 'var(--ink)' : 'var(--ink-4)' }}>
+          <Box data-testid="zone-lifecycle-row" sx={{ display: 'flex', alignItems: 'center', gap: 0.875 }}>
+            <Box sx={{ width: 8, height: 8, boxSizing: 'border-box', borderRadius: '50%', flexShrink: 0, bgcolor: isActive ? 'var(--good-ink)' : 'transparent', border: isActive ? 'none' : '1.5px solid var(--ink-3)' }} />
+            <Typography sx={{ fontSize: 12, fontWeight: 600, color: isActive ? 'var(--ink)' : 'var(--ink-3)' }}>
               {isActive ? 'Active' : 'Inactive'}
             </Typography>
-            <Button
-              size="small"
-              variant="outlined"
-              disabled={saving || !onUpdateZone}
-              onClick={() => void toggleActive()}
-              sx={{ ml: 'auto', height: 22, minWidth: 0, px: 1, fontSize: 10, textTransform: 'none', color: 'var(--ink-3)', borderColor: 'var(--rule)', '&:hover': { borderColor: 'var(--accent)', color: 'var(--accent-text)' } }}
-            >
-              {isActive ? 'Deactivate' : 'Activate'}
-            </Button>
           </Box>
         )}
         <Box>
-          <Typography sx={{ fontSize: 8, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)', mb: 0.5 }}>Geometry</Typography>
+          <Box sx={{ mb: 0.75, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Typography sx={SECTION_SX}>Size &amp; position</Typography>
+            {onRotate && zone.type !== 'warehouse' && zone.position_x != null && (
+              <Button size="small" variant="outlined" disableRipple startIcon={<RotateCw size={12} />} title="Turn a quarter around the centre" onClick={() => { if (!saving) onRotate(); }}
+                sx={{ ...ACTION_BUTTON_SX, minHeight: 26 }}>Rotate 90°</Button>
+            )}
+          </Box>
           {([
             { testId: 'geometry-size-row', fields: [
-              { label: 'Width', field: 'width' as const, value: drafts.width },
-              { label: 'Depth', field: 'depth' as const, value: drafts.depth },
+              { label: 'Width', short: 'Width', field: 'width' as const, value: drafts.width },
+              { label: 'Depth', short: 'Depth', field: 'depth' as const, value: drafts.depth },
             ] },
             { testId: 'geometry-position-row', fields: [
-              { label: 'Position X', field: 'position_x' as const, value: drafts.position_x },
-              { label: 'Position Y', field: 'position_y' as const, value: drafts.position_y },
+              { label: 'Position X', short: 'X', field: 'position_x' as const, value: drafts.position_x },
+              { label: 'Position Y', short: 'Y', field: 'position_y' as const, value: drafts.position_y },
             ] },
           ]).map((row) => (
-            <Box key={row.testId} data-testid={row.testId} sx={{ ...FIELD_GRID_SX, gap: 0.75, mb: 0.75 }}>
-              {row.fields.map(({ label, field, value }) => (
-                <TextField key={field} size="small" label={label} value={value} onChange={(e) => changeDraft(field, e.target.value)}
+            <Box key={row.testId} data-testid={row.testId} sx={{ ...FIELD_GRID_SX, gap: 0.75, '& + &': { mt: 0.75 } }}>
+              {row.fields.map(({ label, short, field, value }) => (
+                <TextField key={field} size="small" value={value} onChange={(e) => changeDraft(field, e.target.value)}
                   error={!!errors[field]} helperText={errors[field]}
                   onBlur={() => blurField(field, value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void commitField(field, value); } }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') { e.preventDefault(); void commitField(field, value); }
+                    if (e.key === 'Escape') { e.stopPropagation(); resetDraft(); }
+                  }}
                   disabled={saving}
-                  sx={FIELD_SX}
-                  InputLabelProps={{ shrink: true }}
-                  inputProps={{ 'aria-label': label, style: { fontFamily: 'monospace', fontSize: 11, padding: '6px 8px' } }}
-                  InputProps={{ endAdornment: <InputAdornment position="end"><Typography sx={{ fontSize: 9, color: 'var(--ink-4)' }}>m</Typography></InputAdornment> }} />
+                  sx={INLINE_FIELD_SX}
+                  inputProps={{ 'aria-label': label, style: INLINE_INPUT }}
+                  InputProps={{ startAdornment: <Box component="span" aria-hidden sx={{ mr: 0.75, fontSize: 11, color: 'var(--ink-3)' }}>{short}</Box>,
+                    endAdornment: <Box component="span" aria-hidden sx={{ ml: 0.5, fontSize: 11, color: 'var(--ink-3)' }}>m</Box> }} />
               ))}
             </Box>
           ))}
-          <Typography sx={{ fontSize: 10, color: 'var(--ink-3)' }}>
-            Visual levels only. Add shelf/bin positions separately to give them individual location codes.
-          </Typography>
-          <Box data-testid="geometry-levels-row" sx={FIELD_GRID_SX}>
-            <TextField size="small" type="number" label="Levels"
-              value={drafts.rack_levels}
-              disabled={saving} error={!!errors.rack_levels} helperText={errors.rack_levels}
-              sx={FIELD_SX} InputLabelProps={{ shrink: true }}
-              onChange={event => changeDraft('rack_levels', event.target.value)}
-              onBlur={() => blurField('rack_levels', drafts.rack_levels)}
-              onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void commitField('rack_levels', drafts.rack_levels); } }}
-              inputProps={{ 'aria-label': 'Levels', style: { fontFamily: 'monospace', fontSize: 11, padding: '6px 8px' } }} />
-            <Box sx={{ minHeight: 32, px: 1, border: '1px solid var(--rule)', borderRadius: 1, display: 'flex', alignItems: 'center', gap: 0.5 }}>
-              <RotateCw size={11} color="var(--ink-4)" />
-              <Box>
-                <Typography sx={{ fontSize: 8, color: 'var(--ink-4)', lineHeight: 1 }}>Orientation</Typography>
-                <Typography sx={{ mt: 0.25, fontSize: 11, color: 'var(--ink-3)', lineHeight: 1 }}>{zone.orientation ?? 0}°</Typography>
-              </Box>
-            </Box>
-          </Box>
         </Box>
 
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-          <Button size="small" disabled={saving} onClick={() => void submit({ width: null })}>Clear width</Button>
-          <Button size="small" disabled={saving} onClick={() => void submit({ depth: null })}>Clear depth</Button>
-          <Button size="small" disabled={saving} onClick={() => void submit({ position_x: null, position_y: null })}>Clear position</Button>
-          <Button size="small" disabled={saving} onClick={() => void submit({ rack_levels: null })}>Clear levels</Button>
-          <Button size="small"
-            // Retain field focus until click so discarding cannot trigger blur autosave.
-            onMouseDown={event => event.preventDefault()}
-            onClick={resetDraft}>Reset draft</Button>
-        </Box>
         {saveError && <Typography role="alert" sx={{ fontSize: 11, color: 'error.main' }}>{saveError}</Typography>}
         {(zone.zone_type === 'ship' || zone.zone_type === 'receive') && (
           <Box>
-            <Typography
-              sx={{
-                fontSize: 9,
-                fontWeight: 600,
-                letterSpacing: '0.08em',
-                textTransform: 'uppercase',
-                color: 'var(--ink-4)',
-                mb: 0.5,
-              }}
-            >
-              Dock opening
-            </Typography>
+            <Typography sx={{ ...SECTION_SX, mb: 0.75 }}>Dock opening</Typography>
 
             <TextField
               select
@@ -1203,11 +1300,20 @@ function RackInspector({ zone, childPositions, allZones, allowChildPositionConfi
             </TextField>
           </Box>
         )}
-        {/* Final acceptance B: offered for storage only; existing levels on a
-            station stay visible (preserved), without new assignment. */}
-        {(zone.type === 'shelf' || zone.type === 'bin') && zone.rack_levels != null
-          && (rackLevelAssignmentOffered(zone) || (rackLevelIndex(allZones).get(zone.location_code)?.length ?? 0) > 0) && (
-          <RackLevelPositions key={`levels-${zone.location_code}`} rack={zone} allZones={allZones}
+        {/* Final acceptance B: offered for storage only; existing shelves on a
+            station stay visible (preserved), without a new one. */}
+        {(showLevels || shelvesListed) && (
+          <RackLevelPositions key={`levels-${zone.location_code}`} rack={zone} allZones={allZones} listed={shelvesListed}
+            countField={showLevels && <TextField size="small" type="number" value={drafts.rack_levels}
+              disabled={saving} error={!!errors.rack_levels} helperText={errors.rack_levels}
+              sx={{ ...INLINE_FIELD_SX, width: errors.rack_levels ? 150 : 72, flexShrink: 0 }}
+              onChange={event => changeDraft('rack_levels', event.target.value)}
+              onBlur={() => blurField('rack_levels', drafts.rack_levels)}
+              onKeyDown={event => {
+                if (event.key === 'Enter') { event.preventDefault(); void commitField('rack_levels', drafts.rack_levels); }
+                if (event.key === 'Escape') { event.stopPropagation(); resetDraft(); }
+              }}
+              inputProps={{ 'aria-label': 'Number of shelves', min: 1, max: 20, style: { ...INLINE_INPUT, textAlign: 'left' } }} />}
             enabled={allowRackLevelAssignment && rackLevelAssignmentOffered(zone) && zone.active && !saving}
             onCreateZone={onCreateZone} onPrintBarcode={saving ? undefined : onPrintBarcode} />
         )}
@@ -1216,119 +1322,24 @@ function RackInspector({ zone, childPositions, allZones, allowChildPositionConfi
             enabled={allowChildPositionConfiguration && zone.active && !saving}
             onCreateZone={onCreateZone} onPrintBarcode={saving ? undefined : onPrintBarcode} />
         )}
-        {(zone.barcode || zone.parent_location_code) && (
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.35, p: 0.75, bgcolor: 'var(--bg-2)', borderRadius: 1, border: '1px solid var(--rule)' }}>
-            {zone.barcode && <Typography sx={{ fontFamily: 'monospace', fontSize: 9, color: 'var(--ink-3)' }}>Barcode: {zone.barcode}</Typography>}
-            {zone.parent_location_code && <Typography sx={{ fontFamily: 'monospace', fontSize: 9, color: 'var(--ink-3)' }}>Parent: {zone.parent_location_code}</Typography>}
-          </Box>
-        )}
+        {zone.barcode && <Typography sx={{ fontSize: 11, color: 'var(--ink-3)', overflowWrap: 'anywhere' }}>Barcode: {zone.barcode}</Typography>}
 
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, pt: 0.15 }}>
-          <Box
-            title="Duplicate zone"
-            role="button"
-            onClick={openDuplicate}
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 0.5,
-              py: 0.65,
-              borderRadius: 1,
-              border: '1px solid var(--rule)',
-              fontSize: 10,
-              fontWeight: 500,
-              color: 'var(--ink-3)',
-              cursor: 'pointer',
-              '&:hover': { borderColor: 'var(--accent)', color: 'var(--accent-text)' },
-              transition: 'all 0.15s',
-            }}
-          >
-            <Copy size={11} /> Duplicate
-          </Box>
-
-          {zone.type !== 'warehouse' && (
-            <Box
-              onClick={() => { if (!saving) onPrintBarcode?.(zone.location_code); }}
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 0.5,
-                py: 0.65,
-                borderRadius: '6px',
-                bgcolor: 'var(--accent)',
-                color: 'var(--accent-ink)',
-                fontSize: 10,
-                fontWeight: 600,
-                cursor: 'pointer',
-                '&:hover': { opacity: 0.9 },
-                transition: 'opacity 0.15s',
-              }}
-            >
-              <Tag size={11} /> Print location label
-            </Box>
+        <Box role="group" aria-label="Location actions" sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 0.75, pt: 1.5, borderTop: '1px solid var(--rule)' }}>
+          {onDuplicate && <Button size="small" variant="outlined" disableRipple title="Multiply location" startIcon={<Copy size={13} />} onClick={() => { if (!saving) onDuplicate(); }} sx={ACTION_BUTTON_SX}>Multiply</Button>}
+          {zone.type !== 'warehouse' && <>
+            <Button size="small" variant="outlined" disableRipple startIcon={<Tag size={13} />} disabled={!onPrintBarcode} onClick={() => { if (!saving) onPrintBarcode?.(zone.location_code); }} sx={ACTION_BUTTON_SX}>Print label</Button>
+            <Button size="small" variant="outlined" disableRipple startIcon={<Power size={13} />} disabled={saving || !onUpdateZone} onClick={() => void toggleActive()} sx={ACTION_BUTTON_SX}>{isActive ? 'Deactivate' : 'Activate'}</Button>
+          </>}
+          {onUpdateZone && zone.type !== 'warehouse' && zone.position_x != null && (
+            <Button size="small" variant="outlined" disableRipple startIcon={<MapPinOff size={13} />} disabled={saving} onClick={() => void submit({ position_x: null, position_y: null })}
+              title="The location itself stays. You can place it again from the palette." sx={ACTION_BUTTON_SX}>Remove from floor</Button>
           )}
-
-          <Box
-            onClick={handleDelete}
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 0.5,
-              py: 0.65,
-              borderRadius: 1,
-              border: '1px solid var(--rule)',
-              fontSize: 10,
-              fontWeight: 500,
-              color: 'var(--ink-3)',
-              cursor: 'pointer',
-              '&:hover': {
-                borderColor: 'rgba(239,68,68,0.6)',
-                color: 'rgba(239,68,68,0.9)',
-              },
-              transition: 'all 0.15s',
-            }}
-          >
-            <Trash2 size={11} /> Delete
-          </Box>
+        </Box>
+        <Box sx={{ pt: 1, borderTop: '1px solid var(--rule)' }}>
+          <Button size="small" fullWidth disableRipple startIcon={<Trash2 size={13} />} onClick={() => { if (!saving) onRequestDelete?.(); }}
+            sx={{ ...ACTION_BUTTON_SX, color: 'var(--critical-text)', border: '1px solid transparent', '&:hover': { borderColor: 'var(--critical-text)', bgcolor: 'transparent' } }}>Delete location</Button>
         </Box>
       </Box>
-      {/* Duplicate — user sets a unique code before creation; location_code is immutable PK post-create */}
-      <Dialog open={duplicateOpen} onClose={() => setDuplicateOpen(false)}>
-        <DialogTitle sx={{ fontSize: 14 }}>Duplicate <strong>{zone.location_code}</strong></DialogTitle>
-        <Box sx={{ px: 3, pb: 1 }}>
-          <TextField
-            autoFocus
-            size="small"
-            label="New name"
-            value={duplicateCode}
-            onChange={e => { setDuplicateCode(e.target.value.toUpperCase()); setDuplicateError(null); }}
-            onKeyDown={e => { if (e.key === 'Enter') confirmDuplicate(); }}
-            error={!!duplicateError}
-            helperText={duplicateError ?? ' '}
-            inputProps={{ style: { fontFamily: 'monospace' } }}
-            fullWidth
-          />
-        </Box>
-        <DialogActions>
-          <Button size="small" onClick={() => setDuplicateOpen(false)}>Cancel</Button>
-          <Button size="small" variant="contained" onClick={confirmDuplicate} disabled={duplicating || !duplicateCode.trim()}>
-            {duplicating ? 'Creating…' : 'Duplicate'}
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      <DecisionConfirmationModal
-        open={deleteOpen}
-        onClose={() => setDeleteOpen(false)}
-        onConfirm={confirmDelete}
-        title={<>Delete <strong>{zone.location_code}</strong>?</>}
-        description="This component will be removed. This action cannot be undone."
-        confirmLabel="Delete"
-        tone="destructive"
-      />
     </Box>
   );
 }
@@ -1351,12 +1362,12 @@ function Ruler({ length, horizontal, scale, offset: off, zoom }: {
         return horizontal ? (
           <g key={i} transform={`translate(${pos},0)`}>
             <line x1="0" y1={RULER_SIZE - 6} x2="0" y2={RULER_SIZE} stroke="var(--rule)" strokeWidth="1" />
-            <text x="3" y={RULER_SIZE - 8} fontSize="8" fill="var(--ink-4)" fontFamily="monospace">{label}</text>
+            <text x="3" y={RULER_SIZE - 9} fontSize="11" fill="var(--ink-3)">{label}</text>
           </g>
         ) : (
           <g key={i} transform={`translate(0,${pos})`}>
             <line x1={RULER_SIZE - 6} y1="0" x2={RULER_SIZE} y2="0" stroke="var(--rule)" strokeWidth="1" />
-            <text x="2" y="8" fontSize="8" fill="var(--ink-4)" fontFamily="monospace" transform={`rotate(-90,2,8)`}>{label}</text>
+            <text x="2" y="13" fontSize="11" fill="var(--ink-3)">{label}</text>
           </g>
         );
       })}
@@ -1368,6 +1379,84 @@ function Ruler({ length, horizontal, scale, offset: off, zoom }: {
 }
 
 // ── CanvasEditor ──────────────────────────────────────────────────────────────
+type PlanLocationActions = {
+  press: (e: React.MouseEvent, zone: WarehouseZone) => void;
+  point: (code: string | null) => void;
+  leave: () => void;
+  key: (e: React.KeyboardEvent, zone: WarehouseZone) => void;
+  resize: (e: React.MouseEvent, zone: WarehouseZone, edge: ResizeState['edge']) => void;
+};
+type PlanLocationProps = {
+  zone: WarehouseZone;
+  /** The rectangle as drawn, in pixels of the plan. */
+  px: number; py: number; pw: number; ph: number;
+  flow: ReturnType<typeof nearestSide>;
+  place: PlanName | undefined;
+  coded: boolean; issue: boolean; saving: boolean; isSelected: boolean; resizable: boolean; isDragging: boolean;
+  mode: CanvasMode;
+  actions: { readonly current: PlanLocationActions | null };
+};
+const samePlace = (a: PlanName | undefined, b: PlanName | undefined) => a === b || !!a && !!b
+  && a.x === b.x && a.y === b.y && a.anchor === b.anchor && a.inside === b.inside && a.turned === b.turned && a.size === b.size;
+const HANDLE = 8;
+
+/** One location on the 2D plan. MAP-PERF-03: drawn again only when something about it changes, not on every step of a gesture elsewhere. */
+const PlanLocation = memo(function PlanLocation({ zone, px, py, pw, ph, flow, place, coded, issue, saving, isSelected, resizable, isDragging, mode, actions }: PlanLocationProps) {
+  const isWarehouse = zone.type === 'warehouse';
+  const [focused, setFocused] = useState(false);
+  const nameWidth = zone.type !== 'bin' && place?.inside ? planNameWidth(zone.location_code, place.size) + 8 : 0;
+  // Names share one size, so moving one location can move many names; their shapes stay as they are.
+  const shape = useMemo(() => <PlanShape zone={drawnZone(zone, coded)} w={pw} h={ph} flow={flow} nameWidth={nameWidth} />, [zone, coded, pw, ph, flow, nameWidth]);
+  const isDock = zone.zone_type === 'ship' || zone.zone_type === 'receive';
+  // 09.3: like the map, a station speaks of shelves only when they have codes.
+  const shelfCount = zone.rack_levels != null && (!RACK_LEVEL_EXCLUDED_ZONE_TYPES.has(zone.zone_type ?? '') || coded) ? Number(zone.rack_levels) : 0;
+  const described = [zone.location_code, componentLabel(zone), shelfCount > 0 && `${shelfCount} ${shelfCount === 1 ? 'shelf' : 'shelves'}`,
+    isDock && zone.dock_face == null && 'Opening: Auto', zone.active === false && 'Inactive', issue && 'Check its place on the floor'].filter(Boolean).join(', ');
+  return (
+    <g transform={`translate(${px},${py})`}
+      data-zone-code={zone.location_code}
+      data-zone-type={zone.type}
+      onMouseDown={isWarehouse ? undefined : (e) => actions.current?.press(e, zone)}
+      {...(isWarehouse ? {} : {
+        role: 'button', tabIndex: 0, 'aria-label': described, 'aria-pressed': isSelected,
+        onMouseEnter: () => actions.current?.point(zone.location_code), onMouseLeave: () => actions.current?.point(null),
+        onFocus: () => { setFocused(true); actions.current?.point(zone.location_code); }, onBlur: () => { setFocused(false); actions.current?.leave(); },
+        onKeyDown: (e: React.KeyboardEvent) => actions.current?.key(e, zone),
+      })}
+      style={{ outline: 'none', cursor: isWarehouse ? 'default' : mode === 'pan' ? 'grab' : mode === 'marquee' ? 'default' : isDragging ? 'grabbing' : 'grab', pointerEvents: isWarehouse ? 'none' : undefined }}>
+      <rect x="0" y="0" width={pw} height={ph} fill="transparent" stroke={isWarehouse ? 'var(--plan-area)' : 'none'} strokeWidth={isWarehouse ? 1.2 : 0} />
+      {!isWarehouse && <title>{described}</title>}
+      {/* FP-214: saving and inactive stay apart: inactive is fainter and has a dashed outline. */}
+      <g style={{ pointerEvents: 'none' }} opacity={saving ? 0.6 : zone.active === false ? 0.45 : 1}>
+        {shape}
+      </g>
+      {isSelected && !isWarehouse && (
+        <>
+        <rect x="-1.25" y="-1.25" width={pw + 2.5} height={ph + 2.5} rx="2" fill="none" stroke="var(--accent)" strokeWidth="1.5" style={{ pointerEvents: 'none' }} />
+        <rect x="-3" y="-3" width={pw + 6} height={ph + 6} rx="3" fill="none" stroke="var(--accent-text)" strokeWidth="2" style={{ pointerEvents: 'none' }} />
+        </>
+      )}
+      {/* Only a focused location can show its ring, so only that one has it; the stylesheet still decides whether the focus is visible. */}
+      {focused && !isWarehouse && <rect data-focus-ring="" x="-7" y="-7" width={pw + 14} height={ph + 14} rx="5" fill="none" stroke="var(--ink)" strokeWidth="1.5" strokeDasharray="4 3" style={{ pointerEvents: 'none' }} />}
+      {place && (
+        <text x={place.x} y={place.y} textAnchor={place.anchor} dominantBaseline="central" transform={place.turned ? `rotate(-90 ${place.x} ${place.y})` : undefined}
+          fontSize={place.size} fontFamily="monospace" fontWeight={isSelected ? 700 : 600} fill="var(--ink)"
+          stroke={zone.type === 'bin' && place.inside ? 'var(--plan-top)' : 'var(--map-floor)'} strokeWidth="3" strokeLinejoin="round"
+          style={{ paintOrder: 'stroke', pointerEvents: 'none', userSelect: 'none' }}>
+          {zone.location_code}
+        </text>
+      )}
+      {/* Resize handles — selected zone only */}
+      {resizable && !isWarehouse && ([['e', pw + 3, ph / 2, 'ew-resize'], ['s', pw / 2, ph + 3, 'ns-resize'], ['se', pw + 3, ph + 3, 'nwse-resize']] as const).map(([edge, x, y, cursor]) => (
+        <rect key={edge} x={x - HANDLE / 2} y={y - HANDLE / 2} width={HANDLE} height={HANDLE} rx="2"
+          fill="var(--surface)" stroke="var(--accent-text)" strokeWidth="1.5" style={{ cursor }}
+          onMouseDown={(e) => actions.current?.resize(e, zone, edge)} />
+      ))}
+    </g>
+  );
+}, (before, after) => samePlace(before.place, after.place)
+  && (Object.keys(after) as Array<keyof PlanLocationProps>).every(key => key === 'place' || Object.is(before[key], after[key])));
+
 export function CanvasEditor({ 
   zones: allZones,
   allowChildPositionConfiguration = false,
@@ -1379,9 +1468,13 @@ export function CanvasEditor({
   onDeleteZone,
   onDeleteZones,
   onDuplicateZones,
+  advancedEditing = true,
   onCreateZone,
   onPrintBarcode,
   onViewIn3D,
+  initialSelection,
+  onSelectionChange,
+  firstLocationGuidance,
 }: CanvasEditorProps) {
   // Bins beneath stock racks/shelf frames are identities within the parent,
   // never independent floor objects or candidates for floor placement.
@@ -1390,12 +1483,36 @@ export function CanvasEditor({
   const workspaceRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom]         = useState(1);
   const [offset, setOffset]     = useState({ x: 40, y: 40 });
-  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  // 09.4: a level or position on the map is part of its rack on the floor.
+  const [selected, setSelection] = useState<Set<string>>(() => {
+    let zone = allZones.find(item => item.location_code === initialSelection);
+    for (let hops = 0; zone && hops < allZones.length && !isPlacedSelectable(zone, zones); hops++) {
+      const parent: string | null = zone.parent_location_code;
+      zone = allZones.find(item => item.location_code === parent);
+    }
+    return new Set(zone && isPlacedSelectable(zone, zones) ? [zone.location_code] : []);
+  });
+  // The one way to change the selection, so no gesture can build a group where groups cannot be edited.
+  const setSelected = useCallback((change: Set<string> | ((current: Set<string>) => Set<string>)) => setSelection(current => {
+    const next = typeof change === 'function' ? change(current) : change;
+    return advancedEditing || next.size <= 1 ? next : new Set([...next].slice(-1));
+  }), [advancedEditing]);
+  const reportedSelection = useRef(selected);
+  useEffect(() => {
+    if (reportedSelection.current === selected) return;
+    reportedSelection.current = selected;
+    onSelectionChange?.([...selected]);
+  }, [selected, onSelectionChange]);
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
+  const [firstLocationCode, setFirstLocationCode] = useState<string | null>(null);
+  const [firstLocationSeen, setFirstLocationSeen] = useState(false);
   const [mode, setMode] = useState<CanvasMode>('pointer');
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
   const [floorSettingsOpen, setFloorSettingsOpen] = useState(false);
   const [optimisticCreatedZones, setOptimisticCreatedZones] = useState<WarehouseZone[]>([]);
-  const [bulkDuplicateOpen, setBulkDuplicateOpen] = useState(false);
+  // MAP-02 M02: Multiply belongs to the selection it was opened for; a new selection ends it.
+  const [multiply, setMultiply] = useState<{ selection: string; form: MultiplyForm; saveError: string | null } | null>(null);
+  const multiplySubmitting = useRef(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkActionPending, setBulkActionPending] = useState(false);
   const [flipped, setFlipped]   = useState(false); // angle preset: standard vs mirrored
@@ -1405,8 +1522,18 @@ export function CanvasEditor({
   const [placedCoords, setPlacedCoords] = useState<Record<string, { x: number; y: number }>>({});
   const [pendingWrites, setPendingWrites] = useState(0);
   const [draftBlocked, setDraftBlocked] = useState(false);
-  const [gestureError, setGestureError] = useState<string | null>(null);
-  useEffect(() => { onEditingBlockedChange?.(pendingWrites > 0 || draftBlocked); }, [pendingWrites, draftBlocked, onEditingBlockedChange]);
+  const [gestureError, setGestureErrorState] = useState<{ text: string; id: number } | null>(null);
+  /** Every refusal is a new message, also with the same words (13.4). */
+  const setGestureError = (text: string | null) => setGestureErrorState(last => text ? { text, id: (last?.id ?? 0) + 1 } : null);
+  const [precision, setPrecision] = useState<PrecisionSettings>(DEFAULT_PRECISION);
+  const precisionRef = useRef(precision);
+  precisionRef.current = precision;
+  // 01.2: arrow keys that are not saved yet, with the positions they started from.
+  const nudgeRef = useRef<{ starts: Moves; timer: number } | null>(null);
+  const [nudging, setNudging] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const deleteOpener = useRef<Element | null>(null);
+  useEffect(() => { onEditingBlockedChange?.(pendingWrites > 0 || draftBlocked || nudging); }, [pendingWrites, draftBlocked, nudging, onEditingBlockedChange]);
   const [lastSaved, setLastSaved] = useState<Date | null>(null);
   const dragRef   = useRef<DragState | null>(null);
   const panRef    = useRef<PanState | null>(null);
@@ -1415,6 +1542,7 @@ export function CanvasEditor({
   const automaticViewportRef = useRef(true);
   const measuredViewportRef = useRef({ w: 0, h: 0 });
   const savingRef = useRef<Set<string>>(new Set());
+  const locationActions = useRef<PlanLocationActions | null>(null);
   const latestZones = useRef(allZones);
   latestZones.current = allZones;
   const onUpdateZone = useMemo(() => persistZone ? async (code: string, payload: Parameters<NonNullable<CanvasEditorProps['onUpdateZone']>>[1]) => {
@@ -1478,7 +1606,7 @@ export function CanvasEditor({
   // GH-1176: a fresh root (null x/y, valid size) renders as the boundary at the
   // implicit origin. Render projection only — nothing here is persisted, and
   // the root stays non-selectable/non-draggable via isSelectableZone.
-  const positionedZones = [
+  const positionedZones = useMemo(() => [
     ...zones.map(projectWarehouseRoot).filter(z => z.position_x != null && z.position_y != null),
     ...zones.filter(z => z.position_x == null && placedCoords[z.location_code] != null).map(z => ({
       ...z,
@@ -1488,7 +1616,7 @@ export function CanvasEditor({
     ...optimisticCreatedZones.filter(
       (optimisticZone) => !zones.some((zone) => zone.location_code === optimisticZone.location_code),
     ),
-  ];
+  ], [zones, placedCoords, optimisticCreatedZones]);
   useEffect(() => {
     setOptimisticCreatedZones((current) => current.filter(
       (optimisticZone) => !zones.some((zone) => zone.location_code === optimisticZone.location_code),
@@ -1514,9 +1642,22 @@ export function CanvasEditor({
   zoomRef.current            = zoom;
   offsetRef.current          = offset;
   selectedRef.current        = selected;
+  /** Locations as drawn: saved geometry plus moves and sizes still being saved. */
+  const floorZones = useMemo(() => positionedZones.map(zone => {
+    const position = localPositions[zone.location_code];
+    const size = localSizes[zone.location_code];
+    return !position && !size ? zone : { ...zone,
+      position_x: position?.x ?? zone.position_x, position_y: position?.y ?? zone.position_y,
+      width: size?.w ?? zone.width, depth: size?.h ?? zone.depth };
+  }), [positionedZones, localPositions, localSizes]);
+  /** The location under the pointer or with keyboard focus: its name shows even where it does not fit. */
+  const [pointed, setPointed] = useState<string | null>(null);
   const unpositionedCount = zones.filter(z => z.type !== 'warehouse' && z.position_x == null && !placedCoords[z.location_code]).length;
   const selectedZones = positionedZones.filter((zone) => selected.has(zone.location_code) && isSelectableZone(zone));
   const selectedZone = selectedZones.length === 1 ? selectedZones[0] : null;
+  const selectionKey = JSON.stringify([...selected].sort());
+  const multiplying = multiply?.selection === selectionKey ? multiply : null;
+  useEffect(() => { setMultiply(current => current?.selection === selectionKey ? current : null); }, [selectionKey]);
 
   const warehouseRoots = zones.filter((zone) => zone.type === 'warehouse');
   const warehouseRoot = warehouseRoots.length === 1 ? warehouseRoots[0] : null;
@@ -1548,7 +1689,15 @@ export function CanvasEditor({
   // Per-instance only — a refresh before bounds are set may show it again.
   const [dismissedGuidancePhase, setDismissedGuidancePhase] = useState<'boundary' | 'stock' | null>(null);
   const [floorSettingsAnchorEl, setFloorSettingsAnchorEl] = useState<HTMLButtonElement | null>(null);
-  const [stockLocationAnchorEl, setStockLocationAnchorEl] = useState<HTMLDivElement | null>(null);
+  const [stockLocationAnchorEl, setAttachedStockLocation] = useState<HTMLDivElement | null>(null);
+  // MAP-PERF-03: the row reports itself as gone and back on every render of the palette. It lives as long as the editor,
+  // so only a different row counts; passing on every report would render the whole editor twice.
+  const attachedStockLocation = useRef<HTMLDivElement | null>(null);
+  const setStockLocationAnchorEl = useCallback((node: HTMLDivElement | null) => {
+    if (!node || node === attachedStockLocation.current) return;
+    attachedStockLocation.current = node;
+    setAttachedStockLocation(node);
+  }, []);
 
   const showBoundaryGuidance =
     warehouseRoot != null &&
@@ -1569,12 +1718,18 @@ export function CanvasEditor({
     // Standalone canvas consumers retain their existing layout-only guidance.
     (minimumMappingReady === undefined ? !hasStockLocation : minimumMappingReady === false);
 
+  // 11.4: setup moves on only when a save is settled, not on its optimistic preview.
+  const settledGuidancePhase = useRef<'boundary' | 'stock' | null>(null);
   const guidancePhase: 'boundary' | 'stock' | null =
-    showBoundaryGuidance
-      ? 'boundary'
-      : showStockGuidance
-        ? 'stock'
-        : null;
+    pendingWrites > 0
+      ? settledGuidancePhase.current
+      : showBoundaryGuidance
+        ? 'boundary'
+        : showStockGuidance
+          ? 'stock'
+          : null;
+  settledGuidancePhase.current = guidancePhase;
+  const stockSpotlightOpen = guidancePhase === 'stock' && dismissedGuidancePhase !== 'stock';
 
   // GH-1341 UX-14: a coach mark must never cover the create popover it points to.
   const guidanceAnchorEl =
@@ -1599,6 +1754,8 @@ export function CanvasEditor({
       viewportRoot,
       rect?.width ?? 0,
       rect?.height ?? 0,
+      // 08.2d: opening the inspector must not cover the fitted floor.
+      (rect?.width ?? 0) >= INSPECTOR_ROOM_MIN_CANVAS ? INSPECTOR_WIDTH + PANEL_GAP * 2 : 0,
     );
     if (!viewport) return false;
     zoomRef.current = viewport.zoom; offsetRef.current = viewport.offset;
@@ -1653,12 +1810,52 @@ export function CanvasEditor({
     setZoom(viewport.zoom); setOffset(viewport.offset);
   }
 
+  /** 01.6: the point under the pointer stays where it is. */
+  function zoomAtPointer(event: WheelEvent) {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    automaticViewportRef.current = false;
+    const floor = floorBoundsRef.current, from = zoomRef.current;
+    const factor = Math.min(1.25, Math.max(0.8, Math.exp(-(event.deltaY || event.deltaX) * 0.01)));
+    const viewport = zoomViewportAt({ zoom: from, offset: offsetRef.current }, Math.min(MAX_ZOOM, Math.max(Math.min(MIN_ZOOM, from), from * factor)),
+      { x: event.clientX - rect.left, y: event.clientY - rect.top }, { w: rect.width, h: rect.height },
+      { minX: floor.x * SCALE, maxX: (floor.x + floor.width) * SCALE, minY: floor.y * SCALE, maxY: (floor.y + floor.depth) * SCALE }, 100);
+    zoomRef.current = viewport.zoom; offsetRef.current = viewport.offset;
+    setZoom(viewport.zoom); setOffset(viewport.offset);
+  }
+
   const toSvg = useCallback((metres: number) => metres * SCALE * zoom, [zoom]);
 
+  // 05.2: Add and Place keep the wanted position when it is free and
+  // otherwise use the nearest free space inside the floor.
+  function findFreePosition(item: { type: WarehouseLocationType; w: number; d: number }, wanted: { x: number; y: number }, code?: string) {
+    return nearestFreePosition(item, wanted, floorZones.filter(zone => zone.location_code !== code), hasUsableWarehouseBounds(viewportRoot) ? floorBounds : null);
+  }
+  const defaultPosition = () => ({
+    x: snapV(Math.max(0, (-offset.x + 200) / (SCALE * zoom))),
+    y: snapV(Math.max(0, (-offset.y + 150) / (SCALE * zoom))),
+  });
+
+  async function placeZone(zone: WarehouseZone) {
+    if (draftBlocked || pendingWrites > 0) return;
+    const code = zone.location_code;
+    const position = findFreePosition({ type: zone.type, w: Number(zone.width ?? componentFootprint.width), d: Number(zone.depth ?? componentFootprint.depth) }, defaultPosition(), code);
+    setGestureError(position ? null : noRoomMessage(code));
+    if (!position) return;
+    setPlacedCoords(prev => ({ ...prev, [code]: position }));
+    try { await onUpdateZone?.(code, { position_x: position.x, position_y: position.y }); }
+    catch (failure) {
+      setPlacedCoords(prev => { const next = { ...prev }; delete next[code]; return next; });
+      setGestureError(geometryErrorMessage(failure));
+    }
+  }
+
   async function createPaletteComponent(item: FloorPlanningComponentDefinition, locationCode: string) {
+    if (floorSettingsOpen && draftBlocked) throw new EditorNotice('Save or revert the floor size first.');
     if (!onCreateZone || draftBlocked || pendingWrites > 0) return;
-    const x = snapV(Math.max(0, (-offset.x + 200) / (SCALE * zoom)));
-    const y = snapV(Math.max(0, (-offset.y + 150) / (SCALE * zoom)));
+    const position = findFreePosition({ type: item.type, w: item.defaultW, d: item.defaultD }, defaultPosition());
+    if (!position) throw new EditorNotice(noRoomMessage(item.label));
+    const { x, y } = position;
     await onCreateZone({
       location_code: locationCode,
       type: item.type,
@@ -1688,15 +1885,22 @@ export function CanvasEditor({
     };
     setOptimisticCreatedZones((current) => [...current, createdZone]);
     setFloorSettingsOpen(false);
+    // 11.14, 11.15: only the shop's very first stock location; an inactive one counts as well.
+    if (item.id === 'pick' && ![...allZones, ...optimisticCreatedZones].some(zone => zone.type === 'bin' && (zone.zone_type === 'pick' || zone.zone_type === 'storage'))) {
+      setFirstLocationCode(locationCode);
+      setInspectorCollapsed(false);
+    }
     setSelected(selectableCodes([locationCode], [...positionedZones, createdZone]));
   }
 
   /**
    * Clamp position so zone (code, w, h) doesn't overlap any other zone.
    * warehouse-type zones are frames — excluded from collision.
-   * Snaps dragged zone to the nearest non-overlapping edge of each blocker.
+   * Snaps dragged zone to the nearest non-overlapping edge of each blocker. A
+   * blocker that stood beside it at the start (`from`) stops it on that side,
+   * instead of sending it around.
    */
-  function clampPosition(code: string, x: number, y: number, w: number, h: number): { x: number; y: number } {
+  function clampPosition(code: string, x: number, y: number, w: number, h: number, from?: { x: number; y: number }): { x: number; y: number } {
     // Frame zones (warehouse/lane/shelf) move freely — only bins are collision-clamped
     const dragged = positionedZonesRef.current.find(z => z.location_code === code);
     if (dragged && (dragged.type === 'warehouse' || dragged.type === 'lane' || dragged.type === 'shelf')) {
@@ -1725,11 +1929,12 @@ export function CanvasEditor({
         const dRight = Math.abs(cx - snapRight);
         const dUp    = Math.abs(cy - snapUp);
         const dDown  = Math.abs(cy - snapDown);
-        const minD   = Math.min(dLeft, dRight, dUp, dDown);
-        if      (minD === dLeft)  cx = snapV(Math.max(0, snapLeft));
-        else if (minD === dRight) cx = snapV(snapRight);
-        else if (minD === dUp)    cy = snapV(Math.max(0, snapUp));
-        else                      cy = snapV(snapDown);
+        const besideX = from && (from.x + w - TOL <= zx || from.x >= zx + zw - TOL), besideY = from && (from.y + h - TOL <= zy || from.y >= zy + zh - TOL);
+        const minD   = besideX && !besideY ? Math.min(dLeft, dRight) : besideY && !besideX ? Math.min(dUp, dDown) : Math.min(dLeft, dRight, dUp, dDown);
+        if      (minD === dLeft)  cx = toMillimetre(Math.max(0, snapLeft));
+        else if (minD === dRight) cx = toMillimetre(snapRight);
+        else if (minD === dUp)    cy = toMillimetre(Math.max(0, snapUp));
+        else                      cy = toMillimetre(snapDown);
         moved = true;
       }
       if (!moved) break; // stable — no more overlaps
@@ -1751,10 +1956,8 @@ export function CanvasEditor({
     starts: Record<string, { x: number; y: number }>,
     dx: number,
     dy: number,
-    ignoreSourceBlockers = true,
   ): boolean {
     const selectedCodes = new Set(Object.keys(starts));
-    const TOL = 0.05;
 
     for (const [code, start] of Object.entries(starts)) {
       const zone = positionedZonesRef.current.find(
@@ -1762,8 +1965,8 @@ export function CanvasEditor({
       );
       if (!zone || !isSelectableZone(zone)) return false;
 
-      const candidateX = snapV(start.x + dx);
-      const candidateY = snapV(start.y + dy);
+      const candidateX = toMillimetre(start.x + dx);
+      const candidateY = toMillimetre(start.y + dy);
 
       // Keep the complete group inside the same lower-bound contract used by
       // existing single-zone dragging.
@@ -1781,7 +1984,7 @@ export function CanvasEditor({
 
       for (const blocker of positionedZonesRef.current) {
         if (
-          (ignoreSourceBlockers && selectedCodes.has(blocker.location_code))
+          selectedCodes.has(blocker.location_code)
           || blocker.type === 'warehouse'
           || blocker.type === 'lane'
           || blocker.type === 'shelf'
@@ -1802,13 +2005,10 @@ export function CanvasEditor({
           localSizesRef.current[blocker.location_code]?.h
           ?? parseFloat(String(blocker.depth ?? componentFootprint.depth));
 
-        const overlaps =
-          candidateX < bx + bw - TOL
-          && candidateX + w - TOL > bx
-          && candidateY < by + bh - TOL
-          && candidateY + h - TOL > by;
-
-        if (overlaps) return false;
+        // Moving a group may keep or shrink an overlap it already has.
+        const blockerRect = { x: bx, y: by, w: bw, d: bh };
+        const existing = floorOverlap({ x: start.x, y: start.y, w, d: h }, blockerRect);
+        if (floorOverlap({ x: candidateX, y: candidateY, w, d: h }, blockerRect) > existing) return false;
       }
     }
 
@@ -1833,8 +2033,8 @@ export function CanvasEditor({
     const minStartX = Math.min(...startPositions.map((position) => position.x));
     const minStartY = Math.min(...startPositions.map((position) => position.y));
 
-    const boundedDx = snapV(Math.max(-minStartX, requestedDx));
-    const boundedDy = snapV(Math.max(-minStartY, requestedDy));
+    const boundedDx = toMillimetre(Math.max(-minStartX, requestedDx));
+    const boundedDy = toMillimetre(Math.max(-minStartY, requestedDy));
 
     const distance = Math.max(Math.abs(boundedDx), Math.abs(boundedDy));
     if (distance === 0) return { dx: 0, dy: 0 };
@@ -1845,8 +2045,9 @@ export function CanvasEditor({
 
     for (let step = 1; step <= steps; step++) {
       const ratio = step / steps;
-      const candidateDx = snapV(boundedDx * ratio);
-      const candidateDy = snapV(boundedDy * ratio);
+      // The last step is the exact move; a stop before it lies on the 0.1 m sweep.
+      const candidateDx = step === steps ? boundedDx : snapV(boundedDx * ratio);
+      const candidateDy = step === steps ? boundedDy : snapV(boundedDy * ratio);
 
       if (!isGroupDeltaValid(starts, candidateDx, candidateDy)) {
         break;
@@ -1859,140 +2060,288 @@ export function CanvasEditor({
     return { dx: acceptedDx, dy: acceptedDy };
   }
 
+  const multiplySources = multiplying ? floorZones.filter(zone => selected.has(zone.location_code) && isSelectableZone(zone)) : [];
+  // The preview, the messages and the request all come from this one plan.
+  const multiplyPlan = multiplying ? planMultiply({
+    form: multiplying.form, sources: multiplySources, floorZones, locations: [...allZones, ...optimisticCreatedZones],
+    existingCodes: [...allZones, ...optimisticCreatedZones].map(zone => zone.location_code),
+    floor: hasUsableWarehouseBounds(viewportRoot) ? floorBounds : null,
+  }) : null;
+  const codedPositions = multiplySources.filter(zone => zone.type === 'bin' || zone.type === 'shelf')
+    .reduce((count, zone) => count + allZones.filter(child => child.type === 'bin' && child.parent_location_code === zone.location_code).length, 0);
 
-  function currentSelectionStarts(): Record<string, { x: number; y: number }> {
-    return Object.fromEntries(
-      selectedZones.map((zone) => [
-        zone.location_code,
-        {
-          x:
-            localPositionsRef.current[zone.location_code]?.x
-            ?? parseFloat(String(zone.position_x ?? 0)),
-          y:
-            localPositionsRef.current[zone.location_code]?.y
-            ?? parseFloat(String(zone.position_y ?? 0)),
-        },
-      ]),
-    );
-  }
+  const selectedPlaced = () => floorZones.filter(zone => selected.has(zone.location_code) && isSelectableZone(zone));
+  // Only worked out again when the selection or the plan changes, not on every movement of the pointer.
+  const arrangeKey = selected.size > 1 ? JSON.stringify([[...selected].sort(), floorZones.map(zone => [zone.location_code, zone.parent_location_code, zone.type, zone.position_x, zone.position_y, zone.width, zone.depth])]) : '';
+  const arrangeReasons = useMemo(() => Object.fromEntries(arrangeKey ? ARRANGE_ACTIONS.flatMap(action => {
+    const plan = planArrange(selectedPlaced(), floorZones, action);
+    return 'reason' in plan ? [[action, plan.reason]] : [];
+  }) : []) as Partial<Record<ArrangeAction, string>>, [arrangeKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const canEditSelection = () => canSelect() && !bulkActionPending && savingRef.current.size === 0;
+  const preview = (moves: Moves) => {
+    const next = { ...localPositionsRef.current, ...Object.fromEntries(moves) };
+    localPositionsRef.current = next; // the next key can come before the next render
+    setLocalPositions(next);
+  };
+  const focusZone = (code: string | undefined) => {
+    if (code) window.setTimeout(() => svgRef.current?.querySelector<SVGGElement>(`[data-zone-code="${CSS.escape(code)}"]`)?.focus(), 0);
+  };
 
-  /**
-   * Find one deterministic common translation for a duplicate group.
-   *
-   * Unlike group movement, the original selected components remain in place,
-   * so they participate in collision checks here.
-   */
-  function findDuplicateGroupDelta(
-    starts: Record<string, { x: number; y: number }>,
-  ): { dx: number; dy: number } | null {
-    if (Object.keys(starts).length === 0) return null;
-
-    // Prefer nearby placements in a predictable order.
-    // Search progressively farther from the source group while preserving
-    // one common transform for the complete selection.
-    for (let distance = 0.5; distance <= 10; distance += 0.5) {
-      const candidates = [
-        { dx: distance, dy: 0 },
-        { dx: 0, dy: distance },
-        { dx: distance, dy: distance },
-        { dx: -distance, dy: 0 },
-        { dx: 0, dy: -distance },
-        { dx: -distance, dy: distance },
-        { dx: distance, dy: -distance },
-        { dx: -distance, dy: -distance },
-      ];
-
-      for (const candidate of candidates) {
-        const dx = snapV(candidate.dx);
-        const dy = snapV(candidate.dy);
-
-        if (isGroupDeltaValid(starts, dx, dy, false)) {
-          return { dx, dy };
-        }
-      }
+  /** Shows and saves new positions in one request: one location through its own route, several in one transaction. */
+  async function savePositions(moves: Moves, starts: Moves) {
+    const codes = [...moves.keys()];
+    if (codes.length === 0 || (codes.length === 1 ? !onUpdateZone : !onUpdateZonePositions)) { preview(starts); return; }
+    preview(moves);
+    setGestureError(null);
+    codes.forEach(code => savingRef.current.add(code));
+    setPendingWrites(value => value + 1);
+    try {
+      const positions = codes.map(code => ({ location_code: code, position_x: toMillimetre(moves.get(code)!.x), position_y: toMillimetre(moves.get(code)!.y) }));
+      if (positions.length === 1) await onUpdateZone!(codes[0], { position_x: positions[0].position_x, position_y: positions[0].position_y });
+      else await onUpdateZonePositions!(positions);
+      setLastSaved(new Date());
+    } catch (failure) {
+      preview(starts);
+      setGestureError(geometryErrorMessage(failure));
+    } finally {
+      setPendingWrites(value => value - 1);
+      codes.forEach(code => savingRef.current.delete(code));
     }
-
-    return null;
   }
 
-  function openBulkDuplicate() {
-    if (!onDuplicateZones || selectedZones.length < 2 || bulkActionPending) return;
-    setBulkDuplicateOpen(true);
+  /** Ends a series of arrow keys and saves it once. */
+  function flushNudge() {
+    const nudge = nudgeRef.current;
+    if (!nudge) return;
+    window.clearTimeout(nudge.timer);
+    nudgeRef.current = null;
+    setNudging(false);
+    const moves: Moves = new Map([...nudge.starts.keys()].flatMap(code => { const at = localPositionsRef.current[code]; return at ? [[code, at] as const] : []; }));
+    // A location that changed elsewhere in the meantime has lost its preview: nothing is saved over it.
+    if (moves.size !== nudge.starts.size) { preview(new Map([...moves.keys()].map(code => [code, nudge.starts.get(code)!]))); return; }
+    if ([...moves].some(([code, at]) => at.x !== nudge.starts.get(code)!.x || at.y !== nudge.starts.get(code)!.y)) void savePositions(moves, nudge.starts);
+  }
+
+  function nudgeSelection(axis: 'x' | 'y', distance: number) {
+    const drawn = positionedZonesRef.current.map(zone => {
+      const at = localPositionsRef.current[zone.location_code], size = localSizesRef.current[zone.location_code];
+      return { ...zone, position_x: at?.x ?? zone.position_x, position_y: at?.y ?? zone.position_y, width: size?.w ?? zone.width, depth: size?.h ?? zone.depth };
+    });
+    const moving = drawn.filter(zone => selected.has(zone.location_code) && isSelectableZone(zone));
+    const step = limitStep(moving, drawn, axis, distance, hasUsableWarehouseBounds(viewportRoot) ? floorBounds : null);
+    if (step === 0) return;
+    const at = (zone: WarehouseZone) => ({ x: Number(zone.position_x), y: Number(zone.position_y) });
+    const starts = nudgeRef.current?.starts ?? new Map(moving.map(zone => [zone.location_code, at(zone)]));
+    window.clearTimeout(nudgeRef.current?.timer);
+    preview(new Map(moving.map(zone => { const from = at(zone); return [zone.location_code, { ...from, [axis]: toMillimetre(from[axis] + step) }]; })));
+    nudgeRef.current = { starts, timer: window.setTimeout(() => flushNudgeRef.current(), NUDGE_PAUSE_MS) };
+    setNudging(true);
+    setGestureError(null);
+  }
+
+  /** 03.4: all or nothing, refused before it is sent when locations would overlap. */
+  function arrange(action: ArrangeAction) {
+    if (!canEditSelection()) return;
+    const plan = planArrange(selectedPlaced(), floorZones, action);
+    if ('reason' in plan) { setGestureError(plan.reason); return; }
+    const { moves } = plan;
+    const starts: Moves = new Map(floorZones.filter(zone => moves.has(zone.location_code)).map(zone => [zone.location_code, { x: Number(zone.position_x), y: Number(zone.position_y) }]));
+    setGestureError(null);
+    if ([...moves].some(([code, at]) => at.x !== starts.get(code)!.x || at.y !== starts.get(code)!.y)) void savePositions(moves, starts);
+  }
+
+  async function rotateSelected() {
+    const zone = selectedPlaced()[0];
+    if (!zone || !onUpdateZone || !canEditSelection()) return;
+    const turned = rotateQuarter(zone);
+    if (!turned) return;
+    const after = { ...zone, ...turned }, code = zone.location_code;
+    const codes = worsenedOverlapCodes(zone, after, floorZones);
+    if (codes.length) { setGestureError(`${code} would overlap ${codes.slice(0, 3).join(', ')}${codes.length > 3 ? ` and ${codes.length - 3} more` : ''}. It was not rotated.`); return; }
+    if (hasUsableWarehouseBounds(viewportRoot) && zonesOutsideFloor([after], floorBounds).length && !zonesOutsideFloor([zone], floorBounds).length) {
+      setGestureError(`${code} would stand outside the floor. It was not rotated.`); return;
+    }
+    setGestureError(null);
+    savingRef.current.add(code);
+    try { await onUpdateZone(code, turned); setLastSaved(new Date()); }
+    catch (failure) { setGestureError(geometryErrorMessage(failure)); }
+    finally { savingRef.current.delete(code); }
+  }
+
+  /** 01.4: opens the confirmation and nothing else. */
+  function requestDelete() {
+    if (!canSelect() || bulkActionPending || selectedZones.length === 0) return;
+    if (selectedZones.length > 1) openBulkDelete();
+    else if (onDeleteZone) { deleteOpener.current = document.activeElement; setDeleteOpen(true); }
+  }
+  /** 01.12: Cancel has focus from the start, so the dialog itself does not know what had it before. */
+  function cancelDelete() {
+    const opener = deleteOpener.current;
+    setDeleteOpen(false);
+    setBulkDeleteOpen(false);
+    window.setTimeout(() => { if (opener instanceof HTMLElement || opener instanceof SVGElement) opener.focus(); }, 0);
+  }
+  // 01.12: what had focus is gone after a deletion.
+  const focusCanvas = () => window.setTimeout(() => svgRef.current?.focus(), 0);
+
+  async function confirmDelete() {
+    if (!onDeleteZone || !selectedZone || bulkActionPending) return;
+    setDeleteOpen(false);
+    setBulkActionPending(true);
+    try {
+      await onDeleteZone(selectedZone.location_code);
+      setSelected(new Set());
+      focusCanvas();
+    } catch (failure) {
+      setGestureError(geometryErrorMessage(failure, `Could not delete ${selectedZone.location_code}. Nothing was changed.`));
+    } finally { setBulkActionPending(false); }
+  }
+
+  /** 01.1, 01.13: Escape ends only what is on top. True when there was something to end. */
+  function escapeTopLayer(): boolean {
+    const drag = dragRef.current, resize = resizeRef.current, area = marqueeRef.current;
+    if (drag) {
+      dragRef.current = null;
+      setAlignGuides({ x: null, y: null });
+      if (drag.moved) preview(new Map(drag.groupStartPositions ? Object.entries(drag.groupStartPositions) : [[drag.locationCode, { x: drag.startPosX, y: drag.startPosY }]]));
+      return true;
+    }
+    if (resize) {
+      resizeRef.current = null;
+      setAlignGuides({ x: null, y: null });
+      setLocalSizes(current => ({ ...current, [resize.locationCode]: { w: resize.startW, h: resize.startD } }));
+      return true;
+    }
+    if (area) {
+      marqueeRef.current = null;
+      setMarquee(null);
+      setSelected(selectableCodes(area.baseSelection, positionedZonesRef.current));
+      return true;
+    }
+    if (panRef.current) { panRef.current = null; return true; }
+    if (multiplying) {
+      if (!multiplySubmitting.current) closeMultiply();
+      return true;
+    }
+    // A save in progress locks the editor; its result must still find the location selected.
+    if (selected.size === 0 || draftBlocked || pendingWrites > 0) return false;
+    flushNudge();
+    setGestureError(null);
+    focusZone([...selected][0]);
+    setSelected(new Set());
+    return true;
+  }
+
+  function onShortcut(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing || deleteOpen || bulkDeleteOpen) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest(OWN_KEYS)) return;
+    if (event.key === 'Escape') {
+      if ((!target || target === document.body || workspaceRef.current?.contains(target)) && escapeTopLayer()) event.preventDefault();
+      return;
+    }
+    // 01.3: only with focus on the plan, or nowhere.
+    if (target && target !== document.body && !svgRef.current?.contains(target)) return;
+    if (dragRef.current || resizeRef.current || marqueeRef.current || selected.size === 0) return;
+    const command = event.ctrlKey || event.metaKey;
+    const arrow = { ArrowLeft: ['x', -1], ArrowRight: ['x', 1], ArrowUp: ['y', -1], ArrowDown: ['y', 1] }[event.key] as ['x' | 'y', number] | undefined;
+    if (arrow && !command && !event.altKey) {
+      event.preventDefault();
+      if (canEditSelection()) nudgeSelection(arrow[0], arrow[1] * (event.shiftKey ? 1 : precision.gridSpacing));
+    } else if ((event.key === 'Delete' || event.key === 'Backspace') && !command && !event.altKey) {
+      event.preventDefault();
+      if (event.repeat) return;
+      flushNudge();
+      requestDelete();
+    } else if (command && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'd') {
+      event.preventDefault(); // the browser would add a bookmark
+      if (event.repeat || !canEditSelection() || !onDuplicateZones) return;
+      flushNudge();
+      openMultiply();
+    }
+  }
+  const flushNudgeRef = useRef(flushNudge), onShortcutRef = useRef(onShortcut);
+  flushNudgeRef.current = flushNudge;
+  onShortcutRef.current = onShortcut;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => onShortcutRef.current(event);
+    // Any press ends a series, before what is pressed can read the old position.
+    const onPress = () => flushNudgeRef.current();
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mousedown', onPress, true);
+    window.addEventListener('pagehide', onPress);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onPress, true);
+      window.removeEventListener('pagehide', onPress);
+      flushNudgeRef.current();
+    };
+  }, []);
+
+  function closeMultiply() {
+    setMultiply(null);
+    focusZone([...selected][0]);
+  }
+
+  /** 01.8: Enter on a selected location goes on to its details. */
+  function focusInspector() {
+    flushNudge();
+    setInspectorCollapsed(false);
+    window.setTimeout(() => {
+      const region = workspaceRef.current?.querySelector('[role="region"][aria-label="Edit context"]');
+      (region?.querySelector<HTMLElement>('input:not(:disabled)') ?? region?.querySelector<HTMLElement>('button:not(:disabled)'))?.focus();
+    }, 0);
+  }
+
+  function openMultiply() {
+    if (!advancedEditing || draftBlocked || pendingWrites > 0 || bulkActionPending || selectedZones.length === 0) return;
+    setMultiply({ selection: selectionKey, form: initialMultiplyForm(selectedZones), saveError: null });
+    fitCurrentWarehouse(); // copies can land anywhere on the floor, so show all of it
+  }
+
+  async function confirmMultiply() {
+    if (!onDuplicateZones || !multiplyPlan?.ready || multiplySubmitting.current) return;
+    const { copies, offsets, named } = multiplyPlan;
+    multiplySubmitting.current = true;
+    setBulkActionPending(true);
+    try {
+      const result = await onDuplicateZones({
+        location_codes: multiplySources.map(zone => zone.location_code),
+        ...(offsets.length === 1 ? { offset: offsets[0] } : { offsets }),
+        ...(named ? { location_code: copies[0].code } : {}),
+      });
+      // Codes come back in the order of the plan; the server has the last word on them.
+      const createdZones = result.created.flatMap(({ location_code }, index): WarehouseZone[] => {
+        const copy = copies[index];
+        // A rack copied with its aisle belongs to the new aisle of the same copy, as on the server.
+        const parentIndex = multiplySources.findIndex(zone => zone.location_code === copy?.source.parent_location_code);
+        const copiedParent = parentIndex < 0 ? undefined : result.created[index - index % multiplySources.length + parentIndex]?.location_code;
+        return copy ? [{
+          ...copy.source, location_code,
+          parent_location_code: copiedParent ?? copy.source.parent_location_code,
+          barcode: null, children_count: 0, last_printed_at: null,
+          position_x: copy.rect.x, position_y: copy.rect.y,
+          rack_levels: copy.source.type === 'bin' && RACK_LEVEL_EXCLUDED_ZONE_TYPES.has(copy.source.zone_type ?? '') ? null : copy.source.rack_levels,
+        }] : [];
+      });
+      setOptimisticCreatedZones(current => [...current, ...createdZones]);
+      setFloorSettingsOpen(false);
+      setMultiply(null);
+      if (createdZones.length > 0) setSelected(new Set(createdZones.map(zone => zone.location_code)));
+    } catch (failure) {
+      // All or nothing: no copy was created. Keep the values so they can be adjusted.
+      const saveError = geometryErrorMessage(failure, 'Could not create the locations. Nothing was changed. Try again.');
+      setMultiply(current => current && { ...current, saveError });
+    } finally {
+      multiplySubmitting.current = false;
+      setBulkActionPending(false);
+    }
   }
 
   function openBulkDelete() {
     if (!onDeleteZones || selectedZones.length < 2 || bulkActionPending) return;
+    deleteOpener.current = document.activeElement;
     setBulkDeleteOpen(true);
-  }
-
-  async function confirmBulkDuplicate() {
-    if (!onDuplicateZones || selectedZones.length < 2) return;
-
-    const sourceZones = [...selectedZones];
-    const starts = currentSelectionStarts();
-    const delta = findDuplicateGroupDelta(starts);
-
-    if (!delta) {
-      // No mutation has happened, so leave the selection untouched.
-      setBulkDuplicateOpen(false);
-      return;
-    }
-
-    setBulkActionPending(true);
-
-    try {
-      const result = await onDuplicateZones({
-        location_codes: sourceZones.map((zone) => zone.location_code),
-        offset: {
-          x: delta.dx,
-          y: delta.dy,
-        },
-      });
-
-      const createdBySource = new Map(
-        result.created.map((entry) => [
-          entry.source_location_code,
-          entry.location_code,
-        ]),
-      );
-
-      const duplicatedZones: WarehouseZone[] = sourceZones.flatMap((source) => {
-        const locationCode = createdBySource.get(source.location_code);
-        if (!locationCode) return [];
-
-        const sourcePosition = starts[source.location_code];
-        const sourceSize = localSizesRef.current[source.location_code];
-
-        return [{
-          ...source,
-          location_code: locationCode,
-          barcode: null,
-          children_count: 0,
-          position_x: snapV(sourcePosition.x + delta.dx),
-          position_y: snapV(sourcePosition.y + delta.dy),
-          width: sourceSize?.w ?? source.width,
-          depth: sourceSize?.h ?? source.depth,
-          last_printed_at: null,
-        }];
-      });
-
-      setOptimisticCreatedZones((current) => [
-        ...current,
-        ...duplicatedZones,
-      ]);
-
-      setFloorSettingsOpen(false);
-      setSelected(new Set(
-        duplicatedZones.map((zone) => zone.location_code),
-      ));
-
-      setBulkDuplicateOpen(false);
-    } catch {
-      // The mutation owner surfaces transport/server failure.
-      // Keep the original selection and confirmation context intact.
-    } finally {
-      setBulkActionPending(false);
-    }
   }
 
   async function confirmBulkDelete() {
@@ -2006,6 +2355,7 @@ export function CanvasEditor({
       await onDeleteZones(codes);
       setSelected(new Set());
       setBulkDeleteOpen(false);
+      focusCanvas();
     } catch {
       // Atomic server failure means nothing was deleted.
       // Preserve selection so the merchant can resolve the blocker.
@@ -2014,129 +2364,25 @@ export function CanvasEditor({
     }
   }
 
-  // FP-11: alignment snap for frame zones (warehouse/lane/shelf) only.
-  // Unlike clampPosition, this ignores collision and only checks whether
-  // the dragged zone's edges/center line up with a sibling frame zone's
-  // edges/center — the goal is visual alignment (e.g. lanes A/B/C sharing
-  // the same X), not overlap prevention. Threshold is in metres, converted
-  // from a fixed pixel tolerance so it feels consistent at any zoom level.
   const SNAP_PX = 6;
-  function getFrameAlignmentSnap(
-    code: string, x: number, y: number, w: number, h: number
-  ): { x: number; y: number; guideX: number | null; guideY: number | null } {
-    const tol = SNAP_PX / (SCALE * zoomRef.current);
-    let snappedX = x;
-    let snappedY = y;
-    let guideX: number | null = null;
-    let guideY: number | null = null;
-    let bestDx = tol;
-    let bestDy = tol;
-
-    for (const z of positionedZonesRef.current) {
-      if (z.location_code === code) continue;
-      if (z.type !== 'warehouse' && z.type !== 'lane' && z.type !== 'shelf') continue;
-      const zx = localPositionsRef.current[z.location_code]?.x ?? parseFloat(String(z.position_x ?? 0));
-      const zy = localPositionsRef.current[z.location_code]?.y ?? parseFloat(String(z.position_y ?? 0));
-      const zw = localSizesRef.current[z.location_code]?.w ?? parseFloat(String(z.width ?? componentFootprint.width));
-      const zh = localSizesRef.current[z.location_code]?.h ?? parseFloat(String(z.depth ?? componentFootprint.depth));
-
-      // X axis: compare left/center/right of dragged zone against left/center/right of sibling
-      const candidatesX = [
-        { dragEdge: x,             targetEdge: zx },
-        { dragEdge: x,             targetEdge: zx + zw },
-        { dragEdge: x + w,         targetEdge: zx },
-        { dragEdge: x + w,         targetEdge: zx + zw },
-        { dragEdge: x + w / 2,     targetEdge: zx + zw / 2 },
-      ];
-      for (const { dragEdge, targetEdge } of candidatesX) {
-        const d = Math.abs(dragEdge - targetEdge);
-        if (d < bestDx) {
-          bestDx = d;
-          snappedX = x + (targetEdge - dragEdge);
-          guideX = toSvg(targetEdge);
-        }
-      }
-
-      // Y axis: same, top/center/bottom
-      const candidatesY = [
-        { dragEdge: y,             targetEdge: zy },
-        { dragEdge: y,             targetEdge: zy + zh },
-        { dragEdge: y + h,         targetEdge: zy },
-        { dragEdge: y + h,         targetEdge: zy + zh },
-        { dragEdge: y + h / 2,     targetEdge: zy + zh / 2 },
-      ];
-      for (const { dragEdge, targetEdge } of candidatesY) {
-        const d = Math.abs(dragEdge - targetEdge);
-        if (d < bestDy) {
-          bestDy = d;
-          snappedY = y + (targetEdge - dragEdge);
-          guideY = toSvg(targetEdge);
-        }
-      }
-    }
-
-    return { x: snappedX, y: snappedY, guideX, guideY };
-  }
-
-  // FP-14: alignment snap for bins and other non-frame zones — mirrors
-  // FP-11's frame alignment snap, comparing against sibling collidable
-  // zones instead of frames. Runs before clampPosition, which still has
-  // final say — an aligned position that would overlap a neighbor is
-  // resolved by clampPosition exactly as before, so this never weakens
-  // collision, it only tries alignment first.
-  function getBinAlignmentSnap(
-    code: string, x: number, y: number, w: number, h: number
-  ): { x: number; y: number; guideX: number | null; guideY: number | null } {
-    const tol = SNAP_PX / (SCALE * zoomRef.current);
-    let snappedX = x;
-    let snappedY = y;
-    let guideX: number | null = null;
-    let guideY: number | null = null;
-    let bestDx = tol;
-    let bestDy = tol;
-
-    for (const z of positionedZonesRef.current) {
-      if (z.location_code === code) continue;
-      if (z.type === 'warehouse' || z.type === 'lane' || z.type === 'shelf') continue;
-      const zx = localPositionsRef.current[z.location_code]?.x ?? parseFloat(String(z.position_x ?? 0));
-      const zy = localPositionsRef.current[z.location_code]?.y ?? parseFloat(String(z.position_y ?? 0));
-      const zw = localSizesRef.current[z.location_code]?.w ?? parseFloat(String(z.width ?? componentFootprint.width));
-      const zh = localSizesRef.current[z.location_code]?.h ?? parseFloat(String(z.depth ?? componentFootprint.depth));
-
-      const candidatesX = [
-        { dragEdge: x,         targetEdge: zx },
-        { dragEdge: x,         targetEdge: zx + zw },
-        { dragEdge: x + w,     targetEdge: zx },
-        { dragEdge: x + w,     targetEdge: zx + zw },
-        { dragEdge: x + w / 2, targetEdge: zx + zw / 2 },
-      ];
-      for (const { dragEdge, targetEdge } of candidatesX) {
-        const d = Math.abs(dragEdge - targetEdge);
-        if (d < bestDx) {
-          bestDx = d;
-          snappedX = x + (targetEdge - dragEdge);
-          guideX = toSvg(targetEdge);
-        }
-      }
-
-      const candidatesY = [
-        { dragEdge: y,         targetEdge: zy },
-        { dragEdge: y,         targetEdge: zy + zh },
-        { dragEdge: y + h,     targetEdge: zy },
-        { dragEdge: y + h,     targetEdge: zy + zh },
-        { dragEdge: y + h / 2, targetEdge: zy + zh / 2 },
-      ];
-      for (const { dragEdge, targetEdge } of candidatesY) {
-        const d = Math.abs(dragEdge - targetEdge);
-        if (d < bestDy) {
-          bestDy = d;
-          snappedY = y + (targetEdge - dragEdge);
-          guideY = toSvg(targetEdge);
-        }
-      }
-    }
-
-    return { x: snappedX, y: snappedY, guideX, guideY };
+  /**
+   * 03.2c: an edge or centre of another location of the same kind (frames with
+   * frames, bins with bins) wins over the grid. Several locations snap as one.
+   * clampPosition and clampGroupDelta still decide about overlaps afterwards.
+   */
+  function snapMove(codes: readonly string[], rect: { x: number; y: number; w: number; d: number }): { x: number; y: number } {
+    const settings = precisionRef.current;
+    const isFrame = (zone: WarehouseZone) => zone.type === 'warehouse' || zone.type === 'lane' || zone.type === 'shelf';
+    const moving = positionedZonesRef.current.filter(zone => codes.includes(zone.location_code));
+    const frames = moving.length > 0 && moving.every(isFrame);
+    const near = settings.snapToObjects ? snapToObjects(rect, positionedZonesRef.current
+      .filter(zone => !codes.includes(zone.location_code) && isFrame(zone) === frames)
+      .map(zone => {
+        const at = localPositionsRef.current[zone.location_code], size = localSizesRef.current[zone.location_code];
+        return { x: at?.x ?? Number(zone.position_x ?? 0), y: at?.y ?? Number(zone.position_y ?? 0), w: size?.w ?? Number(zone.width ?? componentFootprint.width), d: size?.h ?? Number(zone.depth ?? componentFootprint.depth) };
+      }), SNAP_PX / (SCALE * zoomRef.current)) : { x: null, y: null };
+    setAlignGuides({ x: near.x ? toSvg(near.x.guide) : null, y: near.y ? toSvg(near.y.guide) : null });
+    return { x: near.x?.at ?? snapToStep(rect.x, settings), y: near.y?.at ?? snapToStep(rect.y, settings) };
   }
 
   // FP-12: alignment snap for resizing frame zones — extends FP-11's drag
@@ -2203,10 +2449,13 @@ export function CanvasEditor({
 
   // ── Drag handlers ──────────────────────────────────────────────────────────
   function onRackMouseDown(e: React.MouseEvent, zone: WarehouseZone) {
-    if (draftBlocked || pendingWrites > 0) { e.stopPropagation(); return; }
+    if (draftBlocked || pendingWrites > 0 || (multiplying && mode !== 'pan')) { e.stopPropagation(); return; }
     if (!isSelectableZone(zone) || mode === 'pan') return;
     e.stopPropagation();
     if (mode === 'marquee') return;
+    // The press that ends a series of arrow keys selects; dragging starts after the save.
+    flushNudge();
+    const saving = savingRef.current.size > 0;
     setFloorSettingsOpen(false);
     if (e.shiftKey) {
       setSelected((current) => {
@@ -2228,6 +2477,7 @@ export function CanvasEditor({
     if (!draggingExistingGroupMember) {
       setSelected(selectableCodes([zone.location_code], positionedZonesRef.current));
     }
+    if (saving) return;
 
     const groupStartPositions = draggingExistingGroupMember
       ? Object.fromEntries(
@@ -2264,13 +2514,10 @@ export function CanvasEditor({
   }
 
   function onCanvasMouseDown(e: React.MouseEvent) {
-    if ((draftBlocked || pendingWrites > 0) && mode !== 'pan') return;
+    if ((draftBlocked || pendingWrites > 0 || multiplying) && mode !== 'pan') return;
     if (dragRef.current) return;
-    if (mode === 'pointer') {
-      setSelected(new Set());
-      return;
-    }
-    if (mode === 'marquee') {
+    flushNudge();
+    if (mode !== 'pan') {
       const rect = svgRef.current?.getBoundingClientRect();
       if (!rect) return;
       const next: MarqueeState = {
@@ -2279,10 +2526,13 @@ export function CanvasEditor({
         currentX: e.clientX - rect.left,
         currentY: e.clientY - rect.top,
         shiftKey: e.shiftKey,
+        fromPointer: mode === 'pointer',
         baseSelection: selectableCodes(selectedRef.current, positionedZonesRef.current),
       };
       marqueeRef.current = next;
-      setMarquee(next);
+      // 01.5: a click on empty floor clears; a drag from there selects.
+      if (mode === 'marquee') setMarquee(next);
+      else if (!e.shiftKey) setSelected(new Set());
       return;
     }
     panRef.current = {
@@ -2316,17 +2566,22 @@ export function CanvasEditor({
         const r    = resizeRef.current;
         const dxM  = (e.clientX - r.startMouseX) / (SCALE * zoom);
         const dyM  = (e.clientY - r.startMouseY) / (SCALE * zoom);
-        const rawW = snapV(Math.max(0.5, r.startW + (r.edge !== 's' ? dxM : 0)));
-        const rawH = snapV(Math.max(0.5, r.startD + (r.edge !== 'e' ? dyM : 0)));
+        const freeW = Math.max(0.5, r.startW + (r.edge !== 's' ? dxM : 0));
+        const freeH = Math.max(0.5, r.startD + (r.edge !== 'e' ? dyM : 0));
+        // An edge that is not dragged keeps its exact size.
+        const rawW = r.edge === 's' ? r.startW : Math.max(0.5, snapToStep(freeW, precisionRef.current));
+        const rawH = r.edge === 'e' ? r.startD : Math.max(0.5, snapToStep(freeH, precisionRef.current));
         const zone = positionedZonesRef.current.find(z => z.location_code === r.locationCode);
         const curX = localPositionsRef.current[r.locationCode]?.x ?? parseFloat(String(zone?.position_x ?? 0));
         const curY = localPositionsRef.current[r.locationCode]?.y ?? parseFloat(String(zone?.position_y ?? 0));
         // Frame zones resize freely — no collision clamping.
         // FP-12: alignment snap applied here, mirroring FP-11's drag snap.
         if (zone && (zone.type === 'warehouse' || zone.type === 'lane' || zone.type === 'shelf')) {
-          const snap = getFrameResizeSnap(r.locationCode, curX, curY, rawW, rawH, r.edge);
-          setAlignGuides({ x: snap.guideX, y: snap.guideY });
-          setLocalSizes(prev => ({ ...prev, [r.locationCode]: { w: snap.w, h: snap.h } }));
+          const snap = getFrameResizeSnap(r.locationCode, curX, curY, freeW, freeH, r.edge);
+          const byObject = precisionRef.current.snapToObjects;
+          const guideX = byObject ? snap.guideX : null, guideY = byObject ? snap.guideY : null;
+          setAlignGuides({ x: guideX, y: guideY });
+          setLocalSizes(prev => ({ ...prev, [r.locationCode]: { w: guideX != null ? snap.w : rawW, h: guideY != null ? snap.h : rawH } }));
           return;
         }
         let clampedW = rawW;
@@ -2339,9 +2594,9 @@ export function CanvasEditor({
           const zw = localSizesRef.current[z.location_code]?.w    ?? parseFloat(String(z.width  ?? componentFootprint.width));
           const zh = localSizesRef.current[z.location_code]?.h    ?? parseFloat(String(z.depth  ?? componentFootprint.depth));
           if (zx > curX + 0.05 && curY < zy + zh - 0.05 && curY + clampedH - 0.05 > zy)
-            clampedW = Math.min(clampedW, snapV(zx - curX));
+            clampedW = Math.min(clampedW, toMillimetre(zx - curX));
           if (zy > curY + 0.05 && curX < zx + zw - 0.05 && curX + rawW - 0.05 > zx)
-            clampedH = Math.min(clampedH, snapV(zy - curY));
+            clampedH = Math.min(clampedH, toMillimetre(zy - curY));
         }
         setLocalSizes(prev => ({ ...prev, [r.locationCode]: { w: Math.max(0.5, clampedW), h: Math.max(0.5, clampedH) } }));
         return;
@@ -2351,24 +2606,28 @@ export function CanvasEditor({
         const d    = dragRef.current;
         const dxM  = (e.clientX - d.startMouseX) / (SCALE * zoom);
         const dyM  = (e.clientY - d.startMouseY) / (SCALE * zoom);
+        if (!d.moved && Math.hypot(e.clientX - d.startMouseX, e.clientY - d.startMouseY) < DRAG_START_PX) return;
+        d.moved = true;
 
         // C2a: multi-selection group transform preview.
         // Every selected member receives exactly the same delta, preserving
         // relative spacing. Persistence is intentionally deferred to C2b.
         if (d.groupStartPositions && Object.keys(d.groupStartPositions).length > 1) {
-          const { dx: groupDx, dy: groupDy } = clampGroupDelta(
-            d.groupStartPositions,
-            dxM,
-            dyM,
-          );
-
-          setAlignGuides({ x: null, y: null });
+          const starts = d.groupStartPositions, codes = Object.keys(starts);
+          const bounds = boundsOf(codes.map(code => {
+            const zone = positionedZonesRef.current.find(item => item.location_code === code), size = localSizesRef.current[code];
+            return { ...starts[code], w: size?.w ?? Number(zone?.width ?? componentFootprint.width), d: size?.h ?? Number(zone?.depth ?? componentFootprint.depth) };
+          }));
+          // 03.2e: the group snaps by its outer edges.
+          const snapped = snapMove(codes, { ...bounds, x: bounds.x + dxM, y: bounds.y + dyM });
+          const { dx: groupDx, dy: groupDy } = clampGroupDelta(starts, snapped.x - bounds.x, snapped.y - bounds.y);
           setLocalPositions((current) => {
             const next = { ...current };
             for (const [code, start] of Object.entries(d.groupStartPositions!)) {
               next[code] = {
-                x: snapV(start.x + groupDx),
-                y: snapV(start.y + groupDy),
+                // 03.1: one shared move; rounding each member would change their distances.
+                x: toMillimetre(start.x + groupDx),
+                y: toMillimetre(start.y + groupDy),
               };
             }
             return next;
@@ -2376,29 +2635,11 @@ export function CanvasEditor({
           return;
         }
 
-        const rawX = snapV(Math.max(0, d.startPosX + dxM));
-        const rawY = snapV(Math.max(0, d.startPosY + dyM));
         const zone = positionedZonesRef.current.find(z => z.location_code === d.locationCode);
         const w    = localSizesRef.current[d.locationCode]?.w ?? parseFloat(String(zone?.width  ?? componentFootprint.width));
         const h    = localSizesRef.current[d.locationCode]?.h ?? parseFloat(String(zone?.depth  ?? componentFootprint.depth));
-        // FP-11: alignment snap runs first for frame zones (lane/warehouse/
-        // shelf) — clampPosition already returns {x,y} unchanged for these
-        // types, so this is purely additive, never fighting the existing
-        // bin collision-snap below.
-        let finalX = rawX;
-        let finalY = rawY;
-        if (zone && (zone.type === 'warehouse' || zone.type === 'lane' || zone.type === 'shelf')) {
-          const snap = getFrameAlignmentSnap(d.locationCode, rawX, rawY, w, h);
-          finalX = snap.x;
-          finalY = snap.y;
-          setAlignGuides({ x: snap.guideX, y: snap.guideY });
-        } else {
-          const snap = getBinAlignmentSnap(d.locationCode, rawX, rawY, w, h);
-          finalX = snap.x;
-          finalY = snap.y;
-          setAlignGuides({ x: snap.guideX, y: snap.guideY });
-        }
-        const { x: newX, y: newY } = clampPosition(d.locationCode, finalX, finalY, w, h);
+        const { x: finalX, y: finalY } = snapMove([d.locationCode], { x: Math.max(0, d.startPosX + dxM), y: Math.max(0, d.startPosY + dyM), w, d: h });
+        const { x: newX, y: newY } = clampPosition(d.locationCode, finalX, finalY, w, h, { x: d.startPosX, y: d.startPosY });
         setLocalPositions(prev => ({ ...prev, [d.locationCode]: { x: newX, y: newY } }));
         return;
       }
@@ -2411,7 +2652,7 @@ export function CanvasEditor({
           currentY: e.clientY - rect.top,
         };
         marqueeRef.current = next;
-        setMarquee(next);
+        if (!next.fromPointer || Math.hypot(next.currentX - next.startX, next.currentY - next.startY) >= DRAG_START_PX) setMarquee(next);
         return;
       }
       // Pan — FP-05: clamped so the floor plan can't be dragged fully off-screen
@@ -2457,6 +2698,7 @@ export function CanvasEditor({
         dragRef.current = null;
         setAlignGuides({ x: null, y: null });
         setGestureError(null);
+        if (!d.moved) return;
 
         // C2b — persist the complete transform through one transactional
         // backend operation. Never degrade to N independent zone PATCHes.
@@ -2579,6 +2821,7 @@ export function CanvasEditor({
     // FP-05: clamped so wheel-panning can't scroll the floor plan fully off-screen
     function onWheel(e: WheelEvent) {
       e.preventDefault();
+      if (e.ctrlKey || e.metaKey) { zoomAtPointer(e); return; }
       automaticViewportRef.current = false;
       setOffset(prev => clampOffset(
         prev.x - (e.shiftKey ? e.deltaY : e.deltaX) * 0.8,
@@ -2600,25 +2843,95 @@ export function CanvasEditor({
   // onWheel is registered as a native listener in useEffect (passive: false required)
   const canvasW = toSvg(floorExtentW);
   const canvasH = toSvg(floorExtentH);
+  const gridLines = gridLineSteps(precision, toSvg(1));
+
+  // MAP-PERF-03: what depends on the floor alone is worked out when the floor changes, not on every step of a gesture.
+  const codedShelves = useMemo(() => rackLevelIndex(allZones), [allZones]);
+  const { overlaps, outsideCodes, issueCodes, placedRect } = useMemo(() => {
+    const overlaps = overlappingPairs(floorZones);
+    const outsideCodes = hasUsableWarehouseBounds(viewportRoot) ? zonesOutsideFloor(floorZones, floorBounds) : [];
+    return { overlaps, outsideCodes, issueCodes: new Set([...overlaps.flat(), ...outsideCodes]),
+      placedRect: new Map(floorZones.map(zone => [zone.location_code, {
+        x: Number(zone.position_x), y: Number(zone.position_y), w: Number(zone.width ?? componentFootprint.width), d: Number(zone.depth ?? componentFootprint.depth) }])) };
+  }, [floorZones, viewportRoot, floorBounds]);
+  // Render order: warehouse first (back), then lanes, then bins — SVG painters model
+  const paintedZones = useMemo(() => {
+    const order = { warehouse: 0, lane: 1, shelf: 2, bin: 3 };
+    return [...positionedZones].sort((a, b) => (order[a.type] ?? 3) - (order[b.type] ?? 3));
+  }, [positionedZones]);
+  // C1: where each name has room, on the positions as drawn, also while something is moved.
+  const drawnRect = (zone: WarehouseZone) => {
+    const at = localPositions[zone.location_code], size = localSizes[zone.location_code], saved = placedRect.get(zone.location_code)!;
+    return { x: toSvg(at?.x ?? saved.x), y: toSvg(at?.y ?? saved.y), w: toSvg(size?.w ?? saved.w), h: toSvg(size?.h ?? saved.d) };
+  };
+  const tagAbove = (rect: { y: number }) => rect.y + offset.y > 26;
+  const planFloor = { x: toSvg(floorBounds.x), y: toSvg(floorBounds.y), w: toSvg(floorBounds.width), h: toSvg(floorBounds.depth) };
+  const flowOf = (rect: { x: number; y: number; w: number; h: number }) => nearestSide({ x: rect.x, y: rect.y, w: rect.w, d: rect.h }, { x: planFloor.x, y: planFloor.y, width: planFloor.w, depth: planFloor.h });
+  // The camera moves names only by turning the tag of a selected location over, at the top of the view.
+  const tagsBelow = floorZones.filter(zone => selected.has(zone.location_code) && zone.type !== 'warehouse' && !tagAbove(drawnRect(zone))).map(zone => zone.location_code).join('\n');
+  const multiplyCopies = multiplyPlan?.copies;
+  const copiesKey = multiplyCopies ? JSON.stringify(multiplyCopies.map(({ rect }) => [rect.x, rect.y, rect.w, rect.d])) : '';
+  const names = useMemo(() => planNames({
+    items: floorZones.filter(zone => zone.type !== 'warehouse').map(zone => { const rect = drawnRect(zone); return { zone: drawnZone(zone, codedShelves.has(zone.location_code)), rect, flow: flowOf(rect) }; }),
+    floor: planFloor, metre: toSvg(1), selected, tagAbove,
+    blocked: multiplyCopies?.map(({ rect }) => ({ x: toSvg(rect.x), y: toSvg(rect.y), w: toSvg(rect.w), h: toSvg(rect.d) })),
+  }),
+  // The rest follows from these: placedRect from floorZones, the drawing scale from toSvg, tagAbove from tagsBelow, the copies from copiesKey.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [floorZones, localPositions, localSizes, floorBounds, codedShelves, selected, toSvg, tagsBelow, copiesKey]);
+  // The legend names what is on the plan, in the order of the palette.
+  const legend = [...new Map(positionedZones.filter(zone => zone.type !== 'warehouse').map(zone => [componentLabel(zone), zone])).entries()]
+    .sort(([a], [b]) => { const at = (label: string) => { const index = FLOOR_PLANNING_COMPONENTS.findIndex(item => item.label === label); return index < 0 ? 99 : index; }; return at(a) - at(b); });
+  // The selection's place in the warehouse, from the warehouse down; a broken or circular chain ends where it breaks.
+  const path: WarehouseZone[] = [];
+  for (let at: WarehouseZone | undefined = selectedZone ?? undefined; at && !path.includes(at); at = allZones.find(zone => zone.location_code === at!.parent_location_code)) path.unshift(at);
+  const canSelect = () => !draftBlocked && pendingWrites === 0 && !multiplying;
+  // What a location on the plan does always runs with the values of the last render, also where the location itself was not drawn again.
+  locationActions.current = {
+    press: onRackMouseDown,
+    point: setPointed,
+    leave: () => { setPointed(null); flushNudge(); },
+    key: (e, zone) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      if (!canSelect()) return;
+      if (e.key === 'Enter' && !e.shiftKey && selected.has(zone.location_code)) { if (!e.repeat) focusInspector(); return; }
+      flushNudge();
+      setFloorSettingsOpen(false);
+      const next = e.shiftKey ? selectableCodes(selected, positionedZones) : new Set<string>();
+      if (e.shiftKey && next.has(zone.location_code)) next.delete(zone.location_code); else next.add(zone.location_code);
+      setSelected(selectableCodes(next, positionedZones));
+    },
+    resize: (e, zone, edge) => {
+      e.stopPropagation();
+      if (draftBlocked || pendingWrites > 0) return;
+      const size = localSizes[zone.location_code];
+      resizeRef.current = { locationCode: zone.location_code, edge, startMouseX: e.clientX, startMouseY: e.clientY,
+        startW: size?.w ?? parseFloat(String(zone.width ?? componentFootprint.width)), startD: size?.h ?? parseFloat(String(zone.depth ?? componentFootprint.depth)) };
+    },
+  };
+
+  const contextOpen = floorSettingsOpen && !!warehouseRoot || selectedZones.length > 0;
+  // Floor settings keep their own Close; Multiply is always shown in full.
+  const contextCollapsed = inspectorCollapsed && !floorSettingsOpen && !multiplying;
+  const collapseButton = (
+    <IconButton size="small" aria-label={contextCollapsed ? 'Expand inspector' : 'Collapse inspector'} title={contextCollapsed ? 'Expand inspector' : 'Collapse inspector'}
+      aria-expanded={!contextCollapsed} disabled={pendingWrites > 0} onClick={() => setInspectorCollapsed(value => !value)} sx={{ width: 26, height: 26, color: 'var(--ink-3)' }}>
+      {contextCollapsed ? <PanelRightOpen size={13} /> : <PanelRightClose size={13} />}
+    </IconButton>
+  );
 
   return (
     // Fills the Edit layout workspace (no document scroll); accent border
     // marks the authoring state. Selected editing context uses natural height.
-    <Box ref={workspaceRef} sx={{ position: 'relative', display: 'flex', width: '100%', height: '100%', minHeight: 0, boxSizing: 'border-box', border: '1px solid var(--accent-border)', borderRadius: '10px', overflow: 'hidden', bgcolor: 'var(--bg)' }}>
+    <Box ref={workspaceRef} sx={{ position: 'relative', display: 'flex', width: '100%', height: '100%', minHeight: 0, boxSizing: 'border-box', borderTop: '1px solid var(--accent-border)', overflow: 'hidden', bgcolor: 'var(--bg)' }}>
 
-      {gestureError && <Typography role="alert" sx={{ px: 1, color: 'error.main', fontSize: 12 }}>{gestureError}</Typography>}
       {/* LEFT — palette */}
       <ComponentPalette
-        zones={zones}
+        stockSpotlightOpen={stockSpotlightOpen}
         codeSourceZones={[...allZones, ...optimisticCreatedZones]}
         unpositionedZones={zones.filter(z => z.type !== 'warehouse' && z.position_x == null)}
-        onPlace={(zone) => {
-          if (draftBlocked || pendingWrites > 0) return;
-          const centreX = snapV(Math.max(0, (-offset.x + 200) / (SCALE * zoom)));
-          const centreY = snapV(Math.max(0, (-offset.y + 150) / (SCALE * zoom)));
-          setPlacedCoords(prev => ({ ...prev, [zone.location_code]: { x: centreX, y: centreY } }));
-          onUpdateZone?.(zone.location_code, { position_x: centreX, position_y: centreY });
-        }}
+        onPlace={(zone) => void placeZone(zone)}
         onCreateComponent={createPaletteComponent}
         openItemRequest={null}
         onStockLocationAnchor={setStockLocationAnchorEl}
@@ -2630,17 +2943,17 @@ export function CanvasEditor({
       <Box sx={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden', bgcolor: 'var(--bg-2)' }}>
 
         {/* Toolbar */}
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, px: 1.5, py: 1, borderBottom: '1px solid var(--rule)', bgcolor: 'var(--bg)', flexShrink: 0 }}>
-          <Typography sx={{ display: { xs: 'none', xl: 'block' }, whiteSpace: 'nowrap', flexShrink: 0, fontSize: 10, fontWeight: 500, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, px: 1.5, py: 0.5, borderBottom: '1px solid var(--rule)', bgcolor: 'var(--bg)', flexShrink: 0 }}>
+          <Typography sx={{ display: { xs: 'none', xl: 'block' }, whiteSpace: 'nowrap', flexShrink: 0, fontSize: 11, fontWeight: 500, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>
             Floor 1 · {floorArea}m² · Top-down
           </Typography>
-          <Typography sx={{ display: { xs: 'none', xl: 'block' }, fontSize: 10, color: 'var(--ink-4)' }}>·</Typography>
+          <Typography sx={{ display: { xs: 'none', xl: 'block' }, fontSize: 11, color: 'var(--ink-4)' }}>·</Typography>
           {lastSaved && (
-            <Typography sx={{ display: { xs: 'none', xl: 'block' }, whiteSpace: 'nowrap', fontSize: 10, color: 'var(--ink-4)', fontStyle: 'italic' }}>
+            <Typography sx={{ display: { xs: 'none', xl: 'block' }, whiteSpace: 'nowrap', fontSize: 11, color: 'var(--ink-4)', fontStyle: 'italic' }}>
               Saved {Math.floor((Date.now() - lastSaved.getTime()) / 60000) < 1 ? 'just now' : `${Math.floor((Date.now() - lastSaved.getTime()) / 60000)}m ago`}
             </Typography>
           )}
-          <Typography sx={{ display: { xs: 'none', xl: 'block' }, whiteSpace: 'nowrap', fontSize: 10, color: 'var(--ink-3)' }}>
+          <Typography sx={{ display: { xs: 'none', xl: 'block' }, whiteSpace: 'nowrap', fontSize: 11, color: 'var(--ink-3)' }}>
             {positionedZones.length} components
             {unpositionedCount > 0 && <span style={{ color: 'var(--ink-4)' }}> · {unpositionedCount} unpositioned</span>}
           </Typography>
@@ -2648,11 +2961,8 @@ export function CanvasEditor({
               a props-stripped IsometricCanvas inline. Only shown when the
               parent wires a handler; degrades gracefully if not. */}
           {onViewIn3D && (
-            <Box onClick={onViewIn3D} title="View this layout in 3D on the Map tab"
-              sx={{ display: 'flex', whiteSpace: 'nowrap', flexShrink: 0, alignItems: 'center', gap: 0.5, px: 1.25, py: 0.4, mr: 1,
-                border: '1px solid var(--rule)', borderRadius: 1.5, cursor: 'pointer',
-                fontSize: 10, fontWeight: 600, letterSpacing: '0.04em', color: 'var(--ink-3)',
-                '&:hover': { borderColor: 'var(--accent)', color: 'var(--accent-text)' } }}>
+            <Box component="button" type="button" onClick={onViewIn3D} title="View this layout in 3D on the Map tab"
+              sx={{ ...TOOL_BUTTON_SX, whiteSpace: 'nowrap', flexShrink: 0, px: 1.25, mr: 1, borderRadius: 1.5, fontSize: 11, fontWeight: 600, letterSpacing: '0.04em' }}>
               View in 3D
             </Box>
           )}
@@ -2672,10 +2982,10 @@ export function CanvasEditor({
                 setAlignGuides({ x: null, y: null });
                 setMode(nextMode);
               }}
-              sx={{ height: 24, mr: 0.5, flexShrink: 0, '& .MuiToggleButton-root': { flexShrink: 0, whiteSpace: 'nowrap', px: 0.75, py: 0, gap: 0.4, fontSize: 9, lineHeight: 1, textTransform: 'none' } }}
+              sx={{ height: 26, mr: 0.5, flexShrink: 0, '& .MuiToggleButton-root': { flexShrink: 0, whiteSpace: 'nowrap', px: 0.75, py: 0, gap: 0.4, fontSize: 11, lineHeight: 1, textTransform: 'none' } }}
             >
               <ToggleButton value="pointer" aria-label="Pointer mode" title="Pointer mode"><MousePointer2 size={11} /><Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>Pointer</Box></ToggleButton>
-              <ToggleButton value="marquee" aria-label="Marquee mode" title="Marquee mode"><BoxSelect size={11} /><Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>Marquee</Box></ToggleButton>
+              {advancedEditing && <ToggleButton value="marquee" aria-label="Marquee mode" title="Marquee mode"><BoxSelect size={11} /><Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>Marquee</Box></ToggleButton>}
               <ToggleButton value="pan" aria-label="Pan mode" title="Pan mode"><Hand size={11} /><Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>Pan</Box></ToggleButton>
             </ToggleButtonGroup>
             <Box sx={{ position: 'relative', display: 'inline-flex' }}>
@@ -2687,7 +2997,7 @@ export function CanvasEditor({
                 variant={floorSettingsOpen ? 'contained' : 'outlined'}
                 disabled={!warehouseRoot}
                 onClick={openFloorSettings}
-                sx={{ height: 24, minWidth: 24, flexShrink: 0, whiteSpace: 'nowrap', gap: 0.5, px: 0.75, fontSize: 9, textTransform: 'none' }}
+                sx={{ height: 26, minWidth: 26, flexShrink: 0, whiteSpace: 'nowrap', gap: 0.5, px: 0.75, fontSize: 11, textTransform: 'none' }}
               >
                 <Settings2 size={12} />
                 <Box component="span" sx={{ display: { xs: 'none', lg: 'inline' } }}>Floor settings</Box>
@@ -2708,7 +3018,11 @@ export function CanvasEditor({
                       ? 'floor-stock-guidance'
                       : 'floor-boundary-guidance'
                   }
-                  sx={{ width: 320 }}
+                  sx={stockSpotlightOpen ? {
+                    ...COACH_CARD_SX, width: 320, boxSizing: 'border-box',
+                    // The card starts level with its row, so the arrow belongs at the row and not halfway down.
+                    '& > div:first-of-type > div:first-of-type': { top: 20 },
+                  } : { width: 320 }}
                 >
                   <SpotlightCoachMark
                     title={
@@ -2737,20 +3051,22 @@ export function CanvasEditor({
                     }
                     floating
                   />
+                  {stockSpotlightOpen && <GuidanceFooter {...COMPONENT_GUIDANCE.pick} label="Stock location" />}
                 </Box>
               </Popper>
             </Box>
-            {[{ label: '−', delta: -0.15 }, { label: '+', delta: 0.15 }].map(({ label, delta }) => (
-              <Box key={label} onClick={() => zoomFromCenter(delta)}
-                sx={{ width: 22, height: 22, display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--rule)', borderRadius: 1, cursor: 'pointer', fontSize: 13, color: 'var(--ink-3)', bgcolor: 'var(--bg)', '&:hover': { borderColor: 'var(--accent)', color: 'var(--accent-text)' } }}>
+            <PrecisionMenu settings={precision} onChange={change => setPrecision(current => ({ ...current, ...change }))} />
+            {[{ label: '−', name: 'Zoom out', delta: -0.15 }, { label: '+', name: 'Zoom in', delta: 0.15 }].map(({ label, name, delta }) => (
+              <Box component="button" type="button" aria-label={name} title={name} key={label} onClick={() => zoomFromCenter(delta)}
+                sx={{ ...TOOL_BUTTON_SX, width: 26, fontSize: 13 }}>
                 {label}
               </Box>
             ))}
-            <Box sx={{ px: 1, height: 22, display: 'flex', alignItems: 'center', border: '1px solid var(--rule)', borderRadius: 1, fontSize: 10, color: 'var(--ink-3)', bgcolor: 'var(--bg)', fontFamily: 'monospace', minWidth: 40, justifyContent: 'center' }}>
+            <Box sx={{ px: 1, height: 26, display: 'flex', alignItems: 'center', border: '1px solid var(--rule)', borderRadius: 1, fontSize: 11, color: 'var(--ink-3)', bgcolor: 'var(--bg)', fontFamily: 'monospace', minWidth: 40, justifyContent: 'center' }}>
               {Math.round(zoom * 100)}%
             </Box>
-            <Box onClick={fitCurrentWarehouse}
-              sx={{ px: 1, height: 22, display: 'flex', alignItems: 'center', border: '1px solid var(--rule)', borderRadius: 1, fontSize: 10, color: 'var(--ink-3)', bgcolor: 'var(--bg)', cursor: 'pointer', '&:hover': { borderColor: 'var(--accent)', color: 'var(--accent-text)' } }}>
+            <Box component="button" type="button" aria-label="Reset view" title="Show the whole floor" onClick={fitCurrentWarehouse}
+              sx={{ ...TOOL_BUTTON_SX, px: 1, fontSize: 11 }}>
               Reset
             </Box>
           </Box>
@@ -2763,111 +3079,97 @@ export function CanvasEditor({
               <Ruler length={floorExtentW} horizontal={true} scale={SCALE} offset={offset.x} zoom={zoom} />
             </Box>
           </Box>
-          <Box sx={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
+          <Box sx={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden', position: 'relative' }}>
             <Box sx={{ width: RULER_SIZE, flexShrink: 0, overflow: 'hidden' }}>
               <Ruler length={floorExtentH} horizontal={false} scale={SCALE} offset={offset.y} zoom={zoom} />
             </Box>
             <Box sx={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
               <svg ref={svgRef} width="100%" height="100%"
-                data-testid="floor-planning-canvas"
-                style={{ cursor: mode === 'pan' ? 'grab' : mode === 'marquee' ? 'crosshair' : 'default', userSelect: 'none', display: 'block' }}
+                data-testid="floor-planning-canvas" tabIndex={-1} aria-label="Floor plan" className="floor-plan-canvas"
+                style={{ outline: 'none', cursor: mode === 'pan' ? 'grab' : mode === 'marquee' ? 'crosshair' : 'default', userSelect: 'none', display: 'block' }}
                 onMouseDown={onCanvasMouseDown}>
                 <g data-testid="floor-plan-viewport" transform={`translate(${offset.x},${offset.y})`}>
+                  {/* 03.3: a line per metre, and finer ones once the chosen spacing leaves at least 8 px between them. */}
                   <defs>
-                    <pattern id="grid-dots" x="0" y="0" width={SCALE * zoom * SNAP} height={SCALE * zoom * SNAP} patternUnits="userSpaceOnUse">
-                      <circle cx="1" cy="1" r="1" fill="var(--rule)" opacity="0.5" />
-                    </pattern>
+                    {gridLines && ([['plan-grid-fine', gridLines.fine, 0.5], ['plan-grid', gridLines.strong, 1]] as const).map(([id, step, weight]) => step && (
+                      <pattern key={id} id={id} data-plan-grid="" x="0" y="0" width={toSvg(step)} height={toSvg(step)} patternUnits="userSpaceOnUse">
+                        <path d={`M${toSvg(step)} 0H0V${toSvg(step)}`} fill="none" stroke="var(--plan-grid)" strokeWidth={weight} opacity={weight < 1 ? 0.7 : undefined} />
+                      </pattern>
+                    ))}
                   </defs>
-                  <rect x="0" y="0" width={canvasW} height={canvasH} fill="url(#grid-dots)" />
-                  <rect x="0" y="0" width={canvasW} height={canvasH} fill="none" stroke="var(--rule)" strokeWidth="1" />
+                  <style>{'.floor-plan-canvas [data-focus-ring]{visibility:hidden}.floor-plan-canvas [data-zone-code]:focus-visible>[data-focus-ring]{visibility:visible}'}</style>
+                  <g transform={`translate(${toSvg(floorBounds.x)},${toSvg(floorBounds.y)})`}>
+                    <rect x="0" y="0" width={toSvg(floorBounds.width)} height={toSvg(floorBounds.depth)} fill="var(--map-floor)" />
+                  </g>
+                  {gridLines?.fine && <rect x="0" y="0" width={canvasW} height={canvasH} fill="url(#plan-grid-fine)" style={{ pointerEvents: 'none' }} />}
+                  {gridLines && <rect x="0" y="0" width={canvasW} height={canvasH} fill="url(#plan-grid)" />}
 
-                  {/* Render order: warehouse first (back), then lanes, then bins — SVG painters model */}
-                  {[...positionedZones].sort((a, b) => {
-                    const order = { warehouse: 0, lane: 1, shelf: 2, bin: 3 };
-                    return (order[a.type] ?? 3) - (order[b.type] ?? 3);
-                  }).map((zone) => {
+                  {paintedZones.map((zone) => {
                     const lp  = localPositions[zone.location_code];
                     const ls  = localSizes[zone.location_code];
                     const px  = toSvg(lp?.x ?? parseFloat(String(zone.position_x!)));
                     const py  = toSvg(lp?.y ?? parseFloat(String(zone.position_y!)));
                     const pw  = toSvg(ls?.w ?? parseFloat(String(zone.width  ?? componentFootprint.width)));
                     const ph  = toSvg(ls?.h ?? parseFloat(String(zone.depth  ?? componentFootprint.depth)));
-                    // Frame types (lane/warehouse/shelf) use type-based colour regardless of zone_type
-                    const colorKey = (zone.type === 'lane' || zone.type === 'warehouse' || zone.type === 'shelf')
-                      ? zone.type
-                      : (zone.zone_type ?? 'storage');
-                    const fill   = ZONE_COLORS[colorKey] ?? ZONE_COLORS.storage;
-                    const stroke = ZONE_STROKE[colorKey] ?? ZONE_STROKE.storage;
                     const isSelected = selected.has(zone.location_code);
-                    const isDragging = dragRef.current?.locationCode === zone.location_code;
-                    const isWarehouse = zone.type === 'warehouse';
-                    const HANDLE = 6;
-
                     return (
-                      <g key={zone.location_code} transform={`translate(${px},${py})`}
-                        data-zone-code={zone.location_code}
-                        data-zone-type={zone.type}
-                        onMouseDown={isWarehouse ? undefined : (e) => onRackMouseDown(e, zone)}
-                        opacity={isWarehouse ? 0.55 : undefined}
-                        style={{ cursor: isWarehouse ? 'default' : mode === 'pan' ? 'grab' : mode === 'marquee' ? 'default' : isDragging ? 'grabbing' : 'grab', pointerEvents: isWarehouse ? 'none' : undefined }}>
-                        {isSelected && !isWarehouse && (
-                          <rect x="-2" y="-2" width={pw + 4} height={ph + 4} rx="5"
-                            fill="none" stroke="var(--accent)" strokeWidth="2" opacity="0.5" strokeDasharray="4 2" />
+                      <PlanLocation key={zone.location_code} zone={zone} px={px} py={py} pw={pw} ph={ph}
+                        flow={flowOf({ x: px, y: py, w: pw, h: ph })} place={names.get(zone.location_code)}
+                        coded={codedShelves.has(zone.location_code)} issue={issueCodes.has(zone.location_code)} saving={savingRef.current.has(zone.location_code)}
+                        isSelected={isSelected} resizable={isSelected && selected.size === 1 && !multiplying}
+                        isDragging={dragRef.current?.locationCode === zone.location_code} mode={mode} actions={locationActions} />
+                    );
+                  })}
+                  {/* P4: what "Layout health" lists, on the plan: a square outline, and stripes where two locations share floor.
+                      Work alerts are filled diamonds on the maps; nothing here uses them. */}
+                  {issueCodes.size > 0 && (
+                    <g style={{ pointerEvents: 'none' }}>
+                      <defs>
+                        <pattern id="layout-overlap" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                          <path d="M0 0V6" stroke="var(--warning-text)" strokeWidth="2" />
+                        </pattern>
+                      </defs>
+                      {overlaps.map(([first, second]) => {
+                        const a = placedRect.get(first), b = placedRect.get(second);
+                        if (!a || !b) return null;
+                        const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
+                        return <rect key={`${first}|${second}`} data-layout-overlap="" x={toSvg(x)} y={toSvg(y)} width={toSvg(Math.min(a.x + a.w, b.x + b.w) - x)} height={toSvg(Math.min(a.y + a.d, b.y + b.d) - y)} fill="url(#layout-overlap)" opacity="0.75" />;
+                      })}
+                      {[...issueCodes].map(code => {
+                        const at = placedRect.get(code);
+                        return at && <rect key={code} data-layout-issue={code} x={toSvg(at.x) - 1} y={toSvg(at.y) - 1} width={toSvg(at.w) + 2} height={toSvg(at.d) + 2} fill="none" stroke="var(--warning-text)" strokeWidth="2" />;
+                      })}
+                    </g>
+                  )}
+                  {/* Names that have no room, for the location that is pointed at, focused or selected. Above everything, and over nothing that answers the pointer. */}
+                  {floorZones.filter(zone => zone.type !== 'warehouse' && (zone.location_code === pointed || selected.has(zone.location_code))).map(zone => {
+                    const rect = drawnRect(zone), { x, y, w: pw, h: ph } = rect, size = planNameSizes(zone)[0], width = planNameWidth(zone.location_code, size) + 12;
+                    const fits = names.has(zone.location_code), above = tagAbove(rect);
+                    return (
+                      <g key={zone.location_code} transform={`translate(${x},${y})`} style={{ pointerEvents: 'none' }}>
+                        {!selected.has(zone.location_code) && <rect x="-2" y="-2" width={pw + 4} height={ph + 4} rx="2" fill="none" stroke="var(--ink-3)" strokeWidth="2" />}
+                        {!fits && (
+                          <g transform={`translate(${pw / 2},${above ? -16 : ph + 18})`}>
+                            <rect x={-width / 2} y="-10" width={width} height="20" rx="4" fill="var(--surface)" stroke="var(--plan-line)" />
+                            <text textAnchor="middle" x="0" y="0" dominantBaseline="central" fontSize={size} fontFamily="monospace" fontWeight={600} fill="var(--ink)" style={{ userSelect: 'none' }}>{zone.location_code}</text>
+                          </g>
                         )}
-                        {/* FP-214: three states — saving (0.5), inactive (0.35 + dashed),
-                            normal (1). Saving already owned 0.5, so inactive uses a lower
-                            value plus a dashed stroke to stay distinguishable mid-save. */}
-                        <rect x="0" y="0" width={pw} height={ph} rx="3"
-                          fill={fill}
-                          stroke={isSelected ? 'var(--accent)' : stroke}
-                          strokeWidth={isWarehouse ? 0.75 : isSelected ? 1.5 : 1}
-                          strokeDasharray={zone.active === false ? '4 3' : undefined}
-                          opacity={
-                            savingRef.current.has(zone.location_code) ? 0.5
-                            : zone.active === false ? 0.35
-                            : 1
-                          } />
-                        {/* Frame label bar — always visible sticky tab at top of lane/warehouse/shelf */}
-                        {(zone.type === 'lane' || zone.type === 'warehouse' || zone.type === 'shelf') ? (
-                          <>
-                            <rect x="0" y="0" width={Math.min(pw, 48)} height={14} rx="3"
-                              fill={stroke} opacity={isWarehouse ? 0.45 : isSelected ? 0.9 : 0.7}
-                              style={{ pointerEvents: 'none' }} />
-                            <text x="6" y="7" dominantBaseline="middle"
-                              fontSize="8" fontFamily="monospace" fontWeight={700}
-                              fill="#fff"
-                              style={{ pointerEvents: 'none', userSelect: 'none' }}>
-                              {zone.location_code}
-                            </text>
-                          </>
-                        ) : (
-                          <text x={pw / 2} y={ph / 2} textAnchor="middle" dominantBaseline="middle"
-                            fontSize={Math.max(8, Math.min(11, pw * 0.18))}
-                            fontFamily="monospace" fontWeight={isSelected ? 700 : 500}
-                            fill={isSelected ? 'var(--accent)' : 'var(--ink-2)'}
-                            style={{ pointerEvents: 'none', userSelect: 'none' }}>
-                            {zone.location_code}
-                          </text>
+                      </g>
+                    );
+                  })}
+                  {multiplyPlan?.copies.map(({ code, rect, conflict }, index) => {
+                    const [pw, ph] = [toSvg(rect.w), toSvg(rect.d)];
+                    const color = conflict ? 'rgba(239,68,68,0.9)' : 'var(--accent)';
+                    return (
+                      <g key={index} data-multiply-ghost={code} data-conflict={conflict} transform={`translate(${toSvg(rect.x)},${toSvg(rect.y)})`}
+                        style={{ pointerEvents: 'none' }}>
+                        <rect x="0" y="0" width={pw} height={ph} rx="3" fill={conflict ? 'rgba(239,68,68,0.12)' : 'var(--accent-ghost)'}
+                          stroke={color} strokeWidth="1.5" strokeDasharray="4 2" />
+                        {conflict && <path d={`M0 0L${pw} ${ph}M${pw} 0L0 ${ph}`} stroke={color} strokeWidth="1" />}
+                        {planNameWidth(code) <= pw && ph > 12 && (
+                          <text x={pw / 2} y={ph / 2} textAnchor="middle" dominantBaseline="middle" fontSize={PLAN_NAME_SIZE}
+                            fontFamily="monospace" fill="var(--ink-2)" style={{ userSelect: 'none' }}>{code}</text>
                         )}
-                        {zone.rack_levels != null && pw > 28 && (
-                          <text x={pw - 4} y={ph - 4} textAnchor="end" dominantBaseline="auto"
-                            fontSize="7" fontFamily="monospace" fill={stroke} opacity="0.8"
-                            style={{ pointerEvents: 'none' }}>
-                            L{zone.rack_levels}
-                          </text>
-                        )}
-                        {/* Resize handles — selected zone only */}
-                        {isSelected && selected.size === 1 && !isWarehouse && (<>
-                          <rect x={pw - HANDLE / 2} y={ph / 2 - HANDLE / 2} width={HANDLE} height={HANDLE} rx="1"
-                            fill="var(--bg)" stroke="var(--accent)" strokeWidth="1.5" style={{ cursor: 'ew-resize' }}
-                            onMouseDown={(e) => { e.stopPropagation(); if (draftBlocked || pendingWrites > 0) return; resizeRef.current = { locationCode: zone.location_code, edge: 'e', startMouseX: e.clientX, startMouseY: e.clientY, startW: ls?.w ?? parseFloat(String(zone.width ?? componentFootprint.width)), startD: ls?.h ?? parseFloat(String(zone.depth ?? componentFootprint.depth)) }; }} />
-                          <rect x={pw / 2 - HANDLE / 2} y={ph - HANDLE / 2} width={HANDLE} height={HANDLE} rx="1"
-                            fill="var(--bg)" stroke="var(--accent)" strokeWidth="1.5" style={{ cursor: 'ns-resize' }}
-                            onMouseDown={(e) => { e.stopPropagation(); if (draftBlocked || pendingWrites > 0) return; resizeRef.current = { locationCode: zone.location_code, edge: 's', startMouseX: e.clientX, startMouseY: e.clientY, startW: ls?.w ?? parseFloat(String(zone.width ?? componentFootprint.width)), startD: ls?.h ?? parseFloat(String(zone.depth ?? componentFootprint.depth)) }; }} />
-                          <rect x={pw - HANDLE / 2} y={ph - HANDLE / 2} width={HANDLE} height={HANDLE} rx="1"
-                            fill="var(--accent)" stroke="var(--accent)" strokeWidth="1.5" style={{ cursor: 'nwse-resize' }}
-                            onMouseDown={(e) => { e.stopPropagation(); if (draftBlocked || pendingWrites > 0) return; resizeRef.current = { locationCode: zone.location_code, edge: 'se', startMouseX: e.clientX, startMouseY: e.clientY, startW: ls?.w ?? parseFloat(String(zone.width ?? componentFootprint.width)), startD: ls?.h ?? parseFloat(String(zone.depth ?? componentFootprint.depth)) }; }} />
-                        </>)}
                       </g>
                     );
                   })}
@@ -2905,92 +3207,128 @@ export function CanvasEditor({
                   />
                 )}
               </svg>
-
-              {/* Zone type legend */}
-              <Box sx={{ position: 'absolute', bottom: 8, left: 8, display: 'flex', gap: 1, flexWrap: 'wrap', pointerEvents: 'none' }}>
-                {Object.entries(ZONE_COLORS).map(([type, fill]) => (
-                  <Box key={type} sx={{ display: 'flex', alignItems: 'center', gap: 0.4 }}>
-                    <Box sx={{ width: 8, height: 8, borderRadius: 0.4, bgcolor: fill, border: `1px solid ${ZONE_STROKE[type]}` }} />
-                    <Typography sx={{ fontSize: 8, fontWeight: 500, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>{type}</Typography>
-                  </Box>
-                ))}
-              </Box>
+              {/* Over the plan, so that a message never moves the canvas. */}
+              {gestureError && <TransientError message={gestureError.text} id={gestureError.id}
+                onDismiss={hadFocus => { setGestureError(null); if (hadFocus) svgRef.current?.focus(); }} />}
             </Box>
-          </Box>
-        </Box>
-
-        {/* Zone tree breadcrumb */}
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0, px: 1, borderTop: '1px solid var(--rule)', bgcolor: 'var(--bg)', flexShrink: 0, overflowX: 'auto', height: 28 }}>
-          <Typography sx={{ fontSize: 9, fontWeight: 600, letterSpacing: '0.06em', color: 'var(--ink-4)', textTransform: 'uppercase', mr: 1, flexShrink: 0 }}>
-            Tree:
-          </Typography>
-          {positionedZones.filter(z => z.type === 'lane' || z.type === 'warehouse').map((z, i, arr) => (
-            <Box key={z.location_code} sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-              <Box onClick={z.type === 'warehouse' ? undefined : () => { if (draftBlocked || pendingWrites > 0) return; setFloorSettingsOpen(false); setSelected(selectableCodes([z.location_code], positionedZones)); }}
-                sx={{ px: 1, py: 0.25, borderRadius: 0.75, cursor: z.type === 'warehouse' ? 'default' : 'pointer', fontSize: 10, fontFamily: 'monospace',
-                  opacity: z.type === 'warehouse' ? 0.55 : 1,
-                  fontWeight: selected.has(z.location_code) ? 700 : 400,
-                  color: selected.has(z.location_code) ? 'var(--accent)' : 'var(--ink-3)',
-                  bgcolor: selected.has(z.location_code) ? 'var(--accent-ghost)' : 'transparent',
-                  '&:hover': { color: 'var(--accent-text)' } }}>
-                {z.location_code}
-              </Box>
-              {i < arr.length - 1 && <Typography sx={{ fontSize: 10, color: 'var(--rule)', mx: 0.25 }}>/</Typography>}
+            {/* 08.2b: floats over the plan, so opening it never changes the canvas or the camera.
+                Only Multiply stands beside the plan from md up: its preview must stay in view. */}
+            {contextOpen ? (
+              <Box role="region" aria-label="Edit context" sx={{
+                ...PANEL_SX,
+                position: { xs: 'absolute', md: multiplying ? 'static' : 'absolute' },
+                top: PANEL_GAP, right: PANEL_GAP, zIndex: 10,
+                width: contextCollapsed ? 'auto' : INSPECTOR_WIDTH, maxWidth: `calc(100% - ${PANEL_GAP * 2}px)`,
+                maxHeight: multiplying ? '100%' : `calc(100% - ${PANEL_GAP * 2}px)`, overflowY: 'auto', overscrollBehavior: 'contain',
+                boxSizing: 'border-box', minWidth: 0, minHeight: 0, flexShrink: 0, alignSelf: 'flex-start',
+              }}>
+          {multiplying && multiplyPlan && (
+            <MultiplyPanel key={multiplying.selection}
+              title={`Multiply ${selectedZone ? selectedZone.location_code : `${selectedZones.length} components`}`}
+              form={multiplying.form} plan={multiplyPlan} codedPositions={codedPositions}
+              saveError={multiplying.saveError} pending={bulkActionPending} canSave={!!onDuplicateZones}
+              onChange={change => setMultiply(current => current && { ...current, form: { ...current.form, ...change }, saveError: null })}
+              onConfirm={() => void confirmMultiply()} onCancel={closeMultiply} />
+          )}
+          {/* Hidden, not removed: an unfinished edit in the inspector survives Cancel. */}
+          <Box sx={{ display: multiplying ? 'none' : 'block' }}>
+          {contextCollapsed ? (
+            <Box sx={{ pl: 1.25, pr: 0.5, height: 36, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+              <Typography sx={{ minWidth: 0, fontSize: 12, fontWeight: 600, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {selectedZone ? selectedZone.location_code : `${selectedZones.length} selected`}
+              </Typography>
+              {collapseButton}
             </Box>
-          ))}
-        </Box>
-      </Box>
-
-      {/* Context reserves width only on wide screens and only while in use.
-          Below lg, reuse the canvas-local absolute panel composition. */}
-      {(floorSettingsOpen && warehouseRoot || selectedZones.length > 0) && (
-        <Box role="region" aria-label="Edit context" sx={{
-          position: { xs: 'absolute', lg: 'static' },
-          right: 1.5, top: 1.5,
-          width: 288, maxWidth: 'calc(100% - 24px)',
-          height: 'auto',
-          minWidth: 0, minHeight: 0, flexShrink: 0, alignSelf: 'flex-start',
-          zIndex: 10,
-          border: '1px solid var(--rule)', borderRadius: { xs: '8px', lg: 0 },
-          bgcolor: 'var(--bg)',
-        }}>
-          {floorSettingsOpen && warehouseRoot ? (
+          ) : floorSettingsOpen && warehouseRoot ? (
             <FloorSettingsPanel onDraftBlockedChange={setDraftBlocked} root={warehouseRoot} components={positionedZones} onClose={() => setFloorSettingsOpen(false)} onUpdateZone={onUpdateZone} />
           ) : selectedZones.length > 1 ? (
             <BulkSelectionPanel
               zones={selectedZones}
               onClear={() => setSelected(new Set())}
-              onDuplicate={openBulkDuplicate}
+              onDuplicate={openMultiply}
               onDelete={openBulkDelete}
-              pending={bulkActionPending}
+              onArrange={onUpdateZonePositions ? arrange : undefined}
+              arrangeReasons={arrangeReasons}
+              pending={bulkActionPending || pendingWrites > 0}
+              collapseButton={collapseButton}
             />
           ) : selectedZone ? (
-            <RackInspector key={selectedZone.location_code} zone={selectedZone} allZones={allZones}
+            <RackInspector key={selectedZone.location_code} zone={selectedZone} allZones={allZones} floorZones={floorZones} onDuplicate={advancedEditing ? openMultiply : undefined}
               childPositions={allZones.filter(zone => zone.parent_location_code === selectedZone.location_code)}
               allowChildPositionConfiguration={allowChildPositionConfiguration}
               allowRackLevelAssignment={allowRackLevelAssignment}
               onClose={() => setSelected(new Set())}
               onUpdateZone={onUpdateZone}
-              onDeleteZone={onDeleteZone}
+              onRotate={onUpdateZone ? () => void rotateSelected() : undefined}
+              onRequestDelete={requestDelete}
               onPrintBarcode={onPrintBarcode}
-              onCreateZone={onCreateZone} />
+              onCreateZone={onCreateZone}
+              collapseButton={collapseButton}
+              guidance={!stockSpotlightOpen && selectedZone.location_code === firstLocationCode && !firstLocationSeen && !firstLocationGuidance?.dismissed
+                ? <FirstLocationSpotlight onDismiss={() => { setFirstLocationSeen(true); firstLocationGuidance?.onDismiss(); }} /> : null} />
           ) : null}
+          </Box>
+              </Box>
+            ) : (
+              <FloorSummary
+                size={hasUsableWarehouseBounds(viewportRoot) ? `${floorBounds.width} × ${floorBounds.depth} m` : null}
+                unplaced={zones.filter(zone => zone.type !== 'warehouse' && zone.position_x == null).length}
+                overlaps={overlaps}
+                outsideCodes={outsideCodes}
+                onSelectOverlap={(codes) => {
+                  if (draftBlocked || pendingWrites > 0) return;
+                  setFloorSettingsOpen(false);
+                  setSelected(selectableCodes(codes, positionedZones));
+                }}
+              />
+            )}
+          </Box>
         </Box>
-      )}
+
+        {/* P2: one bar of fixed height, so that selecting never resizes the canvas. The legend, or the path of the one selected location. */}
+        <Box data-testid="plan-bar" sx={{ display: 'flex', alignItems: 'center', px: 1.75, height: 34, boxSizing: 'border-box', flexShrink: 0, borderTop: '1px solid var(--rule)', bgcolor: 'var(--bg)', overflowX: 'auto', whiteSpace: 'nowrap' }}>
+          {selectedZone ? (
+            <Box component="nav" aria-label="Location path">
+              <Box component="ol" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, m: 0, p: 0, listStyle: 'none', fontSize: 11, fontFamily: 'monospace' }}>
+                {path.map((zone, index) => {
+                  const last = index === path.length - 1;
+                  return (
+                    <Box component="li" key={zone.location_code} aria-current={last ? 'location' : undefined} sx={{ display: 'flex', alignItems: 'center', gap: 0.5, color: last ? 'var(--ink)' : 'var(--ink-3)', fontWeight: last ? 700 : 400 }}>
+                      {index > 0 && <ChevronRight size={12} aria-hidden />}
+                      {last || !isPlacedSelectable(zone, positionedZones) ? zone.location_code : (
+                        <Box component="button" type="button" onClick={() => { if (!canSelect()) return; setFloorSettingsOpen(false); setSelected(selectableCodes([zone.location_code], positionedZones)); }}
+                          sx={{ font: 'inherit', color: 'inherit', bgcolor: 'transparent', border: 0, borderRadius: '4px', px: 0.5, minHeight: 24, cursor: 'pointer',
+                            '&:hover': { color: 'var(--accent-text)', textDecoration: 'underline' }, '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '1px' } }}>
+                          {zone.location_code}
+                        </Box>
+                      )}
+                    </Box>
+                  );
+                })}
+              </Box>
+            </Box>
+          ) : (
+            <Box component="ul" aria-label="Plan legend" sx={{ display: 'flex', alignItems: 'center', gap: { xs: 1.25, lg: 2.5 }, m: 0, p: 0, listStyle: 'none' }}>
+              {legend.map(([label, zone]) => (
+                <Box component="li" key={label} sx={{ display: 'flex', alignItems: 'center', gap: 0.75, fontSize: 11, color: 'var(--ink-2)' }}><ComponentMark zone={zone} />{label}</Box>
+              ))}
+            </Box>
+          )}
+        </Box>
+      </Box>
 
       <DecisionConfirmationModal
-        open={bulkDuplicateOpen}
-        onClose={() => setBulkDuplicateOpen(false)}
-        onConfirm={confirmBulkDuplicate}
-        title={`Duplicate ${selectedZones.length} components?`}
-        description={`${selectedZones.length} new components will be created. The originals will stay unchanged.`}
-        confirmLabel="Duplicate"
-        isPending={bulkActionPending}
+        open={deleteOpen && !!selectedZone}
+        onClose={cancelDelete}
+        onConfirm={confirmDelete}
+        title={<>Delete <strong>{selectedZone?.location_code}</strong>?</>}
+        description="This component will be removed. This action cannot be undone."
+        confirmLabel="Delete"
+        tone="destructive"
       />
-
       <DecisionConfirmationModal
         open={bulkDeleteOpen}
-        onClose={() => setBulkDeleteOpen(false)}
+        onClose={cancelDelete}
         onConfirm={confirmBulkDelete}
         title={`Delete ${selectedZones.length} components?`}
         description="The selected components will be removed. Locations with stock or dependent components outside this selection cannot be deleted."

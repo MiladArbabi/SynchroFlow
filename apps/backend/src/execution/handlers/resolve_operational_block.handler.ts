@@ -12,6 +12,8 @@
  * - Uses injected trx for atomicity with execution worker lifecycle
  * - shop_snapshot_jobs uses onConflict merge — safe to call multiple times
  */
+import { enqueueShopSnapshotJob } from '../../services/shop-snapshot/enqueueShopSnapshotJob.js';
+import { enterPoolOrWait } from '../../services/wms/blockedOrderRecovery.service.js';
 import db from '@lasyncro/backend-core/db.js';
 import { ExecutionHandler } from '../execution.registry.js';
 
@@ -71,15 +73,9 @@ export const resolveOperationalBlockHandler: ExecutionHandler = async (job, trx)
    * onConflict merge: safe to call multiple times — deduplicates
    * to one pending job per shop.
    */
-  await dbx('shop_snapshot_jobs')
-    .insert({
-      shop_id: job.shop_id,
-      scheduled_at: dbx.fn.now(),
-    })
-    .onConflict(['shop_id'])
-    .merge({
-      scheduled_at: dbx.fn.now(),
-    });
+  // With this block gone the order may only enter the Order Pool if the stock is free.
+  if (updated > 0) await enterPoolOrWait(dbx as any, job.shop_id, job.entity_id);
+  await enqueueShopSnapshotJob(dbx, job.shop_id);
 
   console.info('[SNAPSHOT_RECOMPUTE_SCHEDULED]', {
     decision_id: job.decision_id,

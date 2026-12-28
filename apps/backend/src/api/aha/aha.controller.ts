@@ -24,6 +24,10 @@
 
 import { Request, Response } from 'express';
 import { withTenant } from '@lasyncro/backend-core/db.js';
+import { standardContextForTier } from '@lasyncro/commercial-policy';
+import { resolveTier } from '../../middleware/require-entitlement.middleware.js';
+import { firstUseStockDestination } from '../../services/alerts/lowStockAlertAction.js';
+import { resolveCommercialActionContext } from '../../services/alerts/resolveCommercialActionContext.js';
 import { computeDemandIntelligence } from '../../services/demand/demandIntelligence.service.js';
 
 // ─── Signal shape ─────────────────────────────────────────────────────────────
@@ -159,7 +163,7 @@ export async function getAhaSignal(req: Request, res: Response) {
 
       const signal: AhaSignal = {
         priority: 1,
-        headline: `${criticalCount} SKU${criticalCount === 1 ? '' : 's'} ${criticalCount === 1 ? 'needs' : 'need'} replenishment attention`,
+        headline: `${criticalCount} SKU${criticalCount === 1 ? '' : 's'} ${criticalCount === 1 ? 'needs' : 'need'} reordering`,
         detail:
           'LaSyncro found current stock and demand signals that need action before they constrain fulfillment.',
         revenueImpact: null,
@@ -167,7 +171,7 @@ export async function getAhaSignal(req: Request, res: Response) {
           {
             label: 'SKUs needing action',
             value: String(criticalCount),
-            sublabel: 'current replenishment urgency',
+            sublabel: 'stock is running out',
           },
           {
             label: 'Out of stock now',
@@ -183,7 +187,10 @@ export async function getAhaSignal(req: Request, res: Response) {
             sublabel: 'across catalogue',
           },
         ],
-        deepLink: '/inventory/replenishment?filter=critical',
+        // INV-01: never a page this plan does not include.
+        deepLink: resolveCommercialActionContext(standardContextForTier(resolveTier(req))).stockProtectionAllowed
+          ? '/inventory?view=reorder&filter=critical'
+          : firstUseStockDestination(criticalSkus.map((variant) => variant.available_quantity)),
         ctaLabel: 'Review critical SKUs',
       };
 

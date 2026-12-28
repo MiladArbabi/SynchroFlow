@@ -33,6 +33,8 @@ describe('registered worker lifecycle', () => {
   const startGeneric = jest.fn();
   const startRecovery = jest.fn();
   const stopRecovery = jest.fn();
+  const startBilling = jest.fn();
+  const stopBilling = jest.fn();
   const originalWorkerRuntime = process.env.WORKER_RUNTIME;
   beforeEach(() => {
     jest.resetModules();
@@ -44,6 +46,8 @@ describe('registered worker lifecycle', () => {
       startDomainEventOutboxDispatcher: startGeneric,
       startShopifyWebhookRecoveryDispatcher: startRecovery,
       stopShopifyWebhookRecoveryDispatcher: stopRecovery,
+      startBillingOverageDispatcher: startBilling,
+      stopBillingOverageDispatcher: stopBilling,
     }));
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -172,6 +176,33 @@ describe('registered worker lifecycle', () => {
     await workers.stopWorkers();
     expect(startRecovery).not.toHaveBeenCalled();
     expect(stopRecovery).not.toHaveBeenCalled();
+  });
+
+  it('D4 R1: the HTTP runtime starts one billing-only loop and waits for its drain', async () => {
+    const workers = await import('api-src/bootstrap/workers');
+    await Promise.all([workers.startWorkers(), workers.startWorkers()]);
+    expect(startBilling).toHaveBeenCalledTimes(1);
+    expect(startGeneric).not.toHaveBeenCalled();
+    const gate = deferred();
+    stopBilling.mockReturnValue(gate.promise);
+    let drained = false;
+    const stopping = workers.stopWorkers().then(() => { drained = true; });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(stopBilling).toHaveBeenCalledTimes(1);
+    expect(drained).toBe(false);
+    gate.resolve();
+    await stopping;
+    expect(drained).toBe(true);
+  });
+
+  it('D4 R1 control: WORKER_RUNTIME=true adds no second billing loop', async () => {
+    process.env.WORKER_RUNTIME = 'true';
+    const workers = await import('api-src/bootstrap/workers');
+    await workers.startWorkers();
+    await workers.stopWorkers();
+    expect(startBilling).not.toHaveBeenCalled();
+    expect(startGeneric).not.toHaveBeenCalled();
   });
 
   it('concurrent stops share one operation and invoke each callback once', async () => {
@@ -479,6 +510,116 @@ describe('GH-1262 D1 — real Shopify loop during deferred bootstrap', () => {
     await jest.advanceTimersByTimeAsync(30_000);
     expect(query).toHaveBeenCalledTimes(3);
     await dispatcher.stopShopifyWebhookRecoveryDispatcher();
+  });
+
+  describe('D4 billing loop', () => {
+    const saved = process.env.BILLING_OVERAGE_CHARGE_START_AT;
+    const observe = jest.fn();
+    let start: string;
+    const cycle = { start: '', end: '' };
+    let queue: any[];
+    let failing: string[];
+    const row = (id: number, charge_starts_at: string | null, provider = 'shopify') => ({
+      outbox_id: id, domain_event_id: id, shop_id: 1, retry_count: 0,
+      event_time: new Date().toISOString(), first_attempt_at: new Date().toISOString(),
+      event_payload: { billing_provider: provider, overage_units: 1, idempotency_key: `k${id}`, tier: 'core',
+        shop_gid: 'gid://shopify/Shop/1', stripe_customer_id: 'cus_d4', charge_starts_at,
+        cycle_starts_at: cycle.start, cycle_ends_at: cycle.end },
+    });
+    const calls = (name: string) => query.mock.calls.map(([statement]) => statement.sql as string).filter((sql) => sql.includes(name));
+    beforeEach(() => {
+      start = new Date(Date.now() - 60_000).toISOString();
+      cycle.start = new Date(Date.now() - 86_400_000).toISOString();
+      cycle.end = new Date(Date.now() + 86_400_000).toISOString();
+      process.env.BILLING_OVERAGE_CHARGE_START_AT = start;
+      queue = []; failing = [];
+      observe.mockImplementation(async () => ({ tier: 'core', status: 'active', isEntitled: true, planHandle: 'core', trialEndsAt: null,
+        currentPeriodStart: new Date(cycle.start), currentPeriodEnd: new Date(cycle.end) }));
+      jest.doMock('api-src/services/shopify/shopifyBillingReconciliation.service', () => ({ fetchShopifyBillingState: observe }));
+      jest.doMock('@lasyncro/backend-core/db.js', () => ({
+        __esModule: true,
+        default: { raw: (sql: string) => ({ sql }) },
+        systemQuery: (statement: { sql: string }) => query(statement),
+        withTenant: async (_shopId: number, run: (trx: unknown) => unknown) =>
+          run({ raw: async () => ({ rows: [{ last_error: null, attempted_units: 1 }] }) }),
+      }));
+      query.mockImplementation(async (statement: { sql: string }) => {
+        const broken = failing.findIndex((name) => statement.sql.includes(name));
+        if (broken >= 0) { failing.splice(broken, 1); throw new Error('database unavailable'); }
+        return { rows: statement.sql.includes('claim_billing_overage_outbox') ? queue.splice(0, 1) : [] };
+      });
+    });
+    afterEach(async () => {
+      const dispatcher = await import('api-src/workers/domain-event-outbox.dispatcher') as Record<string, any>;
+      await dispatcher.stopBillingOverageDispatcher?.();
+      if (saved === undefined) delete process.env.BILLING_OVERAGE_CHARGE_START_AT;
+      else process.env.BILLING_OVERAGE_CHARGE_START_AT = saved;
+    });
+    const run = async () => {
+      const dispatcher = await import('api-src/workers/domain-event-outbox.dispatcher') as Record<string, any>;
+      expect(typeof dispatcher.startBillingOverageDispatcher).toBe('function');
+      dispatcher.startBillingOverageDispatcher();
+      await jest.advanceTimersByTimeAsync(499);
+      return {
+        dispatcher,
+        stripe: (await import('api-src/api/billing/stripe.meter.service')).deliverStripeOverageEvent as jest.Mock,
+        shopify: (await import('api-src/api/billing/shopify.events.service')).deliverShopifyOverageEvent as jest.Mock,
+      };
+    };
+
+    it('R1/R9: claims billing only, and refused rows do not delay a valid one', async () => {
+      queue = [row(1, null), row(2, null), row(3, null), row(4, start)];
+      const { shopify } = await run();
+      expect(shopify).toHaveBeenCalledTimes(1);
+      expect(shopify).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: 'k4' }));
+      expect(query.mock.calls.every(([statement]) => statement.sql.includes('billing_overage_outbox'))).toBe(true);
+    });
+
+    it('sends Shopify charges only: a Stripe event is refused, never delivered', async () => {
+      queue = [row(1, start, 'stripe'), row(2, start)];
+      const { shopify, stripe } = await run();
+      expect(stripe).not.toHaveBeenCalled();
+      expect(shopify).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify((console.error as jest.Mock).mock.calls)).toContain('BILLING_OVERAGE_STRIPE_DELIVERY_DISABLED');
+    });
+
+    it('a delivery that Shopify accepted but the database did not record is retried with the same key', async () => {
+      queue = [row(1, start)];
+      failing = ['mark_billing_overage_outbox_published'];
+      const { shopify } = await run();
+      expect(calls('record_billing_overage_outbox_failure')).toHaveLength(1);
+      expect(JSON.stringify((console.error as jest.Mock).mock.calls)).toContain('BILLING_OVERAGE_ACCEPTED_NOT_RECORDED');
+      queue = [{ ...row(1, start), retry_count: 1 }];
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(shopify.mock.calls.map(([input]) => input.idempotencyKey)).toEqual(['k1', 'k1']);
+      expect(calls('mark_billing_overage_outbox_published')).toHaveLength(2);
+    });
+
+    it('survives a database that can record neither the result nor the failure', async () => {
+      queue = [row(1, start)];
+      failing = ['mark_billing_overage_outbox_published', 'record_billing_overage_outbox_failure'];
+      const { shopify } = await run();
+      queue = [row(2, start)];
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(shopify.mock.calls.map(([input]) => input.idempotencyKey)).toEqual(['k1', 'k2']);
+    });
+
+    it('stop waits for the active delivery and claims nothing more', async () => {
+      const gate = deferred();
+      queue = [row(1, start), row(2, start)];
+      const shopifyModule = await import('api-src/api/billing/shopify.events.service');
+      (shopifyModule.deliverShopifyOverageEvent as jest.Mock).mockImplementationOnce(() => gate.promise);
+      const { dispatcher, shopify } = await run();
+      let drained = false;
+      const stopping = dispatcher.stopBillingOverageDispatcher().then(() => { drained = true; });
+      await jest.advanceTimersByTimeAsync(0);
+      expect(drained).toBe(false);
+      gate.resolve();
+      await stopping;
+      expect(shopify).toHaveBeenCalledTimes(1);
+      expect(calls('mark_billing_overage_outbox_published')).toHaveLength(1);
+      expect(jest.getTimerCount()).toBe(0);
+    });
   });
 
   it('webhook recovery: never dispatches generic outbox or billing events', async () => {

@@ -249,10 +249,13 @@ export function useConstrainedOrders(options?: {
   page?: number;
   limit?: number;
   constraint_type?: string;
+  enabled?: boolean;
+  refetchInterval?: number;
 }) {
-  const { page = 1, limit = 50, constraint_type } = options ?? {};
+  const { page = 1, limit = 50, constraint_type, enabled = true, refetchInterval = 10_000 } = options ?? {};
 
   return useQuery<ConstrainedOrdersResponse>({
+    enabled,
     queryKey: ['orders', 'constrained', { page, limit, constraint_type }],
     queryFn: async () => {
       const params = new URLSearchParams({
@@ -268,14 +271,14 @@ export function useConstrainedOrders(options?: {
     /**
      * LIVE QUEUE
      * -----------------
-     * Refetch every 10s to keep the queue live without manual refresh.
+     * Refetch every 10s by default to keep the queue live without manual refresh.
      * Operators act on this data — it must stay current.
      *
      * 10s balances freshness vs server load.
      * After execution, invalidateQueries triggers an immediate refetch
      * on top of this interval.
      */
-    refetchInterval: 10_000,
+    refetchInterval,
     /**
      * Keep previous data visible while refetching.
      * Prevents queue flickering on background refresh.

@@ -13,6 +13,7 @@
 //   PATCH  /api/v1/modules/returns/items/:id/decision — owner sets decision (web)
 
 import { Request, Response } from 'express';
+import { respondWorkSeatError } from '../../services/billing/workSeat.service.js';
 import { withTenant } from '@lasyncro/backend-core/db.js';
 import {
   createCustomerReturnJob,
@@ -80,6 +81,7 @@ export const httpScanReturn = async (req: Request, res: Response) => {
       resolutionMethod, ...result,
     });
   } catch (err) {
+    if (respondWorkSeatError(res, err)) return res;
     const message = err instanceof Error ? err.message : 'Unknown error';
     if (message.startsWith('[RETURN_SCAN] Return job is not an open return of this order:')) {
       return res.status(409).json({ error: 'That return is no longer available for this order. Scan again.' });
@@ -183,6 +185,7 @@ export const httpCreateReturnJob = async (req: Request, res: Response) => {
 
     return res.status(201).json({ return_job_id: returnJobId });
   } catch (err) {
+    if (respondWorkSeatError(res, err)) return res;
     const message = err instanceof Error ? err.message : 'Unknown error';
     console.error('[RETURN_JOB_CREATE_FAILED]', { shopId, origin, error: message });
     // Surface duplicate undelivered job as 409

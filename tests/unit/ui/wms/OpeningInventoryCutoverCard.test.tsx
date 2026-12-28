@@ -14,7 +14,7 @@ import {
 } from '../../../../modules/wms/src/ui/components/OpeningInventoryCutoverCard';
 
 const ACCEPT_PHRASE = 'Update Shopify to match my physical count';
-const SYNC_LABEL = /sync opening inventory to shopify/i;
+const SYNC_LABEL = 'Update Shopify';
 
 type ProgressOverrides = Partial<OpeningInventoryCutoverView['progress']>;
 type Cutover = NonNullable<OpeningInventoryCutoverView['cutover']>;
@@ -74,14 +74,17 @@ function renderCard(props: Partial<OpeningInventoryCutoverCardProps> & { view: O
   return { ...utils, onApprove };
 }
 
-/** GH-1341 UX-17: comparison and consent live in the review dialog. */
+/** GH-1341 UX-17, OPS-UX-01: comparison and consent live in the window; without that step, the details do. */
 function openReview() {
-  const review = screen.queryByRole('button', { name: 'Review Shopify sync' });
+  if (screen.queryByRole('button', { name: /updating shopify/i })) return;
+  const review = screen.queryByRole('button', { name: 'Review Shopify sync' }) ?? screen.queryByRole('button', { name: 'View details' });
   if (review && !(review as HTMLButtonElement).disabled) fireEvent.click(review);
 }
+const details = () => within(screen.getByRole('dialog', { name: 'Opening count' }));
 
 function expectNoAction() {
-  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  // The open window offers nothing but Close.
+  expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Close']);
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
 }
 
@@ -121,7 +124,7 @@ describe('OpeningInventoryCutoverCard — non-actionable states', () => {
 
   test('not_started is informational only', () => {
     renderCard({ view: view({ state: 'not_started' }) });
-    expect(screen.getByText(/opening inventory/i)).toBeInTheDocument();
+    expect(details().getByText(/Start it from Setup in Ops Console/)).toBeInTheDocument();
     expectNoAction();
   });
 
@@ -130,7 +133,7 @@ describe('OpeningInventoryCutoverCard — non-actionable states', () => {
       view: view({ state: 'counting', complete_bins: 1, in_progress_bins: 1, not_started_bins: 2, remaining_bins: 3, progress_pct: 25 }),
     });
     expect(screen.getByText(/count in progress/i)).toBeInTheDocument();
-    expect(screen.getByText(/1 of 4 bins/i)).toBeInTheDocument();
+    expect(details().getByText(/1 of 4 bins/i)).toBeInTheDocument();
     expectNoAction();
   });
 
@@ -138,7 +141,7 @@ describe('OpeningInventoryCutoverCard — non-actionable states', () => {
     renderCard({
       view: view({ state: 'needs_bin_review', complete_bins: 3, needs_review_bins: 1, not_started_bins: 0, remaining_bins: 1 }),
     });
-    expect(screen.getByText(/bin review/i)).toBeInTheDocument();
+    expect(details().getByText(/1 bin needs review/i)).toBeInTheDocument();
     expectNoAction();
   });
 });
@@ -197,7 +200,7 @@ describe('OpeningInventoryCutoverCard — operator', () => {
     ['failed', view(READY.progress, { cutover: cutover({ status: 'failed', error_code: 'OPENING_CUTOVER_SHOPIFY', error_message: 'Shopify did not accept the update.' }) })],
   ])('GRILL-04E operator sees %s status but no approval/cutover action', (_label, v) => {
     const { onApprove } = renderCard({ view: v, canApprove: false });
-    expect(screen.getByText(/owner or admin/i)).toBeInTheDocument();
+    expect(details().getByText(/owner or admin/i)).toBeInTheDocument();
     expectNoAction();
     expect(onApprove).not.toHaveBeenCalled();
   });
@@ -234,14 +237,14 @@ describe('OpeningInventoryCutoverCard — cutover lifecycle', () => {
     expect(onApprove).toHaveBeenCalledWith(true, 'reviewed');
   });
 
-  test('GRILL-04J persisted executing + local request in flight: action disabled, Syncing…', () => {
+  test('GRILL-04J persisted executing + local request in flight: action disabled, Updating…', () => {
     const { onApprove } = renderCard({
       view: view(READY.progress, { cutover: cutover({ status: 'executing' }) }),
       canApprove: true,
       submitting: true,
     });
     expect(screen.queryByRole('button', { name: /resume/i })).not.toBeInTheDocument();
-    const action = screen.getByRole('button', { name: /syncing/i });
+    const action = screen.getByRole('button', { name: /updating shopify/i });
     expect(action).toBeDisabled();
     fireEvent.click(action);
     expect(onApprove).not.toHaveBeenCalled();
@@ -286,14 +289,14 @@ describe('OpeningInventoryCutoverCard — cutover lifecycle', () => {
       canApprove: false,
     });
     expect(screen.getByText(/started but has not finished/i)).toBeInTheDocument();
-    expect(screen.getByText(/owner or admin/i)).toBeInTheDocument();
+    expect(details().getByText(/owner or admin/i)).toBeInTheDocument();
     expectNoAction();
     expect(onApprove).not.toHaveBeenCalled();
   });
 
   test('GRILL-04G local in-flight submission disables duplicate action', () => {
     const { onApprove } = renderCard({ view: READY, canApprove: true, submitting: true });
-    const action = screen.getByRole('button', { name: /syncing/i });
+    const action = screen.getByRole('button', { name: /updating shopify/i });
     expect(action).toBeDisabled();
     fireEvent.click(action);
     expect(onApprove).not.toHaveBeenCalled();
@@ -383,7 +386,8 @@ describe('OC05 publication comparison and consent', () => {
         { lasyncro_variant_id: 'v1', issue: 'not_tracked', product_title: 'Ski Wax', variant_title: 'Blue', sku: null },
         { lasyncro_variant_id: 'v2', issue: 'not_stocked_at_location', product_title: 'Archived Board', variant_title: 'Default Title', sku: 'BRD' },
       ] } } as any });
-    expect(screen.getByText('Inventory setup needs attention')).toBeInTheDocument();
+    const dialog = within(screen.getByRole('dialog', { name: 'Update Shopify' }));
+    expect(dialog.getByText('Inventory setup needs attention')).toBeInTheDocument();
     expect(screen.getByText('Some counted products are not configured for inventory tracking at this Shopify location. Review the affected products before syncing your stock.')).toBeInTheDocument();
     const affected = within(screen.getByRole('list', { name: 'Affected products' }));
     expect(affected.getByText(/Ski Wax · Blue — Inventory tracking is off in Shopify/)).toBeInTheDocument();
@@ -417,9 +421,9 @@ it('GH-1341 UX-17: the card stays compact; review opens a focused dialog and clo
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Review Shopify sync' }));
-  const dialog = screen.getByRole('dialog', { name: 'Review Shopify sync' });
+  const dialog = screen.getByRole('dialog', { name: 'Update Shopify' });
   fireEvent.click(within(dialog).getByRole('checkbox'));
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(onApprove).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Review Shopify sync' }));

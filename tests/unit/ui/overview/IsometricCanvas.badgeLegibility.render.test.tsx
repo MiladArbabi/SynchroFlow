@@ -7,13 +7,14 @@
 // plate already uses) applied to the ONE OperationalBadge primitive — never
 // a per-station-id special case. Covers:
 //   1  long primary labels get a wider/taller pill than a short label
-//   2  short labels remain compact (near the width floor)
+//   2  short labels are readable, contained in their pill and compact at every zoom
+//      (MAP-01 D01 replaced a pinned pixel width with this behaviour)
 //   3  critical/non-critical colour behaviour is unchanged
 //   4  text still renders on one line (single <text>, no wrapping)
 //   5  no second badge is introduced (still exactly one per object)
 
 import React from 'react';
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import {
   IsometricCanvas,
   type OperationalMapPresentation,
@@ -90,27 +91,47 @@ describe('1-2: badge dimensions scale with label length, off one shared rule', (
     expect(Number(rect.getAttribute('width'))).toBeGreaterThan(60);
   });
 
-  it('a short label ("3 ready") stays compact, near the width floor', () => {
-    const presentation: OperationalMapPresentation = {
-      state: 'active',
-      primaryBadge: { label: '3 ready', count: 3 },
-    };
-    const { container } = render(
-      <IsometricCanvas
-        zones={[makeZone()]}
-        operationalPresentationByLocation={{ 'A-1-B-1': presentation }}
-      />
-    );
-    const badge = findBadgeGroup(container, '3 ready at A-1-B-1')!;
-    const rect = badge.querySelector('rect')!;
-    // Since FP-SPATIAL-S5 every location badge carries a non-colour state
-    // symbol ('↻' for active) inside the pill. Compact = exactly the shared
-    // label-driven rule (max(20, chars·(7·0.6+0.5) + 2·5)) at the default
-    // 0.9 zoom — no extra padding or per-station widening.
-    const visible = '↻ 3 ready';
-    const expected = Math.max(20, visible.length * (7 * 0.6 + 0.5) + 2 * 5) * 0.9;
-    expect(Number(rect.getAttribute('width'))).toBeCloseTo(expected, 5);
-  });
+  // MAP-01 D01: the pill is sized by what it must do, not by a pixel width. The letters keep a readable size on the
+  // screen at every zoom, the pill holds the symbol and the whole label, and it adds no more than padding.
+  it.each([['closest', '+', 12], ['default', '+', 0], ['farthest', '−', 12]])(
+    'a short label ("3 ready") is readable, contained and compact at the %s zoom', (_name, button, presses) => {
+      const presentation: OperationalMapPresentation = { state: 'active', primaryBadge: { label: '3 ready', count: 3 } };
+      const { container, getByText } = render(
+        <IsometricCanvas zones={[makeZone()]} operationalPresentationByLocation={{ 'A-1-B-1': presentation }} />
+      );
+      for (let i = 0; i < presses; i++) fireEvent.click(getByText(button));
+
+      const badge = findBadgeGroup(container, '3 ready at A-1-B-1')!;
+      const number = (el: Element, name: string) => Number(el.getAttribute(name));
+      const rect = badge.querySelector('rect')!;
+      const [label] = Array.from(badge.querySelectorAll('text:not([aria-hidden="true"])'));
+      const symbol = badge.querySelector('text[aria-hidden="true"]')!;
+      const font = number(label, 'font-size');
+
+      // Readable: never below 10 px on the screen, and never larger than the location names need.
+      expect(font).toBeGreaterThanOrEqual(10);
+      expect(font).toBeLessThanOrEqual(14);
+      expect(number(symbol, 'font-size')).toBe(font);
+
+      // Contained: letters average at most 0.6 of their height in the bold UI font; the symbol is one letter wide.
+      const left = number(rect, 'x'), right = left + number(rect, 'width');
+      const labelHalf = (label.textContent!.length * font * 0.6) / 2;
+      expect(number(label, 'x') - labelHalf).toBeGreaterThanOrEqual(number(symbol, 'x') + font * 0.6);
+      expect(number(label, 'x') + labelHalf).toBeLessThanOrEqual(right);
+      expect(number(symbol, 'x')).toBeGreaterThanOrEqual(left);
+      expect(number(rect, 'height')).toBeGreaterThanOrEqual(font);
+
+      // Compact: the space that is not text stays within padding, so the pill never grows for its own sake.
+      expect(number(rect, 'width') - (label.textContent!.length + 1) * font * 0.6).toBeLessThanOrEqual(font * 4);
+
+      // Visible: full strength colour, whole wording, drawn after every structure so none can cover it.
+      expect(label).toHaveTextContent('3 ready');
+      expect(badge).not.toHaveAttribute('data-compact');
+      expect(Number(rect.getAttribute('opacity'))).toBeGreaterThanOrEqual(0.9);
+      const structures = container.querySelectorAll('[data-location-code]');
+      structures.forEach((box) => expect(box.compareDocumentPosition(badge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
+      expect(structures.length).toBe(1);
+    });
 
   it('a longer label always produces a strictly wider pill than a shorter one, at the same zoom', () => {
     const short: OperationalMapPresentation = {

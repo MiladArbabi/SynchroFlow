@@ -26,6 +26,7 @@ let mockFirstEntry = false;
 let mockFirstEntryItems: ChecklistItem[] = [];
 let mockFloorZones = [{ location_code: 'A-1', type: 'bin', active: true, position_x: 1, position_y: 1, zone_type: 'pick' }];
 // UX-C15 harness: the map product-inspection seam is inert here.
+jest.mock('pages/wms/useLocationCountWork', () => ({ useLocationCountWork: () => ({}) }));
 jest.mock('components/OpsConsole/useMapProductInspection', () => ({
   useMapProductInspection: () => ({ inspectVariant: jest.fn(), thumbnails: {}, modal: null }),
 }));
@@ -120,6 +121,12 @@ jest.mock('pages/floor-planning/useFloorPlanning', () => ({
 
 jest.mock('pages/floor-planning/useWarehouseGrid', () => ({
   useWarehouseGridOccupancy: () => ({ data: { occupancy: {} }, isLoading: false, isError: false }),
+}));
+
+// MAP-01 B3: the page reads its blocked orders here; the blocked_count of the order pool is another population.
+jest.mock('pages/orders/useConstrainedOrders', () => ({
+  ...jest.requireActual('pages/orders/useConstrainedOrders'),
+  useConstrainedOrders: () => ({ data: { data: [], pagination: { page: 1, limit: 100 } }, isLoading: false, isError: false }),
 }));
 
 jest.mock('pages/wms/useOrderPool', () => ({

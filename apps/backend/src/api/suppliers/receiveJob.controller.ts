@@ -18,6 +18,7 @@ import { fireReceiveExceptionAlert } from '../../services/wms/wmsAlerts.service.
 import { evaluateReceiveJobBarcodeReadiness } from '../../services/wms/receiveBarcodeReadiness.service.js';
 import { placeHeldUnitInProblemBin, resolveProblemBin } from '../../services/wms/receiveHeldCustody.service.js';
 import { resolveShopContextForUser } from '@lasyncro/backend-core/services/shop-resolution.service.js';
+import { assertAssigneeHasSeat, assertMayStartWork, respondWorkSeatError } from '../../services/billing/workSeat.service.js';
 import { isActionAllowed } from '../../services/permissions/permissionCache.service.js';
 
 /**
@@ -104,6 +105,7 @@ export async function httpCreateReceiveJob(req: Request, res: Response) {
     const jobId = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
 
+      await assertMayStartWork(trx, shopId, dispatcherUserId);
       // Refusal-only hint: an in-flight close must not turn this create into
       // an unintended next delivery. Re-check again after the PO lock.
       const observedActive = await trx('receive_jobs').where({ shop_id: shopId, po_id: poId }).whereIn('status', ACTIVE_RECEIVE_STATUSES).first('receive_job_id');
@@ -135,11 +137,13 @@ export async function httpCreateReceiveJob(req: Request, res: Response) {
         assigned_operator_id
       );
 
+      await assertAssigneeHasSeat(trx, shopId, operatorId);
       return createReceiveJob(trx, { shopId, poId, operatorId });
     });
 
     return res.status(201).json({ receive_job_id: jobId });
   } catch (err: any) {
+    if (respondWorkSeatError(res, err)) return res;
     if (err.statusCode === 400) return res.status(400).json({ error: err.message });
     if (err.statusCode === 404) return res.status(404).json({ error: err.message });
     if (err.statusCode === 409) return res.status(409).json({ error: err.message, receive_job_id: err.receive_job_id });
@@ -406,6 +410,10 @@ export async function httpClaimReceiveJob(req: Request, res: Response) {
         `SET LOCAL "app.current_tenant" = '${shopId}'`
       );
 
+      // B4: a job already started is this operator's to finish. Checked again by the update below.
+      await assertMayStartWork(trx, shopId, userId, async () => !!await trx('receive_jobs')
+        .where({ receive_job_id: jobId, shop_id: shopId, assigned_operator_id: userId }).whereNotNull('started_at').first('receive_job_id'));
+
       // Atomic claim:
       // PostgreSQL re-checks this predicate after any row-lock wait. Claim can
       // only start work already assigned to this operator; it never assigns.
@@ -495,6 +503,7 @@ export async function httpClaimReceiveJob(req: Request, res: Response) {
       receive_job_id: jobId,
     });
   } catch (err: any) {
+    if (respondWorkSeatError(res, err)) return res;
     if (err.statusCode === 404) {
       return res.status(404).json({
         error: 'Job not found',
@@ -561,6 +570,7 @@ export async function httpAssignReceiveJob(req: Request, res: Response) {
           statusCode: 409,
         });
       }
+      await assertAssigneeHasSeat(trx, shopId, operatorId);
 
       const [updated] = await trx('receive_jobs')
         .where({
@@ -595,6 +605,7 @@ export async function httpAssignReceiveJob(req: Request, res: Response) {
 
     return res.json({ receive_job: job });
   } catch (err: any) {
+    if (respondWorkSeatError(res, err)) return res;
     if (err.statusCode === 400) return res.status(400).json({ error: err.message });
     if (err.statusCode === 404) return res.status(404).json({ error: 'Job not found' });
     if (err.statusCode === 409) return res.status(409).json({ error: err.message });

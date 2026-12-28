@@ -274,7 +274,10 @@ export default function ProblemCenterPage() {
   const requestedCycleId = searchParams.get('findReplacement');
   const requestedShippingOrder = searchParams.get('orderId');
   const requestedShippingKind = searchParams.get('shippingKind');
+  // INV-01: an order's shortage opens the exact Problem Bin case.
+  const requestedTaskId = searchParams.get('taskId');
   const requestedKey = requestedCycleId ? `pack-cycle:${requestedCycleId}`
+    : requestedTaskId ? `task:${requestedTaskId}`
     : requestedShippingOrder && requestedShippingKind
       ? `shipping:${requestedShippingKind}:${requestedShippingOrder}` : null;
   const openedFinderFor = useRef<string | null>(null);

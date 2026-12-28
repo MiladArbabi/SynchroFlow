@@ -43,6 +43,40 @@ All `--ink*` values hold ≥ 4.5:1 on `--bg`, `--bg-2` and `--surface` in both m
 | `--*-ghost` / `--*-border` | | | Band and banner fills/borders for critical, warning, good. |
 | `--confirm-ink/-ghost/-border` | | | Confirmed/persisted state ONLY — never an actionable CTA. |
 
+## Warehouse map structures
+
+Floor, shelves, uprights and shadows of the shared warehouse map (MAP-VISUAL-01, V08). Defined in `MAP_SURFACES` in `tokens.ts`. Each value mixes
+`--zone-storage` into a core token, in the share shown. They carry no meaning: the colour of work (on the ground around a rack, on the shelf of an exact level, or on
+a station: `--warning-ink`, `--space-azure`, `--critical-ink`) and destination colours are the only colour signals on the map. Stock is a shape, never a colour (VISUAL-SEMANTICS-01).
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `--map-top` | 7% in `--surface` | 58% in `--bg-2` | Top surface of a structure. |
+| `--map-deck` | 17% in `--surface` | 40% in `--bg-2` | Shelf deck. |
+| `--map-recess` / `--map-recess-2` | 26% / 34% in `--bg-2` | 20% / 12% in `--bg` | Inside of an open container or cage, its two back faces. Racks have none (VC09). The second is also the inside floor of a picking bin. |
+| `--map-edge` | 54% in `--bg-2` | 92% in `--ink` | Front edge of a shelf or bench. |
+| `--map-edge-2` | 68% in `--bg-2` | 80% in `--bg-2` | Side edge of a shelf or bench. |
+| `--map-post` | 86% in `--bg-2` | 66% in `--ink` | Uprights, legs and cage posts. |
+| `--map-side` / `--map-side-2` | 26% / 36% in `--bg-2` | 44% / 32% in `--bg-2` | The two faces of a solid bin or dock. |
+| `--map-floor` / `--map-floor-edge` | 5% / 18% in `--bg-2` | 13% / 26% in `--bg-2` | Floor and its edge. |
+| `--map-line` | 24% in `--bg-2` | 40% in `--bg-2` | Floor lines. |
+| `--map-screen` | 12% in `--surface` | 16% in `--bg` | Screen on the packing table. |
+| `--map-tag` | `--surface` | `--ink-2` | Blank level tag on a shelf edge. |
+| `--map-parcel` / `--map-parcel-2` / `--map-parcel-top` | `--map-post`: 82% / 100% / 62% in `--surface` | `--ink`: 78% / 62% / 100% in `--bg` | Front and inner side, outer side, and inner back of a picking bin (VC14). |
+| `--map-parcel-tape` | `--surface` | `--bg` | Rim of a picking bin. |
+| `--map-shadow` | `rgba(0,0,0,0.08)` | `rgba(0,0,0,0.24)` | Contact shadow. |
+
+The 2D plan of the layout editor (MAP-02 Package 4) builds on the same surfaces:
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `--plan-line` | `--map-edge-2` | `--ink-3` | Outline of a location, at least 3:1 on the floor and on its own fill. |
+| `--plan-area` | `--map-edge-2` | `--map-edge` | Aisle lines and the edge of the floor. |
+| `--plan-mark` | 74% structure mix (softer than `--map-post`) | 45% `--ink-2` in `--ink-3` | Uprights, wheels, screens and arrows. |
+| `--plan-top` | `--map-top` | `--map-deck` | Fill of a location, before its type colour. |
+| `--plan-tint` | 11% | 16% | Share of the type colour (`--zone-*`) in that fill. |
+| `--plan-grid` | 60% `--map-line` in `--map-floor` | 70% `--map-side` in `--map-floor` | One line per metre. |
+
 ## MUI palette mapping
 
 | MUI key | Token |

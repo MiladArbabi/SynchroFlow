@@ -55,10 +55,12 @@ import { SpotlightCoachMark } from '@lasyncro/shared/ui';
 import { useSpotlight } from '../../hooks/useSpotlight';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Typography, CircularProgress, Checkbox, useTheme, Collapse } from '@mui/material';
+import { visuallyHidden } from '@mui/utils';
 import { Clock, Flag, ChevronDown, ChevronUp, X } from 'lucide-react';
 import { useFreeScanViewState } from '../../runtime/freeScan/useFreeScanViewState';
 import { EntityDetailModal } from '@lasyncro/shared/ui';
 import { OrderDetailModalBody } from '../orders/OrderDetailModalBody';
+import { useOrderItemPanel } from '../orders/useOrderItemPanel';
 import { BatchDetailModalBody } from './BatchDetailModalBody';
 import { 
   getAgeLabel, 
@@ -131,6 +133,9 @@ const ageHoursFrom = (iso: string): number =>
   Math.round((Date.now() - new Date(iso).getTime()) / 3_600_000);
 
 /** Human label for an order skipped during release (shown in the success banner). */
+/** Pool headings and rows share these, so each figure sits under its own heading. */
+const POOL_COLUMNS = { xs: '44px 44px minmax(0, 1fr) 44px 44px 48px', lg: '44px 44px minmax(0,1fr) 48px 48px 62px' };
+
 const formatSkippedOrder = (order: SkippedReleaseOrder): string => {
   const orderLabel = orderReference(order.external_order_name, order.external_order_id, order.order_id);
 
@@ -204,6 +209,7 @@ export default function OrderFlowPage() {
     [selectedBatchId, handleBackToBatch],
   );
   const [modalTitle, setModalTitle] = useState('');
+  const itemPanel = useOrderItemPanel(selectedOrderId, modalTitle, handleCloseOrderDetail);
   const [modalSubtitle, setModalSubtitle] = useState<string | undefined>(undefined);
   const [modalFooter, setModalFooter] = useState<ReactNode>(null);
   const { data: operatorsData } = useWmsOperators();
@@ -500,6 +506,7 @@ export default function OrderFlowPage() {
     batchId: string | null;
     orderCount: number;
     skippedOrders: SkippedReleaseOrder[];
+    notStartedCount: number;
   } | null>(null);
 
   /**
@@ -529,6 +536,9 @@ export default function OrderFlowPage() {
   // --- Header summary figures ----------------------------------------------
   const poolSummary = orderPoolQuery.data?.summary;
   const blockedCount = blockedOrders.length;
+  const [lane, setLane] = useState<'blocked' | 'pool' | 'fulfillment'>('pool');
+  const currentLane = lane === 'blocked' && !blockedCount ? 'pool' : lane;
+  const laneDisplay = (name: typeof lane) => ({ xs: currentLane === name ? 'flex' : 'none', lg: 'flex' });
   const heldRevenue = blockedOrders.reduce((sum, order) => sum + Number(order.revenue ?? 0), 0);
   const readyCount = orderPoolQuery.data?.eligible_order_count ?? poolOrders.length;
   /**
@@ -675,6 +685,9 @@ export default function OrderFlowPage() {
         batchId: result.pick_batch_id,
         orderCount: result.order_count,
         skippedOrders: result.skipped_orders ?? [],
+        // Selected orders are listed by name above; this covers Release all.
+        notStartedCount: result.skipped_orders?.some((o) => o.reason === 'order_limit')
+          ? 0 : result.order_limit?.not_started_count ?? 0,
       });
       setNewlyBlocked(result.newly_blocked_orders ?? []);
       setTimeout(() => setReleaseSuccess(null), 9000);
@@ -723,7 +736,7 @@ export default function OrderFlowPage() {
     >
       <Box
         sx={{
-          p: '20px 28px',
+          p: { xs: 1.5, lg: '20px 28px' },
           display: 'flex',
           flexDirection: 'column',
           flex: 1,
@@ -1012,12 +1025,18 @@ export default function OrderFlowPage() {
                       </Typography>
                     )}
 
+                    {releaseSuccess.notStartedCount > 0 && (
+                      <Typography sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-2)' }}>
+                        {releaseSuccess.notStartedCount} order{releaseSuccess.notStartedCount !== 1 ? 's' : ''} not started. No free orders left this month.
+                      </Typography>
+                    )}
+
                     {/* FLOW-BLOCKED-TRANSITION-UX-01: newlyBlocked is a third
                         outcome this fallback predates. When release moved every
                         order to Blocked, the pool did NOT change underneath the
                         merchant and refreshing will not help — the banner above
                         already states what happened and what to do. */}
-                    {releaseSuccess.orderCount === 0 && releaseSuccess.skippedOrders.length === 0 && newlyBlocked.length === 0 && (
+                    {releaseSuccess.orderCount === 0 && releaseSuccess.skippedOrders.length === 0 && releaseSuccess.notStartedCount === 0 && newlyBlocked.length === 0 && (
                       <Typography sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-3)' }}>
                         No orders were released. The release pool may have changed. Refresh and try again.
                       </Typography>
@@ -1029,12 +1048,25 @@ export default function OrderFlowPage() {
                 columns (Blocked / Pool / Fulfillment) render side-by-side
                 instead of stacked. Legacy banner/grid/table/Drawer UI has
                 been fully removed (Phase 4b complete). */}
+                <Box role="group" aria-label="Order Flow lanes" sx={{ display: { xs: 'flex', lg: 'none' }, gap: 0.5 }}>
+                  {(['blocked', 'pool', 'fulfillment'] as const).map(name => {
+                    if (name === 'blocked' && !blockedCount) return null;
+                    const label = name === 'blocked' ? 'Blocked' : name === 'pool' ? 'Order Pool' : 'Fulfillment';
+                    return <Box key={name} component="button" type="button" aria-pressed={currentLane === name}
+                      onClick={() => setLane(name)} sx={{ flex: 1, minWidth: 0, minHeight: 44, px: 0.5,
+                        font: 'inherit', fontSize: 13, borderRadius: '8px', border: '1px solid var(--rule)',
+                        color: 'var(--ink)', bgcolor: currentLane === name ? 'var(--accent-ghost)' : 'var(--surface)' }}>
+                      {label}
+                    </Box>;
+                  })}
+                </Box>
                 <Box
                   sx={{
                     display: 'grid',
+                    gridTemplateRows: 'minmax(0, 1fr)',
                     gridTemplateColumns: {
-                      xs: '1fr',
-                      lg: blockedCount > 0 ? '0.8fr 1.4fr 0.8fr' : 'repeat(2, 1fr)',
+                      xs: 'minmax(0, 1fr)',
+                      lg: blockedCount > 0 ? '0.8fr 1.4fr 0.8fr' : 'repeat(2, minmax(0, 1fr))',
                     },
                     gap: 1.5,
                     alignItems: 'stretch',
@@ -1055,7 +1087,7 @@ export default function OrderFlowPage() {
                       border: '1px solid var(--rule)',
                       borderRadius: '14px',
                       p: '12px 14px',
-                      display: 'flex',
+                      display: laneDisplay('blocked'), minWidth: 0,
                       flexDirection: 'column',
                       gap: 1,
                       minHeight: 0,
@@ -1240,7 +1272,7 @@ export default function OrderFlowPage() {
                     border: '1px solid var(--rule)',
                     borderRadius: '14px',
                     overflow: 'hidden',
-                    display: 'flex',
+                    display: laneDisplay('pool'), minWidth: 0, minHeight: 0,
                     flexDirection: 'column',
                   }}
                 >
@@ -1249,7 +1281,7 @@ export default function OrderFlowPage() {
                         Order pool · {readyCount} ready · {fmt$(releasableRevenue)} releasable
                       </Typography>
                       <Typography sx={{ fontSize: 11, fontWeight: 300, color: 'var(--ink-4)', mt: 0.25 }}>
-                        paid · stock reserved
+                        Ready to release. Stock is checked and set aside when released.
                       </Typography>
 
                     {/*
@@ -1291,7 +1323,7 @@ export default function OrderFlowPage() {
                       are simple operator-toggled filters on data already
                       shown inline as row badges (Priority/SLA breached).
                     */}
-                    <Box sx={{ display: 'flex', gap: 0.75, mt: 1, alignItems: 'center', justifyContent: 'space-between' }}>
+                    <Box sx={{ display: 'flex', gap: 0.75, mt: 1, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
                       <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
                         {([
                           { key: 'priority' as const, label: 'Priority' },
@@ -1301,10 +1333,11 @@ export default function OrderFlowPage() {
                           return (
                             <Box
                               key={key}
+                              component="button" type="button" aria-pressed={active}
                               onClick={() => toggleStatusFilter(key)}
                               sx={{
                                 display: 'inline-flex', alignItems: 'center', gap: 0.5,
-                                px: 1.25, py: 0.375, fontSize: 10.5, fontWeight: 600,
+                                px: 1.25, py: 0.375, minHeight: 44, fontSize: 12, fontWeight: 600,
                                 border: '1px solid', borderRadius: '999px', cursor: 'pointer',
                                 borderColor: active ? 'var(--accent)' : 'var(--ink-3)',
                                 bgcolor: active ? 'var(--accent-ghost)' : 'var(--surface)',
@@ -1333,7 +1366,7 @@ export default function OrderFlowPage() {
                         disabled={releaseDisabled}
                         onClick={handleRelease}
                         sx={{
-                          flexShrink: 0, px: '14px', py: '7px',
+                          flexShrink: 0, minHeight: 44, px: '14px', py: '7px',
                           border: 0, borderRadius: '8px',
                           bgcolor: 'var(--accent)', color: 'var(--accent-ink)',
                           fontSize: 12, fontWeight: 600,
@@ -1368,7 +1401,7 @@ export default function OrderFlowPage() {
                         setPage(1);
                       }}
                       sx={{
-                        mt: 1, width: '100%', px: 1.25, py: 0.625,
+                        mt: 1, width: '100%', minHeight: 44, boxSizing: 'border-box', px: 1.25, py: 0.625,
                         bgcolor: 'var(--bg)', border: '1px solid var(--rule)',
                         borderRadius: '8px', color: 'var(--ink)',
                         fontSize: 12, fontFamily: 'inherit', outline: 'none',
@@ -1384,12 +1417,13 @@ export default function OrderFlowPage() {
                       on release is still needed. */}
 
                   <Box
+                    data-testid="pool-head"
                     sx={{
                       display: 'grid',
-                      gridTemplateColumns: '32px 32px minmax(150px,1fr) 64px 64px 74px',
-                      gap: '10px',
+                      gridTemplateColumns: POOL_COLUMNS,
+                      gap: { xs: 0.5, lg: 1 },
                       alignItems: 'center',
-                      px: 2,
+                      px: { xs: 0.75, lg: 1.5 },
                       py: 1.25,
                       borderBottom: '1px solid var(--rule)',
                       bgcolor: 'var(--bg-2)',
@@ -1397,7 +1431,7 @@ export default function OrderFlowPage() {
                   >
                     <Checkbox
                       size="small"
-                      sx={{ p: 0 }}
+                      sx={{ p: 0, width: 44, height: 44 }}
                       checked={filteredPool.length > 0 && selectedOrders.length === filteredPool.length}
                       indeterminate={selectedOrders.length > 0 && selectedOrders.length < filteredPool.length}
                       onChange={toggleSelectAll}
@@ -1435,14 +1469,14 @@ export default function OrderFlowPage() {
                     ]).map(({ label, field }) => (
                       <Box
                         key={label}
-                        onClick={() => handleSort(field)}
-                        sx={{ display: 'flex', alignItems: 'center', gap: 0.5, cursor: 'pointer' }}
+                        component="button" type="button" onClick={() => handleSort(field)}
+                        sx={{ display: 'flex', alignItems: 'center', gap: 0.5, cursor: 'pointer', minHeight: 44, px: 0, bgcolor: 'transparent', border: 0 }}
                       >
                         <Typography
                           sx={{
-                            fontSize: 10,
+                            fontSize: { xs: 10, lg: 10 },
                             fontWeight: 500,
-                            letterSpacing: '0.12em',
+                            letterSpacing: { xs: 0, lg: '0.06em' },
                             textTransform: 'uppercase',
                             color: sortField === field ? 'var(--accent)' : 'var(--ink-4)',
                           }}
@@ -1508,13 +1542,14 @@ export default function OrderFlowPage() {
                       return (
                         <Box
                           key={order.lasyncro_order_id}
+                          data-testid={`pool-row-${order.lasyncro_order_id}`}
                           onClick={() => setSelectedOrderId(order.lasyncro_order_id)}
                           sx={{
                             display: 'grid',
-                            gridTemplateColumns: '32px 32px minmax(150px,1fr) 64px 64px 74px',
-                            gap: '10px',
+                            gridTemplateColumns: POOL_COLUMNS,
+                            gap: { xs: 0.5, lg: 1 },
                             alignItems: 'center',
-                            px: 2,
+                            px: { xs: 0.75, lg: 1.5 },
                             py: 1.375,
                             borderTop: '1px solid var(--rule)',
                             cursor: 'pointer',
@@ -1524,7 +1559,7 @@ export default function OrderFlowPage() {
                         >
                           <Checkbox
                             size="small"
-                            sx={{ p: 0 }}
+                            sx={{ p: 0, width: 44, height: 44 }}
                             checked={isSelected}
                             onChange={(event) => {
                               event.stopPropagation();
@@ -1534,6 +1569,7 @@ export default function OrderFlowPage() {
                           />
 
                           <Box
+                            component="button" type="button" aria-label="Priority" aria-pressed={order.is_priority_flagged}
                             onClick={(event) => {
                               event.stopPropagation();
                               setPriority.mutate({
@@ -1541,7 +1577,7 @@ export default function OrderFlowPage() {
                                 flagged: !order.is_priority_flagged,
                               });
                             }}
-                            sx={{ display: 'flex', alignItems: 'center', cursor: 'pointer' }}
+                            sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', width: 44, height: 44, border: 0, bgcolor: 'transparent' }}
                           >
                             <Flag
                               size={13}
@@ -1550,7 +1586,8 @@ export default function OrderFlowPage() {
                             />
                           </Box>
 
-                          <Box sx={{ minWidth: 0 }}>
+                          <Box component="button" type="button" sx={{ minWidth: 0, minHeight: 44, textAlign: 'left', border: 0,
+                            bgcolor: 'transparent', p: 0, overflowWrap: 'anywhere' }}>
                             <Typography
                               sx={{
                                 fontSize: 13,
@@ -1558,7 +1595,7 @@ export default function OrderFlowPage() {
                                 color: 'var(--ink)',
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
+                                whiteSpace: { xs: 'normal', lg: 'nowrap' },
                               }}
                             >
                               {orderReference(order.external_order_name, order.external_order_id, order.lasyncro_order_id)}
@@ -1579,12 +1616,12 @@ export default function OrderFlowPage() {
                             </Typography>
                           </Box>
 
-                          <Typography sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-3)' }}>
-                            {order.line_item_count}
+                          <Typography sx={{ position: 'relative', fontSize: 13, fontWeight: 300, color: 'var(--ink-3)', overflowWrap: 'anywhere' }}>
+                            {order.line_item_count}<Box component="span" sx={visuallyHidden}>{order.line_item_count === 1 ? ' SKU' : ' SKUs'}</Box>
                           </Typography>
 
-                          <Typography sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-3)' }}>
-                            {order.unit_count}
+                          <Typography sx={{ position: 'relative', fontSize: 13, fontWeight: 300, color: 'var(--ink-3)', overflowWrap: 'anywhere' }}>
+                            {order.unit_count}<Box component="span" sx={visuallyHidden}>{order.unit_count === 1 ? ' unit' : ' units'}</Box>
                           </Typography>
 
                           <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, width: 'fit-content' }}>
@@ -1622,9 +1659,10 @@ export default function OrderFlowPage() {
                       </Typography>
                       <Box sx={{ display: 'flex', gap: 0.5 }}>
                         <Box
+                          component="button" type="button" disabled={page <= 1}
                           onClick={() => page > 1 && setPage((p) => p - 1)}
                           sx={{
-                            px: 1.25, py: 0.375, borderRadius: '6px',
+                            px: 1.25, py: 0.375, minHeight: 44, borderRadius: '6px',
                             cursor: page > 1 ? 'pointer' : 'not-allowed',
                             border: '0.5px solid var(--rule)', bgcolor: 'var(--surface)',
                             fontSize: 11, color: page > 1 ? 'var(--ink-3)' : 'var(--ink-4)',
@@ -1634,9 +1672,10 @@ export default function OrderFlowPage() {
                           ← Prev
                         </Box>
                         <Box
+                          component="button" type="button" disabled={page >= poolTotalPages}
                           onClick={() => page < poolTotalPages && setPage((p) => p + 1)}
                           sx={{
-                            px: 1.25, py: 0.375, borderRadius: '6px',
+                            px: 1.25, py: 0.375, minHeight: 44, borderRadius: '6px',
                             cursor: page < poolTotalPages ? 'pointer' : 'not-allowed',
                             border: '0.5px solid var(--rule)', bgcolor: 'var(--surface)',
                             fontSize: 11, color: page < poolTotalPages ? 'var(--ink-3)' : 'var(--ink-4)',
@@ -1667,7 +1706,7 @@ export default function OrderFlowPage() {
                     border: '1px solid var(--rule)',
                     borderRadius: '14px',
                     p: '12px 14px',
-                    display: 'flex',
+                    display: laneDisplay('fulfillment'), minWidth: 0,
                     flexDirection: 'column',
                     gap: 1,
                     minHeight: 0,
@@ -1948,7 +1987,7 @@ export default function OrderFlowPage() {
       </EntityDetailModal>
 
       <EntityDetailModal
-        entityId={selectedOrderId}
+        entityId={itemPanel.itemOpen ? null : selectedOrderId}
         onClose={handleCloseOrderDetail}
         title={modalTitle}
         subtitle={modalSubtitle}
@@ -1959,6 +1998,8 @@ export default function OrderFlowPage() {
         {selectedOrderId && (
           <OrderDetailModalBody
               orderId={selectedOrderId}
+              onOpenItem={itemPanel.openItem}
+              returnedFromItem={itemPanel.returnedFrom}
               onTitleReady={setModalTitle}
               onSubtitleReady={setModalSubtitle}
               onNavigateToOrder={setSelectedOrderId}
@@ -1968,6 +2009,7 @@ export default function OrderFlowPage() {
             />
         )}
       </EntityDetailModal>
+      {itemPanel.itemPanel}
 
     </Box>
   );

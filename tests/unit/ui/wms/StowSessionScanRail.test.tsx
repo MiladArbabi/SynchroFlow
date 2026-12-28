@@ -713,3 +713,15 @@ describe('SF-STOW-SAD-PATH-01 S1 — capacity refusal', () => {
     await waitFor(() => expect(props.onAssignLocation).toHaveBeenLastCalledWith('stow-a', 'BIN-B'));
   });
 });
+
+it('a stow refused for want of a seat shows the reason, not a scan problem', async () => {
+  const reason = 'You need a work seat to start new work. You can finish work already started.';
+  const props = renderSession({ tasks: [task({ status: 'pending' })], initialStep: 'location' });
+  props.onAssignLocation.mockRejectedValueOnce(Object.assign(new Error('Request failed with status code 403'), {
+    response: { status: 403, data: { error: reason, code: 'WORK_SEAT_REQUIRED', message: reason } },
+  }));
+  const input = await screen.findByPlaceholderText('Scan bin barcode or type location code');
+  fireEvent.change(input, { target: { value: 'BIN-B' } });
+  fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
+  expect(await screen.findByText(reason)).toBeInTheDocument();
+});

@@ -30,7 +30,8 @@ import { issueAuthTokens } from 'api-src/api/auth/token.service';
 
 const app = createApp();
 
-const FLOOR_PLANNING_ROUTE = '/api/v1/floor-planning/layout';
+// Growth+ (PLAN-ACCESS-01): the layout itself is on every plan.
+const FLOOR_PLANNING_ROUTE = '/api/v1/floor-planning/bin/A-1/stats';
 
 let SHOP_ID: number;
 let USER_ID: number;
@@ -171,7 +172,7 @@ describe('GH-1136 — refresh after an authoritative commercial downgrade cannot
     expect(denied.status).toBe(403);
     expect(denied.body).toMatchObject({
       error: 'COMMERCIAL_ACCESS_DENIED',
-      capabilityId: 'warehouse.floor_planning',
+      capabilityId: 'warehouse.live_map',
       currentTier: 'starter',
       reason: 'TIER_TOO_LOW',
     });

@@ -33,8 +33,7 @@ function makeZone(overrides: Partial<WarehouseZone> = {}): WarehouseZone {
 const ZONES = [makeZone(), makeZone({ location_code: 'A-1', position_x: 4, rack_levels: 1 })];
 
 function boxGroup(container: HTMLElement, locationCode: string): Element {
-  const label = Array.from(container.querySelectorAll('text')).find((t) => t.textContent === locationCode);
-  const group = label?.closest('g');
+  const group = container.querySelector(`[data-location-code="${locationCode}"]`);
   if (!group) throw new Error(`No rendered box for ${locationCode}`);
   return group;
 }

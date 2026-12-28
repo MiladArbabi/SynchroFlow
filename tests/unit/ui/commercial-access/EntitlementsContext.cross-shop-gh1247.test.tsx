@@ -99,7 +99,8 @@ beforeEach(() => {
     }
     if (url === RECEIVE_URL) {
       receiveCalls.push({ token, shop });
-      if (shop === null || !['growth', 'scale'].includes(tiers[shop])) {
+      // PLAN-ACCESS-01 B3: every plan reads its own receive jobs; Growth's sourcing is the paid capability observed here.
+      if (shop === null) {
         return Promise.reject(Object.assign(new Error('Request failed with status code 403'), { response: { status: 403 } }));
       }
       return Promise.resolve({ data: { receive_jobs: [{ id: `job-shop-${shop}`, shop }] } });
@@ -125,7 +126,7 @@ async function settleDeferred(token: string, outcome: 'resolve' | 'reject') {
 
 type Frame = {
   token: string | null; tokenShop: number | null; providerShop: number | null;
-  purchasingAllowed: boolean; jobShops: Array<number | null>;
+  sourcingAllowed: boolean; jobShops: Array<number | null>;
 };
 
 function render(initialToken: string | null) {
@@ -145,7 +146,7 @@ function render(initialToken: string | null) {
       token: mockAuth.accessToken,
       tokenShop: mockAuth.isLoggedIn ? tokenShop(mockAuth.accessToken) : null,
       providerShop: ent.shopId,
-      purchasingAllowed: isResolved && decide('purchasing.core').allowed,
+      sourcingAllowed: isResolved && decide('purchasing.sourcing').allowed,
       jobShops: (wms.openReceiveJobs as Array<{ shop: number | null }>).map((j) => j.shop),
     };
     frames.push(frame);
@@ -163,14 +164,14 @@ function expectNoCrossShopExposure(frames: Frame[]) {
   const leaks = frames.filter((f) =>
     f.jobShops.some((s) => s !== f.tokenShop) ||
     (f.providerShop !== null && f.providerShop !== f.tokenShop && tokenShop(f.token) !== null) ||
-    (f.purchasingAllowed && (f.tokenShop === null || !['growth', 'scale'].includes(tiers[f.tokenShop])))
+    (f.sourcingAllowed && (f.tokenShop === null || !['growth', 'scale'].includes(tiers[f.tokenShop])))
   );
   expect(leaks).toEqual([]);
 }
 
-/** Invariant 8: every receive-jobs request was made by a session whose shop is entitled. */
+/** Invariant 8: every receive-jobs request was made by a session with a known shop. */
 function expectNoUnauthorizedReceiveReads() {
-  const unauthorized = receiveCalls.filter((c) => c.shop === null || !['growth', 'scale'].includes(tiers[c.shop]));
+  const unauthorized = receiveCalls.filter((c) => c.shop === null);
   expect(unauthorized).toEqual([]);
 }
 
@@ -198,16 +199,18 @@ describe('GH-1247 — entitlement state never crosses authenticated shop boundar
     await act(async () => { r.result.current.wms.refetch(); });
     const underB = r.frames.filter((f) => f.token === B);
     expect(underB.length).toBeGreaterThan(0);
-    expect(underB.every((f) => f.providerShop === null && !f.purchasingAllowed && f.jobShops.length === 0)).toBe(true);
+    expect(underB.every((f) => f.providerShop === null && !f.sourcingAllowed && f.jobShops.length === 0)).toBe(true);
     expect(r.result.current.ent.hasResolved).toBe(false);
+    expect(receiveCalls.filter((c) => c.token === B)).toEqual([]);
+    expectReceivePollingDisabled(r.client);
 
     await settleDeferred(B, 'resolve');
     await waitFor(() => expect(r.result.current.ent.shopId).toBe(22));
     await act(async () => { r.result.current.wms.refetch(); });
     expect(r.result.current.ent.tier).toBe('core');
-    expect(r.result.current.wms.openReceiveJobs).toEqual([]);
-    expect(receiveCalls.filter((c) => c.token === B)).toEqual([]);
-    expectReceivePollingDisabled(r.client);
+    await waitFor(() => expect(r.result.current.wms.openReceiveJobs).toEqual([{ id: 'job-shop-22', shop: 22 }]));
+    expect(r.frames.filter((f) => f.token === B).every((f) => !f.sourcingAllowed)).toBe(true);
+    expect(receiveCalls.filter((c) => c.token === B).every((c) => c.shop === 22)).toBe(true);
     expectNoCrossShopExposure(r.frames);
     expectNoUnauthorizedReceiveReads();
   });
@@ -273,7 +276,7 @@ describe('GH-1247 — entitlement state never crosses authenticated shop boundar
     await waitFor(() => expect(r.result.current.wms.openReceiveJobs).toEqual([{ id: 'job-shop-22', shop: 22 }]));
     expect(r.result.current.ent.shopId).toBe(22);
     expect(r.result.current.ent.error).toBeNull();
-    expect(r.frames[r.frames.length - 1].purchasingAllowed).toBe(true);
+    expect(r.frames[r.frames.length - 1].sourcingAllowed).toBe(true);
     expectNoCrossShopExposure(r.frames);
     expectNoUnauthorizedReceiveReads();
   });
@@ -301,7 +304,7 @@ describe('GH-1247 — entitlement state never crosses authenticated shop boundar
     // Same shop session: A's entitlements and rows stay usable while refreshing.
     const duringRefresh = r.frames.filter((f) => f.token === A2);
     expect(duringRefresh.length).toBeGreaterThan(0);
-    expect(duringRefresh.every((f) => f.providerShop === 11 && f.purchasingAllowed)).toBe(true);
+    expect(duringRefresh.every((f) => f.providerShop === 11 && f.sourcingAllowed)).toBe(true);
 
     await settleDeferred(A2, 'reject');
     await waitFor(() => expect(r.result.current.ent.isLoading).toBe(false));
@@ -329,7 +332,7 @@ describe('GH-1247 — entitlement state never crosses authenticated shop boundar
     expect(r.result.current.ent.hasResolved).toBe(true);
     expect(r.result.current.wms.openReceiveJobs).toEqual([]);
     expect(receiveCalls.length).toBe(before);
-    expect(r.frames.filter((f) => f.token === null).every((f) => f.jobShops.length === 0 && !f.purchasingAllowed)).toBe(true);
+    expect(r.frames.filter((f) => f.token === null).every((f) => f.jobShops.length === 0 && !f.sourcingAllowed)).toBe(true);
   });
 
   it('6b. logout then same shop again: the old last-good snapshot cannot be restored on failure', async () => {
@@ -357,7 +360,7 @@ describe('GH-1247 — entitlement state never crosses authenticated shop boundar
     await act(async () => { r.result.current.wms.refetch(); });
     const underMalformed = r.frames.filter((f) => f.token === MALFORMED);
     expect(underMalformed.length).toBeGreaterThan(0);
-    expect(underMalformed.every((f) => f.providerShop === null && !f.purchasingAllowed && f.jobShops.length === 0)).toBe(true);
+    expect(underMalformed.every((f) => f.providerShop === null && !f.sourcingAllowed && f.jobShops.length === 0)).toBe(true);
     expect(r.result.current.ent.hasResolved).toBe(true);
     expect(r.result.current.ent.shopId).toBeNull();
     expect(r.result.current.ent.tier).toBe('starter');
@@ -380,7 +383,7 @@ describe('GH-1247 — entitlement state never crosses authenticated shop boundar
 
     await waitFor(() => expect(r.result.current.ent.error).toBe('ENTITLEMENTS_SESSION_UNKNOWN'));
     await act(async () => { r.result.current.wms.refetch(); });
-    expect(r.frames.every((f) => f.providerShop === null && !f.purchasingAllowed && f.jobShops.length === 0)).toBe(true);
+    expect(r.frames.every((f) => f.providerShop === null && !f.sourcingAllowed && f.jobShops.length === 0)).toBe(true);
     expect(r.result.current.ent.hasResolved).toBe(true);
     expect(r.result.current.ent.isLoading).toBe(false);
     expect(r.result.current.ent.tier).toBe('starter');
@@ -397,14 +400,15 @@ describe('GH-1247 — entitlement state never crosses authenticated shop boundar
     r.switchTo(B);
     await waitFor(() => expect(deferred[B]?.length).toBe(1));
     await act(async () => { r.result.current.wms.refetch(); });
+    expect(receiveCalls.filter((c) => c.token === B)).toEqual([]);
+    expectReceivePollingDisabled(r.client);
     await settleDeferred(B, 'resolve');
     await waitFor(() => expect(r.result.current.ent.tier).toBe('core'));
-    await act(async () => { r.result.current.wms.refetch(); });
-    expectReceivePollingDisabled(r.client);
+    await waitFor(() => expect(r.result.current.wms.openReceiveJobs).toEqual([{ id: 'job-shop-22', shop: 22 }]));
 
     r.switchTo(C);
     await waitFor(() => expect(r.result.current.wms.openReceiveJobs).toEqual([{ id: 'job-shop-33', shop: 33 }]));
-    expect(receiveCalls.map((c) => c.shop).filter((s) => s !== 11 && s !== 33)).toEqual([]);
+    expect(receiveCalls.every((c) => c.shop === tokenShop(c.token))).toBe(true);
     expectNoCrossShopExposure(r.frames);
     expectNoUnauthorizedReceiveReads();
   });

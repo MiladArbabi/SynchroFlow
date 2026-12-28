@@ -21,6 +21,8 @@ async function createShopWithUser(prefix: string, role: 'operator' | 'owner' = '
   const shopId = await systemTransaction(async (trx) => {
     const id = await createTenantShop(trx, `${prefix}-${unique}`);
     await setTenantContext(trx, id);
+    // B4: operators need a plan with work seats.
+    await trx('shop_subscriptions').insert({ shop_id: id, tier: 'growth', allow_overage: true, billing_provider: 'stripe', stripe_customer_id: null }).onConflict('shop_id').merge(['tier', 'allow_overage', 'billing_provider']);
     await trx('shop_wms_settings')
       .insert({ shop_id: id, bootstrap_model: 'reconcile_opening_expectation_v2' })
       .onConflict('shop_id').ignore();

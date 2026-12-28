@@ -78,6 +78,8 @@ export interface EntityDetailModalProps {
     label: ReactNode;
     onNavigate: () => void;
   };
+  /** OPS-UX-01: a request is pending, so Close, Back and Escape do nothing. */
+  dismissDisabled?: boolean;
 }
 
 export function EntityDetailModal({
@@ -94,6 +96,7 @@ export function EntityDetailModal({
   compact = false,
   placement = 'center',
   parentNavigation,
+  dismissDisabled = false,
 }: EntityDetailModalProps) {
   const titleId = useId();
   const open = entityId !== null;
@@ -102,7 +105,7 @@ export function EntityDetailModal({
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={() => { if (!dismissDisabled) onClose(); }}
       aria-labelledby={titleId}
       fullWidth
       maxWidth={maxWidth}
@@ -147,12 +150,18 @@ export function EntityDetailModal({
               component="button"
               type="button"
               onClick={parentNavigation.onNavigate}
+              disabled={dismissDisabled}
               sx={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 0.5,
-                mb: 0.75,
+                minHeight: 32,
+                mt: -0.75,
+                mb: 0.25,
                 p: 0,
+                pr: 1,
+                '@media (pointer: coarse), (max-width: 600px)': { minHeight: 44 },
+                '&:disabled': { cursor: 'not-allowed', opacity: 0.55 },
                 border: 'none',
                 bgcolor: 'transparent',
                 fontFamily: 'inherit',
@@ -160,7 +169,7 @@ export function EntityDetailModal({
                 fontWeight: 500,
                 color: 'var(--ink-3)',
                 cursor: 'pointer',
-                '&:hover': { color: 'var(--accent-text)' },
+                '&:hover:not(:disabled)': { color: 'var(--accent-text)' },
                 '&:focus-visible': {
                   outline: '2px solid var(--accent)',
                   outlineOffset: '2px',
@@ -189,6 +198,7 @@ export function EntityDetailModal({
           <IconButton
             aria-label="Close"
             onClick={onClose}
+            disabled={dismissDisabled}
             size="small"
             // WS-UX-01 S5 — touch target on coarse pointers; fine pointers keep 28px.
             sx={{ color: 'var(--ink-4)', '@media (pointer: coarse)': { width: 44, height: 44 }, ...(sheet && { width: 48, height: 48, color: 'var(--ink-2)' }) }}

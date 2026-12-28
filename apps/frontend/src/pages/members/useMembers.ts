@@ -30,6 +30,8 @@ export type Member = {
   last_name: string | null;
   role: MemberRole;
   member_since: string;
+  /** PLAN-ACCESS-01 B4: may start new work. */
+  has_seat?: boolean;
 };
 
 export type MembersResponse = {
@@ -79,6 +81,22 @@ export function useUpdateMemberRole() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: scope.key });
     },
+  });
+}
+
+/**
+ * useChooseSeats
+ * --------------
+ * The owner chooses who has a work seat. The whole choice replaces the earlier one.
+ */
+export function useChooseSeats() {
+  const queryClient = useQueryClient();
+  const scope = useMemberQueryScope();
+  return useMutation<void, Error, number[]>({
+    mutationFn: async (userIds) => {
+      await axiosInstance.put('/api/v1/members/seats', { user_ids: userIds });
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: scope.key }),
   });
 }
 

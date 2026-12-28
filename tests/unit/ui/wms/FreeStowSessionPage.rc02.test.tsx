@@ -45,6 +45,11 @@ test.each([
 ])('preview errors %s/%s are contextual and never submit',async(status,code,message)=>{
  const r=recovery();await selectSource(r);r.preview.mockRejectedValue(Object.assign(new Error(`Request failed with status code ${status}`),{response:{status,data:{error:code}}}));scan('UNKNOWN');expect(await screen.findByRole('alert')).toHaveTextContent(message);expect(screen.queryByText(/Request failed/)).not.toBeInTheDocument();expect(r.submit).not.toHaveBeenCalled();await waitFor(()=>expect(screen.getByRole('textbox',{name:code==='FREE_STOW_COHORT_INDIVIDUAL_SCAN_REQUIRED'?'Scan unit label':'Scan product'})).toHaveFocus());
 });
+test('a member without a seat reads why, not a missing permission',async()=>{
+ const reason='You need a work seat to start new work. You can finish work already started.';
+ const r=recovery();await selectSource(r);r.preview.mockRejectedValue(Object.assign(new Error('Request failed with status code 403'),{response:{status:403,data:{error:reason,code:'WORK_SEAT_REQUIRED',message:reason}}}));
+ scan('UNKNOWN');expect(await screen.findByRole('alert')).toHaveTextContent(reason);expect(r.submit).not.toHaveBeenCalled();
+});
 test('plain stage prompts and explicit restart restore scanner focus',async()=>{
  const r=sequenceRecovery();await selectSource(r);expect(screen.getByRole('heading',{name:'What are you moving?'})).toBeInTheDocument();expect(screen.getByRole('list',{name:'Movement steps'}).querySelector('[aria-current="step"]')).toHaveTextContent('Product');scan('LSU-a');await screen.findByRole('textbox',{name:'Scan new location'});fireEvent.click(screen.getByRole('button',{name:'Change locations'}));await waitFor(()=>expect(screen.getByRole('textbox',{name:'Scan current location'})).toHaveFocus());expect(screen.queryByTestId('scan-product-card')).not.toBeInTheDocument();
 });

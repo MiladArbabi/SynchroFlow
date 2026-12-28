@@ -22,10 +22,13 @@
 //   - Owner/admin only can set owner_decision
 //   - Audit log on every state transition
 
+import { enterPoolOrWait } from '../wms/blockedOrderRecovery.service.js';
+import { enqueueShopSnapshotJob } from '../shop-snapshot/enqueueShopSnapshotJob.js';
 import { Knex } from 'knex';
 import { randomUUID } from 'crypto';
 import db, { withTenant } from '@lasyncro/backend-core/db.js';
 import { writeAuditLog } from '../audit/operatorAudit.service.js';
+import { assertMayStartWork } from '../billing/workSeat.service.js';
 import { createStowTask } from '../wms/stow.service.js';
 import { resolveBarcode } from '../../services/wms/barcodeResolution.service.js';
 
@@ -198,8 +201,8 @@ async function ensureReturnedUndeliveredConstraint(
 }
 
 async function resolveReturnedUndeliveredConstraint(
-  trx: Knex | Knex.Transaction,
-  input: { lasyncroOrderId?: string; returnJobId: string; now: Date }
+  trx: Knex.Transaction,
+  input: { shopId: number; lasyncroOrderId?: string; returnJobId: string; now: Date }
 ): Promise<void> {
   await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
 
@@ -215,11 +218,13 @@ async function resolveReturnedUndeliveredConstraint(
     query.where({ lasyncro_order_id: input.lasyncroOrderId });
   }
 
-  await query.update({
+  const lifted: Array<{ lasyncro_order_id: string }> = await query.update({
     is_active: false,
     resolved_at: input.now,
     write_source: 'returnJobs.service:returned_undelivered',
-  });
+  }).returning('lasyncro_order_id');
+  // With this block gone the order may only enter the Order Pool if the stock is free.
+  for (const { lasyncro_order_id: orderId } of lifted) await enterPoolOrWait(trx, input.shopId, orderId);
 }
 
 // ─── Create: Customer Return ──────────────────────────────────────────────────
@@ -231,6 +236,7 @@ export async function createCustomerReturnJob(
   const { shopId, lasyncroRefundExecutionId, lasyncroOrderId, operatorId, notes, returnReason, returnNotes } = input;
   
   return withTenant(shopId, async (trx) => {
+    await assertMayStartWork(trx, shopId, operatorId);
     // Verify refund execution exists and belongs to this shop
     const refund = await trx('refund_executions as re')
       .join('orders as o', 'o.lasyncro_order_id', 're.lasyncro_order_id')
@@ -287,6 +293,7 @@ export async function createUndeliveredReturnJob(
   const { shopId, lasyncroOrderId, undeliveredReason, operatorId, notes } = input;
 
   return withTenant(shopId, async (trx) => {
+    await assertMayStartWork(trx, shopId, operatorId);
     // Invariant: one active undelivered_return job per order
     const existing = await trx('return_jobs')
       .where({ lasyncro_order_id: lasyncroOrderId, origin: 'undelivered_return' })
@@ -684,11 +691,13 @@ async function applyReturnLineCascade(
   const now = new Date();
 
   if (itemCondition === 'resellable') {
+    // A single order may have several returns with different claimants.
     await createStowTask(trx as Knex.Transaction, {
       shopId,
       lasyncroVariantId,
       quantity: quantityReceived,
       trigger: 'return_restock',
+      returnJobId,
     });
     console.info('[RETURN_LINE_RESELLABLE]', { returnJobId, variantId: lasyncroVariantId, qty: quantityReceived });
   }
@@ -914,10 +923,14 @@ export async function setOwnerDecision(
     if (decision === 'reship') {
       // Unblock order — remove returned_undelivered constraint
       await resolveReturnedUndeliveredConstraint(trx, {
+        shopId,
         lasyncroOrderId: job.lasyncro_order_id,
         returnJobId,
         now,
       });
+
+      // The order may also wait for stock: the shop job checks that.
+      await enqueueShopSnapshotJob(trx, shopId);
 
       console.info('[RETURN_DECISION_RESHIP]', { returnJobId, orderId: job.lasyncro_order_id });
     }
@@ -1064,9 +1077,11 @@ export async function setLineOwnerDecision(
       // Only undelivered_return jobs carry the returned_undelivered order
       // constraint — a customer_return line has no such block to resolve.
       await resolveReturnedUndeliveredConstraint(trx, {
+        shopId,
         returnJobId: line.return_job_id,
         now,
       });
+      await enqueueShopSnapshotJob(trx, shopId);
     }
 
     // ── JOB COMPLETION — only once every damaged/unsellable line is decided ──
@@ -1209,8 +1224,14 @@ export async function listItemsAwaitingDecision(shopId: number): Promise<ReturnD
      * TWO LEGITIMATE LINKAGE PATHS (RET-DECISION-LIST)
      * ------------------------------------------------
      * A. customer_return    — the line hangs off the job's refund execution
-     *                         (rj.lasyncro_refund_execution_id), which is
-     *                         also where total_refund_amount comes from.
+     *                         (rj.lasyncro_refund_execution_id) or, when it
+     *                         was scanned before a refund or the refund does
+     *                         not cover it, off the job itself. Inspection
+     *                         asks for the decision, not the refund: without
+     *                         this the job can neither be decided nor
+     *                         completed (PLAN-ACCESS-01 B3). Same linkage as
+     *                         setLineOwnerDecision. total_refund_amount comes
+     *                         from the refund, and is 0 without one.
      * B. undelivered_return — the carrier sent the parcel back, so there is
      *                         no refund execution at all: both
      *                         createUndeliveredReturnJob and
@@ -1242,8 +1263,11 @@ export async function listItemsAwaitingDecision(shopId: number): Promise<ReturnD
 
     const customerReturnRows = await trx('return_jobs as rj')
       .join('external_order_identity_map as eoim', 'eoim.lasyncro_order_id', 'rj.lasyncro_order_id')
-      .join('refund_executions as re', 're.lasyncro_refund_execution_id', 'rj.lasyncro_refund_execution_id')
-      .join('refund_execution_line_items as reli', 'reli.lasyncro_refund_execution_id', 're.lasyncro_refund_execution_id')
+      .leftJoin('refund_executions as re', 're.lasyncro_refund_execution_id', 'rj.lasyncro_refund_execution_id')
+      .join('refund_execution_line_items as reli', function () {
+        this.on('reli.lasyncro_refund_execution_id', '=', 'rj.lasyncro_refund_execution_id')
+          .orOn('reli.return_job_id', '=', 'rj.return_job_id');
+      })
       .join('order_revenue_units as oru', 'oru.lasyncro_revenue_unit_id', 'reli.lasyncro_revenue_unit_id')
       .leftJoin('variants as v', 'v.lasyncro_variant_id', 'oru.lasyncro_variant_id')
       .where('rj.shop_id', shopId)
@@ -1341,8 +1365,12 @@ export async function resolveOrCreateReturnJobForScan(
       .forUpdate();
 
     const now = new Date();
+    // B4: a pending job this operator created is already theirs.
+    const mayStart = (job?: { claimed_by: number | null }) =>
+      assertMayStartWork(trx, shopId, operatorId, async () => job?.claimed_by === operatorId);
 
     const claimExpected = async (job: any): Promise<ScanIntakeResult> => {
+      await mayStart(job);
       await trx('return_jobs')
         .where({ return_job_id: job.return_job_id, shop_id: shopId })
         .update({ status: 'in_progress', claimed_by: operatorId, claimed_at: now, updated_at: now });
@@ -1365,6 +1393,7 @@ export async function resolveOrCreateReturnJobForScan(
       if (preferredReturnJobId) {
         throw new Error(`[RETURN_SCAN] Return job is not an open return of this order: ${preferredReturnJobId}`);
       }
+      await mayStart();
       const [job] = await trx('return_jobs')
         .insert({
           shop_id: shopId,
@@ -1402,6 +1431,7 @@ export async function resolveOrCreateReturnJobForScan(
       }
       if (chosen.status === 'expected') return claimExpected(chosen);
       if (chosen.status === 'pending') {
+        await mayStart(chosen);
         await trx('return_jobs')
           .where({ return_job_id: chosen.return_job_id, shop_id: shopId })
           .update({ status: 'in_progress', claimed_by: operatorId, claimed_at: now, updated_at: now });
@@ -1453,6 +1483,7 @@ export async function resolveOrCreateReturnJobForScan(
     const existing = active ?? rows[0];
 
     if (existing.status === 'pending') {
+      await mayStart(existing);
       await trx('return_jobs')
         .where({ return_job_id: existing.return_job_id, shop_id: shopId })
         .update({ status: 'in_progress', claimed_by: operatorId, claimed_at: now, updated_at: now });

@@ -309,7 +309,7 @@ async function seedRefundExecution(shopId: number, orderId: string): Promise<str
 async function seedCustomerReturnJob(
   shopId: number,
   orderId: string,
-  refundExecutionId: string
+  refundExecutionId: string | null
 ): Promise<string> {
   return withTenant(shopId, async (trx) => {
     const [row] = await trx('return_jobs')
@@ -367,6 +367,7 @@ async function seedDecisionLine(input: {
 const DECISION_GROUP_KEYS = [
   'created_at',
   'external_order_id',
+  'external_order_name',
   'lines',
   'return_job_id',
   'total_refund_amount',
@@ -652,5 +653,23 @@ describe('returned_undelivered return decision contract — ORD-DECISION-01', ()
       quantity: 1,
       owner_decision: null,
     }));
+  });
+
+  // PLAN-ACCESS-01 B3: inspection, not a refund, puts a customer return before the owner.
+  it.each([
+    ['before any refund', false, 0],
+    ['after a refund that does not cover the item', true, 100],
+  ])('RET-DECISION-LIST-03 lists a scanned damaged line once, %s', async (_label, refunded, total) => {
+    const { shopId } = await createShop();
+    const other = await createShop();
+    const { orderId, revenueUnitId } = await seedOrderWithRevenueUnit(shopId);
+    const refundExecutionId = refunded ? await seedRefundExecution(shopId, orderId) : null;
+    const returnJobId = await seedCustomerReturnJob(shopId, orderId, refundExecutionId);
+    const lineItemId = await seedDecisionLine({ shopId, revenueUnitId, returnJobId });
+
+    const groups = await listItemsAwaitingDecision(shopId);
+    expect(groups.map((g) => ({ job: g.return_job_id, total: g.total_refund_amount, lines: g.lines.map((l) => l.id) })))
+      .toEqual([{ job: returnJobId, total, lines: [lineItemId] }]);
+    expect(await listItemsAwaitingDecision(other.shopId)).toEqual([]);
   });
 });

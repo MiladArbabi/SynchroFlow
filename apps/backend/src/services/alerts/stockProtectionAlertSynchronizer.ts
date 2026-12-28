@@ -1,5 +1,6 @@
 import type { Knex } from 'knex';
 import { evaluateStockProtectionForShop } from '../inventory/stockProtectionMonitoring.js';
+import { lowStockAlertKey } from './lowStockAlertAction.js';
 
 const HISTORICAL_REPLENISHMENT_ALERT_TYPES = [
   'low_stock_reorder',
@@ -35,30 +36,30 @@ function isActiveTreatment(treatment: StockProtectionEvaluation['treatment'] | s
 function titleForEvaluation(evaluation: StockProtectionEvaluation): string {
   switch (evaluation.treatment) {
     case 'reorder_now':
-      return 'Stock protection needs reorder';
+      return 'Reorder needed';
     case 'finish_reorder':
-      return 'Stock protection reorder in progress';
+      return 'Reorder started, not finished';
     case 'receive_inbound':
-      return 'Stock protection inbound ready';
+      return 'Incoming stock ready to receive';
     case 'complete_setup':
-      return 'Stock protection setup needed';
+      return 'Reorder details missing';
     default:
-      return 'Stock protection healthy';
+      return 'No reorder needed';
   }
 }
 
 function messageForEvaluation(evaluation: StockProtectionEvaluation): string {
   switch (evaluation.treatment) {
     case 'reorder_now':
-      return 'This variant needs replenishment to protect future orders.';
+      return 'This product needs reordering to protect future orders.';
     case 'finish_reorder':
-      return 'This variant already has replenishment work in progress.';
+      return 'A reorder for this product has been started but not finished.';
     case 'receive_inbound':
-      return 'This variant has inbound stock ready to receive.';
+      return 'Incoming stock for this product is ready to receive.';
     case 'complete_setup':
-      return 'This variant needs planning data before Stock Protection can recommend replenishment.';
+      return 'This product is missing details needed to recommend a reorder.';
     default:
-      return 'This variant no longer needs a Stock Protection action.';
+      return 'This product no longer needs a reorder action.';
   }
 }
 
@@ -92,6 +93,8 @@ async function resolveHistoricalRows(trx: Knex.Transaction, shopId: number): Pro
   return trx('alerts')
     .where({ shop_id: shopId, is_active: true })
     .whereIn('alert_type', HISTORICAL_REPLENISHMENT_ALERT_TYPES)
+    // INV-02: the aggregator owns this row and closes it itself.
+    .whereNot({ alert_key: lowStockAlertKey(shopId) })
     .update({
       is_active: false,
       resolved_at: trx.fn.now(),

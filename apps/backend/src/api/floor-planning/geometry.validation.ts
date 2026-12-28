@@ -90,7 +90,7 @@ export function translatedCoordinates(source: Geometry, offset: { x: number; y: 
 //   explicit (shared floorObjects rule); spatial proximity is never used.
 // - Component and root writes may not increase overflow on ANY edge. Legacy
 //   out-of-bounds rows remain editable and correctable; improvement on one
-//   edge cannot compensate for worsening another. Overlap is advisory only.
+//   edge cannot compensate for worsening another. Overlap has its own rule below.
 // ---------------------------------------------------------------------------
 
 export const BOUNDARY_EDGE_EPSILON = 1e-6;
@@ -172,10 +172,63 @@ export function componentsNewlyExcluded(
     .map(component => component.location_code);
 }
 
+/** One location as it is now (null when new) and as the write would leave it. */
+export type FloorChange = { before: BoundaryLocation | null; after: BoundaryLocation };
+
+type FloorRect = { x: number; y: number; w: number; d: number };
+const OVERLAP_TOLERANCE_MM = 50;
+
+/** Floor taken by a location; null for aisles, shelf areas, nested addresses and unplaced locations. */
+function occupiedFloor(location: BoundaryLocation | null): FloorRect | null {
+  if (!location || location.type !== 'bin' || isNestedAddress(location)) return null;
+  const x = finiteOrNull(location.position_x);
+  const y = finiteOrNull(location.position_y);
+  if (x === null || y === null) return null;
+  return { x, y, w: finiteOrNull(location.width) ?? NULL_SIZE_COMPONENT_FOOTPRINT.width,
+    d: finiteOrNull(location.depth) ?? NULL_SIZE_COMPONENT_FOOTPRINT.depth };
+}
+
+/** Shared floor area in mm², or 0 when not more than 0.05 m is shared in both directions. */
+function floorOverlap(a: FloorRect | null, b: FloorRect | null): number {
+  if (!a || !b) return 0;
+  const across = Math.round((Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * 1000);
+  const down = Math.round((Math.min(a.y + a.d, b.y + b.d) - Math.max(a.y, b.y)) * 1000);
+  return across > OVERLAP_TOLERANCE_MM && down > OVERLAP_TOLERANCE_MM ? across * down : 0;
+}
+
+/**
+ * MAP-02 05.8 — codes of every location in an overlap that this write would
+ * create or enlarge: more than 0.05 m in both directions, sized by shared area.
+ * Inactive locations count; the editor mirrors this rule (floorSpace.ts). `others` are the locations in
+ * the same warehouse that the write leaves alone. Changed locations are judged
+ * against each other's final position, so two of them can swap places.
+ */
+export function worsenedOverlaps(changes: FloorChange[], others: BoundaryLocation[]): string[] {
+  const codes = new Set<string>();
+  const changed = changes.map(({ before, after }) => ({
+    isNew: !before, code: after.location_code, before: occupiedFloor(before), after: occupiedFloor(after),
+  }));
+  const standing = others.map(other => ({ code: other.location_code, rect: occupiedFloor(other) }));
+  changed.forEach((item, index) => {
+    if (!item.after) return;
+    for (const other of standing) {
+      if (floorOverlap(item.after, other.rect) > floorOverlap(item.before, other.rect)) {
+        // A new location has no code the merchant knows yet; name what is in the way.
+        if (!item.isNew) codes.add(item.code);
+        codes.add(other.code);
+      }
+    }
+    for (const other of changed.slice(index + 1)) {
+      if (floorOverlap(item.after, other.after) > floorOverlap(item.before, other.before)) codes.add(item.code).add(other.code);
+    }
+  });
+  return [...codes];
+}
+
 /** Actionable 422 with every affected location code. */
 export class WarehouseBoundaryError extends Error {
   readonly statusCode = 422;
-  constructor(readonly code: 'WAREHOUSE_BOUNDARY_EXCLUDES_COMPONENTS' | 'LOCATION_OUTSIDE_WAREHOUSE_BOUNDARY' | 'WAREHOUSE_BOUNDARY_ROOT_INVALID',
+  constructor(readonly code: 'WAREHOUSE_BOUNDARY_EXCLUDES_COMPONENTS' | 'LOCATION_OUTSIDE_WAREHOUSE_BOUNDARY' | 'WAREHOUSE_BOUNDARY_ROOT_INVALID' | 'LOCATION_OVERLAP',
     readonly locationCodes: string[]) {
     super(code);
   }
@@ -187,6 +240,8 @@ export class WarehouseBoundaryError extends Error {
         ? 'The configured warehouse root is inconsistent.'
         : this.code === 'WAREHOUSE_BOUNDARY_EXCLUDES_COMPONENTS'
         ? 'Existing mapped components would fall outside the warehouse boundary.'
+        : this.code === 'LOCATION_OVERLAP'
+        ? 'Locations cannot overlap. Choose a free space.'
         : 'Locations must stay inside the warehouse boundary.',
       location_codes: this.locationCodes,
     };

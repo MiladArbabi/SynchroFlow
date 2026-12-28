@@ -1041,15 +1041,16 @@ describe('GH-1372 LU-08 POST /recount-tasks/:taskId/lines/:lineId/identity-scans
 });
 
 describe('GH-1372 LU-08 identity capture capability', () => {
-  it.each(['identity-scans', 'identity-seal'])('%s: Starter is denied warehouse operations', async (step) => {
+  it.each(['identity-scans', 'identity-seal'])('%s: Starter passes the plan check and reaches the count rules (PLAN-ACCESS-01 B2)', async (step) => {
     const f = await createFixture();
     await withTenant(f.shopId, (trx) => trx('shop_subscriptions').where({ shop_id: f.shopId }).update({ tier: 'starter' }));
     const response = await request(app)
       .post(`/api/v1/wms/recount-tasks/${f.openingTaskId}/lines/${crypto.randomUUID()}/${step}`)
       .set('Authorization', `Bearer ${f.operatorAToken}`)
       .send({ claim_generation: crypto.randomUUID(), scanned_value: 'LSU-NONE' });
-    expect(response.status).toBe(403);
-    expect(response.body).toMatchObject({ error: 'COMMERCIAL_ACCESS_DENIED', capabilityId: 'warehouse.operations', reason: 'TIER_TOO_LOW' });
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(response.status).not.toBe(403);
+    expect(response.status).toBeLessThan(500);
   });
 
   it.each(['identity-scans', 'identity-seal'])('%s: a role without count authority is denied', async (step) => {

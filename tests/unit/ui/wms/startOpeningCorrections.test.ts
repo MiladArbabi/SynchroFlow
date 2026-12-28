@@ -1,5 +1,4 @@
 import {
-  describeCorrectionFailures,
   startOpeningCorrections,
   type SupplementTask,
 } from '../../../../apps/frontend/src/pages/ft2-pages/startOpeningCorrections';
@@ -27,7 +26,7 @@ describe('GH1372-CONSOLIDATION multi-bin orchestration', () => {
     const first = await startOpeningCorrections({ locationCodes: ['A-1', 'A-2'], currentUserId: ME, create });
     expect(first.enter).toBeNull();
     expect(first.failures).toEqual([{ locationCode: 'A-2', kind: 'refused', message: 'The opening inventory sync is in progress.' }]);
-    expect(describeCorrectionFailures(first, 2)).toMatch(/1 of 2 bins are ready.*A-2: The opening inventory sync/);
+    expect(first.started.map((t) => t.location_code)).toEqual(['A-1']);
 
     // Retry: the server replays A-1's existing task (same id) and creates A-2.
     create.mockReset()

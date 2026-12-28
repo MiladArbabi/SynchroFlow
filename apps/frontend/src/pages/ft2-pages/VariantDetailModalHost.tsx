@@ -1,8 +1,11 @@
-import { EntityDetailModal } from '@lasyncro/shared/ui';
+import { EntityDetailModal, type EntityDetailModalProps } from '@lasyncro/shared/ui';
 import { useState } from 'react';
 import UnitLabelingWorkflow from './UnitLabelingWorkflow';
 
 import { useProductsCatalog } from '../products/useProductsCatalog';
+import { useItemStock } from '../products/useItemStock';
+import { ItemStockSection } from '../products/ItemStockSection';
+import { stockItemName } from '../orders/StockShortage';
 import type { ReactNode } from 'react';
 import { Box, Typography } from '@mui/material';
 import { OrderDetailModalBody } from '../orders/OrderDetailModalBody';
@@ -58,24 +61,41 @@ export function renderCanonicalScanEntity(match: ScanEntityMatch, _mode: 'action
 interface VariantDetailModalHostProps {
   variantId: string | null;
   onClose: () => void;
+  /** INV-02: the order this item was opened from, for its place in the queue. */
+  orderId?: string;
+  /** INV-04B: what that order showed for this item. */
+  treatmentKey?: string;
+  /** Back to the window this item was opened from. */
+  parentNavigation?: EntityDetailModalProps['parentNavigation'];
+  /** The paged Stock workspace opens the panel without fetching the catalogue. */
+  stockOnly?: boolean;
 }
 
+/** INV-02: the one item panel, for orders, Items, purchase orders and alerts. */
 export function VariantDetailModalHost({
   variantId,
   onClose,
+  orderId,
+  treatmentKey,
+  parentNavigation,
+  stockOnly = false,
 }: VariantDetailModalHostProps) {
   const [labeling, setLabeling] = useState(false);
-  const catalogQuery = useProductsCatalog();
+  const catalogQuery = useProductsCatalog(!stockOnly);
   const variant =
-    variantId != null
+    !stockOnly && variantId != null
       ? catalogQuery.data?.variants.find(
           (item) => item.lasyncro_variant_id === variantId,
         ) ?? null
       : null;
 
+  const stockQuery = useItemStock(variantId, orderId);
+  // The stock figures do not depend on the item list, nor the other way round.
+  const open = stockOnly || variant != null || stockQuery.data != null || parentNavigation != null;
+
   const title =
     variant == null
-      ? ''
+      ? stockQuery.data ? stockItemName(stockQuery.data) : 'Item'
       : variant.variant_title &&
           variant.variant_title !== 'Default Title'
         ? `${variant.product_title ?? 'Unknown product'} · ${variant.variant_title}`
@@ -83,12 +103,14 @@ export function VariantDetailModalHost({
 
   return (<>
     <EntityDetailModal
-      entityId={labeling ? null : variant?.lasyncro_variant_id ?? null}
+      entityId={labeling || !open ? null : variantId}
       onClose={onClose}
       title={title}
-      subtitle={variant?.sku ? `SKU ${variant.sku}` : 'No SKU'}
+      subtitle={variant?.sku ? `SKU ${variant.sku}` : variant ? 'No SKU' : undefined}
       maxWidth="xl"
+      parentNavigation={parentNavigation}
     >
+      {variantId && <ItemStockSection key={variantId} query={stockQuery} onClose={onClose} orderId={orderId} treatmentKey={treatmentKey} />}
       {variant && (
         <VariantDetailModalBody variant={variant} onPrintUnitLabels={() => setLabeling(true)} />
       )}

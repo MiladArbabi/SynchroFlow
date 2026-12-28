@@ -321,8 +321,9 @@ describe('SCAN-ACT-01 RC-01 — Problem Bin operation outcome (RED)', () => {
 
 // RC06B: real route, real current subscription and restricted tenant transactions.
 describe('RC06B Starter Scan Info and downgrade boundaries', () => {
- it('Starter sees only approved physical identity fields and cannot query paid operations or reconcile', async () => {
-  const app = createApp(); const f = await setupStowed(); await tokenFor(f.shopId, f.operatorId);
+ it('Starter sees the same approved identity fields as Core and reaches operations (PLAN-ACCESS-01 B2)', async () => {
+  const app = createApp(); const f = await setupStowed(); const coreToken = await tokenFor(f.shopId, f.operatorId);
+  const core = await request(app).get('/api/v1/wms/scan-info').query({scan:f.lasyncroUnitIds[0]}).set('Authorization', `Bearer ${coreToken}`);
   await withTenant(f.shopId, trx => trx('shop_subscriptions').where({shop_id:f.shopId}).update({tier:'starter'}));
   const token = issueTestToken({shopId:f.shopId,userId:f.operatorId,tier:'starter',roles:['operator']});
   const out = await request(app).get('/api/v1/wms/scan-info').query({scan:f.lasyncroUnitIds[0]}).set('Authorization', `Bearer ${token}`);
@@ -331,12 +332,13 @@ describe('RC06B Starter Scan Info and downgrade boundaries', () => {
   expect(out.body.status).toBe('found');
   expect(Object.keys(out.body.matches[0]).sort()).toEqual(['barcode','image_url','kind','lsu','product_name','sku','variant','variant_id']);
   expect(out.body.matches[0].kind).toBe('lsu');
-  expect(out.body.matches[0].lsu).toEqual({identity:f.lasyncroUnitIds[0],status:'stowed',location_code:BIN,receive:null,order:null});
+  expect(out.body.matches[0].lsu).toEqual(core.body.matches[0].lsu);
+  expect(out.body.matches[0].lsu).toMatchObject({identity:f.lasyncroUnitIds[0],status:'stowed',location_code:BIN});
   expect(out.body.matches[0]).not.toHaveProperty('stock');
-  for(const term of ['unit_cost','reserved_quantity','receive_job','order_id','customer','movements']) expect(JSON.stringify(out.body)).not.toContain(term);
-  expect((await request(app).get('/api/v1/wms/batches').set('Authorization',`Bearer ${token}`)).status).toBe(403);
+  for(const term of ['unit_cost','reserved_quantity','customer','movements']) expect(JSON.stringify(out.body)).not.toContain(term);
+  expect((await request(app).get('/api/v1/wms/batches').set('Authorization',`Bearer ${token}`)).status).toBe(200);
   expect((await request(app).post('/api/v1/wms/recount-tasks').set('Authorization',`Bearer ${token}`).send({})).status).toBe(403);
-  expect((await request(app).post('/api/v1/wms/problem-bin/physical-presence').set('Authorization',`Bearer ${token}`).send({})).status).toBe(403);
+  expect((await request(app).post('/api/v1/wms/problem-bin/physical-presence').set('Authorization',`Bearer ${token}`).send({})).body.error).not.toBe('COMMERCIAL_ACCESS_DENIED');
   const other = await createShopWithUser('rc06b-isolation'); const otherToken = await tokenFor(other.shopId,other.operatorId);
   const hidden = await request(app).get('/api/v1/wms/scan-info').query({scan:f.lasyncroUnitIds[0]}).set('Authorization',`Bearer ${otherToken}`);
   expect(hidden.status).toBe(200);expect(hidden.body).toEqual({status:'not_found',matches:[]});
@@ -368,7 +370,7 @@ describe('RC06B Starter Scan Info and downgrade boundaries', () => {
   expect(own.status).toBe(200);expect(own.body.status).toBe('recorded');
   const hidden=await request(app).get(OUTCOME(id)).set('Authorization',`Bearer ${other}`);
   expect(hidden.status).toBe(200);expect(hidden.body).toEqual(unresolved(id));
-  expect((await request(app).post('/api/v1/wms/problem-bin/physical-presence').set('Authorization',`Bearer ${starter}`).send({})).status).toBe(403);
+  expect((await request(app).post('/api/v1/wms/problem-bin/physical-presence').set('Authorization',`Bearer ${starter}`).send({})).body.error).not.toBe('COMMERCIAL_ACCESS_DENIED');
   expect(await state(f.shopId)).toEqual(before);
  });
 });

@@ -261,19 +261,14 @@ afterAll(async () => {
 // ---------------------------------------------------------------------------
 
 describe('GH-1223 A1 — POST /orders/:orderId/execute commercial → role gates', () => {
-  it('A1a EXPECTED RED: owner @ Starter -> 403 COMMERCIAL_ACCESS_DENIED on orders.core, zero queue/command mutation', async () => {
+  it('A1a PLAN-ACCESS-01 B2: owner @ Starter -> 202, one queue row + one command', async () => {
     await setCurrentTier('starter');
     const { orderId, decisionId } = await seedDecisionCase(actionOf('resolve_operational_block'), OPERATIONAL);
 
     const res = await execute(orderId, 'owner', 'starter');
 
-    expect(denialIdentity(res)).toEqual({
-      status: 403,
-      error: 'COMMERCIAL_ACCESS_DENIED',
-      capabilityId: 'orders.core',
-      action: undefined,
-    });
-    expect(await executionMutations(decisionId)).toEqual({ queue: 0, commands: 0 });
+    expect(res.status).toBe(202);
+    expect(await executionMutations(decisionId)).toEqual({ queue: 1, commands: 1 });
   });
 
   it('A1b EXPECTED RED: operator @ Core -> 403 ACTION_FORBIDDEN on orders:execute, zero queue/command mutation', async () => {
@@ -307,7 +302,7 @@ describe('GH-1223 A1 — POST /orders/:orderId/execute commercial → role gates
     },
   );
 
-  it('A1e EXPECTED RED / ORDERING: operator @ Starter -> COMMERCIAL_ACCESS_DENIED on orders.core (commercial before role), zero mutation', async () => {
+  it('A1e PLAN-ACCESS-01 B2: operator @ Starter -> 403 ACTION_FORBIDDEN on orders:execute, zero mutation', async () => {
     await setCurrentTier('starter');
     const { orderId, decisionId } = await seedDecisionCase(actionOf('resolve_operational_block'), OPERATIONAL);
 
@@ -315,9 +310,9 @@ describe('GH-1223 A1 — POST /orders/:orderId/execute commercial → role gates
 
     expect(denialIdentity(res)).toEqual({
       status: 403,
-      error: 'COMMERCIAL_ACCESS_DENIED',
-      capabilityId: 'orders.core',
-      action: undefined,
+      error: 'ACTION_FORBIDDEN',
+      capabilityId: undefined,
+      action: 'orders:execute',
     });
     expect(await executionMutations(decisionId)).toEqual({ queue: 0, commands: 0 });
   });
@@ -422,18 +417,18 @@ const patchAddress = (orderId: string, role: Role, tier: Tier) =>
     .send(COMPLETE_PATCH);
 
 describe('GH-1223 A3 — PATCH /orders/:orderId/shipping-address commercial → role gates', () => {
-  it('A3a EXPECTED RED: owner @ Starter -> 403 COMMERCIAL_ACCESS_DENIED on orders.core, zero mutation', async () => {
+  it('A3a PLAN-ACCESS-01 B2: operator @ Starter -> 403 ACTION_FORBIDDEN (role, not plan), zero mutation', async () => {
     await setCurrentTier('starter');
     const orderId = await seedAddressCase();
     const before = await shippingState(orderId);
 
-    const res = await patchAddress(orderId, 'owner', 'starter');
+    const res = await patchAddress(orderId, 'operator', 'starter');
 
     expect(denialIdentity(res)).toEqual({
       status: 403,
-      error: 'COMMERCIAL_ACCESS_DENIED',
-      capabilityId: 'orders.core',
-      action: undefined,
+      error: 'ACTION_FORBIDDEN',
+      capabilityId: undefined,
+      action: 'orders:shipping-address:write',
     });
     expect(await shippingState(orderId)).toEqual(before);
   });

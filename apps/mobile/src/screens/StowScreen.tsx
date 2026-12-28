@@ -7,7 +7,8 @@
 //   MOB-STW-02               device_event_id on /claim, /confirm, /exception
 //   MOB-STW-03               bin_over_capacity response handled (advisory + PC task)
 //   MOB-STW-04               ProblemSheet replaces silent scan-phase exceptions;
-//                            shortfall modal gains Problem Center POST
+//   PLAN-ACCESS-01 B3        /exception and /confirm record the Problem Center task on the
+//                            server; the phone posts no second one
 //   MOB-STW-07               WorkflowStep removed; ScanDock + NodeTrack in scan phases
 // STRUCTURAL (via SessionShell):
 //   MOB-STW-05               back guard on location_scan / product_scan / qty_confirm
@@ -250,14 +251,6 @@ function StowScreenInner({ task }: { task: { id: string } }) {
             'Bin over capacity',
             'This bin is now over its capacity limit. A supervisor task has been created.'
           );
-          void apiClient
-            .post('/api/v1/wms/problem-center', {
-              source:              'stow',
-              issue_type:          'bin_over_capacity',
-              stow_task_id:        currentTask.stow_task_id,
-              lasyncro_variant_id: currentTask.lasyncro_variant_id,
-            })
-            .catch(() => {/* non-fatal */});
         }
         const newRemaining = remainingQty - qty;
         if (newRemaining > 0 && !exceptionsFiled) {
@@ -332,14 +325,6 @@ function StowScreenInner({ task }: { task: { id: string } }) {
           notes:            'Reported during stow qty confirm',
         }
       );
-      // Problem Center POST (MOB-STW-04)
-      void apiClient
-        .post('/api/v1/wms/problem-center', {
-          source:              'stow',
-          source_exception_id: probData?.exception_id,
-          lasyncro_variant_id: currentTask.lasyncro_variant_id,
-        })
-        .catch(() => {/* non-fatal */});
 
       if (selectedExType !== 'item_missing') {
         Alert.alert(
@@ -384,7 +369,7 @@ function StowScreenInner({ task }: { task: { id: string } }) {
       if (!currentTask) return 'No active task.';
       try {
         const eventId = newEventId(); // MOB-STW-02
-        const { data: probData } = await apiClient.post(
+        await apiClient.post(
           `/api/v1/wms/stow-tasks/${currentTask.stow_task_id}/exception`,
           {
             exception_type:   type,
@@ -394,14 +379,6 @@ function StowScreenInner({ task }: { task: { id: string } }) {
             notes:            'Reported during stow',
           }
         );
-        // Problem Center POST (MOB-STW-04)
-        void apiClient
-          .post('/api/v1/wms/problem-center', {
-            source:              'stow',
-            source_exception_id: probData?.exception_id,
-            lasyncro_variant_id: currentTask.lasyncro_variant_id,
-          })
-          .catch(() => {/* non-fatal */});
         pendingExQtyRef.current = qty;
       } catch (err: unknown) {
         const msg =
@@ -604,6 +581,7 @@ function StowScreenInner({ task }: { task: { id: string } }) {
           onReport={handleScanExceptionReport}
           lasyncroVariantId={currentTask.lasyncro_variant_id}
           source="stow"
+          serverOwnsProblemTask
           defaultQty={1}
         />
       </Screen>
@@ -649,6 +627,7 @@ function StowScreenInner({ task }: { task: { id: string } }) {
           onReport={handleScanExceptionReport}
           lasyncroVariantId={currentTask.lasyncro_variant_id}
           source="stow"
+          serverOwnsProblemTask
           defaultQty={1}
         />
       </Screen>

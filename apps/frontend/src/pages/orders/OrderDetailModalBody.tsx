@@ -51,6 +51,7 @@ import {
 import { usePickExceptionsForOrder } from './usePickExceptionsForOrder';
 import { useOrderPackDecisions } from '../problem-center/usePackDecisions';
 import { ShippingAddressDialog } from './ShippingAddressDialog';
+import { hasStockFigures, StockActions, StockFigures } from './StockShortage';
 import type {
   InventoryAssistItem,
   InventoryTreatment,
@@ -199,10 +200,12 @@ function ConstraintAlertCard({
   constraintType,
   blockType,
   detail,
+  titleOverride,
 }: {
   constraintType: string;
   blockType: string | null;
   detail?: string;
+  titleOverride?: string;
 }) {
   const theme = useTheme();
   const severity = getConstraintSeverity(constraintType);
@@ -213,10 +216,10 @@ function ConstraintAlertCard({
     constraintType === 'operational' && blockType === 'returned_undelivered';
   const title = isReturnedUndelivered
     ? 'Package returned'
-    : getConstraintLabel(constraintType);
+    : titleOverride ?? getConstraintLabel(constraintType);
   const body = isReturnedUndelivered
     ? 'The carrier returned this package before delivery.'
-    : detail ?? blockType?.replace(/_/g, ' ');
+    : detail ?? (blockType === 'oversell' ? undefined : blockType?.replace(/_/g, ' ')); // INV-01: the title and figures say it
 
   return (
     <Box sx={{ display: 'flex', gap: 1.25, bgcolor: bg, borderRadius: '10px', p: 1.25 }}>
@@ -247,9 +250,11 @@ function treatmentLabel(treatment: InventoryTreatment): string {
     case 'continue_purchasing':
       return 'Continue purchasing';
     case 'source_remaining':
-      return `Source ${treatment.quantity ?? 0} units`;
+      return `Order ${treatment.quantity ?? 0}`;
     case 'find_supplier':
       return 'Find a supplier';
+    case 'wait_for_stock':
+      return 'Waiting for stock';
     case 'investigate_inventory':
     default:
       return 'Recheck inventory';
@@ -265,7 +270,7 @@ function treatmentContext(
     pendingQueueQty,
     draftPoQty,
     supplierOptionCount,
-  } = item.purchasingEvidence;
+  } = item.purchasingEvidence ?? { committedInboundQty: 0, pendingQueueQty: 0, draftPoQty: 0, supplierOptionCount: 0 };
 
   switch (treatment.type) {
     case 'wait_for_inbound':
@@ -276,6 +281,8 @@ function treatmentContext(
       return `${supplierOptionCount} supplier ${supplierOptionCount === 1 ? 'option' : 'options'}`;
     case 'find_supplier':
       return 'No supplier set up yet';
+    case 'wait_for_stock':
+      return 'Older orders come first';
     case 'investigate_inventory':
     default:
       return 'Current stock no longer matches this blocker.';
@@ -482,9 +489,15 @@ export function OrderDetailModalBody({
   onFooterReady,
   onPriorityFlag,
   onClose,
+  onOpenItem,
+  returnedFromItem,
   readOnly = false,
 }: {
   orderId: string;
+  /** INV-02: opens the item panel in place of this window. */
+  onOpenItem?: (variantId: string, treatmentKey?: string) => void;
+  /** Item the merchant just came back from; its name gets the focus. */
+  returnedFromItem?: string;
   onTitleReady: (title: string) => void;
   onSubtitleReady: (subtitle: string | undefined) => void;
   onNavigateToOrder: (orderId: string) => void;
@@ -630,7 +643,7 @@ export function OrderDetailModalBody({
    *    variant stays independently actionable.
    *
    * Constraints without a usable target_id are skipped rather than routed
-   * to a broken Sourcing URL.
+   * to an address without an item.
    */
   // Confirmed cancellation overrides stale constraint/assist navigation.
   // Unknown fulfillment state retains the existing active-order fallback.
@@ -723,32 +736,15 @@ export function OrderDetailModalBody({
 
     if (!hasRemediation) return null;
 
-    const openSourcing = (variantId: string, treatmentKey?: string) => {
+    /**
+     * Buying continues in the item panel, over this order when it can open there.
+     * `orderId` and `treatmentKey` only say where the merchant came from: the
+     * server checks the order and works out every quantity itself.
+     */
+    const openItem = (variantId: string, treatmentKey?: string) => {
+      if (onOpenItem) return treatmentKey ? onOpenItem(variantId, treatmentKey) : onOpenItem(variantId);
       onClose?.();
-      /**
-       * SRC-L3-11A (SOURCING-UX-COGNITIVE-01 Slice 1A): carry the originating
-       * order as CONTEXT so Sourcing can say which order sent the merchant
-       * there. `orderId` is the canonical orders.lasyncro_order_id — the same
-       * key the decision and constrained read models use. Deliberately
-       * nothing else: shortage, value, inbound and constraint id are all
-       * mutable facts the server re-derives, and a display number or Shopify
-       * id could not be matched against canonical order state anyway.
-       */
-      /**
-       * OUTCOME-INV-01: `treatmentKey` is ADVISORY provenance — what this
-       * surface was recommending at the moment the merchant followed it. It is
-       * never authoritative: the server validates the order, resolves the exact
-       * constraint itself, and normalizes an unrecognised key to null.
-       *
-       * constraintId is still deliberately NOT carried (see above): it is
-       * mutable canonical state the server re-derives, and a client-supplied
-       * constraint id would let a link claim any blocker.
-       */
-      navigate(
-        `/suppliers-portal/sourcing?variantId=${encodeURIComponent(variantId)}` +
-          `&orderId=${encodeURIComponent(orderId)}` +
-          (treatmentKey ? `&treatmentKey=${encodeURIComponent(treatmentKey)}` : '')
-      );
+      navigate(`/inventory?${new URLSearchParams({ variant: variantId, orderId, ...(treatmentKey ? { treatmentKey } : {}) })}`);
     };
 
     const openReturnJob = () => {
@@ -814,13 +810,15 @@ export function OrderDetailModalBody({
        * INV-TREAT-01 + GH-1053:
        * ACTIVE constraint target_ids own inventory action truth.
        * inventoryAssist may enrich each target, but can never create one.
-       * Missing/stale assist data falls back per variant to Source this item.
+       * Missing/stale assist data falls back per variant to Open item.
        */
       <>
         {inventorySourcingTargets.map((variantId) => {
           const item = inventoryAssistItems?.find(
             (candidate) => candidate.variantId === variantId
           );
+          // INV-01: the server's next step, open to every plan.
+          if (hasStockFigures(item)) return <StockActions key={variantId} item={item} onClose={onClose} onOpenItem={onOpenItem} />;
           const treatment = item?.treatments[0];
 
           if (!item || !treatment) {
@@ -829,10 +827,10 @@ export function OrderDetailModalBody({
                 key={variantId}
                 variant="contained"
                 startIcon={<ArrowRight size={16} />}
-                onClick={() => openSourcing(variantId)}
+                onClick={() => openItem(variantId)}
                 sx={primaryButtonSx}
               >
-                Source this item
+                Open item
               </Button>
             );
           }
@@ -876,7 +874,7 @@ export function OrderDetailModalBody({
                 <Button
                   variant="contained"
                   startIcon={<ArrowRight size={16} />}
-                  onClick={() => openSourcing(variantId, treatment.type)}
+                  onClick={() => openItem(variantId, treatment.type)}
                   sx={primaryButtonSx}
                 >
                   {treatmentLabel(treatment)}
@@ -958,6 +956,7 @@ export function OrderDetailModalBody({
     returnJobId,
     returnJobStatus,
     inventoryAssistItems,
+    onOpenItem,
     hasInventorySourcingAction,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     inventorySourcingTargets.join(','),
@@ -1280,9 +1279,16 @@ export function OrderDetailModalBody({
                       <ConstraintAlertCard
                         constraintType={c.constraint_type}
                         blockType={c.block_type}
+                        // Out of stock only when nothing is available.
+                        titleOverride={hasStockFigures(assistItem) && assistItem.supply.available > 0 ? 'Not enough stock' : undefined}
                       />
 
-                      {assistItem && (
+                      {hasStockFigures(assistItem) ? <StockFigures item={assistItem}
+                        onOpenItem={readOnly || !onOpenItem ? undefined : (id) => {
+                          const shown = assistItem.treatments?.[0]?.type;
+                          if (shown) onOpenItem(id, shown); else onOpenItem(id);
+                        }}
+                        focusName={returnedFromItem === assistItem.variantId} /> : assistItem && (
                         <Box
                           data-testid={`inv-assist-item-${assistItem.variantId}`}
                           sx={{

@@ -72,7 +72,8 @@ const enableMulti = () => { process.env[MULTI] = 'true'; };
 
 async function setCommercial(shopId: number): Promise<number> {
   return withTenant(shopId, async (trx) => {
-    const sub = { tier: 'core', allow_overage: true, billing_provider: 'stripe', stripe_customer_id: 'cus_s1_fixture' };
+    const sub = { tier: 'core', allow_overage: true, billing_provider: 'stripe', stripe_customer_id: 'cus_s1_fixture',
+      extra_seats: 10 }; // B4: Core includes three; these shops have more people working.
     const existing = await trx('shop_subscriptions').where({ shop_id: shopId }).first('id');
     if (existing) await trx('shop_subscriptions').where({ shop_id: shopId }).update(sub);
     else await trx('shop_subscriptions').insert({ shop_id: shopId, ...sub });

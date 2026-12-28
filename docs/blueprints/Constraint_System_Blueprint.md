@@ -226,10 +226,10 @@ filter read as a shortage while seven pickable units sat on the shelf.
 
 An inventory constraint is **never** manually cleared.
 
-Resolution is a lifecycle outcome: when legitimate pickable stock
-becomes sufficient, the next evaluation pass computes `isActive = false`
-and `projectOrderConstraints` writes the resolution
-(`is_active = false`, `resolved_at` set). Nothing else may resolve it.
+Resolution is a lifecycle outcome, written by `projectOrderConstraints`
+(`is_active = false`, `resolved_at` set). For an order waiting for release,
+only the shared recovery below lifts a stock block, or the order no longer
+needing the product. Nothing else may resolve it.
 
 In particular:
 
@@ -237,7 +237,56 @@ In particular:
 - returning from Sourcing does **not** clear the constraint;
 - no UI action writes `order_constraints` directly.
 
-The constraint clears when, and only when, the stock is really there.
+The constraint clears when, and only when, the stock is really there and
+no order ahead of it needs that stock.
+
+#### Recovery when stock returns — PLAN-ACCESS-01, owner ratified 2026-12-27
+
+`recoverBlockedOrders` (`blockedOrderRecovery.service.ts`) checks a shop's
+blocked orders together:
+
+1. Orders already in the Order Pool keep their place; their demand comes off first.
+2. Blocked orders share the rest in pool priority (`orderPoolRankingSql`, the
+   one rule for the pool, release and recovery). An order returns only if all of
+   it fits, and only then does it use stock.
+3. An order with another blocking reason stays blocked and holds no stock. Its
+   stock block goes only when the stock left after step 2 covers it.
+
+- **Entering the pool follows the same rule.** A new order, an order that needs
+  more units, and an order whose last other block was lifted enter only if their
+  units fit after the pool's demand and after older waiting orders that now fit.
+  Units an order already had a place for stay its own. Order events decide this
+  in `evaluateOrderConstraints`; other paths call `enterPoolOrWait`.
+- **Eligible is not reserved.** Recovery writes stock blocks only. It creates no
+  batch, reservation or movement; release checks stock again under row locks.
+- **When it runs:** as the first step of the shop job (`shop_snapshot_jobs`), and
+  directly when stock is received or stowed. A path that frees pickable stock or
+  lifts another block must call `enqueueShopSnapshotJob` in its own transaction.
+- **The job cannot be lost or postponed.** A repeated request keeps the due time and
+  gives the row a new version (`xmin`). The dispatcher deletes only an unchanged
+  version, so a change made during a run gets its own run.
+- **One shop cannot hold up the others.** Every transaction of a shop's run waits at
+  most 5 seconds for a lock and 15 for a statement. After 60 seconds the dispatcher
+  cancels the run in the database, so its unfinished work is rolled back before the
+  next shop starts. A failed shop retries 30 seconds later, behind the rest.
+- **One worker per shop.** A claim moves the due time 90 seconds ahead, and that exact
+  time is the proof of ownership: requests keep it, every claim writes a new one. Only
+  its owner may finish, retry or delete the job. Each transaction of a run also holds a
+  shared lock (1307) and checks its ownership first. A claim needs that lock for itself,
+  so even an expired run cannot overlap with the next.
+- **A long queue recovers in turns.** Orders, demand and stock are read in pages of
+  5,000. A turn ends after 200 changed orders or a third of the run's time, but never
+  before its first change, and commits. The next turn starts again from the top of the
+  Order Pool, so priority and totals hold across turns.
+- **Opening cutover** does not decide this in its final transaction, which cannot see
+  orders that entered after its snapshot. It schedules the job there and runs the
+  normal recovery right after it commits.
+- **Lock order:** the shop-wide location lock (1305), then orders in ID order, then
+  the pool entry lock (1306). Whoever holds an order must not take 1305
+  afterwards, and whoever holds 1306 must not wait for 1305 or another order.
+  The shop job takes its own lock (1307, shared) before any of these. A claim only
+  tries 1307 and never waits for it.
+- **Events:** an event on a waiting order may add a stock block but does not lift one.
 
 #### Inventory treatment assistance — updated 2026-09-08 / INV-TREAT-01
 

@@ -2,14 +2,12 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
-import SuppliersPortalModuleFT2, {
-  type SourcingResult,
-} from '../../../../modules/suppliers-portal/src/ui/pages/SuppliersPortalModuleFT2';
+import SuppliersPortalModuleFT2 from '../../../../modules/suppliers-portal/src/ui/pages/SuppliersPortalModuleFT2';
 
 /**
  * GH-1262 S1 R10 — Create PO frontend behaviour (RED regression)
  * --------------------------------------------------------------
- * Drives the real CreatePoDialog through the targeted Sourcing hand-off, which
+ * Drives the real CreatePoDialog through the Order N hand-off (INV-04B; Sourcing before), which
  * seeds a canonical variant line (SRC-ACT-UI-07 proves the seeding is shown;
  * these cases prove what is SUBMITTED and what survives a failure).
  *
@@ -70,7 +68,6 @@ jest.mock('@lasyncro/shared/ui', () => {
 const TARGET_VARIANT_ID = 'variant-gh1262-s1';
 const SUPPLIER_ID = 7;
 const SUPPLIER_NAME = 'Preferred Mills Ltd';
-const DOMINANT = 'sourcing-primary-action';
 
 const ACTIVE_SUPPLIER = {
   id: SUPPLIER_ID,
@@ -88,52 +85,9 @@ const ACTIVE_SUPPLIER = {
   open_po_count: 0,
 };
 
-/** A targeted variant with 5 units still to source and a PO-ready supplier. */
-const SOURCING_RESULT = {
-  recommendations: [
-    {
-      id: SUPPLIER_ID,
-      name: SUPPLIER_NAME,
-      contact_name: null,
-      contact_email: null,
-      on_time_rate: '96.00',
-      fill_rate: '99.00',
-      defect_rate: '0.50',
-      avg_delivery_days: '4.00',
-      moq: null,
-      lead_time_days: 14,
-      score: 91,
-      pooled_qty: 0,
-      units_to_moq: 0,
-      is_preferred: false,
-      preference_tier: null,
-      preference_priority: null,
-      preference_scope: null,
-      preference_note: null,
-    },
-  ],
-  image_url: null,
-  product_title: 'S1 Canonical Product',
-  variant_title: 'S1 Canonical Variant',
-  sku: 'S1-CANON-001',
-  open_demand: 5,
-  available: 0,
-  committed_inbound: 0,
-  short_now: 5,
-  still_to_source: 5,
-  in_purchasing: 0,
-  unplanned: 5,
-  pending_queue_qty: 0,
-  draft_po_qty: 0,
-  blocking_orders: [],
-  originating_order_id: null,
-  shortfall: 5,
-  shortfall_basis: { demand: 5, available: 0 },
-  queue_qty: 5,
-  quantity_basis: 'reactive',
-  suggested_reorder_qty: null,
-  planning_context: null,
-} as unknown as SourcingResult;
+/** INV-04B: where Order N in Stock and the item panel leads, for 5 units of one item from one supplier. */
+const ORDER_ADDRESS = `/suppliers-portal?${new URLSearchParams({ action: 'create-po', variantId: TARGET_VARIANT_ID,
+  description: 'S1 Canonical Product, S1 Canonical Variant', sku: 'S1-CANON-001', qty: '5', supplierId: String(SUPPLIER_ID) })}`;
 
 function renderSourcing({
   onCreatePo = jest.fn().mockResolvedValue(undefined),
@@ -142,15 +96,13 @@ function renderSourcing({
 }: { onCreatePo?: jest.Mock; onCreateSupplier?: jest.Mock; onSearchVariants?: jest.Mock } = {}) {
   render(
     <MemoryRouter
-      initialEntries={[`/suppliers-portal/sourcing?variantId=${encodeURIComponent(TARGET_VARIANT_ID)}`]}
+      initialEntries={[ORDER_ADDRESS]}
     >
       <SuppliersPortalModuleFT2
-        view="sourcing"
+        view="pos"
         data={{
           purchase_orders: [],
           suppliers: [ACTIVE_SUPPLIER],
-          never_ordered: [],
-          never_ordered_count: 0,
         }}
         isLoading={false}
         isError={false}
@@ -163,13 +115,9 @@ function renderSourcing({
         onCreatePo={onCreatePo}
         onCreateReceiveJob={jest.fn()}
         onSearchVariants={onSearchVariants}
-        onFetchSourcingRecommendations={jest.fn(() => Promise.resolve(SOURCING_RESULT))}
         onFetchPreferences={jest.fn().mockResolvedValue([])}
-        onCreatePreference={jest.fn()}
-        onUpdatePreference={jest.fn()}
         onDeletePreference={jest.fn().mockResolvedValue(undefined)}
         onFetchReorderRequests={jest.fn().mockResolvedValue([])}
-        onCreateReorderRequest={jest.fn(() => Promise.resolve({} as never))}
         onDeleteReorderRequest={jest.fn().mockResolvedValue(undefined)}
         onConvertReorderRequests={jest.fn()}
       />
@@ -179,10 +127,8 @@ function renderSourcing({
   return { onCreatePo, onCreateSupplier };
 }
 
-/** Opens the Create PO dialog from the targeted Sourcing dominant action. */
+/** The Create PO dialog the address opens. */
 async function openPrefilledDialog() {
-  await screen.findByTestId('sourcing-identity');
-  fireEvent.click(screen.getByTestId(DOMINANT));
   return screen.findByRole('dialog', { name: /new purchase order/i });
 }
 
@@ -317,7 +263,7 @@ describe('GH-1262 S1 R10 — Create PO frontend behaviour', () => {
       expect(screen.queryByRole('dialog', { name: /new purchase order/i })).not.toBeInTheDocument(),
     );
 
-    fireEvent.click(screen.getByTestId(DOMINANT));
+    fireEvent.click(screen.getByRole('button', { name: 'New PO' }));
     const second = await screen.findByRole('dialog', { name: /new purchase order/i });
     fireEvent.click(createPoButton(second));
 
@@ -488,7 +434,7 @@ describe('GH-1262 S1 R10 — Create PO frontend behaviour', () => {
   }
 
   it.each([
-    ['a fractional MOQ', /min order qty/i, '2.5', /moq must be/i],
+    ['a fractional MOQ', /minimum order/i, '2.5', /minimum order must be/i],
     ['an exponent lead time', /lead time/i, '1e3', /lead time must be/i],
     ['an out-of-range lead time', /lead time/i, '99999999999', /lead time must be/i],
   ])('S1-R10-13: %s is rejected before any create call', async (_label, field, value, message) => {

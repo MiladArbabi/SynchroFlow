@@ -370,22 +370,31 @@ function SettingsModalSurface({
         <Box
           component="section"
           sx={{
-            position: 'relative',
             flex: 1,
             minWidth: 0,
             minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
             bgcolor: 'var(--surface)',
           }}
         >
+          {/* Close has its own bar above the scroll area, so it can never cover page content. */}
+          <Box
+            data-testid="settings-close-bar"
+            sx={{
+              flexShrink: 0,
+              display: 'flex',
+              justifyContent: 'flex-end',
+              px: 2,
+              py: 0.75,
+              borderBottom: '1px solid var(--rule)',
+            }}
+          >
           <IconButton
             aria-label="Close settings"
             onClick={handleCloseX}
             size="small"
             sx={{
-              position: 'absolute',
-              top: 16,
-              right: 16,
-              zIndex: 2,
               color: continuationReady ? 'var(--accent)' : 'var(--ink-3)',
               bgcolor: continuationReady ? 'var(--accent-ghost)' : 'var(--surface)',
               ...(continuationReady && {
@@ -405,10 +414,11 @@ function SettingsModalSurface({
           >
             <X size={19} strokeWidth={1.75} />
           </IconButton>
+          </Box>
 
           <Box
             sx={{
-              height: '100%',
+              flex: 1,
               minHeight: 0,
               overflowY: 'auto',
               overflowX: 'hidden',

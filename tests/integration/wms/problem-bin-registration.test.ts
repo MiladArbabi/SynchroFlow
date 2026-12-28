@@ -307,7 +307,12 @@ test('I2A immutable same-actor GET survives disabled writes and Starter; foreign
   const before=await aggregateState(f),url=`/api/v1/wms/problem-bin/registrations/${body.operation_id}/outcome`;
   const outcome=await request(app).get(url).set(auth(f.operator));expect(outcome.status).toBe(200);expect(outcome.headers['cache-control']).toBe('no-store');expect(outcome.body).toMatchObject({status:'recorded',operator_id:f.operatorId,request:body,result:registered.body});
   const foreign=await request(app).get(url).set(auth(f.owner));expect(foreign.body).toEqual({status:'unresolved',operation_identity:body.operation_id});
-  expect((await request(app).post('/api/v1/wms/problem-bin/physical-presence').set(auth(f.operator)).send({})).status).toBe(403);
+  // Basic has no member seats, so only the owner can start work: an operator is refused before the request is read.
+  const seatless=await request(app).post('/api/v1/wms/problem-bin/physical-presence').set(auth(f.operator)).send({});
+  expect(seatless.status).toBe(403);expect(seatless.body.code).toBe('WORK_SEAT_REQUIRED');
+  // PLAN-ACCESS-01 B2: Basic reaches this route; the empty request itself is refused, exactly as on Core.
+  const refused=await request(app).post('/api/v1/wms/problem-bin/physical-presence').set(auth(f.owner)).send({});
+  expect(refused.status).toBe(400);expect(refused.body.code).toBe('PROBLEM_BIN_INVALID_OPERATION');
   expect(await aggregateState(f)).toEqual(before);
  }finally{process.env.PROBLEM_BIN_REGISTRATION_ENABLED='true';}
 });

@@ -71,19 +71,11 @@ export function bootstrapNavGroups() {
     // grant, which would have unlocked Inventory for a Starter shop; the
     // capability keeps the tier wall.
     //
-    // Standard children (Intelligence / Items) declare
-    // NO capability of their own and INHERIT this boundary — resolveNavVisibility
-    // only decides `if (capabilityId && context)`. Demand is the deliberate
-    // exception: Replenishment is Growth-only, so it
-    // keeps demand.forecasting.
+    // Children declare no capability of their own and inherit this boundary.
     capabilityId: 'inventory.core',
     children: [
-      { id: 'products-intelligence',  title: 'Intelligence',   path: '/inventory'                },
+      { id: 'products-stock', title: 'Stock', path: '/inventory' },
       { id: 'products-items',         title: 'Items',          path: '/inventory/items'          },
-      // Replenishment retains its own commercial capability under Inventory.
-      // COMMERCIAL-ACCESS-ARCH-01 P0-A2B: migrated to capabilityId — decision comes
-      // from the shared commercial adapter, not a hand-rolled requiredTier.
-      { id: 'demand',                 title: 'Replenishment',  path: '/inventory/replenishment',  capabilityId: 'demand.forecasting', parentId: 'inventory' },
     ],
   });
 
@@ -102,7 +94,7 @@ export function bootstrapNavGroups() {
     children: [
       { id: 'wms-free-scan', title: 'Free Scan', path: '/warehouse/free-scan', capabilityId: 'warehouse.free_scan' },
       { id: 'wms-operations',  title: 'Operations',     path: '/warehouse/operations', capabilityId: 'warehouse.operations' },
-      { id: 'floor-planning',  title: 'Floor Planning', path: '/warehouse/floor-planning', capabilityId: 'warehouse.floor_planning', parentId: 'warehouse' },
+      { id: 'floor-planning',  title: 'Floor Planning', path: '/warehouse/floor-planning', capabilityId: 'warehouse.floor_map', parentId: 'warehouse' },
       { id: 'wms-analytics',   title: 'Analytics',      path: '/warehouse/analytics', capabilityId: 'warehouse.analytics' },
       // DEC-01/DEC-03: relocated from returns-resolution — Problem Center is a warehouse-floor exception queue (pick/pack/stow/receive), not a customer-returns screen. parentId set explicitly since path (/problem-center) is not URL-nested under /wms.
       // GH-1222: BASE navigation is operational (warehouse.operations); warehouse.problem_center gates Growth-only functions inside the page, not entry.
@@ -120,11 +112,11 @@ export function bootstrapNavGroups() {
     // COMMERCIAL-ACCESS-ARCH-01 P0-A3-3: Returns and every child migrated to
     // capabilityId — the decision comes from the shared commercial adapter,
     // never a raw tier compare and never inherited from a parent.
-    capabilityId: 'returns.core',
+    capabilityId: 'returns.intake',
     children: [
       // product-issues moved to warehouse.children[] — DEC-01/DEC-03 (2026-07-08)
       { id: 'returns',   title: 'Overview',   path: '/returns',   capabilityId: 'returns.core' },
-      { id: 'return-items',   title: 'Items',   path: '/returns/items',   capabilityId: 'returns.core' },
+      { id: 'return-items',   title: 'Items',   path: '/returns/items',   capabilityId: 'returns.intake' },
       { id: 'supplier-ratings',   title: 'Supplier Ratings',   path: '/returns/suppliers', capabilityId: 'returns.analysis' },
     ],
   });
@@ -134,9 +126,8 @@ export function bootstrapNavGroups() {
   // adapter, never a raw tier/module compare and never inherited from a parent.
   //
   // COMMERCIAL-REMODEL-ALIGN-01 ratified the Purchasing split:
-  //   purchasing.core     (suppliers-portal, Core+)   Open POs / Suppliers
-  //   purchasing.sourcing (suppliers-portal, Growth+) ADVANCED SOURCING
-  // Starter holds no Purchasing surface at all.
+  //   purchasing.core     (every plan)  Purchase orders / Suppliers
+  //   purchasing.sourcing (Growth+)     parts inside those pages and Stock, no menu item
   registerNavItem({
     id: 'purchasing',
     title: 'Purchasing',
@@ -146,9 +137,8 @@ export function bootstrapNavGroups() {
     icon: Truck,
     capabilityId: 'purchasing.core',
     children: [
-      { id: 'open-pos',               title: 'Open POs',   path: '/suppliers-portal',            capabilityId: 'purchasing.core' },
+      { id: 'open-pos',               title: 'Purchase orders', path: '/suppliers-portal',            capabilityId: 'purchasing.core' },
       { id: 'suppliers',              title: 'Suppliers',        path: '/suppliers-portal/suppliers', capabilityId: 'purchasing.core' },
-      { id: 'sourcing',               title: 'Sourcing',         path: '/suppliers-portal/sourcing',  capabilityId: 'purchasing.sourcing' },
     ],
   });
 

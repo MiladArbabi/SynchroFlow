@@ -28,7 +28,7 @@ const map = (zones: WarehouseZone[], code: string | null, min?: number) => (
     destinationHighlight={code ? { locationCode: code, tone: 'suggested' } : null} minDestinationWidth={min} />);
 /** Where a bin is on the screen, from its drawn shape. */
 function onScreen(container: HTMLElement, code: string) {
-  const group = Array.from(container.querySelectorAll('text')).find(t => t.textContent === code)!.closest('g')!;
+  const group = container.querySelector(`[data-location-code="${code}"]`)!;
   const [ox, oy] = container.querySelector('svg > g')!.getAttribute('transform')!.match(/-?[\d.]+(?:e-?\d+)?/g)!.map(Number);
   const points = Array.from(group.querySelectorAll('polygon')).flatMap(p => p.getAttribute('points')!.trim().split(/\s+/).map(q => q.split(',').map(Number)));
   const xs = points.map(p => p[0]), ys = points.map(p => p[1]);

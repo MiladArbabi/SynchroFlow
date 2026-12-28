@@ -44,9 +44,11 @@
  * (wms.controller.ts:1977-1987), which is every released line. The problem
  * task is written directly, as the returns writers do for return_shortfall.
  */
+import { lockPoolEntry } from './blockedOrderRecovery.service.js';
 import { Knex } from 'knex';
 import { randomUUID } from 'crypto';
 import { cancelOnPhone } from '../phone/taskDeviceLock.service.js';
+import { returnOrderAdmissions } from './orderAdmission.service.js';
 
 const RETAIN_STATUSES = ['picking', 'picked', 'packing', 'packed'];
 
@@ -169,6 +171,10 @@ export async function unwindCancelledOrder(
       warehouseState?.status === 'shipped') {
     return;
   }
+
+  // PLAN-ACCESS-01: cancelled before packing began, so its place comes back.
+  // An edited order only returns to the queue and keeps the place it has.
+  if (!requeueUnpicked) await returnOrderAdmissions(trx, shopId, [lasyncroOrderId]);
 
   const orderLines = await trx('order_line_items')
     .where('lasyncro_order_id', lasyncroOrderId)
@@ -604,6 +610,8 @@ async function detachCancelledOrderFromBatch(
     })
     .first('status');
 
+  // An order may come back to the pool here: nobody may enter on its stock meanwhile.
+  await lockPoolEntry(trx, shopId);
   await trx('pick_batch_orders')
     .where({
       shop_id: shopId,

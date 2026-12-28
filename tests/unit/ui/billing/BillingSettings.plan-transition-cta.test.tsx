@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import type { Tier } from '@lasyncro/commercial-policy';
 import BillingSettings from 'pages/account-settings/BillingSettings';
 
@@ -40,6 +40,7 @@ describe('BillingSettings plan transition CTA semantics', () => {
   it('offers a downgrade to Core and upgrade to Scale from Growth', async () => {
     mockTier = 'growth';
     render(<BillingSettings />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Plans' }));
     expect(await screen.findByRole('button', { name: 'Downgrade to Core' })).toBeInTheDocument();
     expect(screen.getByText('Current plan')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Upgrade to Scale' }).length).toBeGreaterThan(0);
@@ -50,6 +51,7 @@ describe('BillingSettings plan transition CTA semantics', () => {
   it('offers a downgrade to Growth from Scale', async () => {
     mockTier = 'scale';
     render(<BillingSettings />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Plans' }));
     expect(await screen.findByRole('button', { name: 'Downgrade to Growth' })).toBeInTheDocument();
     expect(screen.getByText('Current plan')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Upgrade to Growth' })).toBeNull();
@@ -59,6 +61,7 @@ describe('BillingSettings plan transition CTA semantics', () => {
   it('offers an upgrade to Growth from Core', async () => {
     mockTier = 'core';
     render(<BillingSettings />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Plans' }));
     expect((await screen.findAllByRole('button', { name: 'Upgrade to Growth' })).length).toBeGreaterThan(0);
     expect(screen.getByText('Current plan')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /(?:Upgrade|Downgrade) to Core/ })).toBeNull();

@@ -22,6 +22,7 @@
  * MUST NOT embed business logic.
  */
 
+import { enqueueShopSnapshotJob } from '../services/shop-snapshot/enqueueShopSnapshotJob.js';
 import db from '@lasyncro/backend-core/db.js';
 import { projectDomainEvent } from '../projection/projection.engine.js';
 import { projectOrderInventoryConstraints } from '../projections/orderInventoryConstraintProjection.js';
@@ -395,18 +396,7 @@ export async function processDomainEvent(
      * - identical runtime/rebuild semantics
      * - no transaction leakage or deadlocks
      */
-    await db('shop_snapshot_jobs')
-      .insert({
-        shop_id: shopRow.shop_id,
-        scheduled_at: new Date()
-      })
-      // EXPLICIT MERGE POLICY
-      // Type: DUPLICATE_EVENT → latest schedule overwrites previous
-      .onConflict(['shop_id'])
-        .merge({
-          shop_id: shopRow.shop_id,
-          scheduled_at: new Date()
-        })
+    await enqueueShopSnapshotJob(db, shopRow.shop_id)
         .then(() => {
           logConflictResolved({
             entity: 'shop_snapshot_jobs',

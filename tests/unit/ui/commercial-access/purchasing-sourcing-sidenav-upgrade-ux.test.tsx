@@ -70,7 +70,10 @@ jest.mock('components/UpgradePrompt', () => ({
 
 import { ModuleTabBar } from 'components/ModuleTabBar';
 import SidenavContent from '../../../../apps/frontend/src/layouts/AppLayout/SidenavContent';
-import { PURCHASING_SUB_TABS } from 'pages/ft2-pages/purchasingSubTabs';
+import type { ModuleTab } from 'components/ModuleTabBar';
+
+// INV-04B removed the Sourcing menu item. A locked item elsewhere must still behave this way.
+const LOCKED_TABS: ModuleTab[] = [{ id: 'locked', label: 'Sourcing', path: '/locked', capabilityId: 'purchasing.sourcing' }];
 
 function latestPrompt(): UpgradePromptProps {
   return mockPrompt.mock.calls[mockPrompt.mock.calls.length - 1][0];
@@ -91,7 +94,7 @@ beforeEach(() => {
     id: 'operations', label: 'Operations', items: [{
       id: 'purchasing', title: 'Purchasing', path: '/suppliers-portal', disabled: false,
       children: [{
-        id: 'sourcing', title: 'Sourcing', path: '/suppliers-portal/sourcing',
+        id: 'sourcing', title: 'Sourcing', path: '/locked',
         capabilityId: 'purchasing.sourcing', disabled: true,
         decision: mockSourcingDecision,
       }, {
@@ -110,7 +113,7 @@ beforeEach(() => {
 it('locked Sourcing Sidenav matches the tab presentation and preserves the canonical decision without navigation', () => {
   const tab = render(
     <MemoryRouter initialEntries={['/suppliers-portal']}>
-      <ModuleTabBar tabs={PURCHASING_SUB_TABS} />
+      <ModuleTabBar tabs={LOCKED_TABS} />
     </MemoryRouter>,
   );
   fireEvent.click(screen.getByText('Sourcing'));
@@ -127,12 +130,12 @@ it('locked Sourcing Sidenav matches the tab presentation and preserves the canon
   expect(sidenavPrompt.decision).toBe(mockSourcingDecision);
   expect(sidenavPrompt.decision).toEqual(tabPrompt.decision);
   expect(sidenavPrompt.requiredTier).toBeUndefined();
-  expect(sidenavPrompt.featureName).toBe('Sourcing');
+  expect(sidenavPrompt.featureName).toBe('Supplier planning');
   expect(sidenavPrompt.benefits).toEqual([
-    'Prioritize sourcing work from current inventory demand',
-    'Compare supplier recommendations by product',
-    'Use supplier-product preferences',
-    'Accumulate reorder quantities against MOQ',
+    'Sort what to buy by what waiting orders need',
+    'Compare suppliers for each item',
+    'Set a first choice and a backup supplier',
+    'Plan orders until the supplier minimum is reached',
   ]);
   expect(sidenavPrompt.benefits).toEqual(tabPrompt.benefits);
 });

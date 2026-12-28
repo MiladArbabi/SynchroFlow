@@ -28,6 +28,19 @@ export function floorPlanningHoverPulses(
   // MI-D16/D18 (Package 4): a rack with addressable levels previews its
   // aggregate (own record + each level once); each level previews itself.
   const levelIndex = rackLevelIndex(zones);
+  // MAP-PERF-03: one index for every address on the floor.
+  const byCode = new Map(zones.map((zone) => [zone.location_code, zone]));
+  // An aisle or area previews what is recorded in the locations inside it, each once.
+  for (const zone of zones) {
+    if ((zone.type !== 'lane' && zone.type !== 'shelf') || zone.position_x == null || zone.position_y == null || zone.location_code === options.selectedCode) continue;
+    const sum = aggregateRackStock(zone.location_code, zones, inspection);
+    const count = sum.recordedCodes.length + sum.unknownCodes.length - 1, unknown = sum.unknownCodes.filter((code) => code !== zone.location_code).length;
+    pulses[zone.location_code] = { title: formatLocationAddress(zone.location_code, byCode), rows: [
+      { label: 'Locations', value: count ? `${count}${unknown ? ` · ${unknown} unknown` : ''}` : 'None assigned' },
+      ...(sum.on_hand_quantity != null ? [{ label: 'On hand', value: String(sum.on_hand_quantity) }, { label: 'Available', value: String(sum.available_quantity) }]
+        : count ? [{ label: 'Stock', value: 'Unknown' }] : []),
+    ] };
+  }
   const targets: Array<{ code: string; levelRow?: string }> = [];
   for (const zone of zones) {
     if (zone.type !== 'bin' || zone.position_x == null || zone.position_y == null) continue;
@@ -38,18 +51,18 @@ export function floorPlanningHoverPulses(
   }
   for (const { code, levelRow } of targets) {
     if (code === options.selectedCode) continue;
-    const title = formatLocationAddress(code, zones);
+    const title = formatLocationAddress(code, byCode);
     const levels = levelIndex.get(code);
-    const levelRows = levelRow ? [{ label: 'Level', value: levelRow }] : [];
+    const levelRows = levelRow ? [{ label: 'Shelf', value: levelRow }] : [];
     if (levels?.length) {
       const agg = aggregateRackStock(code, zones, inspection);
-      const levelSummary = `${levels.length} addressable${agg.unknownCodes.length ? ` · ${agg.unknownCodes.length} unknown` : ''}`;
+      const levelSummary = `${levels.length} tracked${agg.unknownCodes.length ? ` · ${agg.unknownCodes.length} unknown` : ''}`;
       pulses[code] = agg.on_hand_quantity == null
-        ? { title, rows: [{ label: 'Stock', value: 'Unknown' }, { label: 'Levels', value: levelSummary }] }
+        ? { title, rows: [{ label: 'Stock', value: 'Unknown' }, { label: 'Shelves', value: levelSummary }] }
         : { title, rows: [
           { label: 'On hand', value: String(agg.on_hand_quantity) },
           { label: 'Available', value: String(agg.available_quantity) },
-          { label: 'Levels', value: levelSummary },
+          { label: 'Shelves', value: levelSummary },
         ] };
       continue;
     }

@@ -5,6 +5,7 @@ import { v5 as uuidv5 } from 'uuid';
 import { mapShopifyOrderNodeToCanonical } from '../mappers/shopify-to-canonical-order.js';
 import { shopifyLineItemGid } from '../mappers/shopifyLineItemId.js';
 import { CanonicalContractError } from '../mappers/canonicalContractError.js';
+import { enterPoolOrWait } from '../wms/blockedOrderRecovery.service.js';
 import { writeOrderRevenueUnits } from '../../workers/reconciliation/revenue-units.writer.js';
 
 const ORDER_UUID_NAMESPACE =
@@ -1336,6 +1337,11 @@ export async function applyShopifyHistoricalCanonicalRepair(
       repairDomainEventId:
         Number(insertedEvents[0].id),
     });
+  }
+
+  // Orders that got their lines only now compete for stock like new ones. Last: it locks entry to the pool.
+  for (const order of repaired) {
+    if (order.insertedLineItems > 0 || order.revenueUnitsMaterialized > 0) await enterPoolOrWait(trx, shopId, order.lasyncroOrderId);
   }
 
   return {

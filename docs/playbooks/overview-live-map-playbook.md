@@ -206,7 +206,7 @@ This separation is semantic as well as spatial: the floor represents physical tr
 | Apron field | Source |
 | --- | --- |
 | `inbound.count` | `GET /api/v1/wms/order-pool` → `eligible_order_count` |
-| `blocked.count` | `GET /api/v1/wms/order-pool` → `summary.blocked_count` |
+| `blocked.count` | `GET /api/v1/orders/constrained`, each order once, without orders that only a returned parcel holds; a minimum when the answer is full (MAP-01 B3; before: `summary.blocked_count`) |
 | `staged.count` | `GET /api/v1/wms/live-activity` → `packedNotShipped` |
 | `shipped.count` | `GET /api/v1/wms/live-activity` → `shippedToday` |
 
@@ -216,7 +216,7 @@ This separation is semantic as well as spatial: the floor represents physical tr
 
 ### 5.4 Spatial-signal spine consistency rule
 
-Map badges must derive from the same `alerts` table rows that drive the bell count and the pulse card signals. Do not recompute conditions client-side. Each block derives from one canonical count — `Blocked` from `summary.blocked_count`, `Order Pool` from `eligible_order_count` (OV-40: separate blocks, no sub-stack). The pulsing SLA badge derives from `morningBrief.signals` (which reads alerts), not from a direct order query. One fact source → one signal everywhere.
+Map badges must derive from the same `alerts` table rows that drive the bell count and the pulse card signals. Do not recompute conditions client-side. Each block derives from one canonical count — `Blocked` from the filtered `/orders/constrained` rows that its list also shows (MAP-01 B3), `Order Pool` from `eligible_order_count` (OV-40: separate blocks, no sub-stack). The pulsing SLA badge derives from `morningBrief.signals` (which reads alerts), not from a direct order query. One fact source → one signal everywhere.
 
 ---
 
@@ -290,7 +290,7 @@ with them (8 tasks vs 132 units on the dev tenant).
 - `pack_scan_log` has no station or location field. Packing activity is therefore phase-level: it anchors to the first active pack zone ordered by `location_code`. No packing position is emitted when the warehouse has no active pack zone. Exact multi-station attribution requires a future station-assignment data model.
 - `activeBatches`: `pick_batches` where `status IN ('picking', 'packing')`, exposing batch progress from `units_picked`, `total_line_items`, `total_units`, and `units_packed`.
 - `stowPressure.by_location`: pending `stow_tasks` grouped by `location_code`; badges use summed units while `pending_count` remains a task count.
-- `receiveAtDock`: `inventory_units` where `status = 'received'`, grouped by `current_location_code`.
+- `receiveAtDock`: `inventory_units` where `status = 'received'`, grouped by `current_location_code`. Units have no location until they are put away, so an empty answer is not a zero (MAP-01 B2).
 - `awaitingPackUnits`: summed `pick_batches.total_units` where `status = 'pick_complete'`.
 
 Ready-for-release orders remain authoritative in `GET /api/v1/wms/order-pool`. Packed-not-shipped orders are exposed as `packedNotShipped` on the live-activity response (OV-157), alongside `shippedToday`. Both derive from `order_warehouse_status`, which has no `shop_id` column — tenancy joins through `orders`, and a missing join would leak across tenants. `shipped_at` is monotonic per migration 0088's trigger, so a shipped-today count cannot silently revert.
@@ -890,15 +890,14 @@ database. Verify on the next natural reseed.
 
 ### SF-UX-ISOMETRIC-MAP-INTEGRITY-001 final closure — map toolbar, pulse, refresh (2026-12-15)
 
-- **Toolbar (UX-C05–C06):** perspective chips and product search share one 44 px "Map tools" toolbar in every perspective. Needs attention is the default. A query of 2+ characters switches to Stock; clearing stays in Stock; choosing a perspective manually clears the search.
+- **Toolbar (UX-C05–C06, changed by MAP-01 VC20):** the summary and product search share one 44 px "Map tools" toolbar. There are no perspectives: the legend shows and hides three layers (Stock recorded, Action required, In progress). A query of 2+ characters marks its locations and changes no layer.
 - **Operations panel (UX-C07–C08):** equal height with the map; groups in order Needs action → Fulfillment → Inbound → Inventory integrity. Overlapping order categories (blocked, past SLA) are separate rows with their own values and are never summed. No new metrics.
 - **Refresh notice (UX-C09):** one plain-language line plus one Refresh, built by `describeDataRefresh`. Out of date, couldn't load and updating stay distinct; healthy shows nothing. Refresh retries only the failed data.
-- **Copy (UX-C10):** perspective notes use merchant language. Do not reintroduce "signed discrepancy", "phantom", "sources" or "evidence".
+- **Copy (UX-C10):** the notes of the map use merchant language. Do not reintroduce "signed discrepancy", "phantom", "sources" or "evidence".
 
 ## Product discovery — final interaction contract (2026-12-15)
 
-Product search stays accessible across all Overview perspectives.
-Meaningful queries activate Stock; manual perspective changes clear the query.
+Product search is always in the toolbar of the map and does not depend on its layers (MAP-01 VC20).
 Use shared variant suggestions, amber spatial emphasis and one anchored matching-product list.
 Preserve critical status, exact level identity and reduced-motion accessibility.
 Selecting a product opens the canonical inspection modal.

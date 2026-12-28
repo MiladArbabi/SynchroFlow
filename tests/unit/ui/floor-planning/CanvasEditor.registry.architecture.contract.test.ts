@@ -21,8 +21,10 @@ describe('CanvasEditor canonical component registry boundary', () => {
   });
 
   it('keeps visual token selection driven by structural type and zone_type', () => {
-    expect(canvasSource).toMatch(/item\.type === 'lane' \? 'lane' : item\.zone_type/);
-    expect(canvasSource).toMatch(/zone\.zone_type \?\? 'storage'/);
+    const shapes = fs.readFileSync(path.join(REPO, 'modules/floor-planning/src/ui/components/PlanShapes.tsx'), 'utf8');
+    expect(canvasSource).toMatch(/componentInk\(zoneChannel\(item\)\)/);
+    expect(shapes).toMatch(/zone\.type === 'bin' \? zone\.zone_type \?\? 'storage' : zone\.type/);
+    expect(shapes).not.toMatch(/location_code[^\n]*(?:zoneChannel|--zone-)/);
     expect(canvasSource).not.toMatch(/location_code[^\n]*(?:ZONE_COLORS|ZONE_STROKE)/);
   });
 

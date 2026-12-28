@@ -68,31 +68,31 @@ describe('W1-B S3 — canonical effective access', () => {
   it('adds valid independent module and feature targets without raising tier or implying a module', async () => {
     const { shopId } = await fixture('s3-independent');
     await grant(shopId, 'module', 'wms', 'admin-module');
-    await grant(shopId, 'flag', 'returns.analysis', 'admin-flag');
+    await grant(shopId, 'flag', 'demand.forecasting', 'admin-flag');
     const access = await resolveEffectiveAccessForShop(shopId);
     expect(access.tier).toBe('starter');
     expect(access.modules.has('wms')).toBe(true);
-    expect(access.flags.has('returns.analysis')).toBe(true);
-    expect(access.modules.has('returns')).toBe(false);
+    expect(access.flags.has('demand.forecasting')).toBe(true);
+    expect(access.modules.has('demand')).toBe(false);
   });
 
   it('preserves minimumTier even when an independent module target is present', async () => {
     const { shopId } = await fixture('s3-minimum-tier');
-    await grant(shopId, 'module', 'wms', 'admin-wms');
-    const resolved = await resolveShopCapabilityDecision(shopId, 'warehouse.operations');
+    await grant(shopId, 'module', 'demand', 'admin-demand');
+    const resolved = await resolveShopCapabilityDecision(shopId, 'demand.forecasting');
     expect(resolved.currentTier).toBe('starter');
-    expect(resolved.decision).toMatchObject({ allowed: false, reason: 'TIER_TOO_LOW', requiredTier: 'core' });
+    expect(resolved.decision).toMatchObject({ allowed: false, reason: 'TIER_TOO_LOW', requiredTier: 'growth' });
   });
 
   it('excludes future, expired, revoked, unknown, and subscription-owned targets', async () => {
     const { shopId } = await fixture('s3-invalid');
     await withTenant(shopId, async (trx) => {
       await grantAuthorization({
-        shopId, targetKind: 'module', targetKey: 'wms', authorityKind: 'admin', authorityRef: 'future',
+        shopId, targetKind: 'flag', targetKey: 'exports.column_selection', authorityKind: 'admin', authorityRef: 'future',
         lifecycleOwnerKind: 'admin', lifecycleOwnerRef: 'future', validFrom: new Date(Date.now() + 60_000),
       }, trx);
       await grantAuthorization({
-        shopId, targetKind: 'module', targetKey: 'returns', authorityKind: 'admin', authorityRef: 'expired',
+        shopId, targetKind: 'module', targetKey: 'problem-center', authorityKind: 'admin', authorityRef: 'expired',
         lifecycleOwnerKind: 'admin', lifecycleOwnerRef: 'expired',
         validFrom: new Date(Date.now() - 120_000), validUntil: new Date(Date.now() - 60_000),
       }, trx);
@@ -108,7 +108,7 @@ describe('W1-B S3 — canonical effective access', () => {
         lifecycleOwnerKind: 'admin', lifecycleOwnerRef: 'unknown',
       }, trx);
       await grantAuthorization({
-        shopId, targetKind: 'module', targetKey: 'floor-planning',
+        shopId, targetKind: 'flag', targetKey: 'alerts.rules',
         authorityKind: 'subscription', authorityRef: 'foreign-subscription',
         lifecycleOwnerKind: 'subscription', lifecycleOwnerRef: 'foreign-subscription',
         provider: 'shopify', providerSubscriptionId: 'foreign-provider-id',
@@ -116,45 +116,46 @@ describe('W1-B S3 — canonical effective access', () => {
     });
     const access = await resolveEffectiveAccessForShop(shopId);
     expect([...access.modules]).toEqual([...modulesForTier('starter')]);
+    expect(access.flags).toEqual(flagsForTier('starter'));
   });
 
   it('keeps overlap effective until the final independent authority is revoked', async () => {
     const { shopId } = await fixture('s3-overlap');
-    const first = await grant(shopId, 'module', 'returns', 'admin-one');
-    const second = await grant(shopId, 'module', 'returns', 'admin-two');
+    const first = await grant(shopId, 'module', 'demand', 'admin-one');
+    const second = await grant(shopId, 'module', 'demand', 'admin-two');
     await withTenant(shopId, (trx) => revokeAuthorization(shopId, { authorizationId: first.authorizationId }, {
       revokedByKind: 'admin', revokedByRef: 'test', reason: 'first-closed',
     }, trx));
-    expect((await resolveEffectiveAccessForShop(shopId)).modules.has('returns')).toBe(true);
+    expect((await resolveEffectiveAccessForShop(shopId)).modules.has('demand')).toBe(true);
     await withTenant(shopId, (trx) => revokeAuthorization(shopId, { authorizationId: second.authorizationId }, {
       revokedByKind: 'admin', revokedByRef: 'test', reason: 'second-closed',
     }, trx));
-    expect((await resolveEffectiveAccessForShop(shopId)).modules.has('returns')).toBe(false);
+    expect((await resolveEffectiveAccessForShop(shopId)).modules.has('demand')).toBe(false);
   });
 
   it('never lets another tenant authorization influence the requested shop', async () => {
     const first = await fixture('s3-tenant-a');
     const second = await fixture('s3-tenant-b');
-    await grant(second.shopId, 'module', 'wms', 'tenant-b-admin');
+    await grant(second.shopId, 'module', 'demand', 'tenant-b-admin');
     const access = await resolveEffectiveAccessForShop(first.shopId);
     expect(access.shopId).toBe(first.shopId);
-    expect(access.modules.has('wms')).toBe(false);
+    expect(access.modules.has('demand')).toBe(false);
   });
 
   it('preserves eligible legacy compatibility while excluding historical and closed rows', async () => {
     const { shopId } = await fixture('s3-legacy');
     await legacy(shopId, { module_key: 'wms', source: 'admin' });
-    await legacy(shopId, { module_key: 'returns', source: 'migration' });
+    await legacy(shopId, { module_key: 'problem-center', source: 'migration' });
     await legacy(shopId, { module_key: 'demand', source: 'billing' });
-    await legacy(shopId, { module_key: 'floor-planning', source: 'billing:stripe' });
-    await legacy(shopId, { module_key: 'problem-center', source: 'admin', valid_until: new Date(Date.now() - 1_000) });
+    await legacy(shopId, { module_key: 'overview', flag_key: 'exports.column_selection', source: 'billing:stripe' });
+    await legacy(shopId, { module_key: 'demand', flag_key: 'demand.forecasting', source: 'admin', valid_until: new Date(Date.now() - 1_000) });
     await legacy(shopId, { module_key: 'alerts', flag_key: 'alerts.rules', source: 'migration' });
     const access = await resolveEffectiveAccessForShop(shopId);
     expect(access.modules.has('wms')).toBe(true);
-    expect(access.modules.has('returns')).toBe(true);
+    expect(access.modules.has('problem-center')).toBe(true);
     expect(access.modules.has('demand')).toBe(true);
-    expect(access.modules.has('floor-planning')).toBe(false);
-    expect(access.modules.has('problem-center')).toBe(false);
+    expect(access.flags.has('exports.column_selection')).toBe(false);
+    expect(access.flags.has('demand.forecasting')).toBe(false);
     expect(access.flags.has('alerts.rules')).toBe(true);
   });
 
@@ -194,12 +195,12 @@ describe('W1-B S3 — canonical effective access', () => {
 
   it('uses current authoritative tier and reflects committed revocation on the next middleware decision', async () => {
     const { shopId, userId } = await fixture('s3-freshness', 'core');
-    const authorization = await grant(shopId, 'module', 'wms', 'admin-fresh');
+    const authorization = await grant(shopId, 'module', 'returns', 'admin-fresh');
     const request = () => ({ user: { userId, shopId, tier: 'scale' }, path: '/test', method: 'GET' } as any);
     const response = () => ({ status: jest.fn().mockReturnThis(), json: jest.fn() } as any);
     let res = response();
     let next = jest.fn();
-    await requireCapability('warehouse.operations')(request(), res, next);
+    await requireCapability('returns.core')(request(), res, next);
     expect(next).toHaveBeenCalledWith();
 
     await withTenant(shopId, (trx) => revokeAuthorization(shopId, { authorizationId: authorization.authorizationId }, {
@@ -207,12 +208,12 @@ describe('W1-B S3 — canonical effective access', () => {
     }, trx));
     res = response();
     next = jest.fn();
-    await requireCapability('warehouse.operations')(request(), res, next);
-    // Core tier still includes WMS; downgrade proves the middleware ignores stale req.user.tier.
+    await requireCapability('returns.core')(request(), res, next);
+    // Core tier still includes Returns; downgrade proves the middleware ignores stale req.user.tier.
     await withTenant(shopId, (trx) => trx('shop_subscriptions').where({ shop_id: shopId }).update({ tier: 'starter' }));
     res = response();
     next = jest.fn();
-    await requireCapability('warehouse.operations')(request(), res, next);
+    await requireCapability('returns.core')(request(), res, next);
     expect(res.status).toHaveBeenCalledWith(403);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ reason: 'TIER_TOO_LOW', currentTier: 'starter' }));
   });

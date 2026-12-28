@@ -1,127 +1,67 @@
-// SF-UX-MAP-CONSOLIDATION-001
-// Spatial inspection ownership transferred to Overview.
-// Replacement coverage:
-// - OverviewFT2Page.stock-inspection.test.tsx
-// - overviewMapStock.test.ts
-// - OverviewFT2Page.mapInspection.test.tsx
-// Inventory retains its own export and map-removal contracts.
-
 import React from 'react';
-import { render, screen } from '@testing-library/react';
-
-const mockNavigate = jest.fn();
-const mockCanvas = jest.fn();
-
-jest.mock('react-router-dom', () => ({
-  useNavigate: () => mockNavigate,
-  Routes: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  Route: ({ path, element }: { path: string; element: React.ReactNode }) =>
-    path === '/' ? <>{element}</> : null,
-  Navigate: () => null,
-}));
-
-// The module only leases the primary slot; render mapContent so the real
-// page-built canvas element mounts.
-jest.mock('@lasyncro/products', () => ({
-  ProductsModuleFT2: (props: Record<string, unknown>) => (
-    <div data-testid="products-module-ft2">{props.mapContent as React.ReactNode}</div>
-  ),
-}), { virtual: true });
-
-jest.mock('@lasyncro/shared/ui', () => ({
-  __esModule: true,
-  IsometricCanvas: (props: Record<string, unknown>) => {
-    mockCanvas(props);
-    return null;
-  },
-}));
-
-jest.mock('components/ModuleTabBar', () => ({ ModuleTabBar: () => null }));
-jest.mock('components/CommercialGate', () => ({
-  CommercialGate: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}));
-const mockExportDrawer = jest.fn((_props: Record<string, unknown>) => null);
-jest.mock('components/ExportDrawer', () => ({ ExportDrawer: (props: Record<string, unknown>) => mockExportDrawer(props) }));
-jest.mock('pages/ft2-pages/ProductsCatalogPage', () => ({ __esModule: true, default: () => null }));
-jest.mock('pages/ft2-pages/ProductsCostsPage', () => ({ __esModule: true, default: () => null }));
-jest.mock('pages/ft2-pages/ProductsWmsReadinessPage', () => ({ __esModule: true, default: () => null }));
-
-jest.mock('contexts/EntitlementsContext', () => ({
-  useEntitlements: () => ({ displayCurrency: 'USD', locale: 'en-US', tier: 'growth', hasResolved: true }),
-}));
-jest.mock('hooks/useExchangeRates', () => ({ useExchangeRates: () => ({ rates: {} }) }));
-
-jest.mock('runtime/commercialContext', () => ({
-  __esModule: true,
-  useCommercialAccess: () => ({
-    context: { tier: 'growth', modules: new Set<string>(), flags: new Set<string>() },
-    isResolved: true,
-    decide: () => ({ allowed: true, reason: 'ALLOWED' }),
-  }),
-}));
-
-jest.mock('pages/products/useProductsFt2Snapshot', () => ({
-  useProductsFt2Snapshot: () => ({ isSuccess: true, data: {} }),
-}));
-jest.mock('pages/products/useProductsFt2Adapter', () => ({
-  mapProductsFt2Props: () => ({
-    context: {
-      period: { from: '2026-08-01', to: '2026-08-31' },
-      productsObserved: 10,
-      variantsObserved: 12,
-      productsWithSkuCount: 12,
-      productsWithoutSkuCount: 0,
-      statusCounts: null,
-    },
-    dataFreshness: null,
-    outcome: null,
-    operationalCounts: null,
-  }),
-}));
-jest.mock('pages/products/useProductsOperatorSummary', () => ({
-  useProductsOperatorSummary: () => ({
-    isSuccess: true,
-    data: { sellability: { sellable: 5, blocked: 0, blockedReasons: {} } },
-  }),
-}));
-
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithProviders } from 'test-utils';
 import ProductsFT2Page from 'pages/ft2-pages/ProductsFT2Page';
 
+jest.mock('pages/ft2-pages/ProductsCatalogPage', () => ({ __esModule: true, default: () => null }));
+jest.mock('contexts/AuthContext', () => ({
+  AuthContext: require('react').createContext(null),
+  useAuth: () => ({ user: { id: 'test-user' } }),
+}));
+jest.mock('runtime/commercialContext', () => ({
+  useCommercialAccess: () => ({ isResolved: true, decide: () => ({ allowed: true, reason: 'ALLOWED' }) }),
+}));
+const mockPost = jest.fn();
+jest.mock('api/axiosConfig', () => ({
+  axiosInstance: { post: (...args: unknown[]) => mockPost(...args), get: jest.fn(async () => ({ data: { rows: [], counts: { needs: 0 }, total: 0 } })) },
+}));
 
+function showStock() {
+  return renderWithProviders(<ProductsFT2Page />, { routerProps: { initialEntries: ['/'] } });
+}
 
 const mockFloorPlanning = jest.fn();
 const mockGridOccupancy = jest.fn();
+const mockCanvas = jest.fn();
+jest.mock('pages/floor-planning/useFloorPlanning', () => ({ useFloorPlanning: () => mockFloorPlanning() }));
+jest.mock('pages/floor-planning/useWarehouseGrid', () => ({ useWarehouseGridOccupancy: () => mockGridOccupancy() }));
+jest.mock('@lasyncro/shared/ui', () => ({
+  ...jest.requireActual('../../../../modules/shared/src/ui'),
+  IsometricCanvas: () => mockCanvas() }));
 
-jest.mock('pages/floor-planning/useFloorPlanning', () => ({
-  useFloorPlanning: (...args: unknown[]) => mockFloorPlanning(...args),
-}));
-
-jest.mock('pages/floor-planning/useWarehouseGrid', () => ({
-  useWarehouseGridOccupancy: (...args: unknown[]) => mockGridOccupancy(...args),
-}));
-
-beforeEach(() => {
-  jest.clearAllMocks();
+it('Stock leaves dashboard map acquisition and inspection to Overview', async () => {
+  showStock();
+  await screen.findByText('No items yet.');
+  expect(mockCanvas).not.toHaveBeenCalled();
+  expect(mockFloorPlanning).not.toHaveBeenCalled();
+  expect(mockGridOccupancy).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: /Edit floor map/ })).toBeNull();
 });
 
-describe('Inventory after Overview map consolidation', () => {
-  it('does not render a redundant canvas or acquire map-only data', () => {
-    render(<ProductsFT2Page />);
+it('Stock offers only the products report and hands its CSV to the download link', async () => {
+  const { container } = showStock();
+  await screen.findByText('No items yet.');
+  fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+  expect(screen.getByText('Inventory Valuation')).toBeVisible();
+  expect(screen.queryByText('All Orders')).toBeNull();
+  const download = container.querySelector('svg.lucide-download');
+  expect(download).not.toBeNull();
 
-    expect(mockCanvas).not.toHaveBeenCalled();
-    expect(mockFloorPlanning).not.toHaveBeenCalled();
-    expect(mockGridOccupancy).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', {
-      name: 'Edit floor map →',
-    })).toBeNull();
-  });
-
-  it('keeps the Inventory ExportDrawer scoped to the products report', () => {
-    render(<ProductsFT2Page />);
-
-    expect(mockExportDrawer).toHaveBeenCalled();
-
-    const calls = mockExportDrawer.mock.calls;
-    expect(calls[calls.length - 1][0].reportIds).toEqual(['products']);
-  });
+  const create = jest.fn(() => 'blob:products');
+  const revoke = jest.fn();
+  const previous = { createObjectURL: URL.createObjectURL, revokeObjectURL: URL.revokeObjectURL };
+  Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke });
+  const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  mockPost.mockResolvedValueOnce({ data: 'sku,quantity' });
+  try {
+    fireEvent.click(download!);
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    expect(mockPost).toHaveBeenCalledWith('/api/v1/exports/products', {}, { responseType: 'blob' });
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ type: 'text/csv' }));
+    expect(click.mock.contexts[0]).toMatchObject({ href: 'blob:products', download: expect.stringMatching(/^lasyncro-products-.*\.csv$/) });
+    expect(revoke).toHaveBeenCalledWith('blob:products');
+  } finally {
+    click.mockRestore();
+    Object.assign(URL, previous);
+  }
 });

@@ -2,7 +2,6 @@
 import { Request, Response } from 'express';
 import db from '@lasyncro/backend-core/db.js';
 import { EntitlementsService } from '@lasyncro/backend-core/services/entitlements.service.js';
-import { resolveTierForShop } from '@lasyncro/backend-core/services/shop-resolution.service.js';
 import { resolveShopContextForUser } from '@lasyncro/backend-core/services/shop-resolution.service.js';
 
 /**
@@ -47,7 +46,8 @@ export const getMyEntitlements = async (req: Request, res: Response) => {
     }
 
     // 4. Return normalized snapshot — includes tier for frontend gating (MON-03)
-    const tier = await resolveTierForShop(entitlements.shopId);
+    //    One read decides tier, modules and standing, so they cannot disagree at an expiry.
+    const { tier, standing } = entitlements;
     const shopContext = await resolveShopContextForUser(userId);
 
     // Trial expiry — sourced from shop_subscriptions.trial_ends_at
@@ -98,7 +98,7 @@ export const getMyEntitlements = async (req: Request, res: Response) => {
           }
         : null;
     const trialEndsAt =
-      subscription?.status === 'trialing' && subscription?.trial_ends_at
+      standing.state === 'trial' && subscription?.status === 'trialing' && subscription?.trial_ends_at
         ? new Date(subscription.trial_ends_at).toISOString()
         : null;
     return res.json({
@@ -108,6 +108,12 @@ export const getMyEntitlements = async (req: Request, res: Response) => {
       tier,
       trialEndsAt,
       trialExpiry,
+      // PLAN-ACCESS-01: why access is what it is, and its confirmed end.
+      accountStanding: {
+        state: standing.state,
+        planTier: standing.planTier,
+        accessEndsAt: standing.accessEndsAt?.toISOString() ?? null,
+      },
       // Billing setup truth: raw canonical shop_subscriptions lifecycle state.
       // Do not derive this from trialEndsAt or tier on the frontend.
       subscriptionStatus: subscription?.status ?? null,

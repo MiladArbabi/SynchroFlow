@@ -185,8 +185,7 @@ describe('A2A route migration — capability references on the first backend set
   });
 
   // P0-A3-4 superseded the raw Core tier gate with the canonical inventory.core
-  // capability. The previous proximity regex only matched an unrelated
-  // sender-address requireTier('core'). Assert the real contract per route.
+  // capability. Assert the real contract per route.
   it('GREEN CONTROL: /recount-tasks* mutations and reads use inventory.core + RBAC (no raw tier, no warehouse.recount capability)', () => {
     const src = read(WMS_ROUTES);
     const chunks = src.split(/router\.(?:get|post|patch|put|delete)\(/)
@@ -273,7 +272,9 @@ describe('A2A-C18 — requireCapability uses canonical effective access', () => 
     // Canonical resolver owns tenant isolation, subscription authority,
     // independent authorization reads, and snapshot consistency.
     expect(/withTenant\(shopId,/.test(resolver)).toBe(true);
-    expect(/trx\('shop_subscriptions'\)/.test(resolver)).toBe(true);
+    // PLAN-ACCESS-01: the subscription is read by the shared standing reader, in the same transaction.
+    expect(/await\s+readAccountStanding\(trx,\s*shopId\)/.test(resolver)).toBe(true);
+    expect(/trx\('shop_subscriptions'\)/.test(read('packages/backend-core/src/services/account-standing.service.ts'))).toBe(true);
     expect(/trx\('shop_authorizations'\)/.test(resolver)).toBe(true);
     expect(/whereNull\('revoked_at'\)/.test(resolver)).toBe(true);
     expect(/isolationLevel:\s*'repeatable read'/.test(resolver)).toBe(true);

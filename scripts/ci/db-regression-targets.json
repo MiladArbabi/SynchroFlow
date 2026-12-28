@@ -137,6 +137,35 @@
         "tests/unit/ui/orders/OrdersFT2Page.operational-episodes-wiring.test.tsx",
         "tests/unit/ui/orders/OrdersFT2Page.ops-console-wiring.test.tsx"
       ]
+    },
+    "opsux01-operations-attention-strip": {
+      "decision": "OPS-UX-01 Concept B (owner, 2026-12-26)",
+      "replacement": [
+        "tests/unit/ui/ops-console/ops-console-model.test.ts",
+        "tests/unit/ui/ops-console/ops-console-surface.test.tsx",
+        "tests/unit/ui/ops-console/ops-console-history-v1-contract.test.tsx",
+        "tests/unit/ui/ops-console/ops-console-now-v1-alert-deep-link.test.ts",
+        "tests/unit/ui/wms/WmsOperationsPage.workspace-opsux01.test.tsx"
+      ],
+      "files": [
+        "tests/unit/ui/wms/WmsOperationsPage.needs-attention.test.tsx"
+      ]
+    },
+    "inv04b-stock-buying": {
+      "decision": "INV-04B owner-approved retirement, T28\u2013T33 and independent review, 2026-12-27",
+      "replacement": [
+        "tests/unit/ui/products/stock-buying-inv04b.test.tsx",
+        "tests/unit/ui/commercial-access/purchasing-sourcing-sidenav-upgrade-ux.test.tsx",
+        "tests/unit/ui/commercial-access/purchasing-sourcing-tab-upgrade-ux.test.tsx",
+        "tests/integration/orders/inventory-shortage-next-step-inv01.test.ts"
+      ],
+      "files": [
+        "tests/unit/ui/commercial-access/purchasing-sourcing-direct-gate-ux.test.ts",
+        "tests/unit/ui/products/replenishment-screen.test.tsx",
+        "tests/unit/ui/suppliers-portal/SourcingTargetedActions.test.tsx",
+        "tests/unit/ui/suppliers-portal/SourcingTargetedMode.test.tsx",
+        "tests/unit/ui/suppliers-portal/SourcingWorklist.test.tsx"
+      ]
     }
   },
   "impactPolicy": {
@@ -199,6 +228,12 @@
           "apps/backend/src/services/shopify/shopifyAdminCredentialLifecycle.service.ts"
         ],
         "reason": "missing-export tolerant require"
+      },
+      "tests/integration/wms/blocked-order-recovery.test.ts": {
+        "loads": [
+          "apps/backend/src/workers/projections/shopSnapshotJob.dispatcher.ts"
+        ],
+        "reason": "second worker process: loads the built dispatcher"
       },
       "tests/unit/services/shopify/shopifyAdminCredentialRefreshProvider.red3b.test.ts": {
         "loads": [
@@ -284,7 +319,7 @@
           "--testPathPatterns",
           "sourcing-targeted-contract|sourcing-worklist-contract|inventory-treatment-assist-contract",
           "--testNamePattern",
-          "STOCK-SUPPLY-01"
+          "STOCK-SUPPLY-01|INV-TREAT-01"
         ]
       ],
       "domain": "suppliers",
@@ -636,7 +671,7 @@
           "backend-legacy",
           "--runInBand",
           "--testPathPatterns",
-          "tests/unit/services/shopify/shopifyOrder(Agreements|AmendmentPlan|Snapshot)\\.test\\.ts$"
+          "(tests/unit/services/shopify/shopifyOrder(Agreements|AmendmentPlan|Snapshot)\\.test\\.ts|tests/unit/backend/billing/shopify-app-events-delivery-d4\\.test\\.ts)$"
         ],
         [
           "npm",
@@ -653,6 +688,14 @@
           "--",
           "--testPathPatterns",
           "tests/integration/lifecycle/projection-worker-canonical-quarantine\\.test\\.ts$"
+        ],
+        [
+          "npm",
+          "run",
+          "test:integration",
+          "--",
+          "--testPathPatterns",
+          "(tests/integration/billing/commercial\\-surface\\-api\\.test\\.ts|tests/integration/billing/shopify\\-app\\-pricing\\-reconciliation\\.test\\.ts|tests/integration/billing/shopify\\-oauth\\-commercial\\-reconciliation\\.test\\.ts|tests/integration/billing/shopify\\-trial\\-expiry\\-purchase\\-race\\-gh1226\\.test\\.ts|tests/integration/billing/stripe\\-invoice\\-period\\-fi002\\.test\\.ts|tests/integration/billing/stripe\\-payment\\-state\\-access\\-w1\\.test\\.ts|tests/integration/billing/stripe\\-subscription\\-freshness\\-w1\\.test\\.ts|tests/integration/billing/subscription\\-transition\\-precondition\\-gh1226\\.test\\.ts|tests/integration/wms/shipped\\-order\\-commercial\\-enforcement\\.test\\.ts|tests/integration/workers/billing\\-overage\\-outbox\\-dispatcher\\.retry\\.test\\.ts)$"
         ]
       ],
       "domain": "cross-domain",
@@ -684,7 +727,18 @@
         "tests/integration/wms/problem-bin-registration.test.ts",
         "tests/unit/services/shopify/shopifyOrderAgreements.test.ts",
         "tests/unit/services/shopify/shopifyOrderAmendmentPlan.test.ts",
-        "tests/unit/services/shopify/shopifyOrderSnapshot.test.ts"
+        "tests/unit/services/shopify/shopifyOrderSnapshot.test.ts",
+        "tests/unit/backend/billing/shopify-app-events-delivery-d4.test.ts",
+        "tests/integration/billing/commercial-surface-api.test.ts",
+        "tests/integration/billing/shopify-app-pricing-reconciliation.test.ts",
+        "tests/integration/billing/shopify-oauth-commercial-reconciliation.test.ts",
+        "tests/integration/billing/shopify-trial-expiry-purchase-race-gh1226.test.ts",
+        "tests/integration/billing/stripe-invoice-period-fi002.test.ts",
+        "tests/integration/billing/stripe-payment-state-access-w1.test.ts",
+        "tests/integration/billing/stripe-subscription-freshness-w1.test.ts",
+        "tests/integration/billing/subscription-transition-precondition-gh1226.test.ts",
+        "tests/integration/wms/shipped-order-commercial-enforcement.test.ts",
+        "tests/integration/workers/billing-overage-outbox-dispatcher.retry.test.ts"
       ],
       "consumers": [],
       "consumerEvidence": {},
@@ -806,13 +860,16 @@
           "test:integration",
           "--",
           "--testPathPatterns",
-          "wms/(pack-parcel-s1|pack-lock-order-p1-dl)\\.test\\.ts$"
+          "wms/(pack-parcel-s1|pack-lock-order-p1-dl|pack-commercial-b1-claim-race|pack-order-session-b2-1|pack-order-session-service-b2-1)\\.test\\.ts$"
         ]
       ],
       "domain": "ship",
       "layer": "L4",
       "sources": [
+        "tests/integration/wms/pack-commercial-b1-claim-race.test.ts",
         "tests/integration/wms/pack-lock-order-p1-dl.test.ts",
+        "tests/integration/wms/pack-order-session-b2-1.test.ts",
+        "tests/integration/wms/pack-order-session-service-b2-1.test.ts",
         "tests/integration/wms/pack-parcel-s1.test.ts",
         "tests/unit/backend/wms/pack-parcel-generic-reverification-s1.test.ts"
       ],
@@ -917,7 +974,7 @@
           "backend-legacy",
           "--runInBand",
           "--testPathPatterns",
-          "(tests/unit/backend/wms/pack-exception-cycle-foundation\\.test\\.ts|tests/unit/backend/wms/problem-bin-quarantine-gate\\.test\\.ts|tests/unit/backend/wms/problem-bin-registration-boundaries\\.test\\.ts|tests/unit/backend/workers/registered-worker-lifecycle\\.test\\.ts)$"
+          "(tests/unit/backend/wms/pack-exception-cycle-foundation\\.test\\.ts|tests/unit/backend/wms/problem-bin-quarantine-gate\\.test\\.ts|tests/unit/backend/wms/problem-bin-registration-boundaries\\.test\\.ts|tests/unit/backend/workers/registered-worker-lifecycle\\.test\\.ts|tests/unit/backend/workers/trial-expiry-interval-plan-access-01\\.test\\.ts|tests/unit/inventory/stock-next-step-inv01\\.test\\.ts)$"
         ],
         [
           "npm",
@@ -933,13 +990,25 @@
           "test:integration",
           "--",
           "--testPathPatterns",
-          "(tests/integration/auth/phone\\-session\\-1392\\.test\\.ts|tests/integration/migrations/phone\\-sessions\\-0291\\.migration\\.test\\.ts|tests/integration/migrations/task\\-device\\-lock\\-0292\\.migration\\.test\\.ts|tests/integration/wms/phone\\-count\\-1392\\.test\\.ts|tests/integration/wms/phone\\-handover\\-1392\\.test\\.ts|tests/integration/wms/phone\\-pick\\-1392\\.test\\.ts|tests/integration/wms/phone\\-scan\\-info\\-1392\\.test\\.ts|tests/integration/wms/phone\\-task\\-list\\-1392\\.test\\.ts|tests/integration/wms/task\\-device\\-lock\\-1392\\.test\\.ts)$"
+          "(tests/integration/auth/phone\\-session\\-1392\\.test\\.ts|tests/integration/billing/billing\\-overview\\-plan\\-access\\-01\\.test\\.ts|tests/integration/entitlements/foundational\\-workflows\\-plan\\-access\\-01\\.test\\.ts|tests/integration/migrations/order\\-admission\\-0293\\.migration\\.test\\.ts|tests/integration/orders/inventory\\-shortage\\-next\\-step\\-inv01\\.test\\.ts|tests/integration/migrations/phone\\-sessions\\-0291\\.migration\\.test\\.ts|tests/integration/migrations/task\\-device\\-lock\\-0292\\.migration\\.test\\.ts|tests/integration/wms/blocked\\-order\\-recovery\\.test\\.ts|tests/integration/wms/order\\-admission\\-plan\\-access\\-01\\.test\\.ts|tests/integration/wms/phone\\-count\\-1392\\.test\\.ts|tests/integration/wms/phone\\-handover\\-1392\\.test\\.ts|tests/integration/wms/phone\\-pick\\-1392\\.test\\.ts|tests/integration/wms/phone\\-scan\\-info\\-1392\\.test\\.ts|tests/integration/wms/phone\\-task\\-list\\-1392\\.test\\.ts|tests/integration/wms/task\\-device\\-lock\\-1392\\.test\\.ts)$"
+        ],
+        [
+          "npm",
+          "run",
+          "test:integration",
+          "--",
+          "--testPathPatterns",
+          "(tests/integration/entitlements/account\\-standing\\-plan\\-access\\-01\\.test\\.ts|tests/integration/entitlements/require\\-capability\\.test\\.ts|tests/integration/entitlements/team\\-seats\\-plan\\-access\\-01\\.test\\.ts|tests/integration/entitlements/trial\\-expiry\\-commercial\\-state\\-freshness\\.test\\.ts|tests/integration/floor\\-planning/plan\\-access\\-01\\.test\\.ts|tests/integration/migrations/membership\\-seat\\-selection\\-0294\\.migration\\.test\\.ts)$"
         ]
       ],
       "domain": "wms-custody",
       "layer": "L4",
       "sources": [
         "tests/integration/auth/phone-session-1392.test.ts",
+        "tests/integration/billing/billing-overview-plan-access-01.test.ts",
+        "tests/integration/entitlements/foundational-workflows-plan-access-01.test.ts",
+        "tests/integration/migrations/order-admission-0293.migration.test.ts",
+        "tests/integration/orders/inventory-shortage-next-step-inv01.test.ts",
         "tests/integration/migrations/phone-sessions-0291.migration.test.ts",
         "tests/integration/migrations/task-device-lock-0292.migration.test.ts",
         "tests/integration/shopify/d6-shopify-stock-check.test.ts",
@@ -950,6 +1019,8 @@
         "tests/integration/wms/pack-gate-1086.test.ts",
         "tests/integration/wms/pack-line-authorization-1234.test.ts",
         "tests/integration/wms/pack-ui-integration-001.test.ts",
+        "tests/integration/wms/blocked-order-recovery.test.ts",
+        "tests/integration/wms/order-admission-plan-access-01.test.ts",
         "tests/integration/wms/phone-count-1392.test.ts",
         "tests/integration/wms/phone-handover-1392.test.ts",
         "tests/integration/wms/phone-pick-1392.test.ts",
@@ -967,7 +1038,15 @@
         "tests/unit/backend/wms/pack-exception-cycle-foundation.test.ts",
         "tests/unit/backend/wms/problem-bin-quarantine-gate.test.ts",
         "tests/unit/backend/wms/problem-bin-registration-boundaries.test.ts",
-        "tests/unit/backend/workers/registered-worker-lifecycle.test.ts"
+        "tests/unit/backend/workers/registered-worker-lifecycle.test.ts",
+        "tests/unit/backend/workers/trial-expiry-interval-plan-access-01.test.ts",
+        "tests/unit/inventory/stock-next-step-inv01.test.ts",
+        "tests/integration/entitlements/account-standing-plan-access-01.test.ts",
+        "tests/integration/entitlements/require-capability.test.ts",
+        "tests/integration/entitlements/team-seats-plan-access-01.test.ts",
+        "tests/integration/entitlements/trial-expiry-commercial-state-freshness.test.ts",
+        "tests/integration/floor-planning/plan-access-01.test.ts",
+        "tests/integration/migrations/membership-seat-selection-0294.migration.test.ts"
       ],
       "consumers": [],
       "consumerEvidence": {},
@@ -1315,7 +1394,10 @@
           "backend-integration"
         ],
         "tests": [
+          "tests/integration/wms/pack-commercial-b1-claim-race.test.ts",
           "tests/integration/wms/pack-lock-order-p1-dl.test.ts",
+          "tests/integration/wms/pack-order-session-b2-1.test.ts",
+          "tests/integration/wms/pack-order-session-service-b2-1.test.ts",
           "tests/integration/wms/pack-parcel-s1.test.ts"
         ]
       }
@@ -1328,7 +1410,8 @@
         "tests": [
           "tests/unit/services/shopify/shopifyOrderAgreements.test.ts",
           "tests/unit/services/shopify/shopifyOrderAmendmentPlan.test.ts",
-          "tests/unit/services/shopify/shopifyOrderSnapshot.test.ts"
+          "tests/unit/services/shopify/shopifyOrderSnapshot.test.ts",
+          "tests/unit/backend/billing/shopify-app-events-delivery-d4.test.ts"
         ]
       },
       {
@@ -1367,6 +1450,23 @@
         ],
         "tests": [
           "tests/integration/lifecycle/projection-worker-canonical-quarantine.test.ts"
+        ]
+      },
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/billing/commercial-surface-api.test.ts",
+          "tests/integration/billing/shopify-app-pricing-reconciliation.test.ts",
+          "tests/integration/billing/shopify-oauth-commercial-reconciliation.test.ts",
+          "tests/integration/billing/shopify-trial-expiry-purchase-race-gh1226.test.ts",
+          "tests/integration/billing/stripe-invoice-period-fi002.test.ts",
+          "tests/integration/billing/stripe-payment-state-access-w1.test.ts",
+          "tests/integration/billing/stripe-subscription-freshness-w1.test.ts",
+          "tests/integration/billing/subscription-transition-precondition-gh1226.test.ts",
+          "tests/integration/wms/shipped-order-commercial-enforcement.test.ts",
+          "tests/integration/workers/billing-overage-outbox-dispatcher.retry.test.ts"
         ]
       }
     ],
@@ -1506,7 +1606,9 @@
           "tests/unit/backend/wms/pack-exception-cycle-foundation.test.ts",
           "tests/unit/backend/wms/problem-bin-quarantine-gate.test.ts",
           "tests/unit/backend/wms/problem-bin-registration-boundaries.test.ts",
-          "tests/unit/backend/workers/registered-worker-lifecycle.test.ts"
+          "tests/unit/backend/workers/registered-worker-lifecycle.test.ts",
+          "tests/unit/backend/workers/trial-expiry-interval-plan-access-01.test.ts",
+          "tests/unit/inventory/stock-next-step-inv01.test.ts"
         ]
       },
       {
@@ -1538,14 +1640,33 @@
         ],
         "tests": [
           "tests/integration/auth/phone-session-1392.test.ts",
+          "tests/integration/billing/billing-overview-plan-access-01.test.ts",
+          "tests/integration/entitlements/foundational-workflows-plan-access-01.test.ts",
+          "tests/integration/migrations/order-admission-0293.migration.test.ts",
+          "tests/integration/orders/inventory-shortage-next-step-inv01.test.ts",
           "tests/integration/migrations/phone-sessions-0291.migration.test.ts",
           "tests/integration/migrations/task-device-lock-0292.migration.test.ts",
+          "tests/integration/wms/blocked-order-recovery.test.ts",
+          "tests/integration/wms/order-admission-plan-access-01.test.ts",
           "tests/integration/wms/phone-count-1392.test.ts",
           "tests/integration/wms/phone-handover-1392.test.ts",
           "tests/integration/wms/phone-pick-1392.test.ts",
           "tests/integration/wms/phone-scan-info-1392.test.ts",
           "tests/integration/wms/phone-task-list-1392.test.ts",
           "tests/integration/wms/task-device-lock-1392.test.ts"
+        ]
+      },
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/entitlements/account-standing-plan-access-01.test.ts",
+          "tests/integration/entitlements/require-capability.test.ts",
+          "tests/integration/entitlements/team-seats-plan-access-01.test.ts",
+          "tests/integration/entitlements/trial-expiry-commercial-state-freshness.test.ts",
+          "tests/integration/floor-planning/plan-access-01.test.ts",
+          "tests/integration/migrations/membership-seat-selection-0294.migration.test.ts"
         ]
       }
     ]

@@ -126,11 +126,11 @@ export async function sendTrialReminderEmail(params: SendTrialReminderParams): P
           Your free Growth trial expires on <strong>${expiryDate}</strong> — that's ${daysLeft} day${daysLeft > 1 ? 's' : ''} away.
         </p>
         <p style="color: #555;">
-          After expiry your account will move to the Starter plan and Growth-only
-          features will no longer be available.
+          After that, your shop moves to the free Basic plan with 50 orders a month. You are not charged unless you choose a plan.
+          Your stock, floor plan and history are kept, and your team can finish the work it has started.
         </p>
         <a href="https://app.lasyncro.com/settings/billing" style="display:inline-block;margin-top:16px;padding:12px 24px;background:#000;color:#fff;border-radius:6px;text-decoration:none;font-weight:600;">
-          Upgrade to Growth
+          See plans
         </a>
         <p style="color: #aaa; font-size: 12px; margin-top: 32px;">
           LaSyncro · Operational intelligence for growing merchants
@@ -170,13 +170,13 @@ export async function sendTrialExpiryEmail(params: SendTrialExpiryParams): Promi
         <h2 style="margin-bottom: 8px;">Your Growth trial has ended</h2>
         <p style="color: #555;">Hi ${firstName},</p>
         <p style="color: #555;">
-          Your 14-day Growth trial has expired. Your account is now on the Starter plan.
+          Your 14-day Growth trial has expired. Your account is now on the free Basic plan.
         </p>
         <p style="color: #555;">
-          Upgrade to Growth to restore access to Growth plan capabilities.
+          Basic includes 50 orders a month at no charge, with purchasing, receiving, returns, counts and your floor plan. Your data is kept, and your team can finish the work it has started. Choose a paid plan for more orders and team members.
         </p>
         <a href="https://app.lasyncro.com/settings/billing" style="display:inline-block;margin-top:16px;padding:12px 24px;background:#000;color:#fff;border-radius:6px;text-decoration:none;font-weight:600;">
-          Upgrade to Growth
+          See plans
         </a>
         <p style="color: #aaa; font-size: 12px; margin-top: 32px;">
           LaSyncro · Operational intelligence for growing merchants

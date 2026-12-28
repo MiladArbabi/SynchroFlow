@@ -358,13 +358,13 @@ describe('SHOP-REVIEW-ZERO-ORDER-LIFECYCLE-02 — GET /api/v1/aha/signal priorit
 
     expect(res.status).toBe(200);
     expect(res.body.signal.priority).toBe(1);
-    expect(res.body.signal.headline).toBe('1 SKU needs replenishment attention');
+    expect(res.body.signal.headline).toBe('1 SKU needs reordering');
     expect(res.body.signal.revenueImpact).toBeNull();
     expect(res.body.signal.cards).toEqual([
       {
         label: 'SKUs needing action',
         value: '1',
-        sublabel: 'current replenishment urgency',
+        sublabel: 'stock is running out',
       },
       {
         label: 'Out of stock now',

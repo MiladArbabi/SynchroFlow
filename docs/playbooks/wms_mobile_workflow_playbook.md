@@ -144,7 +144,7 @@ Warehouses have dead zones. This contract is mandatory for Pick first, then Stow
 
 ### 7.3 Pick (MOB-PICK-01)
 - Phone browser (GH-1392): decisions D1 to D7, the lookup, the map and the recovery rule live in the [Pick playbook](pick_exception_workflow.md#15-picking-on-a-smartphone--gh-1392-m33-2026-12-24). It is online only: the offline layer below and in §5 does not apply to it.
-- Phone browser screen (`PhonePickPage.tsx`, M3.3b; not offered to merchants until the release gate opens):
+- Phone browser screen (`PhonePickPage.tsx`, M3.3b; opened by the release gate `PHONE_WORKFLOWS` in Release C):
   1. **Taken-over work:** "Do you have these items?" comes first.
   2. **Bin:** the map lights the bin; the server verifies the scan. Stock without a bin skips this step. A bin that cannot be picked from offers only "Report problem".
   3. **Item:** the product image and quantity. For one unit, the accepted scan is the pick. Labelled units are scanned once each. Where the server allows a visual pick, a product scan is optional.

@@ -269,14 +269,18 @@ const TopnavbarContent: React.FC<TopnavbarContentProps> = ({ onToggleSidenav, mo
                         <Typography sx={{ fontSize: 12 }}>{billingUsage.remaining_included.toLocaleString('en-US')} remaining</Typography>
                       </>
                     )}
-                    {billingUsage.period_ends_at && (
+                    {billingUsage.period_ends_at && !billingUsage.overage_paused_since && (
                       <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
                         Resets {new Date(billingUsage.period_ends_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                       </Typography>
                     )}
                     {billingUsage.overage_rate_cents != null && (
                       <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
-                        Additional processed orders are counted, but not currently charged.
+                        {billingUsage.overage_charged
+                          ? `Additional processed orders are charged at $${(billingUsage.overage_rate_cents / 100).toFixed(2)} each.`
+                          : billingUsage.overage_paused_since
+                          ? 'No additional order charges while renewal is unconfirmed.'
+                          : 'Additional orders are counted, but not charged.'}
                       </Typography>
                     )}
                     <Box

@@ -118,20 +118,40 @@ async function overlap<A, B>(shopId: number,
   } finally { release.resolve(); }
   return { first: await first, second: await second };
 }
+// Location A has no recorded stock, so its product is named as found there: a
+// location recount lists recorded stock only (GH-1372 C5).
 const create = (f: Fixture, trx: Knex.Transaction) => createRecountTask(trx, {
   shopId: f.shopId, warehouseId: f.warehouseId, scope: 'location', locationCode: 'A', createdBy: f.userId,
+  discoveredVariantIds: [f.variantId],
 });
+/** Finish the count of a task as counting a bin does (RC04-A): every line matches its record, with a clean window. */
+async function countAsRecorded(trx: Knex.Transaction, shopId: number, taskId: string) {
+  await trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: taskId }).update({ status: 'manual_review' });
+  await trx('inventory_recount_lines').where({ shop_id: shopId, recount_task_id: taskId }).update({
+    counted_quantity: trx.ref('expected_quantity'), variance: 0, count_method: 'bin_quantity', counted_at: trx.fn.now(),
+    window_from: trx.ref('created_at'), window_computed_at: trx.fn.now(), window_delta: 0 });
+}
+/** A correction needs an earlier committed count that proves the recorded quantity (RC04-A I3). */
+async function proveRecordedStock(shopId: number, userId: number, createTask: (trx: Knex.Transaction) => ReturnType<typeof createRecountTask>) {
+  await withTenant(shopId, async trx => {
+    const task = await createTask(trx);
+    await countAsRecorded(trx, shopId, task.recount_task_id);
+    await commitRecount(trx, shopId, task.recount_task_id, userId);
+  });
+}
 async function reviewed(f: Fixture) {
   await truth(f, 'A');
+  await proveRecordedStock(f.shopId, f.userId, trx => create(f, trx));
   return withTenant(f.shopId, async trx => {
     const task = await create(f, trx);
-    await trx('inventory_recount_tasks').where({ shop_id: f.shopId, recount_task_id: task.recount_task_id })
-      .update({ status: 'manual_review' });
+    await countAsRecorded(trx, f.shopId, task.recount_task_id);
     const [line] = await trx('inventory_recount_lines').where({ shop_id: f.shopId, recount_task_id: task.recount_task_id })
       .update({ counted_quantity: 2, variance: 2, variance_reason: 'count_error' }).returning('recount_line_id');
     return { taskId: task.recount_task_id, lineId: line.recount_line_id as string };
   });
 }
+/** One line corrected by two units. Without a finished Shopify cutover its publication is held (OD1). */
+const CORRECTED = { corrections: 1, units: 2, publication: { pending: 0, held: 1 } };
 const change = async (trx: Knex.Transaction, f: Fixture, updates: object) => {
   await lockLocationHierarchy(trx, f.shopId);
   await assertLocationLifecycleEligible(trx, f.shopId, ['A']);
@@ -166,7 +186,7 @@ describe('GH-1305 S4A genuine overlapping transactions', () => {
   it('Recount commit wins: lifecycle waiter sees the correction and cannot invalidate stock', async () => {
     const f = await fixture(); const t = await reviewed(f);
     const r = await overlap(f.shopId, trx => commitRecount(trx, f.shopId, t.taskId, f.userId), trx => change(trx, f, { active: false }));
-    expect(r.first.error).toBeNull(); expect(r.first.value).toEqual({ corrections: 1, units: 2 });
+    expect(r.first.error).toBeNull(); expect(r.first.value).toEqual(CORRECTED);
     expect(r.second.error?.message).toContain('LOCATION_LIFECYCLE_BLOCKED: inventory');
     await withTenant(f.shopId, async trx => {
       expect(await trx('inventory_movements').where({ shop_id: f.shopId, reference_id: t.lineId })).toHaveLength(1);
@@ -181,7 +201,7 @@ describe('GH-1305 S4A genuine overlapping transactions', () => {
       return trx('warehouse_locations').where({ shop_id: f.shopId, location_code: 'A' }).update({ orientation: 90 });
     }, trx => commitRecount(trx, f.shopId, t.taskId, f.userId));
     expect(r.first.error).toBeNull(); expect(r.second.error).toBeNull();
-    expect(r.second.value).toEqual({ corrections: 1, units: 2 });
+    expect(r.second.value).toEqual(CORRECTED);
   });
 
   it.each([false, true])('review and commit serialize on the owning task (commitFirst=%s)', async commitFirst => {
@@ -259,11 +279,15 @@ it.each([false, true])('Pick release and Recount preserve inventory in both comm
   const variantId = fx.variants[0].lasyncro_variant_id;
   const root = `WH-${shopId}-ROOT`;
   const order = await seedOrder(shopId, fx.variants[0], 1);
-  const t = await withTenant(shopId, async trx => {
+  const createTask = async (trx: Knex.Transaction) => {
     const location = await trx('warehouse_locations').where({ shop_id: shopId, location_code: root }).first();
-    const task = await createRecountTask(trx, { shopId, warehouseId: location.warehouse_id,
+    return createRecountTask(trx, { shopId, warehouseId: location.warehouse_id,
       scope: 'location', locationCode: root, createdBy: fx.shop.ownerId });
-    await trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: task.recount_task_id }).update({ status: 'manual_review' });
+  };
+  await proveRecordedStock(shopId, fx.shop.ownerId, createTask);
+  const t = await withTenant(shopId, async trx => {
+    const task = await createTask(trx);
+    await countAsRecorded(trx, shopId, task.recount_task_id);
     const [line] = await trx('inventory_recount_lines').where({ shop_id: shopId,
       recount_task_id: task.recount_task_id, lasyncro_variant_id: variantId })
       .update({ counted_quantity: trx.raw('expected_quantity + 2'), variance: 2, variance_reason: 'count_error' }).returning('recount_line_id');
@@ -281,13 +305,17 @@ it.each([false, true])('Pick release and Recount preserve inventory in both comm
   const pick = (trx: Knex.Transaction) => releaseBatch(trx, shopId, 'manual', fx.shop.ownerId, undefined, undefined, [order], true);
   const recount = (trx: Knex.Transaction) => commitRecount(trx, shopId, t.taskId, fx.shop.ownerId);
   const r = await overlap(shopId,
-    async trx => { if (pickFirst) expect(await pick(trx)).not.toBeNull(); else expect(await recount(trx)).toEqual({ corrections: 1, units: 2 }); },
-    async trx => { if (pickFirst) expect(await recount(trx)).toEqual({ corrections: 1, units: 2 }); else expect(await pick(trx)).not.toBeNull(); });
-  expect(r.first.error).toBeNull(); expect(r.second.error).toBeNull();
+    async trx => { if (pickFirst) expect(await pick(trx)).not.toBeNull(); else expect(await recount(trx)).toEqual(CORRECTED); },
+    async trx => { if (pickFirst) await recount(trx); else expect(await pick(trx)).not.toBeNull(); });
+  expect(r.first.error).toBeNull();
+  // RC04-A I3: stock reserved for a pick is not corrected; the whole commit is refused.
+  if (pickFirst) expect(r.second.error?.lines).toEqual([{ recount_line_id: t.lineId, code: 'RECOUNT_CUSTODY_ACTIVE_PICK' }]);
+  else expect(r.second.error).toBeNull();
   const after = await state();
-  expect(after).toEqual({ ...before, onHand: before.onHand + 2, reserved: before.reserved + 1 });
+  expect(after).toEqual({ ...before, onHand: before.onHand + (pickFirst ? 0 : 2), reserved: before.reserved + 1 });
   await withTenant(shopId, async trx => {
-    expect(await trx('inventory_movements').where({ shop_id: shopId, reference_id: t.lineId, movement_type: 'reconciliation_correction' })).toHaveLength(1);
+    expect(await trx('inventory_movements').where({ shop_id: shopId, reference_id: t.lineId, movement_type: 'reconciliation_correction' })).toHaveLength(pickFirst ? 0 : 1);
+    expect((await trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: t.taskId }).first()).status).toBe(pickFirst ? 'manual_review' : 'committed');
     const allocations = await trx('pick_reservation_allocations').where({ shop_id: shopId, lasyncro_order_id: order });
     expect(allocations).toHaveLength(1); expect(Number(allocations[0].quantity)).toBe(1);
   });

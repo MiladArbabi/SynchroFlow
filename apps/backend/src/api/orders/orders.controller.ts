@@ -2,6 +2,7 @@
 import { Request, Response } from 'express';
 import * as ordersService from './orders.service.js';
 import { isValidTier } from '@lasyncro/backend-core/config/tiers.js';
+import { stockViewerOf } from '../../services/inventory/stockViewer.js';
 
 /**
  * @route   GET /api/v1/orders
@@ -102,7 +103,8 @@ export const httpGetOrderDetails = async (req: Request, res: Response) => {
     const details = await ordersService.getOrderDetailsById(
       shopId,
       id,
-      req.user?.userId
+      req.user?.userId,
+      stockViewerOf(req)
     );
     if (details) {
       res.status(200).json(details);

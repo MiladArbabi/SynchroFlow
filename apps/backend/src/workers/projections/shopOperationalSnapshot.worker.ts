@@ -59,12 +59,17 @@ type MetricsResult = {
 export async function computeShopOperationalSnapshot(
   shopId: string,
   snapshotDateOverride?: Date,
-  options?: { allowMutation?: boolean }
+  /** onTransaction runs first in each of this function's transactions; the shop job sets its limits there. */
+  options?: { allowMutation?: boolean; onTransaction?: (trx: Knex.Transaction) => Promise<void> }
 ) {
+  const inShop = <T>(work: (trx: Knex.Transaction) => Promise<T>): Promise<T> => withTenant(Number(shopId), async (trx) => {
+    await options?.onTransaction?.(trx);
+    return work(trx);
+  });
 
   try {
 
-  await withTenant(Number(shopId), async (trx) => {
+  await inShop(async (trx) => {
 
     /**
      * TENANT CONTEXT (RLS REQUIRED)
@@ -285,7 +290,7 @@ export async function computeShopOperationalSnapshot(
      * projection pipeline has produced its first snapshot.
      */
 
-    const snapshotCount = await withTenant(Number(shopId), (trx) =>
+    const snapshotCount = await inShop((trx) =>
       trx('orders_operational_control_snapshot')
         .where({ shop_id: shopId })
         .count('* as count')
@@ -303,8 +308,7 @@ export async function computeShopOperationalSnapshot(
      * Only trigger backfill when projection is fully caught up.
      */
     if (Number(snapshotCount?.count ?? 0) === 1 && !snapshotDateOverride) {
-      const { cursorRow, latestEventRow } = await withTenant(
-        Number(shopId),
+      const { cursorRow, latestEventRow } = await inShop(
         async (trx) => ({
           cursorRow: await trx('projection_cursors')
             .select('last_processed_event_id')
@@ -324,7 +328,7 @@ export async function computeShopOperationalSnapshot(
         const { backfillShopOperationalSnapshots } =
           await import('./shopOperationalSnapshot.backfill.js');
         await runWithTenantContext(Number(shopId), () =>
-          backfillShopOperationalSnapshots(Number(shopId))
+          backfillShopOperationalSnapshots(Number(shopId), options?.onTransaction)
         );
       }
     }
@@ -350,7 +354,7 @@ export async function computeShopOperationalSnapshot(
 if (process.env.SNAPSHOT_HEALTH_CHECK !== 'true') {
     log.debug('SNAPSHOT_HEALTH_CHECK_SKIPPED', { shopId });
         } else {
-        const latestSnapshot = await withTenant(Number(shopId), (trx) =>
+        const latestSnapshot = await inShop((trx) =>
           trx('orders_operational_control_snapshot')
             .where({ shop_id: shopId })
             .max('snapshot_date as last')

@@ -45,13 +45,13 @@ describe('alertDeepLink — stock_protection backend-action precedence', () => {
       action: {
         key: 'stock_protection_reorder_now',
         label: 'Reorder now',
-        route: '/suppliers-portal/sourcing?variantId=variant-abc',
+        route: '/inventory?variant=variant-abc',
         module: 'suppliers-portal',
       },
     });
 
     expect(alertDeepLink(a)).toEqual({
-      route: '/suppliers-portal/sourcing?variantId=variant-abc',
+      route: '/inventory?variant=variant-abc',
       label: 'Reorder now',
     });
   });
@@ -82,12 +82,12 @@ describe('alertDeepLink — stock_protection backend-action precedence', () => {
     });
 
     expect(alertDeepLink(a)).toEqual({
-      route: '/suppliers-portal/sourcing?variantId=variant-xyz',
-      label: 'Sourcing',
+      route: '/inventory?variant=variant-xyz',
+      label: 'Open item',
     });
   });
 
-  it('C2: legacy low_stock_reorder route is unchanged', () => {
+  it('C2: a low-stock alert without a destination opens Stock, which every plan has', () => {
     const a = alert({
       alert_type: 'low_stock_reorder',
       entity_type: null,
@@ -97,8 +97,11 @@ describe('alertDeepLink — stock_protection backend-action precedence', () => {
     });
 
     expect(alertDeepLink(a)).toEqual({
-      route: '/inventory/replenishment?filter=critical',
-      label: 'Reorder now',
+      route: '/inventory?view=low',
+      label: 'See low stock',
+    });
+    expect(alertDeepLink({ ...a, entity_type: 'variant', entity_id: 'variant-xyz' })).toEqual({
+      route: '/inventory?variant=variant-xyz', label: 'Open item',
     });
   });
 

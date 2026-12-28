@@ -6,6 +6,7 @@ import { lockStowDestinationHierarchy, assertStowDestinationEligible } from './s
 import { resolveLocationIdentity } from './locationIdentity.service.js';
 import { assertStowLocationCapacity, isLocationCapacityEnforced } from './stowLocationCapacity.service.js';
 import { writeAuditLog } from '../audit/operatorAudit.service.js';
+import { assertMayStartWork } from '../billing/workSeat.service.js';
 import { enqueueShopSnapshotJob } from '../shop-snapshot/enqueueShopSnapshotJob.js';
 
 export interface ExactFreeStowBody {
@@ -163,6 +164,7 @@ async function moveExactFreeStow(trx: Knex.Transaction, shopId: number, actorId:
     if (prior.operator_id !== actorId || Object.keys(body).some(k => prior.request[k] !== body[k as keyof FreeStowBody])) refuse('FREE_STOW_REPLAY_CONFLICT');
     return prior.result;
   }
+  await assertMayStartWork(trx, shopId, actorId);
   const checked = await inspectFreeStow(trx, shopId, body.source_scan, body.destination_scan, body.lasyncro_unit_id, body.custody_version);
   if (!checked.destination_location || !checked.variant_id) refuse('FREE_STOW_INVALID_REQUEST', 400);
   const now = new Date();
@@ -469,6 +471,7 @@ export async function moveFreeStow(trx: Knex.Transaction, shopId: number, actorI
     if (prior.operator_id !== actorId || Object.keys(prior.request).length !== Object.keys(body).length || Object.keys(body).some(k => prior.request[k] !== (body as any)[k])) refuse('FREE_STOW_REPLAY_CONFLICT');
     freeStowRecordedOutcome(shopId, actorId, body, prior.result); return prior.result;
   }
+  await assertMayStartWork(trx, shopId, actorId);
   const c = await inspectFreeStowQuantity(trx, shopId, body.source_scan, body.destination_scan, body.product_scan, actorId);
   if (c.source_location !== body.source_scan || c.destination_location !== body.destination_scan || c.variant_id !== body.variant_id || c.representation !== body.representation || c.custody_version !== body.custody_version) refuse('FREE_STOW_CUSTODY_CHANGED');
   if (body.quantity > c.quantity_max || (c.representation === 'whole_cohort' && body.quantity !== c.quantity_required)) refuse('FREE_STOW_QUANTITY_INELIGIBLE');

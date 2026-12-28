@@ -3,15 +3,13 @@
 // MON-REM-01B-4
 // Paid warehouse tiers continue execution above their included processed-order
 // allowance. This surface informs the merchant about usage; it never presents
-// the allowance as an execution stop. While overage delivery (D4) is deferred,
-// additional orders are counted but not charged, so it names no rate.
+// the allowance as an execution stop.
 
 import { useEffect, useState } from 'react';
 import { Box, Typography, useTheme, alpha } from '@mui/material';
 import { AlertTriangle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
-  PLAN_PROCESSED_ORDER_OVERAGE_CENTS,
   standardLimits,
 } from '@lasyncro/commercial-policy';
 import { useEntitlements } from '../contexts/EntitlementsContext';
@@ -20,6 +18,9 @@ import { axiosInstance } from '../api/axiosConfig';
 
 interface UsageSummary {
   shipped_orders: number;
+  overage_charged?: boolean;
+  overage_rate_cents?: number | null;
+  overage_paused_since?: string | null;
 }
 
 const NEXT_TIER: Partial<Record<Tier, Tier>> = {
@@ -43,18 +44,13 @@ export function ShippedOrderCapBanner() {
 
   const paidTier = tier as Tier;
   const { shippedOrderCap: included } = standardLimits(paidTier);
-  const overageCents =
-    PLAN_PROCESSED_ORDER_OVERAGE_CENTS[
-      paidTier as keyof typeof PLAN_PROCESSED_ORDER_OVERAGE_CENTS
-    ];
+  if (!Number.isFinite(included) || included <= 0) return null;
 
-  if (
-    !Number.isFinite(included) ||
-    included <= 0 ||
-    overageCents == null
-  ) {
-    return null;
-  }
+  const additional = usage.overage_paused_since
+    ? 'No additional order charges while renewal is unconfirmed.'
+    : usage.overage_charged && usage.overage_rate_cents != null
+      ? `New additional orders are charged at $${(usage.overage_rate_cents / 100).toFixed(2)} each.`
+      : 'Additional orders are counted, but not charged.';
 
   const used = usage.shipped_orders;
   const ratio = used / included;
@@ -125,9 +121,7 @@ export function ShippedOrderCapBanner() {
             mt: '2px',
           }}
         >
-          {isOverAllowance
-            ? 'Warehouse execution continues normally. Additional processed orders are counted, but not currently charged.'
-            : 'Warehouse execution continues normally above the allowance. Additional processed orders are counted, but not currently charged.'}
+          Warehouse execution continues normally. {additional}
         </Typography>
 
         <Box

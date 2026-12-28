@@ -68,19 +68,20 @@ describe('CanvasEditor anchored creation flow', () => {
       position_y: 1.8,
       width: 2,
       depth: 1.5,
-      rack_levels: 2,
     });
-    expect(await screen.findByText('Role')).toBeInTheDocument();
+    // MAP-02 11.6: a station is created without rack levels.
+    expect(onCreateZone.mock.calls[0][0].rack_levels ?? null).toBeNull();
+    expect(await screen.findByRole('region', { name: 'Edit context' })).toBeInTheDocument();
     expect(screen.getAllByText('PACK-01').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Pack').length).toBeGreaterThan(0);
     expect(screen.queryByRole('region', { name: 'Component placement' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add Pack' })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('Add creates with a deliberately replaced uppercase code while role stays Problem Area', async () => {
+  it('Add creates with a deliberately replaced uppercase code while role stays Problem Bin', async () => {
     const onCreateZone = jest.fn().mockResolvedValue(undefined);
     render(<CanvasEditor zones={[]} onCreateZone={onCreateZone} />);
-    const { placement, codeInput } = openPaletteItem('Problem Area');
+    const { placement, codeInput } = openPaletteItem('Problem Bin');
 
     fireEvent.change(codeInput, { target: { value: 'quarantine-work' } });
     expect(codeInput).toHaveValue('QUARANTINE-WORK');
@@ -91,14 +92,14 @@ describe('CanvasEditor anchored creation flow', () => {
       location_code: 'QUARANTINE-WORK',
       type: 'bin',
       zone_type: 'problem',
-      width: 2,
-      depth: 2,
-      rack_levels: 1,
+      width: 1,
+      depth: 1,
     }));
-    expect(screen.getAllByText('Problem Area').length).toBeGreaterThan(0);
+    expect(onCreateZone.mock.calls[0][0].rack_levels ?? null).toBeNull();
+    expect(screen.getAllByText('Problem Bin').length).toBeGreaterThan(0);
   });
 
-  it('uses Quarantine registry semantics even when its code looks like Problem Area', async () => {
+  it('uses Quarantine registry semantics even when its code looks like Problem Bin', async () => {
     const onCreateZone = jest.fn().mockResolvedValue(undefined);
     render(<CanvasEditor zones={[]} onCreateZone={onCreateZone} />);
     const { codeInput } = openPaletteItem('Quarantine');
@@ -115,7 +116,7 @@ describe('CanvasEditor anchored creation flow', () => {
   it('switching palette items replaces the placement form and generated suggestion', () => {
     const onCreateZone = jest.fn();
     render(<CanvasEditor zones={[]} onCreateZone={onCreateZone} />);
-    openPaletteItem('Problem Area');
+    openPaletteItem('Problem Bin');
     const { codeInput } = openPaletteItem('Stock location');
 
     expect(screen.getAllByLabelText('Location code')).toHaveLength(1);
@@ -210,7 +211,7 @@ describe('CanvasEditor corrected-flow compatibility', () => {
   it('keeps Duplicate as an explicit unique-code flow', () => {
     render(<CanvasEditor zones={[zone({ location_code: 'PACK-01', zone_type: 'receive' })]} onCreateZone={jest.fn()} />);
     fireEvent.mouseDown(screen.getAllByText('PACK-01')[0]);
-    fireEvent.click(screen.getByTitle('Duplicate zone'));
+    fireEvent.click(screen.getByTitle('Multiply location'));
     expect(screen.getByLabelText('New name')).toHaveValue('PACK-01-COPY');
   });
 });

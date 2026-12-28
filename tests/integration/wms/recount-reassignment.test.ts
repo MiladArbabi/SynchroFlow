@@ -33,6 +33,14 @@ function createDeferred<T = void>(): { promise: Promise<T>; resolve: (value: T) 
   return { promise, resolve };
 }
 
+/** Count writes carry an operation identity and the claim generation the operator holds. */
+async function recountIdentity(shopId: number, taskId: string) {
+  const task = await withTenant(shopId, (trx) =>
+    trx('inventory_recount_tasks').where({ shop_id: shopId, recount_task_id: taskId }).first('claim_generation'));
+  expect(task.claim_generation).toBeTruthy();
+  return { operation_id: crypto.randomUUID(), claim_generation: task.claim_generation as string };
+}
+
 /** Bounded poll-until-condition — orchestration-only (which order to start
  * things in), never the mechanism that decides correctness of the final
  * asserted DB state. */
@@ -596,6 +604,7 @@ describe('RECOUNT-CLAIM-ABANDONED-131 reassignment', () => {
           .first('recount_line_id')
       );
 
+      const staleIdentity = await recountIdentity(fixture.shopId, taskId);
       await request(app)
         .post(`/api/v1/wms/recount-tasks/${taskId}/reassign`)
         .set('Authorization', `Bearer ${fixture.ownerToken}`)
@@ -604,10 +613,19 @@ describe('RECOUNT-CLAIM-ABANDONED-131 reassignment', () => {
       const staleAttempt = await request(app)
         .post(`/api/v1/wms/recount-tasks/${taskId}/lines/${line.recount_line_id}/count`)
         .set('Authorization', `Bearer ${fixture.operatorAToken}`)
-        .send({ counted_quantity: 5, count_method: 'unit_scan' });
+        .send({ counted_quantity: 5, count_method: 'unit_scan', ...staleIdentity });
 
       expect(staleAttempt.status).toBe(409);
-      expect(staleAttempt.body?.code).toBe('RECOUNT_OWNERSHIP_CHANGED');
+      expect(staleAttempt.body?.code).toBe('RECOUNT_STALE_CLAIM_GENERATION');
+
+      // Even with the current claim generation, only the current claimant may count.
+      const notClaimant = await request(app)
+        .post(`/api/v1/wms/recount-tasks/${taskId}/lines/${line.recount_line_id}/count`)
+        .set('Authorization', `Bearer ${fixture.operatorAToken}`)
+        .send({ counted_quantity: 5, count_method: 'unit_scan', ...(await recountIdentity(fixture.shopId, taskId)) });
+
+      expect(notClaimant.status).toBe(409);
+      expect(notClaimant.body?.code).toBe('RECOUNT_OWNERSHIP_CHANGED');
     });
 
     it('skipLine and closeCount are rejected for the old claimant after reassignment', async () => {
@@ -626,13 +644,13 @@ describe('RECOUNT-CLAIM-ABANDONED-131 reassignment', () => {
       const skipAttempt = await request(app)
         .post(`/api/v1/wms/recount-tasks/${taskId}/lines/${line.recount_line_id}/skip`)
         .set('Authorization', `Bearer ${fixture.operatorAToken}`)
-        .send({ skip_reason: 'bin_not_found' });
+        .send({ skip_reason: 'bin_not_found', ...(await recountIdentity(fixture.shopId, taskId)) });
       expect(skipAttempt.status).toBe(409);
 
       const closeAttempt = await request(app)
         .post(`/api/v1/wms/recount-tasks/${taskId}/close`)
         .set('Authorization', `Bearer ${fixture.operatorAToken}`)
-        .send({});
+        .send({ ...(await recountIdentity(fixture.shopId, taskId)) });
       expect(closeAttempt.status).toBe(409);
     });
 
@@ -652,7 +670,7 @@ describe('RECOUNT-CLAIM-ABANDONED-131 reassignment', () => {
       const response = await request(app)
         .post(`/api/v1/wms/recount-tasks/${taskId}/lines/${line.recount_line_id}/count`)
         .set('Authorization', `Bearer ${fixture.operatorBToken}`)
-        .send({ counted_quantity: 5, count_method: 'unit_scan' });
+        .send({ counted_quantity: 5, count_method: 'unit_scan', ...(await recountIdentity(fixture.shopId, taskId)) });
 
       expect(response.status).toBe(200);
     });
@@ -682,7 +700,7 @@ describe('RECOUNT-CLAIM-ABANDONED-131 reassignment', () => {
       const oldClaimantAttempt = await request(app)
         .post(`/api/v1/wms/recount-tasks/${taskId}/lines/${line.recount_line_id}/count`)
         .set('Authorization', `Bearer ${fixture.operatorAToken}`)
-        .send({ counted_quantity: 5, count_method: 'unit_scan' });
+        .send({ counted_quantity: 5, count_method: 'unit_scan', ...(await recountIdentity(fixture.shopId, taskId)) });
 
       expect(oldClaimantAttempt.status).toBe(409);
 
@@ -711,6 +729,7 @@ describe('RECOUNT-CLAIM-ABANDONED-131 reassignment', () => {
       // requests. The barrier is an explicit resolve() the test controls,
       // not a sleep: final-state correctness comes from that ordering, not
       // from timing.
+      const staleIdentity = await recountIdentity(fixture.shopId, taskId);
       const releaseReassignBarrier = createDeferred<void>();
       let reassignMutationDone = false;
 
@@ -745,6 +764,7 @@ describe('RECOUNT-CLAIM-ABANDONED-131 reassignment', () => {
           countedQuantity: 5,
           countMethod: 'unit_scan',
           countedBy: fixture.operatorAId,
+          recovery: staleIdentity,
         });
       })
         .catch((error) => error)
@@ -771,7 +791,7 @@ describe('RECOUNT-CLAIM-ABANDONED-131 reassignment', () => {
       // claimed_by and rejects.
       const oldClaimantResult = await oldClaimantPromise;
       expect(oldClaimantResult).toBeInstanceOf(Error);
-      expect((oldClaimantResult as Error).message).toMatch(/different operator/);
+      expect((oldClaimantResult as { errorCode?: string }).errorCode).toBe('RECOUNT_STALE_CLAIM_GENERATION');
 
       const finalTask = await withTenant(fixture.shopId, (trx) =>
         trx('inventory_recount_tasks')

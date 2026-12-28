@@ -139,6 +139,19 @@ describe('WAREHOUSE-FOCUS-SHELL-01A — ReceiveSessionPage execution focus', () 
     expect(onExecutionFocusChange).not.toHaveBeenCalledWith(true);
   });
 
+  it('a claim refused for want of a seat shows the reason, not "please retry"', async () => {
+    const reason = 'You need a work seat to start new work. You can finish work already started.';
+    const onClaimJob = jest.fn().mockRejectedValue(Object.assign(new Error('Request failed with status code 403'), {
+      response: { status: 403, data: { error: reason, code: 'WORK_SEAT_REQUIRED', message: reason } },
+    }));
+    renderSession({ jobStatus: 'pending', assignedOperatorId: CURRENT_USER_ID, onClaimJob });
+
+    fireEvent.click(await screen.findByRole('button', { name: /claim & start receive/i }));
+
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(screen.queryByText(/please retry/i)).toBeNull();
+  });
+
   it('a canonical in_progress job initializes straight into inspect on refresh — reports focused on mount', async () => {
     const { onExecutionFocusChange } = renderSession({
       jobStatus: 'in_progress',

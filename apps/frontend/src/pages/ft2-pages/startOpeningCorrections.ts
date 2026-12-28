@@ -37,6 +37,8 @@ export async function startOpeningCorrections(input: {
   locationCodes: string[];
   currentUserId: number | null | undefined;
   create: CreateSupplement;
+  /** Bins answered by the server so far, refused ones included. */
+  onProgress?: (done: number, total: number) => void;
 }): Promise<StartCorrectionsOutcome> {
   const { currentUserId, create } = input;
   const locationCodes = [...new Set(input.locationCodes.map((code) => String(code).trim()).filter(Boolean))];
@@ -55,7 +57,8 @@ export async function startOpeningCorrections(input: {
     };
   }
 
-  for (const locationCode of locationCodes) {
+  for (const [index, locationCode] of locationCodes.entries()) {
+    input.onProgress?.(index, locationCodes.length);
     let task: SupplementTask;
     try {
       task = await create(locationCode, currentUserId);
@@ -67,7 +70,7 @@ export async function startOpeningCorrections(input: {
         failures.push({
           locationCode,
           kind: 'unconfirmed',
-          message: 'The server did not confirm this bin. Retry; a retry never creates a second correction.',
+          message: 'The start was not confirmed. Try again; no bin is started twice.',
         });
       }
       continue;
@@ -79,7 +82,7 @@ export async function startOpeningCorrections(input: {
       failures.push({
         locationCode,
         kind: 'ownership',
-        message: 'already has an open correction held by another operator. An owner or admin can reassign it, or it can be finished, then retry.',
+        message: 'is being counted by someone else. Finish or reassign that count, then try again.',
       });
       continue;
     }
@@ -89,7 +92,7 @@ export async function startOpeningCorrections(input: {
       failures.push({
         locationCode,
         kind: 'review',
-        message: `has a correction that is ${task.status.replace(/_/g, ' ')} and needs review before it can be counted.`,
+        message: 'needs review before it can be counted again.',
       });
       continue;
     }
@@ -103,16 +106,4 @@ export async function startOpeningCorrections(input: {
       ? { firstTaskId: started[0].recount_task_id, locationCodes: started.map((task) => task.location_code) }
       : null,
   };
-}
-
-export function describeCorrectionFailures(outcome: StartCorrectionsOutcome, requested: number): string {
-  const head = outcome.started.length > 0
-    ? `${outcome.started.length} of ${requested} ${requested === 1 ? 'bin is' : 'bins are'} ready. `
-    : '';
-  const detail = outcome.failures
-    .map((failure) => failure.kind === 'refused' || failure.kind === 'unconfirmed'
-      ? `${failure.locationCode}: ${failure.message}`
-      : `${failure.locationCode} ${failure.message}`)
-    .join(' ');
-  return `${head}${detail} Nothing was changed for the bins that are ready; retry to continue.`;
 }

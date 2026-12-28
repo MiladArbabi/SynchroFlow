@@ -21,11 +21,12 @@ jest.mock('api-src/utils/analytics', () => ({ ...jest.requireActual('api-src/uti
 import crypto from 'crypto';
 import { withTenant } from '@lasyncro/backend-core/db.js';
 import { EntitlementsService } from '@lasyncro/backend-core/services/entitlements.service.js';
-import { evaluateAccess } from '@lasyncro/commercial-policy';
+import { evaluateAccess, resolveAccountStanding } from '@lasyncro/commercial-policy';
 import { isActionAllowed } from 'api-src/services/permissions/permissionCache.service';
 import { runTrialExpiryCycle } from 'api-src/services/trial-expiry.service';
 import { lockShopSubscriptionTransition, transitionShopSubscription } from 'api-src/services/billing/subscriptionTransition.service';
 import { handleAppUninstalled } from 'api-src/api/shopify/handlers/handleAppUninstalled';
+import { runShopifyUninstallGraceCycle } from 'api-src/services/shopify/shopifyUninstallGrace.service';
 import { applyShopifyBillingState } from 'api-src/services/shopify/applyShopifyBillingState.service';
 import { admin, count, erase, fencedUninstall, installedWorkspace, journey, redactReceipts, shopGid, shopRedactBody, subscription, useShopifyHarness, webhook } from './reinstall-harness';
 
@@ -105,7 +106,7 @@ describe('F4 A2 — interrupted trial commercial authority', () => {
       expect((await journey(w.domain, w.who)).session).not.toBeNull();
       expect(await subscription(w.shopId)).toMatchObject({ tier: 'starter', status: 'canceled' });
       const access = await EntitlementsService.getForUser(w.ownerId);
-      expect(access!.modules).not.toContain('wms');
+      expect(access!.modules).not.toContain('demand'); // Growth only; Basic has 'wms' since PLAN-ACCESS-01
       expect(access!.modules).toContain('overview');
     });
 
@@ -185,7 +186,9 @@ describe('F4 A2 — interrupted trial commercial authority', () => {
     await runTrialExpiryCycle();
     expect(await subscription(w.shopId)).toMatchObject({ tier: 'starter', status: 'active', trial_ends_at: null });
     for (const { userId, role } of roles) {
-      expect((await decision(userId, role, 'wms:read', 'wms')).allowed).toBe(false);
+      // PLAN-ACCESS-01: warehouse work stays on Basic for every role; Growth modules end.
+      expect((await decision(userId, role, 'wms:read', 'wms')).allowed).toBe(true);
+      expect((await EntitlementsService.getForUser(userId))!.modules).not.toContain('demand');
       expect((await decision(userId, role, 'alerts:read', 'overview')).allowed).toBe(true);
     }
   });
@@ -301,7 +304,7 @@ describe('F4 A2 — interrupted trial commercial authority', () => {
     }
     expect(await subscription(w.shopId)).toMatchObject({ tier: 'starter', status: 'canceled', trial_ends_at: null });
     const access = await EntitlementsService.getForUser(w.ownerId);
-    expect(access!.modules).not.toContain('wms');
+    expect(access!.modules).not.toContain('demand'); // Growth only; Basic has 'wms' since PLAN-ACCESS-01
     expect(access!.modules).toContain('overview');
   });
 
@@ -422,7 +425,7 @@ describe('F4 A2 — interrupted trial commercial authority', () => {
       trial_ends_at: null,
     });
     const access = await EntitlementsService.getForUser(w.ownerId);
-    expect(access!.modules).not.toContain('wms');
+    expect(access!.modules).not.toContain('demand'); // Growth only; Basic has 'wms' since PLAN-ACCESS-01
     expect(access!.modules).toContain('overview');
   });
 
@@ -440,7 +443,74 @@ describe('F4 A2 — interrupted trial commercial authority', () => {
     expect((await journey(w.domain, w.who)).session).not.toBeNull();
     expect(await subscription(w.shopId)).toMatchObject({ tier: 'starter', status: 'canceled' });
     const access = await EntitlementsService.getForUser(w.ownerId);
-    expect(access!.modules).not.toContain('wms');
+    expect(access!.modules).not.toContain('demand'); // Growth only; Basic has 'wms' since PLAN-ACCESS-01
     expect(access!.modules).toContain('overview');
   });
+});
+
+describe('F2: uninstall during a paid cycle', () => {
+  const DAY = 86_400_000;
+  const paidWorkspace = async (end: Date | null) => {
+    const w = await installedWorkspace();
+    await admin('shop_subscriptions').where({ shop_id: w.shopId }).update({ tier: 'core', status: 'active',
+      billing_provider: 'shopify', trial_ends_at: null, current_period_end: end });
+    return w;
+  };
+  const plan = (shopId: number) => admin('shop_subscriptions').where({ shop_id: shopId })
+    .first('tier', 'status', 'current_period_end');
+  const accessAt = async (shopId: number, at: Date) => {
+    const row = await plan(shopId);
+    return resolveAccountStanding({ tier: row.tier, status: row.status, billingProvider: 'shopify',
+      trialEndsAt: null, currentPeriodEnd: row.current_period_end }, at).effectiveTier;
+  };
+
+  it('keeps the paid plan to its exact end and records the cancellation once', async () => {
+    const end = new Date(Date.now() + DAY);
+    const w = await paidWorkspace(end);
+    await fencedUninstall(w);
+    await fencedUninstall(w);
+    expect(await accessAt(w.shopId, new Date(end.getTime() - 1))).toBe('core');
+    expect(await accessAt(w.shopId, end)).toBe('starter');
+    expect(await plan(w.shopId)).toEqual({ tier: 'core', status: 'canceled', current_period_end: end });
+    expect(await admin('shop_subscription_transitions').where({ shop_id: w.shopId, to_tier: 'core', to_status: 'canceled' })).toHaveLength(1);
+  });
+
+  it('the worker moves the shop to Basic after the paid end', async () => {
+    const w = await paidWorkspace(new Date(Date.now() + DAY));
+    await fencedUninstall(w);
+    await admin('shop_subscriptions').where({ shop_id: w.shopId }).update({ current_period_end: new Date(Date.now() - 1_000) });
+    await runShopifyUninstallGraceCycle();
+    expect(await plan(w.shopId)).toMatchObject({ tier: 'starter', status: 'canceled' });
+  });
+
+  it('a reinstall without a plan keeps the paid time that is left, still as a cancellation', async () => {
+    const end = new Date(Date.now() + DAY);
+    const w = await paidWorkspace(end);
+    await fencedUninstall(w);
+    expect((await journey(w.domain, w.who)).session).not.toBeNull();
+    expect(await plan(w.shopId)).toEqual({ tier: 'core', status: 'canceled', current_period_end: end });
+  });
+
+  it('control: a reinstall with a live plan is active again', async () => {
+    const w = await paidWorkspace(new Date(Date.now() + DAY));
+    await fencedUninstall(w);
+    const renewed = new Date(Date.now() + 30 * DAY);
+    const harnessFetch = global.fetch;
+    (global as unknown as { fetch: unknown }).fetch = jest.fn(async (url: unknown, init?: RequestInit) =>
+      String(url) !== 'https://partners.shopify.com/123/api/2026-07/graphql.json' ? harnessFetch(url as string, init)
+        : { ok: true, status: 200, json: async () => ({ data: { activeSubscription: {
+          shop: { id: shopGid(w.domain) }, billingPeriod: 'EVERY_30_DAYS', cancelAtEndOfCycle: false, trialEndsAt: null,
+          currentBillingCycle: { startTime: new Date().toISOString(), endTime: renewed.toISOString() },
+          items: [{ handle: 'core', description: 'Core', price: null, usage: null }] } } }) });
+    try { expect((await journey(w.domain, w.who)).session).not.toBeNull(); }
+    finally { (global as unknown as { fetch: unknown }).fetch = harnessFetch; }
+    expect(await plan(w.shopId)).toEqual({ tier: 'core', status: 'active', current_period_end: renewed });
+  });
+
+  it.each([['passed', () => new Date(Date.now() - 1_000)], ['unknown', () => null]])(
+    'control: an uninstall with a %s paid end moves the shop to Basic at once', async (_name, end) => {
+      const w = await paidWorkspace(end());
+      await fencedUninstall(w);
+      expect(await plan(w.shopId)).toMatchObject({ tier: 'starter', status: 'canceled' });
+    });
 });

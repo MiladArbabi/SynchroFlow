@@ -53,6 +53,7 @@
  * or deletes — you are breaking the system. Stop.
  */
 
+import type { AccountStanding, Tier } from '@lasyncro/commercial-policy';
 import { withTenant } from '../db.js';
 import { requireShopIdForUser } from './shop-resolution.service.js';
 import { resolveEffectiveAccessForShop } from './effective-access.service.js';
@@ -61,6 +62,8 @@ export interface EntitlementsSnapshot {
   shopId: number;
   modules: string[];
   flags: string[];
+  tier: Tier;
+  standing: AccountStanding;
 }
 
 // ─────────────────────────────────────────────
@@ -113,6 +116,8 @@ export class EntitlementsService {
       shopId,
       modules: Array.from(effective.modules),
       flags: Array.from(effective.flags),
+      tier: effective.tier,
+      standing: effective.standing,
     };
   }
 

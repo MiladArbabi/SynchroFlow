@@ -16,7 +16,7 @@
 //                    facts, never supply
 //   INV-TREAT-01-04  source remaining — genuinely unplanned requirement
 //   INV-TREAT-01-05  find supplier — no supplier is fabricated
-//   INV-TREAT-01-06  stale/contradictory blocker — investigate, never self-heal
+//   INV-TREAT-01-06  replaced by INV-01 T8: a covered order waits, with no recheck advice; never self-heals
 //   INV-TREAT-01-07  multi-variant isolation
 //   INV-TREAT-01-08  eligibility — only ACTIVE inventory/oversell participates
 //   INV-TREAT-01-09  tenant isolation
@@ -800,7 +800,7 @@ describe('INV-TREAT-01 — inventory treatment assist contract', () => {
     expect(JSON.stringify(res.body)).not.toContain('supplierName');
   });
 
-  it('INV-TREAT-01-06: a stale blocker contradicted by fresh stock returns investigate_inventory without clearing or mutating anything', async () => {
+  it('INV-TREAT-01-06 (INV-01 T8): an order covered by stock is told to wait, never to recheck, without clearing or mutating anything', async () => {
     const tenant = await createTenant('inv-treat-06');
     const catalogue = await seedCatalogue(tenant.shopId, {
       productTitle: 'Stale Product',
@@ -840,7 +840,8 @@ describe('INV-TREAT-01 — inventory treatment assist contract', () => {
     expect(item.blockerEvidence.orderRemainingQty).toBe(3);
     expect(item.blockerEvidence.shortageQty).toBeLessThanOrEqual(0);
 
-    expect(topTreatment(item).type).toBe('investigate_inventory');
+    expect(topTreatment(item).type).toBe('wait_for_stock');
+    expect(topTreatment(item).reason).not.toMatch(/recheck|count/i);
 
     // The GET neither resolves the constraint nor touches stock.
     expect(await activeConstraints(tenant.shopId, orderId)).toEqual(constraintsBefore);

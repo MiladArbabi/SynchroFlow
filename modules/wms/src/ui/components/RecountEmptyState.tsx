@@ -9,8 +9,8 @@
 // Extracted as its own component (rather than inlined in WmsModuleFT2) so
 // its DOM contract can be proven with a direct render — WmsModuleFT2's
 // 30+ prop surface is unrelated to this issue.
-import { Alert, Box, Button, Typography } from '@mui/material';
-import { WMS_TIER1_ACTION_SX } from '../pages/CountingSessionPage';
+import { Box, Typography } from '@mui/material';
+import { ActionButton, InlineNotice } from '@lasyncro/shared/ui';
 import type { RecountBinAvailability } from '../pages/recountSelection';
 
 export interface RecountEmptyStateProps {
@@ -32,27 +32,17 @@ export function RecountEmptyState({
   if (availability === 'no_bins_configured') {
     return (
       <Box sx={{ mb: 2 }}>
-        <Alert severity="info" sx={{ mb: 1 }}>
-          Set up your warehouse bins before creating an inventory count.
-        </Alert>
-        <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', mb: 1.5 }}>
+        <InlineNotice tone="info">Set up your warehouse bins before creating an inventory count.</InlineNotice>
+        <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', my: 1.5 }}>
           Recounts check quantities at physical storage locations — bins,
           shelves, and lanes — not products in the abstract.
         </Typography>
-        <Button
-          variant="contained"
-          onClick={onSetupBinsClick}
-          sx={{ ...WMS_TIER1_ACTION_SX, borderRadius: '6px', fontWeight: 600 }}
-        >
-          Set up bins
-        </Button>
+        <ActionButton tone="primary" size="adaptive" onClick={onSetupBinsClick}>Set up bins</ActionButton>
       </Box>
     );
   }
 
   return (
-    <Alert severity="info" sx={{ mb: 2 }}>
-      No bins currently need reconciliation.
-    </Alert>
+    <InlineNotice tone="info">No bins currently need reconciliation.</InlineNotice>
   );
 }

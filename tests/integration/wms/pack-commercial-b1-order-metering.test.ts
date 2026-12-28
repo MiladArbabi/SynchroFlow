@@ -26,7 +26,6 @@ import crypto from 'crypto';
 import request from 'supertest';
 import db, { withTenant } from '@lasyncro/backend-core/db.js';
 import { getOrRotateOpenUsagePeriod } from 'api-src/api/billing/usagePeriod.service';
-import { confirmPackScan } from 'api-src/services/wms/packScan.service';
 import { unwindCancelledOrder } from 'api-src/services/wms/cancellationUnwind.service';
 import * as wmsAlerts from 'api-src/services/wms/wmsAlerts.service';
 import {
@@ -51,7 +50,12 @@ const CORE_ALLOWANCE = 2000; // @lasyncro/commercial-policy limits.ts (core)
 async function setCommercial(shopId: number, input: { tier: 'starter' | 'core'; used: number }): Promise<number> {
   return withTenant(shopId, async (trx) => {
     const sub = {
-      tier: input.tier, allow_overage: true, billing_provider: 'stripe', stripe_customer_id: 'cus_b1_fixture',
+      // A paid fixture needs explicit standing. The installation starts on a trial.
+      tier: input.tier, status: 'active', trial_ends_at: null,
+      // A paid plan has a confirmed cycle, and only that can carry a charge; Basic has none.
+      current_period_start: input.tier === 'starter' ? null : new Date(Date.now() - 86_400_000),
+      current_period_end: input.tier === 'starter' ? null : new Date(Date.now() + 86_400_000),
+      allow_overage: true, billing_provider: 'stripe', stripe_customer_id: 'cus_b1_fixture',
     };
     const existing = await trx('shop_subscriptions').where({ shop_id: shopId }).first('id');
     if (existing) await trx('shop_subscriptions').where({ shop_id: shopId }).update(sub);
@@ -289,21 +293,41 @@ describe('SF-PACK-COMMERCIAL-B1 — per-order metering at Pack closure', () => {
     });
   });
 
-  it('D — Starter restriction refuses the final scan and rolls back every write of it', async () => {
-    const b = await genericBatch([1]);
+  it('D — PLAN-ACCESS-01 B2: an order started on Core and packed on Basic is recorded once, never refused or charged', async () => {
+    const b = await genericBatch([1], { used: CORE_ALLOWANCE });
     const [o] = b.orders;
-    expect((await openOrder(b, o.orderId)).status).toBe(200);
-    // Starter is Core-gated at the route; the in-service cap is the defensive guard.
     await withTenant(b.shopId, (trx) => trx('shop_subscriptions').where({ shop_id: b.shopId }).update({ tier: 'starter' }));
-    const barcode = await barcodeOf(b);
-    const before = await writes(b);
-    const outcome = await withTenant(b.shopId, (trx) => confirmPackScan(trx, {
-      pickBatchId: b.batchId, lasyncroOrderId: o.orderId, quantityConfirmed: 1, scannedBy: b.packer.userId,
-      shopId: b.shopId, generic: { method: 'product_barcode', scannedValue: barcode },
-      clientEventId: crypto.randomUUID(), packSessionId: packSessions.get(sessionKey(b, o.orderId)),
-    })).then((r) => ({ resolved: r.order_packed }), (e: Error) => ({ rejected: e.message }));
-    expect({ outcome, state: await writes(b) })
-      .toEqual({ outcome: { rejected: 'SHIPPED_ORDER_CAP_REACHED' }, state: before });
+    const packed = await packOrder(b, o.orderId, 1);
+    expect({ status: packed.status, packed: packed.body.order_packed }).toEqual({ status: 201, packed: true });
+    expect((await usageRows(b.shopId)).reduce((sum, row) => sum + Number(row.shipped_orders), 0)).toBe(CORE_ALLOWANCE + 1);
+    expect(await overageEvents(b.shopId)).toEqual([]);
+  });
+
+  it('B5: trial packing records usage above the paid allowance without creating a charge', async () => {
+    const b = await genericBatch([1], { used: CORE_ALLOWANCE });
+    await withTenant(b.shopId, trx => trx('shop_subscriptions').where({ shop_id: b.shopId })
+      .update({ status: 'trialing', trial_ends_at: new Date(Date.now() + 86400000) }));
+    expect((await packOrder(b, b.orders[0].orderId, 1)).body.order_packed).toBe(true);
+    expect(await readUsage(b.shopId, b.usagePeriodId)).toBe(CORE_ALLOWANCE + 1);
+    expect(await overageEvents(b.shopId)).toEqual([]);
+    expect(await overageOutboxCount(b.shopId)).toBe(0);
+  });
+
+  it('B5: an unconfirmed renewal keeps completion rights and records the pack in the next period without charging', async () => {
+    const b = await genericBatch([1], { used: CORE_ALLOWANCE });
+    const end = new Date(Date.now() - 60000);
+    const start = new Date(end.getTime() - 2592000000);
+    await withTenant(b.shopId, async trx => {
+      await trx('shop_subscriptions').where({ shop_id: b.shopId })
+        .update({ status: 'active', current_period_start: start, current_period_end: end });
+      await trx('shop_usage_metrics').where({ id: b.usagePeriodId }).update({ period_starts_at: start });
+    });
+    expect((await packOrder(b, b.orders[0].orderId, 1)).body.order_packed).toBe(true);
+    expect(await usageRows(b.shopId)).toMatchObject([
+      { shipped_orders: CORE_ALLOWANCE, period_ends_at: end },
+      { shipped_orders: 1, period_ends_at: null },
+    ]);
+    expect(await overageEvents(b.shopId)).toEqual([]);
   });
 
   it('E — paid-tier allowance crossing: accurate overage, one durable event and outbox row per over-allowance order', async () => {
@@ -335,6 +359,29 @@ describe('SF-PACK-COMMERCIAL-B1 — per-order metering at Pack closure', () => {
       ],
       distinctKeys: 2,
     });
+  });
+
+  it('D4 R2: a Shopify order above the allowance records the exact plan, cycle and shop it may be charged to', async () => {
+    const b = await genericBatch([1, 1], { used: CORE_ALLOWANCE - 1 });
+    const [atLimit, above] = b.orders;
+    const cycle = await withTenant(b.shopId, async (trx) => {
+      await trx('shop_subscriptions').where({ shop_id: b.shopId }).update({ billing_provider: 'shopify' });
+      return trx('shop_subscriptions').where({ shop_id: b.shopId }).first('current_period_start', 'current_period_end');
+    });
+    const installation = await withTenant(b.shopId, (trx) => trx('shopify_app_installations')
+      .where({ shop_id: b.shopId }).whereNull('uninstalled_at').first('shop_gid'));
+    expect((await packOrder(b, atLimit.orderId, 1)).body.order_packed).toBe(true);
+    expect(await overageEvents(b.shopId)).toEqual([]);
+    expect((await packOrder(b, above.orderId, 1)).body.order_packed).toBe(true);
+    const events = await overageEvents(b.shopId);
+    expect(events).toHaveLength(1);
+    expect(events[0].event_payload).toMatchObject({
+      billing_provider: 'shopify', overage_units: 1, tier: 'core', included_allowance: CORE_ALLOWANCE,
+      lasyncro_order_id: above.orderId, ...(installation?.shop_gid ? { shop_gid: installation.shop_gid } : {}),
+      cycle_ends_at: new Date(cycle.current_period_end).toISOString(),
+    });
+    // Needed to compare the charge with Shopify's cycle at delivery (R7).
+    expect(events[0].event_payload.cycle_starts_at).toBe(new Date(cycle.current_period_start).toISOString());
   });
 
   it('F — a repeated final scan after closure is refused and never meters again', async () => {

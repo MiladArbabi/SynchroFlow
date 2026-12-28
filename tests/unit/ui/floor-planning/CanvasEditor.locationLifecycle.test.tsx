@@ -64,20 +64,20 @@ describe('CanvasEditor selected-location Inspector — location lifecycle (RED c
 
     select(container, 'BIN-01');
     const context = screen.getByRole('region', { name: 'Edit context' });
-    expect(within(context).getByText('Role')).toBeInTheDocument();
+    expect(within(context).getByText(/^(Stock location|Storage)$/)).toBeInTheDocument();
     expect(within(context).getByText('Active')).toBeInTheDocument();
     expect(within(context).getByRole('button', { name: 'Deactivate' })).toBeInTheDocument();
     expect(within(context).getByLabelText('Width')).toBeInTheDocument();
     expect(within(context).getByLabelText('Depth')).toBeInTheDocument();
     expect(within(context).getByLabelText('Position X')).toBeInTheDocument();
     expect(within(context).getByLabelText('Position Y')).toBeInTheDocument();
-    expect(within(context).getByLabelText('Levels')).toBeInTheDocument();
-    expect(within(context).getByText('Orientation')).toBeInTheDocument();
-    expect(within(context).getByText('Parent: ROOT-01')).toBeInTheDocument();
-    expect(within(context).getByTitle('Duplicate zone')).toBeInTheDocument();
-    fireEvent.click(within(context).getByText('Print location label'));
+    expect(within(context).getByLabelText('Number of shelves')).toBeInTheDocument();
+    expect(within(context).queryByText(/ROOT-01/)).not.toBeInTheDocument();
+    expect(within(screen.getByRole('navigation', { name: 'Location path' })).getByText('ROOT-01')).toBeInTheDocument();
+    expect(within(context).getByTitle('Multiply location')).toBeInTheDocument();
+    fireEvent.click(within(context).getByText('Print label'));
     expect(onPrintBarcode).toHaveBeenCalledWith('BIN-01');
-    expect(within(context).getByText('Delete')).toBeInTheDocument();
+    expect(within(context).getByText('Delete location')).toBeInTheDocument();
 
     fireEvent.click(within(context).getByTitle('Close inspector'));
     expect(screen.queryByRole('region', { name: 'Edit context' })).not.toBeInTheDocument();
