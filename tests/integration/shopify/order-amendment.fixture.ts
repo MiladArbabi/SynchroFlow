@@ -55,24 +55,27 @@ export async function seed(quantity = 3, existing?: Fx): Promise<Order> {
   const shopId = fx.shop.shopId;
   const orderId = await seedOrder(shopId, fx.variants[0], quantity);
   return withTenant(shopId, async (trx) => {
-    const root = await trx('warehouse_locations')
-      .where({ shop_id: shopId, parent_location_code: null })
-      .first('location_code');
-    const variantId = fx.variants[0].lasyncro_variant_id;
-    await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
-    await trx('inventory_truth')
-      .insert({
-        shop_id: shopId,
-        lasyncro_variant_id: variantId,
-        location_code: root.location_code,
-        on_hand_quantity: 100,
-        reserved_quantity: 0,
-        committed_quantity: 0,
-        available_quantity: 100,
-        last_evaluated_at: new Date(),
-      })
-      .onConflict(['shop_id', 'lasyncro_variant_id', 'location_code'])
-      .merge({ on_hand_quantity: 100, reserved_quantity: 0, committed_quantity: 0, available_quantity: 100 });
+    // A caller supplying a shop also owns its stock, including empty and counted bins.
+    if (!existing) {
+      const root = await trx('warehouse_locations')
+        .where({ shop_id: shopId, parent_location_code: null })
+        .first('location_code');
+      const variantId = fx.variants[0].lasyncro_variant_id;
+      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+      await trx('inventory_truth')
+        .insert({
+          shop_id: shopId,
+          lasyncro_variant_id: variantId,
+          location_code: root.location_code,
+          on_hand_quantity: 100,
+          reserved_quantity: 0,
+          committed_quantity: 0,
+          available_quantity: 100,
+          last_evaluated_at: new Date(),
+        })
+        .onConflict(['shop_id', 'lasyncro_variant_id', 'location_code'])
+        .merge({ on_hand_quantity: 100, reserved_quantity: 0, committed_quantity: 0, available_quantity: 100 });
+    }
     // seedOrder's ids exceed Number.MAX_SAFE_INTEGER; REST fulfillment and refund payloads carry numbers.
     const externalOrderId = String(numericId());
     await trx('external_order_identity_map').where({ shop_id: shopId, lasyncro_order_id: orderId })
