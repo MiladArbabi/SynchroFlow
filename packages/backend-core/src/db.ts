@@ -39,12 +39,7 @@ function guardTenantQuery(target: Knex, queryBuilder: any) {
     : undefined;
   const originalThen = queryBuilder.then.bind(queryBuilder);
 
-  queryBuilder.then = async function (...args: any[]) {
-    // BYPASS: allow explicitly marked system queries (bootstrap, auth, infra)
-    if (queryBuilder.__skipTenantCheck) {
-      return originalThen(...args);
-    }
-
+  const run = async () => {
     const requestTenant = getTenantContextShopId();
     const markedTenant = queryBuilder.__expectedTenant;
     const expectedTenant = Number(markedTenant ?? requestTenant);
@@ -69,8 +64,19 @@ function guardTenantQuery(target: Knex, queryBuilder: any) {
     return target.transaction(async (trx) => {
       await setTenantContext(trx, expectedTenant);
       queryBuilder.transacting(trx);
-      return originalThen(...args);
+      return originalThen();
     });
+  };
+
+  // The caller's callbacks belong to run(), never to the query inside it.
+  // Otherwise `await` returns before COMMIT, a failed commit looks like success,
+  // and a refused query never settles.
+  queryBuilder.then = function (...args: any[]) {
+    // BYPASS: allow explicitly marked system queries (bootstrap, auth, infra)
+    if (queryBuilder.__skipTenantCheck) {
+      return originalThen(...args);
+    }
+    return run().then(...args);
   };
 
   return queryBuilder;
