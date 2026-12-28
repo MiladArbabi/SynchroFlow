@@ -2,6 +2,19 @@
 import { firstUseStockDestination } from '../../../apps/backend/src/services/alerts/lowStockAlertAction';
 import { resolveStockNextStep, type StockNextStepFacts } from 'api-src/services/inventory/stockNextStep';
 
+// Loading the real alert destination also loads stock supply's persistence dependencies.
+jest.mock('@lasyncro/backend-core/db.js', () => {
+  const unexpectedDatabaseAccess = () => {
+    throw new Error('UNEXPECTED_DATABASE_ACCESS_IN_STOCK_NEXT_STEP_UNIT_TEST');
+  };
+  return {
+    __esModule: true,
+    default: jest.fn(unexpectedDatabaseAccess),
+    systemQuery: jest.fn(unexpectedDatabaseAccess),
+    withTenant: jest.fn(unexpectedDatabaseAccess),
+  };
+});
+
 const facts = (over: Partial<StockNextStepFacts>): StockNextStepFacts => ({
   short: 10, arrived: 0, arrivedPoId: null, onTheWay: 0, onTheWayPoId: null, draft: 0, draftPoId: null, planned: 0, toOrder: 10,
   problemBin: { quantity: 0, unverified: false, taskId: null }, stockRecord: { type: 'count', warning: false },
