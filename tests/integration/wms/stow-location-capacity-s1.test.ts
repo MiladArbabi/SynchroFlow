@@ -46,7 +46,15 @@ async function createShopWithUser(prefix: string, role: 'operator' | 'owner' = '
       })
       .returning('id');
     const id = Number((row as any).id ?? row);
-    await trx('shop_memberships').insert({ shop_id: shopId, user_id: id, role });
+    await trx('shop_memberships').insert({
+      shop_id: shopId,
+      user_id: id,
+      role,
+      seat_selected_at: role === 'operator' ? new Date() : null,
+    });
+    await trx('shop_subscriptions')
+      .insert({ shop_id: shopId, tier: 'growth', allow_overage: true, billing_provider: 'stripe', stripe_customer_id: null })
+      .onConflict('shop_id').merge({ tier: 'growth', allow_overage: true });
     return id;
   });
   return { shopId, operatorId: userId };
