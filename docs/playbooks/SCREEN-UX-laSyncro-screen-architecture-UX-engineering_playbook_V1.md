@@ -90,9 +90,10 @@ Escape elsewhere inside Console
 
 ### Shared visual-system reference
 
-Overview is the PROD CERTIFIED visual reference for shared LaSyncro app/module
-styling. This governs the shared visual language, not screen ownership,
-information architecture, or layout.
+The visual references are named by UX-CONSISTENCY-01
+(`docs/agent_directives/engineering_workflow.md`), which supersedes the Overview
+references below (2026-12-28). Screen ownership and information architecture
+stay with each screen's contract.
 
 The canonical styling contract is:
 `docs/playbooks/modules-ux-playbook.md`
@@ -100,17 +101,6 @@ The canonical styling contract is:
 When normalizing a screen:
 
 - reuse shared components and established design tokens before creating local styling;
-- use the Overview/shared system as the reference for typography, color,
-  surfaces/cards, borders, radii, spacing rhythm, CTA hierarchy,
-  status/severity treatment, interaction states, and light/dark behavior;
-- inspect the canonical shared/Overview implementation before approximating a
-  local variant;
-- do not copy Overview's layout, map dominance, information hierarchy, or
-  screen composition unless the target screen contract independently requires it;
-  this does not prohibit parity where the target screen contract explicitly
-  calls for the same operational-screen composition — there, Overview's
-  certified grammar is the reference (see Reusable operational-screen
-  composition below);
 - specialized workflow reference implementations may govern workflow behavior,
   but they inherit the shared visual system unless an explicit documented
   exception exists.

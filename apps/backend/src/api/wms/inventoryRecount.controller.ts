@@ -34,6 +34,7 @@ import {
   requestFulfillmentReconciliationRecount,
 } from '../../services/wms/fulfillmentReconciliationConflict.service.js';
 import { getReviewLines } from '../../services/wms/inventoryRecount.service.js';
+import { loadUniqueLocationScans } from '../../services/inventory/locationAddress.service.js';
 import { checkShopifyStock } from '../../services/wms/shopifyStockCheck.service.js';
 import { RecountRefusal } from '../../services/wms/recountCorrectionEligibility.service.js';
 
@@ -452,7 +453,12 @@ export const httpGetRecountLines = async (req: Request, res: Response) => {
   try {
     const lines = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
-      return getOperatorLines(trx, shopId, recountTaskId);
+      const found = await getOperatorLines(trx, shopId, recountTaskId);
+      if (!req.user?.phone) return found;
+      // Release D: a phone may not look locations up, so its lines say which
+      // scans confirm the bin. A value two locations share is left out.
+      const scans = await loadUniqueLocationScans(trx, shopId, found.map((line) => line.location_code));
+      return found.map((line) => ({ ...line, location_scans: scans.get(line.location_code) ?? [] }));
     });
 
     return res.status(200).json({ lines });

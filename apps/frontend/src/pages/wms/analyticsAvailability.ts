@@ -20,6 +20,7 @@
 //     bounded retry (D6).
 
 import type { AccessDecision } from '@lasyncro/commercial-policy';
+import type { CarrierCutoff } from './analyticsV1Model';
 import type { LiveCapacity, WmsAnalyticsResponse } from './useWmsAnalytics';
 
 export type AnalyticsDenial =
@@ -95,10 +96,8 @@ export function isLiveCapacityPayload(value: unknown): value is LiveCapacity {
   const p = value.pipeline;
   return (
     ['awaiting_pick', 'picking', 'packing', 'ship_ready', 'shipped'].every((k) => isNumber(p[k])) &&
-    isNumber(value.operators_on_shift) &&
-    isNumber(value.shipped_today) &&
-    isNumber(value.shipped_via_wms) &&
-    isNumber(value.shipped_via_legacy) &&
+    // Null only from a server that says why: the shop's timezone cannot be read.
+    (['operators_on_shift', 'shipped_today', 'shipped_via_wms', 'shipped_via_legacy'] as const).every((k) => isNumber(value[k]) || (value[k] === null && isCutoff(value.carrier_cutoff))) &&
     isNullableString(value.cpt_local) &&
     isNullableNumber(value.hours_to_cpt) &&
     isNullableNumber(value.live_uph) &&
@@ -253,7 +252,14 @@ export type V1FlowStatus = (typeof V1_FLOW_STATUSES)[number];
 export type V1FlowStage = { count: number; oldest_age_s: number | null };
 export type V1Flow = { stages: Record<V1FlowStatus, V1FlowStage> };
 
-export type V1LiveSummary = { shipped_today: number; cpt_local: string | null; hours_to_cpt: number | null; active_operators: number };
+/**
+ * `shipped_today` counts all sales channels, `departed_today` the orders that left from LaSyncro. Null: the shop's day is unknown, or
+ * (departed only) the server does not say. `carrier_cutoff` is left out by an older server.
+ */
+export type V1LiveSummary = { shipped_today: number | null; departed_today: number | null; cpt_local: string | null; hours_to_cpt: number | null; carrier_cutoff?: CarrierCutoff; active_operators: number };
+
+const CUTOFF_STATES = ['unset', 'upcoming', 'passed', 'unknown'];
+const isCutoff = (value: unknown): value is CarrierCutoff => isObject(value) && CUTOFF_STATES.includes(value.state as string) && isNullableString(value.local_time) && isNullableNumber(value.minutes_left);
 
 export type V1HistoricalBlocks = {
   pace: AnalyticsAvailability<{ window: V1Window; pace: V1Pace }>;
@@ -414,7 +420,7 @@ export function resolveV1LiveBlocks(q: AnalyticsQuerySnapshot): V1LiveBlocks {
 
   const data = q.data;
   if (
-    !isObject(data) || !isCount(data.shipped_today) || !isCount(data.active_operators) ||
+    !isObject(data) || !(isCount(data.shipped_today) || (data.shipped_today === null && isCutoff(data.carrier_cutoff))) || !isCount(data.active_operators) ||
     !isNullableString(data.cpt_local) || !isNullableNumber(data.hours_to_cpt)
   ) {
     return { flow: UNAVAILABLE, summary: UNAVAILABLE };
@@ -422,7 +428,9 @@ export function resolveV1LiveBlocks(q: AnalyticsQuerySnapshot): V1LiveBlocks {
 
   const updatedAt = q.dataUpdatedAt;
   const summary: V1LiveSummary = {
-    shipped_today: data.shipped_today,
+    shipped_today: data.shipped_today as number | null,
+    departed_today: isCount(data.shipped_via_wms) ? data.shipped_via_wms : null,
+    ...(isCutoff(data.carrier_cutoff) ? { carrier_cutoff: data.carrier_cutoff } : {}),
     cpt_local: data.cpt_local as string | null,
     hours_to_cpt: data.hours_to_cpt as number | null,
     active_operators: data.active_operators,

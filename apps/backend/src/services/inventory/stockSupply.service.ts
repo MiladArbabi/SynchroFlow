@@ -9,6 +9,7 @@ import { requireProblemCenterAccess } from '../permissions/problemCenterAccess.s
 import { RECOUNT_PROTECTED_ZONE_TYPES } from '../wms/inventoryRecount.service.js';
 import { computeVariantPlanning, type DemandVelocity } from '../demand/demandIntelligence.service.js';
 import { RELIABLE_INBOUND_PO_STATUSES } from './purchaseOrderStatusGroups.js';
+import { readUncountedItems } from './openingCountState.js';
 import { resolveStockNextStep, type StockNextStep, type StockRecordStep } from './stockNextStep.js';
 
 /**
@@ -40,6 +41,8 @@ export type StockDelivery = {
 
 export type StockSupply = {
   available: number;
+  /** The opening count has not reached this item: `available` and `short` are not known yet. */
+  uncounted?: true;
   belowZero: Array<{ locationCode: string; quantity: number }>;
   needed: number;
   short: number;
@@ -215,7 +218,7 @@ async function readProblemBin(trx: Knex.Transaction, shopId: number, variantIds:
 
 /** The count to open, or whether this item has recorded stock that can be counted. */
 async function readStockRecords(
-  trx: Knex.Transaction, shopId: number, variantIds: string[], viewer: StockViewer, belowZero: Set<string>,
+  trx: Knex.Transaction, shopId: number, variantIds: string[], viewer: StockViewer, belowZero: Set<string>, uncounted: Set<string>,
 ): Promise<Map<string, StockRecordStep>> {
   const steps = new Map<string, StockRecordStep>();
   const counts = await openCounts(trx, shopId, variantIds)
@@ -249,9 +252,9 @@ async function readStockRecords(
   for (const { variant_id } of countable) {
     if (!steps.has(variant_id)) steps.set(variant_id, { type: 'count', warning: belowZero.has(variant_id) });
   }
-  // Nothing recorded: a found item is counted in the bin the merchant names.
+  // Nothing recorded: the opening count finds it; afterwards a found item is counted in the bin the merchant names.
   for (const variantId of variantIds) {
-    if (!steps.has(variantId)) steps.set(variantId, { type: 'count_in_bin', warning: false });
+    if (!steps.has(variantId)) steps.set(variantId, { type: uncounted.has(variantId) ? 'opening_count' : 'count_in_bin', warning: false });
   }
   return steps;
 }
@@ -299,8 +302,9 @@ export async function readStockPositions(
     }
   }
   const bins = await readProblemBin(trx, shopId, variantIds);
+  const uncounted = await readUncountedItems(trx, shopId, variantIds);
   const records = await readStockRecords(trx, shopId, variantIds, viewer,
-    new Set(negatives.map((n: { variant_id: string }) => n.variant_id)));
+    new Set(negatives.map((n: { variant_id: string }) => n.variant_id)), uncounted);
 
   const planning = viewer.canForecast ? input.planning ?? await computeVariantPlanning(trx, shopId, variantIds) : [];
   const forecasts = new Map(planning.map((row) => [row.lasyncro_variant_id, row]));
@@ -336,6 +340,7 @@ export async function readStockPositions(
 
     const supply: StockSupply = {
       available: inStock,
+      ...(uncounted.has(variantId) ? { uncounted: true as const } : {}),
       belowZero: negatives.filter((n: { variant_id: string }) => n.variant_id === variantId)
         .map((n: { location_code: string; on_hand_quantity: number }) => ({ locationCode: n.location_code, quantity: Number(n.on_hand_quantity) })),
       needed: need, short, arrived, onTheWay, toPutAway: bin.toPutAway,
@@ -345,14 +350,14 @@ export async function readStockPositions(
         ...(viewer.canPurchase ? { poId: String(l.po_id), poNumber: l.po_number } : {}),
       })),
       ...(problemBin ? { problemBin } : {}),
-      ...(viewer.canPurchase ? { draft, toOrder } : {}),
+      ...(viewer.canPurchase ? { draft, ...(uncounted.has(variantId) ? {} : { toOrder }) } : {}),
       ...(viewer.canPurchase && viewer.canPlan ? { planned } : {}),
     };
     const nextStep = resolveStockNextStep({
       short, arrived, arrivedPoId: arrivedLines[0] ? String(arrivedLines[0].po_id) : null,
       onTheWay, onTheWayPoId: comingLines[0] ? String(comingLines[0].po_id) : null,
       draft, draftPoId: drafts[0] ? String(drafts[0].po_id) : null, planned, toOrder,
-      problemBin, stockRecord, canPurchase: viewer.canPurchase,
+      uncounted: uncounted.has(variantId), problemBin, stockRecord, canPurchase: viewer.canPurchase,
       ...(!orderId && need === 0 ? { idle: stocked.has(variantId) && inStock <= LOW_STOCK_MAX ? 'low' as const : 'enough' as const } : {}),
       // Inside an order the question is that order, not what to buy ahead.
       ...(!orderId && forecast?.reorder_signal && forecast.suggested_reorder_qty ? {

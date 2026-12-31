@@ -2,24 +2,20 @@
 //
 // Settings → Carriers tab
 // -----------------------
-// Carrier Pickup Time (CPT) + Carrier Integration (WM-38)
+// Dispatch (cutoff, sender address, shipping rules, packaging) beside the carrier connections (WM-38, MAP-05 P6-B)
 
-import { useState, useEffect } from 'react';
-import { Alert, Box, TextField, Typography, Switch, Skeleton, FormControl, Select, MenuItem } from '@mui/material';
+import { useState } from 'react';
+import { Alert, Box, Button, TextField, Typography, Switch, Skeleton, FormControl, Select, MenuItem } from '@mui/material';
 import { Clock, Truck, Eye, EyeOff } from 'lucide-react';
 import { axiosInstance } from 'api/axiosConfig';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../../contexts/ToastContext';
-import { SettingsCard, SectionLabel, SaveButton, SettingsPageWrapper, InlineConfirm } from './ShopSettingsShared';
+import { SettingsCard, SettingsGroup, SectionLabel, SaveButton, InlineConfirm } from './ShopSettingsShared';
 import { useAppTheme } from '../../hooks/useAppTheme';
-import { getShopTimezone } from 'api/shopSettings';
+import { getCarrierCutoff, updateCarrierCutoff, type CarrierCutoffSetting } from 'api/shopSettings';
 import { ShippingRulesSection } from './ShopSettingsShippingRulesSection';
 import { PackagingSection } from './ShopSettingsPackagingSection';
 // ─── TYPES ────────────────────────────────────────────────────
-
-type ShopSettings = {
-  daily_cpt_local: string | null;
-};
 
 type WmsSettings = {
   include_return_label: boolean;
@@ -110,25 +106,25 @@ function useSetWebhookSecret(carrierCode: string) {
   });
 }
 
-function useShopSettings() {
-  return useQuery<ShopSettings>({
-    queryKey: ['shop-settings', 'operational'],
-    queryFn: async () => {
-      const { data } = await axiosInstance.get('/api/v1/modules/cashflow/settings');
-      return data;
-    },
-  });
-}
+const CUTOFF_TITLE = 'Carrier cutoff';
+const CUTOFF_KEY = ['shop-settings', 'carrier-cutoff'];
 
-function usePatchShopSettings() {
+type Refusal = { response?: { status?: number; data?: { error?: string; requiredTier?: string } } };
+const refusedPlan = (error: unknown): string | null => {
+  const { status, data } = (error as Refusal | null)?.response ?? {};
+  if (status !== 403 || data?.error !== 'COMMERCIAL_ACCESS_DENIED') return null;
+  return data.requiredTier ? data.requiredTier[0].toUpperCase() + data.requiredTier.slice(1) : 'a higher plan';
+};
+
+function useSaveCutoff() {
   const queryClient = useQueryClient();
   const { show } = useToast();
-  return useMutation<void, Error, Partial<ShopSettings>>({
-    mutationFn: async (body) => {
-      await axiosInstance.patch('/api/v1/modules/cashflow/settings', body);
-    },
+  return useMutation<void, Error, string | null>({
+    mutationFn: updateCarrierCutoff,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['shop-settings', 'operational'] });
+      queryClient.invalidateQueries({ queryKey: CUTOFF_KEY });
+      // Overview and Analytics show the time left.
+      queryClient.invalidateQueries({ queryKey: ['wms'] });
       show('Settings saved', 'success');
     },
     onError: () => show('Failed to save settings. Please try again.', 'error'),
@@ -201,66 +197,54 @@ function useDeleteCarrier() {
   });
 }
 
-// ─── SECTION: CARRIER PICKUP TIME ────────────────────────────
+// ─── SECTION: CARRIER CUTOFF ─────────────────────────────────
 
-function CarrierCutoffSection({ settings, saving, onSave }: {
-  settings: ShopSettings | undefined;
-  saving: boolean;
-  onSave: (v: Partial<ShopSettings>) => void;
-}) {
-  const [cpt, setCpt]     = useState('');
-  const [dirty, setDirty] = useState(false);
-
-  // SRC-05c: the cutoff is stored as a bare wall-clock time and interpreted in
-  // the shop's timezone. Naming that zone here removes the guesswork — the
-  // setting lives on this page, the zone that resolves it lives in Localization.
-  const [shopTz, setShopTz] = useState<string | null>(null);
-
-  useEffect(() => {
-    getShopTimezone()
-      .then((tz) => setShopTz(tz.timezone))
-      .catch(() => setShopTz(null)); // hint is optional — never block the field
-  }, []);
-
-  useEffect(() => {
-    setCpt(settings?.daily_cpt_local ? settings.daily_cpt_local.slice(0, 5) : '');
-    setDirty(false);
-  }, [settings?.daily_cpt_local]);
+function CarrierCutoffSection() {
+  const query = useQuery<CarrierCutoffSetting>({ queryKey: CUTOFF_KEY, queryFn: getCarrierCutoff, retry: false });
+  const saved = query.data?.daily_cpt_local ?? '';
+  const plan = refusedPlan(query.error);
+  const status = plan ? `Included from ${plan}` : query.data ? (saved ? `${saved} shop time` : 'Not set') : query.isError ? 'Not available' : undefined;
 
   return (
     <SettingsCard
       icon={<Clock size={16} />}
-      title="Carrier Pickup Time"
-      description="The daily cutoff time when your carrier collects. Drives the Zone 1 countdown and required UPH in Warehouse Analytics."
+      title={CUTOFF_TITLE}
+      status={status}
+      description="The one time each day by which parcels must be ready for your carrier. Warehouse Analytics, the floor display and, on Growth, Overview show the time left."
     >
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-        <Box>
-          <SectionLabel>Cutoff time (shop local time)</SectionLabel>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-            <TextField
-              type="time" size="small" value={cpt}
-              onChange={(e) => { setCpt(e.target.value); setDirty(true); }}
-              inputProps={{ style: { fontSize: 13 } }}
-              sx={{ width: 140 }}
-            />
-            {cpt && (
-              <Box onClick={() => { setCpt(''); setDirty(true); }}
-                sx={{ fontSize: 12, color: 'var(--ink-3)', cursor: 'pointer', '&:hover': { color: 'var(--ink)' } }}>
-                <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>Clear</Typography>
-              </Box>
-            )}
-          </Box>
-          <Typography sx={{ fontSize: 11, color: 'var(--ink-4)', mt: 0.5 }}>
-            e.g. 16:00 for a 4pm carrier collection. Leave blank to hide CPT countdown.
-            {shopTz && ` Interpreted in ${shopTz} — change it in Settings › Localization.`}
-          </Typography>
-        </Box>
-        <SaveButton
-          dirty={dirty} saving={saving}
-          onSave={() => onSave({ daily_cpt_local: cpt || null })}
-        />
-      </Box>
+      {plan ? <Typography sx={{ fontSize: 13, color: 'var(--ink-2)' }}>Included from {plan}.</Typography>
+        : query.data ? <CutoffForm key={saved} saved={saved} timezone={query.data.timezone} />
+        : query.isError ? (
+          <Alert severity="error" sx={{ fontSize: 13 }} action={<Button size="small" color="inherit" onClick={() => void query.refetch()} sx={{ textTransform: 'none' }}>Try again</Button>}>
+            The cutoff could not be loaded.
+          </Alert>
+        ) : <Skeleton height={60} sx={{ borderRadius: '6px' }} />}
     </SettingsCard>
+  );
+}
+
+function CutoffForm({ saved, timezone }: { saved: string; timezone: string | null }) {
+  const [time, setTime] = useState(saved);
+  const { mutate: save, isPending: saving } = useSaveCutoff();
+  return (
+    <Box>
+      <SectionLabel>Daily cutoff (shop time)</SectionLabel>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+        <TextField
+          type="time" size="small" value={time}
+          onChange={(e) => setTime(e.target.value)}
+          inputProps={{ 'aria-label': 'Daily cutoff, shop time', style: { fontSize: 13 } }}
+          sx={{ width: 140 }}
+        />
+        {time && <Button size="small" aria-label="Clear cutoff" onClick={() => setTime('')} sx={{ fontSize: 12, textTransform: 'none', color: 'var(--ink-2)' }}>Clear</Button>}
+      </Box>
+      <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', mt: 0.75 }}>
+        {/* A bare wall-clock time: the shop's timezone gives it its meaning (SRC-05c). */}
+        {timezone ? `In ${timezone}. Change the timezone in Settings › Localization.` : 'Set your timezone in Settings › Localization, or the time left cannot be shown.'}
+        {' '}Leave it empty if you have no fixed cutoff. Orders are not assigned to a pickup.
+      </Typography>
+      <SaveButton dirty={time !== saved} saving={saving} onSave={() => save(time || null)} />
+    </Box>
   );
 }
 
@@ -467,6 +451,8 @@ function SenderAddressSection() {
     <SettingsCard
       icon={<Truck size={16} />}
       title="Sender address"
+      attentionLabel={senderBlocksLabels ? 'Labels blocked' : undefined}
+      status={isLoading ? undefined : addresses.some(a => a.is_default) ? 'Default set' : addresses.length > 0 ? 'No default' : 'Not set'}
       description="Where your labels ship from. Shippo and Sendcloud labels use your default sender address."
     >
       {senderBlocksLabels && (
@@ -758,6 +744,7 @@ function SingleCarrierCard({ carrier }: { carrier: CarrierDef }) {
     <SettingsCard
       icon={<Truck size={16} />}
       title={carrier.label}
+      status={isLoading ? undefined : !data ? 'Not available' : connected ? 'Connected' : 'Not connected'}
       // SF-SHIP-S6: three distinct facts, never conflated — whether the account
       // can be connected, whether SynchroFlow can buy labels at all
       // (label_purchasing_enabled, the server's 027 switch), and whether this
@@ -901,17 +888,17 @@ function SingleCarrierCard({ carrier }: { carrier: CarrierDef }) {
 function CarrierIntegrationSection() {
   const { data, isLoading } = useCarrierSettings();
   return (
-    <>
-      {!isLoading && data?.label_purchasing_enabled !== true && (
+    <SettingsGroup title="Carrier connections" description="Your own accounts with carriers and shipping providers."
+      notice={!isLoading && data?.label_purchasing_enabled !== true && (
         // UX-CORRECTION-029 (AC6): carrier configuration stays available; buying labels does not.
-        <Alert severity="info" data-testid="label-purchasing-unavailable" sx={{ mb: 2, fontSize: 13 }}>
+        <Alert severity="info" data-testid="label-purchasing-unavailable" sx={{ fontSize: 13 }}>
           Buying shipping labels in SynchroFlow isn&apos;t available yet — create them in Shopify or your carrier&apos;s tool.
-          Connecting a carrier account below still works, and tracking is unaffected: SynchroFlow follows eligible Sendcloud
+          Connecting a carrier account still works, and tracking is unaffected: SynchroFlow follows eligible Sendcloud
           and Shippo shipments whatever tool bought the label.
         </Alert>
-      )}
+      )}>
       {CARRIERS.map(carrier => <SingleCarrierCard key={carrier.code} carrier={carrier} />)}
-    </>
+    </SettingsGroup>
   );
 }
 
@@ -1070,16 +1057,17 @@ function WebhookIntegrationSection({
 
 // ─── PAGE ─────────────────────────────────────────────────────
 export default function ShopSettingsCarriersPage() {
-  const { data: settings } = useShopSettings();
-  const { mutate: patch, isPending: saving } = usePatchShopSettings();
-
   return (
-    <SettingsPageWrapper>
-      <CarrierCutoffSection settings={settings} saving={saving} onSave={patch} />
-      <SenderAddressSection />
+    // Two equal columns that fill the window without scrolling the page; below that width one column that scrolls.
+    <Box sx={{ bgcolor: 'var(--bg)', boxSizing: 'border-box', minHeight: '100%', height: { lg: '100%' }, p: { xs: 1.5, sm: 2.5 }, display: 'grid', gap: 2.5, alignContent: 'start',
+      gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' }, gridTemplateRows: { lg: 'minmax(0, 1fr)' } }}>
+      <SettingsGroup title="Dispatch" description="When and how parcels leave your warehouse." defaultOpen={CUTOFF_TITLE}>
+        <CarrierCutoffSection />
+        <SenderAddressSection />
+        <ShippingRulesSection />
+        <PackagingSection />
+      </SettingsGroup>
       <CarrierIntegrationSection />
-      <ShippingRulesSection />
-      <PackagingSection />
-    </SettingsPageWrapper>
+    </Box>
   );
 }

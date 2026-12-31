@@ -13,7 +13,7 @@
 
 SideNav owns primary modules and main screens. ModularTabBar owns subordinate screens only. A screen must not repeat the same hierarchy in both controls. Navigation labels, page headings, breadcrumbs and canonical URLs must describe the same screen. Retain backward-compatible redirects and deep links when changing a landing screen. In FT2, Orders contains Order Flow (`/orders/flow`, default) and Outbound (`/orders/outbound`); the former Orders Overview entry is retired. FT1 routing remains governed by its existing lifecycle branch.
 
-**FT2 navigation audit, Attempt 2K correction:** Inventory is Stock (`/inventory`) and Items (`/inventory/items`); Purchasing is Purchase orders (`/suppliers-portal`) and Suppliers (`/suppliers-portal/suppliers`), the same on every plan (INV-04B, 2026-12-27). Intelligence, Data Quality, Replenishment, Demand and Sourcing are retired; `legacyStockAddress.tsx` redirects their addresses and nothing else may name them. Their functions live in Stock (Totals, Export, Reorder soon, Filter, Sort), the item panel (forecast, Suppliers), Purchase orders (Planned) and Suppliers (Preferred for). Words: Order, Add to plan, Planned, minimum, About N days left, Reorder soon, First choice/Backup, Below zero, No recent sales. Stock uses server totals, search and at most 50 rows per page. Available means positive release capacity in active pick bins and at the warehouse root, including received units awaiting stow. Low requires recorded stock and known availability of 3 or fewer. The status line follows release eligibility (`releasableOrder`, the rules batch release uses): `Ready to release` only when stock covers every waiting order and all can be released, `Stock available` when something else holds one back, `Waiting for stock` only when the item is short. The item panel follows the 44px touch rule below. In the Order Pool, headings and rows share one column template at every width. See MOBILE-UX-01 in the product design principles. Warehouse, Returns and Purchasing keep their registered SideNav main-screen children and existing route capability gates. Matching horizontal module bars are removed where SideNav already owns those screens. Warehouse execution focus still governs the AppLayout shell. Legacy URLs continue through their existing routes and redirects. A future ModularTabBar belongs only to a screen's genuinely subordinate views, with labels and breadcrumbs consistent with its owning SideNav screen.
+**FT2 navigation audit, Attempt 2K correction:** Inventory is Stock (`/inventory`) and Items (`/inventory/items`); Purchasing is Purchase orders (`/suppliers-portal`) and Suppliers (`/suppliers-portal/suppliers`), the same on every plan (INV-04B, 2026-12-27). Intelligence, Data Quality, Replenishment, Demand and Sourcing are retired; `legacyStockAddress.tsx` redirects their addresses and nothing else may name them. Their functions live in Stock ("Inventory state", Reorder soon, sortable headings; the Totals, Export, Filter and Sort controls were retired 2026-12-31), the item panel (forecast, Suppliers), Purchase orders (Planned) and Suppliers (Preferred for). Words: Order, Add to plan, Planned, minimum, About N days left, Reorder soon, First choice/Backup, Below zero, No recent sales. Stock uses server totals, search and at most 50 rows per page. Available means positive release capacity in active pick bins and at the warehouse root, including received units awaiting stow. Low requires recorded stock and known availability of 3 or fewer. The status line follows release eligibility (`releasableOrder`, the rules batch release uses): `Ready to release` only when stock covers every waiting order and all can be released, `Stock available` when something else holds one back, `Waiting for stock` only when the item is short. The item panel follows the 44px touch rule below. In the Order Pool, headings and rows share one column template at every width. See MOBILE-UX-01 in the product design principles. Warehouse, Returns and Purchasing keep their registered SideNav main-screen children and existing route capability gates. Matching horizontal module bars are removed where SideNav already owns those screens. Warehouse execution focus still governs the AppLayout shell. Legacy URLs continue through their existing routes and redirects. A future ModularTabBar belongs only to a screen's genuinely subordinate views, with labels and breadcrumbs consistent with its owning SideNav screen.
 
 **Operator Warehouse exception:** The operator AppLayout intentionally mounts no SideNav. Its Warehouse route choices remain in the WMS page and remain subject to the existing role, commercial and Problem Center grant filters. That bar is hidden during execution focus. Owner/admin Warehouse navigation remains SideNav-only; their WMS page has no duplicate bar.
 
@@ -60,13 +60,11 @@ This means new and transformed screens should inherit the established system for
 Prefer shared components and existing canonical implementations over local
 approximations.
 
-Overview is a **visual-system reference, not a layout template to copy blindly**.
-It is not copied across unrelated archetypes: a domain screen must still follow
-its own screen-architecture contract for purpose, ownership, information
-hierarchy, spatial mode and viewport composition. When another screen solves the
-same UX problem and its approved architecture calls for the same operational
-composition, Overview's certified composition and interaction grammar is the
-reference (see Operational Screen Ecosystem Pattern — Overview → Orders).
+Page gutters, card radius, title and density values are owned by UX-CONSISTENCY-01; an older value elsewhere in this playbook is superseded.
+The visual references are named by UX-CONSISTENCY-01
+(`docs/agent_directives/engineering_workflow.md`), which supersedes earlier
+Overview, Ops Console, Order Flow and Items presentation references in this
+playbook (2026-12-28). Screen architecture stays with each screen's contract.
 
 Specialized reference implementations may still govern workflow-specific
 behavior — for example Receive for operator-session behavior — but they inherit
@@ -284,13 +282,13 @@ For screens with a certified operational workspace:
 
 Do not introduce nested scrolling merely to force content into a viewport. Scroll ownership must follow the approved screen architecture.
 
-**Board Layout Exception (2026-08-14, OF-12 / OF-UX-01):** Multi-column operational boards (for example Order Flow's Blocked / Order Pool / Fulfillment lanes) must remain bounded to the available viewport height. The shared board container owns the remaining page height with `flex: 1`, `minHeight: 0`, and overflow containment; each lane may then own independent `overflowY: 'auto'` scrolling. The tallest lane must never increase whole-page height or scroll the other lanes out of view. On narrow Order Flow screens show one lane at a time, starting with Order Pool. Its filters, selection and release scope survive a lane switch. Reflow the order rows and keep the selection and priority controls distinct from inspection. This exception applies only to genuine multi-column board pages, not single-list module pages, which remain governed by the base FT2 Page Scroll Rule above.
+**Board Layout Exception (2026-08-14, OF-12 / OF-UX-01):** Multi-column operational boards (for example Order Flow's Blocked / Order Pool / Fulfillment lanes) must remain bounded to the available viewport height. The shared board container owns the remaining page height with `flex: 1`, `minHeight: 0`, and overflow containment; each lane may then own independent `overflowY: 'auto'` scrolling. The tallest lane must never increase whole-page height or scroll the other lanes out of view. This applies from `lg` only; below it the mobile scroll rule (UX-CONSISTENCY-01, owner-ratified 2026-12-31) replaces the bounded board: the page scrolls and each lane grows with its content. On narrow Order Flow screens show one lane at a time, starting with Order Pool. Its filters, selection and release scope survive a lane switch. Reflow the order rows and keep the selection and priority controls distinct from inspection. This exception applies only to genuine multi-column board pages, not single-list module pages, which remain governed by the base FT2 Page Scroll Rule above.
 
 ### Canonical Operational List Grammar
 
 Normative for operational **list navigators**: lists of records that select a record, open its detail or start work on it (for example Purchase orders, Order Flow pools, the Items ledger and Ops Console lists). It defines shared semantics and interaction grammar, not one fixed implementation. Screen-architecture precedence (§1 Scroll Rule, Board Layout Exception) and §6 Pagination Standards stay authoritative where they apply.
 
-1. **Control hierarchy.** One compact toolbar row above the list: search first (it takes the remaining width), then a `Filters` control, then a `Sort` control. Filters and sort open small menus (radio items, a visible selected state, plus `Clear filters`). Do not stack full-width dropdowns or explanatory labels above a list. Exception: pool and board screens that already use filter pills (§16) keep pills, with search directly below them.
+1. **Control hierarchy.** Search, filters and sort sit above the list, as on the UX-CONSISTENCY-01 reference screens (visible filter chips; compact selects on a phone).
 2. **Row density.** Compact padding (about 8px vertical in navigators, tighter in Ops Console rows), subtle separation (hairline rules or 1px gaps, not cards), 12–14px type. There is no fixed row height: rows size to two short lines. An ordinary record never needs a third line.
 3. **Identity vs metadata.** Line 1 carries the primary identity (who or what the record is). Line 2 carries secondary metadata (reference, quantity). Truncate with an ellipsis, and expose the full identity through `title` or an equivalent that never hides essential state.
 4. **Lifecycle vs execution.** Keep the record's canonical lifecycle status (for example PO Draft / On the way / Arrived / Partially received / Received / Cancelled) separate from execution or assignment state (for example *Not assigned*, *Assigned: name*, *Receiving: name*). Never relabel a lifecycle status with an execution state, and never invent identity: show the projection's name, else its id, else a neutral label.
@@ -305,10 +303,10 @@ Normative for operational **list navigators**: lists of records that select a re
 9. **History discoverability.** Closed or terminal records stay reachable through an always-visible selector (for example `Open (N) · Closed (N)`) that uses the same list viewport. Do not bury them in a collapsible group at the end of the list. A direct link to a closed record switches the view to it, and Back/Forward follow the selection.
    - **View switches are navigation, not filters.** Switching Open/Closed selects that view's last-selected record (if it is still in the view), else its first record, as a history entry. A record from the other view is never shown as the active detail. An empty view shows its empty state.
 10. **Selection vs filtering.** Search, filters and sort never change, unmount or reset the selected record or its in-flight work. If they hide the selected record, keep its detail and offer an explicit reveal action (for example `Show PO-1012`). The reveal applies to filtering only, never to view navigation (rule 9). Safety holds (for example an in-flight claim) take precedence over every list control, including the view switch.
-11. **Scroll ownership.** The route root fills AppLayout's content box (`height: 100%`, flex column), and the workspace takes the remainder (`flex: 1`, `minHeight: 0`). Never use viewport calculations such as `calc(100vh - N)`. The toolbar and view selector never scroll. Only the rows region scrolls (`overflowY: auto`, thin native scrollbar), and the detail body scrolls independently only when its own content exceeds the space. Target zero document-level overflow (§1 Scroll Rule). Below the bounded-workspace breakpoint, fall back to normal page flow. The split-vs-single-pane decision uses the measured workspace width (ResizeObserver), never the viewport, so the sidenav state is accounted for; below the narrow threshold the single visible pane uses natural page flow and is not height-capped (rule 21).
+11. **Scroll ownership.** The route root fills AppLayout's content box (`height: 100%`, flex column), and the workspace takes the remainder (`flex: 1`, `minHeight: 0`). Never use viewport calculations such as `calc(100vh - N)`. The toolbar and view selector never scroll. Only the rows region scrolls (`overflowY: auto`, thin native scrollbar), and the detail body scrolls independently only when its own content exceeds the space. Target zero document-level overflow (§1 Scroll Rule). Below the bounded-workspace breakpoint, fall back to normal page flow (the mobile scroll rule, UX-CONSISTENCY-01). The split-vs-single-pane decision uses the measured workspace width (ResizeObserver), never the viewport, so the sidenav state is accounted for; below the narrow threshold the single visible pane uses natural page flow and is not height-capped (rule 21).
 12. **Overflow and long lists.** Never hide records to avoid scrolling. Bounded navigators scroll. Unbounded lists paginate per §6 (search resets page 1 and wires into the existing sort → visible chain).
 13. **Empty and loading states.** Distinguish *no records yet* (with the create action), *filtered empty* ("No … match these filters" with `Clear filters`), *loading* (skeleton in place of the list) and *error* (an alert with a recovery path). Never show a blank panel.
-14. **Ops Console alignment and reuse.** Reuse in this order: existing shared components and tokens, then Ops Console / Order Flow / Items ledger presentation, then new local styling. Align density and state treatment with Ops Console, but do not clone its card or row anatomy where the domain needs two-line identity or a detail pane.
+14. **Alignment and reuse.** Per UX-CONSISTENCY-01. Do not clone a reference's card or row anatomy where the domain needs two-line identity or a detail pane.
 15. **Accessibility and theme parity.**
     - Rows are native buttons (keyboard activation), menus use radio semantics, and live counts use `role="status"`.
     - Contrast holds in dark and light from shared tokens only, with no mode-specific hardcoded colours.
@@ -467,6 +465,8 @@ so `theme.palette.primary` **is** `--accent`.
 
 ## 2. CTA Hierarchy & Anatomy
 
+> UX-COMPLIANCE-01 (engineering workflow, 2026-12-31) governs where it differs: one primary action per view, and notification or task rows are clickable rows with a chevron, not buttons.
+
 LaSyncro uses a strict two-tier CTA system across all modules.
 
 ### Tier 1 — Primary Action (Filled Accent Pill)
@@ -618,76 +618,9 @@ Does this CTA commit an action or resolve an issue?
 
 ### Canonical Pattern
 
-All paginated lists share one implementation pattern. Default 10 rows, user-selectable 10/25/50/100.
+A paginated list uses the shared `ListPagination` footer and a list search uses `ListSearchField`, both from `@lasyncro/shared/ui` (UX-CONSISTENCY-01). No screen draws its own. Default 10 rows; offer 10/25/50/100 where the list lets the user choose.
 
-Exception: the Warehouse Operations columns hold as many cards as fit and offer no page size (OPS-UX-01, WMS webapp workflow playbook).
-
-```tsx
-// State
-const [page, setPage] = useState(1);
-const [perPage, setPerPage] = useState(10);
-
-// Derived
-const totalPages = Math.ceil(items.length / perPage);
-const paged = items.slice((page - 1) * perPage, page * perPage);
-```
-
-### Footer Structure
-
-```tsx
-{items.length > 0 && (
-  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-    px: 2, py: 1, bgcolor: 'var(--bg)', borderTop: '0.5px solid var(--rule)' }}>
-
-    {/* LEFT: count + page size selector */}
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-      <Typography sx={{ fontSize: 11, color: 'var(--ink-4)' }}>
-        {((page - 1) * perPage) + 1}–{Math.min(page * perPage, items.length)} of {items.length}
-      </Typography>
-      <Box sx={{ display: 'flex', gap: 0.5 }}>
-        {[10, 25, 50, 100].map(n => (
-          <Box key={n} onClick={() => { setPerPage(n); setPage(1); }}
-            sx={{ px: 1, py: 0.25, fontSize: 10, border: '0.5px solid',
-              borderColor: n === perPage ? 'var(--accent)' : 'var(--rule)',
-              borderRadius: '4px',
-              bgcolor: n === perPage ? 'var(--accent-ghost)' : 'var(--surface)',
-              color: n === perPage ? 'var(--accent)' : 'var(--ink-4)',
-              cursor: 'pointer', fontWeight: n === perPage ? 600 : 400 }}>
-            {n}
-          </Box>
-        ))}
-      </Box>
-    </Box>
-
-    {/* RIGHT: prev / page numbers / next — hidden when single page */}
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-      {totalPages > 1 && <Box onClick={() => page > 1 && setPage(p => p - 1)}
-        sx={{ px: 1.5, py: 0.5, borderRadius: '6px',
-          cursor: page > 1 ? 'pointer' : 'not-allowed',
-          border: '0.5px solid var(--rule)', bgcolor: 'var(--surface)',
-          fontSize: 12, color: page > 1 ? 'var(--ink-3)' : 'var(--ink-4)',
-          opacity: page > 1 ? 1 : 0.4 }}>← Prev</Box>}
-      {totalPages > 1 && Array.from({ length: totalPages }, (_, i) => (
-        <Box key={i} onClick={() => setPage(i + 1)}
-          sx={{ px: 1.5, py: 0.5, fontSize: 11, border: '0.5px solid',
-            borderColor: i + 1 === page ? 'var(--accent)' : 'var(--rule)',
-            borderRadius: '6px',
-            bgcolor: i + 1 === page ? 'var(--accent)' : 'var(--surface)',
-            color: i + 1 === page ? 'var(--accent-ink)' : 'var(--ink-3)',
-            cursor: 'pointer', fontWeight: i + 1 === page ? 600 : 400 }}>
-          {i + 1}
-        </Box>
-      ))}
-      {totalPages > 1 && <Box onClick={() => page < totalPages && setPage(p => p + 1)}
-        sx={{ px: 1.5, py: 0.5, borderRadius: '6px',
-          cursor: page < totalPages ? 'pointer' : 'not-allowed',
-          border: '0.5px solid var(--rule)', bgcolor: 'var(--surface)',
-          fontSize: 12, color: page < totalPages ? 'var(--ink-3)' : 'var(--ink-4)',
-          opacity: page < totalPages ? 1 : 0.4 }}>Next →</Box>}
-    </Box>
-  </Box>
-)}
-```
+Exceptions: the Warehouse Operations columns hold as many cards as fit and offer no page size (OPS-UX-01, WMS webapp workflow playbook). A feed that reports only whether more records exist, not a total (member activity), keeps its Previous and Next page buttons. Scan and picker fields are not list search.
 
 ### Column Sorting Pattern
 
@@ -1924,3 +1857,27 @@ Use compact merchant-facing copy and symmetrical responsive layouts.
 Avoid redundant explanatory text and competing floating panels.
 Offer new addressable rack-level assignment for storage locations only.
 Preserve existing valid addressable levels and operational safeguards.
+
+## Inventory state words
+
+Use the MAP-05 [inventory state words](../blueprints/overview-isometric-map-decision-contract.md#inventory-state-words-map-05) wherever a stock state is shown on a map.
+
+## Pulse containers (UX-UNIFICATION-01, 2026-12-31)
+
+Owner-ratified. Supersedes every earlier `PulseCard` and hand-built Pulse instruction in this playbook.
+
+- One implementation: `PulsePanel`, `PulseGroup`, `PulseRow`, `PulseActionRow` and `MetricGrid` from `modules/shared/src/ui`. Reference: Overview "Operations pulse".
+- Consumers: Overview, Outbound "Shipping state", Items "Item state", Stock "Inventory state", Inbound "Receiving health", "Returns Pulse".
+- Not Pulse containers: Floor summary, the Order Flow figures, Supplier performance, map inspectors, Problem Center.
+- Values are neutral and tiles are static (owner correction 2026-12-31, superseding decision D1's tile colours and tile actions). Colour is carried by a row's state glyph only.
+- No hover moves anything: rows and group titles change colour only.
+- Navigation from a Pulse: a group title, or a `PulseActionRow` shown only while there is something to do.
+- Overview rows: "Set shop timezone" (required) and "Set carrier cutoff" (optional). Owners and admins get the control; others read the state.
+- Setup rows: see UX-COMPLIANCE-01. A user who may not open the destination sees the same text without a chevron. Rows lead only to existing screens and do not repeat an Ops Console task.
+- Lists: `ListSearchField`, `ListPagination` and `FilterChipGroup` are the shared search, footer and filters. Chips and search are the same height (32px, 44px on touch). Search takes the width its row leaves and wraps under the chips when narrow (Outbound: beside the period chips).
+- Sorting and filtering follow the Order Pool (UX-COMPLIANCE-01). Sorted: Order Pool, Outbound (entered date, server), Stock (item, stock, next step, server, plan-gated), Items, Inbound purchase orders, Returns by product. Not sorted: Returns by supplier batch (server returns at most 50 rows).
+- Items: "Upload items" beside the title opens the owner/admin cost CSV import; it replaces the "Bulk" menu, which held only that action.
+- Stock has no Filter or Sort menus (owner direction 2026-12-31): view tabs, search and column headings do that work. A filter arriving by link is shown as a removable chip.
+- Stock has no page-level Export (owner direction 2026-12-31); the products report stays in the top bar's Reports menu.
+- Stock follows Outbound's list layout: filters, one card with column headings, rows and footer, and the Pulse beside it. Its shop totals are read with the page and shown in "Inventory state"; the "Totals" disclosure of INV-04B is superseded (owner direction 2026-12-31).
+- Still to be brought into line: dormant, unrouted rails (Order health, the ProductsModuleFT2 inventory rail, Finances and Cash flow modules).

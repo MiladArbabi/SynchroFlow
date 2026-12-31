@@ -21,17 +21,22 @@ import { createPortal } from 'react-dom';
 import { Box, Typography } from '@mui/material';
 import { boundsOfPoints, unionViewportBounds, fitViewport, clampViewportOffset, preserveViewport, zoomViewportAtCenter } from './warehouseViewport.js';
 import {
-  DEFAULT_COMPONENT_FOOTPRINT, floorObjects, projectWarehouseRoot, isoProject as project, hidesMostOf, obstructs, paintOrder, placeCard, placeMapLabels, readableScale,
+  DEFAULT_COMPONENT_FOOTPRINT, mapObjects, projectWarehouseRoot, isoProject as project, hidesMostOf, obstructs, paintOrder, placeCard, placeMapLabels, readableScale,
   ISO_METRE_HEIGHT as LEVEL_H, ISO_TILE_DEPTH as TILE_H, ISO_TILE_WIDTH as TILE_W, RACK_LEVEL_HEIGHT as LEVEL_HEIGHT,
   boxObstacle, labelBlocker, type BoxedObstacle, type MapLabel, type PlacedLabel, type ScreenBox, type ScreenPoint, type Solid,
   isoUnprojectFloor as unprojectFloor,
 } from './warehouseGeometry.js';
 import {
-  ContactShadows, FloorSlab, FocusCorners, LevelRing, NewWorkMotion, RackLevel, RackPosts, RackStockSign, ShelfBin, StationBody, StationMarks, STOCK_NAME, StockBin, UnconfirmedShelf, WORK_HIGHLIGHT, WorkSurface, frontFaces, groundAround, shelfHeight,
+  ContactShadows, FloorSlab, FocusCorners, LevelRing, RackLevel, RackPosts, RackStockSign, ShelfBin, StationBody, StationMarks, STOCK_NAME, StockBin, UnconfirmedShelf, WORK_HIGHLIGHT, WorkSurface, workPulses, frontFaces, groundAround, drawnHeight, shelfHeight,
   polygonPoints as pts, silhouette, structureHeight, structureKind, STATION_ZONES, surfaceHeight, surfacePoints, type DockBay, type StockBay, type StructureKind, type StructureView,
 } from './warehouseStructures.js';
+import { AccessRegionShape, EdgeMotion, type AccessLook } from './AccessSpace.js';
+import { accessAreas, accessRegions, openBorders, uncertainAccess } from '../contracts/access-space.js';
+import { zoneRect } from '../contracts/floor-space.js';
 import { rackLevelHostOf, rackLevelIndex } from '../contracts/rack-levels.js';
 import type { LocationPulse, MapLegendItem, MapStockState, MapWorkState, WarehouseZone, OperationalMapState, OperationalMapPresentation, SyntheticStation, DestinationHighlight, DestinationHighlightTone } from './IsometricCanvas.types.js';
+
+const ACCESS_LOOK = Object.fromEntries(Object.entries(WORK_HIGHLIGHT).map(([state, { color, edge, fill }]) => [state, { color, edge, middle: fill }])) as Record<MapWorkState, AccessLook>;
 
 // ── IsometricZoneView ─────────────────────────────────────────────────────────
 /**
@@ -124,7 +129,7 @@ export function resolveDestinationVisualTreatment(
 }
 
 /** Camera bounds use the same projected corners/heights as the renderer. */
-function projectedGeometryBounds(zones: readonly WarehouseZone[], flipped: boolean) {
+function projectedGeometryBounds(zones: readonly WarehouseZone[], flipped: boolean, isFlat: (zone: WarehouseZone) => boolean) {
   const points: { sx: number; sy: number }[] = [];
   for (const zone of zones) {
     if (zone.position_x == null || zone.position_y == null) continue;
@@ -132,7 +137,7 @@ function projectedGeometryBounds(zones: readonly WarehouseZone[], flipped: boole
     const w = Number(zone.width ?? DEFAULT_COMPONENT_FOOTPRINT.width);
     const d = Number(zone.depth ?? DEFAULT_COMPONENT_FOOTPRINT.depth);
     if (![x, y, w, d].every(Number.isFinite) || w <= 0 || d <= 0) continue;
-    const height = ['warehouse', 'lane', 'shelf'].includes(zone.type) ? 0 : Number(zone.rack_levels ?? 1) * LEVEL_HEIGHT;
+    const height = isFlat(zone) ? 0 : Number(zone.rack_levels ?? 1) * LEVEL_HEIGHT;
     for (const z of [0, Number.isFinite(height) ? height : 0]) {
       for (const [px, py] of [[x, y], [x + w, y], [x + w, y + d], [x, y + d]]) points.push(project(px, py, z, 1, flipped));
     }
@@ -264,7 +269,8 @@ const isAreaZone = (zone: WarehouseZone) => zone.type === 'lane' || zone.type ==
 /** Levels as drawn. A station is one surface, unless its levels are locations of their own. */
 const levelsOf = (zone: WarehouseZone, addressable = false) =>
   !addressable && STATION_ZONES.has(zone.zone_type ?? '') ? 1 : Math.max(1, Math.floor(Number(zone.rack_levels ?? 1)) || 1);
-const kindOf = (zone: WarehouseZone, addressable = false) => structureKind(zone.type, zone.zone_type, levelsOf(zone, addressable));
+/** A shelf whose levels are locations of their own stands on the floor like a rack (P6-6); any other shelf is floor space. */
+const kindOf = (zone: WarehouseZone, addressable = false) => structureKind(addressable && zone.type === 'shelf' ? 'bin' : zone.type, zone.zone_type, levelsOf(zone, addressable));
 /** Space above a target for its name on a small screen, in pixels. */
 const CALLOUT_SPACE = 40;
 
@@ -280,10 +286,10 @@ interface BoxProps {
   isHovered?: boolean;
   /** OV-HOVER-01: restrained dimming of unrelated physical bins. */
   isHoverDimmed?: boolean;
+  /** P6-A: dimmed for a selection, which is all that shows it. */
+  isUnselected?: boolean;
   /** MAP-01: this object hides the active target, so it steps back until the target clears. */
   isObstructing?: boolean;
-  /** Occupancy 0–1 fraction overrides the normal zone fill. */
-  occupancyFraction?: number;
   /** Explicit semantic emphasis used by empty and stock-out overlays. */
   focusTone?: FocusTone;
   /** Operational critical state overlays the physical/analytical fill without replacing it. */
@@ -331,9 +337,15 @@ interface BoxProps {
    */
   isInactive?: boolean;
   /** VS02: what is recorded at each address of this structure, bottom first. Absent: the structure alone, without any claim about stock. */
+  /** The stock layer is off: no cardboard symbol. The shelves and what they are marked with stay. */
+  symbolsHidden?: boolean;
   bays?: readonly StockBay[];
   /** Work here: of the whole object, or of one of its levels. That of a whole rack is on the ground, outside this box. */
-  work?: ReadonlyArray<{ code: string; level?: number; state: MapWorkState; isNew?: boolean }>;
+  /** Boundary of an aisle on the maps that inspect the floor: quiet, or clear while the aisle or something in it is inspected (P5-13). */
+  areaLine?: 'quiet' | 'clear';
+  /** Work of this rack that the map shows on the floor where it cannot be seen (P5-14). */
+  fallback?: MapWorkState;
+  work?: ReadonlyArray<{ code: string; level?: number; state: MapWorkState; isNew?: boolean; pulses?: boolean }>;
   /** Stock recorded on the object itself where no bay can show it: on a station, or on a rack whose levels have codes of their own. */
   ownBin?: { x: number; y: number; z: number; w: number; d: number; height: number };
   /** Stock recorded on a rack: a symbol in its bottom compartment, or a sign on its frame where the levels are addresses. */
@@ -360,10 +372,15 @@ const plainTint = (shade: string) => shade;
 const resolveState = (isCritical: boolean | undefined, state: OperationalMapState | undefined): OperationalMapState | undefined =>
   isCritical || state === 'critical' ? 'critical' : state;
 
+/** P6-A: how far everything unrelated to a selection steps back. It stays solid and recognizable. */
+const UNSELECTED = 0.4;
+/** Mixed, not transparent: where two aisles meet the line is not darker. */
+const QUIET_LINE = 'color-mix(in srgb, var(--map-edge) 28%, var(--map-floor))';
+
 function IsometricBox({
-  code, kind, zoneType, levels, view, isSelected: isChosen, isHovered, isHoverDimmed, isObstructing, isDimmed, dimmedOpacity, isInactive,
-  onClick, occupancyFraction, focusTone, isCritical, operationalState, destinationTone, reduceMotion,
-  addressableLevels, onSelectLevel, onHoverLevel, levelsFocusable, dockBay, dockFlow, bays, ownBin, rackStock, work, inspecting,
+  code, kind, zoneType, levels, view, isSelected: isChosen, isHovered, isHoverDimmed, isUnselected, isObstructing, isDimmed, dimmedOpacity, isInactive,
+  onClick, focusTone, isCritical, operationalState, destinationTone, reduceMotion,
+  symbolsHidden, addressableLevels, onSelectLevel, onHoverLevel, levelsFocusable, dockBay, dockFlow, bays, ownBin, rackStock, work, inspecting, areaLine, fallback,
 }: BoxProps) {
   const isSelected = isChosen && !inspecting;
   const selStroke = 'var(--accent)';
@@ -373,14 +390,6 @@ function IsometricBox({
   const neutralStroke = kind === 'floor' ? 'var(--map-line)' : 'var(--map-edge)';
   const faceStroke = operationalTreatment ? operationalTreatment.stroke : isHovered ? 'var(--ink-2)' : neutralStroke;
 
-  // Occupancy heatmap: empty grey → low green → medium orange → high red.
-  const fillOverride = occupancyFraction != null
-    ? occupancyFraction >= 0.85 ? `rgba(${zoneRGBVar('quarantine')},0.75)`
-    : occupancyFraction >= 0.5  ? `rgba(${zoneRGBVar('pack')},0.65)`
-    : occupancyFraction > 0     ? `rgba(${zoneRGBVar('receive')},0.55)`
-    : 'rgba(100,116,139,0.25)'
-    : null;
-
   // Focus overlays use explicit semantics instead of relying only on dimming.
   const focusFill = focusTone === 'risk'
     ? `rgba(${zoneRGBVar('quarantine')},0.72)`
@@ -389,7 +398,7 @@ function IsometricBox({
       : null;
 
   // The active overlay colours the complete object. Structures stay opaque: the colour is mixed into each shade.
-  const stockFill = focusFill ?? fillOverride;
+  const stockFill = focusFill;
   const stockStrength = stockFill ? Math.min(1, parseFloat(/([\d.]+)\)$/.exec(stockFill)?.[1] ?? '1') * 1.3) : 0;
   const stockColor = stockFill?.replace(/,\s*[\d.]+\)$/, ',1)');
   const stockTint = stockColor ? (shade: string, share: number) => mixInto(stockColor, share * stockStrength, shade) : plainTint;
@@ -397,6 +406,8 @@ function IsometricBox({
     mixInto(mark.color, share * Math.min(1, mark.opacity * 2), shade);
 
   const height = structureHeight(kind, levels);
+  /** Where the object ends as drawn: a rack at its flat top shelf (P6-7). Its top level still answers the pointer above it. */
+  const crown = kind === 'rack' || bays ? shelfHeight(levels - 1) : height;
   const surface = surfacePoints(view, kind, levels, dockBay, bays ? shelfHeight(levels - 1) : undefined);
   const wholeMark: FaceMark | null = destinationTreatment
     ? { color: destinationTreatment.color, opacity: destinationTreatment.sideFillOpacity, width: destinationTreatment.strokeWidth, pulse: destinationTreatment.pulse }
@@ -411,12 +422,13 @@ function IsometricBox({
       {stockFill && <path d={`M${surface.replace(/ /g, 'L')}Z`} fill="var(--map-top)" />}
       <polygon
         data-face="top"
+        data-area-line={areaLine}
         points={surface}
         // The surface answers for the whole object, also where it lies inside an addressable top level.
         onClick={topLevelAddressable ? (event) => { event.stopPropagation(); onClick(); } : undefined}
         fill={stockFill ?? (kind === 'floor' ? 'var(--map-floor)' : kind === 'area' ? 'var(--map-floor-edge)' : wholeMark ? markTint(wholeMark)('var(--map-top)', 30) : 'var(--map-top)')}
-        fillOpacity={kind === 'area' ? 0.38 : undefined}
-        stroke={destinationTreatment ? destinationTreatment.color : isSelected ? selStroke : faceStroke}
+        fillOpacity={kind === 'area' ? (isChosen && inspecting ? 1 : 0.38) : undefined}
+        stroke={destinationTreatment ? destinationTreatment.color : isSelected ? selStroke : areaLine === 'quiet' && !operationalTreatment ? QUIET_LINE : faceStroke}
         strokeWidth={
           destinationTreatment
             ? destinationTreatment.strokeWidth
@@ -449,10 +461,11 @@ function IsometricBox({
     const select = addressable && onSelectLevel ? () => onSelectLevel(addressable.code) : undefined;
     const mark = addressable ? levelMark(addressable) : null;
     const tint = mark ? markTint(mark) : wholeMark ? markTint(wholeMark) : stockTint;
-    const faces = mark || wholeMark ? frontFaces(view, i * LEVEL_HEIGHT, kind === 'rack' ? (i + 1) * LEVEL_HEIGHT : height) : [];
+    const faces = mark || wholeMark ? frontFaces(view, i * LEVEL_HEIGHT, !mark && i === levels - 1 ? crown : kind === 'rack' ? (i + 1) * LEVEL_HEIGHT : height) : [];
     const isTop = i === levels - 1, workHere = work?.find(w => w.level === i + 1);
+    const isOtherLevel = inspecting && !addressable?.selected && workHere?.state !== 'attention' && addressableLevels?.some(l => l.selected);
     return (
-      <g key={i}
+      <g key={i} opacity={isOtherLevel ? UNSELECTED : undefined}
         data-rack-level-code={addressable?.code}
         data-rack-level={addressable ? String(addressable.level) : undefined}
         data-level-selected={addressable?.selected ? 'true' : undefined}
@@ -481,9 +494,9 @@ function IsometricBox({
         {shelved ? <RackLevel view={view} index={i} top={isTop} tint={tint} tagged={addressable != null} />
           : <StationBody view={view} kind={kind} zoneType={zoneType} bay={dockBay} tint={tint} />}
         {shelved && isTop && surfaceFace}
-        {shelved && workHere && <WorkSurface code={workHere.code} state={workHere.state} isNew={workHere.isNew} points={surfacePoints(view, kind, levels, null, shelfHeight(i))} />}
+        {shelved && workHere && <WorkSurface code={workHere.code} state={workHere.state} isNew={workHere.isNew} pulses={workHere.pulses} points={surfacePoints(view, kind, levels, null, shelfHeight(i))} />}
         {(record?.state === 'unknown' || record?.state === 'below') && <UnconfirmedShelf view={view} z={shelfHeight(i)} />}
-        {named && bay?.state === 'stocked' && <ShelfBin code={addressable?.code ?? code} view={view} index={i} />}
+        {!symbolsHidden && named && bay?.state === 'stocked' && <ShelfBin code={addressable?.code ?? code} view={view} index={i} />}
         {rackStock === 'bin' && i === 0 && <ShelfBin code={code} view={view} index={i} />}
         {/* The exact level: filled and outlined in the colour of what makes it matter. */}
         {mark && faces.map((points, fi) => (
@@ -521,7 +534,7 @@ function IsometricBox({
           : isInactive
             ? 0.4
             : isHoverDimmed
-              ? 0.55
+              ? (isUnselected ? UNSELECTED : 0.55)
               : 1
       }
     >
@@ -529,11 +542,14 @@ function IsometricBox({
       {kind === 'floor' && <FloorSlab view={view} />}
       {levelGroups}
       {!shelved && (kind === 'bench' || kind === 'supplies') && surfaceFace}
-      {!shelved && work?.map(w => <WorkSurface key={w.code} code={w.code} state={w.state} isNew={w.isNew} points={surface} />)}
+      {!shelved && work?.map(w => <WorkSurface key={w.code} code={w.code} state={w.state} isNew={w.isNew} pulses={w.pulses} points={surface} />)}
+      {/* The bin stands in the far corner of a bench, behind the equipment. */}
+      {ownBin && kind === 'bench' && <StockBin code={code} view={view} {...ownBin} />}
       {!isFrame && <StationMarks view={view} kind={kind} zoneType={zoneType} bay={dockBay} flow={dockFlow} />}
 
-      {ownBin && <StockBin code={code} view={view} {...ownBin} />}
-      {rackStock === 'sign' && <RackStockSign code={code} view={view} height={height} />}
+      {ownBin && kind !== 'bench' && <StockBin code={code} view={view} {...ownBin} />}
+      {rackStock === 'sign' && <RackStockSign code={code} view={view} height={shelfHeight(levels - 1)} />}
+      {fallback && <polygon data-work-fallback={code} points={surface} fill="none" stroke={WORK_HIGHLIGHT[fallback].color} strokeWidth={1.6} strokeLinejoin="round" style={{ pointerEvents: 'none' }} />}
 
       {operationalTreatment && (
         <polygon
@@ -583,7 +599,7 @@ function IsometricBox({
       {/* Selection highlight */}
       {isSelected && !destinationTreatment && (
         <polygon
-          points={isFrame ? surface : silhouette(view, 0, height)}
+          points={isFrame ? surface : silhouette(view, 0, crown)}
           fill="none"
           stroke={selStroke}
           strokeWidth="2"
@@ -594,7 +610,7 @@ function IsometricBox({
       {/* The outline of a target, of the object under the pointer, or of one that is out of use. */}
       {!isFrame && (destinationTreatment || (!isSelected && ((isHovered && !inspecting) || isInactive))) && (
         <polygon
-          points={silhouette(view, 0, height)}
+          points={silhouette(view, 0, crown)}
           fill="none"
           stroke={destinationTreatment?.color ?? (isHovered ? 'var(--ink-2)' : 'var(--map-post)')}
           strokeWidth={destinationTreatment?.strokeWidth ?? 1.2}
@@ -653,8 +669,10 @@ function StockSymbol({ state }: { state: keyof typeof STOCK_NAME }) {
     </g>
   );
 }
+/** Layers a higher plan adds, named once among the layer controls. Without `onOpen` it is text: this reader cannot change the plan. */
+export interface MapLegendOffer { label: string; plan: string; note: string; onOpen?: () => void }
 /** What the symbols and colours on the map mean, in a corner of the map. It lies over the map, so showing or hiding it moves nothing. */
-function MapLegend({ items, height, labels }: { items: readonly MapLegendItem[]; height: number; labels?: { shown: boolean; onToggle: () => void } }) {
+function MapLegend({ items, height, labels, offer }: { items: readonly MapLegendItem[]; height: number; labels?: { shown: boolean; onToggle: () => void }; offer?: MapLegendOffer }) {
   const [chosen, setShown] = useState(() => { try { const kept = localStorage.getItem(LEGEND_PREFERENCE); return kept === null ? null : kept !== 'off'; } catch { return null; } });
   const shown = chosen ?? (height >= LEGEND_ROOM || !items.some(item => item.onToggle));
   const toggle = () => {
@@ -693,6 +711,16 @@ function MapLegend({ items, height, labels }: { items: readonly MapLegendItem[];
               <Box component="span" aria-hidden="true" sx={{ width: 12, height: 12, flexShrink: 0, borderRadius: '3px', border: '1px solid currentColor', fontSize: 9, lineHeight: '10px', textAlign: 'center' }}>{on ? '✓' : ''}</Box>
             </Box>
           ))}
+          {offer && (
+            <Box {...(offer.onOpen ? { component: 'button' as const, type: 'button' as const, onClick: offer.onOpen } : {})} data-map-offer="" title={offer.note}
+              sx={{ pointerEvents: 'auto', font: 'inherit', fontSize: 11, fontWeight: 500, lineHeight: '15px', minHeight: 24, display: 'flex', alignItems: 'center', gap: 0.75, p: 0, textAlign: 'left',
+                color: 'var(--ink-2)', bgcolor: 'transparent', border: 0, borderRadius: '4px', ...(offer.onOpen ? { cursor: 'pointer', '&:hover': { color: 'var(--ink)' } } : {}),
+                '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '1px' } }}>
+              {symbol('progress', true)}
+              <Box component="span" sx={{ flex: 1 }}>{offer.label}</Box>
+              <Box component="span" sx={{ color: 'var(--accent-text)' }}>{offer.plan}{offer.onOpen && <span aria-hidden="true"> →</span>}</Box>
+            </Box>
+          )}
         </Box>
       )}
       {labels && (
@@ -710,6 +738,29 @@ function MapLegend({ items, height, labels }: { items: readonly MapLegendItem[];
           '&:hover': { color: 'var(--ink)' }, '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '2px' } }}>
         {layers.length ? null : 'Legend '}<span aria-hidden="true">{shown ? '▾' : '▴'}</span>
       </Box>}
+    </Box>
+  );
+}
+
+/** One row beside the zoom controls, wrapping only where the map is narrow. Only its layer switches take clicks. */
+function TopMapLegend({ items }: { items: readonly MapLegendItem[] }) {
+  return (
+    <Box component="ul" data-map-legend="" aria-label="Map legend" sx={{ position: 'absolute', top: { xs: 52, sm: 12 }, left: 12, zIndex: 1, pointerEvents: 'none',
+      maxWidth: { xs: 'calc(100% - 24px)', sm: 'calc(100% - 200px)' }, display: 'flex', flexWrap: 'wrap', columnGap: 1.25, listStyle: 'none', m: 0, px: 1, py: 0.5,
+      bgcolor: 'var(--bg)', border: '1px solid var(--rule)', borderRadius: '6px' }}>
+      {items.map(({ mark, label, shown, onToggle }) => (
+        <Box component="li" key={label} sx={{ fontSize: 11, lineHeight: '18px', color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
+          {/* An entry with a layer switches it. Off it stays, dimmed; an entry without one cannot be turned off. */}
+          <Box {...(onToggle ? { component: 'button' as const, type: 'button' as const, onClick: onToggle, 'aria-pressed': shown === true, title: shown ? `Hide: ${label}` : `Show: ${label}` } : {})}
+            sx={{ display: 'flex', alignItems: 'center', gap: 0.5, ...(onToggle ? { pointerEvents: 'auto', font: 'inherit', color: 'inherit', bgcolor: 'transparent', border: 0, p: 0,
+              minHeight: { xs: 32, sm: 24 }, borderRadius: '4px', cursor: 'pointer', opacity: shown ? 1 : 0.55, '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '1px' } } : {}) }}>
+            <svg width={18} height={14} viewBox="0 0 18 14" aria-hidden="true" style={{ flexShrink: 0 }}>
+              {mark in STOCK_NAME ? <StockSymbol state={mark as keyof typeof STOCK_NAME} /> : <WorkSymbol state={mark as MapWorkState} />}
+            </svg>
+            {label}
+          </Box>
+        </Box>
+      ))}
     </Box>
   );
 }
@@ -803,10 +854,18 @@ export interface IsometricCanvasProps {
   stockByLocation?: Readonly<Record<string, MapStockState>>;
   /** What each exact address needs, levels included. It takes the place of the problem count and outline of the location. */
   workStateByLocation?: Readonly<Record<string, MapWorkState>>;
-  /** Addresses whose work has just arisen: their mark pulses briefly. The caller decides what is new, and drops it again. */
+  /** Overview only (P5-15): the edge of waiting work and of problems pulses. Everywhere else work keeps its colours and is still. */
+  livePulses?: boolean;
+  /** With `livePulses`, addresses whose work has just arisen: their mark pulses briefly. The caller decides what is new, and drops it again. */
   newWorkCodes?: ReadonlySet<string>;
   /** What the colours on this map mean. The reader can hide it; the choice is kept for every map. */
   legend?: readonly MapLegendItem[];
+  /** One line among the layer controls naming what a higher plan adds to this map. */
+  legendOffer?: MapLegendOffer;
+  /** 'top' is a row of explanations at the upper left, clear of the zoom controls. The host then owns the layer controls. */
+  legendPlacement?: 'top';
+  /** Given, the host decides whether names show and offers that control itself. */
+  labelsShown?: boolean;
   /** Leaves recorded stock out of the drawing. Names keep the places they have with it, so hiding stock moves nothing. */
   hideStock?: boolean;
   /** UX-C14/C15 — activate a pinned-card product match (exact variant). */
@@ -860,25 +919,8 @@ export interface IsometricCanvasProps {
   focusTone?: FocusTone;
   /** Opt-in contrast for non-focused bins; default preserves existing rendering. */
   focusDimOpacity?: number;
-  occupancy?: Record<string, { on_hand_quantity: number }>;
-  /**
-   * Optional occupancy knowledge. Absent: historic behaviour — once
-   * `occupancy` is supplied, a location missing from it paints the empty tier.
-   * Present: only listed location_codes may paint the empty tier when their
-   * occupancy entry is missing or zero; an unlisted code with no entry keeps
-   * the base (no-occupancy) fill, because missing data is not confirmed zero.
-   */
-  knownOccupancyLocationCodes?: ReadonlySet<string>;
-  /**
-   * OVERVIEW-LIVE-MAP-01 Slice D.1: 'neutral' suppresses the occupancy-driven
-   * strong base-fill override (the red/orange/green heatmap in IsometricBox)
-   * so operational state (Slice C) owns the strong semantic colour channel
-   * instead of competing with it. Topology and the `occupancy` data itself
-   * are unaffected — a caller may still read `occupancy` for its own use
-   * (e.g. an "on hand" hover row) while opting the fill out. Absent or
-   * 'heatmap' preserves every existing caller's rendering exactly.
-   */
-  occupancyPresentation?: 'heatmap' | 'neutral';
+  /** No effect: the map no longer colours locations by quantity (MAP-05 R5). Accepted until its callers stop passing it. */
+  occupancyPresentation?: 'neutral';
   /**
    * OVERVIEW-LIVE-MAP-01 Slice C: explicit operational state per physical
    * location_code, resolved entirely by the caller (Overview owns the
@@ -980,7 +1022,7 @@ export interface IsometricCanvasProps {
   unlocatedProblemTaskTotal?: number;
   /**
    * OV-129c: show the live-marker key (stow / pick / pack glyphs with words).
-   * Deliberately separate from `showLegend`, which controls the occupancy
+   * Deliberately separate from `showLegend`, which controls the
    * COLOR-SCALE legend and is false on Overview. A glyph at 6px can remind a
    * user of a label they already learned; it cannot teach one. Without this
    * key the badges are unexplained integers.
@@ -1010,14 +1052,13 @@ export interface IsometricCanvasProps {
   onUnplacedZonesClick?: () => void;
   /**
    * FP-LEGEND1: which color-scale legend to render in the top-right slot
-   * (replaces the old static FACES legend). 'occupancy' shows the 4-tier
-   * heatmap scale matching fillOverride's thresholds; 'stockout'/'empty'
+   * (replaces the old static FACES legend). 'stockout'/'empty'
    * show their single focusFill color; 'none' or omitted renders no legend.
    * Colors are pulled from the same rgba(var(--zone-x,...)) strings used
    * in IsometricBox's actual paint logic so this can't drift from the
    * real render.
    */
-  overlay?: 'occupancy' | 'stockout' | 'empty' | 'none';
+  overlay?: 'stockout' | 'empty' | 'none';
   /**
   * FP-SUMMARY1: headline counts rendered top-left, above the
   * unplaced-zones badge (FP-NULL1) if both are present. Replaces the
@@ -1038,6 +1079,11 @@ export interface IsometricCanvasProps {
    * button (its previous home) was removed.
    */
   onRefresh?: () => void;
+  /**
+   * UX-COMPLIANCE-02: where given, the camera controls are drawn there (a host toolbar) instead of over the map.
+   * Hosts pass it below `lg`, where 44px buttons would cover bins.
+   */
+  cameraHost?: HTMLElement | null;
 }
 export function IsometricCanvas(props: IsometricCanvasProps) {
   const {
@@ -1053,7 +1099,11 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
     hideStock,
     workStateByLocation,
     newWorkCodes,
+    livePulses = false,
     legend,
+    legendOffer,
+    legendPlacement,
+    labelsShown: hostLabelsShown,
     onInspectProduct,
     pinnedPulseWidth,
     onPinnedClose,
@@ -1070,9 +1120,6 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
     searchMatchCodes,
     focusTone,
     focusDimOpacity = 0.25,
-    occupancy,
-    knownOccupancyLocationCodes,
-    occupancyPresentation,
     operationalStateByLocation,
     destinationHighlight,
     operationalStateByStation,
@@ -1091,6 +1138,7 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
     reservedStations,
     showLegend = true,
     showControls = true,
+    cameraHost,
     showWarehouseContext = false,
     onWarehouseContextClick,
     disablePan = false,
@@ -1115,23 +1163,27 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const svgRef = useRef<SVGSVGElement>(null);
   /** Work without a place in the warehouse, shown in the corner. */
-  const stockByLocation = hideStock ? undefined : recordedStock;
+  // `hideStock` removes the stock symbols only: what is recorded still shapes the shelves, their marks and the legend.
+  const stockByLocation = recordedStock;
   // A corner notice with words of its own also stands without a count, for a number that is not known.
   const notices = (stations ?? []).filter(s => s.placement === 'corner' ? s.count > 0 || s.notice : s.notice && s.count > 0)
-    .map(s => ({ ...s, look: s.tone === 'critical' ? 'critical' : s.notice ? 'progress' : 'default', ink: s.tone === 'critical' ? 'var(--critical-ink)' : s.notice ? WORK_HIGHLIGHT.progress.color : 'var(--ink-3)' }));
+    .map(s => ({ ...s, look: s.quiet ? 'default' : s.tone === 'critical' ? 'critical' : s.notice ? 'progress' : 'default', ink: s.quiet ? 'var(--ink-3)' : s.tone === 'critical' ? 'var(--critical-ink)' : s.notice ? WORK_HIGHLIGHT.progress.color : 'var(--ink-3)' }));
   const [zoom, setZoom]         = useState(initialZoom);
   const [offset, setOffset]     = useState(initialOffset);
   const [selected, setSelected] = useState<string | null>(null);
   const [cornerZone, setCornerZone] = useState<HTMLElement | null>(null);
   const detailZone = detailsInCorner ? cornerZone : undefined;
   const [selectedStation, setSelectedStation] = useState<string | null>(null);
-  const [labelsShown, setLabelsShown] = useState(() => { try { return contextualNames && localStorage.getItem(LABELS_PREFERENCE) === 'on'; } catch { return false; } });
+  const [ownLabelsShown, setLabelsShown] = useState(() => { try { return contextualNames && localStorage.getItem(LABELS_PREFERENCE) === 'on'; } catch { return false; } });
+  const labelsShown = hostLabelsShown ?? ownLabelsShown;
   const toggleLabels = () => {
     setLabelsShown(!labelsShown);
     try { localStorage.setItem(LABELS_PREFERENCE, labelsShown ? 'off' : 'on'); } catch { /* the choice lasts for this visit */ }
   };
   const [hovered, setHovered]   = useState<string | null>(null);
   const [hoveredLevel, setHoveredLevel] = useState<string | null>(null);
+  /** The location or exact level that the keyboard is on. A selection has no outline, so this ring is never taken for one. */
+  const [keyboardCode, setKeyboardCode] = useState<string | null>(null);
   const [hoveredStationId, setHoveredStationId] = useState<string | null>(null);
   // OV-HOVER-02: projected anchor of the hovered object in SVG user units.
   // Captured at hover time because the plate is an HTML sibling of the <svg>
@@ -1162,9 +1214,9 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
   zoomRef.current   = zoom;
   offsetRef.current = offset;
   sizeRef.current   = size;
-  const zones = useMemo(() => floorObjects(allZones).map(projectWarehouseRoot), [allZones]);
+  const zones = useMemo(() => mapObjects(allZones).map(projectWarehouseRoot), [allZones]);
   // MI-D13: addressable levels come only from persisted child locations.
-  const levelIndex = useMemo(() => rackLevelIndex(allZones), [allZones]);
+  const levelIndex = useMemo(() => rackLevelIndex(allZones.filter(zone => zone.active !== false)), [allZones]);
   const levelsIn = (zone: WarehouseZone) => levelsOf(zone, (levelIndex.get(zone.location_code)?.length ?? 0) > 0);
   const kindIn = (zone: WarehouseZone) => kindOf(zone, (levelIndex.get(zone.location_code)?.length ?? 0) > 0);
   const isInspectableLocation = (code: string): boolean =>
@@ -1178,12 +1230,15 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
   const activeSelectedStation = selectedStationId !== undefined ? selectedStationId : selectedStation;
 
    // Apply zone filter rail selection; if no filter provided, show all positioned zones.
-  const isFrame = (z: WarehouseZone) => z.type === 'warehouse' || z.type === 'lane' || z.type === 'shelf';
-  const positionedZones = useMemo(() => zones.filter(z =>
-    z.position_x != null && z.position_y != null &&
+  const isFrame = (z: WarehouseZone) => z.type === 'warehouse' || z.type === 'lane' || (z.type === 'shelf' && !levelIndex.has(z.location_code));
+  // The whole layout, whatever a filter hides. The camera and the stages beside the floor follow only this (P6-4).
+  const placedZones = useMemo(() => zones.filter(z => z.position_x != null && z.position_y != null), [zones]);
+  // A layer goes by the type of a location, also for a shelf that stands.
+  const positionedZones = useMemo(() => placedZones.filter(z =>
     (filteredCodes == null || filteredCodes.has(z.location_code)) &&
-    (isFrame(z) ? showFloor : showBins)
-  ), [zones, filteredCodes, showFloor, showBins]);
+    (z.type === 'shelf' || isFrame(z) ? showFloor : showBins)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  ), [placedZones, levelIndex, filteredCodes, showFloor, showBins]);
   // Floor areas first, then everything standing on them, back to front. The same order holds in both views.
   const painted = useMemo(() => {
     const areaOrder = { warehouse: 0, lane: 1, shelf: 2 } as Record<string, number>;
@@ -1191,7 +1246,8 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
       ...positionedZones.filter(isFrame).sort((a, b) => areaOrder[a.type] - areaOrder[b.type]),
       ...paintOrder(positionedZones.filter(z => !isFrame(z)), footprintOf),
     ];
-  }, [positionedZones]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [positionedZones, levelIndex]);
 
   const warehouseContextName =
     zones.find(z => z.type === 'warehouse' && z.warehouse_name)?.warehouse_name ?? null;
@@ -1267,7 +1323,7 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
     hovered != null &&
     isInspectableLocation(hovered) &&
     positionedZones.some(
-      z => (z.type === 'bin' || (isAreaZone(z) && inspectableLocationCodes?.has(z.location_code))) && z.location_code === hovered
+      z => (!isFrame(z) || (isAreaZone(z) && inspectableLocationCodes?.has(z.location_code))) && z.location_code === hovered
     )
       ? hovered
       : null;
@@ -1304,7 +1360,7 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
     z => z.type !== 'warehouse' && (z.position_x == null || z.position_y == null)
   ).length;
 
-  // FP-LEGEND1: mirrors IsometricBox's fillOverride/focusFill thresholds
+  // FP-LEGEND1: mirrors IsometricBox's focusFill thresholds
   // exactly — same zoneRGBVar keys, same alpha values — so the legend
   // can never show a color that doesn't match what's actually painted.
     const legendItems = (() => {
@@ -1313,14 +1369,6 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
     }
     if (overlay === 'empty') {
       return [{ label: 'Empty', rgba: 'rgba(100,116,139,0.55)' }];
-    }
-    if (overlay === 'occupancy') {
-      return [
-        { label: 'Empty',        rgba: 'rgba(100,116,139,0.25)' },
-        { label: 'Below 50%',    rgba: `rgba(${zoneRGBVar('receive')},0.55)` },
-        { label: '50–85%',       rgba: `rgba(${zoneRGBVar('pack')},0.65)` },
-        { label: 'Hot · 85%',   rgba: `rgba(${zoneRGBVar('quarantine')},0.75)` },
-      ];
     }
     return null; // 'none' or omitted — no legend
   })();
@@ -1349,9 +1397,9 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
   );
 
   const worldBounds = useMemo(() => {
-    if (positionedZones.length === 0) return null;
+    if (placedZones.length === 0) return null;
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const z of positionedZones) {
+    for (const z of placedZones) {
       const wx = parseFloat(String(z.position_x ?? 0));
       const wy = parseFloat(String(z.position_y ?? 0));
       const ww = parseFloat(String(z.width ?? DEFAULT_COMPONENT_FOOTPRINT.width));
@@ -1362,7 +1410,7 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
       if (wy + wd > maxY) maxY = wy + wd;
     }
     return { minX, maxX, minY, maxY };
-  }, [positionedZones]);
+  }, [placedZones]);
 
   /**
    * OV-13 — apron geometry, resolved once and shared by the renderer and by
@@ -1436,8 +1484,9 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
         };
       });
   };
+  const nothingShown = positionedZones.length === 0;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const stationPlacements = useMemo(() => placeStations(stations), [stations, worldBounds, flipped]);
+  const stationPlacements = useMemo(() => nothingShown ? [] : placeStations(stations), [stations, worldBounds, flipped, nothingShown]);
 
   // Apron height and visibility track the counts, so the fit must react to
   // count changes exactly as it reacts to layout changes.
@@ -1450,8 +1499,8 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
   // Signature of what's drawn — refit only when the layout actually changes,
   // never on every render (so manual pan/zoom survives between changes).
   // World-space bounding box — used to anchor synthetic apron stations.
-  const zoneSig = positionedZones
-    .map(z => `${z.location_code}:${z.position_x},${z.position_y},${z.width},${z.depth},${z.rack_levels ?? ''}`)
+  const zoneSig = placedZones
+    .map(z => `${z.location_code}:${z.position_x},${z.position_y},${z.width},${z.depth},${z.rack_levels ?? ''}${isFrame(z) ? '' : ',stands'}`)
     .join('|');
 
   const rootViewportSignature = zones.filter(z => z.type === 'warehouse')
@@ -1464,13 +1513,13 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
       && Number(root.width) > 0 && Number(root.depth) > 0) {
       // The authoritative root owns the footprint. Preserve vertical bounds
       // for physical objects inside it without letting legacy outliers set scale.
-      const contained = positionedZones.filter(z => z.type !== 'warehouse' && z.position_x != null && z.position_y != null
+      const contained = placedZones.filter(z => z.type !== 'warehouse' && z.position_x != null && z.position_y != null
         && Number(z.position_x) >= Number(root.position_x) && Number(z.position_y) >= Number(root.position_y)
         && Number(z.position_x) + Number(z.width ?? DEFAULT_COMPONENT_FOOTPRINT.width) <= Number(root.position_x) + Number(root.width)
         && Number(z.position_y) + Number(z.depth ?? DEFAULT_COMPONENT_FOOTPRINT.depth) <= Number(root.position_y) + Number(root.depth));
-      return projectedGeometryBounds([root, ...contained], flipped);
+      return projectedGeometryBounds([root, ...contained], flipped, isFrame);
     }
-    return projectedGeometryBounds(positionedZones, flipped)
+    return projectedGeometryBounds(placedZones, flipped, isFrame)
       ?? boundsOfPoints([[0, 0], [20, 0], [20, 15], [0, 15]].map(([x, y]) => project(x, y, 0, 1, flipped)));
     // Signatures deliberately exclude occupancy and other operational overlays.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1495,7 +1544,7 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const reservedBounds = useMemo(() => boundsOfStations(placeStations(reservedStations)), [reservedSig, rootViewportSignature, zoneSig, flipped]);
   const navigationBounds = useMemo(() => unionViewportBounds(physicalViewportBounds,
-    projectedGeometryBounds(positionedZones, flipped), stationViewportBounds),
+    projectedGeometryBounds(placedZones, flipped, isFrame), stationViewportBounds),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [physicalViewportBounds, zoneSig, flipped, stationViewportBounds]);
   bboxRef.current = navigationBounds;
@@ -1506,7 +1555,7 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
   const destinationBounds = useMemo(() => {
     if (!destinationCode) return null;
     const shown = [destinationCode, rackLevelHostOf(destinationCode, levelIndex)];
-    return projectedGeometryBounds(positionedZones.filter(z => shown.includes(z.location_code)), flipped);
+    return projectedGeometryBounds(placedZones.filter(z => shown.includes(z.location_code)), flipped, isFrame);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [destinationCode, levelIndex, zoneSig, flipped]);
   function fittedViewport(canvas: { w: number; h: number }) {
@@ -1655,8 +1704,8 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
     function onMouseUp() { panRef.current = null; }
     function onWheel(e: WheelEvent) {
       if (disablePanRef.current) return;
+      if (firstViewForRef.current(zoomRef.current)) return; // N2: nothing to move, so the page may scroll
       e.preventDefault();
-      if (firstViewForRef.current(zoomRef.current)) return; // N2: nothing to move
       automaticViewportRef.current = false; manuallyNavigatedRef.current = true;
       setOffset(prev => {
         const rawX = prev.x - (e.shiftKey ? e.deltaY : e.deltaX) * 0.8;
@@ -1689,6 +1738,13 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
   useLayoutEffect(() => {
     if (isPinnedPulse) measureVisibleCanvas();
   }, [isPinnedPulse, pinnedAnchor, measureVisibleCanvas]);
+
+  // MAP-05 N1/N4: the first painted view is already the fitted one. The observer below reports only after a frame, so
+  // without this the canvas first shows an unfitted default that Reset does not return to.
+  useLayoutEffect(() => {
+    const box = svgRef.current?.parentElement;
+    if (box?.clientWidth && box.clientHeight) setSize({ w: Math.round(box.clientWidth), h: Math.round(box.clientHeight) });
+  }, []);
 
   // Track the real rendered size of the canvas so the fit adapts to whatever
   // column / aspect ratio it lands in (Order Flow, detail embeds, etc.).
@@ -1820,16 +1876,52 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
     return spot.map(n => n.toFixed(1)).join(' ');
   })();
 
+  // P5-4, P5-10: access space lies on the floor, under everything that stands there. Kept apart from the scene, so hovering does not calculate it again.
+  const accessScene = useMemo(() => {
+    const root = painted.find(z => z.type === 'warehouse' && Number(z.width) > 0 && Number(z.depth) > 0);
+    const areas = accessAreas(painted, root ? { x: Number(root.position_x ?? 0), y: Number(root.position_y ?? 0), width: Number(root.width), depth: Number(root.depth) } : null);
+    if (areas.length === 0) return { regions: [], codes: new Set<string>(), hidden: new Set<string>() };
+    const stateOf = (code: string) => {
+      const states = [code, ...(levelIndex.get(code) ?? []).map(l => l.code)].map(at => workStateByLocation?.[at]);
+      return (['attention', 'action', 'progress'] as const).find(state => states.includes(state));
+    };
+    const regions = accessRegions(areas, stateOf);
+    const lined = painted.filter(z => isAreaZone(z) || z.type === 'bin').flatMap(z => zoneRect(z) ?? []);
+    // P5-14: a line too many does no harm, work nobody sees does.
+    const hidden = workStateByLocation
+      ? uncertainAccess(areas, painted.filter(z => !isFrame(z)).map(z => ({ rect: footprintOf(z), height: drawnHeight(kindIn(z), levelsIn(z)) })), LEVEL_H / TILE_H, stateOf) : new Set<string>();
+    return { regions: regions.map(region => ({ region, line: region.state ? undefined : openBorders(region.loops, lined) })), codes: new Set(areas.map(area => area.code)), hidden };
+  }, [painted, levelIndex, workStateByLocation]);
+
   // The scene does not depend on the camera position, so panning moves it without drawing it again. `props` keeps its
   // identity while only this component's own state changes.
   const scene = useMemo(() => {
+    const { regions: access, codes: accessCodes, hidden: hiddenWork } = accessScene;
+    const addressesOf = (code: string) => [code, ...(levelIndex.get(code) ?? []).map(l => l.code)];
+    const isNewWork = (code: string) => addressesOf(code).some(at => workStateByLocation?.[at] && newWorkCodes?.has(at));
+    const onFloor = (x: number, y: number) => { const p = project(x, y, 0, zoom, flipped); return [p.sx, p.sy] as const; };
     const [tagX, tagY] = tagSpotKey.split(' ').map(Number), tagSpot = tagSpotKey ? { x: tagX, y: tagY } : null;
     const chips: ReactNode[] = [];
     const labels: Array<MapLabel & { rank: number; draw: (at: ScreenPoint, compact: boolean) => ReactNode }> = [];
     const outlines: ReactNode[] = [];
     const grounds: ReactNode[] = [];
     const targetFaces: ReactNode[] = [];
-    const inspectedCode = enableHoverFocus ? activeSelectedLocation : null;
+    // Only what is drawn can stand out: a selection that has no place on the map leaves every other location as it is.
+    const inspectedCode = enableHoverFocus && activeSelectedLocation != null
+      && painted.some(z => z.location_code === (rackLevelHostOf(activeSelectedLocation, levelIndex) ?? activeSelectedLocation)) ? activeSelectedLocation : null;
+    // P6-A: a destination keeps its own, stronger treatment; every other selection is shown by contrast alone.
+    const byContrast = inspectedCode != null && inspectedCode !== destinationHighlight?.locationCode;
+    const pulsing = livePulses && !reduceMotion;
+    // P5-13: the aisles around what is looked at.
+    const parentOf = new Map(allZones.map(z => [z.location_code, z.parent_location_code])), inspectedAreas = new Set<string>();
+    for (const start of contextualNames ? [activeSelectedLocation, activeHoveredCode] : []) {
+      for (let at = start; at && !inspectedAreas.has(at); at = parentOf.get(at) ?? null) inspectedAreas.add(at);
+    }
+    // What stands in a selected aisle belongs to the selection.
+    const isInsideSelection = (code: string) => {
+      for (let at = parentOf.get(code) ?? null, steps = 0; at && steps < 8; at = parentOf.get(at) ?? null, steps++) if (at === inspectedCode) return true;
+      return false;
+    };
     let hoveredName = null as { id: string; x: number; y: number } | null;
     const k = readableScale(zoom, 6);
     const solidOf = (zone: WarehouseZone): Solid => ({ ...footprintOf(zone), z1: structureHeight(kindIn(zone), levelsIn(zone)) });
@@ -1880,26 +1972,6 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
       const surface = surfaceHeight(kind, levels);
       const levelCodes = frame ? [] : levelIndex.get(code) ?? [];
       const matchedLevels = levelCodes.filter((l) => searchMatchCodes?.has(l.code));
-      // Occupancy fraction: bins only. Capacity = rack_levels × 10 units (fallback 10).
-      // FP-214: inactive zones are excluded from occupancy heat. A
-      // decommissioned bin colouring as 85%-full red is contradictory —
-      // it is out of service, so it reports no stock signal.
-      const occ = !frame && zone.active && occupancy ? occupancy[zone.location_code] : undefined;
-      const capacity = (zone.rack_levels ?? 1) * 10;
-      // OVERVIEW-LIVE-MAP-01 Slice D.1: occupancyPresentation="neutral"
-      // suppresses the fill entirely at the source — IsometricBox never
-      // receives a fraction, so its existing fillOverride logic is
-      // untouched and every other caller's heatmap keeps rendering
-      // exactly as before.
-      // A location with no occupancy entry is only painted as empty
-      // when the caller confirms it knows that location's occupancy.
-      const occupancyKnown =
-        knownOccupancyLocationCodes == null ||
-        occ != null ||
-        knownOccupancyLocationCodes.has(zone.location_code);
-      const occupancyFraction = !frame && zone.active && occupancy && occupancyPresentation !== 'neutral' && occupancyKnown
-        ? Math.min(1, (occ?.on_hand_quantity ?? 0) / capacity)
-        : undefined;
       const activity = liveActivity?.[zone.location_code];
       const operatorCount = activity?.operatorCount ?? 0;
       const pickingOperatorCount =
@@ -1939,7 +2011,7 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
       const locationPresentation = operationalPresentationByLocation?.[code];
       const stowUnits = !frame && zone.active ? stowPending?.[code] : undefined;
       // OV-41: the badge counts tasks, not units: one problem-center task = one decision.
-      const problemCount = !workStateByLocation && !frame && zone.active && zone.type === 'bin' ? problemByLocation?.[code] : undefined;
+      const problemCount = !workStateByLocation && !frame && zone.active ? problemByLocation?.[code] : undefined;
       // OV-131: units physically at the dock.
       const dockUnits = zone.active ? receiveAtDock?.[code] : undefined;
       // A map that outlines work needs no second outline or tinted posts for it.
@@ -1955,12 +2027,15 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
           // A level without a code is part of the rack: only a rack that is confirmed empty says that it is empty.
           return { state: (own ? stocked[own] : stocked[code] === 'empty' ? 'empty' as const : undefined) ?? 'unknown' as const };
         });
-      const hasStock = stocked?.[code] === 'stocked';
+      const hasStock = !hideStock && stocked?.[code] === 'stocked';
       const rackStock = !hasStock || !bays ? undefined : levelCodes.length > 0 ? 'sign' as const : levels > 1 ? 'bin' as const : undefined;
       const bin = { w: Math.min(0.62, ww * 0.34), d: Math.min(0.5, wd * 0.34) };
       const ownBin = !hasStock || bays ? undefined
-        : { ...bin, x: wx + ww * 0.22 - bin.w / 2, y: wy + wd * 0.24 - bin.d / 2, z: kind === 'cage' || kind === 'container' ? surface : wh, height: Math.min(bin.w, bin.d) * 0.62 };
-      const work = !workStateByLocation ? undefined : [{ code, level: undefined }, ...levelCodes].flatMap(at => workStateByLocation[at.code] ? [{ code: at.code, level: at.level, state: workStateByLocation[at.code], isNew: !reduceMotion && newWorkCodes?.has(at.code) }] : []);
+        // The rear of a packing table holds its cardboard rack, so its carton stands towards the front.
+        : { ...bin, x: wx + ww * (zone.zone_type !== 'pack' ? 0.22 : ww >= wd ? 0.33 : 0.72) - bin.w / 2, y: wy + wd * (zone.zone_type !== 'pack' ? 0.24 : ww >= wd ? 0.72 : 0.33) - bin.d / 2, z: kind === 'cage' || kind === 'container' ? surface : wh, height: Math.min(bin.w, bin.d) * 0.62 };
+      const work = !workStateByLocation ? undefined : [{ code, level: undefined }, ...levelCodes].flatMap(at => workStateByLocation[at.code] ? [{ code: at.code, level: at.level, state: workStateByLocation[at.code], isNew: pulsing && newWorkCodes?.has(at.code) && !accessCodes.has(code),
+        // P5-10: a rack with access space shows its work, and that of its levels, there. Then nothing else of it pulses.
+        pulses: pulsing && !accessCodes.has(code) && workPulses(workStateByLocation[at.code]) }] : []);
       /** What a screen reader hears after the name: the task that leads here, what is recorded, and what is needed. */
       const describeAddress = (address: string) => [
         destinationHighlight?.locationCode === address && DESTINATION_DESCRIPTION[destinationHighlight.tone],
@@ -1991,31 +2066,39 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
       };
 
       const isHovered = activeHoveredCode === code;
-      const isDimmed = !frame && (
+      const isInspected = byContrast && (code === inspectedCode || levelCodes.some(l => l.code === inspectedCode));
+      const isDimmed = !frame && !isInspected && (
         (highlightZoneTypes != null && highlightZoneTypes.size > 0 && !highlightZoneTypes.has(zone.zone_type ?? '')) ||
-        (focusedBins != null && zone.type === 'bin' && !focusedBins.includes(code) && !levelCodes.some(l => focusedBins.includes(l.code))) ||
-        (searchMatchCodes != null && zone.type === 'bin' && !searchMatchCodes.has(code) && matchedLevels.length === 0)
+        (focusedBins != null && !focusedBins.includes(code) && !levelCodes.some(l => focusedBins.includes(l.code))) ||
+        (searchMatchCodes != null && !searchMatchCodes.has(code) && matchedLevels.length === 0)
       );
       const isObstructing = obstructing.has(code);
       // A search mutes the rest of the floor without making it hard to recognize.
-      const dimOpacity = searchMatchCodes != null ? Math.max(focusDimOpacity, 0.5) : focusDimOpacity;
+      const mutedOpacity = searchMatchCodes != null ? Math.max(focusDimOpacity, 0.5) : focusDimOpacity;
+      const needsAttention = (problemCount ?? 0) > 0 || (work?.some(at => at.state === 'attention') ?? false);
+      const dimOpacity = byContrast && activeSelectedLocation !== code && !needsAttention ? Math.min(mutedOpacity, UNSELECTED) : mutedOpacity;
       const isHoverDimmed = !frame &&
         ((hoverSettled && (activeHoveredCode != null || hoveredStationId != null)) || inspectedCode != null) &&
         !isHovered &&
         activeSelectedLocation !== code &&
         !levelCodes.some(l => l.code === inspectedCode) &&
-        (problemCount ?? 0) === 0 && !work?.some(at => at.state === 'attention');
-      const ofRack = kind === 'rack' || bays ? work?.find(w => w.level == null) : undefined;
+        !(byContrast && isInsideSelection(code)) &&
+        !needsAttention;
+      // P6-4: a group cannot be brighter inside than it is as a whole, so the problems of a faded object are drawn beside it.
+      const isFaded = isObstructing || isDimmed || isHoverDimmed || !zone.active;
+      const raised = isFaded ? work?.filter(at => at.state === 'attention') ?? [] : [];
+      const hiddenState = hiddenWork.has(code) ? workStateByLocation?.[code] : undefined, isFallbackRaised = isFaded && hiddenState === 'attention';
+      const ofRack = accessCodes.has(code) ? undefined : kind === 'rack' || bays ? work?.find(w => w.level == null) : undefined;
       const ground = ofRack && standing.groundOf(code), groundPoints = ground && surfacePoints({ ...view, ...ground }, 'area', 1, null, 0);
       if (ground && namesOnDemand) obstacles.push(boxObstacle({ owner: '', order: -1, corners: flatOutline(ground, 0) }));
       if (ofRack && groundPoints) grounds.push(
-        <g key={code} opacity={isObstructing ? 0.2 : isDimmed ? dimOpacity : !zone.active ? 0.4 : isHoverDimmed ? 0.55 : 1}>
-          <WorkSurface code={code} state={ofRack.state} isNew={ofRack.isNew} place="ground" points={groundPoints} />
+        <g key={code} opacity={ofRack.state === 'attention' ? 1 : isObstructing ? 0.2 : isDimmed ? dimOpacity : !zone.active ? 0.4 : isHoverDimmed ? (byContrast ? UNSELECTED : 0.55) : 1}>
+          <WorkSurface code={code} state={ofRack.state} isNew={ofRack.isNew} pulses={ofRack.pulses} place="ground" points={groundPoints} />
         </g>
       );
       // Every match in this object: the object itself, and each exact level.
       const matches = [
-        ...(!frame && searchMatchCodes?.has(code) ? [{ code, z0: 0, z1: wh }] : []),
+        ...(!frame && searchMatchCodes?.has(code) ? [{ code, z0: 0, z1: kind === 'rack' || bays ? shelfHeight(levels - 1) : wh }] : []),
         ...matchedLevels.map(l => ({ code: l.code, z0: (l.level - 1) * LEVEL_HEIGHT, z1: l.level * LEVEL_HEIGHT })),
       ];
 
@@ -2030,13 +2113,12 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
               style={{ cursor: 'pointer' }} {...pointer}>{draw(placedAt, compact)}</g>
           ) });
 
+      const keyboardLevel = levelCodes.find(l => l.code === keyboardCode)?.level;
+      if (keyboardCode != null && (keyboardCode === code || keyboardLevel)) outlines.push(
+        <polygon key={`${keyboardCode}:focus`} data-focus-ring={keyboardCode} fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinejoin="round" style={{ pointerEvents: 'none' }}
+          points={frame ? surfacePoints(view, kind, levels, null) : keyboardLevel ? silhouette(view, (keyboardLevel - 1) * LEVEL_HEIGHT, keyboardLevel * LEVEL_HEIGHT) : silhouette(view, 0, kind === 'rack' || bays ? shelfHeight(levels - 1) : wh)} />
+      );
       for (const target of targets.filter(t => t.host === code)) {
-        if (enableHoverFocus && target.code === activeSelectedLocation && target.code !== destinationHighlight?.locationCode) {
-          const points = target.level ? surfacePoints(view, kind, levels, null, shelfHeight(target.level - 1)) : surfacePoints(view, kind, levels, dockBayFor(zone), bays ? shelfHeight(levels - 1) : undefined);
-          outlines.push(
-            <polygon key={`${target.code}:selection`} data-selection={target.code} points={points} fill="none" stroke="var(--ink)" strokeWidth={2.4} strokeLinejoin="round" style={{ pointerEvents: 'none' }} />
-          );
-        }
         const top = point(0.5, 0.5, wh), foot = point(0.5, 0.5, surface);
         const w = target.code.length * 12 * 0.61 + 16, h = 22;
         label(`target:${target.code}`, 0, target.code === activeSelectedLocation && tagSpot ? { sx: tagSpot.x, sy: tagSpot.y } : { sx: top.sx, sy: top.sy - h / 2 - 13 * Math.max(1, zoom * 0.8) }, w, h, (at) => (
@@ -2137,7 +2219,7 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
                     : at.sy
                 }
                 r={1.6 * k}
-                fill="#1FA8FF"
+                fill="var(--space-azure)"
               />
             )}
             {packingOperatorCount > 0 && (
@@ -2411,16 +2493,20 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
                 }
               : undefined
           }
-          onFocus={isInspectionTarget ? () => { showHoverFocus(); setSettledHoverKey(`location:${code}`); } : undefined}
-          onBlur={isInspectionTarget ? clearHoverFocus : undefined}
+          onFocus={isInspectionTarget ? (event) => {
+            const at = event.target as Element;
+            setKeyboardCode(at.matches(':focus-visible') ? at.getAttribute('data-rack-level-code') ?? code : null);
+            showHoverFocus(); setSettledHoverKey(`location:${code}`);
+          } : undefined}
+          onBlur={isInspectionTarget ? () => { setKeyboardCode(null); clearHoverFocus(); } : undefined}
           onMouseEnter={pointer.onMouseEnter}
           onMouseLeave={pointer.onMouseLeave}
         >
           {/* A dimmed surface stays solid: what stands behind it must not show through. */}
-          {(isHoverDimmed || isDimmed) && !isObstructing && zone.active && (kind === 'rack' || kind === 'bin') && (
+          {(isHoverDimmed || isDimmed) && !isObstructing && zone.active && (
             kind === 'rack' || bays
               ? <path data-dim-backing="" d={Array.from({ length: levels }, (_, i) => `M${surfacePoints(view, kind, levels, null, shelfHeight(i)).replace(/ /g, 'L')}Z`).join('')} fill="var(--map-floor)" style={{ pointerEvents: 'none' }} />
-              : <polygon data-dim-backing="" points={silhouette(view, 0, wh)} fill="var(--map-floor)" style={{ pointerEvents: 'none' }} />
+              : <polygon data-dim-backing="" points={kind === 'bin' ? silhouette(view, 0, wh) : surfacePoints(view, kind, levels, dockBayFor(zone))} fill="var(--map-floor)" style={{ pointerEvents: 'none' }} />
           )}
           <IsometricBox
             code={code}
@@ -2431,14 +2517,18 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
             dockBay={dockBayFor(zone)}
             dockFlow={dockFlowFor(zone)}
             isSelected={activeSelectedLocation === code}
-            isHovered={!frame && isHovered}
+            isHovered={!frame && isHovered && !(byContrast && activeSelectedLocation === code)}
             isHoverDimmed={isHoverDimmed}
+            isUnselected={byContrast}
             isObstructing={isObstructing}
             isDimmed={isDimmed}
             bays={bays}
+            symbolsHidden={hideStock}
             ownBin={ownBin}
             rackStock={rackStock}
-            work={work}
+            work={raised.length > 0 ? work?.filter(at => !raised.includes(at)) : work}
+            fallback={isFallbackRaised ? undefined : hiddenState}
+            areaLine={contextualNames && kind === 'area' ? inspectedAreas.has(code) ? 'clear' : 'quiet' : undefined}
             inspecting={enableHoverFocus}
             reduceMotion={reduceMotion}
             addressableLevels={levelCodes.length ? levelCodes.map((l) => ({
@@ -2453,21 +2543,25 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
             onSelectLevel={(levelCode) => handleSelect(levelCode, selectionAnchor())}
             onHoverLevel={isInspectionTarget ? setHoveredLevel : undefined}
             dimmedOpacity={dimOpacity}
-            focusTone={!frame && zone.type === 'bin' && focusedBins?.includes(code) ? focusTone : undefined}
+            focusTone={!frame && focusedBins?.includes(code) ? focusTone : undefined}
             isCritical={(problemCount ?? 0) > 0}
             operationalState={workStateByLocation && !frame ? undefined : operationalStateByLocation?.[code]}
             destinationTone={destinationHighlight?.locationCode === code ? destinationHighlight.tone : undefined}
-            occupancyFraction={occupancyFraction}
             isInactive={!zone.active}
             onClick={pointer.onClick}
           />
+          {raised.filter(at => at.level != null || !(kind === 'rack' || bays)).map(at => (
+            <WorkSurface key={at.code} code={at.code} state={at.state} isNew={at.isNew} pulses={at.pulses}
+              points={surfacePoints(view, kind, levels, at.level == null ? dockBayFor(zone) : null, at.level == null ? undefined : shelfHeight(at.level - 1))} />
+          ))}
+          {isFallbackRaised && <polygon data-work-fallback={code} points={surfacePoints(view, kind, levels, dockBayFor(zone), bays ? shelfHeight(levels - 1) : undefined)} fill="none" stroke={WORK_HIGHLIGHT.attention.color} strokeWidth={1.6} strokeLinejoin="round" style={{ pointerEvents: 'none' }} />}
           {isObstructing && !enableHoverFocus && (
-            <polygon points={silhouette(view, 0, wh)} fill="none" stroke="var(--map-edge)" strokeWidth={1} strokeDasharray="2 3" style={{ pointerEvents: 'none' }} />
+            <polygon points={silhouette(view, 0, kind === 'rack' || bays ? shelfHeight(levels - 1) : wh)} fill="none" stroke="var(--map-edge)" strokeWidth={1} strokeDasharray="2 3" style={{ pointerEvents: 'none' }} />
           )}
           {/* Status outlines the whole object, and stays at full strength when the object fades for a target. */}
           {!frame && treatment && (
-            <polygon data-status-outline={code} points={silhouette(view, 0, wh)} fill="none" stroke={treatment.stroke} strokeWidth={treatment.strokeWidth}
-              strokeLinejoin="round" opacity={isDimmed ? dimOpacity : 1} style={{ pointerEvents: 'none' }} />
+            <polygon data-status-outline={code} points={silhouette(view, 0, kind === 'rack' || bays ? shelfHeight(levels - 1) : wh)} fill="none" stroke={treatment.stroke} strokeWidth={treatment.strokeWidth}
+              strokeLinejoin="round" opacity={isDimmed && !(enableHoverFocus && state === 'critical') ? dimOpacity : 1} style={{ pointerEvents: 'none' }} />
           )}
         </g>
       );
@@ -2487,7 +2581,17 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
       <>
         {structures.slice(0, firstStanding < 0 ? undefined : firstStanding)}
         <ContactShadows solids={painted.filter(z => !isFrame(z)).map(z => ({ ...solidOf(z), open: kindIn(z) === 'supplies' || kindIn(z) === 'bench' && z.zone_type === 'pack' }))} zoom={zoom} flipped={flipped} />
-        {!reduceMotion && newWorkCodes && newWorkCodes.size > 0 && <NewWorkMotion />}
+        {pulsing && workStateByLocation && <EdgeMotion />}
+        {access.length > 0 && (
+          <g data-access-space="">
+            {access.map(({ region, line }) => (
+              <g key={`${region.codes[0]} ${region.state ?? ''}`} opacity={byContrast && region.state !== 'attention' && !region.codes.some(at => at === (rackLevelHostOf(inspectedCode!, levelIndex) ?? inspectedCode) || isInsideSelection(at)) ? UNSELECTED : searchMatchCodes != null && region.state !== 'attention' ? 0.5 : undefined}>
+              <AccessRegionShape region={region} project={onFloor} line={line} look={region.state && ACCESS_LOOK[region.state]}
+                pulses={pulsing && workPulses(region.state)} isNew={pulsing && region.codes.some(isNewWork)} />
+              </g>
+            ))}
+          </g>
+        )}
         {grounds}
         {firstStanding < 0 ? null : structures.slice(firstStanding)}
 
@@ -2699,7 +2803,7 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
     );
     // Handlers read the same props and state that are listed here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props, painted, stationPlacements, levelIndex, nameDensity, tagSpotKey, zoom, flipped, selected, selectedStation, hovered, hoveredLevel, hoveredStationId, hoverSettled, reduceMotion, labelsShown]);
+  }, [props, painted, accessScene, stationPlacements, levelIndex, nameDensity, tagSpotKey, zoom, flipped, selected, selectedStation, hovered, hoveredLevel, keyboardCode, hoveredStationId, hoverSettled, reduceMotion, labelsShown]);
 
   // What an inspection card may cover, in scene coordinates; weighted when the card is placed.
   const hasCard = activePulse != null;
@@ -2727,39 +2831,21 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
             </Box>
   ));
 
-  return (
-    <Box sx={{ display: 'flex', width: '100%', height: '100%', position: 'relative', overflow: 'hidden', bgcolor: 'var(--bg-2)' }}>
-      <svg ref={svgRef} width="100%" height="100%"
-        style={{ cursor: disablePan ? 'default' : 'grab', userSelect: 'none', display: 'block' }}
-        onMouseDown={onCanvasMouseDown} onClick={onCanvasClick}>
-        <g transform={`translate(${offset.x},${offset.y})`}>
-          {scene}
-        </g>
-      </svg>
-
-      {detailZone === undefined && notices.length > 0 && (
-        <Box sx={{ position: 'absolute', top: 12, right: 12, zIndex: 2, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 0.75 }}>{noticeButtons}</Box>
-      )}
-      {detailsInCorner && (
-        <Box ref={setCornerZone} data-map-zone="" sx={{ position: 'absolute', top: 12, bottom: 12, right: 12, width: 'min(300px, calc(100% - 24px))', zIndex: 3, pointerEvents: 'none', display: 'flex', flexDirection: 'column',
-          justifyContent: 'flex-end', alignItems: 'flex-end', gap: 0.75, '& > *': { pointerEvents: 'auto' } }}>
-          {openNotice && <Box sx={{ order: 1, width: '100%', minHeight: 0, overflowY: 'auto' }}>{noticePanel}</Box>}
-          {notices.length > 0 && <Box sx={{ order: 2, flexShrink: 0, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'flex-end', gap: 0.75 }}>{noticeButtons}</Box>}
-        </Box>
-      )}
-
-      {/* Zoom controls — hidden in embedded contexts via showControls={false} */}
-      {showControls && <Box sx={{ position: 'absolute', bottom: 12, right: 12, display:'flex', flexDirection: 'column', gap: 0.5 }}>
+  // One camera cluster: over the map, or in the host's toolbar where it would cover bins.
+  const cameraPosition: Record<string, string | number> = cameraHost ? { flexWrap: 'wrap', alignItems: 'center' }
+    : detailsInCorner ? { position: 'absolute', right: 12, top: 12, zIndex: 2, alignItems: 'center' }
+    : { position: 'absolute', right: 12, bottom: 12, flexDirection: 'column' };
+  const camera = showControls && <Box data-map-camera="" sx={{ display: 'flex', gap: 0.5, ...cameraPosition }}>
         {[{ label: '+', name: 'Zoom in' }, { label: '−', name: 'Zoom out' }].map(({ label, name }) => (
           <Box component="button" type="button" aria-label={name} title={name} key={label} onClick={() => zoomStep(label === '+')}
-            sx={{ width: 28, height: 28, p: 0, fontFamily: 'inherit', '&:focus-visible': { outline: '2px solid var(--accent-text)', outlineOffset: '1px' }, display: 'flex', alignItems: 'center', justifyContent: 'center',
+            sx={{ width: 28, height: 28, p: 0, fontFamily: 'inherit', '@media (pointer: coarse)': { width: 44, height: 44 }, '&:focus-visible': { outline: '2px solid var(--accent-text)', outlineOffset: '1px' }, display: 'flex', alignItems: 'center', justifyContent: 'center',
               border: '1px solid var(--rule)', borderRadius: 1, cursor: 'pointer', fontSize: 16,
               color: 'var(--ink-3)', bgcolor: 'var(--bg)', '&:hover': { borderColor: 'var(--accent)', color: 'var(--accent-text)' } }}>
             {label}
           </Box>
         ))}
        <Box component="button" type="button" aria-label="Reset view" title="Show the whole floor" onClick={resetViewport}
-          sx={{ px: 0.5, py: 0, '&:focus-visible': { outline: '2px solid var(--accent-text)', outlineOffset: '1px' }, height: 22, display: 'flex', alignItems: 'center', justifyContent: 'center',
+          sx={{ px: 0.5, py: 0, '@media (pointer: coarse)': { minHeight: 44 }, '&:focus-visible': { outline: '2px solid var(--accent-text)', outlineOffset: '1px' }, height: 22, display: 'flex', alignItems: 'center', justifyContent: 'center',
             border: '1px solid var(--rule)', borderRadius: 1, fontSize: 9, color: 'var(--ink-4)',
             bgcolor: 'var(--bg)', cursor: 'pointer', fontFamily: 'monospace',
             '&:hover': { borderColor: 'var(--accent)', color: 'var(--accent-text)' } }}>
@@ -2786,8 +2872,31 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
            ↻
          </Box>
        )}
-      </Box>
-      }
+      </Box>;
+
+  return (
+    <Box sx={{ display: 'flex', width: '100%', height: '100%', position: 'relative', overflow: 'hidden', bgcolor: 'var(--bg-2)' }}>
+      <svg ref={svgRef} width="100%" height="100%"
+        style={{ cursor: disablePan ? 'default' : 'grab', userSelect: 'none', display: 'block' }}
+        onMouseDown={onCanvasMouseDown} onClick={onCanvasClick}>
+        <g transform={`translate(${offset.x},${offset.y})`}>
+          {scene}
+        </g>
+      </svg>
+
+      {detailZone === undefined && notices.length > 0 && (
+        <Box sx={{ position: 'absolute', top: 12, right: 12, zIndex: 2, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 0.75 }}>{noticeButtons}</Box>
+      )}
+      {detailsInCorner && (
+        <Box ref={setCornerZone} data-map-zone="" sx={{ position: 'absolute', top: 12, bottom: 12, right: 12, width: 'min(300px, calc(100% - 24px))', zIndex: 3, pointerEvents: 'none', display: 'flex', flexDirection: 'column',
+          justifyContent: 'flex-end', alignItems: 'flex-end', gap: 0.75, '& > *': { pointerEvents: 'auto' } }}>
+          {openNotice && <Box sx={{ order: 1, width: '100%', minHeight: 0, overflowY: 'auto' }}>{noticePanel}</Box>}
+          {notices.length > 0 && <Box sx={{ order: 2, flexShrink: 0, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'flex-end', gap: 0.75 }}>{noticeButtons}</Box>}
+        </Box>
+      )}
+
+      {/* Zoom controls — hidden in embedded contexts via showControls={false} */}
+      {cameraHost ? createPortal(camera, cameraHost) : camera}
 
       {/* OV-HOVER-02: Location Pulse. Read-only, pointer-transparent, outside
           the projection bbox and auto-fit. Flips left near the right edge and
@@ -2815,15 +2924,18 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
         // Every row is shown while the visible map has room for it. Otherwise the card ends after a complete row, says how
         // many there are, and leads to the full list; without one, all rows stay and scroll.
         const tallest = detailZone !== undefined ? Infinity : Math.max(140, Math.min(size.h, visibleCanvasBottom || size.h) - 16);
-        const allMatches = isPinnedPulse ? activePulse.matches ?? [] : [];
-        const allLocations = detailRows.filter(row => row.isLocation), allProducts = detailRows.filter(row => !row.isLocation);
+        // Discrepancies come first, so that the bounded preview can never be the reason one is missed.
+        const allMatches = isPinnedPulse ? [...activePulse.matches ?? []].sort((a, b) => Number(!!b.critical) - Number(!!a.critical)) : [];
+        const allLocations = detailRows.filter(row => row.isLocation), allProducts = detailRows.filter(row => !row.isLocation).sort((a, b) => Number(b.tone === 'critical') - Number(a.tone === 'critical'));
+        const criticalProducts = allProducts.filter(row => row.tone === 'critical').length + allMatches.filter(m => m.critical).length;
+        const previewSize = Math.max(3, criticalProducts);
         const lines = (text: string, perLine: number) => Math.min(2, Math.ceil(text.length / perLine));
         const nameChars = Math.floor((Math.min(PW, size.w || PW) - 212) / 6.4), rowH = (row: { label: string }) => 9 + 16 * lines(row.label, nameChars), matchH = (m: { title: string; detail: string | null }) => 24 + 14 * lines([m.title, m.detail].filter(Boolean).join(' · '), 52);
         const fixedH = 44 + (stateLine ? 16 : 0) + (activePulse.qualification ? 16 : 0) + visibleRows.length * 22 + (visibleRows.length && detailRows.length ? 7 : 0) + (isPinnedPulse ? 0 : (activePulse.preview?.length ?? 0) * 21)
           + (totals ? (totals.label === 'Total' ? 62 : 79) : 0) + (allLocations.length ? 24 : 0) + (allProducts.length ? 24 : 0) + (allMatches.length ? 8 : 0);
         const actionH = pinnedAction && isPinnedPulse ? 30 : 0, sum = (heights: number[]) => heights.reduce((a, b) => a + b, 0);
         const wanted = fixedH + actionH + sum(allMatches.map(matchH)) + sum(allLocations.map(rowH)) + sum(allProducts.map(rowH));
-        const viewAll = isPinnedPulse && activeSelectedLocation != null && onViewAllProducts && size.h > 0 && wanted > tallest ? () => onViewAllProducts(activeSelectedLocation) : null;
+        const viewAll = isPinnedPulse && activeSelectedLocation != null && onViewAllProducts && size.h > 0 && (wanted > tallest || allProducts.length + allMatches.length > previewSize) ? () => onViewAllProducts(activeSelectedLocation) : null;
         let room = tallest - fixedH - 36 - (pinnedAction?.opensDetail ? 0 : actionH);
         const take = <T,>(rows: readonly T[], height: (row: T) => number) => {
           if (!viewAll) return rows;
@@ -2831,14 +2943,14 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
           if (count >= 0) room = -1;
           return count < 0 ? rows : rows.slice(0, count);
         };
-        const pinnedMatches = take(allMatches, (m) => matchH(m)), shownLocations = take(allLocations, (row) => rowH(row)), shownProducts = take(allProducts, (row) => rowH(row));
+        const pinnedMatches = take(allMatches, (m) => matchH(m)), shownLocations = take(allLocations, (row) => rowH(row)), shownProducts = take(viewAll ? allProducts.slice(0, Math.max(0, previewSize - pinnedMatches.length)) : allProducts, (row) => rowH(row));
         const productCount = allProducts.length + allMatches.length;
         const remainder = viewAll ? [
           ...(shownLocations.length < allLocations.length ? [`${shownLocations.length} of ${allLocations.length} locations`] : []),
-          ...(productCount ? [`${shownProducts.length + pinnedMatches.length} of ${productCount} products`] : []),
+          ...(productCount > shownProducts.length + pinnedMatches.length ? [`+ ${productCount - shownProducts.length - pinnedMatches.length} more products`] : []),
         ].join(' · ') : null;
         const sections = [{ heading: 'Locations', rows: shownLocations }, { heading: activePulse.table?.columns[0] ?? '', rows: shownProducts }].filter(section => section.rows.length > 0);
-        const cardH = viewAll ? tallest : wanted, bottomEdge = isPinnedPulse && size.h > 0 ? tallest + 16 : size.h;
+        const cardH = viewAll ? Math.min(tallest, wanted) : wanted, bottomEdge = isPinnedPulse && size.h > 0 ? tallest + 16 : size.h;
         const estH = isPinnedPulse && size.h > 0 ? Math.min(cardH, tallest) : cardH;
         const beside = { left, top: Math.max(8, Math.min(ay - estH / 2, bottomEdge - estH - 8)) };
         // The card stays beside its location unless it would cover a destination, a problem or a search result there.
@@ -2872,6 +2984,11 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
             .map(at => ({ ...at, far: Math.hypot(at.left - beside.left, at.top - beside.top) }))
             .filter(at => isPinnedPulse || at.far < PW * 1.3).sort((a, b) => a.far - b.far),
         ], { w: cardWidth, h: estH }, avoid);
+        // A hover preview never scrolls: it names as many products as the map has room for, always the discrepancies, and counts the rest.
+        const preview = isPinnedPulse ? [] : activePulse.preview ?? [];
+        const previewRoom = size.h > 0 ? Math.max(1, Math.floor((size.h - 170) / 18)) : 3;
+        const previewShown = preview.slice(0, Math.max(previewRoom, preview.filter(row => row.tone === 'critical').length));
+        const previewMore = isPinnedPulse ? 0 : (activePulse.previewRemainder ?? 0) + preview.length - previewShown.length;
         const card = (
           <Box
             aria-hidden={!isPinnedPulse}
@@ -2898,18 +3015,16 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
               boxShadow: isPinnedPulse ? '0 6px 20px rgba(0,0,0,0.18)' : '0 4px 14px rgba(0,0,0,0.28)',
               // Pinned cards also respect the viewport bottom. Keep the anchor
               // fixed and scroll only the rows below the title / close control.
-              maxHeight: isPinnedPulse
-                ? Math.max(0, Math.min(size.h, visibleCanvasBottom) - top - 8)
-                : `calc(100% - ${Math.round(top) + 8}px)`,
+              maxHeight: isPinnedPulse ? Math.max(0, Math.min(size.h, visibleCanvasBottom) - top - 8) : 'none',
               boxSizing: isPinnedPulse ? 'border-box' : undefined,
               display: 'flex',
               flexDirection: 'column',
-              overflow: 'hidden',
+              overflow: isPinnedPulse ? 'hidden' : 'visible',
               // Long unbroken identifiers break inside the fixed-width card.
               overflowWrap: 'anywhere',
               wordBreak: 'break-word',
               // In the corner it keeps to the room beside the floor: name and way on first, the rest scrolls.
-              ...(detailZone ? { position: 'static', flexShrink: 0, width: '100%', maxWidth: 'none', maxHeight: 'clamp(132px, 26%, 216px)', overflowY: 'auto',
+              ...(detailZone ? { position: 'static', flexShrink: 0, width: '100%', maxWidth: 'none', ...(isPinnedPulse ? { maxHeight: 'clamp(132px, 26%, 216px)', overflowY: 'auto' } : {}),
                 '& > *': { flexShrink: 0, order: 2 }, '& > :first-of-type': { order: 0 }, '& > [data-map-action]': { order: 1 }, '& > [data-card-rows]': { overflowY: 'visible' } } : {}),
             }}
           >
@@ -2962,13 +3077,13 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
                     <Box key={i} sx={{ minWidth: 0 }}>
                       <Typography component="span" sx={{ display: 'block', fontSize: 11, color: 'var(--ink-3)', lineHeight: 1.3 }}>{activePulse.table!.columns[i + 1]}</Typography>
                       <Typography component="span" sx={{ display: 'block', fontSize: value == null ? 13 : 19, fontWeight: 600, lineHeight: '26px', fontVariantNumeric: 'tabular-nums',
-                        color: value != null && value < 0 ? 'var(--critical-ink)' : value == null ? 'var(--ink-3)' : 'var(--ink)' }}>{value == null ? 'Unknown' : value.toLocaleString()}</Typography>
+                        color: value != null && value < 0 ? 'var(--critical-ink)' : value == null ? 'var(--ink-3)' : 'var(--ink)' }}>{value == null ? totals.missing ?? 'No stock record' : value.toLocaleString()}</Typography>
                     </Box>
                   ))}
                 </Box>
               </Box>
             )}
-            <Box data-card-rows="" tabIndex={isPinnedPulse && !viewAll && (detailZone || wanted > tallest) ? 0 : undefined} sx={{ borderTop: '1px solid var(--rule)', mt: 0.75, pt: 0.75, minHeight: 0, overflowY: 'auto', '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '-2px' },
+            <Box data-card-rows="" tabIndex={isPinnedPulse && !viewAll && (detailZone || wanted > tallest) ? 0 : undefined} sx={{ borderTop: '1px solid var(--rule)', mt: 0.75, pt: 0.75, minHeight: 0, overflowY: !isPinnedPulse ? 'visible' : 'auto', '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '-2px' },
               ...(totals && !pinnedMatches.length && !visibleRows.length && !detailRows.length ? { display: 'none' } : {}) }}>
               {pinnedMatches.length > 0 && (
                 <Box component="ul" aria-label="Matching products" sx={{ listStyle: 'none', m: 0, p: 0, mb: 0.75, display: 'flex', flexDirection: 'column', '& > li + li': { borderTop: '0.5px solid var(--rule)' } }}>
@@ -2998,7 +3113,18 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
                   })}
                 </Box>
               )}
-              {[...visibleRows, ...(!isPinnedPulse ? activePulse.preview ?? [] : [])].map((r, i) => (
+              {!isPinnedPulse && visibleRows.length > 0 && (
+                <Box data-card-metrics="" sx={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(3, visibleRows.length)}, minmax(0, 1fr))`, gap: 1, mb: previewShown.length ? 0.5 : 0 }}>
+                  {visibleRows.map((r, i) => (
+                    <Box key={i} sx={{ minWidth: 0 }}>
+                      <Typography sx={{ fontSize: 10, color: 'var(--ink-3)', lineHeight: 1.3 }}>{r.label}</Typography>
+                      <Typography sx={{ fontSize: 12, fontWeight: 600, fontVariantNumeric: 'tabular-nums', lineHeight: 1.4,
+                        color: r.tone === 'critical' ? 'var(--critical-ink)' : r.tone === 'warning' ? 'var(--accent)' : r.tone === 'muted' ? 'var(--ink-3)' : 'var(--ink)' }}>{r.value}</Typography>
+                    </Box>
+                  ))}
+                </Box>
+              )}
+              {[...(isPinnedPulse ? visibleRows : []), ...previewShown].map((r, i) => (
                 <Box key={i} sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, py: 0.25 }}>
                   <Typography sx={{ fontSize: isPinnedPulse ? 12 : 10, color: 'var(--ink-3)', minWidth: 0 }}>{r.label}</Typography>
                   <Typography sx={{
@@ -3029,7 +3155,7 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
                               sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', font: 'inherit', lineHeight: '16px', textAlign: 'left', color: 'inherit', bgcolor: 'transparent', border: 0, p: 0,
                                 ...(row.variantId && onInspectProduct ? { cursor: 'pointer', '&:hover': { textDecoration: 'underline' }, '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '1px' } } : {}) }}>{row.label}</Box>
                           </th>
-                          {row.values.map((value, j) => <td key={j} style={{ color: row.tone === 'critical' ? 'var(--critical-ink)' : value == null ? 'var(--ink-3)' : 'var(--ink)' }}>{value == null ? 'Unknown' : value.toLocaleString()}</td>)}
+                          {row.values.map((value, j) => <td key={j} style={{ color: row.tone === 'critical' ? 'var(--critical-ink)' : value == null ? 'var(--ink-3)' : 'var(--ink)' }}>{value == null ? row.missing ?? 'No stock record' : value.toLocaleString()}</td>)}
                         </tr>
                       ))}
                     </tbody>
@@ -3037,9 +3163,9 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
                 </Box>
               )}
             </Box>
-            {!isPinnedPulse && (activePulse.previewRemainder ?? 0) > 0 && (
+            {previewMore > 0 && (
               <Typography sx={{ fontSize: 10, color: 'var(--ink-3)' }}>
-                +{activePulse.previewRemainder} more · select for all SKUs
+                +{previewMore} more · select for all SKUs
               </Typography>
             )}
             {viewAll && (
@@ -3203,7 +3329,7 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
                     cx={10.5}
                     cy={operatorSummary.packing > 0 ? 3.5 : 6}
                     r={1.5}
-                    fill="#1FA8FF"
+                    fill="var(--space-azure)"
                   />
                 )}
                 {operatorSummary.packing > 0 && (
@@ -3239,8 +3365,9 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
         </Box>
       )}
 
-      {(contextualNames || (legendHere && legendHere.length > 0)) && <MapLegend items={legendHere ?? []} height={size.h}
-        labels={contextualNames ? { shown: labelsShown, onToggle: toggleLabels } : undefined} />}
+      {legendPlacement === 'top' ? (legendHere && legendHere.length > 0 && <TopMapLegend items={legendHere} />)
+        : (contextualNames || (legendHere && legendHere.length > 0)) && <MapLegend items={legendHere ?? []} height={size.h} offer={legendOffer}
+        labels={contextualNames && hostLabelsShown === undefined ? { shown: labelsShown, onToggle: toggleLabels } : undefined} />}
 
       {/* Legend — hidden in embedded contexts via showLegend={false} */}
       {/* FP-LEGEND1: overlay-aware color-scale legend, replaces FACES */}
@@ -3281,7 +3408,7 @@ export function IsometricCanvas(props: IsometricCanvasProps) {
          </Typography>
          </>}
          {summaryCounts.occupancyAvailable !== false && (summaryCounts.unknown ?? 0) > 0 && (
-           <Typography sx={{ fontSize: 12, color: 'var(--ink-4)' }}>{summaryCounts.unknown} unknown</Typography>
+           <Typography sx={{ fontSize: 12, color: 'var(--ink-4)' }}>{summaryCounts.unknown} without a stock record</Typography>
          )}
          <Typography sx={{ fontSize: 11, color: 'var(--ink-4)', ml: 0.5 }}>
            / {summaryCounts.total} bins

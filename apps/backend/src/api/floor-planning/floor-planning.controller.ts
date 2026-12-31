@@ -8,12 +8,12 @@ import {
   type BoundaryLocation, type FloorChange, type WarehouseBounds,
 } from './geometry.validation.js';
 import db from '@lasyncro/backend-core/db.js';
-import { RACK_LEVEL_EXCLUDED_ZONE_TYPES } from '@lasyncro/shared';
+import { formatLocationAddress, locationLabelState, RACK_LEVEL_EXCLUDED_ZONE_TYPES, accessSpaceOffered, type AddressableLocation, type ReturnPlacement } from '@lasyncro/shared';
 import { lockLocationHierarchy, validateLocationHierarchy, locationIntegrityError } from '../../services/inventory/locationHierarchy.service.js';
-import { loadLocationAddresses } from '../../services/inventory/locationAddress.service.js';
+import { assertCanonicalAddressesAvailable, loadLocationAddresses } from '../../services/inventory/locationAddress.service.js';
+import { LocationFamilyError, loadLocationFamily, locationsInside, setLocationsActive } from '../../services/inventory/locationLifecycle.service.js';
+import { generateLocationLabels, LabelSelectionStaleError } from '../../services/wms/locationLabels.service.js';
 import { 
-  generateWarehouseLabelPdf, 
-  generateWarehouseLabelSheetPdf, 
   assessWarehouseLabelFormats,
   LabelFormatIncompatibleError,
   SINGLE_LABEL_FORMAT,
@@ -88,9 +88,13 @@ export async function httpGetLayout(req: Request, res: Response) {
           'warehouse_locations.orientation',
           'warehouse_locations.rack_levels',
           'warehouse_locations.rack_level',
+          'warehouse_locations.layout_group_code',
           'warehouse_locations.zone_type',
           'warehouse_locations.dock_face',
+          'warehouse_locations.access_front_m',
+          'warehouse_locations.access_rear_m',
           'warehouse_locations.last_printed_at',
+          'warehouse_locations.label_address',
         );
 
       if (hasWarehousesTable) {
@@ -107,7 +111,9 @@ export async function httpGetLayout(req: Request, res: Response) {
         zonesQuery.select(trx.raw('null as warehouse_name'));
       }
 
-      const zones = await zonesQuery;
+      const zones: Array<AddressableLocation & { label_address: string | null; last_printed_at: Date | null; label_state?: string }> = await zonesQuery;
+      const byCode = new Map(zones.map((zone) => [zone.location_code, zone]));
+      for (const zone of zones) zone.label_state = locationLabelState(zone, formatLocationAddress(zone.location_code, byCode));
 
       const productBarcodes = await trx('variants as v')
         .leftJoin('external_product_identity_map as ep', function () {
@@ -271,6 +277,9 @@ export async function httpGetGrid(req: Request, res: Response) {
           'rack_levels',
           'rack_level',
           'zone_type',
+          'dock_face',
+          'access_front_m',
+          'access_rear_m',
           'last_printed_at'
         );
     });
@@ -620,6 +629,13 @@ export async function httpGetVariantBins(req: Request, res: Response) {
   }
 }
 
+/** P5-1: a size is refused for what cannot have access space; clearing it always works. */
+function assertAccessSpaceOffered(sizes: unknown[], zone: Parameters<typeof accessSpaceOffered>[0], parentType: string | null | undefined): void {
+  if (sizes.some((value) => value !== undefined && value !== null) && !accessSpaceOffered(zone, parentType)) {
+    throw new GeometryValidationError('Only storage racks can have access space');
+  }
+}
+
 /**
  * POST /api/v1/floor-planning/zones
  * ----------------------------------
@@ -647,7 +663,9 @@ export async function httpCreateZone(req: Request, res: Response) {
     rack_levels, 
     rack_level,
     zone_type,
-    dock_face
+    dock_face,
+    access_front_m,
+    access_rear_m
     } = req.body;
 
   if (!location_code || typeof location_code !== 'string' || !location_code.trim()) {
@@ -723,6 +741,8 @@ export async function httpCreateZone(req: Request, res: Response) {
         barcode: barcode?.trim() ?? null,
       });
 
+      assertAccessSpaceOffered([access_front_m, access_rear_m], { type, zone_type: effectiveZoneType, rack_level },
+        await parentTypeOf(trx, shopId, parent_location_code?.trim().toUpperCase() ?? null));
       await assertLocationLifecycleEligible(trx, shopId, [location_code.trim().toUpperCase()], false);
       await assertProspectiveParentStowEligible(trx, shopId, parent_location_code?.trim().toUpperCase() ?? null);
 
@@ -766,7 +786,10 @@ export async function httpCreateZone(req: Request, res: Response) {
         dock_face: isDockZoneType(effectiveZoneType)
           ? (dock_face ?? 'none')
           : null,
+        access_front_m: access_front_m ?? null,
+        access_rear_m: access_rear_m ?? null,
       });
+      await assertCanonicalAddressesAvailable(trx, shopId, [location_code.trim().toUpperCase()]);
 
       return resolvedWarehouseId;
     });
@@ -950,6 +973,9 @@ export async function httpDuplicateZones(req: Request, res: Response) {
           'rack_levels',
           'zone_type',
           'dock_face',
+          'access_front_m',
+          'access_rear_m',
+          'layout_group_code',
         )
         .forUpdate();
 
@@ -1033,6 +1059,8 @@ export async function httpDuplicateZones(req: Request, res: Response) {
           type: source.type,
           // A parent copied along is replaced by its copy in the same group; any other parent is kept.
           parent_location_code: codes.get(source.parent_location_code) ?? source.parent_location_code,
+          // The same for what it moves with; one that stands on its own does so under its new code.
+          layout_group_code: codes.get(source.layout_group_code) ?? source.layout_group_code,
           barcode: null,
           active: source.active,
           ...coordinates,
@@ -1044,6 +1072,8 @@ export async function httpDuplicateZones(req: Request, res: Response) {
             ? null : source.rack_levels,
           zone_type: source.zone_type,
           dock_face: source.dock_face,
+          access_front_m: source.access_front_m,
+          access_rear_m: source.access_rear_m,
           created_at: now,
           updated_at: now,
         };
@@ -1056,11 +1086,12 @@ export async function httpDuplicateZones(req: Request, res: Response) {
         if (!created.has(parentCode)) await assertProspectiveParentStowEligible(trx, shopId, parentCode);
       }
 
-      // Parents first: a location is only valid under a parent that exists.
+      // Parents and aisles first: a location is only valid under a parent, and in a group, that exists.
       let remaining = rows;
       while (remaining.length > 0) {
         const waiting = new Set(remaining.map((row) => row.location_code));
-        const ready = remaining.filter((row) => !waiting.has(row.parent_location_code));
+        const ready = remaining.filter((row) => !waiting.has(row.parent_location_code)
+          && (row.layout_group_code === row.location_code || !waiting.has(row.layout_group_code)));
         if (ready.length === 0) throw bulkActionError('Invalid location hierarchy', 409);
         for (const row of ready) {
           await validateLocationHierarchy(trx, {
@@ -1069,8 +1100,9 @@ export async function httpDuplicateZones(req: Request, res: Response) {
           });
         }
         await trx('warehouse_locations').insert(ready);
-        remaining = remaining.filter((row) => waiting.has(row.parent_location_code));
+        remaining = remaining.filter((row) => !ready.includes(row));
       }
+      await assertCanonicalAddressesAvailable(trx, shopId, [...created]);
 
       return rows.map((row, index) => ({
         source_location_code: copies[index].source.location_code as string,
@@ -1116,6 +1148,11 @@ export async function httpDeleteZones(req: Request, res: Response) {
 
   if (!Array.isArray(locationCodes) || locationCodes.length === 0) {
     return res.status(400).json({ error: 'location_codes must be a non-empty array' });
+  }
+
+  const moveChildrenTo = req.body?.move_children_to;
+  if (moveChildrenTo !== undefined && (typeof moveChildrenTo !== 'string' || !moveChildrenTo.trim())) {
+    return res.status(400).json({ error: 'move_children_to must be a location code' });
   }
 
   const normalizedCodes: string[] = [];
@@ -1172,17 +1209,13 @@ export async function httpDeleteZones(req: Request, res: Response) {
         );
       }
 
-      const externalChildren = await trx('warehouse_locations')
-        .where({ shop_id: shopId })
-        .whereIn('parent_location_code', normalizedCodes)
-        .whereNotIn('location_code', normalizedCodes)
-        .first('location_code', 'parent_location_code');
-
-      if (externalChildren) {
-        throw bulkActionError(
-          'Cannot delete a location with dependent components outside this selection.',
-          409,
-        );
+      // M7: what is inside is moved, or named in the request too. It never goes along unasked.
+      const family = await loadLocationFamily(trx, shopId);
+      const inside = locationsInside(family, normalizedCodes);
+      if (inside.length > 0) {
+        if (moveChildrenTo === undefined) throw new LocationFamilyError('LOCATION_HAS_CHILDREN', inside);
+        const children = inside.filter((code) => seen.has(family.get(code)!.parent_location_code ?? ''));
+        await moveLocationsInto(trx, shopId, children, moveChildrenTo.trim(), normalizedCodes);
       }
 
       // Delete deepest selected descendants first so the existing
@@ -1231,7 +1264,11 @@ export async function httpDeleteZones(req: Request, res: Response) {
       deleted,
     });
   } catch (err: unknown) {
+    if (err instanceof LocationFamilyError) return res.status(409).json(err.body());
     if (err instanceof LocationLifecycleEligibilityError) return res.status(409).json({ error: err.message });
+    if (err instanceof WarehouseBoundaryError) return res.status(422).json(err.body());
+    const integrityError = locationIntegrityError(err);
+    if (integrityError) return res.status(409).json({ error: integrityError });
     const statusCode =
       err instanceof Error
         ? (err as BulkActionError).statusCode
@@ -1245,6 +1282,121 @@ export async function httpDeleteZones(req: Request, res: Response) {
 
     console.error('[floor-planning] httpDeleteZones failed', err);
     return res.status(500).json({ error: 'Failed to delete zones' });
+  }
+}
+
+/** Same checks as changing the parent of each location by hand. The caller has checked stock and open work. */
+async function moveLocationsInto(trx: Knex.Transaction, shopId: number, codes: string[], target: string, leaving: string[]): Promise<void> {
+  const parent = await trx('warehouse_locations').where({ shop_id: shopId, location_code: target }).first('location_code', 'type');
+  if (!parent) throw bulkActionError('Zone not found', 404);
+  if (leaving.includes(target)) throw bulkActionError('Choose a parent that is not being deleted.', 409);
+  await assertProspectiveParentStowEligible(trx, shopId, target);
+  const rows: Array<BoundaryLocation & { warehouse_id: string; barcode: string | null }> = await boundaryLocationQuery(trx, shopId)
+    .whereIn('l.location_code', codes).select('l.barcode').orderBy('l.location_code');
+  const changes = new Map<string, FloorChange[]>();
+  for (const before of rows) {
+    await validateLocationHierarchy(trx, { shopId, warehouseId: before.warehouse_id, locationCode: before.location_code, parentCode: target, barcode: before.barcode });
+    const after = { ...before, parent_type: parent.type };
+    if (worsensBoundary(before, after, await readWarehouseBounds(trx, shopId, before.warehouse_id))) {
+      throw new WarehouseBoundaryError('LOCATION_OUTSIDE_WAREHOUSE_BOUNDARY', [before.location_code]);
+    }
+    addFloorChange(changes, before.warehouse_id, { before, after });
+  }
+  for (const [warehouseId, moved] of changes) await assertNoWorseOverlap(trx, shopId, warehouseId, moved);
+  for (const code of codes) {
+    await trx('warehouse_locations').where({ shop_id: shopId, location_code: code }).update({ parent_location_code: target, updated_at: new Date() });
+  }
+  await assertCanonicalAddressesAvailable(trx, shopId, codes);
+}
+
+/**
+ * PATCH /api/v1/floor-planning/zones/active
+ *
+ * Activates or deactivates several locations, all or none. Everything that has to
+ * change along must be named: the answer to an incomplete request lists what is missing.
+ */
+export async function httpSetZonesActive(req: Request, res: Response) {
+  const shopId = req.user?.shopId;
+  if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
+  const { location_codes: codes, active } = req.body ?? {};
+  if (!Array.isArray(codes) || codes.length === 0 || codes.some((code) => typeof code !== 'string' || !code)) {
+    return res.status(400).json({ error: 'location_codes must be a non-empty array of codes' });
+  }
+  if (new Set(codes).size !== codes.length) return res.status(400).json({ error: 'Duplicate location_code in request' });
+  if (typeof active !== 'boolean') return res.status(400).json({ error: 'active must be true or false' });
+
+  try {
+    const result = await db.transaction(async (trx) => {
+      await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+      await lockLocationHierarchy(trx, shopId);
+      const rows = await trx('warehouse_locations').where({ shop_id: shopId }).whereIn('location_code', codes).select('type').forUpdate();
+      if (rows.length !== codes.length) throw bulkActionError('Zone not found', 404);
+      if (rows.some((row: { type: string }) => row.type === 'warehouse')) throw bulkActionError('The warehouse floor cannot be activated or deactivated here', 400);
+      return setLocationsActive(trx, shopId, codes, active, (warehouseId) => readWarehouseBounds(trx, shopId, warehouseId));
+    });
+    return res.json({ success: true, ...result });
+  } catch (err: unknown) {
+    if (err instanceof LocationFamilyError) return res.status(409).json(err.body());
+    if (err instanceof LocationLifecycleEligibilityError) return res.status(409).json({ error: err.message });
+    if (err instanceof WarehouseBoundaryError) return res.status(422).json(err.body());
+    const integrityError = locationIntegrityError(err);
+    if (integrityError) return res.status(409).json({ error: integrityError });
+    const statusCode = err instanceof Error ? (err as BulkActionError).statusCode : undefined;
+    if (statusCode) return res.status(statusCode).json({ error: (err as Error).message });
+    console.error('[floor-planning] httpSetZonesActive failed', err);
+    return res.status(500).json({ error: 'Failed to change these locations' });
+  }
+}
+
+const LAYOUT_GROUP_STATES = ['inherited', 'grouped', 'independent'];
+
+/**
+ * PATCH /api/v1/floor-planning/zones/layout-group
+ * -------------------------------------------------
+ * What racks and stations move with on the floor plan (migration 0298). Changes no identity, parent, stock or
+ * work, so a location in use is not refused. All or nothing.
+ *
+ * Body: { location_codes: string[]; state: 'inherited' | 'grouped' | 'independent'; aisle_code?: string }
+ */
+export async function httpUpdateLayoutGroup(req: Request, res: Response) {
+  const shopId = req.user?.shopId;
+  if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
+
+  const { location_codes: requested, state, aisle_code: aisle } = req.body ?? {};
+  if (!Array.isArray(requested) || requested.length === 0 || requested.some((code) => typeof code !== 'string' || !code.trim())) {
+    return res.status(400).json({ error: 'location_codes must be a non-empty array of codes' });
+  }
+  const codes: string[] = requested.map((code: string) => code.trim());
+  if (new Set(codes).size !== codes.length) return res.status(400).json({ error: 'Duplicate location_code in request' });
+  if (!LAYOUT_GROUP_STATES.includes(state)) return res.status(400).json({ error: 'state must be inherited | grouped | independent' });
+  if (state === 'grouped' ? typeof aisle !== 'string' || !aisle.trim() : aisle != null) {
+    return res.status(400).json({ error: 'aisle_code is required for grouped, and only then' });
+  }
+
+  try {
+    const updated = await db.transaction(async (trx) => {
+      await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+      await lockLocationHierarchy(trx, shopId);
+      const rows = await trx('warehouse_locations').where({ shop_id: shopId }).whereIn('location_code', codes)
+        .select('location_code', 'type').forUpdate();
+      if (rows.length !== codes.length) throw bulkActionError('Zone not found', 404);
+      if (rows.some((row: { type: string }) => row.type !== 'bin' && row.type !== 'shelf')) {
+        throw bulkActionError('Only racks and stations can be part of an aisle group', 400);
+      }
+      // The database accepts only an aisle of the same shop and warehouse.
+      return trx('warehouse_locations').where({ shop_id: shopId }).whereIn('location_code', codes).update({
+        layout_group_code: state === 'grouped' ? aisle.trim() : state === 'independent' ? trx.ref('location_code') : null,
+        updated_at: new Date(),
+      });
+    });
+    return res.json({ success: true, updated });
+  } catch (err: unknown) {
+    const integrityError = locationIntegrityError(err);
+    if (integrityError) return res.status(409).json({ error: integrityError });
+    const statusCode = err instanceof Error ? (err as BulkActionError).statusCode : undefined;
+    if (statusCode) return res.status(statusCode).json({ error: (err as Error).message });
+    console.error('[floor-planning] httpUpdateLayoutGroup failed', err);
+    return res.status(500).json({ error: 'Failed to update layout group' });
   }
 }
 
@@ -1463,7 +1615,7 @@ function boundaryLocationQuery(trx: Knex.Transaction, shopId: number) {
       this.on('p.shop_id', '=', 'l.shop_id').andOn('p.location_code', '=', 'l.parent_location_code');
     })
     .where('l.shop_id', shopId)
-    .select('l.location_code', 'l.type', 'l.warehouse_id', 'l.position_x', 'l.position_y',
+    .select('l.location_code', 'l.type', 'l.active', 'l.warehouse_id', 'l.position_x', 'l.position_y',
       'l.width', 'l.depth', 'p.type as parent_type');
 }
 
@@ -1485,7 +1637,7 @@ async function assertNoWorseOverlap(
   if (!changes.some(({ after }) => after.type === 'bin' && after.position_x != null && after.position_y != null)) return;
   const changedCodes = new Set(changes.filter(({ before }) => before).map(({ after }) => after.location_code));
   const placed: BoundaryLocation[] = await boundaryLocationQuery(trx, shopId)
-    .where({ 'l.warehouse_id': warehouseId, 'l.type': 'bin' })
+    .where({ 'l.warehouse_id': warehouseId, 'l.type': 'bin', 'l.active': true })
     .whereNotNull('l.position_x').whereNotNull('l.position_y');
   const overlapping = worsenedOverlaps(changes, placed.filter(row => !changedCodes.has(row.location_code)));
   if (overlapping.length > 0) throw new WarehouseBoundaryError('LOCATION_OVERLAP', overlapping);
@@ -1526,7 +1678,9 @@ export async function httpUpdateZone(req: Request, res: Response) {
     rack_levels, 
     rack_level,
     zone_type,
-    dock_face
+    dock_face,
+    access_front_m,
+    access_rear_m
   } = req.body;
 
   if (dock_face !== undefined && dock_face !== null && !isDockFace(dock_face)) {
@@ -1537,7 +1691,7 @@ export async function httpUpdateZone(req: Request, res: Response) {
 
 
   try {
-    await db.transaction(async (trx) => {
+    const placements = await db.transaction<ReturnPlacement[] | null>(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
       await lockLocationHierarchy(trx, shopId);
 
@@ -1549,8 +1703,8 @@ export async function httpUpdateZone(req: Request, res: Response) {
 
     if (!current) throw new Error('Zone not found');
     validateGeometry(req.body, current);
+    if (active !== undefined && typeof active !== 'boolean') throw new GeometryValidationError('active must be true or false');
     const identityChanged =
-      (active !== undefined && active !== current.active) ||
       (barcode !== undefined && (barcode?.trim() ?? null) !== current.barcode) ||
       (parent_location_code !== undefined && (parent_location_code?.trim() ?? null) !== current.parent_location_code) ||
       (zone_type !== undefined && (zone_type ?? null) !== current.zone_type) ||
@@ -1590,6 +1744,7 @@ export async function httpUpdateZone(req: Request, res: Response) {
       if (warehouse.root_location_code === current.location_code) {
         const childQuery = boundaryLocationQuery(trx, shopId)
           .whereNot('l.type', 'warehouse')
+          .where('l.active', true) // An inactive location is checked when it returns (M8).
           .whereNotNull('l.position_x')
           .whereNotNull('l.position_y');
         childQuery.where('l.warehouse_id', current.warehouse_id);
@@ -1623,7 +1778,6 @@ export async function httpUpdateZone(req: Request, res: Response) {
     }
 
     const updates: Record<string, unknown> = { updated_at: new Date() };
-      if (active !== undefined)               updates.active = active;
       if (barcode !== undefined)              updates.barcode = barcode?.trim() ?? null;
       if (parent_location_code !== undefined) updates.parent_location_code = parent_location_code?.trim() ?? null;
       if (position_x !== undefined)           updates.position_x = position_x ?? null;
@@ -1643,15 +1797,33 @@ export async function httpUpdateZone(req: Request, res: Response) {
         updates.dock_face = dock_face;
       }
 
+      // P5-1: only storage racks have access space. A rack that becomes a station or a shelf position loses it.
+      const nextKind = { type: current.type, zone_type: nextZoneType, rack_level: rack_level !== undefined ? rack_level : current.rack_level };
+      const accessParent = await parentTypeOf(trx, shopId, (updates.parent_location_code !== undefined ? updates.parent_location_code : current.parent_location_code) as string | null);
+      assertAccessSpaceOffered([access_front_m, access_rear_m], nextKind, accessParent);
+      if (!accessSpaceOffered(nextKind, accessParent)) {
+        updates.access_front_m = null;
+        updates.access_rear_m = null;
+      } else {
+        if (access_front_m !== undefined) updates.access_front_m = access_front_m;
+        if (access_rear_m !== undefined) updates.access_rear_m = access_rear_m;
+      }
+
       const updated = await trx('warehouse_locations')
         .where({ shop_id: shopId, location_code: locationCode })
         .update(updates);
 
       if (updated === 0) throw new Error('Zone not found');
+      const readdressed = (parent_location_code !== undefined && updates.parent_location_code !== current.parent_location_code)
+        || (barcode !== undefined && updates.barcode !== current.barcode);
+      if (readdressed) await assertCanonicalAddressesAvailable(trx, shopId, [locationCode]);
+      if (active === undefined) return null;
+      return (await setLocationsActive(trx, shopId, [locationCode], active, (warehouseId) => readWarehouseBounds(trx, shopId, warehouseId))).placements;
     });
 
-    return res.json({ success: true });
+    return res.json({ success: true, ...(placements ? { placements } : {}) });
   } catch (err: any) {
+    if (err instanceof LocationFamilyError) return res.status(409).json(err.body());
     if (err instanceof LocationLifecycleEligibilityError) return res.status(409).json({ error: err.message });
     if (err instanceof GeometryValidationError) return res.status(400).json({ error: err.message });
     const integrityError = locationIntegrityError(err);
@@ -1704,6 +1876,9 @@ export async function httpDeleteZone(req: Request, res: Response) {
         throw new Error('Cannot delete a location with stock. Move or adjust inventory first.');
       }
 
+      const inside = locationsInside(await loadLocationFamily(trx, shopId), [String(locationCode)]);
+      if (inside.length > 0) throw new LocationFamilyError('LOCATION_HAS_CHILDREN', inside);
+
       const deleted = await trx('warehouse_locations')
         .where({ shop_id: shopId, location_code: locationCode })
         .delete();
@@ -1714,6 +1889,7 @@ export async function httpDeleteZone(req: Request, res: Response) {
     console.info('[floor-planning] zone deleted', { shopId, locationCode });
     return res.json({ success: true });
   } catch (err: any) {
+    if (err instanceof LocationFamilyError) return res.status(409).json(err.body());
     if (err instanceof LocationLifecycleEligibilityError) return res.status(409).json({ error: err.message });
     if (err.message === 'Zone not found') return res.status(404).json({ error: err.message });
     if (err.message?.includes('Cannot delete')) return res.status(409).json({ error: err.message });
@@ -1722,72 +1898,66 @@ export async function httpDeleteZone(req: Request, res: Response) {
   }
 }
 
-// FP-15: now generates and returns a real PDF label instead of only
-// updating last_printed_at. Previously this button gave false confidence
-// that a physical label was produced when nothing was ever rendered.
+/** What a refused label request answers. Nothing was recorded. */
+async function labelRefusal(res: Response, err: unknown, shopId: number, codes: string[]) {
+  if (err instanceof LabelSelectionStaleError) {
+    return res.status(409).json({
+      error: 'Some of these locations moved, became inactive or were removed. No label was generated.',
+      code: err.code,
+      locations: err.locations,
+    });
+  }
+  if (err instanceof LabelFormatIncompatibleError) {
+    const formats = err.formatId === SINGLE_LABEL_FORMAT ? undefined
+      : await assessWarehouseLabelFormats(await loadPrintableZones(shopId, codes));
+    return labelIncompatible(res, err, formats);
+  }
+  const integrityError = locationIntegrityError(err);
+  if (integrityError) return res.status(409).json({ error: integrityError });
+  console.error('[floor-planning] label generation failed', err);
+  return res.status(500).json({ error: 'Failed to generate labels' });
+}
+
+/**
+ * POST /api/v1/floor-planning/zones/:locationCode/print
+ * One location's label (an aisle: its placard). `address` is the one the person saw.
+ */
 export async function httpPrintBarcode(req: Request, res: Response) {
   const shopId = req.user?.shopId;
   if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
-  const { locationCode } = req.params;
+  const locationCode = String(req.params.locationCode);
+  const { address } = (req.body ?? {}) as { address?: unknown };
+  if (address !== undefined && typeof address !== 'string') return res.status(400).json({ error: 'address must be text' });
   try {
-    const { updated, pdf } = await db.transaction(async (trx) => {
-      await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
-      const updated = await trx('warehouse_locations')
-        .where({ shop_id: shopId, location_code: locationCode })
-        .update({ last_printed_at: trx.fn.now() })
-        .returning(['location_code', 'last_printed_at', 'type', 'zone_type', 'barcode']);
-
-      let childBinCodes: string[] = [];
-      if (updated[0]?.type === 'lane') {
-        const children = await trx('warehouse_locations')
-          .where({ shop_id: shopId, parent_location_code: locationCode })
-          .orderBy('location_code')
-          .select('location_code');
-        childBinCodes = children.map((c) => c.location_code);
-      }
-      // MI-D24 — display address from the shared formatter (encoding unchanged).
-      if (updated[0]) {
-        const addresses = await loadLocationAddresses(trx, shopId, [updated[0].location_code]);
-        updated[0].address = addresses.get(updated[0].location_code) ?? null;
-      }
-      // MI-D24 final closure: generate inside the transaction so a rejected
-      // (incompatible) label rolls back last_printed_at — no partial success.
-      const pdf = updated[0] ? await generateWarehouseLabelPdf(updated[0], childBinCodes) : null;
-      return { updated, childBinCodes, pdf };
-    });
-
-    if (!Array.isArray(updated) || !updated.length || !pdf) return res.status(404).json({ error: 'Zone not found' });
-
-    const pdfBuffer = pdf;
+    const pdf = await generateLocationLabels(shopId, { codes: [locationCode], formatId: SINGLE_LABEL_FORMAT,
+      shown: address === undefined ? undefined : { [locationCode]: address } });
+    if (!pdf) return res.status(404).json({ error: 'Zone not found' });
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="${updated[0].location_code}.pdf"`);
-    return res.send(pdfBuffer);
+    res.setHeader('Content-Disposition', `inline; filename="${locationCode}.pdf"`);
+    return res.send(pdf);
   } catch (err) {
-    if (err instanceof LabelFormatIncompatibleError) return labelIncompatible(res, err);
-    console.error('[floor-planning] httpPrintBarcode failed', err);
-    return res.status(500).json({ error: 'Failed to generate label' });
+    return labelRefusal(res, err, shopId, [locationCode]).catch((error) => {
+      console.error('[floor-planning] httpPrintBarcode failed', error);
+      return res.status(500).json({ error: 'Failed to generate label' });
+    });
   }
 }
 
 /**
- * Active printable location zones for a selection, with the shared display
- * address attached. Used by batch print and by the MI-D24 compatibility
- * check, so both judge exactly the same labels.
+ * Active printable location zones for a selection, with the shared address
+ * attached. For the MI-D24 compatibility check, which writes nothing.
  */
 async function loadPrintableZones(shopId: number, locationCodes: string[]): Promise<WarehouseLabelZone[]> {
   return db.transaction<WarehouseLabelZone[]>(async (trx) => {
     await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
-    // REV-HARD-01: printability is NOT gated on `barcode`. The renderer
-    // (warehouseLabelPdf.service) draws Code128 from location_code, which is
-    // non-null and part of the PK — every active location is printable.
-    // `barcode` is an optional merchant override for pre-existing rack labels.
+    // Every active location is printable. The override plays no part: a label
+    // prints and encodes the address (Release D, CA-1).
     const rows = await trx('warehouse_locations')
       .where({ shop_id: shopId })
       .whereIn('location_code', locationCodes)
       .andWhere({ active: true })
       .orderBy('location_code')
-      .select('location_code', 'type', 'zone_type', 'barcode');
-    // MI-D24 — display address from the shared formatter (encoding unchanged).
+      .select('location_code', 'type', 'zone_type');
     const addresses = await loadLocationAddresses(trx, shopId, rows.map((r: WarehouseLabelZone) => r.location_code));
     return rows.map((r: WarehouseLabelZone) => ({ ...r, address: addresses.get(r.location_code) ?? null }));
   });
@@ -1818,7 +1988,8 @@ export async function httpLabelFormatCompatibility(req: Request, res: Response) 
   try {
     const zones = await loadPrintableZones(shopId, locationCodes);
     const formats = await assessWarehouseLabelFormats(zones);
-    delete formats[SINGLE_LABEL_FORMAT];
+    // The single label is a choice for one location only (Release D, slice 4).
+    if (locationCodes.length !== 1) delete formats[SINGLE_LABEL_FORMAT];
     return res.json({ formats });
   } catch (err) {
     console.error('[floor-planning] httpLabelFormatCompatibility failed', err);
@@ -1826,38 +1997,33 @@ export async function httpLabelFormatCompatibility(req: Request, res: Response) 
   }
 }
 
-// FP-16: batch print for the Barcodes tab's multi-select UI. Re-fetches
-// zones by code rather than trusting client-supplied zone data — same
-// principle as httpPrintBarcode. Filters to barcode-assigned + active,
-// mirroring the rule PrintPreviewPanel already applied client-side for
-// its preview, so what gets printed matches what was previewed.
+/**
+ * POST /api/v1/floor-planning/zones/print-batch
+ * Labels for a selection, all or none. `addresses` holds, per location code, the address the person saw.
+ */
 export async function httpBatchPrintBarcodes(req: Request, res: Response) {
   const shopId = req.user?.shopId;
   if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
-  const { locationCodes, formatId } = req.body as { locationCodes?: string[]; formatId?: string };
+  const { locationCodes, formatId, addresses } = req.body as { locationCodes?: string[]; formatId?: string; addresses?: Record<string, string> };
   if (!Array.isArray(locationCodes) || locationCodes.length === 0) {
     return res.status(400).json({ error: 'locationCodes required' });
   }
+  if (addresses !== undefined && (addresses === null || typeof addresses !== 'object' || Array.isArray(addresses))) {
+    return res.status(400).json({ error: 'addresses must be an object' });
+  }
+  if (formatId === SINGLE_LABEL_FORMAT) return res.status(400).json({ error: 'formatId must be a sheet format' });
+  const codes = locationCodes.map(String);
   try {
-    const zones = await loadPrintableZones(shopId, locationCodes);
-
-    if (!zones.length) return res.status(404).json({ error: 'No printable zones in selection' });
-
-    let pdfBuffer: Buffer;
-    try {
-      pdfBuffer = await generateWarehouseLabelSheetPdf(zones, formatId ?? 'avery-5160');
-    } catch (err) {
-      if (err instanceof LabelFormatIncompatibleError) {
-        return labelIncompatible(res, err, await assessWarehouseLabelFormats(zones));
-      }
-      throw err;
-    }
+    const pdf = await generateLocationLabels(shopId, { codes, formatId: formatId ?? 'avery-5160', shown: addresses });
+    if (!pdf) return res.status(404).json({ error: 'No printable zones in selection' });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'inline; filename="warehouse-labels.pdf"');
-    return res.send(pdfBuffer);
+    return res.send(pdf);
   } catch (err) {
-    console.error('[floor-planning] httpBatchPrintBarcodes failed', err);
-    return res.status(500).json({ error: 'Failed to generate label sheet' });
+    return labelRefusal(res, err, shopId, codes).catch((error) => {
+      console.error('[floor-planning] httpBatchPrintBarcodes failed', error);
+      return res.status(500).json({ error: 'Failed to generate label sheet' });
+    });
   }
 }
 

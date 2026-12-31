@@ -26,6 +26,14 @@ export const ALERT_ROUTE_MAP: Record<string, { route: string; label: string }> =
   wms_receive_arrived:     { route: '/warehouse/operations', label: 'Warehouse' },
   wms_receive_exception:   { route: '/warehouse/problem-center', label: 'Problem Center' },
   inventory_reconciliation_conflict: { route: '/warehouse/problem-center', label: 'Problem Center' },
+  // D4-C: order obligations. The console opens the order itself; other surfaces land on Outbound with it open.
+  shopify_order_change_after_cutoff:     { route: '/orders/outbound', label: 'Orders' },
+  shopify_order_update_unresolved:       { route: '/orders/outbound', label: 'Orders' },
+  fulfillment_line_unmapped:             { route: '/orders/outbound', label: 'Orders' },
+  fulfillment_line_identity_missing:     { route: '/orders/outbound', label: 'Orders' },
+  fulfillment_backfill_partial:          { route: '/orders/outbound', label: 'Orders' },
+  fulfillment_zero_after_cancellation:   { route: '/orders/outbound', label: 'Orders' },
+  fulfillment_status_unsupported:        { route: '/orders/outbound', label: 'Orders' },
   // D6: opens the finished count whose correction must be compared with Shopify.
   shopify_stock_check: { route: '/warehouse/operations', label: 'Check Shopify quantity' },
   // SF-SHIP-S5.5: shipping recovery lives in Problem Center (Shipping section).
@@ -136,6 +144,9 @@ export function alertDeepLink(alert: Alert): { route: string; label: string } | 
   }
   if (alert.alert_type === 'shopify_stock_check' && alert.entity_id) {
     return { route: `${base.route}?reviewCountId=${encodeURIComponent(alert.entity_id)}`, label: base.label };
+  }
+  if (alert.entity_id && alert.entity_type === 'order' && base.route === '/orders/outbound') {
+    return { route: `${base.route}?orderId=${encodeURIComponent(alert.entity_id)}`, label: base.label };
   }
   return base;
 }

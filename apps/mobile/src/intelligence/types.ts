@@ -87,6 +87,17 @@ export interface ReturnCorrelation {
   return_rate_pct: number | null;
 }
 
+/** Totals for each supplier with a return or refund. `supplier_id` null: the supplier could not be proven. */
+export interface SupplierReturns {
+  supplier_id: number | null;
+  supplier_name: string | null;
+  units_returned: number;
+  /** Refunded, whether or not it came back. */
+  units_refunded?: number;
+  units_received: number;
+  return_rate_pct: number | null;
+}
+
 export type Segment = 'cashflow' | 'demand' | 'finances' | 'returns';
 
 export const SEGMENTS: { key: Segment; label: string }[] = [

@@ -17,9 +17,10 @@ searchAliases:
   - "shipping label setup"
   - "label generation"
   - "carrier pickup time"
+  - "carrier cutoff"
   - "sender address"
 order: 2
-lastReviewed: "2026-08-17"
+lastReviewed: "2026-12-31"
 relatedArticles:
   - "/help/packing/pack-orders-with-scans"
   - "/help/packing/confirm-carrier-handoff-and-track-orders"
@@ -38,20 +39,20 @@ The current carrier options are **Sendcloud** and **Shippo**.
 
 Open **Settings**, then choose **Carriers**.
 
-The page includes:
+If the page has two groups, select an item to open it. Otherwise, choose the carrier or setting directly.
 
-- **Carrier Pickup Time**;
-- **Sender address**;
-- carrier connection cards;
-- live tracking update setup for connected carriers.
+- **Dispatch**: **Carrier cutoff**, **Sender address**, **Shipping-label rules** and **Packaging**.
+- **Carrier connections**: your carrier accounts, with live tracking updates for connected carriers.
 
-## Set the carrier pickup time
+## Set the carrier cutoff
 
-Use **Carrier Pickup Time** for the daily time your carrier collects parcels.
+If **Carrier cutoff** appears, use it for the one time each day by which parcels must be ready for your carrier. It is included from Core.
 
-This time drives the warehouse countdown and required throughput signals where those analytics are shown.
+The time is in your shop's timezone. If the timezone is missing, LaSyncro shows no countdown. Set it in **Settings -> Localization**.
 
-Leave the time blank if you do not want LaSyncro to show the pickup countdown.
+Warehouse Analytics and the floor display show the time left. On Growth and Scale, Overview shows it too, and in the details of a Ship location next to the units still to pack and the packed orders awaiting the carrier. Those figures cover the whole warehouse. LaSyncro does not assign orders to a pickup.
+
+Choose **Clear** if you have no fixed cutoff.
 
 ## Add a sender address
 
@@ -124,6 +125,6 @@ LaSyncro reports how many labels succeeded or failed.
 
 ## Who can manage carriers
 
-Carrier connection, pickup time, and sender address changes are intended for owners and admins.
+Carrier connection, carrier cutoff, and sender address changes are intended for owners and admins.
 
 Operators can pack orders, but carrier setup is not part of the normal operator workflow.

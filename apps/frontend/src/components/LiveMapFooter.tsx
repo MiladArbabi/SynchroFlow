@@ -12,16 +12,20 @@
 
 import type { ReactNode } from 'react';
 import { Box } from '@mui/material';
+import { Pencil, Tags } from 'lucide-react';
 
 /** The single spatial-edit destination shared by every live map. */
 export const EDIT_FLOOR_MAP_ROUTE = '/warehouse/floor-planning?tab=setup&view=canvas';
 
 const FOOTER_ACTION_SX = {
-  appearance: 'none', border: 'none', bgcolor: 'transparent', p: 0, fontFamily: 'inherit',
-  fontSize: 12, fontWeight: 500, color: 'var(--accent-text)', cursor: 'pointer', flexShrink: 0,
-  '&:hover': { opacity: 0.75 },
+  appearance: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
+  height: { xs: 44, sm: 32 }, px: { xs: 1, sm: 1.5 }, borderRadius: '6px', border: '1px solid var(--rule-2)', bgcolor: 'transparent',
+  fontFamily: 'inherit', fontSize: 12, fontWeight: 500, color: 'var(--ink)', whiteSpace: 'nowrap', cursor: 'pointer',
+  '&:hover': { bgcolor: 'var(--surface)' },
   '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '2px' },
 } as const;
+
+const EDIT_ACTION_SX = { ...FOOTER_ACTION_SX, borderColor: 'var(--accent)', color: 'var(--accent-text)' } as const;
 
 export interface LiveMapFooterAction {
   label: string;
@@ -33,26 +37,30 @@ export interface LiveMapFooterProps {
   status?: ReactNode;
   /** Domain workflow actions, rendered before the spatial-edit shortcut. */
   actions?: LiveMapFooterAction[];
-  onEditFloorMap: () => void;
+  /** Omitted for a role that may not edit the floor. */
+  onEditFloorMap?: () => void;
 }
 
 export function LiveMapFooter({ status, actions = [], onEditFloorMap }: LiveMapFooterProps) {
+  if (!status && actions.length === 0 && !onEditFloorMap) return null;
   return (
-    <Box sx={{
-      display: 'flex', alignItems: 'center', gap: '10px', px: '16px', py: '11px',
-      borderTop: '0.5px solid var(--rule)', bgcolor: 'var(--bg)', flexShrink: 0,
+    <Box data-live-map-footer="" sx={{
+      display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, p: '5px', m: 1,
+      border: '1px solid var(--rule)', borderRadius: '8px', bgcolor: 'var(--bg)', flexShrink: 0,
     }}>
       {status}
       <Box sx={{ flex: 1 }} />
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: '16px', flexShrink: 0 }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: 1, ml: 'auto' }}>
         {actions.map((action) => (
           <Box key={action.label} component="button" type="button" onClick={action.onClick} sx={FOOTER_ACTION_SX}>
+            <Tags size={14} aria-hidden="true" />
             {action.label}
           </Box>
         ))}
-        <Box component="button" type="button" onClick={onEditFloorMap} sx={FOOTER_ACTION_SX}>
+        {onEditFloorMap && <Box component="button" type="button" onClick={onEditFloorMap} sx={EDIT_ACTION_SX}>
+          <Pencil size={14} aria-hidden="true" />
           Edit floor map →
-        </Box>
+        </Box>}
       </Box>
     </Box>
   );

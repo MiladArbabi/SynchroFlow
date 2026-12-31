@@ -48,6 +48,7 @@ import { Request, Response } from 'express';
 import { readReleaseCapacity, sumReleaseCapacityByVariant } from '../../services/inventory/releaseCapacity.service.js';
 import { readWaitingDemand, readWaitingOrders } from '../../services/inventory/effectiveOrderDemand.js';
 import db from '@lasyncro/backend-core/db.js';
+import { readUncountedItems } from '../../services/inventory/openingCountState.js';
 import { computeVariantPlanning } from '../../services/demand/demandIntelligence.service.js';
 import type { DemandVelocity } from '../../services/demand/demandIntelligence.service.js';
 import {
@@ -93,6 +94,8 @@ export async function httpGetSourcingRecommendations(req: Request, res: Response
     // queued reorder request defaulted to 1 unit — making the MOQ accumulator
     // unusable (a 100-unit minimum needed 100 clicks).
     let neededQty = 0;
+    /** Release D, D6: stock unknown until the opening count, so nothing worked out from it is a quantity to buy. */
+    let uncounted = false;
     // SRC-12: preventive planning row for this variant (null when the
     // variant has no inventory_truth row and so cannot be planned).
     // Assigned inside the transaction closure below. TS control-flow
@@ -186,6 +189,7 @@ export async function httpGetSourcingRecommendations(req: Request, res: Response
       demandQty    = waiting?.needed ?? 0;
       availableQty = sumReleaseCapacityByVariant(capacity).get(variantIdForEvidence) ?? 0;
       neededQty    = Math.max(0, demandQty - availableQty);
+      uncounted    = (await readUncountedItems(trx, shopId, [variantIdForEvidence])).size > 0;
 
       /**
        * SRC-L3-07/08/09 — COMMITTED INBOUND
@@ -360,10 +364,13 @@ export async function httpGetSourcingRecommendations(req: Request, res: Response
     // always named so the operator sees WHICH number they are acting on
     // rather than a silent substitution.
     const suggestedQty = planning?.suggested_reorder_qty ?? null;
-    let queueQty: number;
+    let queueQty: number | null;
     let quantityBasis: string;
 
-    if (planning === null) {
+    if (uncounted) {
+      queueQty = null;
+      quantityBasis = 'stock_not_counted';
+    } else if (planning === null) {
       queueQty = neededQty;
       quantityBasis = 'reactive';
     } else if (suggestedQty !== null && suggestedQty > 0) {
@@ -391,11 +398,19 @@ export async function httpGetSourcingRecommendations(req: Request, res: Response
       quantityBasis = neededQty > 0 ? 'reactive' : 'no_signal';
     }
 
+    // Release D, D2: nothing is filled in for an unknown figure. On time, Fill and Defects
+    // each count only when every supplier compared here has it.
+    const compared = (key: 'on_time_rate' | 'fill_rate' | 'defect_rate') =>
+      candidates.every((c: any) => c[key] !== null && c[key] !== undefined);
+    const useOnTime = compared('on_time_rate');
+    const useFill = compared('fill_rate');
+    const useDefect = compared('defect_rate');
+
     // §6a scoring + §7.8 Step 2: annotate with preference tier
     const scored = candidates.map((c: any) => {
-      const onTime      = Number(c.on_time_rate ?? 0);
-      const fill        = Number(c.fill_rate    ?? 0);
-      const defect      = Number(c.defect_rate  ?? 0);
+      const onTime      = useOnTime ? Number(c.on_time_rate) : 0;
+      const fill        = useFill ? Number(c.fill_rate) : 0;
+      const defect      = useDefect ? Number(c.defect_rate) : 0;
       // SRC-06: report the GAP, not a verdict. "445 more units to reach their
       // minimum" is actionable; "exceeds MOQ" reads as a rejection and told
       // the merchant to go away from the exact supplier they should queue to.
@@ -405,7 +420,7 @@ export async function httpGetSourcingRecommendations(req: Request, res: Response
         ? 0
         // SRC-12: measured against queueQty, not the reactive shortfall —
         // otherwise MOQ progress describes a quantity nobody will queue.
-        : Math.max(0, moqValue - (pooledQty + queueQty));
+        : Math.max(0, moqValue - (pooledQty + (queueQty ?? 0)));
       const score       = onTime + fill - defect;
       const pref        = prefBySupplierId.get(c.id);
 
@@ -439,6 +454,7 @@ export async function httpGetSourcingRecommendations(req: Request, res: Response
                                .sort((a, b) => b.score - a.score);
 
     const ranked = [...preferred, ...nonPreferred];
+    const known = (quantity: number) => uncounted ? null : quantity;
 
     /**
      * SRC-L3-11/11B — ORIGINATING ORDER IS CONTEXT, NOT A KEY
@@ -478,8 +494,9 @@ export async function httpGetSourcingRecommendations(req: Request, res: Response
       // The same two figures Stock shows; together they are committed_inbound.
       arrived:           inbound.arrived,
       on_the_way:        inbound.onTheWay,
-      short_now:         Math.max(0, demandQty - availableQty),
-      still_to_source:   Math.max(0, demandQty - availableQty - committedInbound),
+      ...(uncounted ? { uncounted } : {}),
+      short_now:         known(Math.max(0, demandQty - availableQty)),
+      still_to_source:   known(Math.max(0, demandQty - availableQty - committedInbound)),
 
       blocking_orders:      blockingOrders,
       originating_order_id: originatingOrderId,
@@ -491,17 +508,17 @@ export async function httpGetSourcingRecommendations(req: Request, res: Response
       pending_queue_qty: pendingQueueQty,
       draft_po_qty:      draftPoQty,
       in_purchasing:     pendingQueueQty + draftPoQty,
-      unplanned: Math.max(
+      unplanned: known(Math.max(
         0,
         Math.max(0, demandQty - availableQty - committedInbound) -
           (pendingQueueQty + draftPoQty)
-      ),
+      )),
 
       // SRC-03: derived shortfall + its basis. The UI prefills the queue
       // quantity from this and shows the basis, so the operator can see WHY
       // the number is what it is and override it when they know better
       // (promo coming, supplier case pack, etc).
-      shortfall:       neededQty,
+      shortfall:       known(neededQty),
       shortfall_basis: { demand: demandQty, available: availableQty },
       // SRC-12: the preventive number and the one the UI should prefill.
       suggested_reorder_qty: suggestedQty,
@@ -754,6 +771,7 @@ export async function httpGetSourcingWorklist(req: Request, res: Response) {
 
   try {
     const items: WorklistItem[] = [];
+    let uncounted = new Set<string>();
 
     await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
@@ -773,6 +791,8 @@ export async function httpGetSourcingWorklist(req: Request, res: Response) {
           'p.title as product_title',
           'p.product_type'
         );
+
+      uncounted = await readUncountedItems(trx, shopId, variantRows.map((v) => v.lasyncro_variant_id));
 
       // ── OPEN DEMAND per variant — the Needed that Stock shows ───────────
       const demandMap = await readWaitingDemand(trx, shopId);
@@ -940,7 +960,9 @@ export async function httpGetSourcingWorklist(req: Request, res: Response) {
 
     const total = sorted.length;
     const start = (page - 1) * pageSize;
-    const pageItems = sorted.slice(start, start + pageSize);
+    // Release D, D6: before the opening count, what is missing is not known.
+    const pageItems = sorted.slice(start, start + pageSize).map((item) => uncounted.has(item.lasyncro_variant_id)
+      ? { ...item, uncounted: true, short_now: null, still_to_source: null, unplanned: null, suggested_reorder_qty: null } : item);
 
     return res.json({ summary, items: pageItems, page, page_size: pageSize, total });
   } catch (err) {

@@ -141,14 +141,8 @@ describe('GH-1160 first-entry fixture and readiness', () => {
     mapped,
   }) => {
     const fixture = await createFixture();
+    const warehouse = { shop_id: fixture.shopId, warehouse_id: fixture.warehouseId };
     await withTenant(fixture.shopId, async (trx) => {
-      await trx('warehouses')
-        .where({
-          shop_id: fixture.shopId,
-          warehouse_id: fixture.warehouseId,
-        })
-        .update({ active: warehouseActive });
-
       await trx('warehouse_locations').insert({
         shop_id: fixture.shopId,
         warehouse_id: fixture.warehouseId,
@@ -159,6 +153,20 @@ describe('GH-1160 first-entry fixture and readiness', () => {
         active,
       });
     });
+
+    if (!warehouseActive) {
+      // A warehouse with active locations cannot be switched off, so the legal
+      // inactive hierarchy goes bottom up: bin, root, warehouse.
+      await expect(withTenant(fixture.shopId, (trx) =>
+        trx('warehouses').where(warehouse).update({ active: false })
+      )).rejects.toThrow(/LOCATION_PARENT_IN_USE/);
+      await withTenant(fixture.shopId, async (trx) => {
+        for (const location_code of ['A-1', fixture.rootLocationCode]) {
+          await trx('warehouse_locations').where({ ...warehouse, location_code }).update({ active: false });
+        }
+        await trx('warehouses').where(warehouse).update({ active: false });
+      });
+    }
 
     expect(
       (await signalsFor(fixture.shopId))['wms.zonesConfigured']
@@ -301,5 +309,62 @@ describe('GH-1179 opening inventory requires external location mapping readiness
     ]));
     expect(await withTenant(fixture.shopId, (trx) => trx('inventory_recount_tasks')
       .where({ shop_id: fixture.shopId, purpose: 'opening_inventory' }))).toEqual([]);
+  });
+});
+
+describe('D4 durable guided setup', () => {
+  async function signIn(email: string) {
+    const login = await request(app).post('/api/v1/auth/login').send({ email, password });
+    expect(login.status).toBe(200);
+    return `Bearer ${login.body.accessToken}`;
+  }
+  async function wmsReadiness(authorization: string) {
+    const response = await request(app).get('/api/v1/onboarding/readiness').set('Authorization', authorization);
+    expect(response.status).toBe(200);
+    const wms = response.body.modules.find((module: { moduleId: string }) => module.moduleId === 'wms');
+    return {
+      signals: Object.fromEntries(wms.signals.map((s: { name: string; value: unknown }) => [s.name, s.value])),
+      tasks: Object.fromEntries(wms.tasks.map((t: { id: string; complete: boolean }) => [t.id, t.complete])),
+    };
+  }
+
+  it('saved steps survive a new sign-in, the first location starts no count, and later edits keep completion', async () => {
+    const fixture = await createFixture();
+    await addOpeningEligibleBin(fixture);
+    await withTenant(fixture.shopId, (trx) => trx('warehouses')
+      .where({ shop_id: fixture.shopId, warehouse_id: fixture.warehouseId })
+      .update({ external_location_id: MAPPED_EXTERNAL_LOCATION_ID }));
+
+    const first = await signIn(fixture.email);
+    const dismissed = await request(app)
+      .post('/api/v1/user-state/spotlight/overview_setup_map/dismiss').set('Authorization', first);
+    expect(dismissed.status).toBeLessThan(300);
+
+    const second = await signIn(fixture.email);
+    const flags = await request(app).get('/api/v1/user-state/onboarding-flags').set('Authorization', second);
+    expect(flags.body['spotlight:dismissed:overview_setup_map']).toBe(true);
+    const mapped = await wmsReadiness(second);
+    expect(mapped.signals).toMatchObject({
+      'wms.zonesConfigured': true,
+      'wms.externalLocationMapped': true,
+      'wms.openingInventoryReconciled': false,
+    });
+    expect(mapped.tasks).toMatchObject({ 'map-zones': true, 'reconcile-inventory': false });
+    expect(await withTenant(fixture.shopId, (trx) => trx('inventory_recount_tasks')
+      .where({ shop_id: fixture.shopId, purpose: 'opening_inventory' }))).toEqual([]);
+
+    // Fixture-only stand-in for a completed cutover: its durable marker.
+    await withTenant(fixture.shopId, async (trx) => {
+      await trx('shop_wms_settings').where({ shop_id: fixture.shopId })
+        .update({ opening_inventory_shopify_synced_at: new Date() });
+      await trx('warehouse_locations').where({ shop_id: fixture.shopId, location_code: 'PICK-01' })
+        .update({ active: false });
+    });
+    const edited = await wmsReadiness(second);
+    expect(edited.signals).toMatchObject({
+      'wms.zonesConfigured': false,
+      'wms.openingInventoryReconciled': true,
+    });
+    expect(edited.tasks['reconcile-inventory']).toBe(true);
   });
 });

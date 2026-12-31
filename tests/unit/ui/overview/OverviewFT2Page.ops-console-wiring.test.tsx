@@ -30,7 +30,7 @@ jest.mock('pages/wms/useLocationCountWork', () => ({ useLocationCountWork: () =>
 jest.mock('components/OpsConsole/useMapProductInspection', () => ({
   useMapProductInspection: () => ({ inspectVariant: jest.fn(), thumbnails: {}, modal: null }),
 }));
-jest.mock('hooks/useActivationChecklist', () => ({ FIRST_ENTRY_COUNT_KEY: 'first-entry-count', useActivationChecklist: () => ({ firstEntry: mockFirstEntry, firstEntryItems: mockFirstEntryItems, externalLocationMapped: mockLocationMapped }) }));
+jest.mock('hooks/useActivationChecklist', () => ({ FIRST_ENTRY_SHOPIFY_LOCATION_KEY: 'first-entry-shopify-location', FIRST_ENTRY_MAP_KEY: 'first-entry-map', FIRST_ENTRY_COUNT_KEY: 'first-entry-count', useActivationChecklist: () => ({ firstEntry: mockFirstEntry, firstEntryItems: mockFirstEntryItems, externalLocationMapped: mockLocationMapped }) }));
 const mockUseMorningBriefSnapshot = jest.fn();
 const mockRefreshMorningBrief = jest.fn();
 const mockOverviewModuleFT2 = jest.fn((_props: Record<string, unknown>) => <div data-testid="overview-module">{_props.mapContent as React.ReactNode}</div>);
@@ -38,6 +38,11 @@ const mockOverviewModuleFT2 = jest.fn((_props: Record<string, unknown>) => <div 
 jest.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
   useSearchParams: () => mockUseSearchParams(),
+}));
+const mockDismissSpotlight = jest.fn();
+let mockSpotlightDismissed = false;
+jest.mock('hooks/useSpotlight', () => ({
+  useSpotlight: () => ({ isDismissed: mockSpotlightDismissed, isLoading: false, dismiss: mockDismissSpotlight }),
 }));
 
 jest.mock('@lasyncro/overview', () => ({
@@ -48,6 +53,7 @@ jest.mock('@lasyncro/shared/ui', () => ({
   ProductSearchField: require('../../../../modules/shared/src/ui/ProductSearchField').ProductSearchField,
   FilterChipGroup: require('../../../../modules/shared/src/ui/FilterChipGroup').FilterChipGroup,
   IsometricCanvas: () => <div data-testid="live-map" />,
+  SpotlightCoachMark: require('../../../../modules/shared/src/ui/SpotlightCoachMark').SpotlightCoachMark,
 }));
 
 jest.mock('analytics/adapter', () => ({
@@ -60,6 +66,8 @@ jest.mock('analytics/useUiEvents', () => ({
 
 jest.mock('runtime/commercialContext', () => ({
   __esModule: true,
+  ...jest.requireActual('../../../../modules/shared/src/ui/Pulse'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/MetricGrid'),
   useCommercialAccess: () => ({
     context: { tier: 'scale', modules: new Set<string>(), flags: new Set<string>() },
     isResolved: true,
@@ -178,7 +186,7 @@ function setSearchParams(search: string) {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockLocationMapped = true; mockFirstEntry = false; mockFirstEntryItems = [];
+  mockLocationMapped = true; mockSpotlightDismissed = false; mockFirstEntry = false; mockFirstEntryItems = [];
   mockFloorZones = [{ location_code: 'A-1', type: 'bin', active: true, position_x: 1, position_y: 1, zone_type: 'pick' }];
   setSearchParams('');
   mockUseMorningBriefSnapshot.mockReturnValue({
@@ -262,50 +270,18 @@ describe('GH-1179 central onboarding progression', () => {
   // MI-D01/MI-D02 (SF-UX-ISOMETRIC-MAP-INTEGRITY-001) supersede the former
   // assertion that an unmapped location replaces an existing floor: placed
   // geometry stays visible and the prerequisite accompanies it.
-  it('unmapped location accompanies an existing floor instead of replacing it', () => {
+  it('an existing floor carries no setup guidance: the Ops Console is its only surface', () => {
     mockFirstEntry = true; mockLocationMapped = false;
     mockFirstEntryItems = [
-      {
-        key: 'first-entry-shopify-location', label: 'Choose Shopify location', complete: false,
-        action: { kind: 'navigate', label: 'Choose location', route: '/settings/warehouse' },
-      },
-      { key: 'first-entry-map', label: 'Map warehouse basics', complete: true },
+      { key: 'first-entry-shopify-location', label: 'Choose Shopify location', complete: false,
+        action: { kind: 'navigate', label: 'Choose location', route: '/settings/warehouse' } },
+      { key: 'first-entry-map', label: 'Map warehouse', complete: true },
       { key: 'first-entry-count', label: 'Count opening stock', complete: false },
     ];
     render(<OverviewPageFT2 />);
     expect(screen.getByTestId('live-map')).toBeInTheDocument();
-    const banner = within(screen.getByRole('region', { name: 'Warehouse setup next step' }));
-    expect(banner.getByText('Choose your Shopify location')).toBeInTheDocument();
-    expect(screen.queryByText('Map your warehouse')).toBeNull();
-    expect(screen.queryByText('Set up warehouse →')).toBeNull();
-    expect(banner.getByText(`Next step · ${mockFirstEntryItems.findIndex(item => !item.complete) + 1} of ${mockFirstEntryItems.length}`)).toBeInTheDocument();
-    for (const item of mockFirstEntryItems) expect(banner.getByText(item.label)).toBeVisible();
-    expect(screen.queryByText('Print location barcodes')).not.toBeInTheDocument();
-    expect(screen.queryByText('Invite your pickers')).not.toBeInTheDocument();
-    fireEvent.click(banner.getByText('Choose Shopify location →'));
-    expect(mockNavigate).toHaveBeenCalledWith('/settings/warehouse?guide=shopify-location');
-  });
-  it('opening count accompanies an existing floor with its canonical count action', () => {
-    mockFirstEntry = true; mockLocationMapped = true;
-    mockFirstEntryItems = [
-      { key: 'first-entry-shopify-location', label: 'Choose Shopify location', complete: true },
-      { key: 'first-entry-map', label: 'Map warehouse basics', complete: true },
-      {
-        key: 'first-entry-count', label: 'Count opening stock', complete: false,
-        action: { kind: 'navigate', label: 'Start opening count', route: '/warehouse/operations?opening=start' },
-      },
-    ];
-    render(<OverviewPageFT2 />);
-    expect(screen.getByTestId('live-map')).toBeInTheDocument();
-    const banner = within(screen.getByRole('region', { name: 'Warehouse setup next step' }));
-    expect(banner.getByRole('heading', { name: 'Count opening stock' })).toBeInTheDocument();
-    fireEvent.click(banner.getByText('Start opening count →'));
-    expect(mockNavigate).toHaveBeenCalledWith('/warehouse/operations?opening=start');
-  });
-  it('no prerequisite banner once first entry is complete', () => {
-    render(<OverviewPageFT2 />);
-    expect(screen.getByTestId('live-map')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Warehouse setup next step' })).toBeNull();
+    expect(screen.queryByText(/Choose Shopify location|Count opening stock|Start with one storage area/)).toBeNull();
   });
   it('unmapped empty floor shows location first and mapped state resumes floor setup', () => {
     mockFirstEntry = true; mockLocationMapped = false; mockFloorZones = [];
@@ -314,33 +290,30 @@ describe('GH-1179 central onboarding progression', () => {
         key: 'first-entry-shopify-location', label: 'Choose Shopify location', complete: false,
         action: { kind: 'navigate', label: 'Choose location', route: '/settings/warehouse' },
       },
-      { key: 'first-entry-map', label: 'Map warehouse basics', complete: false },
+      { key: 'first-entry-map', label: 'Map warehouse', complete: false },
       { key: 'first-entry-count', label: 'Count opening stock', complete: false },
     ];
     const view = render(<OverviewPageFT2 />);
     expect(screen.getByText('Choose your Shopify location')).toBeInTheDocument();
-    expect(screen.getByText(`Next step · ${mockFirstEntryItems.findIndex(item => !item.complete) + 1} of ${mockFirstEntryItems.length}`)).toBeInTheDocument();
     expect(screen.queryByText('Set up warehouse →')).toBeNull();
     const overview = within(screen.getByTestId('overview-module'));
-    for (const item of mockFirstEntryItems) expect(overview.getByText(item.label)).toBeVisible();
     expect(overview.queryByText('Print location barcodes')).not.toBeInTheDocument();
     expect(overview.queryByText('Invite your pickers')).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('Choose Shopify location →'));
-    expect(mockNavigate).toHaveBeenCalledWith('/settings/warehouse?guide=shopify-location');
+    expect(mockNavigate).toHaveBeenCalledWith('/settings/warehouse?guide=shopify-location',
+      { state: expect.objectContaining({ onboardingJourney: 'first-entry-shopify-location' }) });
 
     mockLocationMapped = true;
     mockFirstEntryItems = [
       { key: 'first-entry-shopify-location', label: 'Choose Shopify location', complete: true },
       {
-        key: 'first-entry-map', label: 'Map warehouse basics', complete: false,
+        key: 'first-entry-map', label: 'Map warehouse', complete: false,
         action: { kind: 'navigate', label: 'Map warehouse', route: '/floor-planning?tab=setup&view=canvas' },
       },
       { key: 'first-entry-count', label: 'Count opening stock', complete: false },
     ];
     view.rerender(<OverviewPageFT2 />);
     expect(screen.getByText('Map your warehouse')).toBeInTheDocument();
-    expect(screen.getByText(`Next step · ${mockFirstEntryItems.findIndex(item => !item.complete) + 1} of ${mockFirstEntryItems.length}`)).toBeInTheDocument();
-    for (const item of mockFirstEntryItems) expect(overview.getByText(item.label)).toBeVisible();
     expect(overview.queryByText('Print location barcodes')).not.toBeInTheDocument();
     expect(overview.queryByText('Invite your pickers')).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('Set up warehouse →'));
@@ -359,7 +332,7 @@ describe('#1207 Overview canonical first-entry progression', () => {
         key: 'first-entry-shopify-location', label: 'Choose Shopify location', complete: false,
         action: { kind: 'navigate', label: 'Choose location', route: '/settings/warehouse' },
       },
-      { key: 'first-entry-map', label: 'Map warehouse basics', complete: false },
+      { key: 'first-entry-map', label: 'Map warehouse', complete: false },
       { key: 'first-entry-count', label: 'Count opening stock', complete: false },
     ];
 
@@ -368,10 +341,8 @@ describe('#1207 Overview canonical first-entry progression', () => {
     const overview = within(screen.getByTestId('overview-module'));
     expect(overview.queryByText('Print location barcodes')).not.toBeInTheDocument();
     expect(overview.queryByText('Invite your pickers')).not.toBeInTheDocument();
-    const milestones = mockFirstEntryItems.map(item => overview.getByText(item.label));
-    for (const milestone of milestones) expect(milestone).toBeVisible();
-    // Ordering is the Location → Map → Count prerequisite contract.
-    expect(milestones[0].compareDocumentPosition(milestones[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(milestones[1].compareDocumentPosition(milestones[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The empty floor offers the first step only; the three-step order lives in the Ops Console.
+    expect(overview.getByText('Choose your Shopify location')).toBeVisible();
+    for (const item of mockFirstEntryItems.slice(1)) expect(overview.queryByText(item.label)).toBeNull();
   });
 });

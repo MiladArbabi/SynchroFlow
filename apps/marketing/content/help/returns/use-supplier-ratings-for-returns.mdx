@@ -1,12 +1,12 @@
 ---
-title: "Use Supplier Ratings for returns"
-description: "Use Growth-tier Supplier Ratings to compare supplier return patterns and review suspect batches."
+title: "Review supplier return rates"
+description: "See each supplier's return rate and suspect batches in Purchasing > Suppliers."
 category: "Returns"
 audience:
   - "Owner"
   - "Admin"
 keywords:
-  - "Supplier Ratings"
+  - "supplier performance"
   - "supplier scorecard"
   - "return rate"
   - "suspect batch"
@@ -19,7 +19,7 @@ searchAliases:
   - "return rate per batch"
   - "quality review"
 order: 3
-lastReviewed: "2026-08-18"
+lastReviewed: "2026-12-31"
 relatedArticles:
   - "/help/returns/monitor-returns-and-aging"
   - "/help/returns/process-returns-in-warehouse"
@@ -29,80 +29,40 @@ relatedArticles:
 
 ## Quick answer
 
-**Supplier Ratings** is a Growth-tier returns analysis view.
+Open **Purchasing → Suppliers** and select a supplier to see its return rates under **Performance**. If your Returns menu has **Supplier Ratings**, use that view to compare supplier returns.
 
-Use it to compare supplier return performance and review receipt batches that may need supplier follow-up.
+Return rates are included in the Growth and Scale plans. Without them, the section says so; that is different from **Not enough data**, which means LaSyncro cannot calculate the figure yet.
 
-Supplier Ratings is an analysis signal. It does not automatically change supplier selection or reorder recommendations.
+## Open a supplier's returns
 
-## Open Supplier Ratings
+In **Purchasing → Suppliers**, choose a supplier. The figures below describe its **Performance** section.
 
-Open **Returns**.
+**Return rate** compares units **returned** with units **received**. The section also shows units **refunded**.
 
-Choose **Supplier Ratings**.
+To find the suppliers with the most returns, choose **Sort**, then **Return rate**. Suppliers without a known rate come last.
 
-If your plan does not include Returns Analysis, LaSyncro can show the feature as an upgrade-gated view.
+## How the figures are counted
 
-If there is no supplier correlation data yet, LaSyncro shows:
+**Returned** is what your team received back from customers and checked in. **Refunded** is what you paid back, whether or not the item came back. The two can differ. A parcel that could not be delivered is not counted as a return.
 
-**No supplier correlation data yet.**
+**Return rate** is **Returned** divided by **Received**. If nothing came back, the rate shows **Not enough data**, also when there was a refund.
 
-The data appears once receive jobs are completed and returns are processed.
+**Received** is everything you received and accepted from that supplier, so deliveries without a return count too.
 
-## Review the supplier scorecard
+A return or refund counts for a supplier only when LaSyncro knows which units were picked for that order line, because each one was scanned at picking, and all of them came from that supplier. This fails, for example, when the item was picked by quantity, when the line held units from two suppliers, or when the order was not picked in LaSyncro. The list shows how many returned and refunded units have no known supplier; they get no rate. It also says when returns belong to a supplier you removed.
 
-The **Supplier scorecard** groups return performance by supplier where LaSyncro can link returned items back to received stock.
+## Review returns by delivery
 
-Columns are:
+Choose **Returns by delivery** to see each product and delivery with its returned, refunded and received units and its rate. A delivery without a closing date shows **receipt date unknown**, and units from more than one delivery show **delivery unknown**.
 
-- **Supplier**
-- **Returned**
-- **Received**
-- **SKUs**
-- **Return rate**
-
-If LaSyncro cannot link the data to a supplier, the row can show **No supplier linked**.
-
-Use the scorecard to compare which suppliers are associated with higher return rates across the returned products LaSyncro can attribute.
-
-## Review return rate per batch
-
-**Return rate per batch** shows a product and supplier breakdown by received batch when that link exists.
-
-Rows can show:
-
-- **Product**
-- **Supplier**
-- **Batch received**
-- **Returned**
-- **Received**
-- **Rate**
-
-If batch data is missing, LaSyncro can show **No batch data** or **Unknown date**.
-
-Do not assume every return can be traced to a supplier or receipt batch. Use the visible linkage shown on the page.
+LaSyncro lists the 50 deliveries with the highest return rate across all suppliers, and says so when the list reaches that limit.
 
 ## Understand suspect batches
 
-LaSyncro can flag suspect batches when return rate is high compared with the merchant's usual return pattern.
+A batch is suspect when its return rate is at least 15% and at least 1.5 times the average of your batches. Returns with an unknown supplier are left out of that average. The supplier is marked **Suspect batch** in the list.
 
-The current signal flags batches around a return rate of 15% or 1.5 times your average return rate.
+Use it as a prompt to review product quality, supplier packing, batch condition, or receiving notes. It does not change preferred suppliers or reorder recommendations.
 
-When a suspect batch appears, use it as a prompt to review product quality, supplier packing, batch condition, or receiving notes.
+## Who can see it
 
-## Use the signal with suppliers
-
-Supplier Ratings can help you:
-
-- prepare a credit or quality-review conversation;
-- compare suppliers for the same or similar products;
-- find received batches that deserve inspection;
-- decide which supplier relationship needs manual review.
-
-It does not automatically penalize suppliers, change preferred suppliers, or update reorder recommendations.
-
-## Who should use Supplier Ratings
-
-Supplier Ratings is intended for owners and admins.
-
-Operators can process returned items, but supplier performance review is an owner or admin workflow.
+Suppliers, including return rates, are for owners and admins.

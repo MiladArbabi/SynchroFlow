@@ -18,6 +18,7 @@
 import { useState } from 'react';
 import { Box, Typography, CircularProgress } from '@mui/material';
 import { FileText, Download, Lock } from 'lucide-react';
+import axios from 'axios';
 import { axiosInstance } from 'api/axiosConfig';
 import { isEntitlementDenial } from 'api/entitlementDenial';
 import { SectionLabel, SettingsPageWrapper } from './ShopSettingsShared';
@@ -66,6 +67,8 @@ function QuickReportCard({
     } catch (err) {
       if (isEntitlementDenial(err)) {
         setError('Custom column selection is available on Growth. Export the standard columns, or upgrade to continue.');
+      } else if (axios.isAxiosError(err) && err.response?.status === 409) {
+        setError('This period needs your shop timezone. Set it in Settings, Localization, or export all time.');
       } else {
         setError('Export failed — please try again.');
       }

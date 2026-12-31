@@ -245,6 +245,10 @@ duplicate summaries already available inside the product.
 
 ## 12. Changelog
 
+- **2026-12-31 — UX-UNIFICATION-01:** Stock (`/inventory`) has no page-level
+  export. The products report stays in Reports. This supersedes the Inventory
+  part of the 2026-09-30 entry below.
+
 - **2026-09-30 — CROSS-SCREEN-UX-01:** unified page-level export behavior.
   Overview, Orders and Inventory now use the canonical `ExportDrawer`.
   Domain screens remain scoped through `reportIds`; Overview intentionally

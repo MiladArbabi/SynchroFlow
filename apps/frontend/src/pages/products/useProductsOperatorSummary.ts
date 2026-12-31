@@ -35,8 +35,9 @@ export type ProductsOperatorSummary = {
     variantTitle: string | null;
     sku: string | null;
     unitsReturned: number;
+    unitsRefunded: number;
     revenueLeakage: number;
-    returnRatePct: number;
+    refundRatePct: number;
   }>;
 
   // Products missing product code — grouped by product name

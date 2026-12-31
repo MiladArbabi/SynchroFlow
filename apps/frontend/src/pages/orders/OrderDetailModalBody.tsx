@@ -1279,8 +1279,9 @@ export function OrderDetailModalBody({
                       <ConstraintAlertCard
                         constraintType={c.constraint_type}
                         blockType={c.block_type}
-                        // Out of stock only when nothing is available.
-                        titleOverride={hasStockFigures(assistItem) && assistItem.supply.available > 0 ? 'Not enough stock' : undefined}
+                        // Out of stock only when nothing is available, and that is known.
+                        titleOverride={!hasStockFigures(assistItem) ? undefined : assistItem.supply.uncounted ? 'Stock not counted yet'
+                          : assistItem.supply.available > 0 ? 'Not enough stock' : undefined}
                       />
 
                       {hasStockFigures(assistItem) ? <StockFigures item={assistItem}

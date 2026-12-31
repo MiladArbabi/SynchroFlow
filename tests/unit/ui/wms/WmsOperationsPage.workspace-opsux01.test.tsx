@@ -197,7 +197,9 @@ describe('AC4 — authoritative totals include counts', () => {
     expect(column('Needs attention')).toHaveAccessibleDescription(/^2 tasks\b/);
     expect(column('In progress')).toHaveAccessibleDescription(/^5 tasks\b/);
     expect(column('Ready to start')).toHaveAccessibleDescription(/^5 tasks\b/);
-    expect(screen.getByRole('region', { name: 'Operations' })).toHaveAccessibleDescription(/2 need attention.*5 in progress.*5 ready to start/i);
+    expect(screen.getByRole('region', { name: 'Operations' })).toHaveAccessibleDescription(/^5 in progress · 5 ready to start$/i);
+    // D4: the column header is the one attention count.
+    expect(screen.queryByText(/\d+ needs? attention/i)).toBeNull();
   });
 });
 

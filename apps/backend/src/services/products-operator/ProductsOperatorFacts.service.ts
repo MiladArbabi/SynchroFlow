@@ -1,6 +1,7 @@
 // apps/backend/src/services/products-operator/ProductsOperatorFacts.service.ts
 import db from '@lasyncro/backend-core/db.js';
 import type { Knex } from 'knex';
+import { returnedUnitsSql } from '../returns/returnedUnits.js';
 
 /**
  * ProductsOperatorFacts
@@ -51,8 +52,9 @@ export interface ProductsOperatorFacts {
     variantTitle: string | null;
     sku: string | null;
     unitsReturned: number;
+    unitsRefunded: number;
     revenueLeakage: number;
-    returnRatePct: number;
+    refundRatePct: number;
   }>;
 
   // Products missing SKU — grouped by product, with variant list
@@ -223,25 +225,28 @@ export async function getProductsOperatorFacts(
   // Top returned variants (all-time, top 5)
   // via refund_execution_line_items → order_revenue_units → variants
   // ─────────────────────────────────────────
-  const returnRows = await qb('refund_executions as re')
-    .join('orders as o', 'o.lasyncro_order_id', 're.lasyncro_order_id')
-    .join('refund_execution_line_items as reli', 'reli.lasyncro_refund_execution_id', 're.lasyncro_refund_execution_id')
+  const returnRows = await qb('refund_execution_line_items as reli')
     .join('order_revenue_units as oru', 'oru.lasyncro_revenue_unit_id', 'reli.lasyncro_revenue_unit_id')
+    .join('orders as o', 'o.lasyncro_order_id', 'oru.lasyncro_order_id')
+    // Left: the returns desk also receives units nobody has refunded.
+    .leftJoin('refund_executions as re', 're.lasyncro_refund_execution_id', 'reli.lasyncro_refund_execution_id')
     .leftJoin('variants as v', 'v.lasyncro_variant_id', 'oru.lasyncro_variant_id')
     .where('o.shop_id', shopId)
     .groupBy('oru.lasyncro_variant_id', 'v.title', 'oru.sku')
-    .orderByRaw('SUM(reli.refunded_quantity) DESC')
+    .orderByRaw(`SUM(${returnedUnitsSql('reli', 'o.shop_id')}) DESC, SUM(reli.refunded_quantity) FILTER (WHERE reli.lasyncro_refund_execution_id IS NOT NULL) DESC`)
     .limit(5)
     .select(
       'oru.lasyncro_variant_id',
       'v.title as variant_title',
       'oru.sku',
-      db.raw('SUM(reli.refunded_quantity) as units_returned'),
+      db.raw(`SUM(${returnedUnitsSql('reli', 'o.shop_id')}) as units_returned`),
+      db.raw('SUM(reli.refunded_quantity) FILTER (WHERE reli.lasyncro_refund_execution_id IS NOT NULL) as units_refunded'),
       db.raw('SUM(reli.refunded_amount) as revenue_leakage'),
       db.raw('COUNT(DISTINCT re.lasyncro_refund_execution_id) as refund_count'),
+      db.raw('COUNT(DISTINCT re.lasyncro_order_id) as refunded_orders'),
     );
 
-  // Return rate = refund_count / total orders containing this variant
+  // Refund rate = refunded orders / total orders containing this variant
   const returnVariantIds = returnRows.map((r: any) => r.lasyncro_variant_id);
 
   const ordersPerVariant = returnVariantIds.length > 0
@@ -261,15 +266,15 @@ export async function getProductsOperatorFacts(
   );
 
   const topReturned = returnRows.map((r: any) => {
-    const refundCount = Number(r.refund_count ?? 0);
     const orderCount = ordersPerVariantMap.get(r.lasyncro_variant_id) ?? 1;
     return {
       lasyncro_variant_id: r.lasyncro_variant_id,
       variantTitle: r.variant_title ?? null,
       sku: r.sku ?? null,
       unitsReturned: Number(r.units_returned ?? 0),
+      unitsRefunded: Number(r.units_refunded ?? 0),
       revenueLeakage: Number(r.revenue_leakage ?? 0),
-      returnRatePct: Math.round((refundCount / orderCount) * 1000) / 10,
+      refundRatePct: Math.round((Number(r.refunded_orders ?? 0) / orderCount) * 1000) / 10,
     };
   });
 

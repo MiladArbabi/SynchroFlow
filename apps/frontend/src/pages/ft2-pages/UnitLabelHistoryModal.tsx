@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Box, MenuItem, TextField, Typography } from '@mui/material';
 import { ActionButton } from '@lasyncro/problem-center';
-import { EntityDetailModal } from '@lasyncro/shared/ui';
+import { EntityDetailModal, ListPagination, ListSearchField } from '@lasyncro/shared/ui';
 import { getUnitLabelHistory, getUnitLabelsPdf, type LabelHistoryPage } from '../../wms/unitLabelIssuanceApi';
 
 const formatDate = (value: string) => new Date(value).toLocaleString();
@@ -49,8 +49,7 @@ export default function UnitLabelHistoryModal({ variantId, operatorId, onClose }
   return <EntityDetailModal entityId="unit-label-history" onClose={onClose} title="LSU label history"
     subtitle="Label issuance history" maxWidth="md">
     <Box sx={{ display: 'grid', gap: 1.5 }}>
-      <TextField label="Search product, barcode, SKU, LSP or LSU" size="small" value={query}
-        autoComplete="off" onChange={event => setQuery(event.target.value)} />
+      <ListSearchField fill label="Search product, barcode, SKU, LSP or LSU" value={query} onChange={setQuery} />
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, 1fr)' }, gap: 1 }}>
         <TextField select label="Operator" size="small" value={operator} onChange={event => { setOperator(event.target.value); setPage(1); }}>
           <MenuItem value="">All operators</MenuItem>
@@ -99,11 +98,7 @@ export default function UnitLabelHistoryModal({ variantId, operatorId, onClose }
                   </ActionButton>)}
           </Box>
         </Box>)}
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-          <ActionButton tone="secondary" disabled={page <= 1} onClick={() => setPage(n => n - 1)}>Previous</ActionButton>
-          <Typography sx={{ fontSize: 12 }}>Page {page} of {Math.max(1, Math.ceil(data.total / data.page_size))}</Typography>
-          <ActionButton tone="secondary" disabled={page * data.page_size >= data.total} onClick={() => setPage(n => n + 1)}>Next</ActionButton>
-        </Box>
+        <ListPagination page={page} perPage={data.page_size} total={data.total} noun="issuances" onPage={setPage} />
       </>}
     </Box>
   </EntityDetailModal>;

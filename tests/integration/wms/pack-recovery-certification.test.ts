@@ -212,6 +212,12 @@ describe('Stage 1/2 — cycle foundation and fail-closed commit refusals', () =>
     const c = await shortPickedCycle('A');
     await grantPc(c, c.actor.userId);
     const op = uuid();
+    // D4-B: a manual report of the same exception adds no second task for Pack closure to trip on.
+    const linked = await request(app).post('/api/v1/wms/problem-center').set(bearer(c.fx.shop.ownerToken)).send({
+      source: 'pick', source_exception_id: c.sourceId, lasyncro_variant_id: c.v.lasyncro_variant_id,
+      quantity: 2, exception_type: 'short_pick',
+    });
+    expect(linked.status).toBe(200);
 
     // Read-only preview: nothing written.
     const before = await evidence(c.shopId, c.orderId);

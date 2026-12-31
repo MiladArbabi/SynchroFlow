@@ -13,7 +13,7 @@ import { resolveProblemBinIncident, grantProblemSolver, revokeProblemSolver, lis
 import { resolveActiveProblemBin } from '../../services/wms/receiveHeldCustody.service.js';
 import { assertStowDestinationEligible, lockStowDestinationHierarchy, StowDestinationEligibilityError } from '../../services/wms/stowDestinationEligibility.service.js';
 import { LocationCapacityExceededError } from '../../services/wms/stowLocationCapacity.service.js';
-import { resolveLocationIdentity, LocationIdentityAmbiguousError } from '../../services/wms/locationIdentity.service.js';
+import { resolveLocationIdentity, resolveScannedLocation, LocationIdentityAmbiguousError } from '../../services/wms/locationIdentity.service.js';
 import { describeUnit, findUnit, identifyScan, legacyExternalOrder, legacyInvoiceOrder, legacyProductVariant } from '../../services/wms/scanIdentification.service.js';
 import {
   PICK_DESTINATION_SQL,
@@ -106,6 +106,7 @@ import { resolveBarcode } from '../../services/wms/barcodeResolution.service.js'
 import { generateUnitLabelsForLine } from '../../services/wms/unitLabelPdf.service.js';
 import { computeCoverage, markLabelsPrinted } from '../../services/wms/inventoryUnit.service.js';
 import { getLiveActivity } from '../../services/wms/liveActivity.service.js';
+import { readRecoverableShortages } from '../../services/wms/recoverableShortages.service.js';
 import {
   confirmPickScan,
   PickScanAlreadyRecordedError,
@@ -126,7 +127,8 @@ import {
  * indirection, which is what keeps the whole outcome — exception, physical
  * effects and Problem task — observable as one atomic unit at this seam.
  */
-import { createProblemCenterTask } from '../../services/wms/problemCenterTask.service.js';
+import { createProblemCenterTask, findPickExceptionTask } from '../../services/wms/problemCenterTask.service.js';
+import { coveringCountSql } from '../../services/wms/recountHandoff.js';
 import { readPackRegistrationRecovery } from '../../services/wms/packRegistrationRecovery.service.js';
 import { readPackCycleProjection } from '../../services/wms/packCycleProjection.service.js';
 import { createRecountTask } from '../../services/wms/inventoryRecount.service.js';
@@ -220,6 +222,7 @@ import { isLabelPurchaseEnabled } from '../../services/wms/carriers/labelPurchas
 import { resolveOrCreateReturnJobForScan } from '../../services/returns/returnJobs.service.js';
 import { ensureOrderWmsBarcode } from '../../services/wms/wmsOrderBarcode.service.js';
 import { STOW_TASK_OPEN_STATUSES } from '@lasyncro/shared';
+import { whereStowOffered } from '../../services/wms/floorPopulations.js';
 import { enqueueShopSnapshotJob } from '../../services/shop-snapshot/enqueueShopSnapshotJob.js';
 import { pickableLocationCondition } from '../../services/inventory/pickableLocation.js';
 import {
@@ -228,6 +231,8 @@ import {
   PACK_ORDER_FULFILLMENT_STATUS_MISSING,
 } from '../../services/billing/packOrderMetering.service.js';
 import { dispatchNotification } from '../../services/notifications/notificationDispatch.service.js';
+import { retireResolvedAlerts } from '../../services/alerts/operationalAlertLifecycle.js';
+import { WMS_PUSH_DESTINATION } from '../../services/notifications/notificationDestinations.js';
 import {
   PACK_ORDER_ALREADY_PACKED_MESSAGE,
   PackSessionError,
@@ -278,7 +283,8 @@ function dispatchPickNotifications(shopId: number, intents: PickNotificationInte
       payload: {
         title: intent.title,
         body: intent.body,
-        data: { route: '/wms', batchId: intent.batchId },
+        url: WMS_PUSH_DESTINATION.pickBatch(intent.batchId),
+        data: { batchId: intent.batchId },
       },
       ...(intent.kind === 'user'
         ? { targetUserIds: [intent.userId] }
@@ -3360,7 +3366,6 @@ export const httpGetStowTasks = async (req: Request, res: Response) => {
              AND NULLIF(BTRIM(v.barcode), '') IS NULL
         ) as counted ON TRUE`) as any)
         .where('st.shop_id', shopId)
-        .whereIn('st.status', ['pending', 'in_progress'])
         // STOW-LEGACY-LINEAGE-01 — the canonical rule is
         // trigger='inbound_stock' MUST imply receive_job_line_id IS NOT
         // NULL. Legacy inbound rows written before that lineage was
@@ -3372,11 +3377,8 @@ export const httpGetStowTasks = async (req: Request, res: Response) => {
         // the first place. Grouped OR form so a non-inbound task (which
         // legitimately has receive_job_line_id = NULL) can never be
         // accidentally excluded by this predicate.
-        .where((qb) =>
-          qb
-            .whereNot('st.trigger', 'inbound_stock')
-            .orWhereNotNull('st.receive_job_line_id')
-        )
+        // MAP-05 P5-B: the Overview map counts by this same rule.
+        .modify((qb) => { whereStowOffered(qb, 'st'); })
         .orderBy('st.created_at', 'asc')
         .select(
           'st.stow_task_id',
@@ -3907,6 +3909,10 @@ export const httpConfirmStow = async (req: Request, res: Response) => {
   if (isCounted && !counted) {
     return res.status(400).json({ error: 'STOW_QUANTITY_INVALID', code: 'STOW_QUANTITY_INVALID' });
   }
+  // Release D — an unreadable quantity is refused, never read as "the whole task".
+  if (!isCounted && quantity_placed != null && !(Number.isInteger(quantity_placed) && quantity_placed > 0)) {
+    return res.status(400).json({ error: 'STOW_QUANTITY_INVALID', code: 'STOW_QUANTITY_INVALID' });
+  }
 
   try {
     // STOW-SPLIT-01 — retain the committed service result outside the
@@ -4153,6 +4159,14 @@ export const httpConfirmStow = async (req: Request, res: Response) => {
         }
         if (message.includes('Insufficient source stock')) {
           return res.status(409).json({ error: 'Insufficient stock at stow source' });
+        }
+        const refused = /\[STOW_CONFIRM\] (QUANTITY_EXCEEDS_OUTSTANDING|UNIT_QUANTITY_MISMATCH|RETURN_UNIT_NOT_STOWABLE)/.exec(message);
+        if (refused) {
+          return res.status(409).json({ code: refused[1], error: {
+            QUANTITY_EXCEEDS_OUTSTANDING: 'That is more than this task still holds',
+            UNIT_QUANTITY_MISMATCH: 'The quantity does not match the units available to put away. Scan each unit label',
+            RETURN_UNIT_NOT_STOWABLE: 'That unit belongs to another item',
+          }[refused[1]] });
         }
         if (message.includes('Source location missing')) {
           return res.status(409).json({ error: 'Stow source location could not be resolved' });
@@ -5645,10 +5659,24 @@ export const httpResolveProblemTask = async (req: Request, res: Response) => {
       if (resolution_action === 'transfer_to_recount') {
         const target = await findCancelledShortageRecountTarget(trx, shopId, task);
         if (!target) throw new Error('RESOLUTION_NOT_ELIGIBLE');
+        // D4-B: a location count lists only products its ledger holds there. A
+        // handoff that would not count this product keeps the task open.
+        const covered = { shop_id: shopId, lasyncro_variant_id: task.lasyncro_variant_id, location_code: target.locationCode };
+        const refuseUncovered = () => {
+          ineligibleReason = 'recount_does_not_cover_variant';
+          throw new Error('RESOLUTION_NOT_ELIGIBLE');
+        };
+        if (!(await trx('inventory_truth').where(covered).whereNot('on_hand_quantity', 0).first('location_code'))) {
+          refuseUncovered();
+        }
         const recount = await createRecountTask(trx, {
           shopId, scope: 'location', locationCode: target.locationCode, createdBy: userId,
           notes: `Cancelled order ${target.orderId}: missing-stock discrepancy from Problem task ${taskId}`,
         });
+        if (!(await trx('inventory_recount_lines')
+          .where({ ...covered, recount_task_id: recount.recount_task_id }).first('location_code'))) {
+          refuseUncovered();
+        }
         handoffNotes = `Transferred to recount ${recount.label} (${recount.recount_task_id}); order ${target.orderId} cancelled.` +
           (resolution_notes?.trim() ? ` ${resolution_notes.trim()}` : '');
       }
@@ -5788,73 +5816,42 @@ export const httpResolveProblemTask = async (req: Request, res: Response) => {
         });
       }
 
-      // ── Deactivate linked alerts ────────────────────────────
-      // ISS-030: alerts.entity_id is keyed on the PARENT batch/job id
-      // (pick_batch_id / receive_job_id — see wmsAlerts.service.ts
-      // firePickExceptionAlert / fireReceiveExceptionAlert), not on the
-      // exception record's own id. problem_center_tasks.source_exception_id
-      // for pick/receive sources is the exception record's own id
-      // (pick_exceptions.pick_exception_id / receive_exceptions.
-      // receive_exception_id — confirmed via frontend call sites
-      // PickBriefScreen.tsx, ReceiveJobScreen.tsx, WmsPage.tsx).
-      // Resolve one level of indirection before matching, per source.
-      // stow/returns are unaffected — those flows already store the
-      // matching parent id directly in source_exception_id.
-      if (task.source_exception_id) {
-        let alertEntityId = task.source_exception_id;
-        if (task.source === 'pick' || task.source === 'pack') {
-          const pickException = await trx('pick_exceptions')
-            .where({ pick_exception_id: task.source_exception_id, shop_id: shopId })
-            .select('pick_batch_id')
-            .first();
-
-          /**
-           * BL-08 — close the source pick_exception when the task resolves.
-           *
-           * This handler previously resolved problem_center_tasks and moved
-           * inventory but left pick_exceptions.resolved = false forever. The
-           * batch alert clears only when the last unresolved exception for a
-           * batch resolves, so a written-off exception kept its alert active
-           * permanently (verified: PROB-1-0007 write_off, pe.resolved still f).
-           *
-           * Only on a genuine resolution — 'investigating' is not one.
-           * SF-PACK-CANCELLATION-CLOSURE-001: a recount handoff closes only the
-           * obsolete order task; the physical discrepancy stays unresolved and
-           * moves to the recount, so the source exception is not closed here.
-           */
-          if (finalStatus !== 'investigating' && resolution_action !== 'transfer_to_recount') {
-            await trx('pick_exceptions')
-              .where({ pick_exception_id: task.source_exception_id, shop_id: shopId })
-              .andWhere('resolved', false)
-              .update({
-                resolved: true,
-                resolved_by: userId,
-                resolved_at: new Date(),
-                resolution_note: `Problem Center: ${resolution_action}${resolution_notes?.trim() ? ` — ${resolution_notes.trim()}` : ''}`,
-                updated_at: new Date(),
-              });
-          }
-
-          if (pickException) alertEntityId = pickException.pick_batch_id;
-          
-        } else if (task.source === 'receive') {
-          const receiveException = await trx('receive_exceptions')
-            .where({ receive_exception_id: task.source_exception_id, shop_id: shopId })
-            .select('receive_job_id')
-            .first();
-          if (receiveException) alertEntityId = receiveException.receive_job_id;
-        }
-
-        await trx('alerts')
-          .where({ shop_id: shopId, entity_id: alertEntityId, is_active: true })
-          .update({ is_active: false, updated_at: new Date() });
+      /**
+       * BL-08 — close the source pick_exception when the task resolves, so it
+       * does not stay resolved = false forever.
+       *
+       * Only on a genuine resolution — 'investigating' is not one.
+       * SF-PACK-CANCELLATION-CLOSURE-001: a recount handoff closes only the
+       * obsolete order task; the physical discrepancy stays unresolved and
+       * moves to the recount, so the source exception is not closed here.
+       */
+      if (task.source_exception_id && (task.source === 'pick' || task.source === 'pack')
+        && finalStatus !== 'investigating' && resolution_action !== 'transfer_to_recount') {
+        await trx('pick_exceptions')
+          .where({ pick_exception_id: task.source_exception_id, shop_id: shopId })
+          .andWhere('resolved', false)
+          .update({
+            resolved: true,
+            resolved_by: userId,
+            resolved_at: new Date(),
+            resolution_note: `Problem Center: ${resolution_action}${resolution_notes?.trim() ? ` — ${resolution_notes.trim()}` : ''}`,
+            updated_at: new Date(),
+          });
       }
+
+      // D4-B: a batch or job alert closes only with its last outstanding exception.
+      await retireResolvedAlerts(trx, shopId);
 
       console.info('[PROBLEM_CENTER_RESOLVED]', {
         problem_task_id: taskId, resolution_action,
         final_status: finalStatus, resolved_by: userId, shopId,
       });
-      return { problem_task_id: taskId, resolved: true, resolution_action, status: finalStatus };
+      // D4-B: an investigation or a handoff to a count is not a completion.
+      const transferred = resolution_action === 'transfer_to_recount';
+      return {
+        problem_task_id: taskId, resolved: finalStatus === 'resolved' && !transferred, resolution_action, status: finalStatus,
+        ...(transferred ? { transferred_to_count: true } : {}),
+      };
     });
 
     return res.status(200).json(result);
@@ -6168,7 +6165,7 @@ export const httpResolveLocation = async (req: Request, res: Response) => {
   try {
     const location = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
-      return resolveLocationIdentity(trx, shopId, scanned_value);
+      return resolveScannedLocation(trx, shopId, scanned_value);
     });
 
     if (!location) {
@@ -6922,6 +6919,21 @@ export const httpCreateProblemTask = async (req: Request, res: Response) => {
         }
       }
 
+      // D4-B: a Pick exception has one task. A linked report of it returns that
+      // task and writes nothing: no label number and no print job.
+      const pickExceptionId = source_exception_id && (source === 'pick' || source === 'pack') ? source_exception_id : null;
+      if (pickExceptionId) {
+        const existing = await findPickExceptionTask(trx, shopId, pickExceptionId);
+        if (existing) {
+          return {
+            reused: true,
+            problem_task_id: existing.problem_task_id,
+            prob_label: existing.notes?.startsWith('PROB-') ? existing.notes : null,
+            problem_bin: existing.problem_bin_location,
+          };
+        }
+      }
+
       // Atomically increment prob_label_sequence and return new value
       const seqResult = await trx.raw(`
         UPDATE shop_wms_settings
@@ -6947,6 +6959,7 @@ export const httpCreateProblemTask = async (req: Request, res: Response) => {
           status: 'open',
           source,
           source_exception_id: source_exception_id ?? null,
+          source_pick_exception_id: pickExceptionId,
           lasyncro_variant_id,
           quantity,
           exception_type,
@@ -6970,7 +6983,7 @@ export const httpCreateProblemTask = async (req: Request, res: Response) => {
       return { problem_task_id: task.problem_task_id, prob_label: probLabel, problem_bin: problemBin };
     });
 
-    return res.status(201).json(result);
+    return res.status('reused' in result ? 200 : 201).json(result);
   } catch (err: unknown) {
     const message = getErrorMessage(err);
     if (message === 'SOURCE_EXCEPTION_NOT_FOUND') {
@@ -7093,6 +7106,25 @@ export const httpGetProblemTasks = async (req: Request, res: Response) => {
           'pct.resolution_action',
           'pct.resolution_notes',
           'pct.resolved_at',
+          // D4-B: a transfer is complete only when the count it names is committed.
+          trx.raw(`
+            CASE WHEN pct.resolution_action = 'transfer_to_recount'
+              THEN (${coveringCountSql('pct', 'c.status::text')} LIMIT 1) END AS transfer_count_status
+          `),
+          // D4-B: tasks of one verified source exception are listed once.
+          trx.raw(`COALESCE(
+            (SELECT e.pick_exception_id FROM pick_exceptions e
+              WHERE pct.source::text IN ('pick', 'pack') AND e.shop_id = pct.shop_id
+                AND e.pick_exception_id = COALESCE(pct.source_pick_exception_id, pct.source_exception_id)),
+            (SELECT e.receive_exception_id FROM receive_exceptions e
+              WHERE pct.source::text = 'receive' AND e.shop_id = pct.shop_id
+                AND e.receive_exception_id = pct.source_exception_id)
+          ) AS source_exception_key`),
+          // D4-C: the source record a notification points at, so it is matched to its own case.
+          'pct.source_exception_id',
+          trx.raw(`(SELECT e.pick_batch_id FROM pick_exceptions e
+              WHERE pct.source::text IN ('pick', 'pack') AND e.shop_id = pct.shop_id
+                AND e.pick_exception_id = COALESCE(pct.source_pick_exception_id, pct.source_exception_id)) AS pick_batch_id`),
           'iu.status as unit_status',
           'iu.current_location_code as unit_location_code',
           'rj.receive_job_id as receive_job_id',
@@ -8325,6 +8357,18 @@ export const httpGetOrdersLiveActivity = async (req: Request, res: Response): Pr
   res.status(200).json(await getLiveActivity(shopId));
 };
 
+// GET /api/v1/wms/recoverable-shortages
+// MAP-05 P5-B S4 — Problem Center units that match blocked orders' shortages. Read-only.
+export const httpGetRecoverableShortages = async (req: Request, res: Response): Promise<void> => {
+  const shopId = req.user?.shopId;
+  if (!shopId) { res.status(401).json({ error: 'Unauthorized' }); return; }
+  try {
+    res.status(200).json(await withTenant(shopId, (trx) => readRecoverableShortages(trx, shopId)));
+  } catch (err) {
+    console.error('[RECOVERABLE_SHORTAGES_FAILED]', { shopId, error: getErrorMessage(err) });
+    res.status(500).json({ error: 'Failed to read recoverable shortages' });
+  }
+};
 
 // SF-PROBLEM-BIN Phase A — shared Problem Bin quarantine endpoints.
 // Legacy quarantine mutation remains closed. Bin resolution is shared with

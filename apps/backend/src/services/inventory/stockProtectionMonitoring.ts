@@ -25,6 +25,7 @@
 
 import type { Knex } from 'knex';
 import { computeVariantPlanning } from '../demand/demandIntelligence.service.js';
+import { readUncountedItems } from './openingCountState.js';
 import {
   RELIABLE_INBOUND_PO_STATUSES,
   RECEIVING_BOUNDARY_PO_STATUSES,
@@ -174,20 +175,25 @@ export async function evaluateStockProtectionForShop(
   if (planned.length === 0) return [];
 
   const evidenceMap = classifyStockProtectionActionEvidence(replenishmentEvidence);
+  // Release D, D6: before the opening count, no record is unknown stock, not 0. Work already
+  // started stays visible, but nothing is suggested to buy. One query, however many items.
+  const uncounted = await readUncountedItems(trx, shopId, planned.map((variant) => variant.lasyncro_variant_id));
 
   return planned.map((variant) => {
+    const unknown = uncounted.has(variant.lasyncro_variant_id);
+    const suggested = unknown ? null : variant.suggested_reorder_qty;
     const actionEvidence = evidenceMap.get(variant.lasyncro_variant_id) ?? EMPTY_EVIDENCE;
     const treatment = deriveStockProtectionTreatment({
       reorderUrgency: variant.reorder_urgency,
-      suggestedReorderQty: variant.suggested_reorder_qty,
+      suggestedReorderQty: suggested,
       actionEvidence,
     });
 
     return {
       lasyncro_variant_id: variant.lasyncro_variant_id,
-      treatment,
+      treatment: unknown && treatment === 'reorder_now' ? 'none' : treatment,
       reorder_urgency: variant.reorder_urgency,
-      suggested_reorder_qty: variant.suggested_reorder_qty,
+      suggested_reorder_qty: suggested,
     };
   });
 }

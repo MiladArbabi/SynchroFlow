@@ -1,3 +1,5 @@
+import type { LocationLabelState } from '../contracts/location-address.js';
+
 // Shared warehouse zone type — used by IsometricCanvas, FloorPlanning, Demand, and future modules.
 export type LocationType = 'warehouse' | 'lane' | 'shelf' | 'bin';
 export type DockFace = 'north' | 'south' | 'east' | 'west' | 'none';
@@ -69,6 +71,8 @@ export type WarehouseZone = {
   location_code: string;
   type: LocationType;
   parent_location_code: string | null;
+  /** What it moves with on the floor plan: null with its operational aisle, an aisle, or its own code for on its own. */
+  layout_group_code?: string | null;
   barcode: string | null;
   active: boolean;
   children_count: number;
@@ -83,7 +87,14 @@ export type WarehouseZone = {
   zone_type: string | null;
   /** NULL/undefined = Auto; `none` deliberately suppresses the opening. */
   dock_face?: DockFace | null;
+  /** Space the merchant wants free in front of and behind a rack, in metres. Null or absent = not set. The front is the side `orientation` names. */
+  access_front_m?: number | null;
+  access_rear_m?: number | null;
+  /** When a label was last generated. Nobody confirms the printing. */
   last_printed_at: string | null;
+  /** The address on that label, and whether it still names the location. */
+  label_address?: string | null;
+  label_state?: LocationLabelState;
   /** Editable warehouse display name — non-null only on type='warehouse' rows (§10.5) */
   warehouse_name: string | null;
 };
@@ -180,6 +191,8 @@ export interface SyntheticStation {
   /** 'corner': this work has no place in the warehouse, so it is a notice in the corner of the map and not an object beside the floor. */
   placement?: 'corner';
   /** A stage beside the floor that is also named in that corner, with these words and in the colour of work in progress. For a 'corner' notice: its words, shown even when the count is not known. */
+  /** A zero or unknown entry: stated, without the colour of work. */
+  quiet?: boolean;
   notice?: string;
   /** Optional route hint retained for legacy callers; Overview keeps routing outside the renderer. */
   deepLink?: string;
@@ -206,6 +219,8 @@ export interface LocationPulse {
       label: string;
       values: readonly [number | null, number | null, number | null];
       tone?: 'critical' | 'muted';
+      /** What an empty value means here, such as "Not counted". */
+      missing?: string;
       /** The totals of the location: shown large above the table, not as a row of it. */
       summary?: boolean;
       /** A location inside the selected one, listed apart from the products. */

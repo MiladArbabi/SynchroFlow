@@ -145,14 +145,15 @@ Stages are implementation boundaries, not additional workflow gates. Combine com
 
 **#1360 rollout governance note (2026-12-12).** Authenticated owner-side `gh` checks found `main` branch protection HTTP 404 (unprotected) and no active branch rulesets. No required-check migration is needed now. Before relying on automated merge enforcement, the owner should enable a rule for `main` requiring the stable `Development verification gate` and `validate-modules` checks, require PR review or the approved solo-developer equivalent, and prevent direct bypass except the intended owner emergency route. This is a recommended repository-settings decision, not a setting changed by #1360. The weekly Sunday 02:30 UTC comprehensive sweep is a configurable starting cadence: it exposes latent unselected coverage without making every development push pay for full certification. Measure its runner cost and failure yield before changing frequency.
 
-## 8. Current roadmap and preserved handoff (as of workshop)
+## 8. Current release roadmap
 
-1. **#1360 — CI efficiency v2:** active priority; D01–D10 approved. Workshop complete; bounded gap analysis next.
-2. **Release A:** PR #1359 merged to `ab5d91f2120d3ec205e04b6e3e5e0595fbd8d6dc`; not production-deployed at the last verified state. Main certification failed `OVERLAP_NOT_ESTABLISHED`. Agent reports a test-only fix enabling the existing fresh-snapshot option in `free-stow-concurrency.rc02.test.ts`; three targeted passes and 20/20 suite pass, disposable cleanup and diff integrity pass. Fix remains separate pending integration and release certification. Preserve this local evidence and correction; do not omit it through CI reclassification.
-3. **#1076 — Shopify privacy compliance:** next after safe Release A; mandatory before Shopify App Review.
-4. **Remaining S8.1–S8.4**, then Release B. Preserve original continuation WIP.
+Owner direction, 2026-12-31. Live status and gates are in the [milestone ledger](../evidence/launch-readiness/l2/milestone-ledger.md); this section holds only the order.
 
-This section records the handoff, not permanent design constraints; update live execution status in the relevant issue/roadmap rather than re-ratifying the architecture.
+1. **Release D:** implementation frozen. Close its gates and deploy it, before Fly's Stockholm wind-down starts (2027-02-01).
+2. **Release E:** the remaining pre-launch obligations, listed in the ledger entry "Release D: freeze and release closure audit". The first-external-merchant and Shopify submission prerequisites keep their force. The Frankfurt move (GH-1402 O4) is never run beside a release.
+3. **After launch:** GH-1398.
+
+The workshop-time sequence (#1360, Release A, #1076, S8, Release B) is history and is in Git.
 
 ## 9. Existing authoritative references
 

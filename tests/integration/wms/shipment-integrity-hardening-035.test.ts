@@ -16,6 +16,9 @@
  */
 import crypto from 'crypto';
 import request from 'supertest';
+import knexFactory from 'knex';
+import { retireResolvedAlerts } from 'api-src/services/alerts/operationalAlertLifecycle';
+import { runShopifyPrivacyRecoveryCycle } from 'api-src/api/shopify/shopifyPrivacy.service';
 import type { Knex } from 'knex';
 import db, { withTenant, runWithTenantContext, systemQuery } from '@lasyncro/backend-core/db.js';
 import { app, claim, complete, fixture, pumpEvents } from './pick-assign-sf-01.fixture';
@@ -1166,3 +1169,138 @@ describe('035 H1 — durable writeback intent and recovery', () => {
 });
 
 const r2 = (res: request.Response) => (res.body?.error ? { status: res.status, error: res.body.error } : { status: res.status });
+
+describe('D4-C — anomaly closure needs evidence for that anomaly', () => {
+  const open = async (s: S, o: O, type: string) => {
+    await withTenant(s.shopId, (trx) => retireResolvedAlerts(trx, s.shopId));
+    return Number((await withTenant(s.shopId, (trx) => trx('alerts')
+      .where({ shop_id: s.shopId, entity_id: o.orderId, alert_type: type, is_active: true }).count<{ n: string }[]>('* as n')))[0].n);
+  };
+
+  it('closes an unmapped line only when that same fulfillment maps completely', async () => {
+    const s = await shop();
+    const o = await order(s, [{ v: 0, q: 1 }]);
+    const id = shopifyId();
+    const extra = { ...o, lines: [...o.lines, { ...o.lines[0], shopifyLineId: shopifyId() }] };
+    await fulfill(s, extra, { id, lines: [{ i: 0, q: 1 }, { i: 1, q: 1 }] });
+    expect(await open(s, o, 'fulfillment_line_unmapped')).toBe(1);
+    await fulfill(s, o, { id: shopifyId(), lines: [{ i: 0, q: 1 }] }); // another shipment proves nothing about it
+    expect(await open(s, o, 'fulfillment_line_unmapped')).toBe(1);
+    await fulfill(s, o, { id, topic: 'fulfillments/update', lines: [{ i: 0, q: 1 }] });
+    expect(await open(s, o, 'fulfillment_line_unmapped')).toBe(0);
+  });
+
+  it('keeps a cancellation open until per-line and stock evidence cover every unit', async () => {
+    const s = await shop();
+    const o = await order(s, [{ v: 0, q: 1 }]);
+    const id = shopifyId();
+    await fulfill(s, o, { id, lines: [{ i: 0, q: 1 }] });
+    await fulfill(s, o, { id, topic: 'fulfillments/update', status: 'cancelled', lines: [{ i: 0, q: 1 }] });
+    expect(await open(s, o, 'fulfillment_zero_after_cancellation')).toBe(1);
+    await fulfill(s, o, { id: shopifyId(), lines: [{ i: 0, q: 1 }] });
+    expect(await open(s, o, 'fulfillment_zero_after_cancellation')).toBe(0);
+  });
+
+  it('never closes on the fulfilled status alone', async () => {
+    const s = await shop();
+    const o = await order(s, [{ v: 0, q: 1 }]);
+    await withTenant(s.shopId, async (trx) => {
+      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+      await trx('order_fulfillment_status').where({ lasyncro_order_id: o.orderId }).update({ status: 'fulfilled' });
+      await trx('alerts').insert({
+        shop_id: s.shopId, alert_key: `d4c:${o.orderId}`, source: 'shopify_fulfillment', alert_type: 'fulfillment_backfill_partial',
+        severity: 'warning', title: 't', message: 'm', entity_id: o.orderId, entity_type: 'order', is_active: true,
+        category: 'data_trust', audience: 'operator',
+      });
+    });
+    expect(await open(s, o, 'fulfillment_backfill_partial')).toBe(1);
+  });
+});
+
+describe('D4-C — a reviewed data request can reach founder completion', () => {
+  it('a downloaded review is handed to the founder; an untouched one stays with the merchant', async () => {
+    const s = await shop();
+    const past = new Date(Date.now() - 60_000);
+    const make = (downloaded: Date | null) => withTenant(s.shopId, async (trx) => (await trx('shopify_privacy_requests').insert({
+      shop_id: s.shopId, shop_domain: s.shopDomain, event_id: crypto.randomUUID(), topic: 'customers/data_request',
+      customer_numeric_id: '4242', status: 'REVIEW_REQUIRED', review_available_until: past, review_downloaded_at: downloaded,
+      deadline_at: new Date(Date.now() + 3_600_000), installation_id: 1, installation_epoch: 0,
+    }).returning('id'))[0].id as string);
+    const reviewed = await make(past);
+    const untouched = await make(null);
+    await runShopifyPrivacyRecoveryCycle();
+    const read = (id: string) => withTenant(s.shopId, (trx) => trx('shopify_privacy_requests').where({ id }).first('status', 'error_code'));
+    expect(await read(reviewed)).toEqual({ status: 'ESCALATED', error_code: 'EXTERNAL_ERASURE_OUTSTANDING' });
+    expect(await read(untouched)).toEqual({ status: 'REVIEW_REQUIRED', error_code: null });
+  });
+});
+
+describe('D4-C review blockers — closure evidence', () => {
+  const raise = (s: S, o: O, type: string) => withTenant(s.shopId, (trx) => trx('alerts').insert({
+    shop_id: s.shopId, alert_key: `d4c:${type}:${o.orderId}`, source: 'shopify_fulfillment', alert_type: type,
+    severity: 'warning', title: 't', message: 'm', entity_id: o.orderId, entity_type: 'order', is_active: true,
+    category: 'data_trust', audience: 'operator',
+  }));
+  const open = async (s: S, o: O, type: string) => {
+    await withTenant(s.shopId, (trx) => retireResolvedAlerts(trx, s.shopId));
+    return (await withTenant(s.shopId, (trx) => trx('alerts')
+      .where({ shop_id: s.shopId, entity_id: o.orderId, alert_type: type, is_active: true }))).length;
+  };
+
+  it('an empty line list does not reconcile an unmapped line', async () => {
+    const s = await shop();
+    const o = await order(s, [{ v: 0, q: 1 }]);
+    const id = shopifyId();
+    const extra = { ...o, lines: [...o.lines, { ...o.lines[0], shopifyLineId: shopifyId() }] };
+    await fulfill(s, extra, { id, lines: [{ i: 0, q: 1 }, { i: 1, q: 1 }] });
+    await fulfill(s, o, { id, topic: 'fulfillments/update', lines: [] });
+    expect(await open(s, o, 'fulfillment_line_unmapped')).toBe(1);
+  });
+
+  it('removals on an order with imported history do not prove custody', async () => {
+    const s = await shop();
+    const o = await order(s, [{ v: 0, q: 1 }]);
+    await fulfill(s, o, { id: shopifyId(), lines: [{ i: 0, q: 1 }] });
+    expect(await removals(s, o)).toBe(1); // line evidence and a removal both exist
+    await withTenant(s.shopId, (trx) => trx('domain_events').insert({
+      shop_id: s.shopId, event_type: 'orders/fulfillment_updated', event_payload: { order_id: o.orderId, status: 'partially_fulfilled' },
+      event_time: new Date(), event_version: 1, external_event_id: `${o.orderId}:partially_fulfilled:backfill`,
+    }));
+    await raise(s, o, 'fulfillment_backfill_partial');
+    expect(await open(s, o, 'fulfillment_backfill_partial')).toBe(1);
+  });
+});
+
+describe('D4-C review blockers — signed data request to evidenced completion', () => {
+  it('merchant export hands off to the founder, who completes it with evidence', async () => {
+    const s = await shop();
+    const payload = JSON.stringify({ shop_domain: s.shopDomain, customer: { id: 9911 } });
+    const eventId = crypto.randomUUID();
+    await request(app).post('/api/v1/shopify/webhooks').set('Content-Type', 'application/json')
+      .set('X-Shopify-Topic', 'customers/data_request').set('X-Shopify-Shop-Domain', s.shopDomain)
+      .set('X-Shopify-Webhook-Id', eventId).set('X-Shopify-Triggered-At', new Date().toISOString())
+      .set('X-Shopify-Hmac-Sha256', crypto.createHmac('sha256', process.env.SHOPIFY_API_SECRET!).update(payload).digest('base64'))
+      .send(payload).expect(200);
+    const read = () => withTenant(s.shopId, (trx) => trx('shopify_privacy_requests').where({ event_id: eventId }).first());
+    await runShopifyPrivacyRecoveryCycle();
+    const { id, status } = await read();
+    expect(status).toBe('REVIEW_REQUIRED');
+    await request(app).get(`/api/v1/settings/shop/privacy-requests/${id}/review-export`)
+      .set(bearer(s.fx.shop.ownerToken)).expect(200);
+    expect(await read()).toMatchObject({ status: 'ESCALATED', error_code: 'EXTERNAL_ERASURE_OUTSTANDING' });
+
+    const admin = knexFactory({ client: 'pg', pool: { min: 0, max: 1 }, connection: {
+      host: process.env.PGHOST, port: Number(process.env.PGPORT), database: process.env.PGDATABASE,
+      user: process.env.PGMIGRATION_USER, password: process.env.PGMIGRATION_PASSWORD } });
+    try {
+      const done = (result: string) => ({ result, evidence_ref: 'case-d4c-1', verified_at: new Date().toISOString() });
+      const complete = (evidence: object) => admin.raw(
+        'SELECT public.complete_shopify_privacy_request(?, ?::uuid, ?, ?::jsonb) AS outcome',
+        [s.shopId, id, 'founder-test', JSON.stringify(evidence)]);
+      await expect(complete({})).rejects.toThrow(/PRIVACY_COMPLETION_EVIDENCE/);
+      await complete({ historical_application_logs: done('verified_absent'), external_label_files: done('verified_absent'),
+        database_review: done('fulfilled'), full_data_export: done('fulfilled') });
+      expect((await read()).status).toBe('COMPLETED');
+    } finally { await admin.destroy(); }
+  });
+});

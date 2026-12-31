@@ -1,5 +1,6 @@
 import db, { runWithTenantContext, systemQuery, withTenant } from '@lasyncro/backend-core/db.js';
 import { dispatchNotification } from '../notifications/notificationDispatch.service.js';
+import { WMS_PUSH_DESTINATION } from '../notifications/notificationDestinations.js';
 import { expireStalePickAssignments, type PickNotificationIntent } from './pickAssignment.service.js';
 
 /**
@@ -44,7 +45,7 @@ function dispatchAfterCommit(shopId: number, intents: PickNotificationIntent[]):
     // push_subscriptions through the guarded global db, so give it one.
     runWithTenantContext(shopId, () => dispatchNotification({
       shopId,
-      payload: { title: intent.title, body: intent.body, data: { route: '/wms', batchId: intent.batchId } },
+      payload: { title: intent.title, body: intent.body, url: WMS_PUSH_DESTINATION.pickBatch(intent.batchId), data: { batchId: intent.batchId } },
       ...(intent.kind === 'user'
         ? { targetUserIds: [intent.userId] }
         : { broadcastToRole: 'operator' as const }),

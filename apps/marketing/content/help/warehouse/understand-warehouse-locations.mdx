@@ -19,7 +19,7 @@ searchAliases:
   - "bin locations"
   - "location hierarchy"
 order: 1
-lastReviewed: "2026-08-17"
+lastReviewed: "2026-12-31"
 relatedArticles:
   - "/help/warehouse/create-and-manage-locations"
   - "/help/warehouse/print-location-labels"
@@ -31,7 +31,7 @@ LaSyncro uses warehouse locations to identify where inventory physically belongs
 
 A location has its own location code and can be created as a **Warehouse**, **Lane (Aisle)**, **Shelf**, or **Bin**.
 
-These location codes are used throughout warehouse operations to connect physical stock with its recorded position in LaSyncro.
+The code identifies the location. In **Locations & labels**, the full address also includes the locations it sits inside. Moving a bin on the plan leaves its address unchanged. Changing its parent can change the address, so check which labels need reprinting.
 
 ## Location types
 
@@ -45,6 +45,8 @@ LaSyncro supports four location types:
 A location can optionally reference an existing location as its parent.
 
 This lets you represent the physical structure of your warehouse without requiring every location to sit at the same level.
+
+The parent is part of the location's address, the text on its label. If you change the parent, the address changes too, and the location needs a new label. Moving or grouping a location on the floor plan does not change its address.
 
 ## Location codes
 

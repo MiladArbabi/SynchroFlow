@@ -16,7 +16,7 @@ beforeAll(() => {
   HTMLElement.prototype.getBoundingClientRect = function () { return { ...originalRect.call(this), width } as DOMRect; };
 });
 afterAll(() => { globalThis.ResizeObserver = originalObserver; HTMLElement.prototype.getBoundingClientRect = originalRect; });
-beforeEach(() => { width = 1200; jest.spyOn(window, 'confirm').mockReturnValue(false); });
+beforeEach(() => { width = 1200; });
 afterEach(() => jest.restoreAllMocks());
 function Probe() {
   search = useLocation().search;
@@ -39,9 +39,14 @@ const row = (id: number) => screen.getByTestId(`supplier-row-${id}`);
 const details = () => screen.getByRole('region', { name: /^supplier details/i });
 const workspace = () => screen.getByTestId('suppliers-workspace');
 function menu(kind: 'filters' | 'sort', label: string) {
-  fireEvent.click(screen.getByRole('button', { name: new RegExp(`supplier ${kind}:`, 'i') }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: label }));
+  const group = screen.getByRole('group', { name: kind === 'filters' ? 'Supplier filter' : 'Supplier sort' });
+  fireEvent.click(within(group).getByRole('button', { name: label }));
 }
+// A detail fact is a term and its value.
+const fact = (label: string) => within(details()).getByText(label, { selector: 'dt' }).nextElementSibling!;
+const remove = () => fireEvent.click(screen.getByRole('button', { name: 'Remove supplier…' }));
+const confirmation = () => screen.getByRole('dialog');
+const confirmRemoval = () => fireEvent.click(within(confirmation()).getByRole('button', { name: 'Remove supplier' }));
 it('selects source-first on wide; pushes URL history and retains unrelated parameters', () => {
   setup(); expect(row(2)).toHaveAttribute('aria-current', 'true');
   fireEvent.click(row(1)); expect(search).toBe('?keep=yes&supplier=1');
@@ -51,7 +56,7 @@ it('selects source-first on wide; pushes URL history and retains unrelated param
 });
 it('searches contact fields; filters and stable sorts retain selected detail and expose reset', () => {
   setup('/?supplier=1');
-  fireEvent.change(screen.getByRole('textbox', { name: 'Search suppliers' }), { target: { value: 'bob@example.com' } });
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search suppliers' }), { target: { value: 'bob@example.com' } });
   expect(screen.queryByTestId('supplier-row-1')).toBeNull(); expect(details()).toHaveAccessibleName('Supplier details: Alpha');
   expect(screen.getByRole('status')).toHaveTextContent('Showing 1 of 2');
   fireEvent.click(screen.getByRole('button', { name: 'Show Alpha' }));
@@ -61,18 +66,18 @@ it('searches contact fields; filters and stable sorts retain selected detail and
   menu('filters', 'All'); menu('sort', 'Name'); expect(screen.getAllByTestId(/supplier-row-/).map((el) => el.textContent?.startsWith('Alpha'))).toEqual([true, false]);
   menu('sort', 'Open purchase order count'); expect(screen.getAllByTestId(/supplier-row-/)[0]).toBe(row(2));
   menu('sort', 'Default'); expect(screen.getAllByTestId(/supplier-row-/)[0]).toBe(row(2));
-  fireEvent.change(screen.getByRole('textbox', { name: 'Search suppliers' }), { target: { value: 'no match' } });
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search suppliers' }), { target: { value: 'no match' } });
   expect(screen.getByText('No suppliers match these filters.')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Clear filters' })); expect(row(1)).toBeVisible();
 });
 it('narrow list-first, selection, Back, focus, browser history and 880px boundary', () => {
   width = 879; setup(); expect(workspace()).toHaveAttribute('data-pane', 'list');
-  fireEvent.change(screen.getByRole('textbox', { name: 'Search suppliers' }), { target: { value: 'Alice' } });
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search suppliers' }), { target: { value: 'Alice' } });
   fireEvent.click(row(1)); expect(workspace()).toHaveAttribute('data-pane', 'detail');
   expect(screen.getByRole('button', { name: 'Back to suppliers' })).toHaveFocus();
   fireEvent.click(screen.getByRole('button', { name: 'Back to suppliers' }));
   expect(search).toBe('?keep=yes'); expect(row(1)).toHaveFocus();
-  expect(screen.getByRole('textbox', { name: 'Search suppliers' })).toHaveValue('Alice');
+  expect(screen.getByRole('searchbox', { name: 'Search suppliers' })).toHaveValue('Alice');
   fireEvent.click(screen.getByText('history back')); expect(details()).toBeVisible();
   act(() => { width = 880; resize(); }); expect(workspace()).toHaveAttribute('data-layout', 'wide'); expect(row(1)).toBeVisible();
   act(() => { width = 500; resize(); }); expect(details()).toBeVisible();
@@ -84,7 +89,7 @@ it('refreshes valid narrow links and replaces invalid IDs safely', async () => {
 it('opens a valid supplier deep link and preserves every metric', () => {
   width = 400; setup('/?supplier=1');
   expect(details()).toHaveAccessibleName('Supplier details: Alpha');
-  ['Contact: Alice', 'Email: alice@example.com', 'Phone: 123', 'Open purchase orders: 2', 'Received purchase orders: 8', 'Defect rate: 3%', 'Minimum order: —', 'Lead time: 4 days'].forEach((text) => expect(within(details()).getByText(text)).toBeVisible());
+  [['Name', 'Alice'], ['Email', 'alice@example.com'], ['Phone', '123'], ['Open purchase orders', '2'], ['Received purchase orders', '8'], ['Defect rate', '3%'], ['Minimum order', '—'], ['Lead time', '4 days']].forEach(([label, value]) => expect(fact(label)).toHaveTextContent(value));
   expect(within(details()).getByText(/90/)).toBeVisible(); expect(within(details()).getByText(/95/)).toBeVisible();
 });
 it('creates and selects the returned supplier before refetch completes; preserves name validation', async () => {
@@ -107,26 +112,39 @@ it('edits the selected record and retains entered values on failure', async () =
   expect(fail).toHaveBeenLastCalledWith(2, expect.objectContaining({ name: 'Updated' }));
 });
 it('requires named removal confirmation, deletes once and selects a remaining supplier', async () => {
-  const { props } = setup('/?keep=yes&supplier=2'); fireEvent.click(screen.getByRole('button', { name: 'Remove supplier…' }));
-  expect(window.confirm).toHaveBeenCalledWith('Remove Beta? Past purchase orders are kept; the supplier is hidden from new purchase orders.'); expect(props.onDeleteSupplier).not.toHaveBeenCalled();
-  jest.mocked(window.confirm).mockReturnValue(true); fireEvent.click(screen.getByRole('button', { name: 'Remove supplier…' }));
+  const { props } = setup('/?keep=yes&supplier=2'); remove();
+  expect(confirmation()).toHaveTextContent('Remove Beta?'); expect(confirmation()).toHaveTextContent('Past purchase orders are kept; the supplier is hidden from new purchase orders.');
+  fireEvent.click(within(confirmation()).getByRole('button', { name: 'Cancel' })); expect(props.onDeleteSupplier).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull()); remove(); confirmRemoval();
   await waitFor(() => expect(details()).toHaveAccessibleName('Supplier details: Alpha')); expect(props.onDeleteSupplier).toHaveBeenCalledTimes(1); expect(props.onDeleteSupplier).toHaveBeenCalledWith(2);
   await waitFor(() => expect(search).toBe('?keep=yes&supplier=1'));
-  fireEvent.click(screen.getByRole('button', { name: 'Remove supplier…' })); await waitFor(() => expect(screen.getByText(/No suppliers added yet/)).toBeVisible()); await waitFor(() => expect(search).toBe('?keep=yes'));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull()); remove(); confirmRemoval(); await waitFor(() => expect(screen.getByText(/No suppliers added yet/)).toBeVisible()); await waitFor(() => expect(search).toBe('?keep=yes'));
 });
 it('reports deletion failure without losing the supplier', async () => {
-  setup('/?supplier=1', { onDeleteSupplier: jest.fn().mockRejectedValue(new Error('failed')) }); jest.mocked(window.confirm).mockReturnValue(true);
-  fireEvent.click(screen.getByRole('button', { name: 'Remove supplier…' })); expect(await screen.findByText('Failed to remove supplier.')).toBeVisible(); expect(details()).toHaveAccessibleName('Supplier details: Alpha');
+  setup('/?supplier=1', { onDeleteSupplier: jest.fn().mockRejectedValue(new Error('failed')) });
+  remove(); confirmRemoval(); expect(await screen.findByText('Failed to remove supplier.')).toBeInTheDocument(); await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull()); expect(details()).toHaveAccessibleName('Supplier details: Alpha');
 });
 it('shows the empty state', () => { setup('/', { data: { suppliers: [], purchase_orders: [], never_ordered: [], never_ordered_count: 0 } }); expect(screen.getByText(/No suppliers added yet/)).toBeVisible(); });
 it('does not expose supplier records while loading', () => { setup('/', { isLoading: true }); expect(screen.queryByRole('navigation', { name: 'Suppliers' })).toBeNull(); });
-it('shows load errors without supplier records', () => { setup('/', { isError: true }); expect(screen.getByRole('alert')).toHaveTextContent('Failed to load supplier data.'); expect(screen.queryByRole('navigation', { name: 'Suppliers' })).toBeNull(); });
+it('shows load errors without supplier records', () => { setup('/', { isError: true }); expect(screen.getByRole('alert')).toHaveTextContent('Failed to load supplier data.'); expect(screen.queryByText(/0 suppliers/)).toBeNull(); expect(screen.queryByRole('navigation', { name: 'Suppliers' })).toBeNull(); });
 
 it('normalizes externally removed selection after a successful refresh', async () => {
   const view = setup('/?keep=yes&supplier=2');
   view.rerenderProps({ ...view.props, data: { ...view.props.data, suppliers: [alpha] } });
   await waitFor(() => expect(search).toBe('?keep=yes'));
   expect(details()).toHaveAccessibleName('Supplier details: Alpha');
+});
+it('uses one-row selects on a phone and gives the open record the screen', () => {
+  width = 400;
+  setup();
+  expect(screen.queryByRole('group', { name: 'Supplier filter' })).toBeNull();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Supplier filter' }), { target: { value: 'open' } });
+  expect(screen.getByRole('status')).toHaveTextContent('Showing');
+  fireEvent.click(row(2));
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Back to suppliers' }));
+  expect(screen.getByRole('combobox', { name: 'Supplier filter' })).toHaveValue('open');
 });
 it('keeps editing state across a resize and cancellation makes no update', () => {
   const { props } = setup('/?supplier=1');
@@ -145,8 +163,9 @@ it('deletion on narrow keeps replacement detail and a usable history entry', asy
   fireEvent.click(row(1));
   fireEvent.click(screen.getByRole('button', { name: 'Back to suppliers' }));
   fireEvent.click(row(2));
-  jest.mocked(window.confirm).mockReturnValue(true);
-  fireEvent.click(screen.getByRole('button', { name: 'Remove supplier…' }));
+  remove();
+  confirmRemoval();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   await waitFor(() => expect(search).toBe('?keep=yes&supplier=1'));
   expect(details()).toHaveAccessibleName('Supplier details: Alpha');
   expect(workspace()).toHaveAttribute('data-pane', 'detail');
@@ -215,7 +234,7 @@ it('sends an explicit null when clearing a saved minimum and preserves lead time
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(save).toHaveBeenCalledTimes(1);
   expect(JSON.parse(JSON.stringify(save.mock.calls[0][1]))).toMatchObject({ moq: null, lead_time_days: 7 });
-  expect(within(details()).getByText('Minimum order: —')).toBeVisible();
+  expect(fact('Minimum order')).toHaveTextContent('—');
 });
 
 it('renders the accessible shared shell in dark mode and submits all supplier fields once', async () => {

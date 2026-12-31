@@ -50,7 +50,7 @@
 // All colour comes from useAppTheme() CSS-variable tokens, so light and dark
 // both resolve from the theme rather than baked-in surface hexes.
 
-import { type CSSProperties, type Ref, forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type Ref, forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert as MuiAlert,
   Badge,
@@ -73,12 +73,15 @@ import {
   type ShopifyLocationJourneyState,
 } from '../../contexts/ShopifyLocationJourneyContext';
 import { EntityDetailModal, SpotlightCoachMark } from '@lasyncro/shared/ui';
+import { isMacPlatform, useShellShortcut, useShortcutTitle } from '../../utils/shellShortcuts';
 
 import { axiosInstance } from '../../api/axiosConfig';
-import { AuthContext } from '../../contexts/AuthContext';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import useConfig from '../../hooks/useConfig';
 import { useCountReviewRows } from '../../hooks/useCountReviewRows';
+import { useProblemCaseSummary, useResolvedProblemCount } from './useProblemCaseSummary';
+import { useAccountObligationRows } from './useAccountObligationRows';
+import { useWorkObligationRows } from './useWorkObligationRows';
 import {
   useActivationChecklist,
   openingInventoryCountRoute,
@@ -98,8 +101,12 @@ import {
   OPS_STATUS_GLYPH,
   buildHistoryRows,
   buildNowRows,
+  buildRetryRows,
+  buildResolvedSummaryRows,
+  withProblemCenterSummary,
   buildSetupRows,
   buildWaitingRows,
+  groupNowRows,
   NOW_VISIBLE_LIMIT,
   openAttentionCount,
   type OpsCommand,
@@ -118,17 +125,6 @@ const ONBOARDING_FLAGS_QUERY_KEY = ['user-state', 'onboarding-flags'] as const;
 export const OPS_CONSOLE_INTRO_SEEN_KEY = 'ops-console:intro-seen';
 const OPS_CONSOLE_INTRO_SEEN_URL = '/api/v1/user-state/ops-console/intro-seen';
 
-const MAP_COUNT_SEEN_KEY = 'ops-console:map-count-handoff-seen';
-const MAP_COUNT_SEEN_URL = '/api/v1/user-state/ops-console/map-count-handoff-seen';
-const MAP_CONTINUATION_SPOTLIGHT = {
-  title: 'Map warehouse basics',
-  body: 'Next, map the warehouse basics LaSyncro needs before opening stock can be counted.',
-} as const;
-
-const MAP_COUNT_SPOTLIGHT = {
-  title: 'Ready to count opening stock',
-  body: 'Your first stock location is mapped. You can start counting now, or keep mapping your warehouse first.',
-};
 /** Delay between the trigger pulse and the once-only first-entry auto-open. */
 export const OPS_CONSOLE_AUTO_OPEN_DELAY_MS = 650;
 /** GH-1165 — approved first-contact Spotlight copy. */
@@ -145,13 +141,6 @@ export const OPS_SPOTLIGHT_DESKTOP_DISPLAY = { xs: 'none', sm: 'block' } as cons
 export const OPS_SPOTLIGHT_MOBILE_DISPLAY = { xs: 'block', sm: 'none' } as const;
 
 /** Cmd on macOS, Ctrl elsewhere — the Global Search shortcut modifier. */
-function isMacPlatform(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const platform = (navigator as Navigator & { userAgentData?: { platform?: string } })
-    .userAgentData?.platform ?? navigator.platform ?? '';
-  return /mac|iphone|ipad|ipod/i.test(platform);
-}
-
 /**
  * GH-1156 — stable merchant copy for a failed opening-count start. The
  * backend's own public message is used only when it carries the start
@@ -215,7 +204,7 @@ export const OPS_CONSOLE_WIDTH = { xs: '100vw', sm: 340 } as const;
  */
 export const OPS_ROW_ACTION_COLUMN = { xs: '2 / -1', sm: 'auto' } as const;
 /** xs wraps the subject freely; sm keeps the accepted two-line clamp. */
-export const OPS_ROW_SUBJECT_CLAMP = { xs: 'unset', sm: 2 } as const;
+export const OPS_ROW_SUBJECT_CLAMP = { xs: 'unset', sm: 'unset' } as const;
 
 function useChecklistDismissed() {
   return useQuery<Record<string, boolean>>({
@@ -253,8 +242,11 @@ function OpsConsoleRow({
   onCommand,
   pendingCommand = null,
   commandError = null,
+  setupCta,
 }: {
   row: OpsRow;
+  /** SETUP only. 'none' is a pending step; otherwise the row itself is the control. */
+  setupCta?: 'none';
   onNavigate: (route: string) => void;
   /**
    * HISTORY-ORDER-ENTITY-01 — invoked for a `kind: 'order_entity'` action.
@@ -280,6 +272,15 @@ function OpsConsoleRow({
   const command = row.action?.kind === 'command' ? row.action.command : null;
   const commandPending = command !== null && pendingCommand === command;
   const rowCommandError = command !== null ? commandError : null;
+  // The three first-entry rows are their label alone; the destination explains the task. A count still says
+  // why this person cannot act on it, or how far it has got.
+  const subtitle = row.id === 'setup:first-entry-shopify-location' || row.id === 'setup:first-entry-map'
+    || (row.id === 'setup:first-entry-count' && (setupCta === 'none' || row.status === 'actionable'))
+    ? undefined : row.subtitle;
+  // A finished setup step is a record, not an offer. History keeps its small button.
+  const cta = !row.action || (row.section === 'SETUP' && (row.status === 'verified' || setupCta === 'none')) ? 'none'
+    : row.section === 'HISTORY' ? 'text'
+    : 'surface';
 
   const glyphColor =
     row.status === 'attention'
@@ -304,7 +305,7 @@ function OpsConsoleRow({
         position: 'relative',
         display: 'grid',
         gridTemplateColumns: {
-          xs: '10px minmax(0, 1fr) auto',
+          xs: cta === 'surface' ? '10px minmax(0, 1fr) auto auto' : '10px minmax(0, 1fr) auto',
           sm: '10px minmax(0, 1fr) auto auto',
         },
         alignItems: 'center',
@@ -314,7 +315,8 @@ function OpsConsoleRow({
         maxWidth: '100%',
         ...(isCard
           ? {
-              // Intrinsic height — no minHeight. Compact padding only.
+              // The whole card is the control, so it is at least a touch target tall on a phone.
+              ...(cta === 'surface' ? { minHeight: { xs: 44, sm: 36 } } : {}),
               mx: '7px', my: '3px',
               px: '7px', py: '4px',
               borderRadius: '6px',
@@ -322,15 +324,12 @@ function OpsConsoleRow({
               // Existing theme tokens; no hardcoded colour.
               boxShadow: pal.shadow,
               bgcolor: pal.surface,
-              transition: 'transform 140ms ease-out, box-shadow 140ms ease-out, border-color 140ms ease-out',
+              // Colour and shadow only: a row never moves under the pointer.
+              transition: 'box-shadow 140ms ease-out, border-color 140ms ease-out',
               '&:hover': {
                 borderColor: pal.rule2,
                 boxShadow: pal.shadowMd,
-                transform: 'translateY(-1px)',
               },
-              // Settle back ~1px while the real CTA is pressed. Scoped to the
-              // CTA so the card never implies it is itself clickable.
-              '&:has(button:active)': { transform: 'translateY(0)' },
               '@media (prefers-reduced-motion: reduce)': {
                 transition: 'box-shadow 140ms ease-out, border-color 140ms ease-out',
                 '&:hover': {
@@ -358,7 +357,7 @@ function OpsConsoleRow({
           component="span"
           data-testid={`ops-row-sr-${row.id}`}
           sx={{
-            position: 'absolute', width: 1, height: 1, p: 0, m: '-1px',
+            position: 'absolute', width: '1px', height: '1px', p: 0, m: '-1px',
             overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap',
             border: 0,
           }}
@@ -381,22 +380,20 @@ function OpsConsoleRow({
         sx={{
           fontFamily: MONO, fontSize: 11.5, minWidth: 0,
           // xs wraps as far as it needs; sm keeps the accepted two-line clamp.
-          display: { xs: 'block', sm: '-webkit-box' },
+          display: 'block',
           WebkitLineClamp: OPS_ROW_SUBJECT_CLAMP,
-          WebkitBoxOrient: 'vertical',
-          overflow: { xs: 'visible', sm: 'hidden' },
           overflowWrap: 'anywhere',
           lineHeight: 1.35,
           color: quiet ? pal.ink3 : pal.ink,
         }}
       >
         {row.label}
-        {row.subtitle && (
+        {subtitle && (
           <Box
             component="span"
             sx={{ display: 'block', fontSize: 10, color: pal.ink3, fontWeight: 400 }}
           >
-            {row.subtitle}
+            {subtitle}
           </Box>
         )}
         {rowCommandError && (
@@ -420,12 +417,12 @@ function OpsConsoleRow({
       </Typography>
 
       {/* COL 4 (sm) / ROW 2 (xs) — CTA. Intrinsic width, never shrinks. */}
-      {row.action && (
+      {row.action && cta !== 'none' && (
         <Box
           data-testid={`ops-row-action-wrap-${row.id}`}
           sx={{
             display: 'flex', justifyContent: 'flex-end',
-            gridColumn: OPS_ROW_ACTION_COLUMN,
+            gridColumn: cta === 'surface' ? 'auto' : OPS_ROW_ACTION_COLUMN,
             minWidth: 0,
           }}
         >
@@ -460,9 +457,22 @@ function OpsConsoleRow({
               cursor: 'pointer',
               '&:hover': { bgcolor: 'var(--accent-ghost)' },
               '&:disabled': { cursor: 'default', opacity: 0.62, bgcolor: 'transparent' },
+              // The button's ::after covers the card, so the row is one click and one tab stop.
+              ...(cta === 'surface' ? {
+                display: 'flex', alignItems: 'center', border: 0, p: 0, color: pal.ink3,
+                '&:hover': { bgcolor: 'transparent' },
+                '&::after': { content: '""', position: 'absolute', inset: 0, borderRadius: '6px' },
+                '&:focus-visible': { outline: 'none' },
+                '&:focus-visible::after': { outline: '2px solid var(--accent)', outlineOffset: '-2px' },
+              } : {}),
             }}
           >
-            {row.action.kind === 'command'
+            {cta === 'surface' ? (
+              <>
+                <Box component="span" sx={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>{row.action.kind === 'command' ? row.action.label : `${row.action.label} →`}</Box>
+                {commandPending ? <Box component="span" sx={{ fontFamily: MONO, fontSize: 10 }}>Starting…</Box> : <ChevronRight size={15} aria-hidden="true" />}
+              </>
+            ) : row.action.kind === 'command'
               ? (commandPending ? 'Starting…' : row.action.label)
               : `${row.action.label} →`}
           </Box>
@@ -472,7 +482,7 @@ function OpsConsoleRow({
   );
 }
 
-function SectionHeader({ label, count }: { label: string; count?: number }) {
+function SectionHeader({ label, count }: { label: string; count?: number | string }) {
   const pal = useAppTheme();
   return (
     <Box sx={{
@@ -485,7 +495,7 @@ function SectionHeader({ label, count }: { label: string; count?: number }) {
       }}>
         {label}
       </Typography>
-      {typeof count === 'number' && (
+      {count !== undefined && (
         <Typography sx={{ fontFamily: MONO, fontSize: 10, color: pal.ink4 }}>{count}</Typography>
       )}
     </Box>
@@ -531,7 +541,7 @@ function DisclosureLine({
 function StateLine({ children }: { children: React.ReactNode }) {
   const pal = useAppTheme();
   return (
-    <Typography sx={{ fontFamily: MONO, fontSize: 11, color: pal.ink4, px: 1.5, py: 1.25 }}>
+    <Typography sx={{ fontFamily: MONO, fontSize: 11, color: pal.ink4, px: 1.5, py: 1.25, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
       {children}
     </Typography>
   );
@@ -542,6 +552,8 @@ function StateLine({ children }: { children: React.ReactNode }) {
 export interface OpsConsoleProps {
   /** Canonical inbox alerts, owned and polled by the topnav. */
   alerts: Alert[];
+  /** D4 — the alert list was capped by the server: counts are minimums. */
+  alertsCapped?: boolean;
   /**
    * Deep-link resolver. Defaults to the canonical shared ALERT_ROUTE_MAP in
    * pages/alerts/alertDeepLink.ts — the console never defines routes of its
@@ -574,14 +586,6 @@ export interface OpsConsoleProps {
   firstContactSpotlight?: boolean;
   onDismissFirstContactSpotlight?: () => void;
   onChooseShopifyLocation?: () => void;
-  mapContinuationSpotlight?: boolean;
-  onDismissMapContinuationSpotlight?: () => void;
-  mapAnchorRef?: Ref<HTMLDivElement>;
-  mapContinuationRequest?: number;
-  mapCountSpotlight?: boolean;
-  onDismissMapCountSpotlight?: () => void;
-  countAnchorRef?: Ref<HTMLDivElement>;
-  mapCountRequest?: number;
 }
 
 /**
@@ -617,17 +621,10 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
   onClose,
   waitingItems,
   historyItems,
+  alertsCapped = false,
   firstEntrySetupRef,
   firstContactSpotlight = false,
   onDismissFirstContactSpotlight,
-  mapContinuationSpotlight = false,
-  onDismissMapContinuationSpotlight,
-  mapAnchorRef,
-  mapContinuationRequest = 0,
-  mapCountSpotlight = false,
-  onDismissMapCountSpotlight,
-  countAnchorRef,
-  mapCountRequest = 0,
   style,
 }, ref) {
   const pal = useAppTheme();
@@ -639,11 +636,6 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
   const [setupExpanded, setSetupExpanded] = useState(false);
   // GH-1165 — first-entry SETUP is expanded by default.
   const [firstEntrySetupExpanded, setFirstEntrySetupExpanded] = useState(true);
-  useEffect(() => {
-    if (mapContinuationRequest === 0 && mapCountRequest === 0) return;
-    setTab('OPEN');
-    setFirstEntrySetupExpanded(true);
-  }, [mapContinuationRequest, mapCountRequest]);
   // MI-D20 — Global Search moved to the persistent TopNav. The console keeps
   // only the canonical in-place inspection its HISTORY order action opens.
   const inspection = useEntityInspection();
@@ -674,9 +666,13 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
   // Actionable-only, in backend rank order — no client-side sorting anywhere.
   // OPS-UX-01 — counts waiting for review raise no alert; they follow the alerts.
   const countReviewRows = useCountReviewRows();
+  // D4-C — Problem Center is one notification, counted from its own queue.
+  const problemCases = useProblemCaseSummary();
+  const accountRows = useAccountObligationRows();
+  const work = useWorkObligationRows();
   const nowRows = useMemo(
-    () => [...buildNowRows(alerts, deepLink), ...countReviewRows],
-    [alerts, deepLink, countReviewRows],
+    () => [...accountRows, ...withProblemCenterSummary([...buildNowRows(alerts, deepLink), ...countReviewRows], problemCases), ...work.rows],
+    [alerts, deepLink, countReviewRows, problemCases, accountRows, work.rows],
   );
   // OPS-CONSOLE-WAITING-01 — canonical shop-wide WAITING feed. `waitingItems`
   // is override-only (tests); production always reads the live query result.
@@ -684,23 +680,35 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
   // WAITING section — no synthesized rows.
   const waitingQuery = useWaiting();
   const resolvedWaitingItems = waitingItems ?? waitingQuery.data?.items ?? [];
-  const waitingRows = useMemo(() => buildWaitingRows(resolvedWaitingItems), [resolvedWaitingItems]);
+  const waitingRows = useMemo(
+    () => [...buildWaitingRows(resolvedWaitingItems), ...buildRetryRows(alerts)],
+    [resolvedWaitingItems, alerts],
+  );
   const setupRows = useMemo(() => (setupDismissed ? [] : buildSetupRows(items)), [items, setupDismissed]);
   const firstEntryRows = useMemo(
     () => (firstEntry ? buildSetupRows(firstEntryItems ?? []) : []),
     [firstEntry, firstEntryItems],
   );
-  const firstEntryRemaining = firstEntryRows.filter((r) => r.status !== 'verified').length;
-  const historyRows = useMemo(() => buildHistoryRows(resolvedHistoryItems), [resolvedHistoryItems]);
+  const resolvedProblems = useResolvedProblemCount(open);
+  const historyRows = useMemo(
+    () => [...buildResolvedSummaryRows(resolvedProblems), ...buildHistoryRows(resolvedHistoryItems)],
+    [resolvedProblems, resolvedHistoryItems],
+  );
 
   // The cap is a rendering decision. The COUNT is always the full actionable
   // total, so a hidden row is never an uncounted row.
-  const nowVisibleRows = nowExpanded ? nowRows : nowRows.slice(0, NOW_VISIBLE_LIMIT);
-  const nowHiddenCount = nowRows.length - nowVisibleRows.length;
+  const nowGroups = useMemo(() => groupNowRows(nowRows, alertsCapped), [nowRows, alertsCapped]);
+  const nowVisibleGroups = nowExpanded ? nowGroups : nowGroups.slice(0, NOW_VISIBLE_LIMIT);
+  const nowHiddenCount = nowRows.length - nowVisibleGroups.reduce((n, g) => n + g.rows.length, 0);
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(new Set());
+  const toggleGroup = (key: string) => setOpenGroups((current) => {
+    const next = new Set(current);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  });
 
   const openSetupRows = setupRows.filter((r) => r.status !== 'verified');
   const doneSetupRows = setupRows.filter((r) => r.status === 'verified');
-  const allSetupComplete = setupRows.length > 0 && openSetupRows.length === 0;
 
   const goto = (route: string) => {
     // Hand the workspace to the destination immediately; the existing
@@ -1050,7 +1058,7 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
       {/* BODY */}
       {/* The single scroll container. minHeight:0 lets it actually shrink
           inside the flex column instead of pushing the footer out of view. */}
-      <Box data-testid="ops-console-body" sx={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto' }}>
+      <Box data-testid="ops-console-body" sx={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>
         {tab === 'OPEN' ? (
           <>
             {/* GH-1165 — FIRST-ENTRY: while opening reconciliation is
@@ -1058,7 +1066,7 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
                 setup (map → count) comes first and expanded. Once readiness
                 reports reconciled this block is gone and the mature NOW-first
                 composition below is unchanged. */}
-            {firstEntry && (
+            {firstEntry && firstEntryRows.some((r) => r.status !== 'verified') && (
               <Box ref={firstEntrySetupRef} data-testid="ops-first-entry-setup">
                 {/* xs only: transient first-contact coach, above SETUP. */}
                 {firstContactSpotlight && onDismissFirstContactSpotlight && (
@@ -1082,57 +1090,43 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
                   expanded={firstEntrySetupExpanded}
                   onToggle={() => setFirstEntrySetupExpanded((v) => !v)}
                 >
-                  SETUP · {firstEntryRemaining} remaining
+                  SETUP
                 </DisclosureLine>
                 {firstEntrySetupExpanded && firstEntryRows.map((row) => {
-                  const content = <OpsConsoleRow key={row.id} row={row} onNavigate={goto} onCommand={runCommand} pendingCommand={pendingCommand} />;
-                  const isMapRow = row.id === 'setup:first-entry-map';
-                  const isCountRow = row.id === 'setup:first-entry-count';
-
-                  if (!isMapRow && !isCountRow) return content;
-
-                  const anchorRef = isMapRow ? mapAnchorRef : countAnchorRef;
-                  const spotlight = isMapRow ? mapContinuationSpotlight : mapCountSpotlight;
-                  const onDismissSpotlight = isMapRow
-                    ? onDismissMapContinuationSpotlight
-                    : onDismissMapCountSpotlight;
-                  const spotlightCopy = isMapRow
-                    ? MAP_CONTINUATION_SPOTLIGHT
-                    : MAP_COUNT_SPOTLIGHT;
-                  const spotlightLabel = isMapRow
-                    ? 'Warehouse mapping guidance'
-                    : 'Opening stock count guidance';
-
-                  return (
-                    <Box key={row.id} ref={anchorRef}>
-                      {spotlight && onDismissSpotlight && (
-                        <Box
-                          role="region"
-                          aria-label={spotlightLabel}
-                          sx={{ display: OPS_SPOTLIGHT_MOBILE_DISPLAY, px: 1.5, pt: 1 }}
-                        >
-                          <SpotlightCoachMark
-                            title={spotlightCopy.title}
-                            body={spotlightCopy.body}
-                            isDismissed={false}
-                            onDismiss={onDismissSpotlight}
-                            direction="down"
-                          />
-                        </Box>
-                      )}
-                      {content}
-                    </Box>
-                  );
+                  const content = <OpsConsoleRow key={row.id} row={row} onNavigate={goto} onCommand={runCommand} pendingCommand={pendingCommand}
+                    setupCta={row === firstEntryRows.find((r) => r.status !== 'verified') ? undefined : 'none'} />;
+                  return content;
                 })}
               </Box>
             )}
 
             {/* NOW — actionable operational work, backend rank preserved. The
                 count is the full actionable total, not the rendered slice. */}
-            <SectionHeader label="NOW" count={nowRows.length} />
-            {nowRows.length === 0
-              ? <StateLine>No operational items require action.</StateLine>
-              : nowVisibleRows.map((row) => <OpsConsoleRow key={row.id} row={row} onNavigate={openNowRow} />)}
+            <SectionHeader label="TO DO" count={alertsCapped ? `at least ${nowRows.length}` : nowRows.length} />
+            {nowRows.length === 0 && !alertsCapped && work.unavailable.length === 0 && <StateLine>{work.pending ? 'Checking for work…' : 'Nothing needs your attention.'}</StateLine>}
+            {work.unavailable.map((source) => <StateLine key={source}>{`${source} could not be updated.`}</StateLine>)}
+            {nowVisibleGroups.map((group) => {
+              if (group.rows.length === 1) {
+                return <OpsConsoleRow key={group.key} row={group.rows[0]} onNavigate={openNowRow} onOrderEntity={openOrderEntity} />;
+              }
+              const expanded = openGroups.has(group.key);
+              return (
+                <Box key={group.key}>
+                  <DisclosureLine
+                    testId={`ops-group-${group.key}`}
+                    expanded={expanded}
+                    onToggle={() => toggleGroup(group.key)}
+                  >
+                    <Box component="span" aria-hidden sx={{ color: group.rows[0].tone === 'critical' ? 'var(--critical-ink)' : 'var(--warning-ink)', mr: 0.75 }}>
+                      {OPS_STATUS_GLYPH[group.rows[0].status]}
+                    </Box>
+                    {group.label}
+                  </DisclosureLine>
+                  {expanded && group.rows.map((row) => <OpsConsoleRow key={row.id} row={row} onNavigate={openNowRow} onOrderEntity={openOrderEntity} />)}
+                </Box>
+              );
+            })}
+            {alertsCapped && <StateLine>Showing the most urgent alerts only. There may be more.</StateLine>}
 
             {nowHiddenCount > 0 && (
               <DisclosureLine
@@ -1143,7 +1137,7 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
                 Show {nowHiddenCount} more
               </DisclosureLine>
             )}
-            {nowExpanded && nowRows.length > NOW_VISIBLE_LIMIT && (
+            {nowExpanded && nowGroups.length > NOW_VISIBLE_LIMIT && (
               <DisclosureLine
                 testId="ops-now-show-less"
                 expanded
@@ -1157,7 +1151,7 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
             {waitingRows.length > 0 && (
               <>
                 <SectionHeader label="WAITING" count={waitingRows.length} />
-                {waitingRows.map((row) => <OpsConsoleRow key={row.id} row={row} onNavigate={goto} />)}
+                {waitingRows.map((row) => <OpsConsoleRow key={row.id} row={row} onNavigate={goto} onOrderEntity={openOrderEntity} />)}
               </>
             )}
 
@@ -1177,28 +1171,6 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
                     <SectionHeader label="SETUP" />
                     <StateLine>Loading setup…</StateLine>
                   </>
-                ) : allSetupComplete ? (
-                  /* Every item done: one compact line instead of N completed
-                     rows. Purely presentational — no flag is written, and the
-                     rows are still derived from the same source truth. */
-                  <Box
-                    data-testid="ops-setup-complete"
-                    sx={{
-                      display: 'flex', alignItems: 'center', gap: 0.75,
-                      px: 1.5, py: 0.75,
-                      borderBottom: `0.5px solid ${pal.rule}`,
-                    }}
-                  >
-                    <Typography aria-hidden sx={{
-                      fontFamily: MONO, fontSize: 12, lineHeight: 1, width: 10,
-                      color: 'var(--confirm-ink)',
-                    }}>
-                      {OPS_STATUS_GLYPH.verified}
-                    </Typography>
-                    <Typography sx={{ fontFamily: MONO, fontSize: 11.5, color: pal.ink3 }}>
-                      Setup complete · {doneSetupRows.length}/{setupRows.length}
-                    </Typography>
-                  </Box>
                 ) : openSetupRows.length > 0 ? (
                   <>
                     <DisclosureLine
@@ -1249,7 +1221,7 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
             ) : historyQuery.isLoading ? (
               <StateLine>Loading history…</StateLine>
             ) : historyRows.length === 0 ? (
-              <StateLine>Nothing verified resolved yet.</StateLine>
+              <StateLine>Nothing resolved yet.</StateLine>
             ) : (
               historyRows.map((row) => (
                 <OpsConsoleRow key={row.id} row={row} onNavigate={goto} onOrderEntity={openOrderEntity} />
@@ -1376,8 +1348,8 @@ const OpsConsolePanelSurface = forwardRef<HTMLDivElement, OpsConsoleProps & { st
 
               {/* GH-1341 UX-12: printing is discoverable, never required. */}
               <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', lineHeight: 1.5 }}>
-                No labels? Type the location code instead. To print labels,
-                open the location in Floor Planning and choose Print location label.
+                No labels? Type the location’s address instead. To print them,
+                open Locations &amp; labels on the warehouse map.
               </Typography>
 
               <Box
@@ -1745,25 +1717,13 @@ const SPOTLIGHT_MIN_Y = 140;
 function OpsFirstContactSpotlight({
   anchor,
   onDismiss,
-  mapContinuation = false,
-  mapCount = false,
 }: {
   anchor: HTMLElement | null;
   onDismiss: () => void;
-  mapContinuation?: boolean;
-  mapCount?: boolean;
 }) {
   const [anchorY, setAnchorY] = useState(SPOTLIGHT_FALLBACK_Y);
-  const spotlightCopy = mapContinuation
-    ? MAP_CONTINUATION_SPOTLIGHT
-    : mapCount
-      ? MAP_COUNT_SPOTLIGHT
-      : OPS_FIRST_CONTACT_SPOTLIGHT;
-  const spotlightLabel = mapContinuation
-    ? 'Warehouse mapping guidance'
-    : mapCount
-      ? 'Opening stock count guidance'
-      : 'Ops Console introduction';
+  const spotlightCopy = OPS_FIRST_CONTACT_SPOTLIGHT;
+  const spotlightLabel = 'Ops Console introduction';
 
   useLayoutEffect(() => {
     if (!anchor) return undefined;
@@ -1791,13 +1751,7 @@ function OpsFirstContactSpotlight({
           the coach's own X does. */}
       <Box
         aria-hidden
-        data-testid={
-          mapContinuation
-            ? 'ops-map-continuation-dimmer'
-            : mapCount
-              ? 'ops-map-count-dimmer'
-              : 'ops-first-contact-dimmer'
-        }
+        data-testid="ops-first-contact-dimmer"
         sx={{
           display: OPS_SPOTLIGHT_DESKTOP_DISPLAY,
           position: 'fixed', top: 56, left: 0, right: 0, bottom: 0, zIndex: 1149,
@@ -1807,13 +1761,7 @@ function OpsFirstContactSpotlight({
       <Box
         role="region"
         aria-label={spotlightLabel}
-        data-testid={
-          mapContinuation
-            ? 'ops-map-continuation-spotlight'
-            : mapCount
-              ? 'ops-map-count-spotlight'
-              : 'ops-first-contact-spotlight'
-        }
+        data-testid="ops-first-contact-spotlight"
         sx={{
           display: OPS_SPOTLIGHT_DESKTOP_DISPLAY,
           position: 'fixed', zIndex: 1151,
@@ -1842,7 +1790,8 @@ export function OpsConsoleButton({
   alerts,
   deepLink = alertDeepLink,
   searchLocationsAllowed = false,
-}: Pick<OpsConsoleProps, 'alerts' | 'deepLink'> & {
+  alertsCapped = false,
+}: Pick<OpsConsoleProps, 'alerts' | 'deepLink' | 'alertsCapped'> & {
   /** MI-D27 — caller-resolved Floor Planning inspection access (TopNav). */
   searchLocationsAllowed?: boolean;
 }) {
@@ -1861,8 +1810,6 @@ export function OpsConsoleButton({
     items,
     firstEntry = false,
     firstEntryItems,
-    minimumMappingReady = null,
-    externalLocationMapped = null,
   } = useActivationChecklist();
   const { data: flags, isSuccess: flagsLoaded } = useChecklistDismissed();
   const setupDismissed = flags?.['checklist:completed'] === true;
@@ -1877,87 +1824,11 @@ export function OpsConsoleButton({
   const [spotlightActive, setSpotlightActive] = useState(false);
   const [setupAnchor, setSetupAnchor] = useState<HTMLDivElement | null>(null);
 
-  const [mapAnchor, setMapAnchor] = useState<HTMLDivElement | null>(null);
-  const [mapContinuationActive, setMapContinuationActive] = useState(false);
-  const [mapContinuationPending, setMapContinuationPending] = useState(false);
-  const [mapContinuationRequest, setMapContinuationRequest] = useState(0);
-
-  const [countAnchor, setCountAnchor] = useState<HTMLDivElement | null>(null);
-  const [mapCountActive, setMapCountActive] = useState(false);
-  const [mapCountPending, setMapCountPending] = useState(false);
-  const [mapCountRequest, setMapCountRequest] = useState(0);
-
   const [searchIntent, setSearchIntent] = useState(false);
   // C03 — Cmd/Ctrl+K toggles: a press while search is engaged closes it.
   const searchIntentRef = useRef(false);
   searchIntentRef.current = searchIntent;
   const [searchCloseRequest, setSearchCloseRequest] = useState(0);
-
-  const continuationConsumed = useRef<string | null>(null);
-  useEffect(() => {
-    const routeState = location.state as ShopifyLocationJourneyState | null;
-    if (location.pathname !== '/overview' ||
-        routeState?.onboardingContinuation !== SHOPIFY_LOCATION_CONTINUATION ||
-        externalLocationMapped !== true || continuationConsumed.current === location.key) return;
-
-    continuationConsumed.current = location.key;
-    const remainingState = { ...routeState };
-    delete remainingState.onboardingContinuation;
-    navigate(`${location.pathname}${location.search}${location.hash}`, {
-      replace: true,
-      state: Object.keys(remainingState).length ? remainingState : null,
-    });
-    setSearchFocusRequest(0);
-    setSearchIntent(false);
-    setMapContinuationActive(false);
-    setMapContinuationPending(firstEntry);
-    dispatch({ type: 'SET_OPS_CONSOLE', payload: true });
-  }, [location, externalLocationMapped, firstEntry, navigate, dispatch]);
-
-  // GH-1179: minimumMappingReady remains physical floor readiness only.
-  // Count readiness is the conjunction of both independently canonical facts.
-  const countReadiness =
-    minimumMappingReady === null || externalLocationMapped === null
-      ? null
-      : minimumMappingReady === true && externalLocationMapped === true;
-
-  const countReadinessPrevious = useRef<boolean | null>(null);
-  const handoffConsumed = useRef(false);
-  const authUser = useContext(AuthContext)?.user;
-  const handoffScope = `${authUser?.shop_id ?? ''}:${authUser?.id ?? ''}`;
-  const scopeRef = useRef(handoffScope);
-
-  useEffect(() => {
-    if (scopeRef.current !== handoffScope) {
-      scopeRef.current = handoffScope;
-      countReadinessPrevious.current = null;
-      handoffConsumed.current = false;
-      setMapCountPending(false);
-      setMapCountActive(false);
-      return;
-    }
-    // Unknown observations preserve the last explicit baseline, never false.
-    // The final handoff means Count is actually available, so both canonical
-    // prerequisites must now be true.
-    if (countReadiness === null) return;
-
-    if (!firstEntry) {
-      countReadinessPrevious.current = countReadiness;
-      setMapCountPending(false);
-      setMapCountActive(false);
-      return;
-    }
-
-    if (
-      countReadinessPrevious.current === false &&
-      countReadiness === true &&
-      !handoffConsumed.current
-    ) {
-      setMapCountPending(true);
-    }
-
-    countReadinessPrevious.current = countReadiness;
-  }, [countReadiness, firstEntry, handoffScope]);
 
   // GH-1165 — once-only first-entry auto-open. Eligible only on positive
   // evidence: canonical first-entry mode AND a loaded flag read that lacks the
@@ -1984,6 +1855,22 @@ export function OpsConsoleButton({
       .catch(() => undefined);
   }, []);
 
+  // D4 — a verified location save returns to Overview with the console closed.
+  // Consume the one-shot intent and the one-time intro so neither opens it.
+  useEffect(() => {
+    const routeState = location.state as ShopifyLocationJourneyState | null;
+    if (location.pathname !== '/overview' ||
+        routeState?.onboardingContinuation !== SHOPIFY_LOCATION_CONTINUATION) return;
+    claimIntro();
+    setSpotlightActive(false);
+    const remainingState = { ...routeState };
+    delete remainingState.onboardingContinuation;
+    navigate(`${location.pathname}${location.search}${location.hash}`, {
+      replace: true,
+      state: Object.keys(remainingState).length ? remainingState : null,
+    });
+  }, [location, navigate, claimIntro]);
+
   useEffect(() => {
     if (!autoOpenEligible || introClaimed.current) return undefined;
     setPulse(true);
@@ -1999,96 +1886,6 @@ export function OpsConsoleButton({
     return () => clearTimeout(timer);
   }, [autoOpenEligible, claimIntro, dispatch]);
 
-  const mapActionable = Boolean(firstEntryItems?.find(item => item.key === 'first-entry-map')?.action);
-  useEffect(() => {
-    if (!mapContinuationPending && !mapContinuationActive) return;
-
-    if (
-      !open ||
-      location.pathname !== '/overview' ||
-      !firstEntry ||
-      externalLocationMapped !== true
-    ) {
-      setMapContinuationPending(false);
-      setMapContinuationActive(false);
-      return;
-    }
-
-    // Unknown physical readiness never means Map is next.
-    if (minimumMappingReady === null) return;
-
-    // Canonical readiness wins. If mapping is already complete, Count owns next.
-    if (minimumMappingReady === true) {
-      setMapContinuationPending(false);
-      setMapContinuationActive(false);
-      return;
-    }
-
-    // The canonical first-entry projection must expose the Map navigation action.
-    if (!mapActionable) {
-      setMapContinuationActive(false);
-      return;
-    }
-
-    // An already-present Map cue remains stable until dismissed, searched away,
-    // navigation leaves the context, or canonical readiness advances.
-    if (mapContinuationActive) return;
-
-    // First-contact coaching and explicit search each get their own moment.
-    if (autoOpenEligible || spotlightActive || searchIntent) return;
-
-    setMapContinuationPending(false);
-    setSearchFocusRequest(0);
-    setMapContinuationRequest((n) => n + 1);
-    setMapContinuationActive(true);
-  }, [
-    mapContinuationPending,
-    mapContinuationActive,
-    open,
-    location.pathname,
-    firstEntry,
-    externalLocationMapped,
-    minimumMappingReady,
-    mapActionable,
-    autoOpenEligible,
-    spotlightActive,
-    searchIntent,
-  ]);
-
-  const countActionable = Boolean(firstEntryItems?.find(item => item.key === 'first-entry-count')?.action);
-  useEffect(() => {
-    if (!flagsLoaded) return;
-    if (flags?.[MAP_COUNT_SEEN_KEY] === true) {
-      handoffConsumed.current = true;
-      setMapCountPending(false);
-      return;
-    }
-    // GH-1341 UX-09: progress updates silently; the handoff waits for the
-    // merchant to open the console themselves and never reopens it.
-    if (!open || !mapCountPending || handoffConsumed.current || !firstEntry || minimumMappingReady !== true || !countActionable) return;
-    // First contact and explicit search intent always get their own moment.
-    if (
-      (!introSeen && !introClaimed.current) ||
-      spotlightActive ||
-      mapContinuationActive ||
-      mapContinuationPending ||
-      searchIntent
-    ) return;
-    handoffConsumed.current = true;
-    setMapCountPending(false);
-    setSearchFocusRequest(0);
-    setMapCountRequest(n => n + 1);
-    setMapCountActive(true);
-    axiosInstance.post(MAP_COUNT_SEEN_URL)
-      .then(() => queryClient.setQueryData<Record<string, boolean>>(
-        ONBOARDING_FLAGS_QUERY_KEY,
-        old => ({ ...(old ?? {}), [MAP_COUNT_SEEN_KEY]: true }),
-      ))
-      .catch(() => undefined); // Local consumption is not a claim of durable success.
-  }, [open, mapCountPending, flagsLoaded, flags, firstEntry, minimumMappingReady, countActionable,
-    introSeen, spotlightActive, mapContinuationActive, mapContinuationPending,
-    searchIntent, dispatch, queryClient]);
-
   // Opening the console by any explicit means while the intro is pending
   // consumes it, so it can never pop open again behind the merchant.
   const autoOpenEligibleRef = useRef(autoOpenEligible);
@@ -2101,21 +1898,17 @@ export function OpsConsoleButton({
     setSearchFocusRequest(0);
     setSpotlightActive(firstContact && !open);
 
-    setMapContinuationPending(false);
-    setMapContinuationActive(false);
-    setMapCountActive(false);
     setSearchIntent(false);
     dispatch({ type: 'SET_OPS_CONSOLE', payload: !open });
   };
+
 
   // Closed by any path (including other ConfigContext writers): the Spotlight
   // never survives into a later open.
   useEffect(() => {
     if (!open) {
       setSpotlightActive(false);
-      setMapContinuationActive(false);
-      setMapCountActive(false);
-      setSearchIntent(false);
+        setSearchIntent(false);
     }
   }, [open]);
 
@@ -2127,6 +1920,14 @@ export function OpsConsoleButton({
   const searchSuspended = useGlobalSearchSuspended();
   const searchSuspendedRef = useRef(searchSuspended);
   searchSuspendedRef.current = searchSuspended;
+
+  // P6-C C4: the same handler as the button. Focus inside the closing console returns to the button.
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  useShellShortcut('o', () => {
+    if (open && document.activeElement?.closest('[data-testid="ops-console"]')) triggerRef.current?.focus();
+    toggleFromTrigger();
+  }, searchSuspended);
+  const triggerTitle = useShortcutTitle('Ops Console', 'o');
   useEffect(() => {
     const mac = isMacPlatform();
     const onKeyDown = (event: KeyboardEvent) => {
@@ -2145,10 +1946,7 @@ export function OpsConsoleButton({
       if (autoOpenEligibleRef.current) claimIntro();
       // Search intent wins: no coaching layer in front of Global Search.
       setSpotlightActive(false);
-      setMapContinuationPending(false);
-      setMapContinuationActive(false);
-      setMapCountActive(false);
-      setSearchIntent(true);
+        setSearchIntent(true);
       setSearchFocusRequest((n) => n + 1);
     };
     window.addEventListener('keydown', onKeyDown);
@@ -2167,27 +1965,24 @@ export function OpsConsoleButton({
 
     // Search intent wins over transient coaching presentation.
     setSpotlightActive(false);
-    setMapContinuationPending(false);
-    setMapContinuationActive(false);
-    setMapCountActive(false);
   }, []);
 
   const countReviewRows = useCountReviewRows();
+  const problemCases = useProblemCaseSummary();
+  const accountRows = useAccountObligationRows();
+  const work = useWorkObligationRows();
   const badge = openAttentionCount([
-    ...buildNowRows(alerts, deepLink),
-    ...countReviewRows,
+    ...accountRows,
+    ...withProblemCenterSummary([...buildNowRows(alerts, deepLink), ...countReviewRows], problemCases),
+    ...work.rows,
     ...(firstEntry
       ? buildSetupRows(firstEntryItems ?? [])
       : setupDismissed ? [] : buildSetupRows(items)),
   ]);
   const hasAttention = badge > 0;
   const showSpotlight = spotlightActive && open && firstEntry;
-  const showMapContinuationSpotlight =
-    mapContinuationActive && open && firstEntry && minimumMappingReady === false;
   const chooseShopifyLocation = () => {
     setSpotlightActive(false);
-    setMapContinuationPending(false);
-    setMapContinuationActive(false);
     dispatch({ type: 'SET_OPS_CONSOLE', payload: false });
     navigate('/settings/warehouse?guide=shopify-location', {
       state: { backgroundLocation: location, onboardingJourney: SHOPIFY_LOCATION_JOURNEY },
@@ -2204,12 +1999,13 @@ export function OpsConsoleButton({
         onIntentChange={handleSearchIntentChange}
       />
       <GlobalFreeScanButton />
-      <Tooltip title={open ? '' : 'Ops Console'}>
+      <Tooltip title={open ? '' : triggerTitle}>
         <IconButton
+          ref={triggerRef}
           size="small"
           disableRipple
           onClick={toggleFromTrigger}
-          aria-label={`Ops Console — ${badge} open`}
+          aria-label={`Ops Console — ${alertsCapped ? 'at least ' : ''}${badge} open`}
           aria-expanded={open}
           data-state={open ? 'open' : 'closed'}
           data-pulse={pulse ? 'true' : undefined}
@@ -2267,35 +2063,15 @@ export function OpsConsoleButton({
         <OpsFirstContactSpotlight anchor={setupAnchor} onDismiss={() => setSpotlightActive(false)} />
       )}
 
-      {showMapContinuationSpotlight && (
-        <OpsFirstContactSpotlight
-          mapContinuation
-          anchor={mapAnchor}
-          onDismiss={() => setMapContinuationActive(false)}
-        />
-      )}
-
-      {mapCountActive && open && firstEntry && (
-        <OpsFirstContactSpotlight mapCount anchor={countAnchor} onDismiss={() => setMapCountActive(false)} />
-      )}
       <OpsConsolePanel
         alerts={alerts}
+        alertsCapped={alertsCapped}
         deepLink={deepLink}
         open={open}
         onClose={() => {
           setSpotlightActive(false);
-          setMapContinuationPending(false);
-          setMapContinuationActive(false);
           dispatch({ type: 'SET_OPS_CONSOLE', payload: false });
         }}
-        mapContinuationSpotlight={showMapContinuationSpotlight}
-        onDismissMapContinuationSpotlight={() => setMapContinuationActive(false)}
-        mapAnchorRef={setMapAnchor}
-        mapContinuationRequest={mapContinuationRequest}
-        mapCountSpotlight={mapCountActive && open && firstEntry}
-        onDismissMapCountSpotlight={() => setMapCountActive(false)}
-        countAnchorRef={setCountAnchor}
-        mapCountRequest={mapCountRequest}
         firstEntrySetupRef={setSetupAnchor}
         firstContactSpotlight={showSpotlight}
         onDismissFirstContactSpotlight={() => setSpotlightActive(false)}

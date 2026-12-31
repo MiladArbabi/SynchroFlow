@@ -161,14 +161,12 @@ describe('10.10 to 10.14: the inspector speaks plainly', () => {
     select('PICK-09');
     expect(inspector()).not.toHaveTextContent(/ROOT/);
   });
-  it('10.15: an active location has a green mark, an inactive one a hollow mark, and both keep their word', () => {
+  // CA-12 supersedes the hollow mark: an inactive location cannot be selected on the plan.
+  it('10.15: an active location has a green mark and keeps its word', () => {
     const mark = () => screen.getByTestId('zone-lifecycle-row').querySelector('.MuiBox-root')!;
-    open([rack, zone('PICK-02', { position_x: 5, active: false })], 'PICK-01');
+    open([rack], 'PICK-01');
     expect(within(inspector()).getByText('Active')).toBeInTheDocument();
     expect(styleOf(mark(), 'background-color')).toBe('var(--good-ink)');
-    select('PICK-02');
-    expect(within(inspector()).getByText('Inactive')).toBeInTheDocument();
-    expect(styleOf(mark(), 'background-color')).toBe('transparent');
   });
   it('10.2: its text is at least 11 px', () => {
     open([aisle, rack], 'PICK-01');

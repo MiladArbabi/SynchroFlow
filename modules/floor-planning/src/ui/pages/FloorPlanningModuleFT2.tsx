@@ -2,18 +2,13 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
 import {
-  aggregateRackStock,
   formatLocationAddress,
-  isAddressScannable,
-  locationScanIdentity,
   classifyProductMatches,
   mapSearchLocationCodes,
   describeProductMatches,
   normalizeProductQuery,
   productSuggestions,
   describeDataRefresh,
-  productDisplayName,
-  variantMatchesProductQuery,
 } from '@lasyncro/shared';
 import { floorPlanningHoverPulses } from './floorPlanningStockPulses.js';
 import {
@@ -21,14 +16,10 @@ import {
   Typography,
   Alert,
   Button,
-  Divider,
   IconButton,
-  Menu,
-  MenuItem,
-  Checkbox,
-  ListItemText,
 } from '@mui/material';
-import { ArrowLeft, Check, ChevronDown, ListFilter, Pencil, Printer, ScrollText, X } from 'lucide-react';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import { Check, Pencil, Printer, X } from 'lucide-react';
 import { ModuleErrorBoundary, ModuleLoadingSkeleton, ProductSearchField } from '@lasyncro/shared/ui';
 import type {
   WarehouseLocation,
@@ -37,16 +28,17 @@ import type {
   BinLogResponse,
   BinStats,
   WarehouseLocationType,
-  WarehouseZone,
-  LocationType
+  WarehouseZone
 } from '@lasyncro/shared/ui';
-import { PrintPreviewPanel } from '../components/PrintPreviewPanel.js';
-import type { LabelFormat, PrintableLabel, PrintSubmitResult } from '../components/PrintPreviewPanel.js';
+import type { PrintSubmitResult } from '../components/PrintPreviewPanel.js';
 import { BinLogDrawer } from '../components/BinLogDrawer.js';
-// FP-01: shared zone_type colour map, single source of truth with Canvas.
-import { ZONE_COLORS, ZONE_STROKE } from '../components/CanvasEditor.js';
+import { LocationRail, areaStock } from '../components/LocationInspector.js';
+import type { MapLocationWork } from '../components/LocationInspector.js';
+import { LocationsWorkspace } from '../components/LocationsWorkspace.js';
+import { ALL_ZONE_TYPES, MapFilterMenu, stockFocusCodes, zoneFilteredCodes } from '../components/MapFilterMenu.js';
 import { CanvasEditor } from '../components/CanvasEditor.js';
 import { IsometricCanvas } from '../components/IsometricCanvas.js';
+import { CARD_RADIUS, PAGE_FRAME, PAGE_TITLE } from '@lasyncro/shared/ui/pageFrame';
 
 /**
  * FLOOR PLANNING MODULE — FT2 SURFACE
@@ -119,8 +111,6 @@ export type FloorPlanningPageProps = {
   /** MAP-01 — what is recorded at each location, what it needs, and the work behind it. The page owns the sources. */
   stockByLocation?: Readonly<Record<string, MapStockState>>;
   workStateByLocation?: Readonly<Record<string, MapWorkState>>;
-  /** Locations whose work has just arisen. */
-  newWorkCodes?: ReadonlySet<string>;
   workByLocation?: Readonly<Record<string, MapLocationWork>>;
   mapLegend?: readonly MapLegendItem[];
   onOpenWork?: (to: string) => void;
@@ -143,10 +133,12 @@ export type FloorPlanningPageProps = {
   allowRackLevelAssignment?: boolean;
   onCreateZone?: (payload: { location_code: string; type: WarehouseLocationType; parent_location_code?: string; zone_type?: string; barcode?: string; rack_level?: number }) => Promise<void>;
   onDeleteZone?: (locationCode: string) => Promise<void>;
-  onDeleteZones?: (locationCodes: string[]) => Promise<{
+  onDeleteZones?: (locationCodes: string[], moveChildrenTo?: string) => Promise<{
     success: true;
     deleted: number;
   }>;
+  /** Several locations at once, all or none (Core and above). */
+  onSetZonesActive?: (locationCodes: string[], active: boolean) => Promise<void>;
   onDuplicateZones?: (payload: {
     location_codes: string[];
     offset?: { x: number; y: number };
@@ -172,10 +164,13 @@ export type FloorPlanningPageProps = {
   // it never opens a browser tab itself.
   /** MI-D24 — server label-format compatibility for the selected location labels. */
   onCheckLabelFormats?: (locationCodes: string[]) => Promise<Record<string, string[]>>;
+  /** One label on its own format, with the outcome shown in the window. */
+  onPrintLabel?: (locationCode: string) => Promise<PrintSubmitResult>;
   onBatchPrintBarcodes?: (locationCodes: string[], formatId: string) => Promise<PrintSubmitResult>;
   /** Controlled workspace mode — the gate page syncs it to the URL. */
   mode?: FloorPlanningMode;
-  onModeChange?: (mode: FloorPlanningMode) => void;
+  /** Leaving the editor with one location selected also names it. */
+  onModeChange?: (mode: FloorPlanningMode, selectedCode?: string) => void;
   /** Caller-decided (shared Ops Console): withdraws the location rail content
    *  while the spatial workspace stays mounted and stable. */
   suppressLocationRail?: boolean;
@@ -188,39 +183,27 @@ export type FloorPlanningPageProps = {
     rack_levels?: number | null;
     zone_type?: string | null;
     dock_face?: 'north' | 'south' | 'east' | 'west' | 'none' | null;
+    access_front_m?: number | null;
+    access_rear_m?: number | null;
     // Location lifecycle — already accepted by useUpdateZone's UpdateZonePayload.
     active?: boolean;
+    /** Another operational parent: it changes the address. */
+    parent_location_code?: string;
   }) => Promise<void>;
   onUpdateZonePositions?: (positions: Array<{
     location_code: string;
     position_x: number;
     position_y: number;
   }>) => Promise<void>;
+  /** MAP-05 S3: what racks and stations move with on the plan. It never changes their identity. */
+  onUpdateLayoutGroup?: (locationCodes: string[], state: 'inherited' | 'grouped' | 'independent', aisleCode?: string) => Promise<void>;
 };
 
-const TYPE_LABELS: Record<LocationType, string> = {
-  warehouse: 'Warehouse',
-  lane:      'Aisle',
-  shelf:     'Shelf',
-  bin:       'Bin',
-};
-
-// SHOP-REV-01m cycle 2: moved out of PrintPreviewPanel so callers supply
-// their own list. Must match SHEET_FORMATS in warehouseLabelPdf.service.ts.
-const LOCATION_LABEL_FORMATS: LabelFormat[] = [
-  { id: 'avery-5160', label: 'Avery 5160 · 24/sheet',  labelsPerSheet: 24, columns: 3, labelWidthMm: 66,  labelHeightMm: 25,  paperSize: 'A4'  },
-  { id: 'avery-5163', label: 'Avery 5163 · 10/sheet · large', labelsPerSheet: 10, columns: 2, labelWidthMm: 101, labelHeightMm: 51,  paperSize: 'A4'  },
-  { id: 'zebra-4x6',  label: 'Zebra 4×6 thermal',      labelsPerSheet: 1,  columns: 1, labelWidthMm: 101, labelHeightMm: 152, paperSize: '4x6' },
-  { id: 'dymo-1x2',   label: 'Dymo 1×2.125',           labelsPerSheet: 1,  columns: 1, labelWidthMm: 25,  labelHeightMm: 54,  paperSize: '1x2' },
-];
-
+export type { MapLocationWork } from '../components/LocationInspector.js';
 /** The map's own vocabulary, as the shared map declares it. */
 type MapStockState = 'stocked' | 'empty' | 'below';
 type MapWorkState = 'action' | 'progress' | 'attention';
 type MapLegendItem = { mark: MapWorkState | MapStockState | 'unknown'; label: string };
-/** Work at one location: what it is, and the existing screen that does it. */
-export type MapLocationWork = { state: MapWorkState; label: string; action?: { label: string; to: string } };
-
 type OverlayId = 'stock' | 'stockout' | 'empty' | 'none';
 const OVERLAYS: { id: OverlayId; label: string; hint: string }[] = [
   { id: 'stock',     label: 'Stock levels',    hint: 'Where stock is recorded, not how much.' },
@@ -229,363 +212,25 @@ const OVERLAYS: { id: OverlayId; label: string; hint: string }[] = [
   { id: 'none',      label: 'Layout',         hint: 'Just the layout.' },
 ];
 
-const ZONE_FILTERS = [
-  { type: 'pick',       label: 'Pick zone'    },
-  { type: 'pack',       label: 'Pack zone'    },
-  { type: 'receive',    label: 'Receiving'    },
-  { type: 'ship',       label: 'Shipping'     },
-  { type: 'returns',    label: 'Returns'      },
-  { type: 'problem',    label: 'Problem Bin'  },
-  { type: 'quarantine', label: 'Quarantine'   },
-  { type: 'kitting',    label: 'Materials'    },
-  { type: 'storage',    label: 'Storage'      },
-] as const;
-const ALL_ZONE_TYPES: string[] = ZONE_FILTERS.map((z) => z.type);
-
 // Restrained surface treatment shared by the spatial frame and the rail.
 const FRAME_SX = {
   bgcolor: 'var(--surface)',
   border: '0.5px solid var(--rule-2)',
-  borderRadius: '10px',
+  borderRadius: CARD_RADIUS,
   minWidth: 0,
-  minHeight: 0,
+  minHeight: { lg: 0 },
   overflow: 'hidden',
 } as const;
 
-const EYEBROW_SX = { fontSize: 11, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)' } as const;
-
-function relativeAge(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  const h = Math.floor(diff / 3600000);
-  const d = Math.floor(diff / 86400000);
-  return h < 24 ? `${h}h ago` : `${d}d ago`;
-}
-
-function FactGrid({ facts }: { facts: { k: string; v: string }[] }) {
-  return (
-    <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5px', bgcolor: 'var(--rule)', border: '0.5px solid var(--rule)', borderRadius: '8px', overflow: 'hidden', flexShrink: 0 }}>
-      {facts.map(({ k, v }) => (
-        <Box key={k} sx={{ bgcolor: 'var(--surface)', px: 1.5, py: 1.25, display: 'flex', flexDirection: 'column', gap: 0.375 }}>
-          <Typography sx={{ fontSize: 11, color: 'var(--ink-3)' }}>{k}</Typography>
-          <Typography sx={{ fontSize: 16, fontWeight: 600, color: 'var(--ink)', fontVariantNumeric: 'tabular-nums' }}>{v}</Typography>
-        </Box>
-      ))}
-    </Box>
-  );
-}
-
-/**
- * Selected-location inspection rail. Facts are the ones current data supports:
- * structure from warehouse_locations, on-hand + contents from the occupancy
- * projection, pick stats from pick_scan_log. No capacity estimate is shown —
- * there is no capacity field to derive one from.
- */
-function LocationRail({
-  zone,
-  code,
-  address,
-  rootCode,
-  occupancy,
-  inside,
-  binStats,
-  workloadIndicators = true,
-  onClear,
-  onPrintBarcode,
-  onOpenLog,
-  productQuery = null,
-  onInspectProduct,
-  productThumbnails,
-  work,
-  onOpenWork,
-}: {
-  work?: MapLocationWork;
-  onOpenWork?: (to: string) => void;
-  zone: WarehouseZone | undefined;
-  code: string;
-  /** MI-D08 — normalised product search; filters Contents to matching items. */
-  productQuery?: string | null;
-  onInspectProduct?: (variantId: string) => void;
-  productThumbnails?: Readonly<Record<string, string | null | undefined>>;
-  /** MI-D23 — full hierarchical address from the shared formatter. */
-  address: string;
-  rootCode: string | undefined;
-  occupancy: LocationStockDetail | undefined;
-  /** An aisle or area: what is recorded in the locations inside it. */
-  inside?: { onHand: number | null; available: number | null; reserved: number | null; unknown: number; locations: { code: string; onHand: number | null }[]; variants: LocationStockDetail['variants'] };
-  binStats: BinStats | undefined;
-  workloadIndicators?: boolean;
-  onClear: () => void;
-  onPrintBarcode?: (locationCode: string) => Promise<Blob>;
-  onOpenLog?: () => void;
-}) {
-  const [printing, setPrinting] = useState(false);
-  // MI-D08 — the persistent selection is searchable: Contents follow the map's
-  // product search, with an explicit way back to every item.
-  const [showAllContents, setShowAllContents] = useState(false);
-  useEffect(() => { setShowAllContents(false); }, [productQuery, code]);
-  const allContents = inside?.variants ?? occupancy?.variants ?? [];
-  const matchingContents = productQuery
-    ? allContents.filter((v) => variantMatchesProductQuery(v, productQuery))
-    : allContents;
-  const contentsFiltered = productQuery != null && matchingContents.length > 0
-    && matchingContents.length < allContents.length && !showAllContents;
-  const shownContents = contentsFiltered ? matchingContents : allContents;
-  const [printError, setPrintError] = useState<string | null>(null);
-  const stats = binStats?.location_code === code ? binStats : undefined;
-  const units = occupancy?.on_hand_quantity;
-
-  // Single-location print — same path as the editor inspector
-  // (usePrintBarcode owns QZ dispatch / browser fallback).
-  async function handlePrint() {
-    if (!onPrintBarcode || printing) return;
-    setPrinting(true);
-    setPrintError(null);
-    try {
-      await onPrintBarcode(code);
-    } catch (err) {
-      // MI-D24 — the server refuses a label that cannot carry the full address.
-      const status = (err as { response?: { status?: number } })?.response?.status;
-      setPrintError(status === 422
-        ? 'This address does not fit the single label. Print it from Labels and choose a format that fits.'
-        : 'Could not prepare the label. Please try again.');
-    } finally {
-      setPrinting(false);
-    }
-  }
-
-  const facts = inside ? [
-    { k: 'On hand', v: inside.onHand == null ? 'Unknown' : `${inside.onHand} unit${inside.onHand === 1 ? '' : 's'}` },
-    { k: 'Available', v: inside.available == null ? 'Unknown' : String(inside.available) },
-    { k: 'Reserved', v: inside.reserved == null ? 'Unknown' : String(inside.reserved) },
-    { k: 'Locations', v: inside.locations.length ? `${inside.locations.length}${inside.unknown ? ` · ${inside.unknown} unknown` : ''}` : 'None assigned' },
-  ] : [
-    { k: 'On hand', v: units == null ? 'Unavailable' : `${units} unit${units === 1 ? '' : 's'}` },
-    { k: 'Available', v: occupancy == null ? 'Unavailable' : String(occupancy.available_quantity) },
-    { k: 'Reserved', v: occupancy == null ? 'Unavailable' : String(occupancy.reserved_quantity) },
-    ...(workloadIndicators ? [
-    { k: 'Picks · 7d', v: stats ? String(stats.picks_7d) : '—' },
-    { k: 'Last pick', v: stats?.last_pick_at ? relativeAge(stats.last_pick_at) : '—' },
-    { k: 'Reorder in', v: stats && stats.reorder_in_days !== null ? `${stats.reorder_in_days}d` : '—' },
-    ] : []),
-  ];
-  const zoneType = zone?.zone_type ?? null;
-  // MI-D24/D25 — show the scannable identity separately whenever the display
-  // address is not itself one of this location's identities.
-  const scanIdentity = locationScanIdentity({ location_code: code, barcode: zone?.barcode ?? null });
-  const addressScannable = isAddressScannable(address, { location_code: code, barcode: zone?.barcode ?? null });
-
-  return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-      <Box sx={{ p: '18px 18px 0', display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minHeight: 0, overflowY: 'auto' }}>
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, flexShrink: 0 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-            <Typography sx={{ fontSize: 11.5, color: 'var(--ink-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {rootCode || 'Warehouse'}
-            </Typography>
-            <IconButton size="small" aria-label="Clear selection" onClick={onClear} sx={{ width: 24, height: 24, color: 'var(--ink-3)' }}>
-              <X size={14} />
-            </IconButton>
-          </Box>
-          <Typography data-testid="location-rail-address" sx={{ fontSize: 21, fontWeight: 600, letterSpacing: '-0.015em', lineHeight: 1.15, color: 'var(--ink)', wordBreak: 'break-all' }}>
-            {address}
-          </Typography>
-          {!addressScannable && (
-            <Typography data-testid="location-rail-scan-identity" sx={{ fontSize: 11.5, color: 'var(--ink-3)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', wordBreak: 'break-all' }}>
-              Scan {scanIdentity}
-            </Typography>
-          )}
-          <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
-            {zone && (
-              <Box component="span" sx={{ height: 22, display: 'inline-flex', alignItems: 'center', px: 1, borderRadius: '6px', border: '0.5px solid var(--rule-2)', fontSize: 11.5, color: 'var(--ink-2)' }}>
-                {TYPE_LABELS[zone.type] ?? zone.type}
-              </Box>
-            )}
-            {zoneType && (
-              <Box component="span" sx={{ height: 22, display: 'inline-flex', alignItems: 'center', gap: 0.75, px: 1, borderRadius: '6px', bgcolor: 'var(--bg-2)', fontSize: 11.5, fontWeight: 500, color: 'var(--ink)', textTransform: 'capitalize' }}>
-                <Box component="span" sx={{ width: 7, height: 7, borderRadius: '2px', bgcolor: ZONE_COLORS[zoneType] ?? 'var(--ink-4)', border: `1px solid ${ZONE_STROKE[zoneType] ?? 'var(--ink-4)'}` }} />
-                {zoneType}
-              </Box>
-            )}
-            {zone && !zone.active && (
-              <Box component="span" sx={{ height: 22, display: 'inline-flex', alignItems: 'center', px: 1, borderRadius: '6px', border: '0.5px solid var(--rule-2)', fontSize: 11.5, color: 'var(--ink-4)' }}>
-                Inactive
-              </Box>
-            )}
-          </Box>
-        </Box>
-
-        {work && (
-          <Box role="group" aria-label="Work at this location" sx={{ flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
-            <Typography sx={{ fontSize: 12.5, fontWeight: 500, color: work.state === 'attention' ? 'var(--critical-ink)' : 'var(--ink)' }}>{work.label}</Typography>
-            {work.action && onOpenWork && (
-              <Button size="small" onClick={() => onOpenWork(work.action!.to)} sx={{ minWidth: 0, p: 0, fontSize: 12.5, fontWeight: 600, textTransform: 'none', color: 'var(--accent-text)' }}>{work.action.label}</Button>
-            )}
-          </Box>
-        )}
-
-        <FactGrid facts={facts} />
-
-        {inside && inside.locations.length > 0 && (
-          <Box sx={{ flexShrink: 0 }}>
-            <Typography sx={{ ...EYEBROW_SX, mb: 1 }}>Locations inside</Typography>
-            <Box component="ul" aria-label="Locations inside" sx={{ m: 0, p: 0, listStyle: 'none' }}>
-              {inside.locations.map((l) => (
-                <Box component="li" key={l.code} sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, py: 0.75, borderBottom: '0.5px solid var(--rule)' }}>
-                  <Typography component="span" sx={{ fontSize: 12.5, color: 'var(--ink)', minWidth: 0, overflowWrap: 'anywhere' }}>{l.code}</Typography>
-                  <Typography component="span" sx={{ fontSize: 12.5, flexShrink: 0, fontVariantNumeric: 'tabular-nums', color: l.onHand == null ? 'var(--ink-3)' : l.onHand < 0 ? 'var(--critical-ink)' : 'var(--ink-2)' }}>{l.onHand ?? 'Unknown'}</Typography>
-                </Box>
-              ))}
-            </Box>
-          </Box>
-        )}
-
-        {(!inside || allContents.length > 0) && <Box sx={{ flexShrink: 0 }}>
-          <Typography sx={{ ...EYEBROW_SX, mb: 1 }}>Contents</Typography>
-          {productQuery != null && allContents.length > 0 && (
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 0.5 }}>
-              <Typography sx={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
-                {matchingContents.length === 0
-                  ? 'No items here match the product search'
-                  : `${matchingContents.length} of ${allContents.length} items match`}
-              </Typography>
-              {matchingContents.length > 0 && matchingContents.length < allContents.length && (
-                <Button size="small" onClick={() => setShowAllContents((v) => !v)}
-                  aria-label={showAllContents ? 'Show matching items' : 'Show all items'}
-                  sx={{ minWidth: 0, p: '0 4px', fontSize: 11.5, textTransform: 'none' }}>
-                  {showAllContents ? 'Show matches' : 'Show all'}
-                </Button>
-              )}
-            </Box>
-          )}
-          {shownContents.length ? (
-            <Box component="ul" aria-label="Contents" sx={{ m: 0, p: 0, listStyle: 'none' }}>
-            {shownContents.map((v) => {
-              // UX-C14 — one anchored match list: thumbnail where available,
-              // product, variant/SKU and the local quantity; an exact variant
-              // opens the canonical product inspection (UX-C15).
-              const thumb = productThumbnails?.[v.lasyncro_variant_id];
-              const body = (<>
-                <Box sx={{ width: 32, height: 32, flexShrink: 0, borderRadius: '6px', overflow: 'hidden', bgcolor: 'var(--bg-2)', border: '0.5px solid var(--rule)' }}>
-                  {thumb && <Box component="img" src={thumb} alt="" sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />}
-                </Box>
-                <Box sx={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-                  {/* MI-D09 — product · variant name; the actual SKU, labelled. */}
-                  <Typography sx={{ fontSize: 12.5, fontWeight: 500, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {productDisplayName(v)}
-                  </Typography>
-                  {v.sku && <Typography sx={{ fontSize: 11, color: 'var(--ink-3)' }}>{`SKU ${v.sku}`}</Typography>}
-                </Box>
-                <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
-                  <Typography sx={{ fontSize: 13, fontWeight: 600, color: v.on_hand_quantity < 0 ? 'var(--critical-ink)' : 'var(--ink-2)', fontVariantNumeric: 'tabular-nums' }}>{v.on_hand_quantity}</Typography>
-                  {v.reserved_quantity > 0 && (
-                    <Typography sx={{ fontSize: 11, color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>{`${v.reserved_quantity} reserved`}</Typography>
-                  )}
-                </Box>
-              </>);
-              const rowSx = { display: 'flex', alignItems: 'center', gap: 1, py: 0.75, width: '100%' } as const;
-              return (
-                <Box component="li" key={v.lasyncro_variant_id} sx={{ borderBottom: '0.5px solid var(--rule)' }}>
-                  {onInspectProduct ? (
-                    <Box component="button" type="button" onClick={() => onInspectProduct(v.lasyncro_variant_id)}
-                      sx={{ ...rowSx, font: 'inherit', color: 'inherit', bgcolor: 'transparent', border: 'none', px: 0, cursor: 'pointer', borderRadius: '6px',
-                        '&:hover': { bgcolor: 'var(--bg-2)' }, '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '1px' } }}>
-                      {body}
-                    </Box>
-                  ) : <Box sx={rowSx}>{body}</Box>}
-                </Box>
-              );
-            })}
-            </Box>
-          ) : (
-            <Typography sx={{ fontSize: 12.5, color: 'var(--ink-3)' }}>{occupancy == null ? 'Occupancy information is unavailable.' : units != null && units < 0 ? 'Negative inventory is recorded here.' : 'Nothing stored here right now.'}</Typography>
-          )}
-        </Box>}
-
-        <Typography sx={{ fontSize: 11.5, color: 'var(--ink-3)', flexShrink: 0, pb: 0.5 }}>
-          Label last printed: {zone?.last_printed_at
-            ? new Date(zone.last_printed_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-            : 'never'}
-        </Typography>
-      </Box>
-
-      <Box sx={{ p: '14px 18px 18px', display: 'flex', flexDirection: 'column', gap: 1, flexShrink: 0 }}>
-        {printError && (
-          <Typography sx={{ fontSize: 11.5, color: 'var(--critical-ink)' }}>{printError}</Typography>
-        )}
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, '& > button': { flex: '1 0 auto' } }}>
-          <Button
-            variant="outlined"
-            size="small"
-            startIcon={<Printer size={14} />}
-            disabled={!onPrintBarcode || printing}
-            onClick={() => void handlePrint()}
-            sx={{ height: 34, textTransform: 'none', fontSize: 12.5, fontWeight: 500, color: 'var(--ink)', borderColor: 'var(--rule-2)', borderRadius: '7px', whiteSpace: 'nowrap' }}
-          >
-            {printing ? 'Printing…' : 'Print location label'}
-          </Button>
-          {onOpenLog && <Button
-            variant="contained"
-            size="small"
-            disableElevation
-            startIcon={<ScrollText size={14} />}
-            onClick={onOpenLog}
-            sx={{ height: 34, textTransform: 'none', fontSize: 12.5, fontWeight: 600, bgcolor: 'var(--ink)', color: 'var(--bg)', borderRadius: '7px', whiteSpace: 'nowrap', '&:hover': { bgcolor: 'var(--ink)', opacity: 0.88 } }}
-          >
-            See logs
-          </Button>}
-        </Box>
-      </Box>
-    </Box>
-  );
-}
-
-/** No selection: floor orientation + batch location-label printing. */
-function FloorRail({
-  rootCode,
-  facts,
-  labels,
-  onBatchPrintBarcodes,
-  onCheckLabelFormats,
-}: {
+/** No selection: floor orientation and the way to every location and its label. */
+function FloorRail({ rootCode, facts, onOpenLocations }: {
   rootCode: string | undefined;
   facts: { k: string; v: string }[];
-  labels: PrintableLabel[];
-  onBatchPrintBarcodes?: (locationCodes: string[], formatId: string) => Promise<PrintSubmitResult>;
-  onCheckLabelFormats?: (locationCodes: string[]) => Promise<Record<string, string[]>>;
+  onOpenLocations: () => void;
 }) {
-  const [labelsOpen, setLabelsOpen] = useState(false);
-
-  if (labelsOpen) {
-    return (
-      <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-        <Box sx={{ p: '14px 18px 12px', display: 'flex', flexDirection: 'column', gap: 1, borderBottom: '0.5px solid var(--rule)' }}>
-          <Button
-            size="small"
-            startIcon={<ArrowLeft size={14} />}
-            onClick={() => setLabelsOpen(false)}
-            sx={{ alignSelf: 'flex-start', textTransform: 'none', fontSize: 12, color: 'var(--ink-3)', px: 0.75, minWidth: 0 }}
-          >
-            Floor
-          </Button>
-          <Typography sx={{ fontSize: 15, fontWeight: 600, color: 'var(--ink)' }}>Location labels</Typography>
-        </Box>
-        <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: '14px 18px 18px' }}>
-          <PrintPreviewPanel
-            items={labels}
-            formats={LOCATION_LABEL_FORMATS}
-            defaultFormatId="avery-5160"
-            emptyMessage="No active locations"
-            onBatchPrint={onBatchPrintBarcodes}
-            onCheckFormats={onCheckLabelFormats}
-          />
-        </Box>
-      </Box>
-    );
-  }
-
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-      <Box sx={{ p: 2.25, display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minHeight: 0, overflowY: 'auto' }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: { lg: '100%' }, minHeight: 0 }}>
+      <Box sx={{ p: 2.25, display: 'flex', flexDirection: 'column', gap: 2, flex: { lg: 1 }, minHeight: { lg: 0 }, overflowY: { lg: 'auto' } }}>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
           <Typography sx={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Warehouse</Typography>
           <Typography sx={{ fontSize: 17, fontWeight: 600, color: 'var(--ink-2)' }}>{rootCode ?? 'Floor 1'}</Typography>
@@ -608,11 +253,10 @@ function FloorRail({
           variant="outlined"
           size="small"
           startIcon={<Printer size={14} />}
-          disabled={labels.length === 0}
-          onClick={() => setLabelsOpen(true)}
+          onClick={onOpenLocations}
           sx={{ minHeight: 34, height: 'auto', py: 0.75, textTransform: 'none', fontSize: 12.5, fontWeight: 500, color: 'var(--ink)', borderColor: 'var(--rule-2)', borderRadius: '7px', whiteSpace: 'normal', overflowWrap: 'anywhere', flexShrink: 0 }}
         >
-          Labels for {labels.length} location{labels.length === 1 ? '' : 's'}
+          Locations & labels
         </Button>
       </Box>
     </Box>
@@ -631,7 +275,7 @@ function WorkspaceHeader({ title, badge, subline, actions, compact = false }: {
     <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, minHeight: compact ? 44 : 62, px: compact ? 1.5 : 0, flexShrink: 0, minWidth: 0 }}>
       <Box sx={{ display: 'flex', ...(compact ? { alignItems: 'center', gap: 1.5 } : { flexDirection: 'column', gap: 0.375 }), minWidth: 0 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
-          <Typography component="h1" sx={{ fontSize: compact ? 15 : 19, fontWeight: 600, letterSpacing: '-0.015em', lineHeight: 1.2, whiteSpace: 'nowrap', color: 'var(--ink)' }}>
+          <Typography component="h1" sx={{ ...PAGE_TITLE, whiteSpace: 'nowrap' }}>
             {title}
           </Typography>
           {badge && (
@@ -665,7 +309,6 @@ function FloorPlanningModuleFT2Inner({
   productThumbnails,
   stockByLocation,
   workStateByLocation,
-  newWorkCodes,
   workByLocation,
   mapLegend,
   onOpenWork,
@@ -682,12 +325,15 @@ function FloorPlanningModuleFT2Inner({
   allowRackLevelAssignment = false,
   onDeleteZone,
   onDeleteZones,
+  onSetZonesActive,
   onDuplicateZones,
   onPrintBarcode,
   minimumMappingReady,
   firstLocationGuidance,
   onUpdateZone,
   onUpdateZonePositions,
+  onUpdateLayoutGroup,
+  onPrintLabel,
   onBatchPrintBarcodes,
   onCheckLabelFormats,
   mode,
@@ -741,11 +387,12 @@ function FloorPlanningModuleFT2Inner({
   const clearProductSearch = () => { setProductQuery(''); setDeepLinkDismissed(true); };
   // Default to every supported operational zone so active locations never disappear silently.
   const [zoneFilters, setZoneFilters] = useState<Set<string>>(new Set(ALL_ZONE_TYPES));
-  const [filterAnchor, setFilterAnchor] = useState<HTMLElement | null>(null);
   // Layer visibility — wired to IsometricCanvas layers.
   const [showFloor, setShowFloor] = useState(true);
   const [showBins,  setShowBins]  = useState(true);
   const [logOpen, setLogOpen]     = useState(false);
+  const narrow = useMediaQuery('(max-width:1199.95px)');
+  const [cameraSlot, setCameraSlot] = useState<HTMLDivElement | null>(null);
 
   // Only canonical records distinguish explicit zero, signed stock and unknown.
   const summaryCounts = useMemo(() => {
@@ -761,25 +408,10 @@ function FloorPlanningModuleFT2Inner({
       occupancyAvailable: inventoryInspection != null || gridOccupancy != null };
   }, [locations, inventoryInspection, gridOccupancy]);
 
-  const overlayFocusedBins = useMemo(() => {
-    if (inventoryInspection == null) return undefined;
-    if (overlay === 'empty' || overlay === 'stockout') {
-      return locations.filter(location => {
-        if (location.type !== 'bin') return false;
-        const quantity = inventoryInspection[location.location_code]?.on_hand_quantity;
-        return quantity != null && (overlay === 'empty' ? quantity === 0 : quantity > 0 && quantity <= 3);
-      }).map(location => location.location_code);
-    }
-    return undefined;
-  }, [overlay, locations, inventoryInspection]);
+  const overlayFocusedBins = useMemo(() => stockFocusCodes(overlay === 'empty' || overlay === 'stockout' ? overlay : null, locations, inventoryInspection),
+    [overlay, locations, inventoryInspection]);
 
-  const filteredCodes = useMemo(() => new Set(
-    // Filter by zone_type — matches the zone filter menu (pick/pack/receive etc.)
-    // Falls back to showing location if zone_type is null (unclassified locations)
-    locations
-      .filter(l => l.zone_type == null || zoneFilters.has(l.zone_type))
-      .map(l => l.location_code),
-  ), [locations, zoneFilters]);
+  const filteredCodes = useMemo(() => zoneFilteredCodes(locations, zoneFilters), [locations, zoneFilters]);
 
   const handleBinSelect = useCallback((lc: string) => {
     setSelectedBin((p) => {
@@ -827,6 +459,12 @@ function FloorPlanningModuleFT2Inner({
     setSelectedBin(next);
     onBinSelect?.(next ?? '');
   }, [currentMode, onBinSelect]);
+  const finishEditing = () => {
+    if (editingBlocked) return;
+    const codes = editorSelection.current ?? (selectedBin ? [selectedBin] : []);
+    setLocalMode('inspect');
+    if (codes.length === 1) onModeChange?.('inspect', codes[0]); else onModeChange?.('inspect');
+  };
   // 08.4: closing the tab warns only while something is not saved.
   useEffect(() => {
     if (currentMode !== 'edit' || !editingBlocked) return;
@@ -852,10 +490,6 @@ function FloorPlanningModuleFT2Inner({
     ? `${bins.length} bin${bins.length !== 1 ? 's' : ''} across ${aisles} aisle${aisles !== 1 ? 's' : ''} · ${verifiedStockCountAvailable ? `${stocked} bin${stocked !== 1 ? 's' : ''} with stock` : 'Verified stock count unavailable'}`
     : 'No bins configured yet — use Edit layout to map your warehouse.';
 
-  // Every active physical location is printable; the warehouse root is passive.
-  // location_code is the symbol, `barcode` is an override. Scoped to shown zones.
-  // SHOP-REVIEW-BARCODE-PRINT-05 §10: order the preview by the same key the
-  // print endpoint sorts on (httpBatchPrintBarcodes → ORDER BY location_code).
   // MI-D10 — compact hover previews; the selected location is the rail's.
   const hoverPulses = useMemo(
     () => {
@@ -868,43 +502,15 @@ function FloorPlanningModuleFT2Inner({
     [zones, inventoryInspection, selectedBin, normalizedProductQuery, workByLocation, overlay],
   );
 
-  // An aisle or area without stock of its own shows the recorded stock of the locations inside it.
-  const selectedArea = useMemo(() => {
-    const zone = zones.find((z) => z.location_code === selectedBin);
-    if (!zone || !inventoryInspection) return undefined;
-    // A rack with addressable levels holds its stock on them, also when it has a record of its own.
-    if (zone.type === 'bin' ? !zones.some((z) => z.parent_location_code === zone.location_code) : (zone.type !== 'lane' && zone.type !== 'shelf') || inventoryInspection[zone.location_code]) return undefined;
-    const sum = aggregateRackStock(zone.location_code, zones, inventoryInspection);
-    const codes = [...sum.recordedCodes, ...sum.unknownCodes].filter((code) => code !== zone.location_code);
-    // Every product recorded inside, each once, with its units summed.
-    const products = new Map<string, LocationStockDetail['variants'][number]>();
-    for (const code of sum.recordedCodes) for (const v of inventoryInspection[code].variants) {
-      const known = products.get(v.lasyncro_variant_id);
-      products.set(v.lasyncro_variant_id, known ? { ...known, on_hand_quantity: known.on_hand_quantity + v.on_hand_quantity,
-        available_quantity: known.available_quantity + v.available_quantity, reserved_quantity: known.reserved_quantity + v.reserved_quantity } : v);
-    }
-    return {
-      onHand: sum.on_hand_quantity, available: sum.available_quantity, reserved: sum.reserved_quantity, unknown: sum.unknownCodes.filter((code) => code !== zone.location_code).length, variants: [...products.values()],
-      locations: codes.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map((code) => ({ code, onHand: inventoryInspection[code]?.on_hand_quantity ?? null })),
-    };
-  }, [zones, inventoryInspection, selectedBin]);
+  const selectedArea = useMemo(() => areaStock(selectedBin, zones, inventoryInspection), [zones, inventoryInspection, selectedBin]);
   // The Layout view is about the floor itself; every other view shows what is recorded and what a location needs.
-  const mapStates = overlay === 'none' ? {} : { stockByLocation, workStateByLocation, newWorkCodes, legend: mapLegend };
+  const mapStates = overlay === 'none' ? {} : { stockByLocation, workStateByLocation, legend: mapLegend };
   // Aisles and areas answer to the pointer like every other location.
   const inspectableCodes = useMemo(() => new Set(zones.filter((z) => z.type !== 'warehouse').map((z) => z.location_code)), [zones]);
 
-  const byCode = new Map(zones.map((z) => [z.location_code, z]));
-  const locationLabels: PrintableLabel[] = zones
-    .filter((z) => z.type !== 'warehouse' && z.active && (z.zone_type == null || zoneFilters.has(z.zone_type)))
-    .slice()
-    .sort((a, b) => (a.location_code < b.location_code ? -1 : a.location_code > b.location_code ? 1 : 0))
-    .map((z) => {
-      // Package 2 closure — preview mirrors the PDF label authority
-      // (warehouseLabelText): full address caption, existing identity encoded.
-      const caption = formatLocationAddress(z.location_code, byCode);
-      const code = locationScanIdentity(z);
-      return { id: z.location_code, code, caption, scanLine: isAddressScannable(caption, z) ? null : `SCAN ${code}` };
-    });
+  // The Locations & labels window, with the locations it opens with; null while closed. Closing it leaves the map as it was.
+  const [locationsOpen, setLocationsOpen] = useState<string[] | null>(null);
+  const openEditorAt = (code?: string) => { setLocationsOpen(null); setSelectedBin(code); onBinSelect?.(code ?? ''); changeMode('edit'); };
 
   const floorFacts = [
     { k: 'Locations',       v: String(zones.filter((z) => z.type !== 'warehouse').length) },
@@ -930,7 +536,7 @@ function FloorPlanningModuleFT2Inner({
               startIcon={<Check size={14} />}
               disabled={editingBlocked}
               title={editingBlocked ? 'Save or revert your changes first' : undefined}
-              onClick={() => { if (!editingBlocked) changeMode('inspect'); }}
+              onClick={finishEditing}
               sx={{ height: 28, textTransform: 'none', fontSize: 13, fontWeight: 600, borderRadius: '6px', bgcolor: 'var(--accent)', color: 'var(--accent-ink)', '&:hover': { bgcolor: 'var(--accent-hover)' } }}
             >
               Done editing
@@ -948,15 +554,17 @@ function FloorPlanningModuleFT2Inner({
               allowChildPositionConfiguration={allowChildPositionConfiguration}
               allowRackLevelAssignment={allowRackLevelAssignment}
               zones={zones}
-              initialSelection={selectedBin}
+              initialSelection={selectedBin ?? (consumedInspection.current ? undefined : inspectLocationRequest?.code)}
               onSelectionChange={rememberEditorSelection}
               firstLocationGuidance={firstLocationGuidance}
               minimumMappingReady={minimumMappingReady}
               advancedEditing={advancedEditing}
               onUpdateZone={onUpdateZone}
               onUpdateZonePositions={onUpdateZonePositions}
+              onUpdateLayoutGroup={onUpdateLayoutGroup}
               onDeleteZone={onDeleteZone}
               onDeleteZones={onDeleteZones}
+              onSetZonesActive={onSetZonesActive}
               onDuplicateZones={onDuplicateZones}
               onCreateZone={onCreateZone}
               onPrintBarcode={onPrintBarcode}
@@ -968,7 +576,7 @@ function FloorPlanningModuleFT2Inner({
   }
 
   return (
-    <Box sx={{ p: { xs: 2, md: '16px 24px 20px' }, height: '100%', boxSizing: 'border-box', minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', gap: 1.5, bgcolor: 'var(--bg)' }}>
+    <Box sx={{ ...PAGE_FRAME, height: { lg: '100%' }, boxSizing: 'border-box', minHeight: { lg: 0 }, overflow: { lg: 'hidden' }, display: 'flex', flexDirection: 'column', gap: 1.5, bgcolor: 'var(--bg)' }}>
       <WorkspaceHeader
         title="Floor planning"
         subline={subLine}
@@ -990,17 +598,17 @@ function FloorPlanningModuleFT2Inner({
           withdraws rail content only; the tracks stay allocated at every
           breakpoint, including the constrained stack below lg. */}
       <Box sx={{
-        flex: 1, minHeight: 0, overflow: 'hidden',
+        flex: { lg: 1 }, minHeight: { lg: 0 }, overflow: { lg: 'hidden' },
         display: 'grid',
         gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) 264px', xl: 'minmax(0, 1fr) 312px' },
-        gridTemplateRows: { xs: 'minmax(0, 3fr) minmax(0, 2fr)', lg: 'minmax(0, 1fr)' },
+        gridTemplateRows: { lg: 'minmax(0, 1fr)' },
         gap: 1.5,
       }}>
         <Box component="section" aria-label="Floor map" sx={{ ...FRAME_SX, display: 'flex', flexDirection: 'column', position: 'relative' }}>
           {/* Compact overlay + filter bar — kept off the canvas corners the
               shared IsometricCanvas already uses for its own furniture. */}
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', px: 1.5, py: 1, borderBottom: '0.5px solid var(--rule)', flexShrink: 0 }}>
-            <Box role="group" aria-label="Map overlay" sx={{ display: 'flex', p: '3px', gap: '2px', bgcolor: 'var(--bg-2)', borderRadius: '8px' }}>
+            <Box role="group" aria-label="Map overlay" sx={{ display: 'flex', flexWrap: 'wrap', minWidth: 0, p: '3px', gap: '2px', bgcolor: 'var(--bg-2)', borderRadius: '8px' }}>
               {OVERLAYS.map((o) => (
                 <Box
                   key={o.id}
@@ -1035,57 +643,10 @@ function FloorPlanningModuleFT2Inner({
                 </IconButton>
               ) : undefined}
             />
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={<ListFilter size={14} />}
-              endIcon={<ChevronDown size={14} />}
-              onClick={(e) => setFilterAnchor(e.currentTarget)}
-              aria-haspopup="menu"
-              sx={{ height: 32, textTransform: 'none', fontSize: 12, fontWeight: 500, color: 'var(--ink)', borderColor: 'var(--rule-2)', borderRadius: '8px', whiteSpace: 'nowrap' }}
-            >
-              {filterLabel}
-            </Button>
-            <Menu
-              anchorEl={filterAnchor}
-              open={filterAnchor != null}
-              onClose={() => setFilterAnchor(null)}
-              slotProps={{ paper: { sx: { width: 232, borderRadius: '10px', border: '0.5px solid var(--rule-2)' } } }}
-            >
-              {ZONE_FILTERS.map(({ type, label }) => {
-                const count = locations.filter(l => l.zone_type === type).length;
-                return (
-                  <MenuItem
-                    key={type}
-                    dense
-                    onClick={() => setZoneFilters(prev => {
-                      const next = new Set(prev);
-                      next.has(type) ? next.delete(type) : next.add(type);
-                      return next;
-                    })}
-                  >
-                    <Checkbox size="small" checked={zoneFilters.has(type)} sx={{ p: 0.25, mr: 1 }} />
-                    <Box sx={{ width: 8, height: 8, borderRadius: '2px', mr: 1, bgcolor: ZONE_COLORS[type] ?? 'var(--ink-4)', border: `1px solid ${ZONE_STROKE[type] ?? 'var(--ink-4)'}` }} />
-                    <ListItemText slotProps={{ primary: { sx: { fontSize: 12.5 } } }}>{label}</ListItemText>
-                    <Typography sx={{ fontSize: 11.5, color: 'var(--ink-3)', fontVariantNumeric: 'tabular-nums' }}>{count}</Typography>
-                  </MenuItem>
-                );
-              })}
-              <Divider />
-              <Typography sx={{ ...EYEBROW_SX, px: 2, pt: 0.5, pb: 0.5 }}>Layers</Typography>
-              <MenuItem dense onClick={() => setShowFloor(p => !p)}>
-                <Checkbox size="small" checked={showFloor} sx={{ p: 0.25, mr: 1 }} />
-                <ListItemText slotProps={{ primary: { sx: { fontSize: 12.5 } } }}>Floor &amp; grid</ListItemText>
-              </MenuItem>
-              <MenuItem dense onClick={() => setShowBins(p => !p)}>
-                <Checkbox size="small" checked={showBins} sx={{ p: 0.25, mr: 1 }} />
-                <ListItemText slotProps={{ primary: { sx: { fontSize: 12.5 } } }}>Bins</ListItemText>
-              </MenuItem>
-              <Divider />
-              <MenuItem dense disabled={filtersAll} onClick={() => setZoneFilters(new Set(ALL_ZONE_TYPES))}>
-                <ListItemText slotProps={{ primary: { sx: { fontSize: 12, fontWeight: 500 } } }}>Show all zones</ListItemText>
-              </MenuItem>
-            </Menu>
+            <MapFilterMenu label={filterLabel} locations={locations} zoneFilters={zoneFilters} onZoneFiltersChange={setZoneFilters}
+              showFloor={showFloor} onShowFloorChange={setShowFloor} showBins={showBins} onShowBinsChange={setShowBins}
+              clearLabel="Show all zones" clearDisabled={filtersAll} onClear={() => setZoneFilters(new Set(ALL_ZONE_TYPES))} />
+            {narrow && <Box ref={setCameraSlot} data-map-camera-slot="" sx={{ '&:empty': { display: 'none' } }} />}
           </Box>
 
           <Box sx={{ px: 1.5, py: 0.75, borderBottom: '0.5px solid var(--rule)', flexShrink: 0 }}>
@@ -1127,7 +688,7 @@ function FloorPlanningModuleFT2Inner({
               </Box>
             )}
           </Box>
-          <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
+          <Box data-floor-map-canvas="" sx={{ height: { xs: 420, lg: 'auto' }, flex: { lg: 1 }, minHeight: { lg: 0 }, position: 'relative' }}>
             {isGridLoading ? <ModuleLoadingSkeleton /> : (
               /* Isometric 2.5D view (read-only). 2D editing lives in Edit layout. */
               <IsometricCanvas
@@ -1157,6 +718,7 @@ function FloorPlanningModuleFT2Inner({
                 showLegend={false}
                 summaryCounts={summaryCounts}
                 onRefresh={onRefresh}
+                cameraHost={narrow ? cameraSlot : null}
               />
             )}
             {/* Bin log drawer — slides in from right when "See logs" clicked.
@@ -1176,20 +738,20 @@ function FloorPlanningModuleFT2Inner({
           sx={{ minWidth: 0, minHeight: 0, display: suppressLocationRail ? { xs: 'none', lg: 'block' } : 'block' }}
         >
           {!suppressLocationRail && (
-            <Box component="aside" aria-label={selectedBin ? `Location ${selectedBin}` : 'Floor summary'} sx={{ ...FRAME_SX, height: '100%' }}>
+            <Box component="aside" aria-label={selectedBin ? `Location ${selectedBin}` : 'Floor summary'} sx={{ ...FRAME_SX, height: { lg: '100%' } }}>
               {selectedBin ? (
                 <LocationRail
                   key={selectedBin}
                   code={selectedBin}
                   address={formatLocationAddress(selectedBin, locations)}
                   zone={zones.find((z) => z.location_code === selectedBin)}
-                  rootCode={rootCode}
                   occupancy={inventoryInspection?.[selectedBin]}
+                  absentStock={inventoryInspection ? 'No stock record' : 'Unavailable'}
                   inside={selectedArea}
                   binStats={binStats}
                   workloadIndicators={workloadIndicators}
                   onClear={clearSelection}
-                  onPrintBarcode={onPrintBarcode}
+                  onPrintBarcode={onPrintLabel && onBatchPrintBarcodes ? (code) => setLocationsOpen([code]) : onPrintBarcode}
                   onOpenLog={advancedEditing ? () => { onBinLogOpen?.(selectedBin); setLogOpen(true); } : undefined}
                   productQuery={normalizedProductQuery}
                   onInspectProduct={onInspectProduct}
@@ -1201,9 +763,7 @@ function FloorPlanningModuleFT2Inner({
                 <FloorRail
                   rootCode={rootCode}
                   facts={floorFacts}
-                  labels={locationLabels}
-                  onBatchPrintBarcodes={onBatchPrintBarcodes}
-                  onCheckLabelFormats={onCheckLabelFormats}
+                  onOpenLocations={() => setLocationsOpen([])}
                 />
               )}
             </Box>
@@ -1213,6 +773,12 @@ function FloorPlanningModuleFT2Inner({
 
       {isError && (
         <Alert severity="error">Failed to load floor planning data. Please refresh.</Alert>
+      )}
+      {locationsOpen && (
+        <LocationsWorkspace zones={zones} initialSelection={locationsOpen} onClose={() => setLocationsOpen(null)}
+          onPrintSingle={onPrintLabel ?? ((code) => onBatchPrintBarcodes!([code], 'avery-5163'))} onBatchPrintBarcodes={onBatchPrintBarcodes!} onCheckLabelFormats={onCheckLabelFormats}
+          onUpdateZone={onUpdateZone} onDeleteZone={onDeleteZone} onSetZonesActive={onSetZonesActive} onDeleteZones={onDeleteZones}
+          onShowOnMap={(code) => { setLocationsOpen(null); setSelectedBin(code); onBinSelect?.(code); }} onOpenEditor={openEditorAt} />
       )}
     </Box>
   );

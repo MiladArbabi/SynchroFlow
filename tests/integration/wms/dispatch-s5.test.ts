@@ -25,6 +25,8 @@ import { shippoCarrierService } from 'api-src/services/wms/carriers/shippo.carri
 import { setOrderSnapshotFetcherForTests } from 'api-src/services/shipping/deliveryCommitment.service';
 import { runCarrierStallDetectionCycle } from 'api-src/services/wms/carrierStallDetection.service';
 import { dispatchParcels } from 'api-src/services/wms/shipConfirmation.service';
+import { getLiveActivity } from 'api-src/services/wms/liveActivity.service';
+import { handleOrdersCancelled } from 'api-src/projection/handlers/orders.cancelled';
 import { ingestCarrierTrackingObservation } from 'api-src/api/webhooks/ingestCarrierTrackingObservation';
 import { app, claim, complete, createMember, fixture, type Fx, type Member } from './pick-assign-sf-01.fixture';
 import { setCommitment, setShippingRules } from './label-intelligence-s3.fixture';
@@ -563,5 +565,133 @@ describe('S6 — shipment monitoring lifecycle', () => {
 
     expect(await orderStatus(c, o)).toBe('partially_shipped');
     expect(writebacksFor(o)).toHaveLength(0);
+  });
+
+  it('D12 a cancelled order is flagged while it waits and after it leaves; the departure is still recorded', async () => {
+    const c = await packedOrders([[1], [1]]);
+    const [cancelled, untouched] = c.orders;
+    await buyLabels(c, cancelled); await buyLabels(c, untouched);
+    await withTenant(c.shopId, async (trx) => {
+      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+      const { external_order_id } = await trx('external_order_identity_map').where({ lasyncro_order_id: cancelled }).first('external_order_id');
+      await handleOrdersCancelled({ domainEvent: { shop_id: c.shopId, event_type: 'orders/cancelled', event_payload: { id: external_order_id } },
+        domain_event_id: 1, canonicalEventTime: new Date(), trx });
+    });
+    const flags = async () => {
+      const res = await request(app).get('/api/v1/orders/outbound?state=all&period=all').set(bearer(c.ownerToken));
+      expect(res.status).toBe(200);
+      return Object.fromEntries(res.body.orders.map((o: any) => [o.lasyncro_order_id, [o.dispatch_status, o.order_cancelled]]));
+    };
+    const queue = await request(app).get('/api/v1/wms/outbound/handoff-queue').set(bearer(c.A.token));
+    expect(Object.fromEntries(queue.body.orders.map((o: any) => [o.lasyncro_order_id, [o.dispatch_status, o.order_cancelled]])))
+      .toEqual({ [cancelled]: ['packed', true], [untouched]: ['packed', false] });
+    expect(await flags()).toEqual({ [cancelled]: ['packed', true], [untouched]: ['packed', false] });
+
+    const [parcel] = await parcelsOf(c, cancelled);
+    const left = await handover(c, [{ lasyncro_order_id: cancelled, parcel_ids: [parcel.id] }]);
+    expect(left.body.results[0]).toEqual(expect.objectContaining({ ok: true, status: 'shipped' }));
+    expect((await flags())[cancelled]).toEqual(['shipped', true]);
+  });
+
+  it('D13 (MAP-05 P5-B, B7) the map names the cancelled order, its batch and the parcels still here, and changes no count', async () => {
+    const c = await packedOrders([[1, 1], [1], [1]]);
+    const [cancelled] = c.orders;
+    const read = async () => (await getLiveActivity(c.shopId));
+    const before = await read();
+    expect(before.cancelledAwaitingPickup).toEqual({ total: 0, orders: [] });
+    await withTenant(c.shopId, async (trx) => {
+      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+      await trx('order_fulfillment_status').where({ lasyncro_order_id: cancelled }).update({ status: 'cancelled' });
+    });
+    const [first, second] = await parcelsOf(c, cancelled);
+    const parcel = (p: any) => ({ parcel_id: p.id, sequence: p.sequence });
+    const after = await read();
+    expect(after.packedNotShipped).toBe(before.packedNotShipped);
+    expect(after.cancelledAwaitingPickup).toEqual({ total: 1, orders: [expect.objectContaining({
+      lasyncro_order_id: cancelled, pick_batch_id: c.batchId, parcels: [parcel(first), parcel(second)] })] });
+
+    await buyLabels(c, cancelled);
+    expect((await handover(c, [{ lasyncro_order_id: cancelled, parcel_ids: [first.id] }])).body.results[0]).toMatchObject({ ok: true });
+    expect((await read()).cancelledAwaitingPickup.orders.map((o: any) => o.parcels)).toEqual([[parcel(second)]]);
+    expect((await handover(c, [{ lasyncro_order_id: cancelled, parcel_ids: [second.id] }])).body.results[0]).toMatchObject({ ok: true, status: 'shipped' });
+    expect((await read()).cancelledAwaitingPickup).toEqual({ total: 0, orders: [] });
+  });
+
+  it('D14 (MAP-05 P5-B C1, B7d) a remaining cancelled parcel stays named when no whole order awaits pickup, and Outbound lists it', async () => {
+    const c = await packedOrders([[1, 1], [1, 1]]);
+    const [partly, whole] = c.orders;
+    await withTenant(c.shopId, async (trx) => {
+      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+      await trx('order_fulfillment_status').whereIn('lasyncro_order_id', c.orders).update({ status: 'cancelled' });
+    });
+    for (const order of c.orders) await buyLabels(c, order);
+    const outbound = async (state: string) => {
+      const res = await request(app).get(`/api/v1/orders/outbound?state=${state}&period=all`).set(bearer(c.ownerToken));
+      expect(res.status).toBe(200);
+      return res.body.orders as any[];
+    };
+    const ids = (rows: any[]) => rows.map((o) => o.lasyncro_order_id);
+    const [gone, here] = await parcelsOf(c, partly);
+    expect((await handover(c, [{ lasyncro_order_id: partly, parcel_ids: [gone.id] }])).body.results[0]).toMatchObject({ ok: true });
+
+    // One whole order and one that has partly left: every affected order is in one of the two lists.
+    const mixed = await getLiveActivity(c.shopId);
+    expect(mixed).toMatchObject({ packedNotShipped: 1, cancelledPartlyDeparted: 1, cancelledAwaitingPickup: { total: 2 } });
+    expect(ids(await outbound('ready_to_dispatch'))).toEqual([whole]);
+    expect(ids(await outbound('partially_dispatched'))).toEqual([partly]);
+
+    const all = (await parcelsOf(c, whole)).map((p: any) => p.id);
+    expect((await handover(c, [{ lasyncro_order_id: whole, parcel_ids: all }])).body.results[0]).toMatchObject({ ok: true, status: 'shipped' });
+    const live = await getLiveActivity(c.shopId);
+    expect(live.packedNotShipped).toBe(0);
+    expect(live.cancelledPartlyDeparted).toBe(1);
+    expect(live.cancelledAwaitingPickup).toEqual({ total: 1, orders: [expect.objectContaining({
+      lasyncro_order_id: partly, parcels: [{ parcel_id: here.id, sequence: here.sequence }] })] });
+    const [row] = await outbound('partially_dispatched');
+    expect(row).toMatchObject({ lasyncro_order_id: partly, order_cancelled: true, departed_count: 1, parcel_count: 2 });
+    expect(row.parcels.filter((p: any) => !p.departed_at).map((p: any) => p.parcel_id)).toEqual([here.id]);
+
+    expect((await handover(c, [{ lasyncro_order_id: partly, parcel_ids: [here.id] }])).body.results[0]).toMatchObject({ ok: true, status: 'shipped' });
+    expect(await getLiveActivity(c.shopId)).toMatchObject({ cancelledPartlyDeparted: 0, cancelledAwaitingPickup: { total: 0, orders: [] } });
+  });
+
+  it('D15 (MAP-05) pickup counts: whole orders include cancelled ones; only partly dispatched cancellations are apart', async () => {
+    const c = await packedOrders([[1, 1], [1, 1], [1], [1, 1]]);
+    const [ordinary, cancelledWhole, cancelledThenGone, cancelledPartly] = c.orders;
+    const read = async () => {
+      const live = await getLiveActivity(c.shopId);
+      return { awaiting: live.packedNotShipped, cancelled: live.cancelledAwaitingPickup.total, partly: live.cancelledPartlyDeparted };
+    };
+    const cancel = (order: string) => withTenant(c.shopId, async (trx) => {
+      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+      await trx('order_fulfillment_status').where({ lasyncro_order_id: order }).update({ status: 'cancelled' });
+    });
+    const dispatchFirstParcel = async (order: string) => {
+      await buyLabels(c, order);
+      const [parcel] = await parcelsOf(c, order);
+      expect((await handover(c, [{ lasyncro_order_id: order, parcel_ids: [parcel.id] }])).body.results[0]).toMatchObject({ ok: true });
+    };
+    const awaitingList = async () => (await request(app).get('/api/v1/orders/outbound?state=ready_to_dispatch&period=all')
+      .set(bearer(c.ownerToken))).body.orders.map((o: any) => [o.lasyncro_order_id, o.order_cancelled]);
+
+    // Ordinary packed orders.
+    expect(await read()).toEqual({ awaiting: 4, cancelled: 0, partly: 0 });
+    // A fully packed cancellation stays in awaiting pickup and is also named as cancelled: one order, both figures.
+    await cancel(cancelledWhole);
+    expect(await read()).toEqual({ awaiting: 4, cancelled: 1, partly: 0 });
+    // A cancelled order whose only parcel departs leaves both figures.
+    await cancel(cancelledThenGone);
+    expect(await read()).toEqual({ awaiting: 4, cancelled: 2, partly: 0 });
+    await dispatchFirstParcel(cancelledThenGone);
+    expect(await read()).toEqual({ awaiting: 3, cancelled: 1, partly: 0 });
+    // A partly shipped cancellation is counted only among the cancelled, never as a whole order.
+    await cancel(cancelledPartly);
+    await dispatchFirstParcel(cancelledPartly);
+    // Mixed: ordinary + cancelled whole in awaiting pickup; the partly dispatched one apart.
+    const mixed = await read();
+    expect(mixed).toEqual({ awaiting: 2, cancelled: 2, partly: 1 });
+    expect(await awaitingList()).toEqual(expect.arrayContaining([[ordinary, false], [cancelledWhole, true]]));
+    expect(await awaitingList()).toHaveLength(mixed.awaiting);
+    expect((await awaitingList()).filter(([, flag]: [string, boolean]) => flag)).toHaveLength(mixed.cancelled - mixed.partly);
   });
 });

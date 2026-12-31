@@ -255,8 +255,10 @@ describe('SHOP-REVIEW-BARCODE-PRINT-05 — barcode print endpoints', () => {
     const { shopId, token, rootLocationCode } = await provisionFt2Shop('be2d');
     const codes = [rootLocationCode];
     for (let i = 1; i < 3; i++) {
-      codes.push(await createBin(token, rootLocationCode, `BCP-${shopId}-D${i}`));
+      codes.push(await createBin(token, rootLocationCode, `D${i}`));
     }
+    const long = await createBin(token, rootLocationCode, `BCP-${shopId}-D1`);
+    codes.shift(); // Release D slice 2 (CA-11): the root's code, like any longer address, has bars under 0.25 mm on this label.
 
     const res = await request(app)
       .post('/api/v1/floor-planning/zones/print-batch')
@@ -264,18 +266,21 @@ describe('SHOP-REVIEW-BARCODE-PRINT-05 — barcode print endpoints', () => {
       .buffer(true)
       .parse(binaryParser)
       .send({ locationCodes: codes, formatId: 'dymo-1x2' });
+    const dense = await request(app).post('/api/v1/floor-planning/zones/print-batch').set(authed(token)).send({ locationCodes: [long], formatId: 'dymo-1x2' });
+    expect(dense.status).toBe(422);
 
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toMatch(/application\/pdf/);
     expect(Buffer.isBuffer(res.body)).toBe(true);
-    expect(await pageCount(res.body)).toBe(3);
+    expect(await pageCount(res.body)).toBe(2);
     for (const { width, height } of await pageSizes(res.body)) {
       expect(width).toBeCloseTo(72, 3);                  // 1in
       expect(height).toBeCloseTo(153, 3);               // 2.125in
     }
   }, 180_000);
 
-  it('GH1305 — child labels preserve overrides in single and batch printing', async () => {
+  // Superseded by Release D slice 2 (A1): the label used to encode the override. It stays stored and scannable.
+  it('GH1305 — child labels encode the address, with or without an override, in single and batch printing', async () => {
     const { shopId, token, rootLocationCode } = await provisionFt2Shop('gh1305-labels');
     const rack = await createBin(token, rootLocationCode, `RACK-${shopId}`);
     const child = await createBin(token, rack, `RACK-${shopId}-S1`);
@@ -292,7 +297,8 @@ describe('SHOP-REVIEW-BARCODE-PRINT-05 — barcode print endpoints', () => {
             .send(batch ? { locationCodes: [child], formatId: 'zebra-4x6' } : {});
           expect(response.status).toBe(200);
           expect(await pageCount(response.body)).toBe(1);
-          expect(png).toHaveBeenCalledWith(barcode ?? child);
+          expect(png.mock.calls).toEqual([[child]]);
+          expect((await withTenant(shopId, trx => trx('warehouse_locations').where({ shop_id: shopId, location_code: child }).first('barcode'))).barcode).toBe(barcode);
         }
       }
     } finally { png.mockRestore(); }

@@ -408,11 +408,19 @@ export default function ProblemBinResolutionScanFlow({item,recovery,onExit,onSet
     if(!bin.trim()||!unit.trim()||(!aggregate&&unit!==item.lasyncro_unit_id))throw new Error(aggregate?'Verify the Problem Bin and product label.':'Verify the exact Problem Bin and unit.');
     if(aggregate&&!quantityValid)throw new Error(cohort?'Confirm the complete outstanding cohort quantity. Partial settlement is not allowed.':'Enter a positive quantity within remaining custody.');
     if(action==='release'&&!destination.trim())throw new Error('Scan a release destination.');
+    // Settlements store the code or override. A full address becomes its code
+    // before the operation exists, so a retry repeats exactly the same request.
+    const stored=async(scan:string)=>{
+     const location=await recovery.resolveLocation?.(scan.trim());
+     return location&&scan.trim()!==location.location_code&&scan.trim()!==location.barcode?location.location_code:scan;
+    };
+    const binScan=await stored(bin),destinationScan=action==='release'?await stored(destination):'';
+    requireCurrent();
     if(aggregate){
-     const common={operation_id:crypto.randomUUID(),registration_id:item.id,mode:'quantity' as const,variant_id:item.variant_id,action,problem_bin_scan:bin.trim(),product_scan:unit.trim(),quantity,expected_version:item.expected_version,...(action==='release'?{destination_scan:destination.trim()}:{write_off_reason:reason})};
+     const common={operation_id:crypto.randomUUID(),registration_id:item.id,mode:'quantity' as const,variant_id:item.variant_id,action,problem_bin_scan:binScan.trim(),product_scan:unit.trim(),quantity,expected_version:item.expected_version,...(action==='release'?{destination_scan:destinationScan.trim()}:{write_off_reason:reason})};
      await submit('registration',item.representation==='whole_cohort'?{...common,representation:'whole_cohort',member_ids:[...item.member_ids],cohort_fingerprint:item.cohort_fingerprint}:{...common,representation:'aggregate_counted'},item.problem_bin_location,{original_quantity:item.original_quantity,remaining_quantity:item.remaining_quantity,released_quantity:item.released_quantity,written_off_quantity:item.written_off_quantity,expected_version:item.expected_version});
     }
-    else await submit(item.kind,{operation_id:crypto.randomUUID(),action,problem_bin_scan:bin,lasyncro_unit_id:unit,...(item.kind==='registration'?{registration_id:item.id}:{problem_task_id:item.id}),...(action==='release'?{destination_scan:destination.trim()}:{write_off_reason:reason})},item.problem_bin_location);
+    else await submit(item.kind,{operation_id:crypto.randomUUID(),action,problem_bin_scan:binScan,lasyncro_unit_id:unit,...(item.kind==='registration'?{registration_id:item.id}:{problem_task_id:item.id}),...(action==='release'?{destination_scan:destinationScan.trim()}:{write_off_reason:reason})},item.problem_bin_location);
    }if(mounted.current){onSettled();onExit();}
   }catch(e:unknown){
    const transport=e as {

@@ -50,6 +50,7 @@ import {
 } from '@lasyncro/backend-core/db.js';
 import { createTenantShop } from '@lasyncro/backend-core/services/pre-tenant.service.js';
 import { issueTestToken } from '../../unit/helpers/auth';
+import { getLiveActivity } from '../../../apps/backend/src/services/wms/liveActivity.service';
 
 const app = createApp();
 
@@ -652,5 +653,109 @@ describe('R9 — multiple external identities resolve to the earliest mapping', 
     const repeat = (again.body.orders as Array<{ lasyncro_order_id: string; external_order_id: string }>)
       .find((o) => o.lasyncro_order_id === order.orderId);
     expect(repeat?.external_order_id).toBe(canonical);
+  });
+});
+
+// ─── MAP-05 P3 — map station destinations ────────────────────────────────────
+
+describe('MAP-05 P3 — a destination holds what its map station counts', () => {
+  it('shipped today and awaiting handover match the live-activity counts, however old the order', async () => {
+    const auth = await createShop();
+    const long = new Date(Date.now() - 120 * DAY);
+
+    const today = await seedOrder({ shopId: auth.shopId, warehouse: 'shipped', orderCreatedAt: long, shippedAt: new Date() });
+    await seedOrder({ shopId: auth.shopId, warehouse: 'shipped', shippedAt: new Date(Date.now() - 2 * DAY) });
+    const waiting = await seedOrder({ shopId: auth.shopId, warehouse: 'packed', shippedAt: long, fulfilled: false });
+
+    const counts = await getLiveActivity(auth.shopId);
+    const shipped = await getOutbound(auth, { state: 'all', period: 'today', limit: 100 });
+    const staged = await getOutbound(auth, { state: 'ready_to_dispatch', period: 'all', limit: 100 });
+
+    expect(shipped.status).toBe(200);
+    expect(idSet(shipped)).toEqual([today.orderId]);
+    expect(shipped.body.total).toBe(counts.shippedToday);
+    expect(idSet(staged)).toEqual([waiting.orderId]);
+    expect(staged.body.total).toBe(counts.packedNotShipped);
+  });
+});
+
+/** Warehouse and commercial state are separate records; a case changes each on its own. */
+async function restate(shopId: number, orderId: string, warehouse: Record<string, unknown>, cancelled = false) {
+  await withTenant(shopId, async (trx) => {
+    await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+    if (Object.keys(warehouse).length) await trx('order_warehouse_status').where({ lasyncro_order_id: orderId }).update(warehouse);
+    if (cancelled) await trx('order_fulfillment_status').where({ lasyncro_order_id: orderId }).update({ status: 'cancelled' });
+  });
+}
+
+const populations = async (auth: { shopId: number; userId: number }) => ({
+  counts: await getLiveActivity(auth.shopId),
+  shipped: await getOutbound(auth, { state: 'all', period: 'today', limit: 100 }),
+  staged: await getOutbound(auth, { state: 'ready_to_dispatch', period: 'all', limit: 100 }),
+});
+
+describe('MAP-05 P3 — cancellation never rewrites what physically happened', () => {
+  it('keeps a shipment that left, and counts as waiting only what the destination lists', async () => {
+    const auth = await createShop();
+    const left = await seedOrder({ shopId: auth.shopId, warehouse: 'shipped', shippedAt: new Date() });
+    await restate(auth.shopId, left.orderId, { status: 'cancelled' }, true);
+    // Commercially cancelled, parcel still standing: the obligation stays.
+    const standing = await seedOrder({ shopId: auth.shopId, warehouse: 'packed', fulfilled: false });
+    await restate(auth.shopId, standing.orderId, {}, true);
+    // Taken off the floor by the cancellation: Problem Center owns it now, Outbound does not wait for it.
+    const unwound = await seedOrder({ shopId: auth.shopId, warehouse: 'packed', fulfilled: false });
+    await restate(auth.shopId, unwound.orderId, { status: 'cancelled' }, true);
+    const partial = await seedOrder({ shopId: auth.shopId, warehouse: 'partially_shipped', fulfilled: false });
+    await restate(auth.shopId, partial.orderId, { shipped_at: new Date() });
+
+    const { counts, shipped, staged } = await populations(auth);
+
+    expect(idSet(shipped)).toEqual(sorted(left.orderId, partial.orderId));
+    expect(counts.shippedToday).toBe(2);
+    expect(shipped.body.orders.find((o: any) => o.lasyncro_order_id === left.orderId))
+      .toMatchObject({ dispatch_status: 'cancelled', dispatch_readiness: 'dispatched' });
+    expect(idSet(staged)).toEqual([standing.orderId]);
+    expect(counts.packedNotShipped).toBe(1);
+    // P5-B B7e: without parcel records the order is named, and no parcel is made up.
+    expect(counts.cancelledAwaitingPickup).toEqual({ total: 1, orders: [{ lasyncro_order_id: standing.orderId, external_order_id: standing.externalOrderId, external_order_name: null, pick_batch_id: null, parcels: [] }] });
+  });
+
+  it.each(['owner', 'admin', 'operator'])('an %s who can read the map can open both Outbound destinations', async (role) => {
+    const auth = await createShop();
+    await withTenant(auth.shopId, (trx) => trx('shop_memberships').where({ shop_id: auth.shopId, user_id: auth.userId }).update({ role }));
+    const { shipped, staged } = await populations(auth);
+    expect([shipped.status, staged.status]).toEqual([200, 200]);
+  });
+});
+
+describe('MAP-05 P3 — "today" is the merchant-local business day', () => {
+  // UTC+14 and UTC-11: at any hour at least one of them is on another date than the database.
+  it.each(['Pacific/Kiritimati', 'Pacific/Pago_Pago'])('%s: the day starts and ends at local midnight', async (timezone) => {
+    const auth = await createShop(timezone);
+    const { rows } = await systemTransaction((trx) => trx.raw(
+      `SELECT date_trunc('day', now() AT TIME ZONE ?) AT TIME ZONE ? AS midnight`, [timezone, timezone]));
+    const midnight = new Date(rows[0].midnight).getTime();
+    const first = await seedOrder({ shopId: auth.shopId, warehouse: 'shipped', shippedAt: new Date(midnight) });
+    await seedOrder({ shopId: auth.shopId, warehouse: 'shipped', shippedAt: new Date(midnight - 1000) });
+
+    const { counts, shipped } = await populations(auth);
+
+    expect(idSet(shipped)).toEqual([first.orderId]);
+    expect(counts.shippedToday).toBe(1);
+  });
+
+  // The day of a clock change is 23 or 25 hours long.
+  it.each([
+    ['spring', '2026-03-29T21:00:00Z', '2026-03-28T23:00:00Z', '2026-03-29T21:59:59Z', '2026-03-28T22:59:59Z', '2026-03-29T22:00:00Z'],
+    ['autumn', '2026-10-25T22:30:00Z', '2026-10-24T22:00:00Z', '2026-10-25T22:59:59Z', '2026-10-24T21:59:59Z', '2026-10-25T23:00:00Z'],
+  ])('Europe/Berlin, %s clock change', async (_name, now, first, last, before, after) => {
+    const { departedWithin } = await import('../../../apps/backend/src/services/wms/outboundPopulations');
+    const { readShopDay } = await import('../../../apps/backend/src/services/shop/shopClock.service');
+    const departed = departedWithin(readShopDay('Europe/Berlin', new Date(now)));
+    const { rows } = await systemTransaction((trx) => trx.raw(
+      `SELECT (${departed.sql}) AS today FROM
+        (VALUES (1, ?::timestamptz), (2, ?::timestamptz), (3, ?::timestamptz), (4, ?::timestamptz)) AS ows(n, shipped_at) ORDER BY ows.n`,
+      [...departed.bindings, first, last, before, after]));
+    expect(rows.map((row: { today: boolean }) => row.today)).toEqual([true, true, false, false]);
   });
 });

@@ -46,14 +46,11 @@ export function Ft1ChecklistShell({ checklist, open }: Ft1ChecklistShellProps) {
   const prevOpenRef = useRef<boolean>(false);
 
   const handleTaskClick = (moduleId: string, taskId: string) => {
-    emit({
-      event: 'ui.intent',
-      payload: {
-        action: `task_click:${taskId}`,
-        surface: 'ft1_checklist',
-        moduleId,
-        taskId,
-      },
+    emit('ui.intent', {
+      action: `task_click:${taskId}`,
+      surface: 'ft1_checklist',
+      moduleId,
+      taskId
     });
     clearFt1ChecklistFocus();
   };

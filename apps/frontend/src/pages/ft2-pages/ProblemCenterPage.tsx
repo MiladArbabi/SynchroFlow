@@ -83,6 +83,18 @@ export default function ProblemCenterPage() {
 
     check:()=>recoverSettlement(scope,get,current),
 
+    resolveLocation:async(scan:string)=>{
+     try{
+      const {data}=await axiosInstance.post('/api/v1/wms/location/resolve',{scanned_value:scan},config);
+      return data;
+     }catch(e:unknown){
+      const status=(e as {response?:{status?:number}})?.response?.status;
+      // Unknown or not permitted here: the settlement itself decides.
+      if(status===404||status===403)return null;
+      throw new Error(status===409?'This label matches more than one location. Check the label before settling.':'The scan could not be checked. Try again.');
+     }
+    },
+
     resolve:options=>resolvePendingSettlement(
      scope,resolveProblemBinSettlementOutcome,current,
      {...options,retainNoncommitment:true}
@@ -172,7 +184,7 @@ export default function ProblemCenterPage() {
     return data;
   }, []);
   const handleResolveShipping = useCallback(
-    (problem: ShippingProblem, action: 'reconcile' | 'acknowledge', note: string) =>
+    (problem: ShippingProblem, action: 'authorize_resend' | 'reconcile' | 'acknowledge', note: string) =>
       resolveShippingProblem(problem, action, note),
     [resolveShippingProblem],
   );
@@ -412,6 +424,7 @@ export default function ProblemCenterPage() {
             renderPackCycleDetail={renderPackCycleDetail}
             selectionLocked={store.busy()}
             requestedKey={requestedKey}
+            initialStatus={searchParams.get('status') === 'resolved' ? 'resolved' : 'open'}
             onRequestedKeyConsumed={clearRequestedKey}
             // SF-PACK-UX-1337 (C): optional shortcut only — after Confirm the module selects the next exception.
             onReturnToPack={returnToPack}

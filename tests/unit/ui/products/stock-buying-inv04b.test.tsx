@@ -72,6 +72,8 @@ beforeEach(() => {
     if (url.endsWith('/reorder-requests')) return reply(method === 'get' ? { by_supplier: plans } : { ok: true });
     if (url.includes('/reorder-requests/convert')) return reply({ po_id: 'po-new' });
     if (url.endsWith('/preferences')) return reply(method === 'get' ? { preferences: prefs } : { preference: {} });
+    // The Suppliers view reads return rates; the API always answers with both lists.
+    if (url.endsWith('/returns/correlation')) return reply({ data: [], suppliers: [] });
     if (url.endsWith('/line-items')) return reply({ line_items: [] });
     if (url.endsWith('/purchase-orders')) return reply({ purchase_orders: [] });
     if (url.endsWith('/suppliers')) return reply({ suppliers: [{ id: 7, name: 'Nordic Knit', active: true, moq: 20, lead_time_days: 7, open_po_count: 0, total_pos: 0,
@@ -96,33 +98,44 @@ const show = (...path: string[]) => render(
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const suppliersPart = () => screen.findByRole('region', { name: 'Suppliers' });
 
+describe('Release D, D6 — stock not counted yet', () => {
+  it('Count comes first; buying stays possible, and the merchant decides how many', async () => {
+    const record = { type: 'opening_count', warning: false };
+    current = () => item({ supply: { uncounted: true, toOrder: undefined }, stockRecord: record, nextStep: { main: record, order: { quantity: null }, stillShort: null, waiting: null } });
+    show('/inventory?variant=v1');
+    const part = within(await suppliersPart());
+    await part.findByText('Nordic Knit');
+    expect(part.getByRole('textbox', { name: 'Quantity' })).toHaveValue('');
+    expect(part.queryByText(/for waiting orders|suggested/)).toBeNull();
+    expect(part.getByRole('button', { name: 'Add to plan' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Count' })).toBeVisible();
+    fireEvent.click(part.getByRole('button', { name: 'Order' }));
+    const order = new URL(visited.find((a) => a.includes('create-po'))!, 'http://x').searchParams;
+    expect(order.get('variantId')).toBe('v1');
+    expect(order.has('qty')).toBe(false);
+  });
+});
+
 describe('T33 — Stock', () => {
-  it('reads the totals only when opened; an unknown figure is never 0', async () => {
+  it('shows the shop totals in the inventory Pulse; an unknown figure is never 0', async () => {
     summary = { inventoryState: { onHandUnits: 120, availableUnits: 100, reservedUnits: null, noValidPickLocationCount: 2 }, sellability: { blockedReasons: { noInventory: 4, phantom: 0 } } };
     show('/inventory');
     await screen.findByText(/Needed 8/);
-    expect(sent('get', 'operator-summary')).toHaveLength(0);
-    click('Totals');
-    const totals = within(screen.getByRole('region', { name: 'Totals' }));
+    const totals = within(screen.getByRole('region', { name: 'Inventory state' }));
     await totals.findByText('120');
     const figure = (label: string) => totals.getByText(label).parentElement!.textContent;
     expect(['On hand', 'Available', 'Reserved', 'Items not received', 'Items below zero', 'Items without a pick location'].map(figure)).toEqual([
-      'On hand120', 'Available100', 'ReservedUnknown', 'Items not received4', 'Items below zero0', 'Items without a pick location2']);
+      'On hand120', 'Available100', 'ReservedUnavailable', 'Items not received4', 'Items below zero0', 'Items without a pick location2']);
   });
 
   it('recovers when the totals cannot be read', async () => {
     fail = (_m, url) => url.includes('operator-summary') ? { status: 500 } : null;
-    show('/inventory'); await screen.findByText(/Needed 8/); click('Totals');
+    show('/inventory'); await screen.findByText(/Needed 8/);
     expect(await screen.findByText(/Totals could not be loaded/)).toBeVisible();
     fail = () => null; summary = { inventoryState: { onHandUnits: 1, availableUnits: 1, reservedUnits: 0, noValidPickLocationCount: 0 } };
     click('Try again');
     await waitFor(() => expect(screen.queryByText(/could not be loaded/)).toBeNull());
-    expect(screen.getAllByText('Unknown')).toHaveLength(2); // not received and below zero were not sent
-  });
-
-  it('exports products', async () => {
-    show('/inventory'); await screen.findByText(/Needed 8/); click('Export');
-    expect(screen.getByTestId('export')).toHaveTextContent('products');
+    expect(screen.getAllByText('Unavailable')).toHaveLength(2); // not received and below zero were not sent
   });
 
   it('opens Reorder soon with days left, and counts it for the other views without waiting for it', async () => {
@@ -135,20 +148,19 @@ describe('T33 — Stock', () => {
     await waitFor(() => expect(sent('get', '/products/stock').some((c) => c.params.view === 'reorder' && c.params.limit === undefined)).toBe(true));
   });
 
-  it('filters and sorts on the server, one choice per group, and clears again', async () => {
-    show('/inventory?view=all&page=3'); await screen.findByText(/Needed 8/);
-    click('Filter');
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Critical' }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Data needed' }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'In draft' }));
-    expect(at).toBe('/inventory?view=all&filter=data_missing%2Cdraft');
-    await waitFor(() => expect(calls.at(-1)!.params).toMatchObject({ filter: 'data_missing,draft' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Clear filters' }));
+  it('has no Filter or Sort menus; a linked filter is named and can be removed', async () => {
+    show('/inventory?view=all&filter=critical&page=3'); await screen.findByText(/Needed 8/);
+    for (const name of [/^Filter/, /^Sort/]) expect(screen.queryByRole('button', { name })).toBeNull();
+    await waitFor(() => expect(calls.at(-1)!.params).toMatchObject({ filter: 'critical' }));
+    click('Critical ×');
     expect(at).toBe('/inventory?view=all');
-    click(/^Sort/);
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Runs out first' }));
-    expect(at).toBe('/inventory?view=all&sort=soonest');
-    await waitFor(() => expect(sent('get', '/products/stock').some((c) => c.params.sort === 'soonest')).toBe(true));
+  });
+
+  it('sorts on the server from the column headings', async () => {
+    show('/inventory?view=all&page=3'); await screen.findByText(/Needed 8/);
+    click(/^Stock$/);
+    expect(at).toBe('/inventory?view=all&sort=short');
+    await waitFor(() => expect(sent('get', '/products/stock').some((c) => c.params.sort === 'short')).toBe(true));
   });
 });
 

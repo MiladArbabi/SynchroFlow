@@ -131,3 +131,15 @@ test('registration exit confirmation is exact, keeps the pending operation and r
   expect(localStorage.length).toBe(1);
   expect(localStorage.getItem(localStorage.key(0)!)).toContain(pending.operation_id);
 });
+
+test('a Problem Bin scanned by its full address is recorded by its internal code (Release D slice 1)', async () => {
+  const api = adapter();
+  api.verifyBin.mockResolvedValue({ location_code: 'PB-1', barcode: 'PB-BARCODE' });
+  render(<ProblemBinPresenceFlow adapter={api} disabled={false} onExit={jest.fn()} />);
+  scan('Scan Problem Bin', 'Z-09-PB-1');
+  await screen.findByText('Scanning items into PB-1');
+  scan('Scan item LSU', 'LSU-ONE');
+  await screen.findByText('LSU-ONE registered in PB-1.');
+  expect(api.verifyBin).toHaveBeenCalledWith('Z-09-PB-1');
+  expect(api.submit).toHaveBeenCalledWith(expect.objectContaining({ bin: 'PB-1' }));
+});

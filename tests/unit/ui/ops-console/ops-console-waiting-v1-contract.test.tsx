@@ -28,8 +28,12 @@ const mockUseActivationChecklist = jest.fn();
 // at all (see OpsConsole.tsx), so this mock replaces the former mockUseAlerts.
 const mockUseHistory = jest.fn();
 
+// MAP-05 P5-B: stow and return obligations have their own suite; App.tsx always provides the plan they read.
+jest.mock('components/OpsConsole/useWorkObligationRows', () => ({ useWorkObligationRows: () => ({ rows: [], unavailable: [], pending: false }) }));
 // OPS-UX-01: the Console reads the count entitlement; App.tsx always provides it.
 // INV-02: the item window also reads stock; these assertions do not depend on it.
+// D4-C: the Problem Center summary has its own suite; no cases are read here.
+jest.mock('components/OpsConsole/useProblemCaseSummary', () => ({ useProblemCaseSummary: () => null, useResolvedProblemCount: () => 0 }));
 jest.mock('pages/products/useItemStock', () => ({
   useItemStock: () => ({ data: undefined, isError: false, isFetching: true, isRefetchError: false, refetch: jest.fn() }),
 }));
@@ -173,7 +177,7 @@ describe('WAITING V1 — renders only backend-supplied pending items (items 18, 
 describe('WAITING V1 — does not alter SETUP or HISTORY composition (item 21)', () => {
   it('SETUP still renders from useActivationChecklist alone with WAITING items present', () => {
     renderPanel({ waitingItems: [waitingItem()] } as any);
-    expect(screen.getByTestId('ops-setup-complete')).toBeInTheDocument();
+    expect(screen.queryByTestId('ops-setup-complete')).toBeNull();
   });
 
   it('HISTORY tab composition is unaffected by WAITING items', () => {

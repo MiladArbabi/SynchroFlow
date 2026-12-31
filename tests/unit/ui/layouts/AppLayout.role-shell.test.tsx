@@ -391,3 +391,30 @@ test('operator session control does not expose Account', () => {
   expect(screen.queryByRole('button', { name: 'Account' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Log out' })).toBeInTheDocument();
 });
+
+describe('MAP-05 P6-C C4: the Sidenav chord and hint on the real layout', () => {
+const touch = (matches: boolean) => Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: (query: string) => ({
+  matches: matches && query.includes('hover: none'), media: query, onchange: null, addListener: () => {}, removeListener: () => {},
+  addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false }) });
+  const original = window.matchMedia;
+  beforeEach(() => { mockRole = 'owner'; });
+  afterEach(() => { Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original }); });
+  const chord = () => fireEvent.keyDown(window, { key: 'B', ctrlKey: true, shiftKey: true });
+  const handle = (container: HTMLElement) => container.querySelector('.lucide-chevron-left')!.parentElement as HTMLElement;
+
+  it('P6C-C4-1: toggles the saved Sidenav state both ways', () => {
+    localStorage.setItem('sidenavState', 'EXPANDED');
+    renderAt('/overview');
+    act(() => { chord(); });
+    expect(localStorage.getItem('sidenavState')).toBe('COMPACT');
+    act(() => { chord(); });
+    expect(localStorage.getItem('sidenavState')).toBe('EXPANDED');
+  });
+
+  it.each([[false, 'Toggle sidebar (Ctrl+Shift+B)'], [true, 'Toggle sidebar']])('P6C-C4-4: touch-only %s shows "%s"', async (isTouch, text) => {
+    touch(isTouch);
+    const { container } = renderAt('/overview');
+    fireEvent.mouseOver(handle(container));
+    expect((await screen.findByRole('tooltip')).textContent).toBe(text);
+  });
+});

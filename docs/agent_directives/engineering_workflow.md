@@ -1,6 +1,6 @@
 # ENGINEERING WORKFLOW v5.3
 
-- Status: **v5.3, accepted by the owner 2026-12-22; TIME-ECONOMY-01 ratified 2026-12-24; CONTEXT-ECONOMY-01 and RESOURCE-ECONOMY-01, ratified 2026-12-23, codified 2026-12-24.** Previous baseline: v5.2 (2026-12-04) and its dated owner amendments. Earlier history is in Git.
+- Status: **v5.3, accepted by the owner 2026-12-22; TIME-ECONOMY-01 ratified 2026-12-24; CONTEXT-ECONOMY-01 and RESOURCE-ECONOMY-01, ratified 2026-12-23, codified 2026-12-24; RUNTIME-FRESHNESS-01 ratified 2026-12-25.** Previous baseline: v5.2 (2026-12-04) and its dated owner amendments. Earlier history is in Git.
 - Repository: SynchroFlow. Mode: solo developer, one integration branch, PR-based releases (SOLO-MAIN-01).
 - Companions: [agent operating instructions](agent_operation_guidelines.md) (how an agent executes), [product design principles](product_design_principles.md) (product and UX criteria), [CI/CD decision contract](../blueprints/ci_cd_decision_contract.md) (CI architecture and release verification).
 - Operating principle: strongest evidence with the least coordination overhead.
@@ -313,6 +313,17 @@ Local development MUST NOT run against a database whose migration ledger differs
 - Scope: development only. Production (`npm start`), CI and the disposable integration harness (TEST-10) do not load it. There is no bypass flag; adding one, or weakening the check, requires an owner decision (EXCEPT-01).
 - Regression contract: `tests/contract/env-db-parity-01.test.mjs`, run in `test:contract` through `tests/contract/env-db-parity-01.contract.test.ts`.
 
+### RUNTIME-FRESHNESS-01 — Live acceptance runs the current code
+
+Live acceptance MUST NOT start or continue on a local runtime that differs from the worktree under acceptance, uncommitted changes included.
+
+- **Check.** `~/.lasyncro/l2-acceptance/l2ctl.sh verify` runs `scripts/acceptance-runtime-freshness.mjs`. `start local` runs it before and after starting, and `oauth` before a sign-in. It blocks (exit 1) on a wrong worktree, port, process, role or database; a backend or shared-package build that differs from its source; a process older than its build or settings; a migration or checksum mismatch; or an unhealthy runtime. A check that cannot finish also blocks (exit 2).
+- **Evidence.** Live acceptance MUST cite a PASS for the code it accepts: branch, HEAD, source fingerprint, migration level and time, from the evidence file the check writes. Without it, the result is not acceptance evidence.
+- **Recheck** after every implementation correction, rebuild, migration, restart or branch change, before acceptance continues. Repeat only the live checks the change affects (EVIDENCE-REUSE-01).
+- **Read-only.** The check never builds, migrates, restarts or repairs, and never targets production. It names the fix; applying it is a deliberate action that needs its normal authorization.
+- **Scope:** the local acceptance environment. Automated tests, CI and production evidence do not depend on it. There is no bypass flag; adding one, or weakening the check, requires an owner decision (EXCEPT-01).
+- **Regression contract:** `tests/contract/runtime-freshness-01.test.mjs`, run in `test:contract`.
+
 ## 5. Execution routing
 
 ### TERMINAL-ROUTING-01 — Cheapest reliable route
@@ -498,6 +509,15 @@ Every `.test.ts`/`.test.tsx` belongs to exactly one configured project. Canonica
 
 - **DB-free foundation:** `npm test` / `npm run test:foundation` / `npm run test:fast` run test:prepare → build:deps → test:config → test:db-safety → test:contract. This path never resets, migrates or seeds the development DB, and never creates tracked dist. The former `test:setup` path no longer exists.
 - **Disposable integration:** `npm run test:integration -- --testPathPatterns <pattern>` (via `scripts/with-test-db.js`) generates `synchroflow_test_*`, validates safety fail-closed, creates the DB with the migration role, migrates from empty, verifies restricted runtime access, runs the selection serially, drops the exact DB and proves removal. Never point it at PGDATABASE, never substitute `db:reset`, and never add an implicit global seed.
+- **Local launcher:** `scripts/ci/local-integration.sh <exact tests/integration paths>` runs this harness in owned containers named after the checkout path. If that checkout's runner is in use, run the launcher from a sanitized copy: `scripts/ci/local-integration-sync.js list <root>` gives the files, and `git init` in the copy gives it its own identity. If Docker has no free address pool, create the launcher's internal network first, with its `synchroflow.rc1` label and an explicit subnet.
+- **Reusing dependencies:** an existing runner volume with the same `package-lock.json` hash may be mounted read-only and copied into your own labelled volume. Never write to, start or remove another run's resources. Let the launcher rebuild the packages.
+- **Database preflight (mandatory before any test that can reach PostgreSQL, including `backend-legacy` files):**
+  1. Identity: `current_database()` is the generated `synchroflow_test_*` name, and the runtime role is neither superuser nor allowed to bypass RLS.
+  2. Isolation: the harness accepted the container and its internal network. Never fall back to root `.env`.
+  3. Migrations: migrated from empty in this run; no migration file is missing from `knex_migrations` and none is unexpected.
+  4. Packages: compiled packages were built from the source under test.
+  5. If any point is unproven, report BLOCKED. A result from an outdated or unidentified database is not evidence.
+- **Comparing with a baseline:** run both revisions one after the other against the same fresh database and the same fixtures, and compare test by test. Totals alone do not show that failures are the same.
 - **Cleanup proof:** the exact generated DB is absent, no `synchroflow_test_*` orphan remains, and the normal PGDATABASE still exists.
 - **Frontend suite** (`npm run test:frontend`) is diagnostic and non-gating; triage it by invariant relevance (TEST-05).
 - **Playwright** (`npm run test:e2e`) is separate from the Jest harness; prepare its environment deliberately.
@@ -581,7 +601,74 @@ Where applicable: claim, success, failure, retry, backoff, concurrency, stale-cl
 
 ### VERIFY-06 — User-facing work
 
-Browser verification is mandatory for user-facing behaviour unless explicitly justified otherwise (ROUTE-04). Milad judges hierarchy, semantics, visual consistency, density and interaction. Never substitute curl when UI wiring is under test.
+Browser verification is mandatory for user-facing behaviour unless explicitly justified otherwise (ROUTE-04). Visual acceptance follows UX-CONSISTENCY-01. Milad judges hierarchy, semantics, visual consistency, density and interaction. Never substitute curl when UI wiring is under test.
+
+### UX-CONSISTENCY-01 — The UX and layout authority
+
+The single authority for how laSyncro screens look and are laid out (owner ratified 2026-12-28). It applies to every frontend implementation and to every independent review of one. Where another document names a different visual reference or layout preference, this section wins; the documents linked here own the detail.
+
+**References.** One source per rule; take each only from its row. Problem Center remains the reference for list-and-detail panes.
+
+| Rule | Reference | Single source in code |
+|---|---|---|
+| Page gutters 40px (desktop), card radius 14px, surfaces | `/orders/outbound` | `@lasyncro/shared/ui/pageFrame` (`PAGE_FRAME`, `CARD_RADIUS`) |
+| Page title: semantic `h1`, 26px | `/orders/outbound` | `PAGE_TITLE`, same file |
+| Table typography and density | `/inventory/items` | `TABLE_DENSITY` |
+| Sorting and filtering | `/orders/flow` | `SortHeader`, `ListSearchField`, `FilterChipGroup` |
+| List search and page footer | `/orders/outbound` | `ListSearchField`, `ListPagination` |
+| Status summaries | `/overview` | the shared Pulse parts |
+| Contextual actions, no movement on hover | Ops Console | `PulseActionRow` |
+| Narrow screens | `/inventory` | rows wrap or stack; no hidden or clipped column |
+
+**Components.** Reuse is mandatory: find and reuse before building, the shared kit (`modules/shared/src/ui`, listed under [canonical component reuse](product_design_principles.md)), then the references. Never imitate one with page-specific styling; move a private one to the shared kit. A new variant needs a recorded reason.
+
+**Composition**
+
+- Typography, gutters, radius and titles from the table above; no page states its own value.
+- Theme tokens only for colour, surface and border; no per-item or per-metric colours.
+- Balanced, symmetrical groups, related ones side by side, not one long column of label and value pairs.
+- Comparable metrics: one equal-sized container each, subtly contrasting surface, minimal border, value first (`MetricGrid`).
+- Values before explanation; minimal copy.
+- Batch, history and other detail behind progressive disclosure.
+
+**Required checks** (details: [modules UX playbook](../playbooks/modules-ux-playbook.md) scroll, overflow and theme rules; MOBILE-UX-01)
+
+1. Standard desktop sizes: the workspace shell does not scroll the page; long content scrolls inside the panel that owns it.
+2. Layout is balanced and adapts to the width.
+3. Mobile scroll rule (owner-ratified 2026-12-31): a mobile workspace scrolls as one natural page. Lists and Pulse containers grow with their content: no desktop viewport-height bound, no independently scrolling list or Pulse container. Spatial surfaces (a map) keep their own pan and zoom inside a box tall enough to work, and dialogs, drawers and menus may scroll themselves. Also: no more scrolling than the content needs, responsive metric grids and compact controls. "Mobile" is applied below the `lg` breakpoint, where workspaces are single-column; from `lg` check 1 applies.
+4. No unintended horizontal scrolling at any width; intended overflow is contained and reachable.
+5. Light, dark and system themes are consistent.
+6. Nothing is clipped, inaccessible or harder to read.
+
+**Evidence and acceptance.** The implementer reports the components reused, anything missing, and visual evidence in proportion to the change: at least the changed screen on desktop and phone, light and dark, plus what was not checked. A reference screen that fails a check is not a precedent. A material violation (a failed check, a recreated component or a departure from the references) blocks implementation completion and certification unless the owner accepts it (EXCEPT-01). The owner judges visual composition.
+
+### UX-COMPLIANCE-01 — Follow the UX authority, and keep it current
+
+Owner direction 2026-12-31. Applies to every frontend change.
+
+**Before implementing**, identify the governing sources and follow them: UX-CONSISTENCY-01, the [product design principles](product_design_principles.md), the [modules UX playbook](../playbooks/modules-ux-playbook.md) and the screen's decision contract in `docs/blueprints/`. **Before completion**, verify compliance with them and say which were applied.
+
+**Rules**
+
+- Minimal, SMB-friendly copy; low cognitive load. A list row is a short actionable label; instructions live where the task is done.
+- Approved components, theme tokens and layout patterns only.
+- The primary workspace comes first. No page scroll in the desktop shell, no horizontal scroll, no clipped or overlapping text.
+- One primary action per view. Never offer the same action or guidance in two places; the Ops Console is the only onboarding step list.
+- A notification or task row is itself the control: whole row, existing hover, trailing chevron, no separate button.
+- Progressive disclosure, and semantic truth: show only what the data supports; unknown is never zero.
+- Pulse containers come from the shared Pulse parts in `modules/shared/src/ui` (Overview's Operations pulse is the reference); no screen draws its own. See the playbook, "Pulse containers".
+- Pulse figures are neutral and static. Nothing in a Pulse moves on hover. What can be acted on is a row or a group title, never a tile.
+- Missing configuration in a Pulse is one Ops Console style row (`PulseActionRow`): required `!`, optional `○`, needs attention `!`, problem `!` critical, checking `…`, unavailable `–`. No extra button; a finished step is removed; checking and unavailable are never clickable and never read as "not configured".
+- Stock states use the [inventory state words](../blueprints/overview-isometric-map-decision-contract.md#inventory-state-words-map-05); never a bare "Unknown".
+- Responsive verification is mandatory before completion: the rendered screen, in both themes, expanded and compact navigation, with rows in its tables. **Viewport matrix** (owner brief UX-COMPLIANCE-02, 2026-12-31): 1920×1080, 1440×900, 1440×720, 1280×800, 1280×720, 1024×820, 1024×768, 768×1024, 390×844, 375×667. Viewport sets named elsewhere record what an earlier change checked. **A size passes when:** the document does not scroll sideways; no text or control lies past the window or is clipped without a way to reach it; a desktop workspace shell does not scroll the page; a closed panel holds nothing focusable; the `h1` is 26px; cards use `CARD_RADIUS`; empty values stay named where column headings no longer line up with them. Existing valid measurements may be reused (EVIDENCE-REUSE-01). Record every combination not checked. Keyboard operable. jsdom cannot verify layout.
+- **Usability criteria.** Overflow measurements alone never pass a size. At each size also check, on the rendered screen with data: **list visibility** (a working list shows its rows; no list is squeezed to a sliver or to zero height); **unobstructed controls** (scrolled into view, a control's centre is not covered by another element); **touch targets** (at least 44 × 44 CSS pixels on touch, or a recorded gap); **action accessibility** (every primary and row action can be reached and activated, and on mobile by scrolling the page).
+- The same interaction behaves the same way across the application.
+
+**Change control.** A new or conflicting pattern needs the owner's ratification. An approved decision is written into the governing source and the guidance it replaces is removed or marked superseded. Amend an existing document rather than add one.
+- A contextual action inside a table row is the shared action row (`PulseActionRow`, the Ops Console pattern): whole row clickable, trailing chevron, neutral surface, one size, semantic icon taken only from server facts, no taller than the row. Eligibility, permissions, destinations and confirmations stay with the owning module. Stock's "Next step" column is the reference.
+- Table density follows the Items ledger (`TABLE_DENSITY`): 12px primary and 11px secondary text at line height 1.35, cell padding 3px 8px, header padding 2px around the 32px sort heading, hairline rules. Frame values are in UX-CONSISTENCY-01. A two-line row is 40px of content (44px on touch); a row action fits inside it. Long names wrap and are never cut off.
+- Guard: `tests/contract/page-frame.ux-compliance.contract.test.ts` fails when a listed page drops the shared frame. Add each new page to it.
+- The Order Pool (`/orders/flow`) is the canonical reference for list sorting and filtering on every current and future screen: shared `SortHeader` column headings (first press ascending, second descending, return to page one), `FilterChipGroup` chips and `ListSearchField` search. Offer a sort only where the whole list is ordered: on the server for paged or capped lists, never over one loaded page, and not for fields the data does not support. Module business rules stay; advanced filters stay unless the owner retires them.
 
 ## 8. Failure handling and correction loops
 
@@ -845,6 +932,18 @@ State the current lifecycle position and next action when they help the decision
 Raise the level when evidence shows the task is harder; lower it once the hard decision is settled. A recommendation never changes scope or authority. This supersedes provider-specific routing advice; any approved provider may use local files and authenticated GitHub CLI. Never expose secrets or sensitive merchant data to one.
 
 **Guide the owner through terminal steps.** Give the exact command, expected result, PASS/FAIL criteria and the next, stop or recovery action; the owner need not interpret raw output. Manual execution of a verified command costs no tokens and remains available when AI usage is not. An unexpected result stops only the affected operation. Keep uncommitted local state distinct from GitHub main.
+
+### PROGRESS-01 — Long runs report progress
+
+- A command expected to run longer than two minutes MUST show which units have finished while it runs. A log that only shows failures is not progress. For Jest, pass `--reporters=default`: under an agent Jest otherwise prints failures only.
+- Report at the start what runs, how many units it covers and the expected duration when a measured one exists; report again at least every five minutes: done, failed so far, what is left. Where no measure exists, say so.
+- Run the affected suites first. A full regression runs when its result is needed for a decision, not after every correction.
+
+### SHARED-CONSUMER-01 — A shared change covers every consumer
+
+- Before reporting a change to a shared component, token or export, list its consumers by search (production code, tests and test stand-ins such as `jest.mock('@lasyncro/shared/ui', …)`), and run the suites of all of them.
+- A stand-in that replaces a shared module MUST provide every export its subject reads; prefer spreading the real module (`jest.requireActual`).
+- When a control or text is retired, search tests and contract tests for it and update each to the new behaviour with an assertion at least as strong. Name each such change in the report.
 
 ### TIME-ECONOMY-01 — Every execution has a time budget
 

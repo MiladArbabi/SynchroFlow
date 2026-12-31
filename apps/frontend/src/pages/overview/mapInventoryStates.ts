@@ -32,7 +32,7 @@ const PRECEDENCE: readonly MapWorkState[] = ['attention', 'action', 'progress'];
 
 /** What is recorded, in the symbols of the map. */
 export const STOCK_LEGEND: readonly MapLegendItem[] = [
-  { mark: 'stocked', label: 'Stock recorded' }, { mark: 'empty', label: 'Confirmed empty' }, { mark: 'unknown', label: 'Stock unconfirmed' },
+  { mark: 'stocked', label: 'Stock recorded' }, { mark: 'empty', label: '0 units' }, { mark: 'unknown', label: 'No stock record' },
 ];
 export const WORK_LEGEND: readonly MapLegendItem[] = [
   { mark: 'action', label: 'Action required' }, { mark: 'progress', label: 'In progress' }, { mark: 'attention', label: 'Needs attention' },
@@ -125,8 +125,8 @@ export function projectMapInventoryStates(
 export interface MapLayers { stock: boolean; action: boolean; progress: boolean }
 
 /**
- * The most urgent mark of each location among the layers that are shown. A discrepancy belongs to stock, a problem and waiting
- * work to what needs action, and started work to what is in progress. A mark that a more urgent one hid appears once that is off.
+ * The most urgent mark of each location among the layers that are shown. A stock discrepancy is a problem and is always shown;
+ * a problem and waiting work belong to what needs action, and started work to what is in progress. A mark that a more urgent one hid appears once that is off.
  */
 export function visibleWorkStates(
   inventory: Pick<ReturnType<typeof projectMapInventoryStates>, 'states' | 'work' | 'belowZero'>, countWork: Readonly<Record<string, LocationWork>>, layers: MapLayers,
@@ -135,7 +135,7 @@ export function visibleWorkStates(
   for (const code of Object.keys(inventory.states)) {
     const work = inventory.work[code];
     const states = [...(work ? [work.state, countWork[code]?.state] : [])].filter(state => state && (state === 'progress' ? layers.progress : layers.action));
-    if (layers.stock && inventory.belowZero[code]) states.push(inventory.belowZero[code]);
+    if (inventory.belowZero[code]) states.push(inventory.belowZero[code]);
     const first = PRECEDENCE.find(state => states.includes(state));
     if (first) shown[code] = first;
   }

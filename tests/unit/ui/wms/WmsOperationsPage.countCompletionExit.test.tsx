@@ -165,6 +165,13 @@ const settle = async () => {
   }
 };
 
+// The server's answer to a bin scan: these exact codes exist, anything else does not.
+const resolveBin = (url: string, body: unknown) => {
+  if (url !== '/api/v1/wms/location/resolve') return null;
+  const value = (body as { scanned_value: string }).scanned_value;
+  return [OPENING_BIN, 'PICK-02'].includes(value) ? { data: { location_code: value } } : null;
+};
+
 beforeEach(() => {
   sessionStorage.clear();
   get.mockReset();
@@ -172,7 +179,7 @@ beforeEach(() => {
   get.mockImplementation(async (url: string) =>
     url.endsWith('/lines') ? { data: { lines: [savedLine] } } : { data: {} }
   );
-  post.mockResolvedValue({ data: {} });
+  post.mockImplementation(async (url: string, body: unknown) => resolveBin(url, body) ?? { data: {} });
   mockWms = {
     data: { batches: [] },
     isLoading: false,
@@ -343,9 +350,9 @@ describe('OC04 real page opening save recovery wiring', () => {
       if (url.endsWith('/lines')) return { data: { lines: [{ ...savedLine, recount_line_id: lineId, counted_quantity: committed ? 0 : null, counted_at: committed ? savedLine.counted_at : null }] } };
       return { data: {} };
     });
-    post.mockImplementation(async (url: string) => {
+    post.mockImplementation(async (url: string, body: unknown) => {
       if (url.endsWith('/count')) { committed = true; throw new Error('Lost response'); }
-      return { data: {} };
+      return resolveBin(url, body) ?? { data: {} };
     });
     render(<MemoryRouter initialEntries={[`/wms?countTaskId=${TASK_ID}&warehouseFocus=count`]}><WmsOperationsPage /></MemoryRouter>, { wrapper: alertsQueryWrapper() });
     const bin = await screen.findByPlaceholderText('Scan bin barcode');

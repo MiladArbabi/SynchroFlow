@@ -13,6 +13,7 @@ import db from '@lasyncro/backend-core/db.js';
  * Targeting logic:
  * - targetUserIds provided → notify those users only
  * - targetUserIds empty + role provided → broadcast to all users with that role in shop
+ * - Either way only current (non-revoked) members of the shop receive it
  *
  * Failure contract:
  * - Per-subscription failures are logged and skipped — never throw
@@ -42,6 +43,8 @@ function ensureVapid(): void {
 export interface NotificationPayload {
   title: string;
   body: string;
+  /** Same-app path opened on click: the service worker reads `url`. */
+  url: string;
   data?: Record<string, unknown>;
 }
 
@@ -59,19 +62,20 @@ export async function dispatchNotification(params: DispatchParams): Promise<void
 
   // 1. Resolve target subscriptions
   let query = db('push_subscriptions as ps')
+    // D4-A — a subscription outlives its membership; only current members receive.
+    .join('shop_memberships as sm', (join) => {
+      join
+        .on('sm.user_id', 'ps.user_id')
+        .andOn('sm.shop_id', 'ps.shop_id');
+    })
+    .whereNull('sm.revoked_at')
     .where('ps.shop_id', shopId)
     .select('ps.id', 'ps.user_id', 'ps.device_type', 'ps.endpoint', 'ps.p256dh', 'ps.auth', 'ps.expo_push_token');
 
   if (targetUserIds && targetUserIds.length > 0) {
     query = query.whereIn('ps.user_id', targetUserIds);
   } else if (broadcastToRole) {
-    query = query
-      .join('shop_memberships as sm', (join) => {
-        join
-          .on('sm.user_id', 'ps.user_id')
-          .andOn('sm.shop_id', 'ps.shop_id');
-      })
-      .where('sm.role', broadcastToRole);
+    query = query.where('sm.role', broadcastToRole);
   } else {
     console.warn('[NOTIFICATION_DISPATCH] No target specified — skipping', { shopId });
     return;
@@ -100,7 +104,7 @@ export async function dispatchNotification(params: DispatchParams): Promise<void
       try {
         await webpush.sendNotification(
           { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-          JSON.stringify({ title: payload.title, body: payload.body, data: payload.data ?? {} })
+          JSON.stringify({ title: payload.title, body: payload.body, url: payload.url, data: payload.data ?? {} })
         );
         console.info('[WEB_PUSH_SENT]', { subscriptionId: sub.id, userId: sub.user_id });
       } catch (err: any) {
@@ -123,7 +127,7 @@ export async function dispatchNotification(params: DispatchParams): Promise<void
         to: s.expo_push_token,
         title: payload.title,
         body: payload.body,
-        data: payload.data ?? {},
+        data: { ...payload.data, url: payload.url },
         sound: 'default',
       }));
 

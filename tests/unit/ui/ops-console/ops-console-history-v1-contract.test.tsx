@@ -19,7 +19,11 @@ const mockUseActivationChecklist = jest.fn();
 const mockUseWaiting = jest.fn();
 const mockUseHistory = jest.fn();
 
+// MAP-05 P5-B: stow and return obligations have their own suite; App.tsx always provides the plan they read.
+jest.mock('components/OpsConsole/useWorkObligationRows', () => ({ useWorkObligationRows: () => ({ rows: [], unavailable: [], pending: false }) }));
 // OPS-UX-01: the Console reads the count entitlement; App.tsx always provides it.
+// D4-C: the Problem Center summary has its own suite; no cases are read here.
+jest.mock('components/OpsConsole/useProblemCaseSummary', () => ({ useProblemCaseSummary: () => null, useResolvedProblemCount: () => 0 }));
 jest.mock('hooks/usePlanEntitlement', () => ({ usePlanEntitlement: () => ({ can: () => false }) }));
 jest.mock('react-router-dom', () => ({ useNavigate: () => mockNavigate }));
 

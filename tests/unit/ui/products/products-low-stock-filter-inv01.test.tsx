@@ -54,6 +54,13 @@ jest.mock('pages/floor-planning/useVariantWarehouseBins', () => ({
 }));
 
 jest.mock('@lasyncro/shared/ui', () => ({
+  ...jest.requireActual('../../../../modules/shared/src/ui/Pulse'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListPagination'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListSearchField'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListSort'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/FilterChipGroup'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/InlineNotice'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/MetricGrid'),
   OperationalContextShell: jest.requireActual('../../../../modules/shared/src/ui/OperationalContextShell').OperationalContextShell,
   EntityDetailModal: ({ entityId, title, subtitle, onClose, children }: any) =>
     entityId ? (

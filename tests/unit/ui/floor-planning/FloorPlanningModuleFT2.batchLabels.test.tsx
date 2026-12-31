@@ -4,7 +4,7 @@ import FloorPlanningModuleFT2, { type WarehouseZone } from '../../../../modules/
 import type { PrintSubmitResult } from '../../../../modules/floor-planning/src/ui/components/PrintPreviewPanel';
 
 jest.mock('@lasyncro/shared/ui', () => ({
-  ProductSearchField: require('../../../../modules/shared/src/ui/ProductSearchField').ProductSearchField,
+  ...jest.requireActual('../../../../modules/shared/src/ui'),
   ModuleErrorBoundary: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   ModuleLoadingSkeleton: () => null,
   IsometricCanvas: () => null,
@@ -15,7 +15,8 @@ jest.mock('../../../../modules/floor-planning/src/ui/components/CanvasEditor', (
 }));
 jest.mock('jsbarcode', () => ({ __esModule: true, default: jest.fn() }));
 
-it('excludes the passive warehouse from physical labels and submits the displayed eligible count', async () => {
+// Release D slice 4: the labels are chosen in Locations & labels, which opens with nothing chosen.
+it('excludes the passive warehouse and inactive locations from labels and submits the displayed eligible count', async () => {
   const stock: WarehouseZone = {
     location_code: 'ROOT-PICK', type: 'bin', parent_location_code: 'MAIN-FLOOR',
     barcode: null, active: true, children_count: 0,
@@ -36,10 +37,14 @@ it('excludes the passive warehouse from physical labels and submits the displaye
     onRefresh={jest.fn()} onBatchPrintBarcodes={submit}
   />);
 
-  const batchAction = screen.getByRole('button', { name: /^Labels for \d+ locations$/ });
-  const displayedCount = Number(batchAction.textContent?.match(/\d+/)?.[0]);
-  fireEvent.click(batchAction);
-  fireEvent.click(screen.getByRole('button', { name: /print sheet/i }));
+  fireEvent.click(screen.getByRole('button', { name: 'Locations & labels' }));
+  expect(screen.getByRole('button', { name: 'Preview labels' })).toBeDisabled();
+  expect(screen.queryByRole('checkbox', { name: 'Select MAIN-FLOOR' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select all shown locations' }));
+  const preview = screen.getByRole('button', { name: /^Preview \d+ labels$/ });
+  const displayedCount = Number(preview.textContent?.match(/\d+/)?.[0]);
+  fireEvent.click(preview);
+  fireEvent.click(screen.getByRole('button', { name: `Print ${displayedCount} labels` }));
   await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
   const [submittedCodes, formatId] = submit.mock.calls[0];
   expect(submittedCodes).not.toContain('MAIN-FLOOR');

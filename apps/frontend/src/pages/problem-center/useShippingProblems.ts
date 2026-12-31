@@ -47,8 +47,13 @@ export function useShippingProblems(enabled: boolean) {
 }
 
 /** Operator copy for the outcome the existing resolve endpoint reported. */
-export function writebackOutcomeNotice(action: 'reconcile' | 'acknowledge', outcome: unknown): string {
+export function writebackOutcomeNotice(action: 'authorize_resend' | 'reconcile' | 'acknowledge', outcome: unknown): string {
   if (action === 'acknowledge') return 'Acknowledged.';
+  if (action === 'authorize_resend') {
+    return outcome === 'reconciled_created'
+      ? 'Shopify already has the fulfillment. Nothing was sent.'
+      : 'Resend authorized.';
+  }
   if (outcome === 'reconciled_created') return 'Shopify has the fulfillment. Resolved.';
   if (outcome === 'reconciled_not_created') return 'Shopify has no fulfillment for this order. Fulfill it in Shopify.';
   return 'Shopify could not confirm the outcome yet. Check again later or acknowledge.';
@@ -57,12 +62,12 @@ export function writebackOutcomeNotice(action: 'reconcile' | 'acknowledge', outc
 /** POST to the EXISTING writeback resolve endpoint. Returns the operator notice. */
 export function useResolveShippingProblem() {
   const qc = useQueryClient();
-  return async (problem: ShippingProblem, action: 'reconcile' | 'acknowledge', note: string): Promise<string> => {
+  return async (problem: ShippingProblem, action: 'authorize_resend' | 'reconcile' | 'acknowledge', note: string): Promise<string> => {
     if (!problem.attempt_id) throw new Error('This exception has no Shopify attempt to resolve.');
     try {
       const res = await axiosInstance.post(
         `/api/v1/wms/orders/${problem.lasyncro_order_id}/shopify-writeback/${problem.attempt_id}/resolve`,
-        action === 'acknowledge' ? { action, note: note.trim() } : { action },
+        action === 'reconcile' ? { action } : { action, note: note.trim() },
       );
       return writebackOutcomeNotice(action, res.data?.outcome ?? res.data?.state);
     } finally {

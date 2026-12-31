@@ -67,3 +67,27 @@ describe('Packed Orders handover (SF-SHIP-S5)', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('TEST label');
   });
 });
+
+// A commercial cancellation is shown; it never stops a physical departure being recorded.
+describe('cancelled orders awaiting handover', () => {
+  const open = async () => {
+    const onConfirmHandover = jest.fn().mockResolvedValue([]);
+    render(<PackedOrdersAccess {...({ onFetchPackedOrders: jest.fn().mockResolvedValue([A, { ...B, order_cancelled: true }]), onReprintInvoice: jest.fn(), onConfirmHandover } as any)} />);
+    await openList();
+    return onConfirmHandover;
+  };
+
+  it('marks the cancelled order only', async () => {
+    await open();
+    expect(screen.getByText('Order 2002').closest('li')).toHaveTextContent('Order cancelled');
+    expect(screen.getByText('Order 2001').closest('li')).not.toHaveTextContent('Order cancelled');
+  });
+
+  it('warns in the bulk confirmation and still sends every package', async () => {
+    const onConfirmHandover = await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Carrier collected: hand over 2 packages' }));
+    expect(screen.getByTestId('bulk-handover')).toHaveTextContent('Cancelled: 2002. Confirm only if the carrier really collected it.');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Confirm handover' })); });
+    expect(onConfirmHandover).toHaveBeenCalledWith([{ lasyncro_order_id: 'order-a', parcel_ids: ['pa2'] }, { lasyncro_order_id: 'order-b', parcel_ids: ['pb1'] }]);
+  });
+});

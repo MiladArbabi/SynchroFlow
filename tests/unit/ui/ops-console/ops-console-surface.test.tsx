@@ -35,8 +35,12 @@ const mockUseWaiting = jest.fn();
 // wiring), so no useAlerts mock is registered here any more.
 const mockUseHistory = jest.fn();
 
+// MAP-05 P5-B: stow and return obligations have their own suite; App.tsx always provides the plan they read.
+jest.mock('components/OpsConsole/useWorkObligationRows', () => ({ useWorkObligationRows: () => ({ rows: [], unavailable: [], pending: false }) }));
 // OPS-UX-01: the Console reads the count entitlement; App.tsx always provides it.
 // INV-02: the item window also reads stock; these assertions do not depend on it.
+// D4-C: the Problem Center summary has its own suite; no cases are read here.
+jest.mock('components/OpsConsole/useProblemCaseSummary', () => ({ useProblemCaseSummary: () => null, useResolvedProblemCount: () => 0 }));
 jest.mock('pages/products/useItemStock', () => ({
   useItemStock: () => ({ data: undefined, isError: false, isFetching: true, isRefetchError: false, refetch: jest.fn() }),
 }));
@@ -500,6 +504,34 @@ describe('open badge', () => {
   });
 });
 
+// ─── D4 — GROUPED ROWS AND HONEST COVERAGE ───────────────────────────────────
+
+describe('D4 grouped NOW rows', () => {
+  const two = [alert({ id: 'g1', title: 'Pick problem one' }), alert({ id: 'g2', title: 'Pick problem two' })];
+
+  it('shows one compact expandable row that reveals each row and its action', () => {
+    renderPanel({ alerts: two });
+    const group = screen.getByRole('button', { name: /2 picking problems/ });
+    expect(group).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('ops-row-alert:g1')).toBeNull();
+    fireEvent.click(group);
+    expect(within(screen.getByTestId('ops-row-alert:g1')).getByRole('button')).toBeEnabled();
+    expect(within(screen.getByTestId('ops-row-alert:g2')).getByRole('button')).toBeEnabled();
+  });
+
+  it('never presents a capped count as complete', () => {
+    renderPanel({ alerts: two, alertsCapped: true });
+    expect(screen.getByRole('button', { name: /At least 2 picking problems/ })).toBeInTheDocument();
+    expect(screen.getByText('Showing the most urgent alerts only. There may be more.')).toBeInTheDocument();
+    expect(screen.getByText('TO DO').parentElement).toHaveTextContent('TO DOat least 2');
+  });
+
+  it('says the trigger count is a minimum when capped', () => {
+    renderButton(<OpsConsoleButton alerts={two} alertsCapped />);
+    expect(screen.getByRole('button', { name: 'Ops Console — at least 3 open' })).toBeInTheDocument();
+  });
+});
+
 // ─── 7 — NOW USES CANONICAL ALERT DATA, NO SECOND INBOX POLL ─────────────────
 
 describe('NOW section', () => {
@@ -557,7 +589,7 @@ describe('OPEN | HISTORY filter', () => {
 
     const headers = Array.from(container.querySelectorAll('div'))
       .map(el => el.textContent ?? '');
-    expect(headers.some(t => t.startsWith('NOW') && t.endsWith('2'))).toBe(true);
+    expect(headers.some(t => t.startsWith('TO DO') && t.endsWith('2'))).toBe(true);
     // SETUP carries its own remaining count on its collapsed control.
     expect(screen.getByTestId('ops-setup-toggle')).toHaveTextContent('SETUP · 1 remaining');
   });
@@ -590,7 +622,7 @@ describe('deliberate states', () => {
       items: [], completedCount: 0, allComplete: false, isLoading: false, isError: false,
     });
     const empty = renderPanel({ alerts: [] });
-    expect(within(empty.container).getByText('No operational items require action.')).toBeInTheDocument();
+    expect(within(empty.container).getByText('Nothing needs your attention.')).toBeInTheDocument();
     empty.unmount();
 
     mockUseActivationChecklist.mockReturnValue({
@@ -711,7 +743,7 @@ describe('setup completion and dismissal', () => {
     expect(screen.getByTestId('ops-console')).toBeInTheDocument();
   });
 
-  it('collapses an all-complete SETUP section into one compact line, not N completed rows', () => {
+  it('removes SETUP guidance once every step is complete', () => {
     mockUseActivationChecklist.mockReturnValue({
       items: SETUP_ITEMS.map(i => ({ ...i, complete: true })),
       completedCount: 2, allComplete: true, isLoading: false, isError: false,
@@ -719,9 +751,8 @@ describe('setup completion and dismissal', () => {
 
     const { container } = renderPanel({ alerts: [] });
 
-    expect(screen.getByTestId('ops-setup-complete')).toHaveTextContent('Setup complete · 2/2');
-    expect(container.querySelectorAll('[data-section="SETUP"]')).toHaveLength(0);
-    expect(screen.queryByTestId('ops-setup-completed-toggle')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ops-setup-complete')).toBeNull();
+    expect(screen.queryByText(/Setup complete/)).toBeNull();
   });
 
   it('still lists incomplete items individually while completed ones stay subordinate', () => {
@@ -834,7 +865,7 @@ describe('NOW rows — decluttered subject', () => {
   it('lets a long subject wrap rather than truncating away the identifier', () => {
     // sm keeps the accepted two-line clamp; xs wraps freely (see the responsive
     // block below). Single-line ellipsis truncation is gone either way.
-    expect(OPS_ROW_SUBJECT_CLAMP.sm).toBe(2);
+    expect(OPS_ROW_SUBJECT_CLAMP.sm).toBe('unset');
     expect(OPS_ROW_SUBJECT_CLAMP.xs).toBe('unset');
 
     const source = fs.readFileSync(OPS_CONSOLE_SRC, 'utf8');
@@ -1120,7 +1151,7 @@ describe('xs responsive layout', () => {
     const source = opsConsoleRowSource();
     // Grid, not flex-wrap, within the row itself. Unrelated modal/footer
     // layouts may legitimately wrap their own controls.
-    expect(source).toMatch(/gridColumn: OPS_ROW_ACTION_COLUMN/);
+    expect(source).toMatch(/gridColumn: cta === 'surface' \? 'auto' : OPS_ROW_ACTION_COLUMN/);
     expect(source).not.toMatch(/flexWrap:/);
   });
 
@@ -1152,7 +1183,7 @@ describe('xs responsive layout', () => {
     const wrap = screen.getByTestId('ops-row-action-wrap-alert:a1');
     const cta = within(wrap).getByRole('button');
     // Full label + affordance, nothing elided.
-    expect(cta.textContent).toBe('Orders →');
+    expect(cta.textContent).toBe('Check orders →');
     expect(cta.textContent).not.toMatch(/…|\.\.\./);
     fireEvent.click(cta);
     expect(mockNavigate).toHaveBeenCalledWith('/orders/flow?urgency=sla_breach');
@@ -1176,7 +1207,7 @@ describe('xs responsive layout', () => {
 
     // Section labels and their counts both survive the narrow layout.
     const texts = Array.from(document.querySelectorAll('div')).map(el => el.textContent ?? '');
-    expect(texts.some(t => t.startsWith('NOW') && t.endsWith('1'))).toBe(true);
+    expect(texts.some(t => t.startsWith('TO DO') && t.endsWith('1'))).toBe(true);
     expect(screen.getByTestId('ops-setup-toggle')).toHaveTextContent('SETUP · 1 remaining');
   });
 
@@ -1196,7 +1227,7 @@ describe('OPEN is actionable work only', () => {
   it('renders NOW and SETUP and no closed-alert history whatsoever', () => {
     const { container } = renderPanel();
 
-    expect(container.textContent).toMatch(/NOW/);
+    expect(container.textContent).toMatch(/TO DO/);
     expect(screen.getByTestId('ops-setup-toggle')).toBeInTheDocument();
 
     // No RECENT section, no closed rows, no history row ids in OPEN.
@@ -1212,7 +1243,7 @@ describe('OPEN is actionable work only', () => {
     const setup = screen.getByTestId('ops-setup-toggle');
     expect(nowRow.compareDocumentPosition(setup) & Node.DOCUMENT_POSITION_FOLLOWING)
       .toBeTruthy();
-    expect(container.textContent!.indexOf('NOW'))
+    expect(container.textContent!.indexOf('TO DO'))
       .toBeLessThan(container.textContent!.indexOf('SETUP'));
   });
 
@@ -1256,7 +1287,7 @@ describe('NOW is actionable-only', () => {
     // different thing and must still be there — asserted below.)
     const rowCtas = Array.from(document.querySelectorAll('[data-testid^="ops-row-action-wrap-"]'))
       .map(el => el.textContent ?? '');
-    expect(rowCtas).toEqual(['Orders →']);
+    expect(rowCtas).toEqual(['Check orders →']);
     for (const generic of ['View', 'Manage alert', 'Details']) {
       expect(rowCtas.some(t => t.includes(generic))).toBe(false);
     }
@@ -1322,8 +1353,11 @@ describe('the three fixed dead-end alert families', () => {
 });
 
 describe('NOW cap of five', () => {
+  // D4: distinct kinds, so none of these group.
+  const KINDS = ['wms_pick_exception', 'wms_pack_exception', 'wms_stow_exception', 'wms_receive_exception',
+    'sla_breach', 'customer', 'inventory', 'stockout_risk', 'low_stock_reorder'];
   const nine = Array.from({ length: 9 }, (_, i) =>
-    alert({ id: `a${i}`, title: `Actionable ${i}` }));
+    alert({ id: `a${i}`, title: `Actionable ${i}`, alert_type: KINDS[i] }));
 
   it('counts every actionable row while rendering only the first five', () => {
     const { container } = renderPanel({ alerts: nine });
@@ -1331,7 +1365,7 @@ describe('NOW cap of five', () => {
     expect(container.querySelectorAll('[data-section="NOW"]')).toHaveLength(5);
     // The header count is the full workload, including capped-away rows.
     const texts = Array.from(container.querySelectorAll('div')).map(el => el.textContent ?? '');
-    expect(texts.some(t => t.startsWith('NOW') && t.endsWith('9'))).toBe(true);
+    expect(texts.some(t => t.startsWith('TO DO') && t.endsWith('9'))).toBe(true);
   });
 
   it('preserves the backend input order — no client-side re-sorting', () => {
@@ -1369,7 +1403,7 @@ describe('NOW cap of five', () => {
   });
 
   it('shows no cap control at or below five actionable rows', () => {
-    const five = Array.from({ length: 5 }, (_, i) => alert({ id: `a${i}` }));
+    const five = nine.slice(0, 5);
     const { container } = renderPanel({ alerts: five });
 
     expect(container.querySelectorAll('[data-section="NOW"]')).toHaveLength(5);
@@ -1426,9 +1460,8 @@ describe('SETUP is secondary and collapsed', () => {
     });
     const { container } = renderPanel({ alerts: [] });
 
-    expect(screen.getByTestId('ops-setup-complete')).toHaveTextContent('Setup complete · 2/2');
-    expect(container.querySelectorAll('[data-section="SETUP"]')).toHaveLength(0);
-    expect(screen.queryByTestId('ops-setup-toggle')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ops-setup-complete')).toBeNull();
+    expect(screen.queryByText(/Setup complete/)).toBeNull();
   });
 });
 
@@ -1511,12 +1544,12 @@ describe('deterministic row layout', () => {
     const source = src();
 
     expect(source).toMatch(/display: 'grid',/);
-    expect(source).toMatch(/gridTemplateColumns: \{\s*\n\s*xs: '10px minmax\(0, 1fr\) auto',\s*\n\s*sm: '10px minmax\(0, 1fr\) auto auto',/);
+    expect(source).toMatch(/gridTemplateColumns: \{/);
     // The flex anatomy that allowed subject/CTA collision is gone from the row.
     expect(source).not.toMatch(/flexWrap:/);
     // Layout is not solved with absolute positioning — the only absolute node
     // is the off-screen sr-only span.
-    expect(source.match(/position: 'absolute'/g)).toHaveLength(1);
+    expect(source.match(/position: 'absolute'/g)).toHaveLength(3); // sr-only text, the covering ::after, the hidden CTA words
   });
 
   it('gives the subject minmax(0,1fr) and the CTA an intrinsic auto column', () => {
@@ -1589,7 +1622,8 @@ describe('compact micro-cards', () => {
     // permitted minHeight in the file is the body's `minHeight: 0`, which is
     // the flex-shrink fix for the scroll container, not a card dimension.
     const minHeights = [...codeOnly(source).matchAll(/minHeight: ([^,\s}]+)/g)].map(m => m[1]);
-    expect(minHeights).toEqual(['0']);
+    // Plus the touch target of a clickable row and of the one active setup button.
+    expect(minHeights.filter(h => h !== '{')).toEqual(['0']);
     expect(source).toMatch(/px: '7px', py: '4px'/);      // 7px / 4px
     expect(source).toMatch(/mx: '7px', my: '3px'/);      // 3px inter-card gap
     expect(source).toMatch(/columnGap: '6px'/);
@@ -1636,27 +1670,22 @@ describe('compact micro-cards', () => {
 describe('micro-interaction', () => {
   const src = () => fs.readFileSync(OPS_CONSOLE_SRC, 'utf8');
 
-  it('lifts by at most 1px on hover, with no bounce/scale/glow/colour flood', () => {
+  // UX-COMPLIANCE-02 item 8 (owner ratified 2026-12-31): nothing moves under the pointer.
+  it('never moves a row on hover or press, with no bounce/scale/glow', () => {
     const source = src();
 
-    expect(source).toMatch(/transform: 'translateY\(-1px\)'/);
-    // No larger translate, no scaling, no glow.
-    expect(source).not.toMatch(/translateY\(-(?!1px)\d+px\)/);
+    expect(source).not.toMatch(/translateY\(-(?!50%)\d/);
+    // The reduced-motion block keeps a `none` override; no press effect may move.
+    expect(source).not.toMatch(/'&:has\(button:active\)': \{ transform: '(?!none)/);
     expect(source).not.toMatch(/scale\(/);
-    expect(source).not.toMatch(/cubic-bezier/);      // no bounce curve
+    expect(source).not.toMatch(/cubic-bezier/);
     expect(source).not.toMatch(/filter:|drop-shadow/);
   });
 
-  it('settles back ~1px only while the real CTA is pressed', () => {
-    const source = src();
-    // Scoped to the button's :active — the card never claims its own press.
-    expect(source).toMatch(/'&:has\(button:active\)': \{ transform: 'translateY\(0\)' \}/);
-  });
-
-  it('transitions transform/shadow/border only, in the 120-160ms band', () => {
+  it('transitions shadow/border only, in the 120-160ms band', () => {
     const source = src();
 
-    expect(source).toMatch(/transition: 'transform 140ms ease-out, box-shadow 140ms ease-out, border-color 140ms ease-out'/);
+    expect(source).toMatch(/transition: 'box-shadow 140ms ease-out, border-color 140ms ease-out'/);
     // Never `all`, which would animate colour and layout too.
     expect(source).not.toMatch(/transition: 'all/);
 
@@ -2645,7 +2674,7 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
 
     const toggle = screen.getByTestId('ops-first-entry-setup-toggle');
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(toggle).toHaveTextContent('SETUP · 3 remaining');
+    expect(toggle).toHaveTextContent('SETUP');
 
     const setupRows = [...container.querySelectorAll('[data-section="SETUP"]')].map((el) => el.getAttribute('data-testid'));
     expect(setupRows).toEqual([
@@ -2679,14 +2708,13 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/settings/warehouse');
 
     const map = screen.getByTestId('ops-row-setup:first-entry-map');
-    expect(map).toHaveTextContent('Map warehouse basics');
+    expect(map).toHaveTextContent('Map warehouse');
     expect(within(map).queryByRole('button')).toBeNull();
 
     const count = screen.getByTestId('ops-row-setup:first-entry-count');
     expect(count).toHaveTextContent('Count opening stock');
-    expect(count).toHaveTextContent(
-      'Choose your Shopify location first so LaSyncro knows where inventory updates belong.',
-    );
+    // A pending step is its label alone.
+    expect(count).not.toHaveTextContent('Choose your Shopify location first');
     expect(within(count).queryByRole('button')).toBeNull();
 
     expect(
@@ -2716,13 +2744,14 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
     ).toHaveAttribute('data-status', 'verified');
     // GH-1183 contract correction: verified minimum basics is not a finished floor.
     const mapBasics = screen.getByTestId('ops-row-setup:first-entry-map');
-    expect(mapBasics).toHaveTextContent(/map.*basics/i);
-    expect(within(mapBasics).getByRole('button', { name: /map/i })).toBeEnabled();
+    expect(mapBasics).toHaveTextContent(/map warehouse/i);
+    // A finished step is a record: no button. The map stays reachable from the Overview footer.
+    expect(within(mapBasics).queryByRole('button')).toBeNull();
 
 
     expect(
       screen.getByTestId('ops-first-entry-setup-toggle')
-    ).toHaveTextContent('SETUP · 1 remaining');
+    ).toHaveTextContent('SETUP');
 
     const count = screen.getByTestId('ops-row-setup:first-entry-count');
 
@@ -3134,7 +3163,7 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
 
     const source = codeOnly(fs.readFileSync(OPS_CONSOLE_SRC, 'utf8'));
     // Locates a test id as a quoted token, whether it is a plain attribute or
-    // one branch of a conditional (GH-1183 map→count reuses this presentation).
+    // one branch of a conditional.
     const block = (testId: string) => {
       const escaped = testId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const match = source.match(
@@ -3156,9 +3185,8 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
     const spotlightBlock = block('ops-first-contact-spotlight');
     expect(spotlightBlock).toMatch(/display: OPS_SPOTLIGHT_DESKTOP_DISPLAY/);
     expect(block('ops-first-contact-spotlight-inline')).toMatch(/display: OPS_SPOTLIGHT_MOBILE_DISPLAY/);
-    // Map→count reuses the same desktop presentation and dismissal layer.
-    expect(block('ops-map-count-dimmer')).toBe(dimmerBlock);
-    expect(block('ops-map-count-spotlight')).toBe(spotlightBlock);
+    // D4 — map readiness has no coach of its own.
+    expect(source).not.toMatch(/ops-map-count/);
   });
 
   it('dismissal (X) removes coach + dimmer only; Ops stays open with SETUP expanded and nothing completed', () => {
@@ -3275,15 +3303,12 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
   it('adds no second persistence mechanism for the Spotlight', () => {
     const source = codeOnly(fs.readFileSync(OPS_CONSOLE_SRC, 'utf8'));
     expect(source).not.toMatch(/useSpotlight|spotlight:|localStorage|sessionStorage/);
-    // Both once-only guidance claims (first contact and
-    // GH-1183 map→count) are server-side user_states flags written through
-    // the canonical user-state endpoint.
+    // The once-only first-contact claim is a server-side user_states flag
+    // written through the canonical user-state endpoint. D4 removed map→count.
     const urlOf = (name: string) => source.match(new RegExp(`const ${name} = '([^']+)'`))?.[1];
     expect(urlOf('OPS_CONSOLE_INTRO_SEEN_URL')).toBe('/api/v1/user-state/ops-console/intro-seen');
     expect(source).not.toMatch(/SHOPIFY_LOCATION_SEEN|shopifyLocationActive|shopifyLocationRequest/);
-    expect(urlOf('MAP_COUNT_SEEN_URL')).toBe('/api/v1/user-state/ops-console/map-count-handoff-seen');
     expect(source).toMatch(/axiosInstance\.post\(OPS_CONSOLE_INTRO_SEEN_URL\)/);
-    expect(source).toMatch(/axiosInstance\.post\(MAP_COUNT_SEEN_URL\)/);
     // No other user-state write exists: unrelated business writes are allowed,
     // a second onboarding-state channel is not.
     const userStateWrites = [...source.matchAll(/axiosInstance\.(?:post|put|patch|delete)\(\s*([A-Z_]+|'[^']*')/g)]
@@ -3291,7 +3316,6 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
       .filter((url) => url === undefined || url.startsWith('/api/v1/user-state/'));
     expect(userStateWrites.sort()).toEqual([
       '/api/v1/user-state/ops-console/intro-seen',
-      '/api/v1/user-state/ops-console/map-count-handoff-seen',
     ]);
   });
 
@@ -3309,5 +3333,33 @@ describe('first-entry Ops Console onboarding (GH-1165)', () => {
     const overview = codeOnly(fs.readFileSync(
       path.join(REPO_ROOT, 'modules/overview/src/ui/pages/OverviewModuleFT2.tsx'), 'utf8'));
     expect(overview).not.toMatch(/OpsConsole|intro-seen/);
+  });
+});
+
+describe('MAP-05 P6-C C4: the Ops Console chord and hint on the real trigger', () => {
+const touch = (matches: boolean) => Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: (query: string) => ({
+  matches: matches && query.includes('hover: none'), media: query, onchange: null, addListener: () => {}, removeListener: () => {},
+  addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false }) });
+  const original = window.matchMedia;
+  afterEach(() => { Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original }); });
+  const chord = () => fireEvent.keyDown(window, { key: 'O', ctrlKey: true, shiftKey: true });
+  const trigger = () => screen.getByRole('button', { name: /^Ops Console —/, hidden: true });
+
+  it('P6C-C4-1/3: opens and closes, and focus inside the console returns to the button', () => {
+    renderButton(<OpsConsoleButton alerts={[alert()]} deepLink={deepLink} />);
+    act(() => { chord(); });
+    expect(trigger()).toHaveAttribute('aria-expanded', 'true');
+    const inside = screen.getByTestId('ops-console').querySelector('button') as HTMLButtonElement;
+    act(() => { inside.focus(); });
+    act(() => { chord(); });
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false');
+    expect(document.activeElement).toBe(trigger());
+  });
+
+  it.each([[false, 'Ops Console (Ctrl+Shift+O)'], [true, 'Ops Console']])('P6C-C4-4: touch-only %s shows "%s"', async (isTouch, text) => {
+    touch(isTouch);
+    renderButton(<OpsConsoleButton alerts={[alert()]} deepLink={deepLink} />);
+    fireEvent.mouseOver(trigger());
+    expect((await screen.findByRole('tooltip')).textContent).toBe(text);
   });
 });

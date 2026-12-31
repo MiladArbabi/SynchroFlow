@@ -290,10 +290,10 @@ describe('S5-B (2) — Open/Closed list history', () => {
 
   it('search survives opening a PO and returning to the list', () => {
     renderAt('/', buildProps(ALL));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Search PO or supplier' }), { target: { value: 'Dock' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search PO or supplier' }), { target: { value: 'Dock' } });
     fireEvent.click(row(ARRIVED.id));
     fireEvent.click(back());
-    expect(screen.getByRole('textbox', { name: 'Search PO or supplier' })).toHaveValue('Dock');
+    expect(screen.getByRole('searchbox', { name: 'Search PO or supplier' })).toHaveValue('Dock');
     expect(screen.queryByTestId(`po-row-${DRAFT.id}`)).toBeNull();
   });
 });

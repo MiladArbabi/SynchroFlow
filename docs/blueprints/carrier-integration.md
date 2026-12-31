@@ -578,6 +578,8 @@ Aggregate `parcel_tracking_events` into a Carrier Performance tab in Warehouse A
 
 ### WM-42 — CPT Pressure Indicator (P2)
 
+> Not built. Map contract v1.47 (PB-3, PB-4): the cutoff and the work left are shown separately, without a projection or a "miss" claim. This idea needs an owner decision first.
+
 **Effort:** 1 sprint (frontend-heavy)
 
 Real-time widget in WMS module:

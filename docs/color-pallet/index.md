@@ -27,7 +27,7 @@
 | `--rule` | `#E8E6E0` | `rgba(255,255,255,0.08)` | Default border / hairline. |
 | `--rule-2` | `#D1CFC8` | `rgba(255,255,255,0.14)` | Stronger separator. |
 | `--space-1…4` | `#151D29` `#1C2740` `#243050` `#2E3D62` | same | Dark sections, identical in both modes. |
-| `--space-azure` | `#1FA8FF` | `#1FA8FF` | Spatial / live-map highlight. |
+| `--space-azure` | `#0B84D8` | `#1FA8FF` | Spatial / live-map highlight: work in progress. At least 3:1 on the map floor and shelves in both themes (P6-9). |
 
 All `--ink*` values hold ≥ 4.5:1 on `--bg`, `--bg-2` and `--surface` in both modes.
 
@@ -53,7 +53,7 @@ a station: `--warning-ink`, `--space-azure`, `--critical-ink`) and destination c
 |---|---|---|---|
 | `--map-top` | 7% in `--surface` | 58% in `--bg-2` | Top surface of a structure. |
 | `--map-deck` | 17% in `--surface` | 40% in `--bg-2` | Shelf deck. |
-| `--map-recess` / `--map-recess-2` | 26% / 34% in `--bg-2` | 20% / 12% in `--bg` | Inside of an open container or cage, its two back faces. Racks have none (VC09). The second is also the inside floor of a picking bin. |
+| `--map-recess` / `--map-recess-2` | 26% / 34% in `--bg-2` | 20% / 12% in `--bg` | Inside of an open container or cage, its two back faces. Racks have none (VC09).. |
 | `--map-edge` | 54% in `--bg-2` | 92% in `--ink` | Front edge of a shelf or bench. |
 | `--map-edge-2` | 68% in `--bg-2` | 80% in `--bg-2` | Side edge of a shelf or bench. |
 | `--map-post` | 86% in `--bg-2` | 66% in `--ink` | Uprights, legs and cage posts. |
@@ -62,8 +62,8 @@ a station: `--warning-ink`, `--space-azure`, `--critical-ink`) and destination c
 | `--map-line` | 24% in `--bg-2` | 40% in `--bg-2` | Floor lines. |
 | `--map-screen` | 12% in `--surface` | 16% in `--bg` | Screen on the packing table. |
 | `--map-tag` | `--surface` | `--ink-2` | Blank level tag on a shelf edge. |
-| `--map-parcel` / `--map-parcel-2` / `--map-parcel-top` | `--map-post`: 82% / 100% / 62% in `--surface` | `--ink`: 78% / 62% / 100% in `--bg` | Front and inner side, outer side, and inner back of a picking bin (VC14). |
-| `--map-parcel-tape` | `--surface` | `--bg` | Rim of a picking bin. |
+| `--map-parcel` / `--map-parcel-2` / `--map-parcel-top` / `--map-parcel-in` | `#B48A60` / `#94694A` / `#CBA57C` / `#80593D` | the same | Cardboard: front, side, top or inner back, and inside floor of cartons and picking bins (VC14, P6-8). One brown in both themes; it carries no meaning. |
+| `--map-parcel-tape` | `#694830` | the same | Rim of a picking bin, edges of cartons. |
 | `--map-shadow` | `rgba(0,0,0,0.08)` | `rgba(0,0,0,0.24)` | Contact shadow. |
 
 The 2D plan of the layout editor (MAP-02 Package 4) builds on the same surfaces:

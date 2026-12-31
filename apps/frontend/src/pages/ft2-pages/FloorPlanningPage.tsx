@@ -5,10 +5,8 @@ import { useActivationChecklist } from '../../hooks/useActivationChecklist';
 import { useSpotlight } from '../../hooks/useSpotlight';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { axiosInstance } from 'api/axiosConfig';
-import { AxiosError } from 'axios';
-import { printViaQz } from 'utils/qzPrint';
 import { FloorPlanningModuleFT2 } from '@lasyncro/floor-planning';
-import type { FloorPlanningMode, PrintSubmitResult } from '@lasyncro/floor-planning';
+import type { FloorPlanningMode } from '@lasyncro/floor-planning';
 import useConfig from 'hooks/useConfig';
 import { useOptionalToast } from '../../contexts/ToastContext';
 import { useFloorPlanning } from '../floor-planning/useFloorPlanning';
@@ -19,16 +17,16 @@ import {
   useCreateZone, 
   useDeleteZone,
   useDeleteZones,
+  useSetZonesActive,
   useDuplicateZones,
   useUpdateZone,
   useUpdateZonePositions,
-  usePrintBarcode,
-  useBatchPrintBarcodes,
+  useUpdateLayoutGroup,
 } from '../floor-planning/useZoneManagement';
+import { useLabelPrinting } from '../floor-planning/useLabelPrinting';
 import { useProblemCenter } from '../problem-center/useProblemCenter';
 import { reconcileMapProblems } from '../overview/overviewOperationalState';
 import { STOCK_LEGEND, WORK_LEGEND, projectMapInventoryStates } from '../overview/mapInventoryStates';
-import { useMapNewWork } from '../overview/useNewWork';
 import { useLocationCountWork } from '../wms/useLocationCountWork';
 import { CommercialGate } from '../../components/CommercialGate';
 import { useCommercialAccess } from '../../runtime/commercialContext';
@@ -106,18 +104,18 @@ function FloorPlanningWorkspace({ liveMap, advanced }: { liveMap: boolean; advan
   const problems = useMemo(() => reconcileMapProblems(problemTasks ?? [], new Set()).byLocation, [problemTasks]);
   const inventory = useMemo(() => projectMapInventoryStates(gridData?.locations ?? [], occupancyData?.inventoryInspection, countWork, problems),
     [gridData?.locations, occupancyData?.inventoryInspection, countWork, problems]);
-  const newWorkCodes = useMapNewWork(inventory, { problems, countWork, problemsKnown: problemTasks != null, stockKnown: gridData != null && occupancyData?.inventoryInspection != null });
-  const printBarcode  = usePrintBarcode();
-  const batchPrintBarcodes = useBatchPrintBarcodes();
+  const labelPrinting = useLabelPrinting();
   const { data: binLogData, isLoading: isBinLogLoading } = useBinLog(advanced ? activeBinLog : undefined);
   const { data: binStatsData } = useBinStats(liveMap ? selectedBin : undefined);
   const createZone    = useCreateZone();
   const toast = useOptionalToast();
   const deleteZone    = useDeleteZone();
   const deleteZones    = useDeleteZones();
+  const setZonesActive = useSetZonesActive();
   const duplicateZones = useDuplicateZones();
   const updateZone           = useUpdateZone();
   const updateZonePositions  = useUpdateZonePositions();
+  const updateLayoutGroup    = useUpdateLayoutGroup();
 
   useEffect(() => {
     if (!variantId) { setVariantFocusBins([]); return; }
@@ -128,35 +126,15 @@ function FloorPlanningWorkspace({ liveMap, advanced }: { liveMap: boolean; advan
 
   // Edit layout keeps the existing ?tab=setup&view=canvas URL; returning to
   // inspection clears the retired tab params (variantId is preserved).
-  const handleModeChange = (next: FloorPlanningMode) => setSearchParams(prev => {
+  // Opened from the Overview map, Done editing goes back to it with the same location (UNIFIED-MAP-01).
+  const fromOverview = searchParams.get('from') === 'overview';
+  const handleModeChange = (next: FloorPlanningMode, selectedCode?: string) => next === 'inspect' && fromOverview
+    ? navigate(selectedCode ? `/overview?location=${encodeURIComponent(selectedCode)}` : '/overview')
+    : setSearchParams(prev => {
     prev.delete('tab'); prev.delete('view'); prev.delete('subTab');
     if (next === 'edit') { prev.set('tab', 'setup'); prev.set('view', 'canvas'); }
     return prev;
   });
-
-  // SHOP-REVIEW-BARCODE-PRINT-05: generate the label PDF, attempt optional QZ
-  // dispatch, and hand the label preview a discriminated outcome. The UI owns all
-  // browser-tab / download behaviour — this page never calls window.open.
-  const submitPrint = async (
-    fetchBlob: () => Promise<Blob>,
-    role: 'location_label' | 'product_label',
-  ): Promise<PrintSubmitResult> => {
-    let blob: Blob;
-    try {
-      blob = await fetchBlob();
-    } catch (err) {
-      const status = err instanceof AxiosError ? err.response?.status : undefined;
-      if (status === 400 || status === 404) return { outcome: 'empty' };
-      // MI-D24 — server refused: a label cannot carry its full address on this format.
-      if (status === 422) return { outcome: 'error', message: 'Some labels can’t show their full address on this format. Choose a format that fits.' };
-      return { outcome: 'error', message: 'Could not generate the labels. Please try again.' };
-    }
-    const dispatch = await printViaQz(blob, role, axiosInstance);
-    if (dispatch.status === 'dispatched') {
-      return { outcome: 'dispatched', printerName: dispatch.printerName };
-    }
-    return { outcome: 'browser', blob, reason: dispatch.reason };
-  };
 
   return (
       <Box sx={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -185,7 +163,6 @@ function FloorPlanningWorkspace({ liveMap, advanced }: { liveMap: boolean; advan
             productThumbnails={productThumbnails}
             stockByLocation={inventory.stock}
             workStateByLocation={liveMap ? inventory.states : undefined}
-            newWorkCodes={liveMap ? newWorkCodes : undefined}
             workByLocation={liveMap ? inventory.work : undefined}
             mapLegend={liveMap ? MAP_LEGEND : STOCK_MAP_LEGEND}
             onOpenWork={navigate}
@@ -210,19 +187,19 @@ function FloorPlanningWorkspace({ liveMap, advanced }: { liveMap: boolean; advan
               return created;
             }}
             onDeleteZone={(code) => deleteZone.mutateAsync(code)}
-            onDeleteZones={!advanced ? undefined : (codes) => deleteZones.mutateAsync(codes)}
+            onDeleteZones={!advanced ? undefined : (locationCodes, moveChildrenTo) => deleteZones.mutateAsync({ locationCodes, moveChildrenTo })}
+            onSetZonesActive={!advanced ? undefined : async (locationCodes, active) => { await setZonesActive.mutateAsync({ locationCodes, active }); }}
             onDuplicateZones={!advanced ? undefined : (payload) => duplicateZones.mutateAsync(payload)}
             onUpdateZone={(code, payload) => updateZone.mutateAsync({ locationCode: code, ...payload })}
             onUpdateZonePositions={!advanced ? undefined : (positions) => updateZonePositions.mutateAsync(positions)}
-            onPrintBarcode={(locationCode) => printBarcode.mutateAsync(locationCode)}
+            onUpdateLayoutGroup={!advanced ? undefined : (location_codes, state, aisle_code) => updateLayoutGroup.mutateAsync({ location_codes, state, aisle_code })}
+            onPrintBarcode={(locationCode) => labelPrinting.printLocation(locationCode)}
             // SHOP-REVIEW-BARCODE-PRINT-05: PDF → optional QZ dispatch → discriminated
             // outcome. No window.open here; the label preview renders the result and
             // owns the durable browser Open/Download recovery.
-            onBatchPrintBarcodes={(locationCodes, formatId) =>
-              submitPrint(() => batchPrintBarcodes.mutateAsync({ locationCodes, formatId }), 'location_label')
-            }
-            onCheckLabelFormats={async (locationCodes) => (await axiosInstance
-              .post<{ formats: Record<string, string[]> }>('/api/v1/floor-planning/zones/print-compatibility', { locationCodes })).data.formats}
+            onPrintLabel={labelPrinting.printSingle}
+            onBatchPrintBarcodes={labelPrinting.printLocations}
+            onCheckLabelFormats={labelPrinting.checkFormats}
             mode={mode}
             onModeChange={handleModeChange}
             suppressLocationRail={isOpsConsoleOpen}

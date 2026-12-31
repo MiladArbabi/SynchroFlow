@@ -31,15 +31,15 @@ it('distinguishes unavailable responses, absent canonical records and explicit z
   expect(screen.getByText('Occupancy unavailable')).toBeVisible();
   expect(screen.queryByText(/\d+ out of stock/)).not.toBeInTheDocument();
   fireEvent.click(onMap('EMPTY')!);
-  expect(screen.getByText('Occupancy information is unavailable.')).toBeVisible();
+  expect(screen.getAllByText('Unavailable').length).toBeGreaterThan(0);
   expect(screen.queryByText('Nothing stored here right now.')).not.toBeInTheDocument();
   rerender(<FloorPlanningModuleFT2 {...props} gridOccupancy={{}} />);
   expect(screen.getByText('0 out of stock')).toBeVisible();
-  expect(screen.getByText('3 unknown')).toBeVisible();
-  expect(screen.getByText('Occupancy information is unavailable.')).toBeVisible();
+  expect(screen.getByText('3 without a stock record')).toBeVisible();
+  expect(screen.getAllByText('Unavailable').length).toBeGreaterThan(0);
   rerender(<FloorPlanningModuleFT2 {...props} gridOccupancy={{}} inventoryInspection={{ EMPTY: detail(0) }} />);
   expect(screen.getByText('1 out of stock')).toBeVisible();
-  expect(screen.getByText('2 unknown')).toBeVisible();
+  expect(screen.getByText('2 without a stock record')).toBeVisible();
   expect(screen.getByText('Nothing stored here right now.')).toBeVisible();
 });
 
@@ -84,15 +84,15 @@ it('keeps negative and unknown locations distinct from empty on the map, in the 
   const hatched = (code: string) => container.querySelector(`[data-location-code="${code}"] [data-unconfirmed]`) !== null;
   expect(['EMPTY', 'NEGATIVE', 'UNKNOWN'].map(bay)).toEqual(['empty', 'below', 'unknown']);
   expect(screen.getByText('1 out of stock')).toBeVisible();
-  expect(screen.getByText('1 unknown')).toBeVisible();
+  expect(screen.getByText('1 without a stock record')).toBeVisible();
   expect(['EMPTY', 'NEGATIVE', 'UNKNOWN'].map(hatched)).toEqual([false, true, true]);
   fireEvent.click(document.querySelector('[data-location-code="NEGATIVE"]')!);
-  expect(screen.getByText('-2 units')).toBeVisible();
-  expect(screen.getByText('Negative inventory is recorded here.')).toBeVisible();
+  expect(screen.getAllByText('-2 units')[0]).toBeVisible();
+  expect(screen.getByText('Stock discrepancy', { selector: '[role="status"]' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Empty bins' }));
   expect(['EMPTY', 'NEGATIVE', 'UNKNOWN'].map(hatched)).toEqual([false, true, true]);
   fireEvent.click(document.querySelector('[data-location-code="UNKNOWN"]')!);
-  expect(screen.getByText('Occupancy information is unavailable.')).toBeVisible();
+  expect(screen.getAllByText('No stock record').length).toBeGreaterThan(0);
   expect(screen.queryByText('Nothing stored here right now.')).not.toBeInTheDocument();
 });
 
@@ -138,7 +138,7 @@ it('S4 correction: positive legacy occupancy cannot confirm a zero stocked-bin c
 it('S4 correction: partial canonical knowledge is unavailable, while complete canonical zero confirms zero stocked bins', () => {
   const { rerender } = render(<FloorPlanningModuleFT2 {...props} gridOccupancy={{}} inventoryInspection={{ EMPTY: detail(0) }} />);
   expect(screen.getByText('3 bins across 0 aisles · Verified stock count unavailable')).toBeVisible();
-  expect(screen.getByText('2 unknown')).toBeVisible();
+  expect(screen.getByText('2 without a stock record')).toBeVisible();
   rerender(<FloorPlanningModuleFT2 {...props} gridOccupancy={{}} inventoryInspection={{ EMPTY: detail(0), LOW: detail(0), FULL: detail(0) }} />);
   expect(screen.getByText('3 bins across 0 aisles · 0 bins with stock')).toBeVisible();
 });
@@ -176,5 +176,5 @@ it('S4 counts only actual bins across the headline and rail, preserving signed s
   expectFloorFact('Bins with stock', '2');
   expectFloorFact('Low on stock', '1');
   fireEvent.click(document.querySelector('[data-location-code="NEGATIVE"]')!);
-  expect(screen.getByText('-2 units')).toBeVisible();
+  expect(screen.getAllByText('-2 units')[0]).toBeVisible();
 });

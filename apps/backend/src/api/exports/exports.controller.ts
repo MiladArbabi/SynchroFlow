@@ -48,7 +48,10 @@ import {
   likeContains,
   outboundLedgerWhere,
   outboundMembersSql,
+  outboundPeriodBounds,
 } from '../orders/outboundReadModel.js';
+import { resolveShopTimezone } from '../../services/shop/shopClock.service.js';
+import { returnedUnitsSql } from '../../services/returns/returnedUnits.js';
 import { presentPaymentStatus, presentTotal } from '../../services/shopify/shopifyOrderFinancials.service.js';
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
@@ -111,6 +114,14 @@ class InvalidColumnFilterError extends InvalidFilterError {
   }
 }
 
+/** Which orders are in a week or month is not known without the shop's timezone; no other is assumed. */
+class ShopTimezoneRequiredError extends InvalidFilterError {
+  constructor() {
+    super('SHOP_TIMEZONE_REQUIRED', 'Set your shop timezone in Settings, Localization to export a period, or export all time.');
+    this.name = 'ShopTimezoneRequiredError';
+  }
+}
+
 // Invalid Date serializes to a NaN-laden string ('0NaN-NaN-NaNT...') that
 // Postgres rejects at cast time with a 500 — this must reject before the
 // value ever reaches Knex/the query. Non-string input (e.g. a bare number)
@@ -154,6 +165,8 @@ interface ColumnDef {
   key: string;
   label: string;
   sql: string;
+  /** A moment, written on the shop clock (atShopTime). */
+  shopTime?: true;
 }
 
 type ExportResource = 'orders' | 'outbound' | 'returns' | 'finances' | 'products';
@@ -167,7 +180,7 @@ export const EXPORT_COLUMNS: Record<ExportResource, ColumnDef[]> = {
     )` },
     // Space-separated, not ISO 8601: Excel auto-parses 'YYYY-MM-DD HH24:MI:SS'
     // as a date/time value, but treats a 'T'-separated ISO string as text.
-    { key: 'created_at', label: 'Created', sql: "to_char(o.order_created_at AT TIME ZONE s.timezone, 'YYYY-MM-DD HH24:MI:SS')" },
+    { key: 'created_at', label: 'Created', sql: 'o.order_created_at', shopTime: true },
     { key: 'total_price', label: 'Total', sql: presentTotal() },
     { key: 'currency', label: 'Currency', sql: 'o.currency' },
     { key: 'payment_state', label: 'Payment status', sql: presentPaymentStatus() },
@@ -191,7 +204,7 @@ export const EXPORT_COLUMNS: Record<ExportResource, ColumnDef[]> = {
     // inside the shared members CTE as a scalar subquery, never a join:
     // an order can map to more than one external identity.
     { key: 'external_order_id', label: 'Order number', sql: "COALESCE(m.external_order_name, 'ID ' || m.external_order_id, '—')" },
-    { key: 'shipped_at', label: 'Shipped', sql: "to_char(m.shipped_at AT TIME ZONE s.timezone, 'YYYY-MM-DD HH24:MI:SS')" },
+    { key: 'shipped_at', label: 'Shipped', sql: 'm.shipped_at', shopTime: true },
     { key: 'total_price', label: 'Total', sql: 'm.total_price' },
     { key: 'currency', label: 'Currency', sql: 'm.currency' },
     // Multi-parcel truth: reported only when the whole parcel set agrees, so a
@@ -214,7 +227,7 @@ export const EXPORT_COLUMNS: Record<ExportResource, ColumnDef[]> = {
   ],
   returns: [
     { key: 'return_id', label: 'Return ID', sql: 're.lasyncro_refund_execution_id' },
-    { key: 'created_at', label: 'Created', sql: "to_char(re.executed_at AT TIME ZONE s.timezone, 'YYYY-MM-DD HH24:MI:SS')" },
+    { key: 'created_at', label: 'Created', sql: 're.executed_at', shopTime: true },
     { key: 'order_id', label: 'Order ID', sql: 're.lasyncro_order_id' },
     { key: 'order_number', label: 'Order number', sql: `(
       SELECT COALESCE(n.external_order_name, 'ID ' || n.external_order_id) FROM external_order_identity_map n
@@ -222,7 +235,8 @@ export const EXPORT_COLUMNS: Record<ExportResource, ColumnDef[]> = {
     )` },
     { key: 'item_title', label: 'Item', sql: "COALESCE(ru.title, '—')" },
     { key: 'sku', label: 'SKU', sql: "COALESCE(ru.sku, '—')" },
-    { key: 'units_returned', label: 'Units returned', sql: 'COALESCE(reli.refunded_quantity, 0)' },
+    { key: 'units_returned', label: 'Units returned', sql: returnedUnitsSql('reli', 'o.shop_id') },
+    { key: 'units_refunded', label: 'Units refunded', sql: 'COALESCE(reli.refunded_quantity, 0)' },
     // ::text cast is required: COALESCE resolves its argument types at
     // parse time, before any row is read. Against the return_reason_type
     // enum, the '—' literal fails type resolution regardless of whether
@@ -236,7 +250,7 @@ export const EXPORT_COLUMNS: Record<ExportResource, ColumnDef[]> = {
       SELECT COALESCE(n.external_order_name, 'ID ' || n.external_order_id) FROM external_order_identity_map n
       WHERE n.lasyncro_order_id = oms.lasyncro_order_id ORDER BY n.id LIMIT 1
     )` },
-    { key: 'created_at', label: 'Created', sql: "to_char(o.order_created_at AT TIME ZONE s.timezone, 'YYYY-MM-DD HH24:MI:SS')" },
+    { key: 'created_at', label: 'Created', sql: 'o.order_created_at', shopTime: true },
     { key: 'total_price', label: 'Total', sql: presentTotal() },
     { key: 'currency', label: 'Currency', sql: 'o.currency' },
     { key: 'gross_revenue', label: 'Gross revenue', sql: 'oms.gross_revenue' },
@@ -275,6 +289,23 @@ function resolveColumns(resource: ExportResource, requested: unknown): ColumnDef
   }
   return all.filter((c) => requestedKeys.has(c.key));
 }
+
+/**
+ * MAP-05 P6-B C2: moments on the shop clock. Without a usable timezone they are in UTC, and the column says so in its name; a file
+ * never holds a UTC time under the name of a shop time. The zone comes from the shared resolver, so Postgres can read it, and only
+ * its own characters reach the SQL.
+ */
+function atShopTime(defs: ColumnDef[], timezone: string | null): ColumnDef[] {
+  const zone = resolveShopTimezone(timezone);
+  if (zone && !/^[A-Za-z0-9_+\-/]+$/.test(zone)) throw new Error('EXPORT_TIMEZONE_INVALID');
+  return defs.map((c) => (c.shopTime
+    ? { key: zone ? c.key : `${c.key}_utc`, label: zone ? c.label : `${c.label} (UTC)`,
+        sql: `to_char(${c.sql} AT TIME ZONE '${zone ?? 'UTC'}', 'YYYY-MM-DD HH24:MI:SS')` }
+    : c));
+}
+
+const shopTimezone = async (trx: Knex.Transaction, shopId: number): Promise<string | null> =>
+  (await trx('shops').where({ id: shopId }).first('timezone'))?.timezone ?? null;
 
 function buildSelect(trx: Knex.Transaction, defs: ColumnDef[]): Knex.Raw[] {
   return defs.map((c) => trx.raw(`${c.sql} as ${c.key}`));
@@ -337,9 +368,11 @@ export async function exportOrders(req: Request, res: Response) {
       return;
     }
 
-    const columnDefs = resolveColumns('orders', columns);
+    let columnDefs = resolveColumns('orders', columns);
 
     const rows = await withTenant(shopId, async (trx) => {
+      const timezone = await shopTimezone(trx, shopId);
+      columnDefs = atShopTime(columnDefs, timezone);
       // Joins are always-on by design (Option B): every join here is a LEFT
       // (or the base 'shops' join required by created_at), and SMB row
       // volumes are under 10K per playbook section 2. A conditional-join
@@ -435,7 +468,7 @@ export async function exportOrders(req: Request, res: Response) {
  * read model's enums. Deliberately NOT the on-screen page/limit/sort: an
  * export is the whole working set, ordered newest shipment first.
  *
- * shipped_at is shop-local (shops.timezone), 'YYYY-MM-DD HH24:MI:SS'.
+ * shipped_at is shop-local (shops.timezone), 'YYYY-MM-DD HH24:MI:SS'; without a timezone the column is shipped_at_utc.
  * The tier data window applies on order_created_at, exactly as exportOrders.
  * filters.columns follows the same exports.column_selection gate.
  */
@@ -452,7 +485,7 @@ export async function exportOutboundOrders(req: Request, res: Response) {
       return;
     }
 
-    const columnDefs = resolveColumns('outbound', columns);
+    let columnDefs = resolveColumns('outbound', columns);
 
     // The ledger's own dimensions, validated against the read model's enums.
     const period = parseOutboundEnum(filters.period, PERIODS, 'all', 'period');
@@ -466,6 +499,10 @@ export async function exportOutboundOrders(req: Request, res: Response) {
     const ledgerWhere = outboundLedgerWhere(state, q);
 
     const rows = await withTenant(shopId, async (trx) => {
+      const timezone = await shopTimezone(trx, shopId);
+      columnDefs = atShopTime(columnDefs, timezone);
+      const bounds = outboundPeriodBounds(period, timezone);
+      if (bounds === 'unavailable') throw new ShopTimezoneRequiredError();
       const result = await trx.raw(
         `
         WITH m AS (${membersSql})
@@ -474,7 +511,6 @@ export async function exportOutboundOrders(req: Request, res: Response) {
         JOIN orders AS o
           ON o.lasyncro_order_id = m.lasyncro_order_id
           AND o.shop_id = :shopId
-        JOIN shops AS s ON s.id = o.shop_id
         LEFT JOIN (
           SELECT lasyncro_order_id, count(*)::int AS sku_count
           FROM order_revenue_units
@@ -484,7 +520,7 @@ export async function exportOutboundOrders(req: Request, res: Response) {
           ${since ? 'AND o.order_created_at >= :since' : ''}
         ORDER BY m.shipped_at DESC, m.lasyncro_order_id ASC
         `,
-        { shopId, like: likeContains(q), ...(since ? { since } : {}) }
+        { shopId, like: likeContains(q), ...bounds, ...(since ? { since } : {}) }
       );
       return result.rows as Array<Record<string, unknown>>;
     });
@@ -498,6 +534,9 @@ export async function exportOutboundOrders(req: Request, res: Response) {
     csvStream.end();
 
   } catch (err: unknown) {
+    if (err instanceof ShopTimezoneRequiredError) {
+      return res.status(409).json({ error: err.code, message: err.message });
+    }
     if (err instanceof InvalidFilterError) {
       return res.status(400).json({ error: err.code, message: err.message });
     }
@@ -534,9 +573,11 @@ export async function exportReturns(req: Request, res: Response) {
       return;
     }
 
-    const columnDefs = resolveColumns('returns', columns);
+    let columnDefs = resolveColumns('returns', columns);
 
     const rows = await withTenant(shopId, async (trx) => {
+      const timezone = await shopTimezone(trx, shopId);
+      columnDefs = atShopTime(columnDefs, timezone);
     // Joins are always-on by design (Option B): every join here is a LEFT
     // (or the base 'orders'/'shops' joins required by created_at), and SMB
     // row volumes are under 10K per playbook section 2. A conditional-join
@@ -604,9 +645,11 @@ export async function exportFinances(req: Request, res: Response) {
       return;
     }
 
-    const columnDefs = resolveColumns('finances', columns);
+    let columnDefs = resolveColumns('finances', columns);
 
     const rows = await withTenant(shopId, async (trx) => {
+      const timezone = await shopTimezone(trx, shopId);
+      columnDefs = atShopTime(columnDefs, timezone);
     // Joins are always-on by design (Option B): every join here is a LEFT
     // (or the base 'orders'/'shops' joins), and SMB row volumes are under
     // 10K per playbook section 2. A conditional-join builder is deferred

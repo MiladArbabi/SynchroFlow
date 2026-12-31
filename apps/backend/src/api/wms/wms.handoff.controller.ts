@@ -4,6 +4,8 @@ import { dispatchParcels, DispatchError } from '../../services/wms/shipConfirmat
 import { readLineFulfillmentStates } from '../../services/fulfillment/shopifyFulfillmentLedger.service.js';
 import { isActionAllowed } from '../../services/permissions/permissionCache.service.js';
 import { presentTotal } from '../../services/shopify/shopifyOrderFinancials.service.js';
+import { ORDER_CANCELLED_SQL } from '../../services/wms/outboundPopulations.js';
+import { retireResolvedAlerts } from '../../services/alerts/operationalAlertLifecycle.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_HANDOVER_ORDERS = 100;
@@ -54,6 +56,7 @@ export async function httpGetPackedHandoffQueue(req: Request, res: Response) {
         .select(
           'o.lasyncro_order_id',
           'ows.status as dispatch_status',
+          trx.raw(`${ORDER_CANCELLED_SQL} AS order_cancelled`),
           'eim.external_order_id', 'eim.external_order_name',
           'ows.pick_batch_id',
           'ows.packed_at',
@@ -161,6 +164,8 @@ export async function httpGetShippingProblems(req: Request, res: Response) {
     for (const role of roles) if (await isActionAllowed(shopId, 'wms:writeback:resolve', role)) { canResolve = true; break; }
     const items = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+      // D4-B: the carrier rows below are built from alerts; drop the resolved ones first.
+      await retireResolvedAlerts(trx, shopId);
       const orderNo = (col: string) => ['external_order_id', 'external_order_name'].map((field) =>
         trx.raw(`(SELECT eim.${field} FROM external_order_identity_map eim
         WHERE eim.lasyncro_order_id = ${col} ORDER BY eim.id LIMIT 1) AS ${field}`));
@@ -170,13 +175,17 @@ export async function httpGetShippingProblems(req: Request, res: Response) {
         .where({ 'w.shop_id': shopId, 'w.state': 'uncertain' })
         .orderBy('w.created_at', 'asc').limit(SHIPPING_PROBLEM_LIMIT)
         .select('w.attempt_id', 'w.lasyncro_order_id', 'w.created_at', ...orderNo('w.lasyncro_order_id'));
+      // D4-C: the sweep found no fulfillment and waits for one authorized resend (the existing audited action).
+      const awaiting = new Set<string>((await trx('alerts')
+        .where({ shop_id: shopId, is_active: true, alert_type: 'shopify_writeback_resend_authorization' })
+        .select('alert_key')).map((a: { alert_key: string }) => a.alert_key.split(':')[1]));
       for (const u of uncertain) {
         out.push({ kind: 'writeback_uncertain', lasyncro_order_id: u.lasyncro_order_id, external_order_id: u.external_order_id, external_order_name: u.external_order_name,
           attempt_id: u.attempt_id, since: u.created_at,
           title: 'Shopify fulfillment outcome unknown',
           message: 'SynchroFlow told Shopify this order shipped but got no definite answer, so it will not send it again. '
             + 'Check Shopify now, or acknowledge after confirming the order in Shopify.',
-          actions: canResolve ? ['reconcile', 'acknowledge'] : [] });
+          actions: canResolve ? [...(awaiting.has(String(u.attempt_id)) ? ['authorize_resend'] : []), 'reconcile', 'acknowledge'] : [] });
       }
 
       const flagged = await trx('alerts as a')

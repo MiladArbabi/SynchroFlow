@@ -35,6 +35,11 @@ export interface WarehouseLocation {
   rack_level?: number | null;
   /** Operational zone — drives colour coding */
   zone_type: WarehouseZoneType | null;
+  /** Side of a dock's opening. Null or absent = Auto; 'none' = no opening. */
+  dock_face?: 'north' | 'south' | 'east' | 'west' | 'none' | null;
+  /** Space the merchant wants free in front of and behind a rack, in metres. Null or absent = not set. The front is the side `orientation` names. */
+  access_front_m?: number | null;
+  access_rear_m?: number | null;
 }
 
 export interface BinOccupancy {

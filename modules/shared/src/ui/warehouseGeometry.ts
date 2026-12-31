@@ -27,6 +27,11 @@ export function floorObjects<T extends LocationIdentity>(locations: readonly T[]
   });
 }
 
+/** What stands on a map: every floor object that is active. An inactive location is on no map (CA-12). */
+export function mapObjects<T extends LocationIdentity & { active?: boolean }>(locations: readonly T[]): T[] {
+  return floorObjects(locations).filter(location => location.type === 'warehouse' || location.active !== false);
+}
+
 export function isImplicitWarehouseRoot(location: RootGeometry): boolean {
   return location.type === 'warehouse'
     && location.position_x == null && location.position_y == null

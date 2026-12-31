@@ -1,0 +1,8 @@
+5fa874120059ed73eb7e4d53421c62325b058faa820af9b3be1c65caec19a314  apps/frontend/src/components/OpsConsole/OpsConsole.tsx
+2b6809c0a209bb8a5e608834a847001fdc444df7e504be34370cec65082f883a  modules/shared/src/ui/IsometricCanvas.tsx
+e2166b9a14f4840e2878ffb94f275c682979e0a7201f40e96edf103848f5603e  modules/floor-planning/src/ui/components/CanvasEditor.tsx
+5798d48a4464a6691f439f1fe5997e34e5fc5115ffe18d9dbc1e813d53529eb4  tests/unit/ui/floor-planning/CanvasEditor.rackLevels-mi-d13-closure.test.tsx
+ab679fb700331b650bb66b7d583232d67923bd0ae1cafc241baad8f3493bb323  tests/unit/ui/overview/OverviewFT2Page.departures-p6b-c2.test.tsx
+631936c4234ef3a0832d557b44af071cc833499a46cbd21b95e7fe4cfe3d9fa6  tests/unit/ui/overview/OverviewFT2Page.stock-inspection.test.tsx
+1db1707b180b6fb863e460348bed326715d90fe23c50ba351ead77210a6cd8b3  tests/unit/ui/shared/IsometricCanvas.owner-refinement-map01.render.test.tsx
+79896be0301bbfcce5ea44a02bdba22eac680b0588ba9d9bbe872d800af983ff  tests/unit/ui/shared/IsometricCanvas.match-list-c14.render.test.tsx

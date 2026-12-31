@@ -965,9 +965,9 @@ describe('F3 exhausted requests of an erased period', () => {
     for (const id of covered) expect(await requestRow(id)).toMatchObject({ status: 'COMPLETED', error_code: null });
     expect(await requestRow(ambiguous)).toMatchObject({ status: 'ESCALATED', error_code: 'PRIVACY_INSTALLATION_EPOCH_AMBIGUOUS' });
     expect(await requestRow(undelivered)).toMatchObject({ status: 'REVIEW_REQUIRED', db_redacted_at: null });
-    await admin('shopify_privacy_requests').where({ id: undelivered }).update({ review_available_until: new Date(0) });
+    await admin('shopify_privacy_requests').where({ id: undelivered }).update({ deadline_at: new Date(0) });
     await runShopifyPrivacyRecoveryCycle();
-    expect(await requestRow(undelivered)).toMatchObject({ status: 'ESCALATED', error_code: 'REVIEW_WINDOW_EXPIRED' });
+    expect(await requestRow(undelivered)).toMatchObject({ status: 'ESCALATED', error_code: 'PRIVACY_DATA_ERASED' });
   });
 
   it('the read-only inventory lists open erasure and customer requests without personal data', async () => {

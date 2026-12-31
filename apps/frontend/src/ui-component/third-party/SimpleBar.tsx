@@ -36,7 +36,7 @@ const SimpleBarStyle = styled(SimpleBar)(({ theme }: { theme: Theme }) => ({
 
 // Define props interface extending SimpleBarProps and BoxProps
 interface SimpleBarScrollProps extends 
-  Omit<ComponentProps<typeof SimpleBar>, 'children'>, Omit<BoxProps, 'children'> { 
+  Omit<ComponentProps<typeof SimpleBar>, 'children'>, Omit<BoxProps, 'children' | 'color' | 'ref'> {
     children: React.ReactNode; sx?: SxProps<Theme>; }
 
 // ==============================|| SIMPLE SCROLL BAR  ||============================== //

@@ -5,7 +5,7 @@
 // Behavioural (jsdom) counterpart to
 // tests/contract/returns-commercial-access.contract.test.ts.
 //
-// Covers brief sections E (ReturnsOverviewPage) and F (ReturnsSuppliersPage).
+// Covers brief sections E (ReturnsOverviewPage) and F (the /returns/suppliers redirect).
 //
 // Every scenario constructs a deliberate DISAGREEMENT between the legacy tier
 // and a mocked canonical returns.analysis AccessDecision, then asserts the
@@ -109,7 +109,6 @@ jest.mock('components/UpgradePrompt', () => ({
 
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import ReturnsOverviewPage from 'pages/ft2-pages/ReturnsOverviewPage';
-import ReturnsSuppliersPage from 'pages/ft2-pages/ReturnsSuppliersPage';
 import ReturnsFT2Page from 'pages/ft2-pages/ReturnsFT2Page';
 
 /** Enter the Returns subtree by URL, exactly as a direct navigation would. */
@@ -160,6 +159,7 @@ const RETURNS_SUMMARY = {
     total_margin_leakage: 310,
     avg_return_rate_pct: 12,
     total_units_returned: 9,
+    total_units_refunded: 11,
     total_units_restocked: 6,
     restock_rate_pct: 62,
     recovery_rate_pct: 75,
@@ -258,47 +258,22 @@ describe('RET-E2 — Growth tenant, canonical returns.analysis ALLOW', () => {
 // F — RETURNS SUPPLIERS
 // ===========================================================================
 
-describe('RET-F1 — Suppliers page, canonical returns.analysis DENY', () => {
-  beforeEach(() => {
-    mockTier = 'growth';
-    setDecision(DENY_TIER_TOO_LOW('growth'));
-  });
+describe('RET-F1 — Release D, D3: the old supplier ratings address forwards to Suppliers', () => {
+  beforeEach(() => setDecision(ALLOW));
 
-  it('EXPECTED RED: the page does not acquire /correlation', () => {
-    render(<ReturnsSuppliersPage />);
-    expect(mockUseReturnsCorrelation).toHaveBeenLastCalledWith(false);
-  });
-
-  it('EXPECTED RED: no real supplier analysis reaches the screen', () => {
-    render(<ReturnsSuppliersPage />);
-    expect(screen.queryByText('Northwind Textiles')).toBeNull();
-  });
-});
-
-describe('RET-F2 — Suppliers page, canonical returns.analysis ALLOW', () => {
-  beforeEach(() => {
-    mockTier = 'core';
-    setDecision(ALLOW);
-  });
-
-  it('EXPECTED RED: acquisition is enabled', () => {
-    render(<ReturnsSuppliersPage />);
-    expect(mockUseReturnsCorrelation).toHaveBeenLastCalledWith(true);
-  });
-
-  it('EXPECTED RED: supplied correlation data renders', () => {
-    render(<ReturnsSuppliersPage />);
-    // Non-unique by design: the page legitimately renders the supplier name in
-    // BOTH the supplier scorecard and the suspect-batch table. The contract is
-    // that allowed correlation data reaches the screen, never that the label
-    // appears exactly once — so the count is deliberately not frozen.
-    expect(screen.getAllByText('Northwind Textiles').length).toBeGreaterThan(0);
+  it('redirects without acquiring correlation from Returns', () => {
+    render(
+      <MemoryRouter initialEntries={['/returns/suppliers']}>
+        <Routes>
+          <Route path="/returns/*" element={<ReturnsFT2Page />} />
+          <Route path="/suppliers-portal/suppliers" element={<div data-testid="suppliers-workspace" />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId('suppliers-workspace')).toBeInTheDocument();
+    expect(mockUseReturnsCorrelation).not.toHaveBeenCalled();
   });
 });
-
-// ===========================================================================
-// Contradiction protection — the canonical decision is the ONLY authority
-// ===========================================================================
 
 describe('RET-X1 — canonical decision beats legacy tier inference on both surfaces', () => {
   it('EXPECTED RED: Overview — legacy tier scale + canonical DENY resolves to denied', () => {
@@ -307,15 +282,6 @@ describe('RET-X1 — canonical decision beats legacy tier inference on both surf
     render(<ReturnsOverviewPage />);
     expect(mockUseReturnsCorrelation).toHaveBeenLastCalledWith(false);
     expect(screen.queryByText('Northwind Textiles')).toBeNull();
-  });
-
-  it('EXPECTED RED: Suppliers — legacy tier starter + canonical ALLOW resolves to allowed', () => {
-    mockTier = 'starter';
-    setDecision(ALLOW);
-    render(<ReturnsSuppliersPage />);
-    expect(mockUseReturnsCorrelation).toHaveBeenLastCalledWith(true);
-    // Non-unique by design — see RET-F2.
-    expect(screen.getAllByText('Northwind Textiles').length).toBeGreaterThan(0);
   });
 });
 
@@ -410,5 +376,19 @@ describe('RET-R3 — direct route contradiction protection', () => {
     expect(screen.queryByText('Total refunds')).toBeNull();
     expect(mockUseReturns).not.toHaveBeenCalled();
     expect(screen.getByTestId('upgrade-prompt')).toBeInTheDocument();
+  });
+});
+
+describe('Release D, D2: the product table keeps returned and refunded apart', () => {
+  it('a refunded item that never came back shows 0 returned and a refund rate, not a return rate', () => {
+    setDecision(ALLOW);
+    mockUseReturns.mockReturnValue({ isLoading: false, isError: false, data: { ...RETURNS_SUMMARY, by_variant: [{
+      lasyncro_variant_id: 'v-9', variant_title: 'Refund only', sku: null, total_refunds: 2, total_units_returned: 0, total_units_refunded: 3,
+      total_units_restocked: 0, revenue_leakage: 30, margin_leakage: null, refund_rate_pct: 50, restock_rate_pct: null }] } });
+    render(<ReturnsOverviewPage />);
+    expect(screen.getByText('Refund Rate')).toBeInTheDocument();
+    expect(screen.getByText('50%')).toBeInTheDocument();
+    expect(screen.getByText(/1 SKU with refund rate/)).toBeInTheDocument();
+    expect(screen.queryByText(/% restocked/)).toBeNull();
   });
 });

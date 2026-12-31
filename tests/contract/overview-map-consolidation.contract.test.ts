@@ -45,7 +45,10 @@ describe('SF-UX-MAP-CONSOLIDATION-001 dashboard map boundary', () => {
     expect(source('apps/frontend/src/config/exportReports.ts'))
       .toContain("'orders-all'");
     expect(inventory()).toContain('<StockWorkspace');
-    expect(stock()).toContain('<ExportDrawer');
+    // UX-UNIFICATION-01: Stock's contextual export is retired too; the products report stays in Reports.
+    expect(stock()).not.toContain('<ExportDrawer');
+    expect(source('apps/frontend/src/config/exportReports.ts'))
+      .toContain("id: 'products'");
     expect(inventory()).toContain('ProductsCatalogPage');
   });
 

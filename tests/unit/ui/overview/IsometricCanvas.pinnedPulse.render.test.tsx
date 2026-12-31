@@ -177,7 +177,8 @@ describe('IsometricCanvas pinned pulse card', () => {
       hoverAndRest(group.parentElement!);
       const hover = screen.getByTestId('isometric-pulse-card');
       const hoverMax = window.getComputedStyle(hover).maxHeight;
-      expect(hoverMax).toMatch(/^calc\(/);
+      // A hover preview is never height-limited, so it cannot scroll (owner, 2026-12-31).
+      expect(hoverMax).toBe('none');
       fireEvent.scroll(screen.getByTestId('page-scroll'));
       expect(window.getComputedStyle(hover).maxHeight).toBe(hoverMax);
 
@@ -424,7 +425,7 @@ describe('IsometricCanvas pinned pulse card — long / many rows', () => {
     expect(window.getComputedStyle(table).tableLayout).toBe('fixed');
     expect(window.getComputedStyle(table).fontVariantNumeric).toBe('tabular-nums');
     expect(within(table).getByRole('rowheader', {name: 'Electric'}).closest('tr')).toHaveTextContent('440');
-    expect(within(table).getByRole('rowheader', {name: 'Powder'}).closest('tr')).toHaveTextContent('-8Unknown2');
+    expect(within(table).getByRole('rowheader', {name: 'Powder'}).closest('tr')).toHaveTextContent('-8No stock record2');
   });
   it('A. many rows: bounded card, scrollable body holding every row, close control outside the scroll body', () => {
     const rows = Array.from({ length: 40 }, (_, i) => ({ label: `Row label ${i + 1}`, value: `${i + 1} units` }));

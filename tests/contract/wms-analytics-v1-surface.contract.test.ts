@@ -173,7 +173,9 @@ describe('GH-1231 V1 surface — retired misleading claims are absent from the o
     ['accuracy_pct', /\baccuracy_pct\b/],
     ['heat_grid', /\bheat_grid\b/],
     ['cost values / editorial / exception_cost', /\bcost_per_order\b|\bcost_per_unit\b|\btotal_cost\b|\bexception_cost\b|\beditorial\b/],
-    ['WMS/legacy shipped split', /\bshipped_via_wms\b|\bshipped_via_legacy\b/],
+    // Map contract v1.48 (PB-7) lifts half of this: departures from LaSyncro are shown as a fact of their own, `departed_today`.
+    // The derived rest (all channels less LaSyncro) and the raw split stay off the page.
+    ['the raw WMS/legacy shipped split', /\bshipped_via_wms\b|\bshipped_via_legacy\b/],
     ['operators_on_shift', /\boperators_on_shift\b/],
     ['historical stage averages (U8)', /\breleased_to_picking_s\b|\bpicking_s\b|\bpacking_s\b|\bpacked_to_shipped_s\b|pipeline\??\.stages/],
     ['receive/return latencies', /\breceive_to_pickable\w*|\breturn_to_restock\w*/],

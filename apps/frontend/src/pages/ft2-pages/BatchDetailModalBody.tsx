@@ -1,4 +1,4 @@
-import { orderReference } from '@lasyncro/shared';
+import { isLocationOnMap, orderReference, rackLevelHostOf } from '@lasyncro/shared';
 import { useId, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -332,12 +332,10 @@ export function BatchDetailModalBody({
       ),
     [floorZones],
   );
-  const positionedCodes = useMemo(
-    () => new Set(positionedZones.map((zone) => zone.location_code)),
-    [positionedZones],
-  );
-  const focusedBins = locationCodes.filter((code) => positionedCodes.has(code));
-  const unmappedCodes = locationCodes.filter((code) => !positionedCodes.has(code));
+  const mappedCodes = locationCodes.filter((code) => isLocationOnMap(code, floorZones));
+  const unmappedCodes = locationCodes.filter((code) => !mappedCodes.includes(code));
+  // A shelf is drawn as part of its rack, so the rack is highlighted.
+  const focusedBins = [...new Set(mappedCodes.map((code) => rackLevelHostOf(code, floorZones) ?? code))];
   const spatialLoading = hasSpatialAccess && floorPlanning.isLoading;
   const visibleOrders = ordersExpanded
     ? orders

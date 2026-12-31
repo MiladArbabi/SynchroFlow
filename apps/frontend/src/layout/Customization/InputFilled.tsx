@@ -48,7 +48,7 @@ const InputFilled: React.FC = () => {
       height: 30, // Make it rectangular
       // Use standard theme access with fallbacks
       bgcolor: theme.palette.mode === ThemeMode.DARK
-          ? theme.palette.dark?.[800] || '#1a223f'
+          ? '#1a223f'
           : theme.palette.grey[50] || '#f8fafc',
       // Apply border based on *selection* state (opposite of outlinedFilled)
       border: `2px solid ${outlinedFilled ? theme.palette.primary.main : theme.palette.divider}`,

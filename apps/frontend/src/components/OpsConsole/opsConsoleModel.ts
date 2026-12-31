@@ -22,6 +22,7 @@
 // without rendering or mocking a network.
 
 import type { Alert } from '../../pages/alerts/useAlerts';
+import { shippingProblemKind } from '../../pages/alerts/alertDeepLink';
 import type { ChecklistItem } from '../../hooks/useActivationChecklist';
 import type { WaitingItem } from '../../pages/operations/useWaiting';
 import type { HistoryItem } from '../../pages/operations/useHistory';
@@ -98,6 +99,10 @@ export interface OpsRow {
    *                     only producer.
    */
   action?: OpsRowAction;
+  /** D4-C — the Problem Center record behind an alert row. */
+  problemRef?: string;
+  /** D4 — NOW rows sharing a key are equivalent and shown as one group. */
+  groupKey?: string;
   /** Severity tone, so 'attention' can pick --critical-ink vs --warning-ink. */
   tone?: 'critical' | 'warning' | 'info';
   /**
@@ -174,6 +179,82 @@ export function relativeAgeLabel(iso: string | null, now: number = Date.now()): 
  * acknowledged_at is explicitly NOT treated as resolution: an acknowledged
  * alert stays an open NOW row and only carries an 'acked' qualifier.
  */
+/** D4-C — obligations resolved on the order itself; the console opens that order. */
+const ORDER_ALERT_TYPES: ReadonlySet<string> = new Set([
+  'shopify_order_change_after_cutoff',
+  'shopify_order_update_unresolved',
+  'fulfillment_line_unmapped',
+  'fulfillment_line_identity_missing',
+  'fulfillment_backfill_partial',
+  'fulfillment_zero_after_cancellation',
+  'fulfillment_status_unsupported',
+]);
+
+/** D4-C — retried by the system: something to wait for, not to do. */
+const RETRY_ALERT_TYPES: ReadonlySet<string> = new Set(['shopify_commercial_record_pending']);
+
+function orderAction(alert: Alert): OpsRowAction | null {
+  return alert.entity_type === 'order' && alert.entity_id
+    ? { kind: 'order_entity', label: 'Review order', lasyncroOrderId: alert.entity_id }
+    : null;
+}
+
+export function buildRetryRows(alerts: Alert[]): OpsRow[] {
+  return alerts.flatMap((alert) => {
+    if (!RETRY_ALERT_TYPES.has(alert.alert_type)) return [];
+    return [{
+      id: `waiting:alert:${alert.id}`,
+      section: 'WAITING' as const,
+      status: 'waiting' as const,
+      label: alert.title,
+      subtitle: 'Retrying automatically',
+      action: orderAction(alert) ?? undefined,
+    }];
+  });
+}
+
+/** D4-C — distinct outstanding Problem Center cases, from its own queue. */
+export interface ProblemCases {
+  count: number;
+  /** A source failed or was truncated: the count is a minimum. */
+  incomplete: boolean;
+  /** The source records of the outstanding cases (see caseReferences). */
+  references: ReadonlySet<string>;
+}
+
+/**
+ * One notification for Problem Center, at the rank of its first alert. With the
+ * cases unknown, or none listed, the alerts stay as they are: nothing is hidden.
+ */
+export function withProblemCenterSummary(rows: OpsRow[], cases: ProblemCases | null): OpsRow[] {
+  if (!cases || cases.count === 0) return rows;
+  // Only an alert whose own case is listed is folded; any other stays visible.
+  const belongs = (row: OpsRow) => !!row.problemRef && cases.references.has(row.problemRef);
+  const covered = rows.filter(belongs);
+  // One case behind one alert keeps that alert's selected entry.
+  const only = cases.count === 1 && !cases.incomplete && covered.length === 1 ? covered[0].action : undefined;
+  const tone = covered.some((row) => row.tone === 'critical') ? 'critical' as const : 'warning' as const;
+  const noun = cases.count === 1 ? 'problem' : 'problems';
+  const summary: OpsRow = {
+    id: 'problem-center',
+    section: 'NOW',
+    status: 'attention',
+    label: `${cases.incomplete ? 'At least ' : ''}${cases.count} ${noun} to resolve`,
+    groupKey: 'problem-center',
+    tone,
+    a11yLabel: `${tone} severity`,
+    action: {
+      kind: 'navigate',
+      label: 'Resolve',
+      route: only?.kind === 'navigate' ? only.route : '/warehouse/problem-center',
+    },
+  };
+  const at = rows.findIndex(belongs);
+  const rest = rows.filter((row) => !belongs(row));
+  rest.splice(at < 0 ? rest.length : at, 0, summary);
+  return rest;
+}
+
 /**
  * NOW ELIGIBILITY POLICY — NOW V1 ratified allowlist
  * ----------------------
@@ -228,6 +309,15 @@ export const NOW_ACTIONABLE_ALERT_TYPES: ReadonlySet<string> = new Set([
   'carrier_return',
   // D6: a counted correction the merchant must compare with Shopify
   'shopify_stock_check',
+  // D4-C (B4): order, inventory and authorization obligations
+  'inventory_reconciliation_conflict',
+  'shopify_writeback_resend_authorization',
+  'shopify_order_change_after_cutoff',
+  'shopify_order_update_unresolved',
+  'fulfillment_line_unmapped',
+  'fulfillment_line_identity_missing',
+  'fulfillment_zero_after_cancellation',
+  'fulfillment_status_unsupported',
   // DELIBERATELY ABSENT (NOW V1): 'operational', 'revenue_at_risk',
   // 'missing_cogs', 'reorder_warning' — duplicate/summary signals, not a new
   // decision. 'wms_stow_pending', 'wms_receive_arrived',
@@ -240,14 +330,117 @@ export function isNowActionable(alert: Alert): boolean {
   return NOW_ACTIONABLE_ALERT_TYPES.has(alert.alert_type);
 }
 
+/** D4 — a destination name is not an action. Presentation only; routes are unchanged. */
+const ACTION_VERBS: Record<string, string> = {
+  'Problem Center': 'Resolve',
+  Warehouse: 'Open task',
+  Orders: 'Check orders',
+  Overview: 'Review',
+};
+
+/** D4 — plural, merchant wording for a group of equivalent rows. */
+const GROUP_NOUNS: Record<string, string> = {
+  sla_breach: 'late order alerts',
+  inventory: 'stockout alerts',
+  customer: 'address alerts',
+  stockout_risk: 'items at risk of running out',
+  low_stock_reorder: 'items low on stock',
+  stock_protection: 'items to protect from running out',
+  wms_pick_exception: 'picking problems',
+  wms_pack_exception: 'packing problems',
+  wms_stow_exception: 'stowing problems',
+  wms_receive_exception: 'receiving problems',
+  shopify_writeback_uncertain: 'Shopify updates to confirm',
+  shopify_writeback_skipped: 'orders not updated in Shopify',
+  shopify_writeback_skipped_incomplete: 'orders not fully updated in Shopify',
+  physical_shipment_commercial_mismatch: 'shipments that differ from the order',
+  carrier_handoff_ambiguous: 'carrier handovers to check',
+  overdue_collection: 'parcels not collected',
+  label_without_movement: 'labelled parcels not moving',
+  delivery_commitment_missed: 'late deliveries',
+  carrier_stalled: 'stalled parcels',
+  carrier_unknown_status: 'parcels with unknown status',
+  carrier_return: 'parcels coming back',
+  shopify_stock_check: 'Shopify quantities to check',
+  'count-review': 'counts to review',
+  inventory_reconciliation_conflict: 'stock conflicts to resolve',
+  shopify_writeback_resend_authorization: 'Shopify resends to authorize',
+  shopify_order_change_after_cutoff: 'orders changed after packing began',
+  shopify_order_update_unresolved: 'order changes not yet applied',
+  fulfillment_line_unmapped: 'Shopify fulfillment alerts to review',
+  fulfillment_line_identity_missing: 'Shopify fulfillment alerts to review',
+  fulfillment_backfill_partial: 'Shopify fulfillment alerts to review',
+  fulfillment_zero_after_cancellation: 'Shopify fulfillment alerts to review',
+  fulfillment_status_unsupported: 'Shopify fulfillment alerts to review',
+};
+
+export interface OpsRowGroup {
+  key: string;
+  /** Set for two or more rows; a single row renders as itself. */
+  label: string;
+  rows: OpsRow[];
+}
+
+/** D4 — groups keep the rank of their first row, so severity order is preserved. */
+export function groupNowRows(rows: OpsRow[], capped = false): OpsRowGroup[] {
+  const groups = new Map<string, OpsRow[]>();
+  for (const row of rows) {
+    const key = row.groupKey ?? row.id;
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  return [...groups].map(([key, members]) => {
+    // A capped read proves a minimum, never "more than".
+    const count = capped ? `At least ${members.length}` : `${members.length}`;
+    const noun = GROUP_NOUNS[key.split(':')[0]];
+    return {
+      key,
+      label: members.length === 1 ? members[0].label : noun ? `${count} ${noun}` : `${count} × ${members[0].label}`,
+      rows: members,
+    };
+  });
+}
+
+/** The record an alert names, in the same form as a queue case. */
+function problemReference(alert: Alert): string | undefined {
+  const id = alert.entity_id;
+  if (!id) return undefined;
+  if (alert.alert_type === 'wms_pick_exception' || alert.alert_type === 'wms_pack_exception') return `batch:${id}`;
+  if (alert.alert_type === 'wms_stow_exception' || alert.alert_type === 'inventory_reconciliation_conflict') return `task:${id}`;
+  if (alert.alert_type === 'wms_receive_exception') return `receive:${id}:${alert.alert_key.split(':')[4]}`;
+  const kind = alert.alert_type === 'shopify_writeback_resend_authorization'
+    ? 'writeback_uncertain' : shippingProblemKind(alert.alert_type);
+  return kind ? `order:${id}:${kind}` : undefined;
+}
+
+/** D4-C — one compact History row, counted from Problem Center's own resolved records. */
+export function buildResolvedSummaryRows(count: number): OpsRow[] {
+  if (count === 0) return [];
+  return [{
+    id: 'history:problem-center',
+    section: 'HISTORY',
+    status: 'verified',
+    label: `${count} ${count === 1 ? 'problem' : 'problems'} resolved in the last 7 days`,
+    action: { kind: 'navigate', label: 'View', route: '/warehouse/problem-center?status=resolved' },
+    a11yLabel: 'resolved in Problem Center',
+  }];
+}
+
 export function buildNowRows(
   alerts: Alert[],
   deepLink: (alert: Alert) => { route: string; label: string } | null,
 ): OpsRow[] {
   return alerts.flatMap((alert) => {
     if (!isNowActionable(alert)) return [];
-    const link = deepLink(alert);
-    if (!link) return [];
+    let action: OpsRowAction;
+    if (ORDER_ALERT_TYPES.has(alert.alert_type)) {
+      const order = orderAction(alert);
+      if (!order) return [];
+      action = order;
+    } else {
+      const link = deepLink(alert);
+      if (!link) return [];
+      action = { kind: 'navigate', label: ACTION_VERBS[link.label] ?? link.label, route: link.route };
+    }
     const acked = alert.acknowledged_at !== null;
     return [{
       id: `alert:${alert.id}`,
@@ -256,8 +449,10 @@ export function buildNowRows(
       label: alert.title,
       // Severity is NOT visible text: it crowded out the subject. It stays in
       // a11yLabel and in the glyph colour, so the semantic is intact.
-      meta: acked ? 'acked' : undefined,
-      action: { kind: 'navigate', label: link.label, route: link.route },
+      meta: acked ? 'Seen' : undefined,
+      groupKey: `${alert.alert_type}:${alert.severity}`,
+      action,
+      problemRef: problemReference(alert),
       tone: alert.severity,
       a11yLabel: acked
         ? `${alert.severity} severity, acknowledged`

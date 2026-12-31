@@ -1,7 +1,14 @@
 // apps/frontend/src/pages/finances/useCashFlow.ts
 
+import type { ComponentProps } from 'react';
+import type { CashFlowModuleFT2 } from '@lasyncro/cashflow';
 import { useQuery } from '@tanstack/react-query';
 import { axiosInstance } from 'api/axiosConfig';
+
+// The comparison shape the Cash Flow module renders.
+type CashFlowComparison = NonNullable<
+  NonNullable<ComponentProps<typeof CashFlowModuleFT2>['data']>['summary']['comparison']
+>;
 
 export type CashFlowSummary = {
   realized_revenue: number;
@@ -11,6 +18,8 @@ export type CashFlowSummary = {
   inventory_value: number;
   net_cash_position: number;
   working_capital_locked: number;
+  runway_days: number | null;
+  comparison: CashFlowComparison | null;
 };
 
 export type CashFlowBucket = {

@@ -38,7 +38,7 @@ const NAV_BOOTSTRAP = 'apps/frontend/src/runtime/navBootstrap.ts';
 const RETURNS_SUB_TABS = 'apps/frontend/src/pages/ft2-pages/returnsSubTabs.tsx';
 const RETURNS_FT2_PAGE = 'apps/frontend/src/pages/ft2-pages/ReturnsFT2Page.tsx';
 const RETURNS_OVERVIEW_PAGE = 'apps/frontend/src/pages/ft2-pages/ReturnsOverviewPage.tsx';
-const RETURNS_SUPPLIERS_PAGE = 'apps/frontend/src/pages/ft2-pages/ReturnsSuppliersPage.tsx';
+const SUPPLIER_PERFORMANCE_HOOK = 'apps/frontend/src/pages/suppliers-portal/useSupplierPerformance.ts';
 const RETURNS_CORRELATION_HOOK = 'apps/frontend/src/pages/returns/useReturnsCorrelation.ts';
 
 type Tier = 'starter' | 'core' | 'growth' | 'scale';
@@ -294,17 +294,15 @@ describe('RET-D1 — navBootstrap Returns nav declares canonical capability ids'
   it.each([
     ['returns', 'returns.core'],
     ['return-items', 'returns.intake'],
-    ['supplier-ratings', 'returns.analysis'],
   ])('EXPECTED RED: nav child %s declares capabilityId %s', (id, capabilityId) => {
     const chunk = navChildChunk(read(NAV_BOOTSTRAP), id);
     expect(chunk.length).toBeGreaterThan(0);
     expect(new RegExp(`capabilityId:\\s*'${capabilityId.replace('.', '\\.')}'`).test(chunk)).toBe(true);
   });
 
-  it('EXPECTED RED: the Supplier Ratings nav child drops its raw requiredTier growth', () => {
-    const chunk = navChildChunk(read(NAV_BOOTSTRAP), 'supplier-ratings');
-    expect(chunk.length).toBeGreaterThan(0);
-    expect(/requiredTier:\s*'growth'/.test(chunk)).toBe(false);
+  it('Release D, D3: Returns has no supplier ratings menu entry or tab', () => {
+    expect(read(NAV_BOOTSTRAP)).not.toMatch(/supplier-ratings|\/returns\/suppliers/);
+    expect(read(RETURNS_SUB_TABS)).not.toMatch(/\/returns\/suppliers/);
   });
 });
 
@@ -324,7 +322,6 @@ describe('RET-D2 — returnsSubTabs declares canonical capability ids', () => {
   it.each([
     ['returns-overview', 'returns.core'],
     ['returns-items', 'returns.intake'],
-    ['returns-suppliers', 'returns.analysis'],
   ])('EXPECTED RED: sub-tab %s declares capabilityId %s', (id, capabilityId) => {
     const chunk = subTabChunk(read(RETURNS_SUB_TABS), id);
     expect(chunk.length).toBeGreaterThan(0);
@@ -347,21 +344,21 @@ describe('RET-D2 — returnsSubTabs declares canonical capability ids', () => {
 describe('RET-G1 — active Returns surfaces retire legacy commercial authority', () => {
   it.each([
     ['ReturnsOverviewPage', RETURNS_OVERVIEW_PAGE],
-    ['ReturnsSuppliersPage', RETURNS_SUPPLIERS_PAGE],
+    ['useSupplierPerformance', SUPPLIER_PERFORMANCE_HOOK],
   ])('EXPECTED RED: %s uses no PlanGate feature="returns.analysis"', (_name, rel) => {
     expect(/PlanGate[\s\S]{0,80}?feature=["']returns\.analysis["']/.test(read(rel))).toBe(false);
   });
 
   it.each([
     ['ReturnsOverviewPage', RETURNS_OVERVIEW_PAGE],
-    ['ReturnsSuppliersPage', RETURNS_SUPPLIERS_PAGE],
+    ['useSupplierPerformance', SUPPLIER_PERFORMANCE_HOOK],
   ])('EXPECTED RED: %s does not consume usePlanEntitlement for a Returns decision', (_name, rel) => {
     expect(/usePlanEntitlement/.test(read(rel))).toBe(false);
   });
 
   it.each([
     ['ReturnsOverviewPage', RETURNS_OVERVIEW_PAGE],
-    ['ReturnsSuppliersPage', RETURNS_SUPPLIERS_PAGE],
+    ['useSupplierPerformance', SUPPLIER_PERFORMANCE_HOOK],
   ])('EXPECTED RED: %s resolves returns.analysis through the canonical adapter', (_name, rel) => {
     const src = read(rel);
     expect(/useCommercialAccess|decideCapability|CommercialGate/.test(src)).toBe(true);
@@ -403,15 +400,10 @@ describe('RET-H2 — both Returns premium surfaces gate acquisition on the canon
     expect((callSite as RegExpExecArray)[1].trim().length).toBeGreaterThan(0);
   });
 
-  it('EXPECTED RED: ReturnsSuppliersPage consumes the SHARED hook and passes an access boolean', () => {
-    // The suppliers page currently re-declares its own private copy of the
-    // hook rather than importing the shared one, so an `enabled` seam added to
-    // the shared hook would not reach this page at all.
-    const src = read(RETURNS_SUPPLIERS_PAGE);
+  it('the Suppliers workspace consumes the SHARED hook and passes an access boolean', () => {
+    const src = read(SUPPLIER_PERFORMANCE_HOOK);
     expect(/function useReturnsCorrelation\(/.test(src)).toBe(false);
     expect(/import\s*\{[^}]*useReturnsCorrelation[^}]*\}\s*from/.test(src)).toBe(true);
-    const callSite = /useReturnsCorrelation\(([^)]*)\)/.exec(src);
-    expect(callSite).not.toBeNull();
-    expect((callSite as RegExpExecArray)[1].trim().length).toBeGreaterThan(0);
+    expect((/useReturnsCorrelation\(([^)]*)\)/.exec(src) as RegExpExecArray)[1].trim()).toBe('allowed');
   });
 });

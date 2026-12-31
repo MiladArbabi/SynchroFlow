@@ -15,24 +15,27 @@
 //
 // RULES: No alpha(). No useTheme(). No fontFamily overrides. 1px borders. 12px inner cards, 14px table.
 import { orderReference } from '@lasyncro/shared';
-import { useMemo, useState, useCallback, useRef, useLayoutEffect, ReactNode, ChangeEvent } from 'react';
-import { EntityDetailModal, FilterChipGroup, OperationalContextShell } from '@lasyncro/shared/ui';
+import { useContext, useMemo, useState, useCallback, useRef, useLayoutEffect, ReactNode, ChangeEvent } from 'react';
+import { EntityDetailModal, FilterChipGroup, ListPagination, ListSearchField, OperationalContextShell, PulseActionRow, PulseGroup, PulsePanel, SortHeader } from '@lasyncro/shared/ui';
 import { OrderDetailModalBody } from 'pages/orders/OrderDetailModalBody';
 import { useBulkSetPriority } from '../wms/useOrderPool';
+import { AuthContext } from 'contexts/AuthContext';
 import { useEntitlements } from 'contexts/EntitlementsContext';
 import useConfig from 'hooks/useConfig';
 import {
   Box,
+  Button,
   Typography,
   CircularProgress,
 } from '@mui/material';
 import { Package } from 'lucide-react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { axiosInstance } from 'api/axiosConfig';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { shippingProblemKind } from '../alerts/alertDeepLink';
 import { getSessionGeneration } from '../../utils/authStore';
 import { useFreeScanViewState } from '../../runtime/freeScan/useFreeScanViewState';
+import { CARD_RADIUS, PAGE_FRAME, PAGE_TITLE } from '@lasyncro/shared/ui/pageFrame';
 
 // ─── TYPES ────────────────────────────────────────────
 /** Row of GET /api/v1/orders/outbound — physically shipped orders. */
@@ -41,7 +44,9 @@ interface OutboundOrder {
   external_order_id: string | null;
   external_order_name?: string | null;
   shipped_at: string;
-  dispatch_status?: 'packed' | 'partially_shipped' | 'shipped';
+  dispatch_status?: 'packed' | 'partially_shipped' | 'shipped' | 'cancelled';
+  /** Commercial cancellation, independent of what the parcel has done. */
+  order_cancelled?: boolean;
   dispatch_readiness?: 'dispatched' | 'no_closed_parcels' | 'test_label_blocked' | 'handover_available';
   departed_count?: number;
   parcels?: Array<{ parcel_id: string; sequence: number; departed_at: string | null; departure_source: string | null;
@@ -75,10 +80,13 @@ interface OutboundSummary {
 
 interface OutboundOrdersResponse {
   orders: OutboundOrder[];
-  total: number;
+  /** Null when it is not known. */
+  total: number | null;
   page: number;
   limit: number;
-  summary?: OutboundSummary;
+  summary?: OutboundSummary | null;
+  /** P6-B C2: the period needs the shop's timezone, which is missing or cannot be read. */
+  period_unavailable?: 'shop_timezone';
 }
 
 /** Response tagged with the period it was requested for (summary compatibility). */
@@ -94,7 +102,7 @@ interface CarrierSettingsResponse {
 type SortField = 'shipped_at';
 type SortDir   = 'asc' | 'desc';
 type OutboundState = 'all' | 'ready_to_dispatch' | 'partially_dispatched' | 'needs_action' | 'missing_tracking' | 'in_transit' | 'delivered';
-type OutboundPeriod = 'week' | 'month' | 'all';
+type OutboundPeriod = 'today' | 'week' | 'month' | 'all';
 
 const STATE_OPTIONS: { key: OutboundState; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -107,6 +115,7 @@ const STATE_OPTIONS: { key: OutboundState; label: string }[] = [
 ];
 
 const PERIOD_OPTIONS: { key: OutboundPeriod; label: string }[] = [
+  { key: 'today', label: 'Today' },
   { key: 'week', label: 'This week' },
   { key: 'month', label: 'This month' },
   { key: 'all', label: 'All time' },
@@ -258,40 +267,15 @@ const fmtPct = (pct: number): string => `${Math.round(pct * 10) / 10}%`;
 const fmtDate = (iso: string): string =>
   new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
+/** Names an empty value where the column headings are not shown. */
+const StackedLabel = ({ label }: { label: string }) => (
+  <Box component="span" sx={{ display: { xs: 'inline', md: 'none' } }}>{`${label}: `}</Box>
+);
+
 // ─── SHIPPING STATE RAIL ──────────────────────────────
 // Contextual state only — same section anatomy as the Order health and
 // Inventory state rails. No remediation queue; the single contextual CTA is
 // carrier setup navigation.
-
-type StateTone = 'critical' | 'good' | 'neutral';
-
-const STATE_TONE_COLOR: Record<StateTone, string> = {
-  critical: 'var(--critical-ink)',
-  good: 'var(--good-ink)',
-  neutral: 'var(--ink)',
-};
-
-const STATE_GROUP_SX = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: '8px',
-  py: '10px',
-  borderTop: '0.5px solid var(--rule)',
-  '&:first-of-type': { borderTop: 'none', pt: 0 },
-} as const;
-
-function StateMetric({ label, value, tone = 'neutral' }: { label: string; value: ReactNode; tone?: StateTone }) {
-  return (
-    <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 1 }}>
-      <Typography component="span" sx={{ fontSize: 12.5, color: 'var(--ink-3)' }}>
-        {label}
-      </Typography>
-      <Typography component="span" sx={{ fontSize: 13, fontWeight: 500, color: STATE_TONE_COLOR[tone], fontVariantNumeric: 'tabular-nums' }}>
-        {value}
-      </Typography>
-    </Box>
-  );
-}
 
 // ─── LEDGER FILTER CHIPS ──────────────────────────────
 // FilterChipGroup is the shared canonical implementation (@lasyncro/shared/ui);
@@ -308,8 +292,10 @@ export default function OrdersOutboundPage() {
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   // Independent dimensions: operational state and shipped period intersect;
   // search narrows within both. Each change returns the ledger to page 1.
-  const [shippingState, setShippingState] = useState<OutboundState>('all');
-  const [period, setPeriod] = useState<OutboundPeriod>('week');
+  const [shippingState, setShippingState] = useState<OutboundState>(
+    () => STATE_OPTIONS.find(option => option.key === routeParams.get('state'))?.key ?? 'all');
+  const [period, setPeriod] = useState<OutboundPeriod>(
+    () => PERIOD_OPTIONS.find(option => option.key === routeParams.get('period'))?.key ?? 'week');
   const [search, setSearch] = useState('');
   // ISS-05 FIX: replaces 4× navigate('/orders/:id') full-page routes with
   // the standardized EntityDetailModal, matching OrdersFT2Page.tsx exactly
@@ -391,6 +377,9 @@ export default function OrdersOutboundPage() {
   // Ledger rows, total and paging are exactly the server response.
   const ledgerRows = useMemo(() => data?.orders ?? [], [data?.orders]);
   const ledgerTotal = data?.total ?? 0;
+  const periodUnavailable = !isError && !!data?.period_unavailable && data.requestedPeriod === period;
+  /** An action is there only for somebody who may use it. */
+  const maySetTimezone = (useContext(AuthContext)?.user as { role?: string } | null | undefined)?.role !== 'operator';
 
   const handleStateChange = (next: OutboundState) => {
     setShippingState(next);
@@ -432,7 +421,7 @@ export default function OrdersOutboundPage() {
     // the AppLayout content area owns vertical scrolling.
     <Box sx={{ bgcolor: 'var(--bg)', minHeight: '100%', height: { lg: '100%' }, display: 'flex', flexDirection: 'column' }}>
 
-      <Box sx={{ p: { xs: 2, md: '24px 40px' }, flex: { lg: 1 }, minHeight: { lg: 0 }, display: 'flex', flexDirection: 'column' }}>
+      <Box sx={{ ...PAGE_FRAME, flex: { lg: 1 }, minHeight: { lg: 0 }, display: 'flex', flexDirection: 'column' }}>
 
         {/* HEADER — H1 + permanent orientation + utility, same anatomy and
             breakpoint wrap as the Orders and Inventory domain headers. Live
@@ -447,7 +436,7 @@ export default function OrdersOutboundPage() {
           flexShrink: 0,
         }}>
           <Box sx={{ minWidth: 0 }}>
-            <Typography sx={{ fontSize: 26, fontWeight: 700, color: 'var(--ink)', lineHeight: 1.1, letterSpacing: '-0.02em', mb: 0.375 }}>
+            <Typography component="h1" sx={{ ...PAGE_TITLE, mb: 0.375 }}>
               Outbound
             </Typography>
             <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>
@@ -492,47 +481,29 @@ export default function OrdersOutboundPage() {
                 </Box>
               )}
 
-        {/* SHIPPED ORDERS FILTERS */}
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, mb: 2, flexShrink: 0 }}>
-          <Box>
-            <Typography sx={{ fontSize: 13, fontWeight: 500, color: 'var(--ink)', mb: 0.25 }}>
-              Outbound orders
-            </Typography>
-
-          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 1 }}>
-            {/* Operational state and shipped period are separate, simultaneously
-                selected dimensions. */}
-            <FilterChipGroup label="Shipping state filter" options={STATE_OPTIONS} active={shippingState} onSelect={handleStateChange} />
+        {/* SHIPPED ORDERS FILTERS. State and period are separate, simultaneously
+            selected dimensions; search runs server-side and intersects both. */}
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mb: 2, flexShrink: 0 }}>
+          <Typography sx={{ fontSize: 13, fontWeight: 500, color: 'var(--ink)' }}>Outbound orders</Typography>
+          <FilterChipGroup label="Shipping state filter" options={STATE_OPTIONS} active={shippingState} onSelect={handleStateChange} />
+          {/* Search takes what the period chips leave, and wraps under them when narrow. */}
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
             <FilterChipGroup label="Shipped period" options={PERIOD_OPTIONS} active={period} onSelect={handlePeriodChange} />
+            <Box sx={{ flex: '1 1 240px', minWidth: 0 }}>
+              <ListSearchField fill label="Search by order number, SKU, or customer" value={search} onChange={handleSearchChange} />
+            </Box>
           </Box>
-
-          {/* Search runs server-side and intersects the state and period above. */}
-          <Box
-            component="input"
-            type="search"
-            placeholder="Search by order number, SKU, or customer"
-            aria-label="Search by order number, SKU, or customer"
-            value={search}
-            onChange={(e: ChangeEvent<HTMLInputElement>) => handleSearchChange(e.target.value)}
-            sx={{
-              mt: 1, width: '100%', maxWidth: 360, px: 1.25, py: 0.625,
-              bgcolor: 'var(--bg)', border: '1px solid var(--rule)',
-              borderRadius: '8px', color: 'var(--ink)',
-              fontSize: 12, fontFamily: 'inherit', outline: 'none',
-            }}
-          />
-          </Box>
-      </Box>
+        </Box>
 
         {/* SHIPPED ORDERS TABLE */}
-        <Box sx={{ bgcolor: 'var(--surface)', border: '1px solid var(--rule)', borderRadius: '14px', overflow: 'hidden', flex: { lg: 1 }, minHeight: { lg: 0 }, display: 'flex', flexDirection: 'column' }}>
+        <Box sx={{ bgcolor: 'var(--surface)', border: '1px solid var(--rule)', borderRadius: CARD_RADIUS, overflow: 'hidden', flex: { lg: 1 }, minHeight: { lg: 0 }, display: 'flex', flexDirection: 'column' }}>
             <Box
               sx={{
-                display: 'grid',
-                gridTemplateColumns: {
-                  xs: 'minmax(96px,1fr) 88px 78px 82px 96px 96px',
-                  lg: 'minmax(0,1fr) 130px 140px 120px 140px 118px',
-                },
+                // Below md the cells wrap, as in Stock: nothing is cut off.
+                display: { xs: 'flex', md: 'grid' },
+                flexWrap: 'wrap',
+                columnGap: 1,
+                gridTemplateColumns: 'minmax(96px, 1.6fr) repeat(5, minmax(78px, 1fr))',
                 px: 2,
                 py: 1.25,
                 bgcolor: 'var(--bg-2)',
@@ -548,16 +519,11 @@ export default function OrdersOutboundPage() {
                 { label: 'Live status', field: null },
                 { label: 'Action',   field: null },
               ] as { label: string; field: SortField | null }[]).map(({ label, field }) => (
-              <Box key={label} onClick={() => field && handleSort(field)} sx={{ display: 'flex', alignItems: 'center', gap: 0.5, cursor: field ? 'pointer' : 'default' }}>
-                <Typography sx={{ fontSize: 10, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: field && sortField === field ? 'var(--accent)' : 'var(--ink-4)' }}>
-                  {label}
-                </Typography>
-                {field && sortField === field && (
-                  <Typography sx={{ fontSize: 9, color: 'var(--accent-text)' }}>
-                    {sortDir === 'desc' ? '↓' : '↑'}
-                  </Typography>
-                )}
-              </Box>
+              field ? (
+                <SortHeader key={label} label={label} active={sortField === field} dir={sortDir} onClick={() => handleSort(field)} />
+              ) : (
+                <Typography key={label} sx={{ fontSize: 11, fontWeight: 500, letterSpacing: { xs: 0, lg: '0.06em' }, textTransform: 'uppercase', color: 'var(--ink-3)', alignSelf: 'center' }}>{label}</Typography>
+              )
             ))}
           </Box>
 
@@ -574,7 +540,18 @@ export default function OrdersOutboundPage() {
 
           {/* Empty — only for a successful response. Never-shipped only when
               nothing narrows the population; otherwise the filters are empty. */}
-          {!isLoading && !isError && data && ledgerTotal === 0 && (
+          {periodUnavailable && (
+            <Box role="status" sx={{ px: 3, py: 6, textAlign: 'center' }}>
+              <Typography sx={{ fontSize: 13, color: 'var(--ink)', mb: 1 }}>
+                This period needs your shop timezone, which is not set.
+              </Typography>
+              <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1 }}>
+                {maySetTimezone && <Button component={Link} to="/settings/localization" size="small">Set timezone</Button>}
+                <Button size="small" onClick={() => handlePeriodChange('all')}>Show all time</Button>
+              </Box>
+            </Box>
+          )}
+          {!isLoading && !isError && data && !periodUnavailable && ledgerTotal === 0 && (
             <Box sx={{ px: 3, py: 6, textAlign: 'center' }}>
               <Package size={32} style={{ opacity: 0.2, marginBottom: 8 }} />
               <Typography sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-4)' }}>
@@ -590,11 +567,13 @@ export default function OrdersOutboundPage() {
               <Box
                 key={order.lasyncro_order_id}
                 sx={{
+                  // Below md two columns; the order and its action take the full width.
                   display: 'grid',
-                  gridTemplateColumns: {
-                    xs: 'minmax(96px,1fr) 88px 78px 82px 96px 96px',
-                    lg: 'minmax(0,1fr) 130px 140px 120px 140px 118px',
-                  },
+                  columnGap: 1,
+                  rowGap: { xs: 0.75, md: 0 },
+                  gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'minmax(96px, 1.6fr) repeat(5, minmax(78px, 1fr))' },
+                  '& > :first-of-type, & > :last-child': { gridColumn: { xs: '1 / -1', md: 'auto' } },
+                  overflowWrap: 'anywhere',
                   alignItems: 'center',
                   px: 2,
                   py: 1.25,
@@ -614,6 +593,7 @@ export default function OrdersOutboundPage() {
                     {order.dispatch_status === 'packed' ? 'Awaiting handover'
                       : order.dispatch_status === 'partially_shipped' ? 'Partially dispatched'
                       : 'Dispatched'}
+                    {order.order_cancelled ? ' · Order cancelled' : ''}
                     {order.parcel_count ? ` · ${order.departed_count ?? 0}/${order.parcel_count} parcels departed` : ''}
                   </Typography>
                 </Box>
@@ -643,7 +623,7 @@ export default function OrdersOutboundPage() {
                 {/* Carrier — the physical carrier only; the label provider
                     (sendcloud / shippo) is not carrier identity. */}
                 <Typography sx={{ fontSize: 12, fontWeight: 300, color: order.carrier ? 'var(--ink-3)' : 'var(--ink-4)' }}>
-                  {order.carrier ? order.carrier.toUpperCase() : '—'}
+                  {order.carrier ? order.carrier.toUpperCase() : <><StackedLabel label="Carrier" />—</>}
                 </Typography>
 
                 {/* Live status */}
@@ -658,7 +638,7 @@ export default function OrdersOutboundPage() {
                     </Typography>
                   </Box>
                 ) : (
-                  <Typography sx={{ fontSize: 11, fontWeight: 300, color: 'var(--ink-4)' }}>{live.label}</Typography>
+                  <Typography sx={{ fontSize: 11, fontWeight: 300, color: 'var(--ink-4)' }}>{live.label === '—' && <StackedLabel label="Live status" />}{live.label}</Typography>
                 )}
 
                 {order.tracking_monitoring &&
@@ -677,7 +657,7 @@ export default function OrdersOutboundPage() {
                 <Box
                   component="button"
                   onClick={() => setSelectedOrderId(order.lasyncro_order_id)}
-                  sx={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', px: 1.25, py: 0.5, fontSize: 11, fontWeight: 500, color: 'var(--accent-text)', bgcolor: 'transparent', border: '0.5px solid var(--accent)', borderRadius: '6px', cursor: 'pointer', '&:hover': { opacity: 0.75 } }}
+                  sx={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', px: 1.25, py: 0.5, justifySelf: { xs: 'start', md: 'auto' }, '@media (pointer: coarse)': { minHeight: 44 }, fontSize: 11, fontWeight: 500, color: 'var(--accent-text)', bgcolor: 'transparent', border: '0.5px solid var(--accent)', borderRadius: '6px', cursor: 'pointer', '&:hover': { opacity: 0.75 } }}
                 >
                   View order →
                 </Box>
@@ -689,154 +669,38 @@ export default function OrdersOutboundPage() {
 
           {/* Footer + pagination */}
           {!isLoading && !isError && ledgerTotal > 0 && (
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 2, py: 1, bgcolor: 'var(--bg-2)', borderTop: '1px solid var(--rule)', flexShrink: 0 }}>
-
-              {/* Left: count + page size */}
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                <Typography sx={{ fontSize: 11, fontWeight: 300, color: 'var(--ink-4)' }}>
-                  {`${((page - 1) * perPage) + 1}-${Math.min(page * perPage, ledgerTotal)} of ${ledgerTotal} orders`}
-                </Typography>
-                <Box sx={{ display: 'flex', gap: 0.5 }}>
-                  {[10, 25, 50, 100].map(n => (
-                    <Box
-                      key={n}
-                      onClick={() => { setPerPage(n); setPage(1); }}
-                      sx={{ px: 1, py: 0.25, fontSize: 10, border: '1px solid', borderColor: n === perPage ? 'var(--accent)' : 'var(--rule)', borderRadius: '4px', bgcolor: n === perPage ? 'var(--accent-ghost)' : 'var(--surface)', color: n === perPage ? 'var(--accent)' : 'var(--ink-4)', cursor: 'pointer', fontWeight: n === perPage ? 600 : 400 }}
-                    >
-                      {n}
-                    </Box>
-                  ))}
-                </Box>
-              </Box>
-
-              {/* Right: prev / pages / next */}
-              {(() => {
-                const pageCount = Math.ceil(ledgerTotal / perPage);
-                return (
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                    {pageCount > 1 && (
-                      <Box
-                        onClick={() => page > 1 && setPage(p => p - 1)}
-                        sx={{ px: 1.5, py: 0.5, borderRadius: '6px', cursor: page > 1 ? 'pointer' : 'not-allowed', border: '1px solid var(--rule)', bgcolor: 'var(--surface)', fontSize: 12, fontWeight: 300, color: page > 1 ? 'var(--ink-3)' : 'var(--ink-4)', opacity: page > 1 ? 1 : 0.4 }}
-                      >
-                        ← Prev
-                      </Box>
-                    )}
-                    {pageCount > 1 && Array.from({ length: pageCount }, (_, i) => (
-                      <Box
-                        key={i}
-                        onClick={() => setPage(i + 1)}
-                        sx={{ px: 1.5, py: 0.5, fontSize: 11, border: '1px solid', borderColor: i + 1 === page ? 'var(--accent)' : 'var(--rule)', borderRadius: '6px', bgcolor: i + 1 === page ? 'var(--accent)' : 'var(--surface)', color: i + 1 === page ? 'var(--accent-ink)' : 'var(--ink-3)', cursor: 'pointer', fontWeight: i + 1 === page ? 600 : 400 }}
-                      >
-                        {i + 1}
-                      </Box>
-                    ))}
-                    {pageCount > 1 && (
-                      <Box
-                        onClick={() => page < pageCount && setPage(p => p + 1)}
-                        sx={{ px: 1.5, py: 0.5, borderRadius: '6px', cursor: page < pageCount ? 'pointer' : 'not-allowed', border: '1px solid var(--rule)', bgcolor: 'var(--surface)', fontSize: 12, fontWeight: 300, color: page < pageCount ? 'var(--ink-3)' : 'var(--ink-4)', opacity: page < pageCount ? 1 : 0.4 }}
-                      >
-                        Next →
-                      </Box>
-                    )}
-                  </Box>
-                );
-              })()}
-            </Box>
+            <ListPagination page={page} perPage={perPage} total={ledgerTotal} noun="orders" onPage={setPage}
+              perPageOptions={[10, 25, 50, 100]} onPerPage={(n) => { setPerPage(n); setPage(1); }} />
           )}
         </Box>
             </Box>
           }
           rail={
-            <Box
-              component="section"
-              role="region"
-              aria-label="Shipping state"
-              sx={{
-                minWidth: 0,
-                boxSizing: 'border-box',
-                bgcolor: 'var(--surface)',
-                border: '0.5px solid var(--rule)',
-                borderRadius: '14px',
-                px: '18px',
-                py: '14px',
-                display: 'flex',
-                flexDirection: 'column',
-                alignSelf: 'start',
-                // From lg the rail surface fills the shared track height, so
-                // its top and bottom edges match the Shipped Orders surface.
-                height: { lg: '100%' },
-                overflowY: { lg: 'auto' },
-              }}
-            >
-              <Typography component="h2" sx={{ fontSize: 14, fontWeight: 500, color: 'var(--ink)', lineHeight: 1, mb: '12px' }}>
-                Shipping state
-              </Typography>
-
+            <PulsePanel title="Shipping state">
               {/* Period-scoped summary. '—' = not known for the selected period
                   (loading, failed, or absent); 0 only when the server says 0. */}
-              <Box sx={STATE_GROUP_SX}>
-                <StateMetric label="Shipped orders" value={summary ? summary.shipped_count : '—'} />
-                <StateMetric
-                  label="With tracking"
-                  value={summary ? summary.with_tracking_count : '—'}
-                  tone={summary && summary.shipped_count > 0 ? (summary.with_tracking_count > 0 ? 'good' : 'critical') : 'neutral'}
-                />
-                <StateMetric
-                  label="Missing tracking"
-                  value={summary ? summary.missing_tracking_count : '—'}
-                  tone={summary ? (summary.missing_tracking_count > 0 ? 'critical' : 'good') : 'neutral'}
-                />
-                <StateMetric
-                  label="Tracking coverage"
-                  value={summary?.tracking_coverage_pct != null ? fmtPct(summary.tracking_coverage_pct) : '—'}
-                  tone={summary?.tracking_coverage_pct != null ? (summary.tracking_coverage_pct > 0 ? 'good' : 'critical') : 'neutral'}
-                />
-                <StateMetric
-                  label="Fully monitored"
-                  value={summary?.monitored_count ?? '—'}
-                />
-                <StateMetric
-                  label="Avg time to ship"
-                  value={summary?.avg_time_to_ship_hours != null ? fmtHours(summary.avg_time_to_ship_hours) : '—'}
-                />
-                {/* Navigation into the ledger only — no remediation here. */}
-                {summary && summary.missing_tracking_count > 0 && (
-                  <Box
-                    component="button"
-                    type="button"
-                    onClick={handleReviewMissingTracking}
-                    sx={{ alignSelf: 'flex-start', p: 0, border: 'none', bgcolor: 'transparent', cursor: 'pointer', fontSize: 12, fontWeight: 500, fontFamily: 'inherit', color: 'var(--accent-text)', '&:hover': { opacity: 0.75 } }}
-                  >
-                    Review missing tracking →
-                  </Box>
-                )}
-              </Box>
-
-              {/* Contextual navigation only — carrier setup is owned by Settings. */}
-              <Box sx={STATE_GROUP_SX}>
-                <StateMetric
-                  label="Carrier setup"
-                  value={{
-                    checking: 'Checking',
-                    unavailable: 'Unavailable',
-                    not_configured: 'Not configured',
-                    ready: 'Ready',
-                  }[carrierSetup]}
-                  tone={carrierSetup === 'ready' ? 'good' : carrierSetup === 'not_configured' ? 'critical' : 'neutral'}
-                />
-                {carrierSetup === 'not_configured' && (
-                  <Box
-                    component="button"
-                    type="button"
-                    onClick={() => navigate('/settings/carriers')}
-                    sx={{ alignSelf: 'flex-start', p: 0, border: 'none', bgcolor: 'transparent', cursor: 'pointer', fontSize: 12, fontWeight: 500, fontFamily: 'inherit', color: 'var(--accent-text)', '&:hover': { opacity: 0.75 } }}
-                  >
-                    Set up →
-                  </Box>
-                )}
-              </Box>
-            </Box>
+              <PulseGroup label="Dispatch" metrics={[
+                { label: 'Shipped orders', value: summary ? summary.shipped_count : '—' },
+                { label: 'Avg time to ship', value: summary?.avg_time_to_ship_hours != null ? fmtHours(summary.avg_time_to_ship_hours) : '—' },
+              ]} />
+              <PulseGroup label="Tracking" metrics={[
+                { label: 'With tracking', value: summary ? summary.with_tracking_count : '—' },
+                { label: 'Missing tracking', value: summary ? summary.missing_tracking_count : '—' },
+                { label: 'Tracking coverage', value: summary?.tracking_coverage_pct != null ? fmtPct(summary.tracking_coverage_pct) : '—' },
+                { label: 'Fully monitored', value: summary?.monitored_count ?? '—' },
+              ]} />
+              {/* Navigation into the ledger only — no remediation here. */}
+              {summary && summary.missing_tracking_count > 0 && (
+                <PulseActionRow state="critical" label="Review missing tracking" onClick={handleReviewMissingTracking} />
+              )}
+              {/* Carrier setup is owned by Settings; a finished step is not shown. */}
+              {carrierSetup === 'not_configured' && (
+                <PulseActionRow state="optional" label="Connect a carrier"
+                  onClick={maySetTimezone ? () => navigate('/settings/carriers') : undefined} />
+              )}
+              {carrierSetup === 'checking' && <PulseActionRow state="loading" label="Checking carrier setup" />}
+              {carrierSetup === 'unavailable' && <PulseActionRow state="unavailable" label="Carrier setup unavailable" />}
+            </PulsePanel>
           }
         />
         </Box>
@@ -858,11 +722,12 @@ export default function OrdersOutboundPage() {
             {detail.data?.order && <Typography sx={{ mb: 1 }}>
               {detail.data.order.dispatch_status === 'packed' ? 'Awaiting handover' :
                 detail.data.order.dispatch_status === 'partially_shipped' ? 'Partially dispatched' : 'Dispatched'}
+              {detail.data.order.order_cancelled ? ' · Order cancelled' : ''}
               {' · '}{(detail.data.order.parcel_count ?? 0) > 0
                 ? `${detail.data.order.departed_count ?? 0}/${detail.data.order.parcel_count} parcels departed`
                 : 'Parcel history unavailable'}
             </Typography>}
-            {detail.data?.order && detail.data.order.dispatch_status !== 'shipped' && <Typography sx={{ mb: 1 }}>
+            {detail.data?.order && !['shipped', 'cancelled'].includes(detail.data.order.dispatch_status ?? '') && <Typography sx={{ mb: 1 }}>
               {detail.data.order.dispatch_readiness === 'handover_available' ? 'Closed packages await physical handover confirmation.'
                 : detail.data.order.dispatch_readiness === 'test_label_blocked' ? 'Test label blocks dispatch.'
                 : 'No closed packages available for handover.'}

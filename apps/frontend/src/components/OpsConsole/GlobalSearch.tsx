@@ -3,7 +3,7 @@
 // The single Global Search instance, mounted in the persistent TopNav (via
 // OpsConsoleButton, which keeps Cmd/Ctrl+K ownership). Discovery only: Order,
 // Batch and Product open the canonical in-place entity inspection; Location
-// opens the existing authorized Floor Planning spatial inspection. Category
+// opens Overview, the warehouse map, with that location selected (P6-A). Category
 // pills filter at the backend source (useGlobalSearch → `type`).
 //
 // Selectively recovered from GlobalQuickScan (c4633d7e7, unverified backup —
@@ -14,7 +14,6 @@ import { useNavigate } from 'react-router-dom';
 
 import { useAppTheme } from '../../hooks/useAppTheme';
 import { useFreeScanExecution } from '../../runtime/freeScan/freeScanExecutionContext';
-import { WAREHOUSE_BROWSER } from '../../runtime/warehouseBrowserRoutes';
 import { useWarehouseScannerBusy } from '../../utils/warehouseScannerOwnership';
 import { useEntityInspection } from './useEntityInspection';
 import { useGlobalSearch, type GlobalSearchCategory, type GlobalSearchResult } from './useGlobalSearch';
@@ -41,9 +40,9 @@ export function useGlobalSearchSuspended(): boolean {
   return Boolean(freeScan?.active || freeScan?.scannerOwned || freeScan?.executionActive || warehouseScannerBusy);
 }
 
-/** The existing authorized spatial inspection destination for one location. */
+/** P6-A: Overview selects this exact location once. Its map has the same plan and role requirements as Floor Planning. */
 export function locationInspectionPath(locationCode: string): string {
-  return `${WAREHOUSE_BROWSER.floorPlanning}?location=${encodeURIComponent(locationCode)}`;
+  return `/overview?location=${encodeURIComponent(locationCode)}`;
 }
 
 function typeLabel(type: GlobalSearchResult['type']): string {
@@ -70,7 +69,7 @@ export function GlobalSearch({
   focusRequest?: number;
   /** C03 — each increment above zero closes search: clears the query and releases focus. */
   closeRequest?: number;
-  /** Caller-resolved spatial inspection access (Floor Planning). */
+  /** Caller-resolved access to the warehouse map (warehouse.floor_planning, owner or admin). */
   locationsAllowed?: boolean;
   onIntentChange?: (active: boolean) => void;
   inputRef?: Ref<HTMLInputElement | null>;

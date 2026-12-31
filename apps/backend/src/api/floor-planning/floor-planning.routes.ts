@@ -16,8 +16,10 @@ import {
   httpDuplicateZones,
   httpDeleteZone,
   httpDeleteZones,
+  httpSetZonesActive,
   httpUpdateZone,
   httpUpdateZonePositions,
+  httpUpdateLayoutGroup,
   httpPrintBarcode,
   httpBatchPrintBarcodes,
   httpLabelFormatCompatibility,
@@ -94,6 +96,24 @@ router.patch(
   requireCapability('warehouse.floor_advanced'),
   requireAction('floor-planning:write'),
   httpUpdateZonePositions
+);
+
+router.patch(
+  '/zones/layout-group',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.floor_advanced'),
+  requireAction('floor-planning:write'),
+  httpUpdateLayoutGroup
+);
+
+router.patch(
+  '/zones/active',
+  authenticateToken,
+  requireFt2,
+  requireCapability('warehouse.floor_advanced'),
+  requireAction('floor-planning:write'),
+  httpSetZonesActive
 );
 
 router.patch(

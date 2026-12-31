@@ -127,39 +127,31 @@ describe('OVLM-C3 — Live Map polling is driven by the canonical overview.live_
 });
 
 // ===========================================================================
-// OVLM-C6 — floor-geometry ACQUISITION is gated by the same canonical decision
+// OVLM-C6 — MAP-05 P4: the floor follows Floor Planning's own capability, live work stays on overview.live_map
 // ===========================================================================
-describe('OVLM-C6 — Overview gates floor-planning acquisition on the same canonical overview.live_map decision', () => {
-  it('EXPECTED RED: useFloorPlanning is called with the same gate identifier that gates useWmsLiveActivity', () => {
-    // A denied tenant must not fetch real floor geometry at all. Hiding the
-    // rendered map while still issuing GET /api/v1/floor-planning/layout would
-    // satisfy the render-level tests and still leak the gated resource, so the
-    // durable contract is that BOTH acquisitions read one decision.
+describe('OVLM-C6 — floor geometry and live work are acquired under separate canonical decisions', () => {
+  it('useFloorPlanning is gated on warehouse.floor_planning, not on the live-work gate', () => {
     const src = read(OVERVIEW_PAGE);
-    const gate = liveMapGateIdentifier(src);
-    expect(gate).not.toBeNull();
-
-    const floorCallSite = /useFloorPlanning\(([^)]*)\)/.exec(src);
-    expect(floorCallSite).not.toBeNull();
-    expect((floorCallSite as RegExpExecArray)[1].trim()).toBe(gate);
+    const floorGate = /useFloorPlanning\(\s*([A-Za-z_$][\w$]*)\s*\)/.exec(src)?.[1];
+    expect(floorGate).toBeDefined();
+    expect(floorGate).not.toBe(liveMapGateIdentifier(src));
+    expect(gateInitialiser(src, floorGate as string)).toMatch(/isResolved && decide\('warehouse\.floor_planning'\)\.allowed/);
+    expect(gateInitialiser(src, liveMapGateIdentifier(src) as string)).toMatch(/isResolved && liveMapDecision\.allowed/);
   });
 });
 
 // ===========================================================================
-// OVLM-C4 — teaser required-tier metadata derives from the AccessDecision
+// OVLM-C4 — the offer takes its plan from the AccessDecision, and no preview stands in for the map
 // ===========================================================================
-describe('OVLM-C4 — denied shared teaser derives required-tier metadata from AccessDecision', () => {
-  it('uses the canonical decision in the denied map slot without a local Growth requirement', () => {
+describe('OVLM-C4 — the layer offer derives its plan from the AccessDecision', () => {
+  it('has no blurred preview and no local Growth requirement', () => {
     const src = read(OVERVIEW_PAGE);
     expect(src).toMatch(/const\s+liveMapDecision\s*=\s*decide\(\s*['"]overview\.live_map['"]\s*\)/);
-
-    const deniedSlot = /if\s*\(\s*!hasMapAccess\s*\)\s*\{([\s\S]*?)\}\s*else/.exec(src)?.[1];
-    expect(deniedSlot).toBeDefined();
-    expect(deniedSlot).toMatch(/mapContent\s*=\s*\(\s*<LiveMapTeaser\b/);
-    // A null fallback preserves the decision's tier when present and supplies
-    // neutral teaser wording when the decision carries no required tier.
-    expect(deniedSlot).toMatch(/requiredTier\s*=\s*\{\s*liveMapDecision\.requiredTier\s*(?:\?\?\s*null\s*)?\}/);
-    expect(src).toMatch(/import\s*\{\s*LiveMapTeaser\s*\}\s*from\s*['"]components\/LiveMapTeaser['"]/);
+    expect(src).toMatch(/const\s+requiredTier\s*=\s*liveMapDecision\.requiredTier/);
+    expect(src).not.toMatch(/LiveMapTeaser/);
+    // MAP-05 P4-6: one offer, among the layer controls (the Filter menu), not in the legend.
+    expect(src.match(/\boffer=\{teaserVisible\b/g)).toHaveLength(1);
+    expect(src).not.toMatch(/legendOffer=/);
     expect(src).not.toMatch(/\brequiredTier\s*(?:=\s*\{?\s*|:\s*)['"`]growth['"`]/);
   });
 });

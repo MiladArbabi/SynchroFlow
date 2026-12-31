@@ -67,14 +67,11 @@ describe('Ft1ChecklistShell — FT1 onboarding checklist', () => {
 
     fireEvent.click(screen.getByText('Sync orders'));
 
-    expect(mockEmit).toHaveBeenCalledWith({
-      event: 'ui.intent',
-      payload: {
-        action: 'task_click:sync-orders',
-        surface: 'ft1_checklist',
-        moduleId: 'order-nexus',
-        taskId: "sync-orders"
-      },
+    expect(mockEmit).toHaveBeenCalledWith('ui.intent', {
+      action: 'task_click:sync-orders',
+      surface: 'ft1_checklist',
+      moduleId: 'order-nexus',
+      taskId: "sync-orders"
     });
   });
 

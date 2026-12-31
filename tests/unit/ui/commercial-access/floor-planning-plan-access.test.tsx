@@ -38,8 +38,8 @@ jest.mock('pages/wms/useLocationCountWork', () => ({ useLocationCountWork: (enab
 jest.mock('pages/overview/useNewWork', () => ({ useMapNewWork: () => new Set() }));
 jest.mock('pages/floor-planning/useZoneManagement', () => {
   const mutation = () => ({ mutateAsync: jest.fn() });
-  return { useCreateZone: mutation, useDeleteZone: mutation, useDeleteZones: mutation, useDuplicateZones: mutation,
-    useUpdateZone: mutation, useUpdateZonePositions: mutation, usePrintBarcode: mutation, useBatchPrintBarcodes: mutation };
+  return { useCreateZone: mutation, useDeleteZone: mutation, useDeleteZones: mutation, useSetZonesActive: mutation, useDuplicateZones: mutation,
+    useUpdateZone: mutation, useUpdateZonePositions: mutation, useUpdateLayoutGroup: mutation, usePrintBarcode: mutation, useBatchPrintBarcodes: mutation };
 });
 
 const root = { location_code: 'ROOT', type: 'warehouse', parent_location_code: null, active: true, position_x: 0, position_y: 0, width: 10, depth: 5, orientation: 0, zone_type: null };
@@ -78,7 +78,7 @@ it.each<Tier>(['growth', 'scale'])('%s keeps the live work layers and indicators
   expect(mockStats).toHaveBeenCalledWith('A-1');
 });
 
-const GROUP_TOOLS = ['onDuplicateZones', 'onDeleteZones', 'onUpdateZonePositions', 'onBinLogOpen'];
+const GROUP_TOOLS = ['onDuplicateZones', 'onDeleteZones', 'onUpdateZonePositions', 'onUpdateLayoutGroup', 'onBinLogOpen'];
 
 it.each(['/warehouse/floor-planning', '/warehouse/floor-planning?tab=setup&view=canvas'])(
   'Basic gets the same editable workspace with bin stock, and no live request (%s)', (route) => {

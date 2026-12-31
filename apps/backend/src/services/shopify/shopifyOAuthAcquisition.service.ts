@@ -1,3 +1,4 @@
+import { resolveShopTimezone } from '../shop/shopClock.service.js';
 import axios from 'axios';
 import { normalizeAndValidateShopifyGrantedScopes } from './shopifyScopes.js';
 
@@ -152,7 +153,8 @@ export async function acquireShopifyOAuthCredentials(
       currencyCode: optionalString(shop.currencyCode),
       name: optionalString(shop.name),
       contactEmail: optionalString(shop.contactEmail),
-      ianaTimezone: optionalString(shop.ianaTimezone),
+      // Install, reconnect and reinstall all store this value. One that cannot be read is not stored: the merchant is asked instead.
+      ianaTimezone: resolveShopTimezone(shop.ianaTimezone),
     },
   };
 }

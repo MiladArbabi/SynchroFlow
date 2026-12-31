@@ -176,3 +176,29 @@ it.each<Tier>(['starter', 'core'])('a plan never widens a role: an operator on %
     expect(res.body.error).toBe('ACTION_FORBIDDEN');
   }
 });
+
+// MAP-05 P4 — what the shared Overview map asks the server for, on every plan and through every plan change.
+it('one floor through Growth, Basic, Core and Scale: map and stock on every plan, live work from Growth only', async () => {
+  const s = await shop();
+  await s.setTier('growth');
+  for (const [code, x] of [['A-1', 2], ['A-2', 5]] as const) expect((await s.call('post', `${FP}/zones`, bin(s, code, x))).status).toBeLessThan(300);
+  const floor = await s.locations();
+
+  for (const tier of ['growth', 'starter', 'core', 'scale'] as const) {
+    await s.setTier(tier);
+    const layout = await s.call('get', `${FP}/layout`);
+    expect({ tier, status: layout.status, placed: layout.body.zones?.filter((z: any) => z.type === 'bin' && z.position_x != null).map((z: any) => z.location_code).sort() })
+      .toEqual({ tier, status: 200, placed: ['A-1', 'A-2'] });
+    expect({ tier, status: (await s.call('get', `${FP}/grid/occupancy`)).status }).toEqual({ tier, status: 200 });
+
+    const live = await s.call('get', '/api/v1/wms/live-activity'), stats = await s.call('get', `${FP}/bin/A-1/stats`);
+    if (tier === 'growth' || tier === 'scale') expect({ tier, live: live.status, stats: stats.status }).toEqual({ tier, live: 200, stats: 200 });
+    else {
+      denied(live, 'overview.live_map', tier, 'growth');
+      denied(stats, 'warehouse.live_map', tier, 'growth');
+    }
+    // The plan opens the map; the role still decides who manages it.
+    expect({ tier, operator: (await s.call('get', `${FP}/layout`, undefined, 'operator')).status }).toEqual({ tier, operator: 403 });
+    expect(await s.locations()).toEqual(floor);
+  }
+});

@@ -28,14 +28,11 @@ import {
   Popover,
   Tooltip,
 } from '@mui/material';
-import { Truck, Star, Clock, ChevronDown, ChevronLeft, Package, CheckCircle, XCircle, Plus, Trash2, MoreHorizontal } from 'lucide-react';
-import { 
-  ModuleErrorBoundary, 
-  ModuleLoadingSkeleton, 
-  SpotlightCoachMark,
-  EntityDetailModal,
- } from '@lasyncro/shared/ui';
+import { Truck, Star, Clock, ChevronDown, ChevronLeft, Package, CheckCircle, XCircle, Plus, Trash2, MoreHorizontal, User, Phone, Mail } from 'lucide-react';
+import { ModuleErrorBoundary, ModuleLoadingSkeleton, SpotlightCoachMark, EntityDetailModal, ActionButton, DecisionConfirmationModal, FilterChipGroup, CompactSelect, FilterSortControls, InlineNotice, ListSearchField, MetricGrid, StatusPill } from '@lasyncro/shared/ui';
+import { SECTION_HEADING, SupplierPerformance, SupplierReturnsState, UnlistedReturns, suspectBatches } from './SupplierPerformance.js';
 import { PlannedOrderDetail, PlannedOrderRow, PreferredFor, plannedMatches } from './PlannedOrders.js';
+import { CARD_RADIUS, PAGE_FRAME, PAGE_TITLE } from '@lasyncro/shared/ui/pageFrame';
 /**
  * SUPPLIERS PORTAL MODULE — FT2 SURFACE
  * ---------------------------------------
@@ -131,6 +128,7 @@ export type Supplier = {
   moq: number | null;
   lead_time_days: number | null;
   open_po_count: number;
+  avg_delivery_days?: number | string | null;
 };
 
 export type CreateSupplierInput = {
@@ -254,6 +252,10 @@ export type ReceiveAssigneesStatus = 'loading' | 'error' | 'ready' | 'unavailabl
 export type SuppliersPortalPageProps = {
   /** Which half of the Purchasing surface to render. Tab routing lives in the ft2-pages wrapper, not here. */
   view: 'pos' | 'suppliers';
+  /** Release D, D3: return figures for the Suppliers view. */
+  supplierReturns?: SupplierReturnsState;
+  deliveryLock?: string;
+  deliveryPending?: boolean;
   data: SuppliersPortalData;
   isLoading: boolean;
   isError: boolean;
@@ -995,17 +997,6 @@ function CreatePoDialog({
 // ─────────────────────────────────────────────
 // PO ACCORDION
 // ─────────────────────────────────────────────
-
-function RatingBadge({ label, value }: { label: string; value: number | null }) {
-  if (value === null) return null;
-  const color = value >= 90 ? 'success' : value >= 70 ? 'warning' : 'error';
-  return (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-      <Typography variant="caption" color="text.secondary">{label}</Typography>
-      <Chip label={`${Math.round(value)}%`} size="small" color={color} />
-    </Box>
-  );
-}
 
 function ReceiveShipmentDialog({
   open,
@@ -2251,14 +2242,9 @@ function PoDetail({
             aria-label="Filter product lines"
             sx={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', pt: '4px', pb: '8px' }}
           >
-            <TextField
-              size="small"
-              placeholder="Search product or SKU…"
-              inputProps={{ 'aria-label': 'Search product or SKU' }}
-              value={lineSearch}
-              onChange={(e) => setLineSearch(e.target.value)}
-              sx={{ flex: '1 1 200px', minWidth: 0, '& .MuiInputBase-root': { height: 32, fontSize: 13 } }}
-            />
+            <Box sx={{ flex: '1 1 200px', minWidth: 0 }}>
+              <ListSearchField fill label="Search product or SKU" placeholder="Search product or SKU…" value={lineSearch} onChange={setLineSearch} />
+            </Box>
             <Button
               variant="outlined"
               aria-haspopup="menu"
@@ -3304,8 +3290,6 @@ function PurchasingPosView({
   const [statusFilter, setStatusFilter] = useState<PoStatusFilter>('all');
   const [assignmentFilter, setAssignmentFilter] = useState<PoAssignmentFilter>('any');
   const [sortKey, setSortKey] = useState<PoSortKey>('default');
-  const [filtersAnchor, setFiltersAnchor] = useState<HTMLElement | null>(null);
-  const [sortAnchor, setSortAnchor] = useState<HTMLElement | null>(null);
   const activeFilterCount = (search.trim() ? 1 : 0) + (statusFilter !== 'all' ? 1 : 0) + (assignmentFilter !== 'any' ? 1 : 0);
   const filtersActive = activeFilterCount > 0;
   const clearFilters = () => { setSearch(''); setStatusFilter('all'); setAssignmentFilter('any'); };
@@ -3580,7 +3564,7 @@ function PurchasingPosView({
       data-layout={narrow ? 'narrow' : 'wide'}
       data-pane={pane ?? undefined}
       sx={{
-        px: { xs: 2, md: '32px' },
+        px: { xs: 2, md: '40px' },
         pt: '20px',
         pb: '20px',
         display: 'flex',
@@ -3596,7 +3580,7 @@ function PurchasingPosView({
       {/* HEADER */}
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
         <Box>
-          <Typography sx={{ fontSize: 22, fontWeight: 500, color: 'var(--ink)', lineHeight: 1.2 }}>
+          <Typography component="h1" sx={PAGE_TITLE}>
             {listView === 'closed' ? 'Closed purchase orders' : 'Purchase orders'}
           </Typography>
           {/* WS-UX-01 S4 — counts describe the active view. */}
@@ -3667,7 +3651,7 @@ function PurchasingPosView({
               display: pane === 'detail' ? 'none' : 'flex',
               flexDirection: 'column',
               border: '1px solid var(--rule)',
-              borderRadius: '12px',
+              borderRadius: CARD_RADIUS,
               bgcolor: 'var(--surface)',
               overflow: 'hidden',
             }}
@@ -3675,65 +3659,27 @@ function PurchasingPosView({
             {/* Toolbar: search · Filters · Sort, then Open / Closed. Never scrolls. */}
             <Box sx={{ flexShrink: 0, px: '10px', pt: '10px', pb: '8px', display: 'grid', gap: '8px', borderBottom: '1px solid var(--rule)' }}>
               <Box role="search" aria-label="Filter purchase orders" sx={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                <TextField
-                  size="small"
-                  placeholder="Search PO or supplier…"
-                  inputProps={{ 'aria-label': 'Search PO or supplier' }}
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  sx={{ flex: 1, minWidth: 0, '& .MuiInputBase-root': { height: 32, fontSize: 13, [COARSE_POINTER]: { height: 44, '& .MuiInputBase-input': { height: '100%', py: 0, boxSizing: 'border-box' } } } }}
-                />
-                <Button
-                  variant="outlined"
-                  aria-haspopup="menu"
-                  aria-expanded={filtersAnchor ? 'true' : undefined}
-                  onClick={(e) => setFiltersAnchor(e.currentTarget)}
-                  sx={{
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <ListSearchField fill label="Search PO or supplier" placeholder="Search PO or supplier…" value={search} onChange={setSearch} />
+                </Box>
+                <FilterSortControls variant="outlined" dense filterMenuLabel="Filters"
+                  filterText={statusFilter !== 'all' || assignmentFilter !== 'any'
+                    ? `Filters · ${(statusFilter !== 'all' ? 1 : 0) + (assignmentFilter !== 'any' ? 1 : 0)}`
+                    : 'Filters'}
+                  filterSx={{
                     ...LIST_TOOL_SX,
                     ...((statusFilter !== 'all' || assignmentFilter !== 'any') && { color: 'var(--accent-text)', borderColor: 'var(--accent-border)', bgcolor: 'var(--accent-ghost)' }),
                   }}
-                >
-                  {statusFilter !== 'all' || assignmentFilter !== 'any'
-                    ? `Filters · ${(statusFilter !== 'all' ? 1 : 0) + (assignmentFilter !== 'any' ? 1 : 0)}`
-                    : 'Filters'}
-                </Button>
-                <Button
-                  variant="outlined"
-                  aria-haspopup="menu"
-                  aria-label={`Sort: ${PO_SORTS.find(([key]) => key === sortKey)?.[1]}`}
-                  aria-expanded={sortAnchor ? 'true' : undefined}
-                  onClick={(e) => setSortAnchor(e.currentTarget)}
-                  sx={{ ...LIST_TOOL_SX, ...(sortKey !== 'default' && { color: 'var(--accent-text)', borderColor: 'var(--accent-border)' }) }}
-                >
-                  Sort
-                </Button>
+                  groups={[
+                    { label: 'PO status', options: statusChoices, selected: [statusFilter], onPick: (key) => setStatusFilter(key as typeof statusFilter) },
+                    { label: 'Receive', options: PO_ASSIGNMENT_FILTERS, selected: [assignmentFilter], onPick: (key) => setAssignmentFilter(key as typeof assignmentFilter) },
+                  ]}
+                  canClear={filtersActive} onClear={clearFilters}
+                  sorts={PO_SORTS} sort={sortKey} onSort={(key) => setSortKey(key as PoSortKey)}
+                  sortSx={{ ...LIST_TOOL_SX, ...(sortKey !== 'default' && { color: 'var(--accent-text)', borderColor: 'var(--accent-border)' }) }}
+                  itemSx={{ fontSize: 13 }} headerSx={{ lineHeight: '28px', fontSize: 11, letterSpacing: '0.08em', textTransform: 'uppercase' }} paperSx={COARSE_MENU_SX} />
               </Box>
-              <Menu anchorEl={filtersAnchor} open={filtersAnchor != null} onClose={() => setFiltersAnchor(null)} MenuListProps={{ dense: true, 'aria-label': 'Filters' }} slotProps={{ paper: { sx: COARSE_MENU_SX } }}>
-                <ListSubheader sx={{ lineHeight: '28px', fontSize: 11, letterSpacing: '0.08em', textTransform: 'uppercase' }}>PO status</ListSubheader>
-                {statusChoices.map(([value, label]) => (
-                  <MenuItem key={value} role="menuitemradio" aria-checked={statusFilter === value} selected={statusFilter === value} onClick={() => setStatusFilter(value)} sx={{ fontSize: 13 }}>
-                    {label}
-                  </MenuItem>
-                ))}
-                <ListSubheader sx={{ lineHeight: '28px', fontSize: 11, letterSpacing: '0.08em', textTransform: 'uppercase' }}>Receive</ListSubheader>
-                {PO_ASSIGNMENT_FILTERS.map(([value, label]) => (
-                  <MenuItem key={value} role="menuitemradio" aria-checked={assignmentFilter === value} selected={assignmentFilter === value} onClick={() => setAssignmentFilter(value)} sx={{ fontSize: 13 }}>
-                    {label}
-                  </MenuItem>
-                ))}
-                <Divider />
-                <MenuItem disabled={!filtersActive} onClick={() => { clearFilters(); setFiltersAnchor(null); }} sx={{ fontSize: 13 }}>
-                  Clear filters
-                </MenuItem>
-              </Menu>
-              <Menu anchorEl={sortAnchor} open={sortAnchor != null} onClose={() => setSortAnchor(null)} MenuListProps={{ dense: true, 'aria-label': 'Sort' }} slotProps={{ paper: { sx: COARSE_MENU_SX } }}>
-                {PO_SORTS.map(([value, label]) => (
-                  <MenuItem key={value} role="menuitemradio" aria-checked={sortKey === value} selected={sortKey === value} onClick={() => { setSortKey(value); setSortAnchor(null); }} sx={{ fontSize: 13 }}>
-                    {label}
-                  </MenuItem>
-                ))}
-              </Menu>
-              <Box role="group" aria-label="Open or closed purchase orders" sx={{ display: 'flex', gap: '4px', p: '3px', borderRadius: '8px', border: '1px solid var(--rule)' }}>
+                            <Box role="group" aria-label="Open or closed purchase orders" sx={{ display: 'flex', gap: '4px', p: '3px', borderRadius: '8px', border: '1px solid var(--rule)' }}>
                 {(['open', 'closed'] as const).map((view) => (
                   <Box
                     key={view}
@@ -3938,17 +3884,18 @@ function PurchasingPosView({
 }
 
 type SupplierFilter = 'all' | 'open' | 'moq' | 'lead';
-type SupplierSort = 'default' | 'name' | 'open';
+type SupplierSort = 'default' | 'name' | 'open' | 'returns';
 const SUPPLIER_FILTERS: Array<[SupplierFilter, string]> = [
   ['all', 'All'], ['open', 'Open purchase orders'], ['moq', 'Missing minimum'], ['lead', 'Missing lead time'],
 ];
 const SUPPLIER_SORTS: Array<[SupplierSort, string]> = [
-  ['default', 'Default'], ['name', 'Name'], ['open', 'Open purchase order count'],
+  ['default', 'Default'], ['name', 'Name'], ['open', 'Open purchase order count'], ['returns', 'Return rate'],
 ];
 
 function PurchasingSuppliersView({
   data, isLoading, isError, onUpdateSupplier, onCreateSupplier, onDeleteSupplier,
   onFetchPreferences, onDeletePreference,
+  supplierReturns, deliveryLock, deliveryPending,
 }: SuppliersPortalPageProps) {
   const [params, setParams] = useSearchParams();
   const [supplierFormOpen, setSupplierFormOpen] = useState(false);
@@ -3956,8 +3903,7 @@ function PurchasingSuppliersView({
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<SupplierFilter>('all');
   const [sort, setSort] = useState<SupplierSort>('default');
-  const [filterAnchor, setFilterAnchor] = useState<HTMLElement | null>(null);
-  const [sortAnchor, setSortAnchor] = useState<HTMLElement | null>(null);
+  const [confirming, setConfirming] = useState<Supplier | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   // CRUD callbacks refetch asynchronously. Keep returned records usable until
@@ -3988,6 +3934,7 @@ function PurchasingSuppliersView({
     return () => observer.disconnect();
   }, [canMeasure]);
   const narrow = width != null && width > 0 && width < NARROW_WORKSPACE_PX;
+  const compact = narrow && width < 600;
   const layoutKnown = !canMeasure || width != null;
   const requested = params.get('supplier');
   const selected = suppliers.find((s) => String(s.id) === requested) ?? (narrow ? null : suppliers[0] ?? null);
@@ -4022,134 +3969,168 @@ function PurchasingSuppliersView({
     if (pane === 'detail') backRef.current?.focus();
     else workspaceRef.current?.querySelector<HTMLElement>(`[data-testid="supplier-row-${previous.id}"]`)?.focus();
   }, [pane, selected?.id]);
+  // A supplier without a known return rate sorts after every known one.
+  const returnRate = new Map(supplierReturns?.status === 'ready'
+    ? supplierReturns.suppliers.map((r) => [r.supplier_id, r.return_rate_pct == null ? -1 : Number(r.return_rate_pct)]) : []);
+  const suspectIds = new Set(supplierReturns?.status === 'ready'
+    ? suspectBatches(supplierReturns.batches).map((b) => b.supplier_id) : []);
+  const sorts = SUPPLIER_SORTS.filter(([key]) => key !== 'returns' || supplierReturns?.status === 'ready');
   const query = search.trim().toLowerCase();
   const filtered = suppliers.filter((s) =>
     [s.name, s.contact_name, s.contact_email, s.contact_phone].some((value) => value?.toLowerCase().includes(query)) &&
     (filter === 'all' || (filter === 'open' ? Number(s.open_po_count) > 0 : filter === 'moq' ? s.moq == null : s.lead_time_days == null)));
   const visible = filtered.map((supplier, index) => ({ supplier, index })).sort((a, b) =>
     (sort === 'name' ? a.supplier.name.localeCompare(b.supplier.name, undefined, { sensitivity: 'base' }) :
-      sort === 'open' ? Number(b.supplier.open_po_count) - Number(a.supplier.open_po_count) : 0) || a.index - b.index).map((row) => row.supplier);
+      sort === 'open' ? Number(b.supplier.open_po_count) - Number(a.supplier.open_po_count) :
+      sort === 'returns' ? (returnRate.get(b.supplier.id) ?? -1) - (returnRate.get(a.supplier.id) ?? -1) : 0) || a.index - b.index).map((row) => row.supplier);
   const active = Boolean(query) || filter !== 'all';
   const hiddenSelection = selected && !visible.some((s) => s.id === selected.id);
   const clear = () => { setSearch(''); setFilter('all'); };
   const edit = () => { if (selected) { setEditingSupplier(selected); setSupplierFormOpen(true); } };
-  const removeSupplierButton = selected && (<Button variant="outlined" color="error" disabled={deleting} sx={{ textTransform: 'none', color: 'var(--critical-text)', borderColor: 'var(--rule)', '&:hover': { borderColor: 'var(--critical-border)', bgcolor: 'transparent' } }} onClick={async () => {
-                  const target = selected;
-                  if (!window.confirm(`Remove ${target.name}? Past purchase orders are kept; the supplier is hidden from new purchase orders.`)) return;
-                  setDeleting(true); setDeleteError(null);
-                  try {
-                    await onDeleteSupplier(target.id);
-                    setRemoved((previous) => [...previous, target.id]);
-                    if (saved?.id === target.id) setSaved(null);
-                  } catch (error: any) { setDeleteError(error?.response?.data?.error ?? 'Failed to remove supplier.'); }
-                  finally { setDeleting(false); }
-                }}>{deleting ? 'Removing…' : 'Remove supplier…'}</Button>);
-  const editSupplierButton = <Button variant="contained" onClick={edit} disabled={deleting} sx={{ textTransform: 'none' }}>Edit supplier</Button>;
+  const removeSupplier = async () => {
+    const target = confirming;
+    if (!target) return;
+    setDeleting(true); setDeleteError(null);
+    try {
+      await onDeleteSupplier(target.id);
+      setRemoved((previous) => [...previous, target.id]);
+      if (saved?.id === target.id) setSaved(null);
+    } catch (error: any) { setDeleteError(error?.response?.data?.error ?? 'Failed to remove supplier.'); }
+    finally { setDeleting(false); setConfirming(null); }
+  };
+  const removeSupplierButton = selected && (
+    <ActionButton tone="destructive" size="lg" disabled={deleting} onClick={() => setConfirming(selected)}>
+      {deleting ? 'Removing…' : 'Remove supplier…'}
+    </ActionButton>);
+  const editSupplierButton = <ActionButton tone="primary" size="lg" disabled={deleting} onClick={edit}>Edit supplier</ActionButton>;
+  const listHead = { fontSize: 11, fontWeight: 500, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)' } as const;
+  const panel = { minHeight: 0, display: 'flex', flexDirection: 'column', border: '1px solid var(--rule)', borderRadius: CARD_RADIUS, bgcolor: 'var(--surface)', overflow: 'hidden' } as const;
 
   return (
     <Box ref={workspaceRef} data-testid="suppliers-workspace" data-layout={narrow ? 'narrow' : 'wide'} data-pane={pane ?? undefined}
-      sx={{ px: { xs: 2, md: '32px' }, pt: '20px', pb: '20px', display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0,
+      sx={{ ...PAGE_FRAME, display: 'flex', flexDirection: 'column', gap: 1.75, minWidth: 0, bgcolor: 'var(--bg)', color: 'var(--ink)',
         '@media (min-width: 1100px)': narrow ? {} : { flex: 1, minHeight: 0 },
-        [COARSE_POINTER]: { '& button, & .MuiMenuItem-root': { minHeight: 44 }, '& .MuiInputBase-root': { minHeight: 44 } } }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexShrink: 0, flexWrap: 'wrap' }}>
-        <Box><Typography sx={{ fontSize: 22, fontWeight: 500, color: 'var(--ink)', lineHeight: 1.2 }}>Suppliers</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{plural(suppliers.length, 'supplier')} · Contacts and purchasing terms.</Typography></Box>
-        <Button variant="contained" startIcon={<Plus size={16} />} onClick={() => { setEditingSupplier(null); setSupplierFormOpen(true); }}
-          sx={{ bgcolor: 'var(--accent)', color: 'var(--accent-ink)', '&:hover': { bgcolor: 'var(--accent)', opacity: 0.88 } }}>Add supplier</Button>
-      </Box>
+        [COARSE_POINTER]: { '& button, & input': { minHeight: 44 } } }}>
+      {/* On a phone the open record takes the screen; list controls return with Back. */}
+      {!(compact && pane === 'detail') && <Box sx={{ flexShrink: 0, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '12px 16px' }}>
+        <Box sx={{ flex: 1, minWidth: 180 }}>
+          <Box component="h1" sx={PAGE_TITLE}>Suppliers</Box>
+          <Box sx={{ mt: 0.5, fontSize: 13, color: 'var(--ink-3)' }}>{loaded && `${plural(suppliers.length, 'supplier')} · `}Contacts, terms and performance.</Box>
+        </Box>
+        <Box role="search" aria-label="Filter suppliers" sx={{ display: 'flex', alignItems: 'center', gap: 1, ...(compact ? { width: '100%' } : null) }}>
+          <Box sx={compact ? { flex: 1, minWidth: 0 } : { width: 230 }}>
+            <ListSearchField fill label="Search suppliers" placeholder={compact ? 'Search' : 'Search name or contact'} value={search} onChange={setSearch} />
+          </Box>
+          <ActionButton tone="primary" onClick={() => { setEditingSupplier(null); setSupplierFormOpen(true); }}>
+            <Plus size={16} aria-hidden />Add supplier
+          </ActionButton>
+        </Box>
+      </Box>}
+      {loaded && suppliers.length > 0 && compact && pane !== 'detail' && <Box sx={{ flexShrink: 0, display: 'flex', gap: 1, minWidth: 0 }}>
+        <CompactSelect label="Supplier filter" options={SUPPLIER_FILTERS.map(([key, label]) => ({ key, label }))} active={filter} onSelect={setFilter} />
+        <CompactSelect label="Supplier sort" options={sorts.map(([key, label]) => ({ key, label: `Sort: ${label}` }))} active={sort} onSelect={setSort} />
+      </Box>}
+      {loaded && suppliers.length > 0 && !compact && <Box sx={{ flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 1, minWidth: 0 }}>
+        <Box sx={{ maxWidth: '100%', overflowX: 'auto', whiteSpace: 'nowrap' }}>
+          <FilterChipGroup label="Supplier filter" options={SUPPLIER_FILTERS.map(([key, label]) => ({ key, label }))} active={filter} onSelect={setFilter} />
+        </Box>
+        <Box sx={{ maxWidth: '100%', overflowX: 'auto', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Box component="span" sx={listHead}>Sort</Box>
+          <FilterChipGroup label="Supplier sort" options={sorts.map(([key, label]) => ({ key, label }))} active={sort} onSelect={setSort} />
+        </Box>
+      </Box>}
       {isLoading && <ModuleLoadingSkeleton />}
-      {isError && <Alert severity="error">Failed to load supplier data. Please refresh.</Alert>}
+      {isError && <InlineNotice tone="error">Failed to load supplier data. Please refresh.</InlineNotice>}
       {loaded && layoutKnown && (
-        suppliers.length === 0 ? <Paper variant="outlined" sx={{ textAlign: 'center', py: 6, borderRadius: 2, borderStyle: 'dashed' }}>
-          <Typography variant="body2" color="text.secondary">No suppliers added yet. Add your first supplier to get started.</Typography>
-        </Paper> :
-        <Box sx={narrow ? { display: 'grid', gap: '12px', gridTemplateColumns: 'minmax(0, 1fr)' } : {
-          display: 'grid', gap: '20px', gridTemplateColumns: 'minmax(0, 1fr)',
+        suppliers.length === 0 ? <Box sx={{ ...panel, px: 3, py: 8, alignItems: 'center', gap: 0.75, textAlign: 'center' }}>
+          <Box sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-3)' }}>No suppliers added yet. Add your first supplier to get started.</Box>
+        </Box> :
+        <Box sx={narrow ? { display: 'grid', gap: 2, gridTemplateColumns: 'minmax(0, 1fr)' } : {
+          display: 'grid', gap: 2, gridTemplateColumns: 'minmax(0, 1fr)',
           '@media (min-width: 1100px)': { gridTemplateColumns: '372px minmax(0, 1fr)', flex: 1, minHeight: 0 } }}>
-          <Box component="nav" aria-label="Suppliers" hidden={pane === 'detail'} sx={{ minHeight: 0, minWidth: 0, display: pane === 'detail' ? 'none' : 'flex', flexDirection: 'column', border: '1px solid var(--rule)', borderRadius: '12px', bgcolor: 'var(--surface)', overflow: 'hidden' }}>
-            <Box sx={{ flexShrink: 0, p: '10px', display: 'grid', gap: '8px', borderBottom: '1px solid var(--rule)' }}>
-              <Box role="search" aria-label="Filter suppliers" sx={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                <TextField size="small" placeholder="Search suppliers…" inputProps={{ 'aria-label': 'Search suppliers' }} value={search} onChange={(e) => setSearch(e.target.value)}
-                  sx={{ flex: 1, minWidth: 0, '& .MuiInputBase-root': { height: 32, fontSize: 13, [COARSE_POINTER]: { height: 44 } } }} />
-                <Button variant="outlined" aria-label={`Supplier filters: ${SUPPLIER_FILTERS.find(([key]) => key === filter)?.[1]}`} aria-expanded={Boolean(filterAnchor)} onClick={(e) => setFilterAnchor(e.currentTarget)} sx={LIST_TOOL_SX}>Filters{filter !== 'all' ? ' · 1' : ''}</Button>
-                <Button variant="outlined" aria-label={`Supplier sort: ${SUPPLIER_SORTS.find(([key]) => key === sort)?.[1]}`} aria-expanded={Boolean(sortAnchor)} onClick={(e) => setSortAnchor(e.currentTarget)} sx={LIST_TOOL_SX}>Sort</Button>
-              </Box>
-              <Menu anchorEl={filterAnchor} open={Boolean(filterAnchor)} onClose={() => setFilterAnchor(null)} slotProps={{ paper: { sx: COARSE_MENU_SX } }}>
-                {SUPPLIER_FILTERS.map(([key, label]) => <MenuItem key={key} role="menuitemradio" aria-checked={filter === key} selected={filter === key} onClick={() => { setFilter(key); setFilterAnchor(null); }}>{label}</MenuItem>)}
-                <MenuItem disabled={!active} onClick={() => { clear(); setFilterAnchor(null); }}>Clear filters</MenuItem>
-              </Menu>
-              <Menu anchorEl={sortAnchor} open={Boolean(sortAnchor)} onClose={() => setSortAnchor(null)} slotProps={{ paper: { sx: COARSE_MENU_SX } }}>
-                {SUPPLIER_SORTS.map(([key, label]) => <MenuItem key={key} role="menuitemradio" aria-checked={sort === key} selected={sort === key} onClick={() => { setSort(key); setSortAnchor(null); }}>{label}</MenuItem>)}
-              </Menu>
-              <Typography variant="caption" color="text.secondary" role="status">{active ? `Showing ${visible.length} of ${suppliers.length} suppliers` : plural(suppliers.length, 'supplier')}</Typography>
-              {hiddenSelection && <Button size="small" onClick={clear} sx={{ textTransform: 'none' }}>Show {selected.name}</Button>}
+          <Box component="nav" aria-label="Suppliers" hidden={pane === 'detail'} sx={{ ...panel, minWidth: 0, display: pane === 'detail' ? 'none' : 'flex' }}>
+            <Box sx={{ ...listHead, flexShrink: 0, display: 'flex', justifyContent: 'space-between', gap: 1, px: 2.25, py: 1.25, borderBottom: '1px solid var(--rule)', whiteSpace: 'nowrap' }}>
+              <span>Supplier</span><span>Purchase orders</span>
             </Box>
-            <Box sx={{ ...THIN_SCROLL_SX, flex: 1, minHeight: 0, overflowY: 'auto', py: '4px', display: 'flex', flexDirection: 'column', gap: '1px', '@media (max-width: 1099.98px)': { maxHeight: narrow ? 'none' : 480 } }}>
-              {visible.length === 0 && <Box sx={{ p: 3 }}><Typography variant="body2">No suppliers match these filters.</Typography><Button onClick={clear}>Clear filters</Button></Box>}
+            <Box sx={{ ...THIN_SCROLL_SX, flex: 1, minHeight: 0, overflowY: 'auto', '@media (max-width: 1099.98px)': { maxHeight: narrow ? 'none' : 480 } }}>
+              {visible.length === 0 && <Box sx={{ px: 3, py: 8, textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 0.75, alignItems: 'center' }}>
+                <Box sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-3)' }}>No suppliers match these filters.</Box>
+                <ActionButton tone="secondary" onClick={clear}>Clear filters</ActionButton>
+              </Box>}
               {visible.map((s) => <Tooltip key={s.id} title={[s.name, s.contact_name, s.contact_email, s.contact_phone].filter(Boolean).join(' · ')} placement="right" enterDelay={400} arrow>
                 <Box component="button" type="button" data-testid={`supplier-row-${s.id}`} aria-current={selected?.id === s.id ? 'true' : undefined} onClick={() => { setDeleteError(null); select(s.id); }}
-                  sx={{ all: 'unset', boxSizing: 'border-box', display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center', columnGap: '10px', rowGap: '3px', mx: '6px', px: '14px', py: '8px', borderRadius: '8px', cursor: 'pointer',
-                    bgcolor: selected?.id === s.id ? 'var(--accent-ghost)' : 'transparent', boxShadow: selected?.id === s.id ? 'inset 0 0 0 1px var(--accent-border)' : 'none',
-                    '&:hover': selected?.id === s.id ? {} : { bgcolor: 'var(--bg-2)' }, '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '-2px' } }}>
-                  <Box component="span" sx={{ fontSize: 13.5, fontWeight: 500, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</Box>
-                  <Box component="span" sx={{ fontSize: 12, color: 'var(--ink-2)' }}>{Number(s.open_po_count)} open {Number(s.open_po_count) === 1 ? 'purchase order' : 'purchase orders'}</Box>
-                  <Box component="span" sx={{ fontSize: 12, color: 'var(--ink-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.contact_name || s.contact_email || s.contact_phone || 'No contact details'}</Box>
-                  <Box component="span" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>{Number(s.total_pos)} received {Number(s.total_pos) === 1 ? 'purchase order' : 'purchase orders'}</Box>
+                  sx={{ all: 'unset', boxSizing: 'border-box', width: '100%', display: 'flex', flexDirection: 'column', gap: '5px', px: 2.25, py: 1.5, cursor: 'pointer', borderBottom: '1px solid var(--rule)',
+                    bgcolor: selected?.id === s.id ? 'var(--accent-selected)' : 'transparent',
+                    '&:hover': { bgcolor: selected?.id === s.id ? 'var(--accent-selected)' : 'var(--row-hover)' },
+                    '&:focus-visible': { boxShadow: 'inset 0 0 0 2px var(--accent)' } }}>
+                  <Box component="span" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
+                    <Box component="span" sx={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 500, lineHeight: 1.3, color: 'var(--ink)', ...(compact ? { overflowWrap: 'anywhere' } : { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }) }}>{s.name}</Box>
+                    {suspectIds.has(s.id) && <StatusPill tone="critical">Suspect batch</StatusPill>}
+                  </Box>
+                  <Box component="span" sx={{ minWidth: 0, fontSize: 12, lineHeight: 1.4, color: 'var(--ink-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.contact_name || s.contact_email || s.contact_phone || 'No contact details'}</Box>
+                  <Box component="span" sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 1, fontSize: 12, lineHeight: 1.4, color: 'var(--ink-3)', fontVariantNumeric: 'tabular-nums' }}>
+                    <span>{Number(s.open_po_count)} open {Number(s.open_po_count) === 1 ? 'purchase order' : 'purchase orders'}</span>
+                    <span aria-hidden>·</span>
+                    <span>{Number(s.total_pos)} received {Number(s.total_pos) === 1 ? 'purchase order' : 'purchase orders'}</span>
+                  </Box>
                 </Box>
               </Tooltip>)}
             </Box>
+            <UnlistedReturns returns={supplierReturns} supplierIds={suppliers.map((s) => s.id)} />
+            <Box sx={{ flexShrink: 0, px: 2.25, py: 1, borderTop: '1px solid var(--rule)', fontSize: 12, fontWeight: 300, color: 'var(--ink-4)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+              <Box component="span" role="status">{active ? `Showing ${visible.length} of ${suppliers.length} suppliers` : plural(suppliers.length, 'supplier')}</Box>
+              {hiddenSelection && <ActionButton tone="secondary" onClick={clear}>Show {selected.name}</ActionButton>}
+            </Box>
           </Box>
           <Box hidden={pane === 'list'} sx={{ minHeight: 0, minWidth: 0, display: pane === 'list' ? 'none' : 'flex', flexDirection: 'column', gap: '8px' }}>
-            {pane === 'detail' && <Button ref={backRef} startIcon={<ChevronLeft size={18} />} onClick={() => select(null)} sx={{ alignSelf: 'flex-start', minHeight: 44, color: 'var(--ink-2)', textTransform: 'none' }}>Back to suppliers</Button>}
+            {pane === 'detail' && <Box sx={{ alignSelf: 'flex-start' }}><ActionButton ref={backRef} tone="secondary" size="lg" onClick={() => select(null)}><ChevronLeft size={16} aria-hidden />Back to suppliers</ActionButton></Box>}
             {selected && <Box component="section" aria-label={`Supplier details: ${selected.name}`}
               sx={{ display: 'flex', flexDirection: 'column', flex: narrow ? '0 0 auto' : 1, minHeight: 0, minWidth: 0,
                 border: '1px solid var(--rule)', borderRadius: '14px', bgcolor: 'var(--surface)', overflow: 'hidden', overflowWrap: 'anywhere' }}>
-              <Box component="header" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, flexShrink: 0,
-                px: narrow ? '16px' : '28px', pt: '20px', pb: '14px' }}>
-                <Typography component="h2" sx={{ fontSize: 22, fontWeight: 500, lineHeight: 1.2, color: 'var(--ink)', overflowWrap: 'anywhere' }}>{selected.name}</Typography>
-                {!selected.active && <Chip label="Inactive" size="small" sx={{ alignSelf: 'flex-start' }} />}
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
-                  <RatingBadge label="On-time" value={selected.on_time_rate} />
-                  <RatingBadge label="Fill" value={selected.fill_rate} />
-                </Box>
+              <Box component="header" sx={{ display: 'flex', flexDirection: 'column', gap: 1, flexShrink: 0, px: 2.5, pt: 2.25 }}>
+                {!selected.active && <Box sx={{ alignSelf: 'flex-start' }}><StatusPill tone="neutral">Inactive</StatusPill></Box>}
+                <Box component="h2" sx={{ m: 0, fontSize: 20, fontWeight: 600, lineHeight: 1.25, letterSpacing: '-0.01em', color: 'var(--ink)', overflowWrap: 'anywhere' }}>{selected.name}</Box>
               </Box>
               <Box sx={{ ...THIN_SCROLL_SX, flex: narrow ? '0 0 auto' : 1, minHeight: 0, minWidth: 0,
-                overflow: narrow ? 'visible' : 'auto', px: narrow ? '16px' : '28px', pb: 2 }}>
-                <Box component="section" aria-labelledby="supplier-contact-heading" sx={{ display: 'grid', gap: 1, pt: 1 }}>
-                  <Typography id="supplier-contact-heading" component="h3" sx={{ fontSize: 11, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-3)' }}>Contact</Typography>
-                  <Typography variant="body2">Contact: {selected.contact_name || '—'}</Typography>
-                  <Typography variant="body2">Email: {selected.contact_email || '—'}</Typography>
-                  <Typography variant="body2">Phone: {selected.contact_phone || '—'}</Typography>
+                overflow: narrow ? 'visible' : 'auto', px: 2.5, py: 2.25, display: 'flex', flexDirection: 'column', gap: 2.25, '& > *': { flexShrink: 0 } }}>
+                {/* Side by side while both keep a readable width, then one column. */}
+                <Box sx={{ display: 'grid', gap: 2, alignItems: 'stretch', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))' }}>
+                  <Box component="section" aria-labelledby="supplier-contact-heading" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+                    <Box component="h3" id="supplier-contact-heading" sx={SECTION_HEADING}>Contact</Box>
+                    <Box component="dl" sx={{ m: 0, flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 0.75, px: 1.5, py: 1.25, bgcolor: 'var(--bg-2)', border: '1px solid var(--rule)', borderRadius: '8px' }}>
+                      {([['Name', User, selected.contact_name], ['Phone', Phone, selected.contact_phone], ['Email', Mail, selected.contact_email]] as const).map(([label, Icon, value]) => (
+                        <Box key={label} sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+                          <Icon size={14} aria-hidden style={{ flexShrink: 0, color: 'var(--ink-4)' }} />
+                          <Box component="dt" sx={visuallyHiddenSx}>{label}</Box>
+                          <Box component="dd" sx={{ m: 0, minWidth: 0, fontSize: 13, fontWeight: 500, color: 'var(--ink)', overflowWrap: 'anywhere' }}>{value || '—'}</Box>
+                        </Box>
+                      ))}
+                    </Box>
+                  </Box>
+                  <Box component="section" aria-labelledby="supplier-terms-heading" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+                    <Box component="h3" id="supplier-terms-heading" sx={SECTION_HEADING}>Purchasing</Box>
+                    <MetricGrid metrics={[
+                      { label: 'Minimum order', value: selected.moq != null ? `${selected.moq} units` : '—' },
+                      { label: 'Lead time', value: selected.lead_time_days != null ? plural(selected.lead_time_days, 'day') : '—' },
+                      { label: 'Open purchase orders', value: selected.open_po_count },
+                      { label: 'Received purchase orders', value: selected.total_pos },
+                    ]} />
+                    {(selected.moq == null || selected.lead_time_days == null) && <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                      {selected.moq == null && <ActionButton tone="secondary" onClick={edit}>Set minimum order →</ActionButton>}
+                      {selected.lead_time_days == null && <ActionButton tone="secondary" onClick={edit}>Set delivery time →</ActionButton>}
+                    </Box>}
+                  </Box>
                 </Box>
-                <Divider sx={{ my: 2 }} />
-                <Box component="section" aria-labelledby="supplier-terms-heading" sx={{ display: 'grid', gap: 1 }}>
-                  <Typography id="supplier-terms-heading" component="h3" sx={{ fontSize: 11, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-3)' }}>Purchasing terms</Typography>
-                  <Typography variant="body2">Minimum order: {selected.moq != null ? `${selected.moq} units` : '—'}</Typography>
-                  {selected.moq == null && <Button onClick={edit} sx={{ justifySelf: 'start', textTransform: 'none' }}>Set minimum order →</Button>}
-                  <Typography variant="body2">Lead time: {selected.lead_time_days != null ? plural(selected.lead_time_days, 'day') : '—'}</Typography>
-                  {selected.lead_time_days == null && <Button onClick={edit} sx={{ justifySelf: 'start', textTransform: 'none' }}>Set delivery time →</Button>}
-                </Box>
-                <Divider sx={{ my: 2 }} />
                 {onFetchPreferences && onDeletePreference && <>
                   <PreferredFor supplierId={selected.id} onFetch={onFetchPreferences} onDelete={onDeletePreference} />
-                  <Divider sx={{ my: 2 }} />
                 </>}
-                <Box component="section" aria-labelledby="supplier-performance-heading" sx={{ display: 'grid', gap: 1 }}>
-                  <Typography id="supplier-performance-heading" component="h3" sx={{ fontSize: 11, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-3)' }}>Supplier performance</Typography>
-                  <Typography variant="body2">Open purchase orders: {selected.open_po_count}</Typography>
-                  <Typography variant="body2">Received purchase orders: {selected.total_pos}</Typography>
-                  <Typography variant="body2">Defect rate: {selected.defect_rate != null ? `${selected.defect_rate}%` : '—'}</Typography>
-                </Box>
+                <SupplierPerformance key={selected.id} supplier={selected} returns={supplierReturns} deliveryLock={deliveryLock} deliveryPending={deliveryPending} />
               </Box>
-              <Box component="footer" sx={{ flexShrink: 0, borderTop: '1px solid var(--rule)', boxShadow: 'inset 2px 0 0 var(--accent)',
-                px: narrow ? '16px' : '28px', py: '12px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 3, rowGap: 1,
-                ...(narrow ? { flexDirection: 'column', alignItems: 'stretch' } : null),
-                '& .MuiButton-contained': { minHeight: 44, minWidth: narrow ? 0 : 184, px: 2.5, fontSize: 14, borderRadius: '8px' },
-                '& .MuiButton-contained:not(.Mui-disabled)': { bgcolor: 'var(--accent)', color: 'var(--accent-ink)', '&:hover': { bgcolor: 'var(--accent-hover)', opacity: 1 } } }}>
-                {deleteError && <Alert severity="error" sx={{ flex: narrow ? '0 0 auto' : '1 1 240px', minWidth: 0 }}>{deleteError}</Alert>}
-                <Box role="group" aria-label="Supplier actions" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'nowrap', gap: '10px', ml: 'auto', flex: '0 0 auto', maxWidth: '100%',
-                  '& .MuiButton-root': { minHeight: 44, borderRadius: '8px', whiteSpace: 'nowrap' },
-                  ...(narrow ? { flexDirection: 'column', alignItems: 'stretch', ml: 0, width: '100%', '& .MuiButton-root': { minHeight: 44, borderRadius: '8px', whiteSpace: 'normal', width: '100%' } } : null) }}>
+              <Box component="footer" sx={{ flexShrink: 0, borderTop: '1px solid var(--rule)', px: 2.5, py: 1.5, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 3, rowGap: 1,
+                ...(narrow ? { flexDirection: 'column', alignItems: 'stretch' } : null) }}>
+                {deleteError && <Box sx={{ flex: narrow ? '0 0 auto' : '1 1 240px', minWidth: 0 }}><InlineNotice tone="error">{deleteError}</InlineNotice></Box>}
+                <Box role="group" aria-label="Supplier actions" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 1.25, ml: 'auto', flex: '0 0 auto', maxWidth: '100%',
+                  ...(narrow ? { flexWrap: 'wrap', alignItems: 'stretch', ml: 0, width: '100%', '& > button': { flex: '1 1 130px' } } : null) }}>
                   {!narrow && removeSupplierButton}
                   {editSupplierButton}
                   {narrow && removeSupplierButton}
@@ -4159,6 +4140,9 @@ function PurchasingSuppliersView({
           </Box>
         </Box>
       )}
+      <DecisionConfirmationModal open={confirming != null} onClose={() => setConfirming(null)} onConfirm={removeSupplier}
+        title={`Remove ${confirming?.name ?? ''}?`} description="Past purchase orders are kept; the supplier is hidden from new purchase orders."
+        confirmLabel="Remove supplier" tone="destructive" isPending={deleting} />
       <Box sx={{ [COARSE_POINTER]: { '& .MuiButton-root': { minHeight: 44 } } }}>
         <SupplierFormDialog open={supplierFormOpen} mode={editingSupplier ? 'edit' : 'add'} initial={editingSupplier ?? undefined}
           onClose={() => { setSupplierFormOpen(false); setEditingSupplier(null); }}

@@ -2,12 +2,13 @@
 import { useQuery } from '@tanstack/react-query';
 import type { AxiosRequestConfig } from 'axios';
 import { axiosInstance } from 'api/axiosConfig';
-import type { OpeningInventoryCutoverView, WmsStowTask } from '@lasyncro/wms';
+import type { OpeningInventoryCutoverView } from '@lasyncro/wms';
 import { RECEIVE_JOB_OPEN_STATUSES } from '@lasyncro/shared';
 import { usePlanEntitlement } from '../../hooks/usePlanEntitlement';
 import { useCommercialAccess } from '../../runtime/commercialContext';
 import { useEntitlements } from '../../contexts/EntitlementsContext';
 import { getSessionGeneration } from '../../utils/authStore';
+import { readStowTasks, STOW_TASKS_KEY } from './stowTasks';
 
 /**
  * WMS HOOK
@@ -45,9 +46,8 @@ export function useWms() {
   });
 
   const { data: stowData, refetch: refetchStow } = useQuery({
-    queryKey: ['wms', 'stow-tasks'],
-    queryFn: (): Promise<WmsStowTask[]> =>
-      axiosInstance.get('/api/v1/wms/stow-tasks').then((r) => r.data.stow_tasks),
+    queryKey: STOW_TASKS_KEY,
+    queryFn: readStowTasks,
     refetchInterval: 10_000,
   });
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { renderWithProviders } from 'test-utils';
 import ProductsFT2Page from 'pages/ft2-pages/ProductsFT2Page';
 
@@ -37,8 +37,7 @@ it.each(['starter', 'core', 'growth', 'scale'])('Stock on %s keeps totals indepe
     mockMapAllowed = allowed;
     const { unmount } = renderWithProviders(<ProductsFT2Page />, { routerProps: { initialEntries: ['/'] } });
     await screen.findByText('No items yet.');
-    fireEvent.click(screen.getByRole('button', { name: 'Totals' }));
-    expect(within(screen.getByRole('region', { name: 'Totals' })).getByText('5')).toBeVisible();
+    expect(within(screen.getByRole('group', { name: 'Units' })).getByText('5')).toBeVisible();
     expect(screen.queryByTestId('live-map')).toBeNull();
     expect(mockFloor).not.toHaveBeenCalled();
     expect(mockOccupancy).not.toHaveBeenCalled();

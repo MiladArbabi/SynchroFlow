@@ -95,16 +95,16 @@ describe('CanvasEditor selected-location Inspector — location lifecycle (RED c
     await waitFor(() => expect(onUpdateZone).toHaveBeenCalledWith('BIN-01', { active: false }));
   });
 
-  it('shows an inactive location as Inactive and activates it through onUpdateZone', async () => {
+  // CA-12 supersedes selecting it on the plan: an inactive location is on no map.
+  it('lists an inactive location in the palette and activates it through onUpdateZone', async () => {
     const onUpdateZone = jest.fn().mockResolvedValue(undefined);
     const { container } = render(
       <CanvasEditor zones={[warehouse, zone({ active: false })]} onUpdateZone={onUpdateZone} />,
     );
-    select(container, 'BIN-01');
-
-    expect(screen.getByText(/^Inactive$/i)).toBeVisible();
+    expect(container.querySelector('[data-zone-code="BIN-01"]')).toBeNull();
+    expect(screen.getByText('Inactive · 1')).toBeVisible();
     expect(deactivate()).not.toBeInTheDocument();
-    fireEvent.click(activate() as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Activate BIN-01' }));
 
     await waitFor(() => expect(onUpdateZone).toHaveBeenCalledWith('BIN-01', { active: true }));
   });

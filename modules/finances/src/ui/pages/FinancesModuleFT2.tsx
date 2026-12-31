@@ -481,7 +481,9 @@ function FinancesModuleFT2Inner({ currency, ...props }: FinancesModuleFT2Props) 
                           axisLine={false} tickLine={false} tickFormatter={(v) => `${v}%`} domain={[0, 100]} />
                         <Tooltip
                           formatter={(value) => [`${Number(value)}%`, 'Avg Margin']}
-                          labelFormatter={(d) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                          labelFormatter={(d) => typeof d === 'string' || typeof d === 'number'
+                            ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+                            : d}
                           contentStyle={{ background: theme.palette.background.paper, border: `0.5px solid ${theme.palette.divider}`, borderRadius: 8, fontSize: 12 }}
                         />
                         <ReferenceLine y={40} stroke={theme.palette.warning.main} strokeDasharray="4 2" strokeWidth={1} />

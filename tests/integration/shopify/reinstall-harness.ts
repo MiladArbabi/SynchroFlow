@@ -89,6 +89,8 @@ export const ip = () => `198.51.${100 + Math.floor(++client / 250)}.${(client % 
 
 /** `people` maps an online authorization code to the person who granted it. */
 export const people = new Map<string, Person>();
+/** What the provider answers as the shop's timezone. */
+export const provided: { ianaTimezone: unknown } = { ianaTimezone: 'UTC' };
 export function programProvider() {
   axiosPost.mockReset();
   axiosPost.mockImplementation(async (url: unknown, body: any) => {
@@ -106,7 +108,7 @@ export function programProvider() {
     }
     if (href.includes('/graphql.json')) {
       return { data: { data: { shop: { id: shopGid(domain), currencyCode: 'USD', name: 'F1 Store',
-        contactEmail: `contact+${domain}@red.example`, ianaTimezone: 'UTC' } } } };
+        contactEmail: `contact+${domain}@red.example`, ianaTimezone: provided.ianaTimezone } } } };
     }
     throw new Error(`PROVIDER_NETWORK_ESCAPE_BLOCKED:${href}`);
   });

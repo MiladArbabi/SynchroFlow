@@ -25,13 +25,13 @@
 
 | When you are | Load |
 |---|---|
-| Starting any execution | TIME-ECONOMY-01, CONTEXT-ECONOMY-01, RESOURCE-ECONOMY-01 |
+| Starting any execution | TIME-ECONOMY-01, PROGRESS-01, CONTEXT-ECONOMY-01, RESOURCE-ECONOMY-01 |
 | Resuming, handing over or reporting | AUTHORITY-CONTINUITY-01, RUN-IDENTITY-01, REPORT-01, REPORT-02, REPORT-03 |
 | Writing a prompt or brief | ROUTE-03, COST-01, TIME-ECONOMY-01, RUN-IDENTITY-01 |
 | In intake or AUDIT | RISK-TIER-01, GATE-ECONOMY-01, LIFECYCLE-01, SIMPLIFY-01, FLOW-01, FLOW-02, FLOW-03, FLOW-04, ENV-01, ROUTE-01, ROUTE-02 |
 | In WORKSHOP | FLOW-04, FLOW-05, ISSUE-CONTRACT-01, INFRA-REUSE-01, TEST-01, TEST-02 |
-| In IMPLEMENT | EXEC-01, IMPL-01, AGENT-CLOSED-LOOP-01, INFRA-REUSE-01, BUILD-01, BUILD-02, TSC-01, TEST-01, TEST-03, TEST-04, TEST-05 |
-| In REVIEW/VERIFY | VERIFY-01, TEST-11, TEST-12, EVIDENCE-PERSISTENCE-01, EVIDENCE-REUSE-01, REVIEW-01, REVIEW-ROUTE-01, CERT-01 |
+| In IMPLEMENT | EXEC-01, IMPL-01, SHARED-CONSUMER-01, AGENT-CLOSED-LOOP-01, INFRA-REUSE-01, BUILD-01, BUILD-02, TSC-01, TEST-01, TEST-03, TEST-04, TEST-05 |
+| In REVIEW/VERIFY | VERIFY-01, RUNTIME-FRESHNESS-01 (live acceptance), TEST-11, TEST-12, EVIDENCE-PERSISTENCE-01, EVIDENCE-REUSE-01, REVIEW-01, REVIEW-ROUTE-01, CERT-01 |
 | In RELEASE | SOLO-MAIN-01, SHIP-01, SHIP-02, SHIP-03, SHIP-04, SHIP-DELEGATION-01, DEPLOY-01, CI-TRIAGE-01, CERT-02, RELEASE-OPT-01, [CI/CD decision contract](../blueprints/ci_cd_decision_contract.md) |
 | In HOUSEKEEPING or editing documentation | DOC-01, CLOSE-01, TEST-05, RELEASE-OPT-01 |
 | Requesting a deviation from a MUST | EXCEPT-01 |
@@ -42,7 +42,7 @@
 | API, worker, provider, concurrency | TEST-06, TEST-07, TEST-08, VERIFY-02, VERIFY-05 |
 | Inventory, billing, money | TEST-07, VERIFY-03, REVIEW-01, and the owning decision contract in `docs/blueprints/` |
 | Privacy, authentication, tenant isolation | VERIFY-02, VERIFY-03, REVIEW-01; for Shopify privacy, its [decision contract](../blueprints/shopify_privacy_decision_contract.md) |
-| Product, UX, frontend | FLOW-05, ROUTE-04, VERIFY-06, [product design principles](product_design_principles.md), [modules UX playbook](../playbooks/modules-ux-playbook.md) (relevant sections) |
+| Product, UX, frontend (building or reviewing) | UX-CONSISTENCY-01, UX-COMPLIANCE-01 (identify before implementing, verify before completion), FLOW-05, ROUTE-04, VERIFY-06, [product design principles](product_design_principles.md), [modules UX playbook](../playbooks/modules-ux-playbook.md) (relevant sections) |
 | CI or test infrastructure | TEST-09, TEST-10, CI-TRIAGE-01, CI-FAILFAST-01, [CI/CD decision contract](../blueprints/ci_cd_decision_contract.md) |
 | Terminal steps for the owner | TERMINAL-ROUTING-01, CMD-01, COST-01 |
 
@@ -95,6 +95,7 @@ Testability seams and reusable fixture builders each need explicit authorization
 - Integration tests run only through the disposable harness (TEST-10, SAFE-05). Administer scratch DBs with `PGMIGRATION_USER`; verify runtime with `sf_app`. Do not inspect development application tables unless authorized.
 - Shell variables do not persist between command blocks. Re-establish them and prove that any earlier state you depend on still exists.
 - When `npm run dev` or `node scripts/dev-migration-parity.mjs` reports MISSING, UNEXPECTED, DIVERGENT or an unavailable database, STOP and report it verbatim (DEV-DB-PARITY-01). Never migrate, reset, seed or edit `knex_migrations`/`migration_checksums` to clear the block unless the brief authorizes that exact action.
+- Before live acceptance, and again after every correction, run `~/.lasyncro/l2-acceptance/l2ctl.sh verify` and cite its PASS with the source fingerprint (RUNTIME-FRESHNESS-01). When it blocks, STOP live acceptance and report it verbatim; rebuild, migrate or restart only if the brief authorizes it. A healthy or running environment is not evidence that it is current.
 - Do not hide failures by discarding output or truncating decisive evidence.
 
 ## 5. Test execution

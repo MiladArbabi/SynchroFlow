@@ -29,6 +29,7 @@ import { useSearchParams } from 'react-router-dom';
 import { CheckCircle, Package, RotateCcw, Phone, DollarSign, Trash2, Clock } from 'lucide-react';
 import { axiosInstance } from 'api/axiosConfig';
 import { EntityDetailModal } from '@lasyncro/shared/ui';
+import { CARD_RADIUS, PAGE_FRAME, PAGE_TITLE } from '@lasyncro/shared/ui/pageFrame';
 
 // ─── TYPES ────────────────────────────────────────────
 
@@ -143,7 +144,7 @@ function LineDecisionRow({ line, isRefunded }: { line: ReturnDecisionLine; isRef
     <Box sx={{
       bgcolor: 'var(--bg)',
       border: '0.5px solid var(--rule)',
-      borderRadius: '10px',
+      borderRadius: CARD_RADIUS,
       p: 2,
       display: 'flex',
       flexDirection: 'column',
@@ -273,7 +274,7 @@ function OrderCard({ group, onClick }: { group: ReturnDecisionGroup; onClick: ()
       sx={{
         bgcolor: 'var(--surface)',
         border: '0.5px solid var(--rule)',
-        borderRadius: '10px',
+        borderRadius: CARD_RADIUS,
         p: 2.5,
         cursor: 'pointer',
         display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2,
@@ -350,9 +351,9 @@ export default function ReturnsItemsPage() {
   const totalPending = groups.reduce((sum, g) => sum + g.lines.filter(l => !l.owner_decision).length, 0);
 
   return (
-    <Box sx={{ bgcolor: 'var(--bg)', minHeight: '100%', p: '24px 40px' }}>
+    <Box sx={{ bgcolor: 'var(--bg)', minHeight: '100%', ...PAGE_FRAME }}>
       <Box sx={{ mb: 3 }}>
-        <Typography sx={{ fontSize: 26, fontWeight: 700, color: 'var(--ink)', lineHeight: 1.1, letterSpacing: '-0.02em', mb: 0.375 }}>
+        <Typography component="h1" sx={{ ...PAGE_TITLE, mb: 0.375 }}>
           Returned items
         </Typography>
         <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>
@@ -373,7 +374,7 @@ export default function ReturnsItemsPage() {
       )}
 
       {!isLoading && groups.length === 0 && (
-        <Box sx={{ py: 8, textAlign: 'center', border: '0.5px solid var(--rule)', borderRadius: '10px', bgcolor: 'var(--surface)' }}>
+        <Box sx={{ py: 8, textAlign: 'center', border: '0.5px solid var(--rule)', borderRadius: CARD_RADIUS, bgcolor: 'var(--surface)' }}>
           <Package size={32} style={{ opacity: 0.2, marginBottom: 8 }} />
           <Typography sx={{ fontSize: 13, color: 'var(--ink-4)', mb: 0.5 }}>
             No items awaiting a decision.

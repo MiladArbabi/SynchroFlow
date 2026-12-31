@@ -151,7 +151,8 @@ describe('Inspector child position configuration', () => {
     expect(screen.queryByText('RACK-A-S1')).not.toBeInTheDocument();
     selectRack(container);
     const positions = screen.getByRole('region', { name: 'Shelf and bin positions' });
-    expect(within(positions).getByText(/legacy shelf label/)).toBeVisible();
+    // Slice 4: the stored barcode is no longer on the label, so the panel shows the address.
+    expect(within(positions).getByText(/Address: RACK-A-S1/)).toBeVisible();
     expect(within(positions).queryByRole('button', { name: /delete|deactivate|duplicate/i })).not.toBeInTheDocument();
     expect(within(positions).queryByLabelText('Width')).not.toBeInTheDocument();
     fireEvent.click(within(positions).getByRole('button', { name: 'Print label for RACK-A-S1' }));
@@ -179,7 +180,7 @@ describe('Inspector child position configuration', () => {
 
   it('does not offer creation beneath inactive racks', () => {
     const { container } = render(<CanvasEditor zones={[warehouse, { ...rack, active: false }]} allowChildPositionConfiguration onCreateZone={jest.fn()} />);
-    selectRack(container);
+    expect(container.querySelector(`[data-zone-code="${rack.location_code}"]`)).toBeNull(); // CA-12: not on the plan
     expect(screen.queryByRole('button', { name: 'Add position' })).not.toBeInTheDocument();
   });
 });

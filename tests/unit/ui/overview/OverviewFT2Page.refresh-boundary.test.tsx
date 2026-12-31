@@ -49,6 +49,8 @@ jest.mock('@lasyncro/overview', () => ({
 }), { virtual: true });
 
 jest.mock('@lasyncro/shared/ui', () => ({
+  ...jest.requireActual('../../../../modules/shared/src/ui/Pulse'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/MetricGrid'),
   ProductSearchField: require('../../../../modules/shared/src/ui/ProductSearchField').ProductSearchField,
   FilterChipGroup: require('../../../../modules/shared/src/ui/FilterChipGroup').FilterChipGroup,
   IsometricCanvas: () => <div data-testid="live-map" />,

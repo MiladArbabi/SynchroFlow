@@ -61,7 +61,7 @@ export function ItemSuppliersSection({ item, step, orderId, treatmentKey, onClos
   const text = typed ?? (step.quantity ? String(step.quantity) : '');
   const quantity = /^[1-9]\d{0,8}$/.test(text.trim()) ? Number(text) : null;
   const suggested = step.quantity ?? forecast?.suggested;
-  const reason = supply.short > 0 ? `${step.quantity ?? supply.short} for waiting orders`
+  const reason = supply.uncounted ? null : supply.short > 0 ? `${step.quantity ?? supply.short} for waiting orders`
     : forecast && suggested ? `${suggested} suggested${forecast.coverageDays ? ` for about ${forecast.coverageDays} days` : ''}` : null;
 
   const refresh = () => Promise.all([

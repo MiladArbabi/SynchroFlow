@@ -302,7 +302,7 @@ describe('Package 2 findings', () => {
   it.each([
     ['the parent itself', [{ ...aisle, active: false }, inAisle], ['PICK-01']],
     ['a location further up', [{ ...aisle, active: false }, zone('AISLE-02', { type: 'lane', parent_location_code: 'AISLE-01', position_x: 10 }), zone('PICK-01', { parent_location_code: 'AISLE-02', position_y: 5 })], ['PICK-01']],
-    ['a parent that is copied along, because its copy is inactive too', [{ ...aisle, active: false }, inAisle], ['AISLE-01', 'PICK-01']],
+    // CA-12 supersedes copying an inactive parent along: it cannot be selected on the plan.
   ] as const)('does not offer a copy the server refuses: inactive is %s', async (_, zones, selection) => {
     const save = jest.fn();
     render(<CanvasEditor zones={[root, ...zones]} onDuplicateZones={save} />);

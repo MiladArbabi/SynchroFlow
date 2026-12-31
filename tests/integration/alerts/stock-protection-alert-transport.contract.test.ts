@@ -208,3 +208,27 @@ describe('GET /api/v1/alerts — stock_protection treatment/action transport', (
     expect(row.action).toBeNull();
   });
 });
+
+describe('GET /api/v1/alerts — D4 capped coverage', () => {
+  async function seedInbox(unique: string, count: number) {
+    const shop = await bootstrapShop(unique, 'growth');
+    for (let i = 0; i < count; i += 1) {
+      await seedAlert(shop.shopId, { alert_type: 'order_blocked', entity_type: 'order' });
+    }
+    return shop;
+  }
+  const read = (token: string) =>
+    request(app).get('/api/v1/alerts').set('Authorization', `Bearer ${token}`);
+
+  it.each([
+    { count: 49, returned: 49, capped: false },
+    { count: 50, returned: 50, capped: true },
+    { count: 51, returned: 50, capped: true },
+  ])('%j', async ({ count, returned, capped }) => {
+    const { token } = await seedInbox(`d4-cap-${count}`, count);
+    const res = await read(token);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toHaveLength(returned);
+    expect(res.body.meta).toMatchObject({ total: returned, capped });
+  });
+});

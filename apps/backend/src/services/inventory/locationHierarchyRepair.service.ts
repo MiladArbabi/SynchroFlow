@@ -1,5 +1,6 @@
 import type { Knex } from 'knex';
 import { createHash } from 'node:crypto';
+import { assertCanonicalAddressesAvailable } from './locationAddress.service.js';
 import { lockLocationHierarchy } from './locationHierarchy.service.js';
 
 interface RepairInput {
@@ -79,6 +80,7 @@ export async function repairOrphanedLocationParents(trx: Knex.Transaction, input
     await trx.raw('SELECT public.resolve_location_parent_0251(?,?::uuid,?,?,?,false)',
       [shopId,warehouseId,location.location_code,location.type,location.parent_location_code]);
   }
+  await assertCanonicalAddressesAvailable(trx, shopId, codes);
   const result = { operation_id: operationId, warehouse_id: warehouseId,
     root_location_code: root.location_code, repaired_codes: codes, validated_locations: descendants.rows.length };
   // Audit failure rolls back the repair. No helper that swallows errors.

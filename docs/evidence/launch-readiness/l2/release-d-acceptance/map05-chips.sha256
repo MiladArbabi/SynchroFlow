@@ -1,0 +1,4 @@
+0274d6c7f34628f5442c940d184ed12b5ba2ffe7ad85bb659a8965097a89beaa  apps/frontend/src/pages/ft2-pages/OverviewFT2Page.tsx
+c5753d538e576830b66f6450919bdadf49101e68bf75b914e9da1e788d227b95  apps/frontend/src/components/OpsConsole/OpsConsole.tsx
+ac01492e69520fd3749a632d129d16275312dcdcdddb4535b599e65f0bcb25b0  modules/shared/src/ui/IsometricCanvas.tsx
+3fc439938ee0172c7caabbd249775eb0239915a6103173e73c41aa916c67f152  modules/shared/src/ui/IsometricCanvas.types.ts

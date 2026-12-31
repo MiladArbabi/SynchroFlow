@@ -4,29 +4,27 @@ import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Card } from '../../ui';
 import { colors, font, spacing } from '../../theme';
-import { ReturnCorrelation } from '../types';
+import { ReturnCorrelation, SupplierReturns } from '../types';
 import { returnRateColor, formatDate } from '../helpers';
 import { ZoneError, StatRow, ReturnRateBar } from '../components';
 
-function ReturnsView({ data, loading, error, onRetry }: { data: ReturnCorrelation[]; loading: boolean; error: string | null; onRetry: () => void }) {
+function ReturnsView({ data, supplierTotals, loading, error, onRetry }: { data: ReturnCorrelation[]; supplierTotals: SupplierReturns[]; loading: boolean; error: string | null; onRetry: () => void }) {
   if (loading) return <ActivityIndicator color={colors.accent} style={{ marginTop: spacing.xl }} />;
   if (error) return <ZoneError message={error} onRetry={onRetry} />;
 
-  const totalReturned = data.reduce((s, r) => s + Number(r.units_returned), 0);
-  const totalReceived = data.reduce((s, r) => s + Number(r.units_received), 0);
-  const overallRate = totalReceived > 0 ? (totalReturned / totalReceived) * 100 : null;
-  const avgRate = data.length > 0 ? data.reduce((s, r) => s + Number(r.return_rate_pct ?? 0), 0) / data.length : 0;
-
-  const supplierMap = new Map<string, { name: string; returned: number; sold: number }>();
-  for (const row of data) {
-    if (!row.supplier_name) continue;
-    const e = supplierMap.get(row.supplier_name) ?? { name: row.supplier_name, returned: 0, sold: 0 };
-    e.returned += row.units_returned; e.sold += row.units_received;
-    supplierMap.set(row.supplier_name, e);
-  }
-  const suppliers = Array.from(supplierMap.values())
-    .map(s => ({ ...s, rate: s.sold > 0 ? (s.returned / s.sold) * 100 : 0 }))
-    .sort((a, b) => b.rate - a.rate);
+  // Rates only cover units that came back and whose supplier is known. Refunds are money: shown, never rated.
+  const suppliers = supplierTotals.filter(s => s.supplier_id !== null)
+    .map(s => ({ id: s.supplier_id, name: s.supplier_name ?? 'Supplier', returned: Number(s.units_returned), refunded: Number(s.units_refunded ?? 0), received: Number(s.units_received),
+      rate: s.return_rate_pct === null ? null : Number(s.return_rate_pct) }));
+  const supplierUnknown = supplierTotals.filter(s => s.supplier_id === null).reduce((sum, s) => sum + Number(s.units_returned), 0);
+  const unknownRefunded = supplierTotals.filter(s => s.supplier_id === null).reduce((sum, s) => sum + Number(s.units_refunded ?? 0), 0);
+  const totalReturned = suppliers.reduce((sum, s) => sum + s.returned, 0);
+  const totalReceived = suppliers.reduce((sum, s) => sum + s.received, 0);
+  const totalRefunded = suppliers.reduce((sum, s) => sum + s.refunded, 0);
+  const overallRate = totalReceived > 0 && totalReturned > 0 ? (totalReturned / totalReceived) * 100 : null;
+  const rated = data.filter(r => r.return_rate_pct !== null);
+  const avgRate = rated.length > 0 ? rated.reduce((sum, r) => sum + Number(r.return_rate_pct), 0) / rated.length : 0;
+  const suspect = rated.filter(r => Number(r.return_rate_pct) >= Math.max(15, avgRate * 1.5));
 
   if (data.length === 0) {
     return (
@@ -52,7 +50,7 @@ function ReturnsView({ data, loading, error, onRetry }: { data: ReturnCorrelatio
               </View>
             )}
           </>
-        ) : null}
+        ) : <Text style={styles.heroTarget}>No returned units with a known supplier yet</Text>}
       </Card>
       {overallRate !== null && (
         <Card>
@@ -60,39 +58,40 @@ function ReturnsView({ data, loading, error, onRetry }: { data: ReturnCorrelatio
           <ReturnRateBar rate={overallRate} />
         </Card>
       )}
-      {totalReturned > 0 && (
+      {suppliers.length > 0 && (
         <Card>
-          <StatRow label="Units returned (all batches)" value={`${totalReturned} of ${totalReceived} received`} />
-          <StatRow
-            label="Return rate impact"
-            value={overallRate !== null ? `${overallRate.toFixed(1)}% of revenue at risk` : '—'}
-            accent={overallRate !== null && overallRate >= 10 ? colors.error : colors.warning}
-          />
+          <StatRow label="Units returned" value={`${totalReturned} of ${totalReceived} received`} />
+          <StatRow label="Units refunded" value={`${totalRefunded}`} />
         </Card>
       )}
       {suppliers.length > 0 && (
         <Card>
           <Text style={styles.sectionTitle}>By supplier</Text>
           {suppliers.map(s => (
-            <View key={s.name} style={styles.poRow}>
+            <View key={s.id} style={styles.poRow}>
               <View style={styles.poLeft}>
                 <Text style={styles.poSupplier} numberOfLines={1}>{s.name}</Text>
-                <Text style={styles.poDate}>{s.returned} of {s.sold} returned</Text>
+                <Text style={styles.poDate}>{s.returned} of {s.received} returned · {s.refunded} refunded</Text>
               </View>
-              <Text style={[styles.poCost, { color: returnRateColor(s.rate) }]}>{s.rate.toFixed(1)}%</Text>
+              <Text style={[styles.poCost, s.rate !== null && { color: returnRateColor(s.rate) }]}>{s.rate !== null ? `${s.rate.toFixed(1)}%` : '—'}</Text>
             </View>
           ))}
         </Card>
       )}
-      {data.filter(r => (Number(r.return_rate_pct ?? 0)) >= Math.max(15, avgRate * 1.5)).length > 0 && (
+      {supplierUnknown + unknownRefunded > 0 && (
+        <Card>
+          <StatRow label="Supplier unknown" value={`${supplierUnknown} returned · ${unknownRefunded} refunded`} />
+        </Card>
+      )}
+      {suspect.length > 0 && (
         <Card>
           <Text style={styles.sectionTitle}>⚠️ Suspect batches</Text>
-          {data.filter(r => (Number(r.return_rate_pct ?? 0)) >= Math.max(15, avgRate * 1.5)).map(row => (
+          {suspect.map(row => (
             <View key={`${row.lasyncro_variant_id}-${row.receive_job_id ?? 'x'}`} style={styles.variantRow}>
               <View style={styles.variantTop}>
                 <Text style={styles.variantTitle} numberOfLines={1}>{row.variant_title ?? row.sku ?? 'Unknown'}</Text>
-                <Text style={[styles.skuMarginPct, { color: returnRateColor(row.return_rate_pct ?? 0) }]}>
-                  {(row.return_rate_pct ?? 0).toFixed(1)}%
+                <Text style={[styles.skuMarginPct, { color: returnRateColor(Number(row.return_rate_pct)) }]}>
+                  {Number(row.return_rate_pct).toFixed(1)}%
                 </Text>
               </View>
               {row.supplier_name && (

@@ -26,10 +26,14 @@ import { useNavigate } from 'react-router-dom';
 import { RotateCcw, TrendingDown, Clock, CheckCircle } from 'lucide-react';
 import { useReturns, type ReturnsByVariant, type OrphanedReturnJob } from '../finances/useReturns';
 import { useReturnsCorrelation } from '../returns/useReturnsCorrelation';
+import { SUPPLIER_UNKNOWN } from '../returns/returnsCopy';
 import { CommercialGate } from '../../components/CommercialGate';
 import { useCommercialAccess } from '../../runtime/commercialContext';
 import { useState } from 'react';
+import { OperationalContextShell, PulseGroup, PulsePanel, PulseRow, SortHeader, nextSort, sortRows, type ListSort } from '@lasyncro/shared/ui';
+import useConfig from 'hooks/useConfig';
 import ReturnScanDialog from '../returns/ReturnScanDialog';
+import { CARD_RADIUS, PAGE_FRAME, PAGE_TITLE } from '@lasyncro/shared/ui/pageFrame';
 
 // ─── Theme ───────────────────────────────────────────────────────────────────
 // RT2-AUD-27: replaced hardcoded hex with CSS var tokens per the modules
@@ -104,19 +108,6 @@ function SignalRow({ icon, title, detail, cta, onClick, severity }: {
   );
 }
 
-// ─── Pulse stat (compact, for the pulse rail) ─────────────────────────────────
-function PulseStat({ label, value }: { label: string; value: string }) {
-  const pal = useReturnsTheme();
-  return (
-    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', py: 0.75 }}>
-      <Typography sx={{ fontSize: 12, color: pal.textSecond }}>{label}</Typography>
-      <Typography sx={{ fontSize: 14, fontWeight: 600, color: pal.textPrimary, fontVariantNumeric: 'tabular-nums' }}>
-        {value}
-      </Typography>
-    </Box>
-  );
-}
-
 // ─── Segmented composition bar (mirrors Overview's Collected/At-risk pattern) ─
 
 function CompositionBar({ segments }: { segments: { label: string; value: number; color: string }[] }) {
@@ -147,18 +138,30 @@ function CompositionBar({ segments }: { segments: { label: string; value: number
 
 // ─── Variant / correlation rows (unchanged from prior version) ───────────────
 
+const VARIANT_VALUES = {
+  product: (row: ReturnsByVariant) => row.variant_title,
+  refunds: (row: ReturnsByVariant) => row.total_refunds,
+  returned: (row: ReturnsByVariant) => row.total_units_returned,
+  refunded: (row: ReturnsByVariant) => row.total_units_refunded,
+  lost: (row: ReturnsByVariant) => row.revenue_leakage,
+  margin: (row: ReturnsByVariant) => row.margin_leakage,
+  rate: (row: ReturnsByVariant) => row.refund_rate_pct,
+};
+type VariantColumn = keyof typeof VARIANT_VALUES;
+const VARIANT_COLUMNS: [string, VariantColumn][] = [['Product', 'product'], ['Refunds', 'refunds'], ['Returned', 'returned'], ['Refunded', 'refunded'], ['Revenue Lost', 'lost'], ['Margin Lost', 'margin'], ['Refund Rate', 'rate']];
+
 function VariantRow({ row }: { row: ReturnsByVariant }) {
   const pal = useReturnsTheme();
 
-  const returnRateColor =
-    row.return_rate_pct > 20 ? pal.rateHigh :
-    row.return_rate_pct > 10 ? pal.rateMid  :
+  const refundRateColor =
+    row.refund_rate_pct > 20 ? pal.rateHigh :
+    row.refund_rate_pct > 10 ? pal.rateMid  :
     pal.rateOk;
 
   return (
     <Box sx={{
       display: 'grid',
-      gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr 1fr',
+      gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr 1fr 1fr',
       px: 2,
       py: 1.5,
       borderBottom: `1px solid ${pal.border}`,
@@ -177,19 +180,22 @@ function VariantRow({ row }: { row: ReturnsByVariant }) {
       </Box>
       <Typography sx={{ fontSize: 13, color: pal.textPrimary }}>{row.total_refunds}</Typography>
       <Typography sx={{ fontSize: 13, color: pal.textPrimary }}>{row.total_units_returned}</Typography>
+      <Typography sx={{ fontSize: 13, color: pal.textPrimary }}>{row.total_units_refunded}</Typography>
       <Typography sx={{ fontSize: 13, color: pal.textPrimary }}>{fmt(row.revenue_leakage)}</Typography>
       <Typography sx={{ fontSize: 13, color: pal.textPrimary }}>
         {row.margin_leakage != null ? fmt(row.margin_leakage) : '—'}
       </Typography>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
         <Chip
-          label={`${row.return_rate_pct}%`}
+          label={`${row.refund_rate_pct}%`}
           size="small"
-          sx={{ bgcolor: returnRateColor, color: '#fff', fontWeight: 600, fontSize: 11 }}
+          sx={{ bgcolor: refundRateColor, color: '#fff', fontWeight: 600, fontSize: 11 }}
         />
-        <Typography sx={{ fontSize: 11, color: pal.textSecond }}>
-          {row.restock_rate_pct}% restocked
-        </Typography>
+        {row.restock_rate_pct != null && (
+          <Typography sx={{ fontSize: 11, color: pal.textSecond }}>
+            {row.restock_rate_pct}% restocked
+          </Typography>
+        )}
       </Box>
     </Box>
   );
@@ -200,7 +206,9 @@ function VariantRow({ row }: { row: ReturnsByVariant }) {
 export default function ReturnsOverviewPage() {
   const pal = useReturnsTheme();
   const navigate = useNavigate();
+  const { state: { isOpsConsoleOpen } } = useConfig();
   const [returnScanOpen, setReturnScanOpen] = useState(false);
+  const [variantSort, setVariantSort] = useState<ListSort<VariantColumn>>({ key: 'lost', dir: 'desc' });
   // COMMERCIAL-ACCESS-ARCH-01 P0-A3-3: the one canonical AccessDecision for
   // Returns supplier/batch analysis. Never reconstruct eligibility from a raw
   // tier compare, and never fetch premium data before it is granted.
@@ -214,15 +222,13 @@ export default function ReturnsOverviewPage() {
 
   const summary = data?.summary;
   const orphanedJobs: OrphanedReturnJob[] = data?.orphaned_jobs ?? [];
-  const byVariant = (data?.by_variant ?? []).sort(
-    (a, b) => b.revenue_leakage - a.revenue_leakage
-  );
+  const byVariant = sortRows(data?.by_variant ?? [], VARIANT_VALUES[variantSort.key], variantSort.dir);
 
   const criticalOrphans = orphanedJobs.filter(j => j.severity === 'critical');
   const warningOrphans  = orphanedJobs.filter(j => j.severity === 'warning');
   const okOrphans       = orphanedJobs.filter(j => j.severity === 'ok');
   const hasOrphans = criticalOrphans.length > 0 || warningOrphans.length > 0;
-  const highReturnRateSkus = byVariant.filter(v => v.return_rate_pct >= 20);
+  const highReturnRateSkus = byVariant.filter(v => v.refund_rate_pct >= 20);
   const missingSupplierData = hasCorrelation && correlationRows.every(r =>!r.supplier_name);
   const allClear = !hasOrphans && highReturnRateSkus.length === 0;
   const [showOkOrphans, setShowOkOrphans] = useState(false);
@@ -236,11 +242,11 @@ export default function ReturnsOverviewPage() {
       : `Refunded ${formatAge(job.hours_since_event)} ago — item never received`;
 
   return (
-    <Box sx={{ background: pal.pageBg, minHeight: '100%', p: 3 }}>
+    <Box sx={{ background: pal.pageBg, minHeight: '100%', ...PAGE_FRAME }}>
 
       {/* HEADER */}
       <Box sx={{ mb: 3, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>
-        <Typography sx={{ fontSize: 26, fontWeight: 700, color: 'var(--ink)', lineHeight: 1.1, letterSpacing: '-0.02em', mb: 0.375 }}>
+        <Typography component="h1" sx={{ ...PAGE_TITLE, mb: 0.375 }}>
           Returns
         </Typography>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -284,7 +290,7 @@ export default function ReturnsOverviewPage() {
 
       {/* EMPTY STATE — no refunds at all */}
       {!isLoading && !isError && summary?.total_refunds === 0 && (
-        <Box sx={{ p: 4, textAlign: 'center', background: pal.cardBg, border: `1px solid ${pal.border}`, borderRadius: 2 }}>
+        <Box sx={{ p: 4, textAlign: 'center', background: pal.cardBg, border: `1px solid ${pal.border}`, borderRadius: CARD_RADIUS }}>
           <RotateCcw size={32} style={{ marginBottom: 12, opacity: 0.3, color: pal.textSecond }} />
           <Typography sx={{ fontSize: 15, fontWeight: 600, color: pal.textPrimary }}>
             No returns recorded yet
@@ -298,10 +304,8 @@ export default function ReturnsOverviewPage() {
       {summary && summary.total_refunds > 0 && (
         <>
           {/* TRIAGE + PULSE — canonical FT2 layout */}
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2.25, alignItems: 'start' }}>
-
-            {/* LEFT — Needs attention */}
-            <Box sx={{ flex: '1 0 300px', minWidth: 0, bgcolor: pal.cardBg, border: `1px solid ${pal.border}`, borderRadius: '14px', overflow: 'hidden' }}>
+          <OperationalContextShell suppressRail={isOpsConsoleOpen} primary={
+            <Box sx={{ minWidth: 0, bgcolor: pal.cardBg, border: `1px solid ${pal.border}`, borderRadius: '14px', overflow: 'hidden' }}>
               <Box sx={{ px: 2.5, py: 2 }}>
                 <Typography sx={{ fontSize: 15, fontWeight: 500, color: pal.textPrimary }}>Needs attention</Typography>
                 <Typography sx={{ fontSize: 11, color: pal.textSecond, mt: 0.25 }}>Ranked oldest-first</Typography>
@@ -355,8 +359,8 @@ export default function ReturnsOverviewPage() {
                 <SignalRow
                   severity="warning"
                   icon={<TrendingDown size={16} />}
-                  title={`${highReturnRateSkus.length} ${highReturnRateSkus.length === 1 ? 'SKU' : 'SKUs'} with return rate ≥20%`}
-                  detail="High return rate may indicate a product, sizing, or quality issue."
+                  title={`${highReturnRateSkus.length} ${highReturnRateSkus.length === 1 ? 'SKU' : 'SKUs'} with refund rate ≥20%`}
+                  detail="Many refunds for one item may indicate a product, sizing, or quality issue."
                   cta="Review"
                   onClick={() => navigate('/returns')}
                 />
@@ -367,52 +371,26 @@ export default function ReturnsOverviewPage() {
                   severity="ok"
                   icon={<CheckCircle size={16} />}
                   title="Returns are on track"
-                  detail="No aging orphans, no high-return-rate SKUs."
+                  detail="No aging orphans, no high-refund-rate SKUs."
                 />
               )}
             </Box>
-
-            {/* RIGHT — Returns Pulse */}
-            <Box sx={{ flex: '0 0 300px', bgcolor: pal.cardBg, border: `1px solid ${pal.border}`, borderRadius: '14px', p: '18px 20px' }}>
-              <Typography sx={{ fontSize: 11, fontWeight: 700, color: pal.textSecond, textTransform: 'uppercase', letterSpacing: '0.08em', mb: 1 }}>
-                Returns Pulse
-              </Typography>
-
-              {/* HEADLINE — recovery rate is now primary. Money-based:
-                  of refund $ tied to a return_job, how much reached
-                  status = 'complete'. Margin leakage moves to a PulseStat. */}
-              <Typography sx={{
-                fontSize: 26, fontWeight: 700, mt: 0.5,
-                color: summary.recovery_rate_pct >= 90 ? pal.rateOk
-                     : summary.recovery_rate_pct >= 70 ? pal.rateMid
-                     : pal.rateHigh,
-              }}>
-                {summary.recovery_rate_pct}%
-              </Typography>
-              <Typography sx={{ fontSize: 12, color: pal.textSecond, mb: 1}}>
-                recovered — {summary.recovery_jobs_complete} of {summary.recovery_jobs_total} return jobs resolved
-              </Typography>
-              <PulseStat label="Margin lost"      value={fmt(summary.total_margin_leakage)} />
-              <PulseStat label="Total refunds"    value={String(summary.total_refunds)} />
-              <PulseStat label="Revenue refunded" value={fmt(summary.total_revenue_refunded)} />
-              <PulseStat label="Restock rate"     value={`${summary.restock_rate_pct}%`} />
-              
+          } rail={
+            <PulsePanel title="Returns Pulse">
+              <PulseGroup label="Recovery" metrics={[
+                { label: 'Recovered', value: `${summary.recovery_rate_pct}%` },
+                { label: 'Restock rate', value: summary.restock_rate_pct == null ? '—' : `${summary.restock_rate_pct}%` },
+              ]} rows={[<PulseRow key="jobs" tone="muted" text={`${summary.recovery_jobs_complete} of ${summary.recovery_jobs_total} return jobs resolved`} />]} />
+              <PulseGroup label="Refunds" metrics={[
+                { label: 'Total refunds', value: summary.total_refunds },
+                { label: 'Revenue refunded', value: fmt(summary.total_revenue_refunded) },
+                { label: 'Margin lost', value: fmt(summary.total_margin_leakage) },
+              ]} />
               {hasCorrelation && (
-                <Box
-                  onClick={() => navigate('/returns/suppliers')}
-                  sx={{
-                    mt: 1.5, display: 'inline-flex', alignItems: 'center',
-                    px: 1.25, py: 0.5, fontSize: 11, fontWeight: 600,
-                    color: 'var(--accent-text)', border: '0.5px solid var(--accent)',
-                    borderRadius: '6px', cursor: 'pointer',
-                    '&:hover': { opacity: 0.75 },
-                  }}
-                >
-                  View suppliers →
-                </Box>
+                <PulseGroup label="Suppliers" openLabel="View suppliers" onOpen={() => navigate('/suppliers-portal/suppliers')} />
               )}
-            </Box>
-          </Box>
+            </PulsePanel>
+          } />
 
           {/* ZONE — BY PRODUCT */}
           {byVariant.length > 0 && (
@@ -421,18 +399,16 @@ export default function ReturnsOverviewPage() {
                 By Product — ranked by revenue leakage
               </Typography>
 
-              <Box sx={{ background: pal.cardBg, border: `1px solid ${pal.border}`, borderRadius: 2, overflow: 'hidden' }}>
+              <Box sx={{ background: pal.cardBg, border: `1px solid ${pal.border}`, borderRadius: CARD_RADIUS, overflow: 'hidden' }}>
                 <Box sx={{
                   display: 'grid',
-                  gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr 1fr',
+                  gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr 1fr 1fr',
                   px: 2, py: 1,
                   borderBottom: `1px solid ${pal.border}`,
                   bgcolor: pal.tileBg,
                 }}>
-                  {['Product', 'Refunds', 'Units', 'Revenue Lost', 'Margin Lost', 'Return Rate'].map(h => (
-                    <Typography key={h} sx={{ fontSize: 11, fontWeight: 600, color: pal.textSecond }}>
-                      {h}
-                    </Typography>
+                  {VARIANT_COLUMNS.map(([label, key]) => (
+                    <SortHeader key={key} label={label} active={variantSort.key === key} dir={variantSort.dir} onClick={() => setVariantSort(current => nextSort(current, key))} />
                   ))}
                 </Box>
                 {byVariant.map(row => (
@@ -450,15 +426,15 @@ export default function ReturnsOverviewPage() {
                 By Supplier — return rate per batch
               </Typography>
 
-              <Box sx={{ background: pal.cardBg, border: `1px solid ${pal.border}`, borderRadius: 2, overflow: 'hidden' }}>
+              <Box sx={{ background: pal.cardBg, border: `1px solid ${pal.border}`, borderRadius: CARD_RADIUS, overflow: 'hidden' }}>
                 <Box sx={{
                   display: 'grid',
-                  gridTemplateColumns: '2fr 1.5fr 1fr 1fr 1fr 1fr',
+                  gridTemplateColumns: '2fr 1.5fr 1fr 1fr 1fr 1fr 1fr',
                   px: 2, py: 1,
                   borderBottom: `1px solid ${pal.border}`,
                   bgcolor: pal.tileBg,
                 }}>
-                  {['Product', 'Supplier', 'Batch Received', 'Returned', 'Received', 'Return Rate'].map(h => (
+                  {['Product', 'Supplier', 'Batch Received', 'Returned', 'Refunded', 'Received', 'Return Rate'].map(h => (
                     <Typography key={h} sx={{ fontSize: 11, fontWeight: 600, color: pal.textSecond }}>{h}</Typography>
                   ))}
                 </Box>
@@ -477,7 +453,7 @@ export default function ReturnsOverviewPage() {
                   return (
                     <Box key={i} sx={{
                       display: 'grid',
-                      gridTemplateColumns: '2fr 1.5fr 1fr 1fr 1fr 1fr',
+                      gridTemplateColumns: '2fr 1.5fr 1fr 1fr 1fr 1fr 1fr',
                       px: 2, py: 1.5,
                       borderBottom: `1px solid ${pal.border}`,
                       '&:last-child': { borderBottom: 'none' },
@@ -497,10 +473,11 @@ export default function ReturnsOverviewPage() {
                           </Typography>
                         )}
                       </Box>
-                      <Typography sx={{ fontSize: 13, color: pal.textPrimary }}>{row.supplier_name ?? 'Unknown supplier'}</Typography>
+                      <Typography sx={{ fontSize: 13, color: pal.textPrimary }}>{row.supplier_name ?? SUPPLIER_UNKNOWN}</Typography>
                       <Typography sx={{ fontSize: 11, color: pal.textSecond }}>{batchLabel}</Typography>
                       <Typography sx={{ fontSize: 13, color: pal.textPrimary }}>{row.units_returned}</Typography>
-                      <Typography sx={{ fontSize: 13, color: pal.textPrimary }}>{row.units_received}</Typography>
+                      <Typography sx={{ fontSize: 13, color: pal.textPrimary }}>{row.units_refunded ?? '—'}</Typography>
+                      <Typography sx={{ fontSize: 13, color: pal.textPrimary }}>{row.receive_job_id ? row.units_received : '—'}</Typography>
                       <Typography sx={{ fontSize: 13, fontWeight: 600, color: rateColor }}>
                         {row.return_rate_pct != null ? `${row.return_rate_pct}%` : '—'}
                       </Typography>

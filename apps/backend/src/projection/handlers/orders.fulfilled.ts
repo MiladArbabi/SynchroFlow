@@ -440,6 +440,19 @@ export async function handleOrdersFulfilled({
       });
     }
 
+    // D4-C: this same fulfillment now maps completely, so its earlier unmapped
+    // evidence is reconciled. An older observation never closes a newer anomaly.
+    if (lineItems!.length > 0 && ledger.unmapped.length === 0 && ledger.invalid === 0) {
+      await trx('alerts')
+        .where({
+          shop_id: domainEvent.shop_id,
+          alert_key: `shopify_fulfillment:${lasyncroOrderId}:fulfillment_line_unmapped:${shopifyFulfillmentId}`.slice(0, 255),
+          is_active: true,
+        })
+        .where('created_at', '<=', canonicalEventTime)
+        .update({ is_active: false, resolved_at: new Date(), updated_at: new Date() });
+    }
+
     /**
      * C3 — authoritative per-line fulfilled quantities.
      */

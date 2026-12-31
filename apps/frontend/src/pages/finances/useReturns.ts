@@ -9,8 +9,9 @@ export type ReturnsSummary = {
   total_margin_leakage: number;
   avg_return_rate_pct: number;
   total_units_returned: number;
+  total_units_refunded: number;
   total_units_restocked: number;
-  restock_rate_pct: number;
+  restock_rate_pct: number | null;
   recovery_rate_pct: number;
   recovery_jobs_complete: number;
   recovery_jobs_total: number;
@@ -22,11 +23,12 @@ export type ReturnsByVariant = {
   sku: string | null;
   total_refunds: number;
   total_units_returned: number;
+  total_units_refunded: number;
   total_units_restocked: number;
   revenue_leakage: number;
   margin_leakage: number | null;
-  return_rate_pct: number;
-  restock_rate_pct: number;
+  refund_rate_pct: number;
+  restock_rate_pct: number | null;
 };
 export type OrphanedReturnJob = {
   return_job_id: string;

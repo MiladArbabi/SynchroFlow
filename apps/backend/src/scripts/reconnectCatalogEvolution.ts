@@ -3,6 +3,8 @@ const REJECTION_HEALTH_MIGRATION =
 const REJECTION_COLUMN = 'rejected_generation';
 const REJECTION_CONSTRAINT = 'shopify_credential_rejected_generation_check';
 const REJECTION_TRIGGER = 'shopify_credential_rejection_integrity';
+const SHOP_TIMEZONE_MIGRATION =
+  '20270125120000_0301_shop_timezone_authority.js';
 const PROTECTED_TABLES = [
   'integrations',
   'shopify_admin_credentials',
@@ -154,11 +156,38 @@ function withoutApprovedRejectionMetadata(tables: CatalogTable[]): CatalogTable[
   return copy;
 }
 
+/**
+ * 0301, owner ratification 2026-12-30: shops.timezone loses NOT NULL and its UTC default. The expected result is the state before
+ * with exactly those three catalog values changed, and the state after must be byte-identical to it.
+ */
+function assertShopTimezoneTransition(beforeSnapshot: string, afterSnapshot: string): void {
+  const expected = parseSnapshot(beforeSnapshot);
+  parseSnapshot(afterSnapshot);
+  const matches = expected.find(table => table.relname === 'shops')!
+    .columns.filter(entry => entry.column.attname === 'timezone');
+  const [timezone] = matches;
+  if (matches.length !== 1 || timezone.type !== 'character varying(100)'
+      || timezone.column.attnotnull !== true || timezone.column.atthasdef !== true
+      || timezone.default !== "'UTC'::character varying") {
+    throw new Error('RECONNECT_SECURITY_BOUNDARY_CHANGED');
+  }
+  timezone.column.attnotnull = false;
+  timezone.column.atthasdef = false;
+  timezone.default = null;
+  if (JSON.stringify(expected) !== afterSnapshot) {
+    throw new Error('RECONNECT_SECURITY_BOUNDARY_CHANGED');
+  }
+}
+
 export function assertReconnectCatalogTransition(
   migrationName: string,
   beforeSnapshot: string,
   afterSnapshot: string,
 ): void {
+  if (migrationName === SHOP_TIMEZONE_MIGRATION) {
+    assertShopTimezoneTransition(beforeSnapshot, afterSnapshot);
+    return;
+  }
   if (migrationName !== REJECTION_HEALTH_MIGRATION) {
     if (afterSnapshot !== beforeSnapshot) {
       throw new Error('RECONNECT_SECURITY_BOUNDARY_CHANGED');

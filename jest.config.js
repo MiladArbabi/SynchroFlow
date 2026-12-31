@@ -220,6 +220,8 @@ module.exports = {
         // Shared commercial-policy package — same physical source as the node projects (P0-A0)
         '^@lasyncro/commercial-policy$': '<rootDir>/packages/commercial-policy/src/index.ts',
         '^@lasyncro/order-nexus$': '<rootDir>/modules/order-nexus/src/ui/index.ts',
+        // Light entries of Floor Planning: Overview reads them without the floor editor (UNIFIED-MAP-01).
+        '^@lasyncro/floor-planning/(inspection|map-filter)$': '<rootDir>/modules/floor-planning/src/ui/$1.ts',
         '^@lasyncro/specter$': '<rootDir>/modules/specter/src/ui/index.ts',
         '^@lasyncro/products$': '<rootDir>/modules/products/src/ui/index.ts',
         '^@lasyncro/finances$': '<rootDir>/modules/finances/src/ui',

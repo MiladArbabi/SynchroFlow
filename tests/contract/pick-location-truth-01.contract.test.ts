@@ -9,6 +9,10 @@
 // load without PG env. Neither is asserted here.
 jest.mock('../../apps/backend/src/services/audit/operatorAudit.service', () => ({ writeAuditLog: jest.fn() }));
 jest.mock('../../apps/backend/src/services/wms/wmsAlerts.service', () => ({ fireStowTaskAlert: jest.fn() }));
+// The fixture locations have no address parts, so no scan can match a canonical address.
+jest.mock('../../apps/backend/src/services/inventory/locationAddress.service', () => ({
+  loadLocationAddresses: jest.fn(async () => new Map()),
+}));
 import {
   PICK_DESTINATION_SQL,
   PickLocationMismatchError,
@@ -60,6 +64,7 @@ function fakeTrx(world: World) {
           const qb: any = {
             where: (c: string, v: unknown) => { ors.push([c, v]); return qb; },
             orWhere: (c: string, v: unknown) => { ors.push([c, v]); return qb; },
+            orWhereIn: (c: string, vs: unknown[]) => { vs.forEach((v) => ors.push([c, v])); return qb; },
           };
           arg(qb);
           rows = rows.filter((r) => ors.some(([c, v]) => r[c] === v));
@@ -70,6 +75,7 @@ function fakeTrx(world: World) {
         return builder;
       },
       first: async () => rows[0],
+      orderBy: (c: string) => Promise.resolve([...rows].sort((a, b) => String(a[c]).localeCompare(String(b[c])))),
       limit: (n: number) => Promise.resolve(rows.slice(0, n)),
     };
     return builder;

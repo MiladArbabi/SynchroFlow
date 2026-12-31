@@ -19,6 +19,7 @@ import {
   createCustomerReturnJob,
   createUndeliveredReturnJob,
   processReturnLine,
+  ReturnIntakeError,
   completeReturnJob,
   listReturnJobs,
   listItemsAwaitingDecision,
@@ -210,7 +211,7 @@ export const httpProcessReturnLine = async (req: Request, res: Response) => {
       error: `item_condition required. Valid values: ${VALID_ITEM_CONDITIONS.join(', ')}`,
     });
   }
-  if (quantity_received == null || quantity_received < 0) {
+  if (!Number.isInteger(quantity_received) || quantity_received < 0) {
     return res.status(400).json({ error: 'quantity_received must be a non-negative integer' });
   }
 
@@ -227,6 +228,7 @@ export const httpProcessReturnLine = async (req: Request, res: Response) => {
     return res.status(200).json({ ok: true });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
+    if (err instanceof ReturnIntakeError) return res.status(409).json({ error: message });
     console.error('[RETURN_LINE_PROCESS_FAILED]', { shopId, returnJobId, refundLineItemId, error: message });
     if (message.includes('not found')) return res.status(404).json({ error: message });
     if (message.includes('not processable')) return res.status(409).json({ error: message });
@@ -247,7 +249,7 @@ export const httpAddManualReturnLine = async (req: Request, res: Response) => {
   const { scanned_value, quantity_received, item_condition, condition_notes } = req.body;
 
   if (!scanned_value) return res.status(400).json({ error: 'scanned_value required' });
-  if (!quantity_received || quantity_received < 1) return res.status(400).json({ error: 'quantity_received must be at least 1' });
+  if (!Number.isInteger(quantity_received) || quantity_received < 1) return res.status(400).json({ error: 'quantity_received must be at least 1' });
   if (!item_condition || !VALID_ITEM_CONDITIONS.includes(item_condition)) {
     return res.status(400).json({
       error: `item_condition required. Valid values: ${VALID_ITEM_CONDITIONS.join(', ')}`,
@@ -270,6 +272,7 @@ export const httpAddManualReturnLine = async (req: Request, res: Response) => {
     return res.status(201).json({ lasyncro_refund_line_item_id: lineId });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
+    if (err instanceof ReturnIntakeError) return res.status(409).json({ error: message });
     console.error('[RETURN_LINE_MANUAL_ADD_FAILED]', { shopId, returnJobId, error: message });
     if (message.includes('not recognised') || message.includes('not found') || message.includes('No matching order line')) {
       return res.status(404).json({ error: message });

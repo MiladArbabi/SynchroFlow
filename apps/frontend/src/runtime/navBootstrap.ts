@@ -94,7 +94,8 @@ export function bootstrapNavGroups() {
     children: [
       { id: 'wms-free-scan', title: 'Free Scan', path: '/warehouse/free-scan', capabilityId: 'warehouse.free_scan' },
       { id: 'wms-operations',  title: 'Operations',     path: '/warehouse/operations', capabilityId: 'warehouse.operations' },
-      { id: 'floor-planning',  title: 'Floor Planning', path: '/warehouse/floor-planning', capabilityId: 'warehouse.floor_map', parentId: 'warehouse' },
+      // UNIFIED-MAP-01: temporarily out of the menu, Overview is the warehouse map. Remove `hidden` to restore the entry.
+      { id: 'floor-planning',  title: 'Floor Planning', path: '/warehouse/floor-planning', capabilityId: 'warehouse.floor_map', parentId: 'warehouse', hidden: true },
       { id: 'wms-analytics',   title: 'Analytics',      path: '/warehouse/analytics', capabilityId: 'warehouse.analytics' },
       // DEC-01/DEC-03: relocated from returns-resolution — Problem Center is a warehouse-floor exception queue (pick/pack/stow/receive), not a customer-returns screen. parentId set explicitly since path (/problem-center) is not URL-nested under /wms.
       // GH-1222: BASE navigation is operational (warehouse.operations); warehouse.problem_center gates Growth-only functions inside the page, not entry.
@@ -117,7 +118,6 @@ export function bootstrapNavGroups() {
       // product-issues moved to warehouse.children[] — DEC-01/DEC-03 (2026-07-08)
       { id: 'returns',   title: 'Overview',   path: '/returns',   capabilityId: 'returns.core' },
       { id: 'return-items',   title: 'Items',   path: '/returns/items',   capabilityId: 'returns.intake' },
-      { id: 'supplier-ratings',   title: 'Supplier Ratings',   path: '/returns/suppliers', capabilityId: 'returns.analysis' },
     ],
   });
 

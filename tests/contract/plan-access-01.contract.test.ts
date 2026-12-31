@@ -54,7 +54,7 @@ describe('PLAN-ACCESS-01 — server routes', () => {
   it('every write needs a Floor Planning capability and its role; only the group tools and bin history are advanced', () => {
     expect(blocks.length).toBeGreaterThan(15);
     expect(blocks.filter((b) => b.capability === 'warehouse.floor_map').map((b) => b.key)).toEqual(['get /grid']);
-    const advanced = ['post /zones/duplicate', 'delete /zones', 'patch /zones/positions', 'get /bin/:locationCode/log'];
+    const advanced = ['post /zones/duplicate', 'delete /zones', 'patch /zones/positions', 'patch /zones/layout-group', 'patch /zones/active', 'get /bin/:locationCode/log'];
     expect(blocks.filter((b) => b.capability === 'warehouse.floor_advanced').map((b) => b.key).sort()).toEqual([...advanced].sort());
     for (const block of blocks.filter((b) => b.method !== 'get')) {
       expect(block).toMatchObject({

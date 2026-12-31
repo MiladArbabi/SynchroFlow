@@ -12,9 +12,10 @@
 //        CSS vars for adaptive colors; direct hex only for severity tokens.
 //        Severity palette: #E5484D critical · #D9A23B watch · #4CAF7A on-track.
 
-import { Fragment, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import { Box, Typography } from '@mui/material';
-import { formatCurrencyCompact, ModuleErrorBoundary, OperationalContextShell } from '@lasyncro/shared/ui';
+import { formatCurrencyCompact, ModuleErrorBoundary, OperationalContextShell, PulseActionRow, PulseGroup, PulsePanel, PulseRow, type Metric } from '@lasyncro/shared/ui';
+import { PAGE_FRAME, PAGE_TITLE } from '@lasyncro/shared/ui/pageFrame';
 
 // ─── TYPES ────────────────────────────────────────────────────
 
@@ -80,7 +81,33 @@ export interface OverviewModuleFT2DataProps {
   } | null;
 }
 
+/**
+ * What is known about a figure. `restricted`: the plan does not include it and it was not requested. `denied`: the server refused it, and
+ * figures from before that stay hidden until it answers again. `stale`: the last
+ * refresh failed and the figure is from before it. Only `ready` may show Clear.
+ */
+export type PulseAvailability = 'ready' | 'stale' | 'loading' | 'unavailable' | 'restricted' | 'denied';
+
 export interface OverviewOperationsPulse {
+  /** A source left out is ready. */
+  availability?: {
+    /** Blocked orders: the latest order snapshot. */
+    snapshot?: PulseAvailability;
+    /** Orders awaiting inventory, from the same snapshot; left out it follows `snapshot`. */
+    inventory?: PulseAvailability;
+    sla?: PulseAvailability;
+    orderPool?: PulseAvailability;
+    /** Batches and what is to pack or to hand over. */
+    liveActivity?: PulseAvailability;
+    /** Dock and stow, from the same answer; left out it follows `liveActivity`. */
+    inbound?: PulseAvailability;
+  };
+  /** The plan that includes the restricted figures, by name. */
+  requiredPlan?: string;
+  /** The shop's one daily cutoff in words; left out without an answer. */
+  carrierCutoff?: string;
+  /** Configuration that is missing. `to` is left out for someone who may not change it. */
+  setup?: { state: 'required' | 'optional'; label: string; to?: string }[];
   orders: {
     readyCount: number;
     blockedCount: number;
@@ -92,6 +119,8 @@ export interface OverviewOperationsPulse {
     activeBatchCount: number;
     pickingBatchCount: number;
     packingBatchCount: number;
+    unitsToPack?: number;
+    ordersAwaitingCarrier?: number;
   };
   inventory: {
     awaitingInventoryCount: number;
@@ -137,6 +166,8 @@ export type OverviewModuleFT2Props = OverviewModuleFT2DataProps & {
    * two-column track list; the empty second column is deliberate.
    */
   suppressOperationsPulse?: boolean;
+  /** One temporary context, such as a selected location, shown in the place of Operations Pulse (UNIFIED-MAP-01). */
+  contextPanel?: ReactNode;
 };
 
 // ─── HELPERS ──────────────────────────────────────────────────
@@ -168,91 +199,10 @@ const PULSE_CONTEXT_ROUTES = {
 
 type PulseDomain = keyof typeof PULSE_CONTEXT_ROUTES;
 
-function pluralize(count: number, singular: string, plural: string): string {
-  return count === 1 ? singular : plural;
-}
-
-function PulseRow({ text, tone = 'default' }: { text: string; tone?: 'default' | 'muted' | 'clear' }) {
-  return (
-    <Typography
-      component="span"
-      sx={{
-        display: 'block',
-        fontSize: 12.5,
-        lineHeight: 1.45,
-        fontWeight: tone === 'default' ? 500 : 400,
-        color: tone === 'clear' ? 'var(--good-ink)' : tone === 'muted' ? 'var(--ink-3)' : 'var(--ink)',
-      }}
-    >
-      {text}
-    </Typography>
-  );
-}
-
-function PulseGroup({
-  label,
-  rows,
-  onNavigate,
-}: {
-  label: PulseDomain;
-  rows: ReactNode[];
-  onNavigate?: (deepLink: string) => void;
-}) {
-  const contents = (
-    <>
-      <Typography component="span" sx={{ display: 'block', fontSize: 10, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-4)', mb: '2px' }}>
-        {label}
-      </Typography>
-      {/* Whitespace between rows keeps each fact textually separate for
-          assistive tech; the flex column ignores it visually. */}
-      {rows.map((row, i) => <Fragment key={i}>{i > 0 ? ' ' : null}{row}</Fragment>)}
-    </>
-  );
-
-  return (
-    <Box
-      role="group"
-      aria-label={label}
-      sx={{ display: 'flex', flexDirection: 'column', gap: '2px', py: '10px', minHeight: 0, borderTop: '0.5px solid var(--rule)', '&:first-of-type': { borderTop: 'none', pt: 0 } }}
-    >
-      {onNavigate ? (
-        <Box
-          component="button"
-          type="button"
-          aria-label={`Open ${label} operational context`}
-          onClick={() => onNavigate(PULSE_CONTEXT_ROUTES[label])}
-          sx={{
-            // Native button reset — the group keeps its existing presentation.
-            appearance: 'none',
-            font: 'inherit',
-            color: 'inherit',
-            textAlign: 'left',
-            bgcolor: 'transparent',
-            border: 'none',
-            m: 0,
-            // Horizontal inset offset by negative margin so the hover surface
-            // does not shift content or change the group's dimensions.
-            px: '8px',
-            mx: '-8px',
-            py: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '2px',
-            borderRadius: '6px',
-            cursor: 'pointer',
-            transition: 'background-color 0.12s',
-            '&:hover': { bgcolor: 'var(--bg-3)' },
-            '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '2px' },
-          }}
-        >
-          {contents}
-        </Box>
-      ) : (
-        contents
-      )}
-    </Box>
-  );
-}
+/** A group's title opens the work it counts. */
+const groupLink = (label: PulseDomain, onNavigate?: (deepLink: string) => void) => onNavigate
+  ? { onOpen: () => onNavigate(PULSE_CONTEXT_ROUTES[label]), openLabel: `Open ${label} operational context` }
+  : {};
 
 function OperationsPulse({
   pulse,
@@ -264,73 +214,80 @@ function OperationsPulse({
   onNavigate?: (deepLink: string) => void;
 }) {
   const money = (v: number) => formatCurrencyCompact(v, currency);
+  const withMoney = (count: number, value: number) => <>{count}{count > 0 && <Box component="span" sx={{ fontSize: 12, fontWeight: 500, color: 'var(--ink-3)' }}>{` · ${money(value)}`}</Box>}</>;
   const { orders, fulfillment, inventory, inbound } = pulse;
+  const { snapshot = 'ready', sla = 'ready', orderPool = 'ready', liveActivity = 'ready' } = pulse.availability ?? {};
+  const { inventory: inventoryState = snapshot, inbound: inboundState = liveActivity } = pulse.availability ?? {};
+  const known = (state: PulseAvailability) => state === 'ready' || state === 'stale';
+  /** The row for a group whose sources do not all have a current answer; nothing when they do. */
+  const gapRow = (what: string, ...states: PulseAvailability[]): ReactNode[] => {
+    const worst = (['restricted', 'denied', 'unavailable', 'loading', 'stale'] as const).find((state) => states.includes(state));
+    if (!worst) return [];
+    const partial = worst !== 'stale' && states.some(known);
+    const text = worst === 'restricted' ? `Included from ${pulse.requiredPlan ?? 'a higher plan'}`
+      : worst === 'stale' ? 'Last loaded, may be out of date'
+      : worst === 'denied' ? `${partial ? `${what}: ` : ''}You don’t have access`
+      : `${partial ? `${what}: ` : ''}${worst === 'loading' ? 'Loading…' : 'Not available'}`;
+    return [<PulseRow key="gap" tone="muted" text={text} />];
+  };
 
   // Blocked and past-SLA orders overlap: each is shown on its own row with
   // its own value — never summed into one total.
-  const needsActionRows: ReactNode[] = [];
-  if (orders.blockedCount > 0) {
-    needsActionRows.push(<PulseRow key="blocked" text={`${orders.blockedCount} blocked · ${money(orders.blockedRevenue)}`} />);
-  }
-  if (orders.pastSlaCount > 0) {
-    needsActionRows.push(<PulseRow key="sla" text={`${orders.pastSlaCount} past SLA · ${money(orders.pastSlaRevenue)}`} />);
-  }
-  if (needsActionRows.length === 0) needsActionRows.push(<PulseRow key="clear" tone="clear" text="Clear" />);
-
-  const fulfillmentRows: ReactNode[] = [
-    <PulseRow key="ready" text={`${orders.readyCount} ready to release`} />,
-    <PulseRow
-      key="active"
-      text={`${fulfillment.activeBatchCount} active ${pluralize(fulfillment.activeBatchCount, 'batch', 'batches')}`}
-    />,
+  // A figure stands only with an answer behind it, a zero included; what has no answer is one line, never a tile with 0.
+  const clear = <PulseRow key="clear" tone="clear" text="Clear" />;
+  const needsActionMetrics: Metric[] = [
+    ...(known(snapshot) ? [{ label: 'Orders blocked', value: withMoney(orders.blockedCount, orders.blockedRevenue) }] : []),
+    ...(known(sla) ? [{ label: 'Orders past SLA', value: withMoney(orders.pastSlaCount, orders.pastSlaRevenue) }] : []),
   ];
-  if (fulfillment.activeBatchCount > 0) {
-    fulfillmentRows.push(
-      <PulseRow key="stages" tone="muted" text={`${fulfillment.pickingBatchCount} picking · ${fulfillment.packingBatchCount} packing`} />
-    );
-  }
+  const needsActionRows = gapRow(known(snapshot) ? 'Past SLA' : 'Blocked orders', snapshot, sla);
+  const needsActionClear = needsActionRows.length === 0 && orders.blockedCount === 0 && orders.pastSlaCount === 0;
 
-  const inventoryRows: ReactNode[] = inventory.awaitingInventoryCount > 0
-    ? [<PulseRow key="waiting" text={`${inventory.awaitingInventoryCount} awaiting inventory · ${money(inventory.awaitingInventoryRevenue)}`} />]
-    : [<PulseRow key="clear" tone="clear" text="Clear" />];
+  const { unitsToPack, ordersAwaitingCarrier } = fulfillment;
+  const fulfillmentMetrics: Metric[] = [
+    ...(known(orderPool) ? [{ label: 'Orders ready to release', value: orders.readyCount }] : []),
+    ...(known(liveActivity) ? [
+      { label: fulfillment.activeBatchCount > 0 ? `Batches · ${fulfillment.pickingBatchCount} picking, ${fulfillment.packingBatchCount} packing` : 'Active batches', value: fulfillment.activeBatchCount },
+      ...(unitsToPack != null ? [{ label: 'Units to pack', value: unitsToPack }] : []),
+      ...(ordersAwaitingCarrier != null ? [{ label: 'Orders awaiting carrier', value: ordersAwaitingCarrier }] : []),
+    ] : []),
+  ];
+  const fulfillmentRows = [...gapRow(known(orderPool) ? 'Batches' : 'Orders to release', orderPool, liveActivity),
+    // An answer without these two figures: they are missing, whatever else it says.
+    ...(known(liveActivity) && (unitsToPack == null || ordersAwaitingCarrier == null) ? [<PulseRow key="missing" tone="muted" text="Packing and carrier: Not available" />] : [])];
 
-  const inboundRows: ReactNode[] = [];
-  if (inbound.receiveAtDockUnits > 0) inboundRows.push(<PulseRow key="dock" text={`${inbound.receiveAtDockUnits} at dock`} />);
-  if (inbound.awaitingStowUnits > 0) inboundRows.push(<PulseRow key="stow" text={`${inbound.awaitingStowUnits} awaiting stow`} />);
-  if (inboundRows.length === 0) inboundRows.push(<PulseRow key="clear" tone="clear" text="Clear" />);
+  const inventoryRows = gapRow('Orders', inventoryState);
+  const inventoryClear = inventoryRows.length === 0 && inventory.awaitingInventoryCount === 0;
+  const inventoryMetrics: Metric[] = known(inventoryState) && !inventoryClear ? [
+    { label: 'Orders waiting for stock', value: inventory.awaitingInventoryCount },
+    { label: 'Value of those orders', value: money(inventory.awaitingInventoryRevenue) },
+  ] : [];
+
+  const inboundRows = gapRow('Work', inboundState);
+  const inboundClear = inboundRows.length === 0 && inbound.receiveAtDockUnits === 0 && inbound.awaitingStowUnits === 0;
+  const inboundMetrics: Metric[] = known(inboundState) && !inboundClear ? [
+    { label: 'Units at dock', value: inbound.receiveAtDockUnits },
+    { label: 'Units awaiting stow', value: inbound.awaitingStowUnits },
+  ] : [];
 
   return (
-    <Box
-      component="section"
-      role="region"
-      aria-label="Operations pulse"
-      sx={{
-        minWidth: 0,
-        boxSizing: 'border-box',
-        bgcolor: 'var(--surface)',
-        border: '0.5px solid var(--rule)',
-        borderRadius: '14px',
-        px: '18px',
-        py: '14px',
-        display: 'flex',
-        flexDirection: 'column',
-        // UX-C08: symmetrical with the map — fills the row height; the four
-        // groups share it equally.
-        alignSelf: 'stretch',
-        height: '100%',
-      }}
-      data-pulse-layout="equal-height"
-    >
-      <Typography component="h2" sx={{ fontSize: 14, fontWeight: 500, color: 'var(--ink)', lineHeight: 1, mb: '12px' }}>
-        Operations
-      </Typography>
-      <Box sx={{ flex: 1, display: 'grid', gridTemplateRows: 'repeat(4, minmax(0, 1fr))', minHeight: 0 }}>
-        <PulseGroup label="Needs action" rows={needsActionRows} onNavigate={onNavigate} />
-        <PulseGroup label="Fulfillment" rows={fulfillmentRows} onNavigate={onNavigate} />
-        <PulseGroup label="Inbound" rows={inboundRows} onNavigate={onNavigate} />
-        <PulseGroup label="Inventory integrity" rows={inventoryRows} onNavigate={onNavigate} />
+    <PulsePanel title="Operations" label="Operations pulse">
+      {pulse.carrierCutoff && <Box sx={{ mb: 1 }}><PulseRow tone="muted" text={pulse.carrierCutoff} /></Box>}
+      {!!pulse.setup?.length && (
+        <Box sx={{ mb: 1 }}>
+          {pulse.setup.map(({ state, label, to }) => (
+            <PulseActionRow key={label} state={state} label={label} onClick={to && onNavigate ? () => onNavigate(to) : undefined} />
+          ))}
+        </Box>
+      )}
+      <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', minHeight: 0 }}>
+        <PulseGroup label="Needs action" metrics={needsActionClear ? [] : needsActionMetrics} rows={needsActionClear ? [clear] : needsActionRows} {...groupLink('Needs action', onNavigate)} />
+        <PulseGroup label="Fulfillment" metrics={fulfillmentMetrics} rows={fulfillmentRows} {...groupLink('Fulfillment', onNavigate)} />
+        <PulseGroup label="Inbound" metrics={inboundMetrics} rows={inboundClear ? [clear] : inboundRows} {...groupLink('Inbound', onNavigate)} />
+        <PulseGroup label="Inventory integrity" metrics={inventoryMetrics} rows={inventoryClear ? [clear] : inventoryRows} {...groupLink('Inventory integrity', onNavigate)} />
       </Box>
-    </Box>
+      {/* The map counts blocked orders live, so the two may differ. */}
+      {known(snapshot) && <Typography sx={{ mt: 1, fontSize: 11, lineHeight: 1.4, color: 'var(--ink-3)' }}>Blocked orders and inventory: latest order snapshot</Typography>}
+    </PulsePanel>
   );
 }
 
@@ -340,12 +297,13 @@ function OverviewModuleV1({
   userName,
   currency = 'USD',
   suppressOperationsPulse = false,
+  contextPanel,
   onNavigate,
 }: OverviewModuleFT2Props) {
   const greetingText = userName ? `Good ${timeOfDay()}, ${userName}.` : `Good ${timeOfDay()}.`;
 
   return (
-    <Box sx={{ p: { xs: 2, md: '24px 40px' }, display: 'flex', flexDirection: 'column', gap: '20px', bgcolor: 'var(--bg)', minHeight: '100%', minWidth: 0, boxSizing: 'border-box' }}>
+    <Box sx={{ ...PAGE_FRAME, display: 'flex', flexDirection: 'column', gap: '16px', bgcolor: 'var(--bg)', minHeight: '100%', minWidth: 0, boxSizing: 'border-box' }}>
       {/* ── COMPACT ORIENTATION HEADER — Live status belongs to the topnav ──
           Identity column + utility slot, same breakpoint wrap as the Orders
           and Inventory domain headers. */}
@@ -360,7 +318,7 @@ function OverviewModuleV1({
           <Typography sx={{ fontSize: 10.5, fontWeight: 500, color: '#1D9E75', textTransform: 'uppercase', letterSpacing: '0.12em', lineHeight: 2 }}>
             {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
           </Typography>
-          <Typography sx={{ fontSize: 24, fontWeight: 700, color: 'var(--ink)', lineHeight: 1.15, letterSpacing: '-0.01em' }}>
+          <Typography component="h1" sx={PAGE_TITLE}>
             {greetingText}
           </Typography>
         </Box>
@@ -374,7 +332,12 @@ function OverviewModuleV1({
         <Box data-overview-body="" sx={{ flex: { lg: '1 1 auto' }, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', minWidth: 0 }}>
           <OperationalContextShell
             primary={mapContent}
-            rail={<OperationsPulse pulse={operationsPulse} currency={currency} onNavigate={onNavigate} />}
+            rail={contextPanel ? (
+              // As high as the map; what is longer scrolls inside the panel.
+              <Box data-overview-context="" sx={{ position: 'relative', height: '100%', minHeight: 420 }}>
+                <Box sx={{ position: 'absolute', inset: 0, overflow: 'hidden', bgcolor: 'var(--surface)', border: '0.5px solid var(--rule)', borderRadius: '14px' }}>{contextPanel}</Box>
+              </Box>
+            ) : <OperationsPulse pulse={operationsPulse} currency={currency} onNavigate={onNavigate} />}
             suppressRail={suppressOperationsPulse}
           />
         </Box>

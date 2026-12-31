@@ -1,6 +1,6 @@
 ---
 title: "Print location labels"
-description: "Generate printable PDF barcode labels for your LaSyncro warehouse locations."
+description: "See every warehouse location, its address and label state, and print the labels you need."
 category: "Warehouse"
 audience:
   - "Owner"
@@ -11,14 +11,18 @@ keywords:
   - "print barcode"
   - "warehouse labels"
   - "location codes"
+  - "location address"
+  - "locations & labels"
 searchAliases:
   - "print bin labels"
   - "print shelf labels"
   - "barcode warehouse locations"
   - "print location barcode"
   - "batch print labels"
+  - "reprint location labels"
+  - "outdated labels"
 order: 3
-lastReviewed: "2026-08-17"
+lastReviewed: "2026-12-31"
 relatedArticles:
   - "/help/warehouse/understand-warehouse-locations"
   - "/help/warehouse/create-and-manage-locations"
@@ -26,54 +30,62 @@ relatedArticles:
 
 ## Quick answer
 
-LaSyncro can generate printable PDF barcode labels for your warehouse locations.
+Open **Locations & labels** from the warehouse map on **Overview**, or from **Floor Planning** while no location is selected. Select locations, choose **Preview labels**, pick a format, and print.
 
-You can print a location label individually or select multiple active locations and generate a batch label sheet.
+If you see **Barcodes** instead, use that tab for a sheet of active locations. For one label, choose **Print barcode** on the location. Check the location code on the PDF before printing.
 
-## You do not need a separate barcode first
+To print one label, select the location on the map and choose **Print location label**. The window opens with that location ready.
 
-Every location has a location code.
+## What a label shows
 
-LaSyncro can generate a Code 128 barcode directly from that location code, so a separate merchant-supplied barcode is not required before you print a location label.
+A label generated from **Locations & labels** shows the full address, for example **A-01-PICK-02-B-02**, in text and as a barcode. A label from **Barcodes** identifies the location by its code.
 
-A custom barcode can still be stored for locations that already use an existing physical barcode.
+Scan the barcode, or type the identifier printed on the label if you cannot scan it. The steps below apply to **Locations & labels**.
 
-## Print an individual location label
+## Find a location
 
-From Floor Planning, use the available **Print barcode** action for the location you want to label.
+The table lists every location under the one it is inside. Search by address, or use the filters. The locations around a match stay visible, so you can see where it belongs.
 
-LaSyncro generates the label as a PDF.
+Each location has three separate states:
 
-The generated PDF uses the location's code to identify the physical location.
+- **Active** or **Inactive**: whether it can be used for warehouse work.
+- **Placed** or **Not placed**: whether it has a place on the floor plan. A rack level or a position in a rack follows its rack.
+- **Current**, **Reprint** or **Not generated**: whether the last label that LaSyncro generated still shows the right address.
 
-## Print multiple location labels
+## Print labels
 
-The Barcodes area also supports batch printing.
+1. Select locations in the table, or choose **Select outstanding labels** for every active location whose label is missing or out of date.
+2. Choose **Preview labels**.
+3. Check the sheet. You can leave out a location, or go back to the table to add more.
+4. Choose a format, then print.
 
-Select the active locations you want to print and generate the label sheet.
+A format that cannot show the full address of every selected label is not available. Choose a larger format, or leave out the long addresses.
 
-LaSyncro creates a single PDF containing the printable locations in the selection.
+Inactive locations can be selected, but they are not printed.
 
-Inactive locations are excluded from batch printing.
+**Current** means that a label with this address was generated. LaSyncro does not know whether it came out of the printer or was put up, so check the paper.
 
-## Who can print location labels
+## When an address changes
 
-Location-label printing requires Floor Planning write access.
+What a location is inside is part of its address. In **Locations & labels**, open the actions of a location, choose **Edit**, and choose another location for it to be inside. Before you save, you see each old and new address, also for everything inside it.
 
-Owners and admins have this access by default.
+After saving, choose **Print updated labels** to print exactly the labels that changed. Then replace the old labels in the warehouse.
 
-Operators do not have Floor Planning write access.
+Moving, resizing or grouping a location on the floor plan does not change its address or its label.
 
-## If a location does not print
+A rack level belongs to its rack, so it cannot be moved on its own.
 
-Check that the location still exists.
+## Activate, deactivate or remove
 
-For batch printing, also confirm that the location is active and included in your selection.
+Use the actions of a location for one location. On Core and above, you can select several and change them together.
 
-You do not need to add a custom barcode simply to make an active location printable.
+- **Deactivate** takes a location off the map and out of warehouse work. Its place, address and label are kept, and you can activate it again.
+- **Remove** cannot be undone. If other locations are inside, you choose whether to move or remove them first.
 
-## Why location labels matter
+LaSyncro refuses a change while there is stock or open work at the location, and says why.
 
-Printed location codes give the physical warehouse and LaSyncro the same location identifier.
+**Add location** and **Place on map** open the 2D editor, where you draw and place racks, aisles and stations.
 
-Place each label where operators can clearly identify the corresponding warehouse location during scanning and warehouse work.
+## Who can use it
+
+Managing locations and printing their labels requires Floor Planning write access. Owners and admins have it by default. Operators do not.

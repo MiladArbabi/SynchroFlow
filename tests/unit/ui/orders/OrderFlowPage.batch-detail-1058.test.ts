@@ -103,10 +103,12 @@ jest.mock('components/ModuleTabBar', () => ({
 // Real shared shell: the parent/back affordance and close semantics under
 // test are owned by EntityDetailModal itself.
 jest.mock('@lasyncro/shared/ui', () => ({
+  ...jest.requireActual('../../../../modules/shared/src/ui'),
   EntityDetailModal: jest.requireActual(
     '../../../../modules/shared/src/ui/EntityDetailModal',
   ).EntityDetailModal,
   SpotlightCoachMark: () => null,
+  MetricGrid: () => null,
 }));
 
 jest.mock('pages/orders/OrderDetailModalBody', () => ({

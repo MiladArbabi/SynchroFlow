@@ -14,4 +14,5 @@ export type {
   ReorderRequest,
   SupplierAccumulation,
 } from './pages/SuppliersPortalModuleFT2.js';
+export type { SupplierReturnsState } from './pages/SupplierPerformance.js';
 export { default } from './ModuleEntry.js';

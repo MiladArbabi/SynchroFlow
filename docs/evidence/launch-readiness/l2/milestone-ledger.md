@@ -3890,7 +3890,8 @@ Release B amendments, also ratified 2026-12-22.
 
    **Boundary (owner-ratified 2026-12-24).** Release B is the current engineering scope plus the smartphone foundations.
    Smartphone merchant entry stays closed in this release.
-6. **Release C** (owner-ratified 2026-12-24): Isometric Map and Floor Plan UX refinement, exclusively.
+6. **Release C** (owner-ratified 2026-12-24): Isometric Map and Floor Plan UX refinement, and opening smartphone Pick, Count and Scan Info
+   (GH-1392; added by the owner the same day, see "Release C: smartphone entry"), and the GH-1391 unit-record correction (ratified 2026-12-24).
 7. **Release D** (owner-ratified 2026-12-24): customer-led feature viability; every earlier Release C obligation except map
    refinement; printer connectivity; physical smartphone acceptance (GH-1392; deferred from Release B, **not waived**); and final
    launch readiness. "Release C" in text written before 2026-12-24, here and in the scope proposal, now means Release D.
@@ -4211,6 +4212,7 @@ manifest and owner authorization. Order: 24, then 14, then 15.
   review of retention basis and expiry, and independent encrypted evidence preservation. Recheck
   backups after 2026-12-28 21:50:29 UTC. Require a listing with no pre-erasure snapshots and
   all four evidence entries before founder completion. See the Shopify privacy decision contract.
+  Its alert was reviewed on 2026-12-26: see "B6 targeted closure".
 - **Open acceptance:** shop 64 privacy re-read, reminders, expiry and paid billing; CR-4, CR-6
   and rejected-credential dispositions; off-machine evidence copy and external erasure register;
   live team case C8 (L4). Historical shops 24, 14 and 15 retain all separate authorization gates.
@@ -5108,6 +5110,8 @@ activation, and reconciliation can create, update and delete subscriptions at Sh
 
 ## Release B: D4 conditional deferral (2026-12-23)
 
+**Superseded 2026-12-26** by "Release C: D4 overage billing required before submission" at the end of this ledger.
+
 Record only. No source, test, production or GitHub change.
 
 **D4 (overage delivery) is conditionally deferred by the owner** (recorded from the owner's GH-1396 briefs of 2026-12-23, which state that
@@ -5987,6 +5991,7 @@ With the owner's OK, a production-mode copy of the frontend was built outside th
 Read-only reconciliation of this ledger, source and GitHub; no test, build or production access. It replaces the "Outstanding" lists of the Release B
 sections above. The order and dispositions marked "proposed" are the agent's, not owner decisions.
 **Updated the same day** by "Release B: owner decisions and governance closure" below: items 3, 6 and 7 are closed. Item 4 was closed after that, in the last section.
+**Superseded after deployment** by "Release B: closing reconciliation" at the end. The lists of blockers and remaining work from here to there are history.
 
 ### Blocks certification
 
@@ -6014,6 +6019,8 @@ sections above. The order and dispositions marked "proposed" are the agent's, no
 - **CI registration:** the 18 new integration suites are all in `db-regression-targets.json`.
 
 ### Smartphone entry: closed
+
+**Superseded for Release C** by "Release C: smartphone entry" at the end of this ledger. Still true of the deployed Release B.
 
 `PHONE_WORKFLOWS` is `{}` (`phoneWorkflows.ts:8`). `UsePhoneButton` therefore renders nothing and `PhoneTaskGate` passes through; three tests assert it is empty.
 **Limit:** this closes the entry in the screens, not on the server. `/phone` and `/api/v1/phone` ship active, and a signed-in user could request a code by calling
@@ -6068,6 +6075,8 @@ Documentation only. No product code, test, build, production or GitHub change. R
 - **GH-1259:** not re-verified. It concerns re-seeding the App Review shop.
 
 ### D4 monitoring obligation
+
+**Superseded 2026-12-26** by "Release C: D4 overage billing required before submission" at the end of this ledger. The two checks below continue until D4 is delivered.
 
 While D4 is deferred, nothing alerts the operator. The owner is responsible for checking both conditions:
 
@@ -6389,3 +6398,5589 @@ restricted application role. The owner created and completed the draft. No custo
 
 **Preserve #1001:** do not fulfil, edit, refund, cancel or archive it. After deployment, first confirm that receipt 545 is resolved and the order is released
 (AMD-1), then use it for the planned fulfilment acceptance. GH-1024 stays open until that passes. #1011 was not accessed.
+
+## Release B: certification, deployment and AMD-1 acceptance (2026-12-24)
+
+**State: deployed.** Merged as `b446b9870` (PR 1397) and certified by run 51656554454. The first CI run, on `c1acb1999`, failed on two test-isolation causes, no product
+defect; `b9c302116` corrected them. The owner confirmed that all 43 installed shops are test or development shops, and authorized the deployment.
+
+| Step | Evidence |
+|---|---|
+| Snapshot before deployment | `vs_QaDyDLLXN34cmxgVjAQRn80`, complete, created 20:20:19 UTC, kept 5 days |
+| Deployment | Run 51660573544, 20:20:54 to 20:33:42 UTC; both Machines run `b446b9870`; health 200 |
+| Migrations | 0285 to 0292 applied; 291 migrations and 291 checksums |
+| AMD-1 (GH-1387), order #1001 | Receipt 545 recovered by itself at 20:48:12 UTC, on its first attempt under Release B; alert cleared; line, total and stock unchanged |
+| Shopify webhooks, shop 62 | All 13 required shop topics registered once, with the correct address (read-only provider list) |
+
+**Outstanding:** D4 monitoring, started at deployment. The GH-1024 fulfilment acceptance on #1001 has since passed (next section). #1011 stays preserved.
+
+## Release B: GH-1024 fulfilment acceptance (2026-12-24)
+
+**Result: PASS.** Shop 62, order #1001, on `b446b9870`. The owner fulfilled both units in Shopify; the agent only read (application role, read-only transactions, and
+Shopify queries). The expected result was fixed from the D6 rule before the fulfilment. No customer or address field was read.
+
+| Check | Before (21:03 UTC) | After (21:05 UTC) |
+|---|---|---|
+| Shopify order | Unfulfilled, assigned to the mapped location | One fulfilment, `success`, 21:04:51 UTC, from the mapped location |
+| Webhooks | None waiting | `orders/fulfilled` (550), `fulfillments/create` (551), `orders/updated` (552): received within a second, all processed, no error |
+| LaSyncro order | `pending`, 0 of 2 units fulfilled | `fulfilled`, 2 of 2; one fulfilment row, linked to its line |
+| LaSyncro stock, `PICK-04` | 5 on hand, 5 available | 3 on hand, 3 available |
+| Stock movements | No deduction | One `fulfillment_removal` of 2 |
+| Shopify stock | 5 on hand, 2 committed, 3 available | 3 on hand, 0 committed, 3 available |
+| Reviews, write-backs, waiting events | 0 | 0 |
+
+**No duplicate deduction.** Both fulfilment topics became an internal event for the same fulfilment (1336 and 1337), and only one deduction was written.
+The incomplete-address constraint became inactive when the order was fulfilled.
+
+**Finding: unit records.** The bin still holds 5 `stowed` unit records against a stock of 3. They are internal records from the opening count. No label was ever printed or
+issued for them. **Corrected the same day:** this entry first called them "labelled units". No code retires unit records when an order is fulfilled directly in Shopify, and
+D6 covered bin stock only. Predicted before the test and not a D6 failure.
+
+**Disposition: pre-launch blocker, owned by GH-1391** (audit from deployed source and live data; the refused pick was not run). Pick refuses a product at a bin whose
+records exceed its stock, so other orders for it cannot be picked there. The previous production version had the same check, so Release B did not cause it.
+
+**Closure eligibility (agent assessment; nothing was closed or posted):**
+
+| Issue | Eligible | Remaining |
+|---|---|---|
+| GH-1024 | Not yet | Both required acceptances passed. The missing-create recovery weakness needs its own disposition first (owner decision, 2026-12-23) |
+| GH-1387 | Not yet | Live recovery, update and fulfilment passed on a line stored with a numeric ID. Open: repair or waiver of the stored rows, #1011 last, then acceptance on a new order |
+
+## Release C: smartphone entry (GH-1392, 2026-12-24)
+
+**Owner decision.** Production is a controlled pre-launch environment with no external merchants, so finished smartphone workflows must be reachable for production
+acceptance. This corrects the Release B decision to keep entry closed. Independent smartphone review, production build verification, certification and deployment are
+consolidated into Release C; there is no separate PR or deployment.
+
+**Changed.** `phoneWorkflows.ts` registers Pick and Count. That shows **Use phone** and **Continue on phone** on the computer, and Scan Info is reached through an all-work
+session. No server, permission, database or migration change. The gate decides what is shown; the server still checks every request.
+
+**Contracts.** The three checks that the registry is empty now require exactly Pick and Count, and that each is the finished screen. The checks that an empty registry
+shows nothing and asks nothing are unchanged.
+
+**Evidence** (`SAME_SESSION_VERIFY`, local, uncommitted):
+
+| Check | Result |
+|---|---|
+| RED | The 3 updated checks failed before the change; the other 69 tests in those files passed |
+| All 57 frontend suites that depend on the registry | First run: 54 passed, 3 suites (8 tests) failed. After the test corrections those 3 pass, 93 of 93. The other 54 were not rerun: only the 3 failing test files changed after that run |
+| Control, registry empty | The 2 failing warehouse suites passed 53 of 53, so the change exposed the failures |
+| `TSC_ERROR_COUNT` | web 19 (baseline). `TARGET_ERROR_COUNT` 0 |
+
+**First failure, kept.** The visibility audit named three affected test files; there were six. Two warehouse suites replace `@lasyncro/wms` with a hand-written stand-in that
+lacked `ExecutionDeviceAction` and `ReceiveFooterButton`, so an opened Pick or Count crashed in the test. The real package exports both; the stand-ins now use the real ones.
+One phone check for "a screen that is not built" relied on the empty default and now passes an empty registry itself. No assertion in these three files was changed.
+
+**It opens for every shop.** There is no switch per shop. Real-phone acceptance (iPhone with Safari, Android with Chrome) must pass before the first external merchant.
+
+**Outstanding in Release C:**
+
+1. Independent review of the smartphone work. The Release B review did not read the phone screens in full.
+2. Production build verification, with the real entry points as owner and operator.
+3. Certification and deployment, each with the owner's authorization.
+
+After deployment: physical smartphone acceptance, with new test orders, never #1001 or #1011. The roadmap still places it in Release D; the owner has not moved it.
+Help (`troubleshoot-barcode-scanning.mdx`) says not to expect camera scanning in Pick. Correct it once that acceptance passes; merging publishes Help.
+
+Findings F1 and F2 stay deferred. Receive, Stow and Pack on the phone are not built.
+
+## Release C: MAP-01 warehouse map (2026-12-24)
+
+**Status.** Implemented on `feat/release-c`, uncommitted. **Independently certified locally and frozen by the owner (2026-12-25)**; see "MAP-01 freeze" at the end of this section. The owner's
+visual acceptance is complete (2026-12-25). Outstanding: commit, CI, release and housekeeping. Findings R1 to R5 are below. Requirements: MAP-VISUAL-01 and V01–V10 in the [map decision contract](../../../blueprints/overview-isometric-map-decision-contract.md).
+
+**Evidence** (`SAME_SESSION_VERIFY`, local):
+
+| Check | Result |
+|---|---|
+| New map contract | RED 23 failed, 7 passed; then 30 of 30 |
+| Affected frontend suites (74) | 817 passed, 1 failed: a pinned 47 px badge width |
+| That badge assertion, replaced by behaviour (owner decision D01) | Readable, contained, compact and visible at three zoom levels; that suite and the Overview consolidation contract pass, 17 of 17 |
+| Eleven other changed test files | Same tests, names and number of assertions; locators only. Two assertions were re-anchored and none was weakened |
+| Browser, isolated data | Overview, Floor Plan, Operations, Pick, Stow, Count, phone Pick and Count, warehouse display, problem bin, Replacement Finder, order, batch and product details |
+| `TSC_ERROR_COUNT` | web 19 (baseline), shared 0 |
+
+**Production-build speed**, previous renderer → new, median ms, two alternating runs on one laptop:
+
+| Racks | Shapes | First render | Select | Pan frame | Zoom step |
+|---|---|---|---|---|---|
+| 20 | 315 → 610 | 17 → 17 | 17 → 17 | 17 → 17 | 17 → 17 |
+| 120 | 1,840 → 3,571 | 19 → 23 | 17 → 17 | 17 → 17 | 17 → 17 |
+| 500 | 7,655 → 12,888 | 73 → 91 | 20 → 28 | 16 → 17 | 29 → 66 |
+
+Zooming a 500-rack floor is the one interaction that became visibly slower. The owner accepted it for launch and deferred it (2026-12-24).
+
+**Superseded in part (owner, 2026-12-26):** where this acceptance conflicts with the release decision in [MAP-PERF-03](#map-perf-03-cause-of-the-500-rack-regression-2026-12-26), that decision applies. The entry above stays as history, and the certifications and other results in this section are unaffected.
+
+**Review, 2026-12-24** (`SAME_SESSION_VERIFY`: the implementing session reviewed its own work, so this is not the independent review the owner asked for). Source, plus the
+new and the previous renderer side by side in a browser with isolated data. Nothing found changes stock, a location, a permission or the scope of a count.
+
+| # | Finding | Origin | Effect |
+|---|---|---|---|
+| R1 | A click on the top of a selected rack that others partly hide selects its top level, if that level has its own code. When nothing hides the rack, the rack is selected | MAP-01 | Inspection opens the level's card. Count is not affected: its map has no levels |
+| R2 | On a crowded map a name moves when the pointer reaches it, so a click can miss | MAP-01 | Overview with 120 racks: 2 of 22 names did nothing; previous renderer 0 of 20. No miss at 23 locations. The structure itself still answers |
+| R3 | Location names are read a second time by a screen reader, outside their buttons | MAP-01 | 22 loose names against 5 before |
+| R4 | In the mirrored view the detail card covers the selected location | Before MAP-01 | Floor Plan. Station names are also upside down there, but no current screen shows both stations and the mirror control |
+| R5 | The Floor Plan occupancy view assumes 10 units per rack level | Before MAP-01 | It shows "85%" of a capacity nobody recorded, which V03 and W2.10 do not allow |
+
+**Transferred to MAP-05 (owner, 2026-12-24).** All predate MAP-01:
+
+1. Pick and Count do not pass a dock's direction to the map, so its bay is not drawn there. In Count, `recountSelection.ts` sets `dock_face: null`; the cause in Pick is not traced.
+2. One station is cut off at the left edge of the Overview map in its default view.
+3. Batch details list a rack level as "not mapped" and do not highlight it, although its rack is on the map.
+4. The warehouse display shows a light map inside a dark screen.
+
+MAP-02 to MAP-05 are separate packages and had not started on 2026-12-24. For MAP-02 see "Release C: MAP-02 Package 1".
+
+**MAP-01 bounded correction, 2026-12-25** (`SAME_SESSION_VERIFY`; independent review and the owner's visual acceptance are outstanding).
+
+- **R1 fixed.** The rack surface selects the rack, also under a marked top level and on a partly covered rack; the level's face still selects the level. Both projections.
+- **R2 fixed.** Hover only emphasises a name: placement no longer depends on it. A name that had no room appears on hover at its own anchor.
+- **R3 fixed.** Where a location has its own control, its drawn name, target plate and level number are hidden from screen readers. Elsewhere the text stays.
+- **R4 deferred to MAP-05.** Not changed.
+- **R5 transferred to MAP-05.** The frontend holds no verified capacity. Removing the assumption replaces the occupancy scale and legend and changes existing occupancy
+  contracts, which is more than a bounded correction. The assumption predates MAP-01 and is still in place; stock quantities are unaffected.
+- **Evidence.** New contracts: 10 failed before the fix, 40/40 pass after. Neighbouring frontend map and phone suites: 330/330. Shared typecheck passes. Chromium with
+  isolated data: no name moved and no wrong selection at four sizes (15 to 22 names); 2 loose screen-reader texts (an aisle name and the toolbar) against 22 before.
+  On a new 120-rack floor at 870x379: 84 names, none moved, no wrong selection (not the review's exact layout; a second size did not finish in time). Files: `map01-implementation-20261224/correction/` in the private artifacts.
+
+**MAP-01 hover and selection refinement, 2026-12-25** (`SAME_SESSION_VERIFY`; it changes the source certified by the independent review, so this delta needs its own
+review. The owner's visual acceptance is outstanding.)
+
+- **Changed, in the shared map only.** The hover card and dimming wait 150 ms (keyboard focus does not). A selected location dims unrelated ones; problem locations stay.
+  Empty space, the floor and Escape dismiss; dragging the floor does not. A dismissed card leaves no hover card behind.
+- **Tests.** New contracts 6 of 9 failed before, 9/9 after. Six hover steps in three existing suites now wait for the delay, assertions unchanged. One stale locator in the
+  Floor Planning accuracy suite, failing since MAP-01 and not in either earlier affected set, now finds locations by code. 1096/1096 in 94 suites; no new type errors.
+- **Browser** (map component, isolated data, both themes, a 21-location and a 120-rack floor): delay, dimming, dismissal, drag and tap behaved as above, with no movement.
+  The Overview and Floor Planning pages themselves were not checked: the harness data did not render their maps.
+- **Open.** The pinned card can cover neighbouring unrelated racks. Review findings F1 to F4 and MAP-05 items are unchanged. Files:
+  `map01-implementation-20261224/hover-selection/` in the private artifacts.
+
+**MAP-01 final visual and interaction refinement, 2026-12-25** (`SAME_SESSION_VERIFY`; independent review and the owner's visual acceptance are outstanding)
+
+- **Changed.** Structures, dock ports and arrows, name priority, search marks, level list, card placement, and a fixed-height summary line on Overview and Floor Planning.
+  Rules: map decision contract, "MAP-01 final refinement". Locations, footprints, stock facts and task authority are unchanged.
+- **Tests.** New contracts failed first: 25 of 28 map cases, then both layout cases against the previous pages. Afterwards 162 suites, 1788 tests, passed; the two layout
+  suites passed again after the last test was added. Frontend type errors 19, as before, none in the changed files.
+- **Browser** (isolated server, mocked API, made-up session, both themes). The Overview and Floor Planning pages ran hover, level selection, dismissal, multiple matches and
+  search. The map's place, size and camera were identical before and during search and inspection. Pick, Stow and Count sessions and the phone Pick flow also ran.
+  Not checked in a real signed-in session.
+- **Performance** (production build, median). 120 racks: first render 22 ms, select 17, pan 17, zoom 17. 500 racks: 89, 31, 17 and 64 ms. This equals the earlier MAP-01
+  build. Before MAP-01, 500 racks took 71, 20, 17 and 28 ms.
+
+| Review finding | Disposition |
+|---|---|
+| F1: top level hard to click | Fixed. The level list gives every level the same target |
+| F2: invisible reach area takes clicks from a nearer rack | Fixed. The reach is limited to the exact target level |
+| F3: name shown on hover can cover a problem badge | Fixed. It is drawn below problem and work labels |
+| F4: screen reader not told which level is the destination | Fixed. The destination level has a spoken description |
+| R4: mirrored card covers the selection | Fixed by the new card placement |
+
+- **Open.** MAP-02: the data cannot tell a movable problem bin from a permanent problem workstation. MAP-05: R5, and dock direction in Pick and Count. The Floor Planning page
+  runs from the module's generated `dist`. The owner authorized a targeted module build, completed 2026-12-25 11:45:29, and the running app then served the summary line.
+  Files: `map01-implementation-20261224/final-refinement/`.
+
+**MAP-01 owner acceptance corrections C1 to C10, 2026-12-25** (`SAME_SESSION_VERIFY`; the owner's signed-in acceptance and the independent review are outstanding). Rules: map
+decision contract, "MAP-01 owner acceptance corrections".
+
+| Item | Cause found | Outcome |
+|---|---|---|
+| C1 | More than one configured level made any station a rack | Purpose decides. Levels with their own code stay selectable |
+| C2 | No recorded opening and an unclear nearest wall drew nothing | Direction arrow without a port |
+| C3 | Search made all unrelated racks see-through | Muted solids; only what hides most of a result steps back |
+| C4 | Names were dropped by a spacing rule before any other position was tried | One size for all storage names, small moves first. An operational badge can still displace a name |
+| C5 | Overview accepted only shelves, never aisles, and only locations with stock or activity | Every placed location, in all four modes |
+| C6, C7 | Totals were a table row like any product; Floor Planning showed an aisle as unavailable | Totals first, separate rows, bounded card; aisle summary in the side panel |
+| C8 | Order blocks and stations were unknown to the card placement | Both are avoided |
+| C9 | No defect found | Regression cases added |
+| C10 | No material regression from this correction | See below |
+
+- **Tests.** Failed first on the previous source, then passed. A run of 162 suites had 13 failures in 4 suites, 11 of them time limits, while three test runs and a type check
+  shared the computer; the 4 suites passed alone (80 tests). After the last edits, 98 map, Overview, Floor Planning and Problem Center suites (1027 tests) passed.
+  Frontend type errors 19, as before, none in the changed files. Six older assertions said that unknown stock has no card; C5 replaces that rule and they now require "Unknown".
+- **Browser** (isolated server, mocked API, made-up session, both themes). A layout like the owner's: 4 aisles, 16 pick racks, two-level packing, corner docks. Not a signed-in check.
+- **Performance** (development build, median ms: first render, select, pan, zoom). 20 racks: 34, 17, 17, 20. 120 racks: 49, 30, 17, 34. 500 racks: 314, 76, 17, 147. The
+  previous refinement gave 44, 17, 17, 33 at 120 and 311, 67, 17, 139 at 500. A production build was not repeated; its last zoom result at 500 racks was 64 ms.
+- **Build.** Floor Planning module only, for owner acceptance.
+- **Open.** The owner's signed-in acceptance of C1 to C10; the independent review; MAP-02 and MAP-05 as listed. Files: `map01-implementation-20261224/owner-correction/`.
+
+**MAP-01 final owner refinement F01 to F06, 2026-12-25** (`SAME_SESSION_VERIFY`; the owner's signed-in acceptance and the independent review are outstanding). Rules: map decision
+contract, "MAP-01 final owner refinement".
+
+| Item | Cause found | Outcome |
+|---|---|---|
+| F01 | The arrow was dropped together with the port when a dock was recorded as "Dock opening: None", as the owner's RECEIVE-01 is | Arrow always, port only for a real opening |
+| F02 | Counts were shown nowhere on the map; the page asked for no count data | One mark per location and one shared legend, from existing count, stock and problem reads |
+| F03 | A fixed height limit forced a scrollbar while the map still had room | Complete rows up to the map's height, then a count and **View all products**; no images |
+| F04 | A selected location without work led nowhere | Existing count, Problem Center or Floor Planning route; aisle and rack products in the side panel |
+| F05 | A level and its rack were marked in nearly the same way | Ring and number for a level, corner brackets for a rack |
+| F06 | The selected tag was never kept inside the map; badges were placed before names | Tag stays inside; marks look for a place clear of names. The displaced name reported under C4 is closed |
+
+- **Tests.** New cases failed first on the previous source: 10 failed, and the state suite could not load its missing module; 2 guards passed. After the last source edit, 97 affected
+  suites (1114 tests) ran with one worker: 3 tests in 3 suites failed on presentation details that F03 and F05 replace. With those updated, the 3 suites passed (50 tests). Frontend type errors 19, as before, none in the changed files; shared and Floor Planning 0.
+- **Older assertions changed by a ratified rule.** "No opening, no arrow" (F01); an image in the card, two cases (F03); no action for a plain location, three cases (F04);
+  percentage column widths and the product row's shape (F03); and the mark of a matching level (F05). Page suites
+  also replace the new count read with a fixture.
+- **Browser** (isolated server, mocked API, made-up session, both themes; not a signed-in check). 4 aisles, 16 pick racks, racks with and without coded levels, confirmed zero, due, started
+  and reviewed counts, problems, and 6, 14 and 40 products. All 16 names stay visible at 1440 and 1680 px wide in Overview and Floor Planning, and mirrored in Floor Planning. At 1024 px
+  Overview shows 8 of 16. The camera did not move. Pick, Stow and Count rendered without errors, and the phone Pick check passed 21 of 21.
+- **Limits.** Before an opening count exists, the backend names no location, so those locations stay unmarked and only the existing setup banner states the obligation. A draft count is not
+  marked. Overview counts a rack without its own record as one unknown location; Floor Planning counts only its levels. Performance was not measured again.
+- **Build.** Floor Planning module only. Files: `map01-implementation-20261224/final-owner-refinement/`.
+
+**MAP-01 VISUAL-SEMANTICS-01, 2026-12-25** (`SAME_SESSION_VERIFY`; the owner's signed-in acceptance and the independent review are outstanding). The owner approved the prototype and
+authorized the implementation. Rules: map decision contract, "MAP-01 visual semantics".
+
+| Item | Outcome |
+|---|---|
+| VS01, VS02 | One parcel per stocked address, drawn in the structure. The floating marks are gone |
+| VS03 | Open shelf for a confirmed zero, closed shelf for no record or a record below zero |
+| VS04 | Colour only for work: three outlines that also differ in line and weight. Amber on search results removed |
+| VS05 | Legend with the work outlines of the current view; none in Layout |
+| VS06 | Stock colours, their assumed 10 units per level, count badges and status rings removed. Numbers stay in the card and the side panel; Operations keeps its quantity labels |
+| VS07 | Stock and work are two separate inputs, each per exact address. Permissions, routes and data requests are unchanged |
+| VS08 | An address is a bay with a height and a state; more levels or floors need no new symbol |
+| VS09 | Location and level buttons describe their stock and work to screen readers. Fewer than half the drawn elements |
+| VS10 | Layout passes no stock and no work to the map |
+
+- **Prototype limits closed.** Negative stock is closed and red, not open. Stock recorded on a rack with coded levels stands beside it. Work outside a search result steps back. A hidden outline
+  is raised. Blocked orders are a corner notice, not an object beside the floor. A rack that only holds coded levels is no longer counted as unknown in Overview.
+- **Found while verifying.** A location with a position inside a shelf is not drawn, so its problem would have been lost; the shelf now shows it.
+- **Tests.** RED first: 16 failed, 6 guards passed. After the last source edit the affected suites ran with one worker: 111 suites, 1266 tests, all passed. Type errors: frontend 19 as before, shared 0, Floor Planning 0.
+- **Older assertions changed by a ratified rule.** The five F02 marks and their legend, the badge and critical state of a problem location, the amber wash and pulse on results, the dashed selection
+  on inspected maps, and the stock-colour sentence in Floor Planning. Each now asserts the replacing rule.
+- **Browser** (isolated server, mocked API, made-up session; not a signed-in check). Overview and Floor Planning in both themes, and Floor Planning mirrored: same stock and parcels per address, camera
+  steady during search, Layout without stock or work, no page errors. For Pick, Stow and Count style inputs the renderer's output is identical before and after in 24 of 24 cases.
+- **Performance** (production build, median of two runs, before and after in the same session, every rack with a state). 500 racks: first render 264 to 72 ms, select 99 to 34, zoom 149 to 57, pan 17.
+  120 racks: 31 to 18, 17, 19 to 17, 17. 20 racks: 17 throughout. The earlier 500-rack baseline without states was 89, 31, 64 and 17.
+- **Limits.** In tightly packed rows the racks in front hide parcels behind them. An empty and an unknown station look the same. The unused stock-colour inputs of the shared map remain in its code, without
+  a caller. The live pages were not checked signed in.
+- **Build.** Floor Planning module only. Files: `map01-visual-semantics-20261225/implementation/`.
+
+**MAP-01 decluttering VC01–VC06, 2026-12-25** (`SAME_SESSION_VERIFY`; the owner's signed-in acceptance and the independent review are outstanding). Owner-ratified corrections to the entry above, which
+they replace where they differ. Rules: map decision contract, "Decluttering corrections".
+
+| Item | Outcome |
+|---|---|
+| VC01 | Racks are drawn as in Layout in every state. Solid panels removed; an unconfirmed shelf has thin lines |
+| VC02 | Outlines have no fill. Of a hidden outline only the upper edge is raised |
+| VC03 | PICK-01 to PICK-04 have one or three levels in the development data, none with a code. A parcel of such a multi-level rack now stands beside it, not inside |
+| VC04 | Layout removed from Overview, kept in Floor Planning. Stock, obligations and work under way each in one view; cards keep every action |
+| VC05 | Quantities under the location name; names make room for a parcel |
+| VC06 | Two of three explanations removed, legend per view, summary without zeros or repeated batches |
+
+- **Tests.** RED first: 10 failed on the new rules. After the last source edit: 111 affected suites, 1267 tests. 1266 passed; the last one compared shelf fills, which VC01 replaced, and passed after it
+  was changed to compare the hatching. Type errors: frontend 19 as before, shared 0, Floor Planning 0.
+- **Execution screens.** For Pick, Stow and Count style inputs the output of the shared map is identical to the version before VISUAL-SEMANTICS-01 in 24 of 24 cases.
+- **Browser** (isolated server, mocked API, made-up session; not a signed-in check). Overview and Floor Planning in both themes, Floor Planning also mirrored; no page errors.
+- **Performance.** Same script and layouts as the entry above, median of two runs. Open racks need more elements than closed ones, which returns part of the gain of that entry. 500 racks: first render 207 ms
+  (was 72, and 260 before VISUAL-SEMANTICS-01), select 46 (34, 100), zoom 112 (57, 142), pan 17. 120 racks: 34, 17, 24, 17. 20 racks: 17 throughout.
+- **Limits.** In tightly packed rows the racks in front still hide parcels behind them. An empty and an unknown station look the same.
+- **Build.** Floor Planning module only. Files: `map01-visual-semantics-20261225/decluttering/`.
+
+**MAP-01 visual corrections VC07–VC12, 2026-12-25** (`SAME_SESSION_VERIFY`; the owner's signed-in acceptance and the independent review are outstanding). Owner-ratified corrections to the entry above, which
+they replace where they differ. Rules: map decision contract, "Visual corrections VC07 to VC12".
+
+| Item | Outcome |
+|---|---|
+| VC07 | Every rack is named at the centre of its own top shelf, with or without stock and in both views |
+| VC08 | Stock recorded on a rack stands on top of that rack, inside its footprint and above every shelf |
+| VC09 | Three uprights and thin shelves; rear upright and all rack panels removed, also mirrored and for open bins |
+| VC10 | Selection is the ink edge of the shelf and the ink tag. Box, halo, dashed cut-away and the line to a tag in its normal place removed on inspected maps |
+| VC11 | Work fills the shelf of a coded level, or all shelves of a rack that is one address |
+| VC12 | "Stock discrepancy" in the legend and the Needs attention card, with "recorded below zero" as detail; the Stock card shows the negative quantities. The legend lists only what is on the map |
+
+- **Tests.** RED first: 12 failed on the new rules. Then 60 affected map suites, 650 tests: 648 passed; the other two still expected the old selection width and a legend without work, and passed after
+  they were changed to the new rules. 15 further suites, 171 tests, passed. 36 suites that replace the map with a stand-in were not run. Type errors: frontend 19 as before, shared 0, Floor Planning 0.
+- **Browser** (isolated server, mocked API, made-up session; not a signed-in check). The real geometry of shop 1 with made-up stock, and the earlier test layout with coded levels, on Overview and Floor
+  Planning in both themes and mirrored; no page errors.
+- **Execution screens.** Racks look different there too (VC09). Destination marks, names and camera for Pick, Stow and Count style inputs are identical to the version before VISUAL-SEMANTICS-01 in 24 of 24 cases.
+- **Performance** was not measured again.
+- **Limits.** In tight rows a name can touch the upright of the rack in front, and a parcel can cover part of a shelf behind it. An empty and an unknown station look the same.
+- **Build.** Floor Planning module only. Files: `map01-visual-semantics-20261225/vc07-vc12/`.
+
+**MAP-01 corrections VC13 and VC14, 2026-12-25** (`SAME_SESSION_VERIFY`; the owner's signed-in acceptance and the independent review are outstanding). Owner-ratified corrections to the entry above, which
+they replace where they differ. Rules: map decision contract, "Corrections VC13 and VC14".
+
+| Item | Outcome |
+|---|---|
+| VC13 | Work of a rack colours its uppermost surface only, work of a level only that level. Where both share the top surface, the more urgent one shows |
+| VC14 | One open-front picking bin per stocked address on a shelf, instead of a parcel. Stock of a rack that is one address stands in the bottom compartment, as a symbol |
+
+- **Open for the owner** (settled by the entry below)**.** Stock recorded on a rack whose levels have codes stands in the lowest compartment without a record of its own. If every level has a record, the rack gets no bin; its card and the
+  screen-reader text still state the stock.
+- **Tests.** RED first: 12 failed on the new rules. Then 60 affected map suites, 652 tests, all passed. The 15 execution suites of the entry above were not repeated, because those screens receive no stock or
+  work states. Type errors: frontend 19 as before, shared 0, Floor Planning 0.
+- **Browser** (isolated server, mocked API, made-up session; not a signed-in check). The real geometry of shop 1 (racks as one address) and the test layout with coded levels, both with made-up stock, on
+  Overview and Floor Planning in both themes, Floor Planning also mirrored; no page errors. Destination marks, names and camera for Pick, Stow and Count style inputs are identical in 24 of 24 cases.
+- **Performance** was not measured again.
+- **Limits.** The shelf above hides the rear of a bin, and in tight rows the rack in front hides more of it. An empty and an unknown station look the same.
+- **Build.** Floor Planning module only. Files: `map01-visual-semantics-20261225/vc13-vc14/`.
+
+**MAP-01 correction VC15 and the exception to VC14, 2026-12-25** (`SAME_SESSION_VERIFY`; the owner's signed-in acceptance and the independent review are outstanding). Rules: map decision contract,
+"Corrections VC13 to VC15".
+
+| Item | Outcome |
+|---|---|
+| VC15 | Names of PICK locations show on hover, keyboard focus, selection and search, and when the rack is drawn 1.5 times as wide as its name. They never cover another name. Other names unchanged |
+| VC14 exception | Stock of a rack with coded levels is a small sign on the rack frame, on none of its levels |
+
+- **Tests.** RED first: 4 failed on the new rules. Then 67 affected suites, 727 tests: 720 passed. The other 7 found a pick location by its permanent name; they now find the location itself, and passed.
+  Three checks that an unplaced location is absent were changed in the same way, because a missing name no longer proves it. Type errors: frontend 19 as before, shared 0, Floor Planning 0.
+- **Browser** (isolated server, mocked API, made-up session and stock; not a signed-in check). The enlarged layout of shop 1 (22 by 20) and the test layout with coded levels, on Overview and Floor Planning
+  in both themes, Floor Planning also mirrored; no page errors.
+- **Execution screens** keep all names, including the replacement finder, which can be inspected but guides a task.
+- **Limits.** The Overview map cannot be zoomed, so on a large floor its pick names appear only on hover, focus, selection or search. At a small scale the rack sign is only a few pixels.
+- **Build.** None needed. Files: `map01-visual-semantics-20261225/vc15/`.
+
+**MAP-01 corrections VC16 to VC18, 2026-12-25** (`SAME_SESSION_VERIFY`; the owner's signed-in acceptance and the independent review are outstanding). Rules: map decision contract, "Corrections VC13 to VC18".
+
+| Item | Outcome |
+|---|---|
+| VC16 | Work of a rack or single bin is a coloured border on the ground around it; a level with its own code keeps its shelf, a station its surface. New obligations pulse twice, then stay static; never with reduced motion |
+| VC17 | On inspection maps a name takes the nearest free space at its own location, clear of other objects, bins, marks of work and labels, or appears on pointing, focus, selection or search |
+| VC18 | The sentence about stock is gone; the legend explains stock with the symbols of the map. The count of locations without a record stays in the summary |
+
+- **Tests.** RED first: VC16 4 failed (and the suite of the new helper could not load), VC17 2, VC18 3. The first RED of VC17 was not valid, because its check counted the floor as a neighbour; it was corrected
+  and repeated with the avoidance switched off. Then 68 affected suites, 738 tests, all passed. Type errors: frontend 19 as before, shared 0; Floor Planning built.
+- **Browser** (isolated server, mocked API, made-up session and stock; not a signed-in check). The enlarged layout of shop 1 on Overview and Floor Planning in both themes, Floor Planning also mirrored; no page errors. A problem that
+  arose after loading pulsed on both screens and was static afterwards; loading was quiet. The 24 execution guidance cases and the test layout with coded levels were not repeated.
+- **Performance** (production build, before is the renderer of VC15). **Slower on large maps; resolved in VC19 below.** One run each. First render, selection and zoom: 20 racks unchanged at 17 ms; 120 racks 29 to 44, 16 to 42 and 19 to 46 ms;
+  500 racks 107 to 602, 38 to 223 and 94 to 302 ms. Panning is unchanged. Not corrected within the time limit.
+- **Limits.** A name that is asked for may lie over another object when nothing else is free. Counts and notices of work do not avoid objects. In tight rows the ground border between two racks is thin.
+- **Build.** Floor Planning module. Files: `map01-visual-semantics-20261225/vc16/`.
+
+**MAP-01 closure correction VC19, 2026-12-25** (`SAME_SESSION_VERIFY`; the owner's signed-in acceptance and the independent review are outstanding). Rules: map decision contract, "Corrections VC13 to VC19".
+
+| Item | Outcome |
+|---|---|
+| Speed | Outlines and ground borders are worked out once and used again, and a place is tested against its neighbours before all other labels. 63,000 compared places gave the same answer as before |
+| Summary row | Gone from Overview; the summary stands in the toolbar, at a fixed height |
+| First view | At 1440 by 900 the floor is 764 pixels wide instead of 638, centred, uncut, with one camera for all three views. For the owner to confirm: the stages stand along the far edges of the floor |
+
+- **Tests.** RED first: 4 failed. Then 69 affected suites, 743 tests, all passed. Type errors: frontend 19 as before, shared 0.
+- **Performance** (production build, two runs per version, before is the renderer of VC15; first render, selection, zoom). 20 racks: unchanged at 17 ms. 120 racks: 29 to 34, 16 to 16, 19 to 22 ms. 500 racks:
+  108 and 167 to 197, 38 to 41, 85 to 90 ms. Panning is unchanged. Before this correction 500 racks took 602, 223 and 302 ms.
+- **Browser** (isolated server, mocked API, made-up session and stock; not a signed-in check). Overview at three window sizes, both themes, Floor Planning also mirrored, coded levels; no page errors. Execution
+  guidance is identical in 24 of 24 cases.
+- **Limits.** The first render of 500 racks is still slower than in VC15. Quantities do not avoid objects: "6 at dock" can lie on a table beside its dock.
+- **Build.** None needed. Files: `map01-visual-semantics-20261225/vc19/`.
+
+**MAP-01 final polish VC20 and VC21, 2026-12-25** (`SAME_SESSION_VERIFY`; the owner's signed-in acceptance and the independent certification are outstanding). Rules: map decision contract, "Corrections VC13 to VC21".
+
+| Item | Outcome |
+|---|---|
+| VC20 | One Overview map. The legend shows and hides Stock recorded, Action required and In progress, in all eight combinations, with one camera and one selection |
+| VC21 | Map and Operations panel fill the window, equally high, no scrolling from 1280 by 640 to 1920 by 1080. At 1440 by 900 the floor is 818 pixels wide instead of 764 |
+| Owner refinements | No legend title, no "Stock unconfirmed" entry. Blocked orders and the Order Pool (each with a short list, by Shopify number) and location details share the lower right corner of the canvas |
+
+- **Tests.** RED first: 31 failed for VC20, 4 for VC21, 2, 3 and 1 for the refinements; the check on Shopify numbers was written together with its change and has no RED. Then 80 affected suites, 1030 tests, all passed on the final code. Type errors: frontend 19 as before, shared, floor planning and overview 0.
+- **Performance** (production build, every layer on, two runs per version on the final code, before is the renderer of VC19; first render, selection, zoom). 20 racks: 17, 17, 17 ms in both. 120 racks: 33 to 34, 17,
+  23 to 24 ms before and 36, 17 to 20, 25 to 26 ms after. 500 racks: 219 to 222, 64 to 68, 105 to 144 ms before and 220 to 234, 64 to 65, 101 to 105 ms after. Panning is unchanged. Execution guidance is identical
+  in 24 of 24 cases.
+- **Browser** (isolated server, mocked API, made-up data; not a signed-in check). Six window sizes, both themes, keyboard; no page errors.
+- **Limits.** An open card covers part of the front of the floor in low or narrow windows. "4 to stow" is a symbol only at 1280 pixels. The list and the count of blocked orders came from two requests with
+  different orders; corrected in B3 below.
+- **Files.** `map01-visual-semantics-20261225/vc20/`. `OverviewMapPerspectivePicker.tsx` is removed.
+- **Time.** 31 minutes, 16:15 to 16:46, including six additional minutes for the refinements of the Order Pool and the blocked orders that the owner asked for during the run.
+
+**MAP-01 independent certification, 2026-12-25** (`INDEPENDENT_INTEGRATED`, read-only, about 7 minutes of checks). Not eligible for freeze: blockers B1 to B3. New run: the 52 map-related suites missing from the VC20 run,
+795 of 796 tests passed; the failure is B1.
+
+**MAP-01 certification corrections B1 to B3, 2026-12-25** (`SAME_SESSION_VERIFY` by the session that reviewed, so not independent; the independent delta certification is outstanding). Rules: map decision contract, "Certification
+corrections B2 and B3".
+
+| Item | Outcome |
+|---|---|
+| B1 | The commercial access suite looked for the removed views, and so did rule W5.2 in the Overview consolidation contract suite, found during this correction. It now checks that all three layers are available and on, and that hiding one keeps the map. Denied tenants provably never ask for blocked orders |
+| B2 | The row "Received here: 0 units" is gone. Units recorded at a dock are still shown |
+| B3 | The number and the list of blocked orders are the same orders, also for the headline warning of Overview |
+
+- **Tests.** RED first: 9 failed (B1 1, B2 1, B3 7); rule W5.2 of the contract suite was RED as well. Then 19 UI suites (212 tests) and 7 contract suites (109 tests), all passed. Type errors: frontend 19, the same as before.
+  Not checked in a browser or with real data. The earlier 1030 and 795 passing tests are reused, not repeated.
+- **Time.** 16:59 to 17:04, about 5 minutes, against a target of 10 and a limit of 15.
+- **Limits.** The count of B3 repeated an order with several rows; corrected in the next entry. An exact total above the 100 rows of the request needs a count from the server. Order Flow itself requests at most 50. The Operations panel keeps its own figure from a snapshot, which includes orders
+  that only a returned parcel holds.
+- **Accepted by the owner:** the first render at 500 racks, and the Order Pool shown both beside the floor and in the corner. **Moved to MAP-02:** a distinct appearance of the Materials station, and parametric mapping.
+- **Open review findings, for the owner to dispose of:** N1 "Awaiting stow" on a rack counts goods destined for it, not goods there. N2 a failed count request leaves no notice. N3 selection and zoom at 500 racks (64 to 65 and 101 to
+  105 ms) are slower than the accepted 66 ms zoom. N4 an owner or admin sees recorded stock beside "Open count".
+
+**MAP-01 final correction of B3, 2026-12-25** (`SAME_SESSION_VERIFY`; independently verified afterwards, see the freeze below). B1 and B2 are unchanged. Rules: map decision contract, "Certification corrections B2 and B3".
+
+- **Outcome.** Blocked orders are counted and listed once each, by order_id, after the eligibility rules. A full answer of 100 rows gives a minimum such as "63+ blocked orders", or "Blocked orders: total unavailable" when it holds
+  no order to count. The shared map now shows a corner notice that has words of its own but no count; no other notice is affected.
+- **Tests.** RED first: 5 failed. Then 22 UI suites (245 tests) and 2 contract suites (14 tests), all passed. Type errors: frontend 19, the same as before; shared 0. Not checked in a browser or with real data.
+- **Time.** 17:10 to 17:12, about 2 minutes, against a target of 5 and a limit of 10.
+- **Deferred, not part of MAP-01.** `GET /api/v1/orders/constrained` joins every open decision, so an order with several matching decisions returns several rows. GH-1035 (closed 2026-07-02) fixed one cause of such decisions; the
+  safeguard it proposed for the endpoint, one row per order, is not in the code. Order Flow uses the same rows and does not remove repeats. No new issue was opened.
+
+### MAP-01 freeze (owner, 2026-12-25)
+
+**State: implementation frozen by the owner; uncommitted on `feat/release-c` at `b446b9870`; not in CI, not deployed.** It reopens only for a defect found by CI or release acceptance, or by owner decision.
+
+- **Independent certification** (`INDEPENDENT_INTEGRATED`, a read-only session that implemented none of it). First check of B1 to B3, 17:05 to 17:08: B1 and B2 passed; B3 failed, because an order with several rows was
+  counted several times. Check of the final B3 correction, 17:13 to 17:14: passed, no material blocker left. Rerun there: the commercial access and stock inspection suites, 71 of 71; the other results were reused.
+- **Not verified.** The B1 to B3 corrections in a browser, and anything with real data.
+- **Still open, not settled by the freeze.** Findings N1 to N4 above, and the repeated rows of `GET /api/v1/orders/constrained`, which have no open issue.
+- **Frozen content.** The 68 changed or new files under `apps`, `modules` and `tests`, including work of Release C outside MAP-01, and the removal of `OverviewMapPerspectivePicker.tsx`. Combined SHA-256 `2fd494e711702a36d624cb93c92b1a900aca4c1fae8378e8af140a6644120740`,
+  from this command in the worktree before the commit:
+
+```bash
+git ls-files -m -o --exclude-standard -- apps modules tests | sort -u | while read -r f; do [ -f "$f" ] && shasum -a 256 "$f"; done | shasum -a 256
+```
+
+## Release C: MAP-02 Package 1, layout integrity (2026-12-25)
+
+**State: certified by the owner on 2026-12-25**, locally, on `feat/release-c`, uncommitted, on `b446b9870`. The owner reported two independent reviews as **PASS**: Package 1, and the later correction (F2 and the final recount
+suite). Not in CI, not merged, not deployed, so not released. Packages 2 to 5 have not started.
+
+**Outcome.** A location can no longer be created, moved, resized, attached or duplicated onto another one. The server decides, under the per-shop hierarchy lock and before any write (422 `LOCATION_OVERLAP`, with the
+location codes); an overlap that already exists may stay or shrink. The editor uses free space, refuses a typed overlap at the field and lists existing overlaps. Floor settings keep unsaved changes. New default sizes; "Problem Bin" and "Materials".
+
+| Check (`SAME_SESSION_VERIFY`, local) | Result |
+|---|---|
+| Contract, RED first | 73 of 240 failed; then 240 of 240 |
+| Floor Planning and related UI suites, before the correction | 432 of 432 in 30 suites |
+| Server location suites, disposable database | 187 of 196 in 10 suites. The 9 failures are the recount suite below; the same 9 fail with the server files of `b446b9870` |
+| Floor Planning UI suites, after the correction | 350 of 350 tests in 26 suites |
+| Type errors | UI test config 6, server test config 67, both as before; none in a changed file |
+
+**Correction after the review:**
+
+| Item | Outcome |
+|---|---|
+| F1, slow Add tests | The three tests with ten Adds took 4.1 to 4.7 s of a 5 s limit; now 1.5 to 1.7 s. Same ten Adds, same assertions, same limit |
+| F2, group duplicate | The search ignored the right and bottom edge, so the server refused the copy. It now keeps every copy inside the floor, aisles included, and also finds space that is not straight or diagonal. Six new tests; RED 5 failed |
+| F3, this record | Added here. MAP-02 was missing from the ledger |
+| Recount suite, `location-lifecycle-concurrency-s4a` | The fixtures predate GH-1372 C5 and RC04-A: they counted an empty bin, left products uncounted and had no earlier count as proof. Updated; 20 of 20 pass, up from 11, each with a proven lock wait. The result now also names the held Shopify publication |
+
+- **Owner decision, 2026-12-25.** When a pick release wins against a recount, the count correction is refused with `RECOUNT_CUSTODY_ACTIVE_PICK`. The test expected it to succeed, which RC04-A had already replaced. It now checks the exact
+  refusal, unchanged stock, no correction movement, a task that stays in review, and a reservation that survives. The product is unchanged.
+- **Reviewed files.** The exact diffs and file hashes of the correction review are in `review-delta/` in the evidence folder below. The review reports themselves were not supplied to the implementing session; their result is recorded as the owner gave it.
+- **D1, carried into Package 2.** When a group is duplicated, the last search moves in steps of 0.5 m or more, plus the floor edges. It can miss a narrow gap that would fit and then say there is no free space. It never places a copy wrongly.
+- **D2, for Release C closure.** `location-lifecycle-concurrency-s4a` is not registered in CI (`scripts/ci/db-regression-targets.json`), so its 20 tests run only locally. Register it before Release C closes.
+- **MAP-01 freeze.** Its combined SHA-256 no longer matches the worktree. MAP-02 changed two of its files on purpose: `FloorPlanningModuleFT2.tsx` (two filter names) and `use-floor-planning.mdx`.
+- **Package 3, recorded.** The disabled "Saved" button in Floor settings gets a neutral grey style; today it is a faded accent color. Also: keep the compact vertical spotlight, with individual contextual guidance.
+- **MAP-PERF-02 baseline.** Measured on 2026-12-25, before Package 2; see the next section.
+- **Not verified.** The correction in a browser. The owner confirmed that the refreshed frontend shows Package 1, before the correction.
+- **Evidence** (outside the repository): `map02-package1-20261225/`, with the test results, the review diffs and the source from before MAP-02.
+
+## MAP-PERF-02: baseline before MAP-02 (2026-12-25)
+
+The Floor Planning editor as it was before MAP-02 (`b446b9870` plus the uncommitted files of that moment), measured as the [map decision contract](../../../blueprints/overview-isometric-map-decision-contract.md) requires.
+Production build, headless Chromium, 1280 x 800, Apple M2 with 8 GB, real server on a disposable database. MAP-01's layouts. Two rounds, shown as first / second; medians in ms unless stated.
+
+| Measure | 20 racks | 120 racks | 500 racks |
+|---|---|---|---|
+| Mapping from empty, seconds | 19.0 / 18.9 | 45.5 / 44.5 | 92.7 / 92.4 |
+| Actions for that | 115 | 266 | 531 |
+| Seconds beyond the fixed 100 ms per action | 7.5 / 7.4 | 18.9 / 17.9 | 39.6 / 39.3 |
+| First render | 18.4 / 18.3 | 33.2 / 33.6 | 152 / 116 |
+| Select | 19.6 / 18.9 | 19.4 / 19.4 | 20.5 / 20.4 |
+| Drag preview | 16.5 / 16.5 | 16.1 / 16.3 | 16.9 / 16.5 |
+| Drag preview, 95th percentile | 18.5 / 18.4 | 20.9 / 21.8 | 25.5 / 25.0 |
+| Group drag, resize and pan preview (slowest of the three) | 16.7 / 16.7 | 16.7 / 16.7 | 16.7 / 16.7 |
+| Zoom | 16.7 / 16.6 | 17.2 / 18.0 | 41.2 / 40.6 |
+| Zoom, 95th percentile | 20.3 / 20.0 | 27.8 / 23.1 | 87.5 / 84.8 |
+| Save one location | 34.8 / 31.3 | 45.2 / 43.8 | 77.7 / 74.1 |
+| Save one, 95th percentile | 47.2 / 47.1 | 84.0 / 74.8 | 140 / 129 |
+| Save one, until the layout is refreshed | 52.4 / 47.1 | 66.7 / 62.9 | 132 / 133 |
+| Save a group of six | 26.6 / 27.0 | 33.4 / 31.4 | 59.3 / 59.3 |
+| Duplicate a row (6, 14 or 28 racks), server call | 65.8 / 85.2 | 164 / 134 | 225 / 216 |
+| Memory after mapping, MB (5.8 to 5.9 at the start) | 9.2 / 9.2 | 10.2 / 10.1 | 11.5 / 11.4 |
+| Memory after 40 edits on a full floor, MB | 8.8 / 8.8 | 9.2 / 9.2 | 10.1 / 10.1 |
+| The same floor before the edits, MB | 5.9 / 5.9 | 6.3 / 6.3 | 7.0 / 7.0 |
+
+- **Correctness.** In all twelve runs the saved layout was right: every rack present once, no overlap, no failed request. The mapped floors match the target exactly.
+- **Where the time goes.** Most of the mapping time is the first row: five fields per rack, each saved on its own. The rows after it are duplicated and dragged.
+- **What grows with size.** First render, zoom and saving. Select, drag, resize and pan stay at about one screen frame (16.7 ms), which is also the smallest time this method can show.
+- **Limits.** Scripted input, not how long a person takes. The route is the quickest one found, not proven to be the shortest. In single-rack drags at 120 and 500 racks, some steps changed nothing because the editor snaps to neighbours; they are left out (52 to 62 of 96
+  remain). The second 500-rack mapping ran on a restarted server with the same build and data, because the first attempt was cut off by an early clean-up.
+- **For the final comparison.** Measure this version again next to the finished MAP-02, alternating, in one session. Script, raw samples, environment and steps: `map02-perf-baseline-20261225/` (outside the repository).
+
+## MAP-PERF-02: comparison with the finished MAP-02 (2026-12-26)
+
+**State: measured. The regression at 500 racks is corrected and the rest accepted by the owner on 2026-12-27, see [MAP-PERF-03: independent review](#map-perf-03-independent-review-and-live-acceptance-2026-12-27).** Both versions side by side as the contract requires: 24 page runs, two rounds, the order reversed in the second. Production builds, headless Chromium, 1280 x 800, AC power, disposable database. Before is the archived bundle byte for byte; after is the certified source. Rounds shown as first / second; medians in ms unless stated.
+
+| Measure | Racks | Before MAP-02 | Final MAP-02 | Change |
+|---|---|---|---|---|
+| Mapping from empty, seconds | 20 | 19.1 / 19.1 | 7.0 / 6.9 | -64% |
+| | 120 | 44.6 / 44.9 | 9.6 / 9.4 | -79% |
+| | 500 | 94.4 / 98.2 | 28.1 / 27.3 | -71% |
+| Actions for that | 20, 120, 500 | 115, 266, 531 | 42, 54, 104 | -63%, -80%, -80% |
+| First render | 20 | 18.4 / 18.3 | 18.8 / 20.7 | +8% |
+| | 120 | 33.3 / 34.6 | 55.5 / 55.1 | +63% |
+| | 500 | 116 / 116 | 340 / 343 | +195% |
+| Select | 120 | 19.6 / 20.3 | 22.6 / 22.2 | +12% |
+| | 500 | 20.4 / 21.4 | 72.3 / 72.4 | +246% |
+| Drag preview | 120 | 16.0 / 16.1 | 17.7 / 17.1 | +8% |
+| | 500 | 16.2 / 16.3 | 72.7 / 71.6 | +344% |
+| Group drag preview | 120 | 16.7 / 16.7 | 19.6 / 19.6 | +17% |
+| | 500 | 18.2 / 17.4 | 82.7 / 83.7 | +367% |
+| Resize preview | 500 | 16.7 / 16.8 | 72.1 / 71.3 | +328% |
+| Pan | 500 | 16.6 / 16.7 | 79.6 / 80.0 | +379% |
+| Zoom | 120 | 15.3 / 16.6 | 18.9 / 19.9 | +22% |
+| | 500 | 44.2 / 40.8 | 154 / 151 | +259% |
+| Save one location | 120 | 43.9 / 41.7 | 57.2 / 55.1 | +31% |
+| | 500 | 72.8 / 72.4 | 259 / 250 | +251% |
+| Save a group of six | 120 | 33.2 / 32.8 | 55.2 / 57.0 | +70% |
+| | 500 | 67.8 / 63.3 | 251 / 248 | +281% |
+| Memory after mapping, MB | 20, 120, 500 | 9.2, 10.1, 11.5 | 10.1, 11.2, 16.6 | +10%, +10%, +44% |
+| Elements drawn | 20, 120, 500 | 90, 490, 1510 | 271, 1571, 6260 | 3 to 4 times |
+
+- **Better.** Mapping a floor takes about a third of the scripted time or less, with 63 to 80% fewer actions and 76 to 93% fewer save requests.
+- **Same.** At 20 racks, select, drag, resize, pan, zoom and saving one location are unchanged.
+- **Worse.** At 120 racks first render and saving are slower; movement stays near one screen frame. At 500 racks every interaction is three to five times slower: about 70 to 85 ms instead of 17 to 20, so movement is no longer smooth. Both rounds agree.
+- **Correctness.** All 24 runs are right. Both versions end the mapping with exactly the target layout at every size; no overlap, lost location or failed request.
+- **Cause, not proven here.** The final plan draws three to four times as many elements, which fits the pattern. Nothing was profiled or optimized. The cause was found later the same day; see MAP-PERF-03 below.
+- **Method changes, the same for both versions.** The group drag ends 1.4 m away instead of 0.6 m, because the final editor snaps to neighbours within 6 screen pixels and could return a short drag to its start. A drag step without a change is given up after 12 frames, and each page has a time limit. These explain the 500-rack run that did not finish earlier that day: it was slow, not stuck.
+- **Limits.** Scripted input, not how long a person takes. The final mapping route is the quickest found, not proven to be the shortest. One Escape is needed to pick a rack out of a group selection. Both servers ran in one container on one database with separate shops. The swap was nearly full in both versions' runs; the version before MAP-02 still reproduced its archived times.
+- **Evidence** (outside the repository): `map02-perf-comparison-20261226/`, with all samples, the full table with 95th percentiles, scripts, builds and environment.
+
+## MAP-PERF-03: cause of the 500-rack regression (2026-12-26)
+
+**State: cause proven. Corrected on 2026-12-27, before MAP-05: see [MAP-PERF-03: correction](#map-perf-03-correction-and-verification-2026-12-27).** This section is the audit as it was; nothing was implemented in it. Read-only audit (`SAME_SESSION_VERIFY`), short CPU profiles of the same page against a stub server that answers in 5 ms. The stub reproduces the MAP-PERF-02 times within a few milliseconds. The archived MAP-02 source matched the worktree. No live runtime, database or full benchmark was used.
+
+**Owner decision (2026-12-26):** The measured 500-rack responsiveness regression is not accepted for Release C production certification. Corrective implementation is deferred until MAP-05 is complete, followed by final performance verification.
+
+**Superseded (owner, 2026-12-27):** the hold in the next paragraph is lifted, see [MAP-PERF-03: independent review](#map-perf-03-independent-review-and-live-acceptance-2026-12-27).
+
+**Effect (owner, 2026-12-26):** the regression blocks Release C production certification until it is corrected and verified. This supersedes the 2026-12-24 acceptance of slower 500-rack zooming for launch where the two conflict. MAP-02 local certification remains valid, and no unrelated certification is invalidated.
+
+**Result.** The time is spent in the browser, in the 2D editor, not in the server. The slower PATCH in MAP-PERF-02 (37 to about 133 ms) is timed inside the page: with the 5 ms stub it still reads 135 to 142 ms, because the reply waits for a busy page.
+
+| Rank | Cause | Evidence at 500 racks | Deferred correction (proposal) |
+|---|---|---|---|
+| 1 | New in MAP-02: `planNames()` in `PlanShapes.tsx` compares every possible name position with every rack and name, on every render, also while panning | 58 to 74% of script time in select, drag, save, zoom and pan | Look up only nearby racks and names through a grid index. Same output on 400 random layouts, 19,282 names |
+| 2 | Older: the inline ref on the "pick" palette item (`CanvasEditor.tsx`) sets state on every commit, so every change renders the editor twice | With a stable ref, renders per step fall from 2.2 to 1.1 (pan), 2.0 to 1.0 (zoom), 5.1 to 2.7 (drag), 13 to 8 (save) | A stable ref callback that reports only a changed element |
+| 3 | Older: `formatLocationAddress()` builds its index again for every location (`FloorPlanningModuleFT2.tsx`, `floorPlanningStockPulses.ts`) | About 55 ms of script per save | Build the index once and pass it in |
+| 4 | New in MAP-02: 6,260 SVG elements instead of 1,510, and unchanged shapes are rebuilt | Main remaining cost of zoom and first render | Memoize `PlanShape`; draw the beams and posts of a rack as two paths (4,262 elements). Needs a visual check |
+
+Expected effect, stub, median ms, one run each:
+
+| Measure | Before MAP-02 | Now | 1 alone | 2 alone | 1 to 4 |
+|---|---|---|---|---|---|
+| Pan | 17 | 84 | 39 | 49 | 26 |
+| Drag | 16 | 66 | 38 | 44 | 25 |
+| Select | 20 (MAP-PERF-02) | 72 | 46 | 71 | 41 |
+| Save one | 76 | 263 | 150 | 145 | 62 |
+| Zoom | 47 | 148 | 109 | 125 | 93 |
+| First render | 120 | 347 | 298 | 314 | 209 |
+
+- **Not solved by these.** Zoom and first render stay about twice as slow as before MAP-02; that needs fewer elements per rack.
+- **Limits.** 5 to 20 samples per measure, one for drag before MAP-02. Corrections 1 to 3 without 4 were not measured together. Group drag, resize, copy and 120 racks were not profiled. Pointing at racks also renders the whole editor (read in the code, not measured).
+- **When taken up.** Recommended: 1 to 3 first, because the drawn plan stays the same; 4 with a visual check; then only the 500-rack part of MAP-PERF-02.
+- **Evidence** (outside the repository): `map-perf-03-audit-20261226/`, with logs, scripts, experimental patches, bundles, source, checksums and a README. Raw profile files were not saved during the audit; the logs keep their summaries.
+
+## MAP-02 local certification (2026-12-26)
+
+**Owner decision:** browser acceptance of Package 5 is complete. Package 5 and MAP-02 as a whole are certified locally. This reuses the recorded evidence of Packages 1 to 5; nothing was run again. Runtime freshness was PASS on 2026-12-26 at 11:19 for the same source as the final corrections, fingerprint `36955c51f45fb5b5bedc4d29a1d34c2cc7d9bc15ae31844cbb54354d878a6ec9`.
+
+**Outstanding:** the integrated Release C CI. The 500-rack regression no longer blocks Release C production certification (owner, 2026-12-27), see [MAP-PERF-03: independent review](#map-perf-03-independent-review-and-live-acceptance-2026-12-27).
+
+## Release C: MAP-02 Package 2, Multiply, RED (2026-12-25)
+
+**State:** regression tests written and run before the implementation; see the GREEN section below. HIGH risk. Local evidence only (`SAME_SESSION_VERIFY`), not in CI.
+
+| Layer | New tests failing | New tests passing | Existing tests |
+|---|---|---|---|
+| Server, real PostgreSQL (`bulk-zone-actions`, `root-dimension-containment`) | 20 | 0 | 72 of 72 pass |
+| Editor (`CanvasEditor.multiply-map02`) | 32 | 1 (the file's own measuring check) | 350 of 350 pass |
+
+- **Missing today:** several copies in one request, rows, columns, gaps, preview, limit of 100, conflict marking, guidance for narrow gaps.
+- **Wrong today:** copies fill number gaps instead of continuing above the highest number; station copies keep levels (11.9); a single Duplicate loses parent, direction, dock direction and inactive state; a group Duplicate misses narrow free gaps (D1).
+- **Limit of this evidence:** most new tests stop at the first missing field or at the refused request, so their later assertions have not run yet.
+- **Then open for the owner, decided the same day:** see the GREEN section.
+
+## Release C: MAP-02 Package 2, Multiply, GREEN (2026-12-25)
+
+**State:** implemented and verified locally by the implementing session (`SAME_SESSION_VERIFY`), uncommitted, on `b446b9870`. **Certified, with the independent HIGH-risk review complete, as reported by the owner on 2026-12-25** (see "Package 2 closure" below). Not in CI, not deployed.
+
+**Outcome.** Every Duplicate opens one panel beside the plan: rows, columns, two gaps, and a live preview. The preview and the request come from the same calculation. The server creates up to 100 new locations in one transaction, or none.
+
+| Check | Result |
+|---|---|
+| The 52 RED tests | All pass, assertions unchanged |
+| Server suites, disposable PostgreSQL | 133 of 133 in 4 suites, 1 of them new |
+| Floor Planning editor suites | 386 of 386 in 27 suites, 3 of them new |
+| Neighbours: shared map, Ops Console, contract tests | 122 of 122 in 6 suites |
+| D1 search against trying every position (scratch check, 1,500 random layouts) | No difference; at most about 0.1 s for 100 copies among 500 racks |
+| Type errors in changed files | None new |
+
+- **Owner decisions applied:** rows x columns counts only new copies; the narrow-gap note appears above 0 and below 1 m, never at 0 (back to back).
+- **Agent choices, for review:** the panel starts with 1 m between rows and 0 between columns. A single copy with its own name now uses the duplicate route, through a new optional field `location_code`, because the create route cannot keep an inactive state.
+- **Known limits.** Add still fills number gaps; only copies continue above the highest number. Selections of more than 100 can no longer be duplicated at once.
+- **Not verified:** a signed-in browser with the real server, and the MAP-PERF-02 comparison, which belongs to the finished MAP-02. The panel was checked in a browser on a local page without a server.
+- **Evidence** (outside the repository): `map02-package2-green-20261225/`.
+
+**Correction, same day: copied racks follow their copied aisle.** A same-session review found that racks copied together with their aisle stayed under the original aisle, so their address named the wrong aisle. A parent that is copied too is now replaced by its copy in the same group; any other parent is kept.
+
+| Check | Result |
+|---|---|
+| New tests before the fix | 4 failed (one copy, several copies, mixed group, two requests at once); 3 passed and protect existing behaviour (rack on its own, rollback, two requests for one place) |
+| After the fix: `bulk-zone-actions`, `location-identity-1305`, `phone-pick-1392` | 64 of 64 pass, disposable PostgreSQL |
+| Two Multiply requests at once, both proven to wait for the same lock | Unique, unbroken numbers; for the same place, one succeeds and the other creates nothing |
+| D1 output, now saved | 1,500 layouts, 0 differences; at most 67 ms for 100 copies among 500 racks |
+
+Evidence: `map02-package2-correction-20261225/`.
+
+**Package 2 closure (owner, 2026-12-25).** The owner reported Package 2 as certified, its independent review as complete, and the containment verification as **57 of 57**. The review report and the containment log were not supplied to the
+recording session, so both are recorded as the owner gave them. Three findings move to Package 3: guidance for an inactive parent, refusals in plain words, and the right parent on new copies before the layout is read again.
+
+## Release C: acceptance environment refresh and RUNTIME-FRESHNESS-01 (2026-12-25)
+
+**State:** the local acceptance environment runs the Release C worktree (`b446b9870` plus uncommitted work); the rule and its check are implemented and verified locally (`SAME_SESSION_VERIFY`), uncommitted. No production operation; GH-1396 untouched.
+
+**Cause.** The owner's live Multiply failed with "offset.x and offset.y must be finite numbers". The backend was a build of 2026-12-20, before Package 2, on a database at migration 0280. No product defect, and the refused request created nothing.
+
+| Refresh | Result |
+|---|---|
+| Backup before migration | Restored into a temporary database; all 207 tables identical. Kept as `pre-0281-20261225-224316.dump`, SHA-256 `bb7ab68b…baddb8` |
+| Migrations 0281 to 0292 | Applied by the canonical runner: 291 migrations, 291 checksums, RLS release gate passed, no row count changed in existing tables |
+| Multiply, signed in, real server and database | 4 rows, 1 column, gaps 1 m and 0 m from `PROBLEM-01`: 201, exactly 4 locations in one transaction at the previewed places, still there after a reload. Closes "a signed-in browser with the real server" under Package 2 for this case |
+| **Correction** | That refresh rebuilt only the backend. `packages/backend-core` was still a build of 2026-12-24 10:35, without two phone routes added later that day. The new check found it. Rebuilt and restarted at 21:56 UTC. The Multiply result stands: that package's only difference was the phone route list |
+
+**RUNTIME-FRESHNESS-01.** Owner-ratified; the rule is in `engineering_workflow.md`, the commands in `local-development-runtime.md`. The check compiles each source in memory and compares it with the build, so it does not rely on timestamps or on who built it.
+
+| Evidence | Result |
+|---|---|
+| RED, against what the launcher checked before (right process, healthy) | 13 of 14 fail |
+| GREEN | 14 of 14: stale source, new untracked file, stale shared build, stale process, migration and checksum mismatch, wrong target, unhealthy runtime, valid environment |
+| Real environment, stale `backend-core` | `start local` refused; nothing was started |
+| Real environment, after the printed fix | PASS: 808 backend and 308 shared files, 291 migrations |
+
+The launcher itself is outside the repository; its previous versions and the logs are in `~/.lasyncro/l2-acceptance/evidence/runtime-freshness-01-20261225/`.
+
+**Evidence that stands.** Release B certification, its production acceptance (GH-1024, AMD-1), the phone checks on a disposable database, and all automated Release C results did not use this runtime. Purely visual acceptance also stands.
+
+**Live checks to repeat,** only where they were done on this environment before the refresh: Shopify sign-in; Package 1 move, resize and floor-size refusals; Package 2 single named copy, group, aisle with racks, inactive location and the limit of 100; Package 3 refusal wording and dismissed guidance after a reload; Package 4 saving from the inspector. The owner's signed-in check of MAP-01 was already open.
+
+**Test shop 4** (disposable, from the Multiply check) stays for repeat checks. It has no trial date, and email, push and the daily summary are off. No tenant removal mechanism exists, so it was not deleted.
+
+**Open, owner decision.** Shop 1's trial ends on 2026-12-30: from 2026-12-27 the refreshed backend may send its founder a real reminder email, and at the end the shop drops to Starter, which closes layout editing during acceptance. Nothing has been sent.
+
+## Release C: MAP-02 Package 5, final UX corrections (2026-12-26)
+
+**State:** **certified locally by the owner on 2026-12-26 with the whole of Package 5** (see "MAP-02 local certification"). Not in CI. Local evidence only (`SAME_SESSION_VERIFY`). No server, schema or dependency change. Rules 13.1 to 13.12 in the map decision contract.
+
+**Causes.** A refusal stayed until the next successful action or Escape. Names had one fixed size of 11 px, too wide for four racks side by side.
+
+| Check | Result |
+|---|---|
+| New suite `CanvasEditor.finalUx-map02` on the previous source | 20 of its 21 cases fail; the 21st protects lasting warnings |
+| The same suite, with `premium-map02` and `workspace-map02`, final source | 119 of 119 |
+| The other 31 floor-planning suites, final source | 504 of 504; with the 119 above 623 of 623 |
+| `TSC_ERROR_COUNT` | web 19 (baseline, none in floor-planning); floor-planning builds with 0; the new test file 0. All on the final source |
+| Runtime freshness | PASS, fingerprint `36955c51f45fb5b5bedc4d29a1d34c2cc7d9bc15ae31844cbb54354d878a6ec9` |
+
+One case of `workspace-map02` went over its 5 s limit in an earlier long run, before the last source change, and passed in the one rerun, on the final source. Shared map, Overview and console suites were not rerun: only two Floor Planning editor files changed.
+
+**Seen in the browser** (disposable shop, 1440x900). The reported message (Align top on four Problem Bins) left after about 8 s; dismissing it kept the selection and gave focus to the plan. In the fitted view all 32 names show without a collision, the racks of each aisle on one line; also at four steps closer. The live check found names scattered around the aisles in the first version; a failing test was added and the choice of size corrected. One rack was turned, named correctly in the dark theme, and turned back; 33 of 33 objects match after a reload.
+
+**Limits.** Further out than the fitted view, 28 and then 24 of 32 names show, and horizontal and vertical names mix. Pausing on hover and focus is proven by tests only. A whole turned aisle is proven by tests only.
+
+**One new test narrowed.** The one-line case first also asked for every name on canvases of 640 px and lower, where there is no free floor for them. It now covers 680 px and higher; collisions stay covered at every zoom.
+
+## Release C: MAP-02 Package 5, alignment correction (2026-12-26)
+
+**State:** **certified locally by the owner on 2026-12-26 with the whole of Package 5** (see "MAP-02 local certification"). Not in CI. Local evidence only (`SAME_SESSION_VERIFY`). No server or schema change. Rules 03.4a to 03.4f in the map decision contract.
+
+**Cause.** Align sent every selected location to one outer edge. In two rows and two columns that puts locations on each other, so it was always refused.
+
+| Check | Result |
+|---|---|
+| New suite `CanvasEditor.smartAlign-map02`, before the correction | 23 failing, 2 passing |
+| The same suite after it | 25 of 25 |
+| All floor-planning suites, final source | 602 of 602, in two runs (83 and 519) |
+| `TSC_ERROR_COUNT` | web 19 (baseline, unchanged); floor-planning builds with 0; the new test file 0 |
+| Runtime freshness | PASS, fingerprint `9a9a5ebef390282cafc88026c522ef3896f4ca7014384cb5d24a3fbf8b96859e` |
+
+Shared map, Overview and console suites were not rerun: only three Floor Planning editor files changed.
+
+**Seen in the browser** (disposable shop). Four Pack stations aligned left and stayed two by two. Four Problem Bins aligned left and were spaced equally; Align top was refused with its reason. Four aisles with sixteen locations selected together were refused with a reason, because no location there is linked to an aisle; aligning the aisles and then the locations worked. Refused actions changed nothing. Results were the same after a reload, and the layout was then restored: 33 of 33 objects match.
+
+**Limits.** Linked aisle groups were verified in tests only: the disposable shop has none, and the editor was found to have no control that links an existing location to an aisle. Selection and restoring used simulated events.
+
+**One test corrected.** The first version of the "three by two" case placed its middle pieces too far apart to be one column under rule 03.4b; the pieces were moved closer, the expected result is the same.
+
+## Release C: MAP-02 Package 5, implementation (2026-12-26)
+
+**State:** **certified locally by the owner on 2026-12-26 with the whole of Package 5** (see "MAP-02 local certification"). Implemented in two 30 minute windows. Not in CI. Local evidence only (`SAME_SESSION_VERIFY`). MEDIUM risk. No server or schema change.
+
+| Check on the final source | Result |
+|---|---|
+| The two RED suites (60 failing, 17 passing before) | all pass |
+| Added cases, run against the previous source in a scratch copy | 14 of 15 fail there; the 15th protects behaviour of today |
+| Floor-planning suites | 32 suites, 577 of 577 |
+| Shared map suites | 21 suites, 231 of 231 |
+| Overview suites | 33 suites, 359 of 359 |
+| Console map and warehouse focus suites | 7 suites, 231 of 231 |
+| `TSC_ERROR_COUNT` | web 19 (baseline, unchanged); shared 0; floor-planning builds with 0 |
+| Types of the seven new or changed test files | 9 errors, all `Cannot find name 'global'` in two older files, on lines this package did not touch |
+| Runtime freshness | PASS, fingerprint `5de5d4d17cd7c937b93f7767d124b6bc64d57cc3438383297f8d4d789a79566a` |
+
+**Seen in the browser** (disposable shop, 1440x900):
+
+- Saved and still there after a reload: a keyboard move, a rotation, align left, a vertical distribution and a drag. The distribution left three equal gaps of 1.65 m between bins of different depth. With a 1 m grid, the dragged table took the edge of its neighbour at 13.7 m.
+- The original layout was restored after each round; all 33 objects match after a reload.
+- Grid lines and spacing change separately. Ctrl or Cmd with the wheel zooms at the pointer; Reset returns.
+- The first isometric view uses 92% of the limiting dimension, whole. Dragging it does nothing; steps are 1.25x; zooming out and Reset return to the exact first view.
+- Overview has no zoom controls and does not move when dragged or scrolled. Its framing code path is unchanged by this package.
+- The 2D editor, the isometric view and Overview were seen in light and dark.
+- Focus returns to the object after Cancel in the delete dialog; this was broken live and corrected.
+
+**Existing tests changed.** `CanvasEditor.marqueeSelection` and `CanvasEditor.warehouseRoot` asserted behaviour that ratified rule 01.5 replaces. Two shared map suites look for the zoom button as a `button`, not a `div`.
+
+**Limits.** The wheel, isometric and Overview checks used simulated events. No touch device or second browser was tried.
+
+**Outstanding:** the integrated Release C CI.
+
+## Release C: MAP-02 Package 5, precision, input and map navigation, RED (2026-12-25)
+
+**State:** audited, contract recorded, regression tests written and run; nothing implemented. MEDIUM risk. Local evidence only (`SAME_SESSION_VERIFY`), not in CI. The contract is in the map decision contract, "MAP-02 Package 5". The owner accepted Packages 1 to 4 locally on 2026-12-25; the integrated Release C CI is outstanding.
+
+| New suite | Failing | Passing |
+|---|---|---|
+| `CanvasEditor.precision-map02` | 42 | 2 |
+| `FloorPlanningModuleFT2.navigation-map02` | 18 | 15 |
+
+The 17 passes protect behaviour of today and prove no gap: one line per metre, no shortcut inside a field, a whole and centred first view, exact dragging, the closest zoom, Reset, and a still camera on selection. Type errors in the two files: 0.
+
+| Missing or wrong today | Rules |
+|---|---|
+| No grid or snapping settings; one fixed step of 0.1 m | 03.2, 03.3 |
+| No align, distribute or rotate | 03.4 to 03.6 |
+| No arrow keys, Delete, Escape during a drag, or Ctrl/Cmd+D; Enter does not lead to the inspector; dragging on empty floor selects nothing; Ctrl/Cmd+wheel moves instead of zooming | 01.1, 01.2, 01.4 to 01.6, 01.8, 01.11 |
+| Zoom and Reset cannot be reached by keyboard, in the editor and on the map | 01.7, N4 |
+| The first view fills 68% of the canvas; the Overview map asks for 94% | N1 |
+| The floor can be dragged away until 80 px of it are left | N2 |
+| **Defect:** on a floor of 80 by 12 m or 120 by 80 m, zooming in and out again does not lead back to the first view, because the smallest zoom is fixed at 30%. Only Reset does. On 120 by 80 m the first step jumps 2.3 times closer | N3 |
+
+- **Certified rule kept.** The older viewport suite expects 68% for the shared map. The new tests mount Floor Planning, so only that map needs its own value and no older test has to change.
+- **Limits.** 26 of the 42 editor failures stop at a control that does not exist yet (12 settings, 8 align and distribute, 5 rotate, 1 arrow-key spacing), so their later assertions have not run. 01.10 is covered by the Multiply suite; 01.12 and 01.13 have no new test. The stronger metre line, visible focus, target sizes and feel need a browser.
+- **Not rerun:** existing suites, because no production file changed. No live acceptance, so no runtime check was needed.
+- **Open, for the owner:** the limits N1 to N3, and whether Overview stays a fixed view (N5).
+- **Evidence** (outside the repository): `map02-package5-red-20261225/`.
+
+## Release C: MAP-02 Package 4, final corrections C1 to C6, GREEN (2026-12-25)
+
+**State: certified locally by the owner on 2026-12-25, together with the section below.** MEDIUM risk. Local evidence only (`SAME_SESSION_VERIFY`), uncommitted. CI is still required, as part of the integrated Release C gate. The contract is in the map decision contract, "Final corrections C1 to C6". Where this section and the next differ, this one applies.
+
+- **C1:** names of every type in the 2D plan by default. An aisle is named above its group, a rack inside its shape, a small location beside it. No name covers another name or location; the selection chooses first. The isometric naming rule is unchanged.
+- **C2:** Materials is a shelving unit with rolls and flat cartons in the 2D plan and on every isometric map. Saved size and position are unchanged.
+- **C3:** no shelf controls on Pack, Receive, Ship, Returns, Problem Bin and aisles; a station with tracked shelves keeps them. Quarantine and Materials keep the controls.
+- **C4 and C5:** four equal neutral actions, "Delete location" apart; "Multiply" replaces "Duplicate", with paired fields and "Create N copies". Requests, limits and server code are unchanged.
+- **C6:** quieter uprights, beams, handles and arrows.
+- **RED before implementation:** 17 failing of 18 new cases; the case for the selection already passed and protects existing behaviour.
+- **First run INTERRUPTED at the hard limit; verification completed in a second run.** Started 22:12:11 on 2026-12-25, limit 15 minutes (22:27:11), stopped at 22:36:16. The limit was overrun, because the agent had added up the limits of the separate stages without asking.
+- **Tests on the finished source:** floor planning, shared isometric map and one console suite: 45 suites, 686 passed, 2 failed. The two were the incomplete stand-in described below; after its repair all console suites passed (14 suites, 315 passed).
+- **Tests just before the last code change** (how the plan recognizes a station): Overview and other neighbouring suites, 66 suites, 970 passed and the same 2 failed. A repeat on the finished source was stopped without a result.
+- **Typecheck:** shared 0 and floor planning 0 on the finished source; web 19, identical to the baseline, before the last code change.
+- **Browser, final production build with sample data:** light and dark at 1440x900, 1382x747 and 1024x768. All names shown without collisions; camera still on selection and search; no text below 11 px in the plan and inspector; four actions of 128x32 px; no border motion with reduced motion; marks at least 4.1:1 and outlines 3.6:1; a product search names its location on both isometric maps.
+- **Second run, 22:37 to 22:41, on the unchanged finished source:** the same 66 neighbouring suites, 972 passed, 0 failed; web typecheck 19, identical to the baseline. No verification is outstanding.
+- **Older tests:** 9 floor planning files updated to the ratified words and places, none deleted. Two changed in kind under C3: a station's saved number without tracked shelves is now checked to be hidden and unchanged, instead of visible. The test for a name without room now encloses its location, because a name may stand beside it.
+- **Missed in the previous section:** two tests in `ops-console-map-count-handoff` failed since Package 4, because their stand-in for the shared UI lacked `structureKind`. That suite was not in the earlier selection. The stand-in now uses the real function.
+- **Package 5** (constrained isometric navigation) is recorded in the contract; for its state see the RED section above. MAP-05 is separate.
+- **Evidence** (outside the repository): `map02-package4-corrections-20261225/`.
+
+## Release C: MAP-02 Package 4, premium plan, names and inspector, GREEN (2026-12-25)
+
+**State: certified locally by the owner on 2026-12-25, with the final corrections above.** MEDIUM risk. Local evidence only (`SAME_SESSION_VERIFY`), not in CI. The contract is in the map decision contract, "MAP-02 Package 4".
+
+- **2D plan:** each component type has its own shape inside its saved footprint; names show where they fit, otherwise on hover, focus and selection; one grid line per metre; layout warnings on the plan. Locations can be reached and selected with the keyboard.
+- **Inspector and palette:** neutral palette rows; "Size & position", "Shelves" with the number field, "Track shelf", "In AISLE-01"; legend and path share one bar of fixed height.
+- **Maps:** Overview and Floor Planning show no permanent names and offer "Show labels", remembered in the browser. All other maps are unchanged, because only these two set `contextualNames`.
+- **RED before implementation:** 36 failing tests, including the ones that were missing for "Show labels" and "Shelves". Four new tests had a mistake of their own (error shape, wrong component, code pattern, clicked element) and were corrected without lowering what they check.
+- **Tests after implementation:** final run on the finished source: 56 suites, 793 passed, 0 failed (all floor planning and shared map suites, two Overview suites), plus 17 passed in the shelf helper and map consolidation suites. The other Overview and neighbouring suites passed just before the last text and size corrections (40 suites, 629 passed).
+- **Older tests (decision D):** 14 files updated to the new words, places and hooks. No test was deleted. Two assertions changed in kind: a rack's "L3" on the plan is now its accessible name and hint, "3 shelves", as in the approved prototype; the warehouse outline is no longer faded, because it fell below 3:1, and its passivity is asserted directly.
+- **Typecheck:** shared 0 errors, floor planning 0, web 19 (the known baseline, none in changed files).
+- **Browser, in a production build of the real web app with sample data:** light and dark at 1440x900, 1382x747 and 1024x768. Selecting moves the camera by 0 and keeps the canvas size; no text below 11 px; no control in the palette, inspector or bar below 24x24 px; outlines at least 3.1:1 and names at least 7.2:1; hover, focus and selection each name one location on both maps; "Show labels" survives a reload.
+- **Limits.** The build used sample data and no real API or database. A search result naming its location is covered by existing tests, not by this browser run. With "Show labels" on, a name without room stays hidden (2 of 15 at 1024 px). The isometric map still says L1, L2 and "level" to screen readers, because all maps share it.
+- **Deviation.** Modules were built outside the repository, so the running development server was not rebuilt or restarted. It shows the whole package only after the modules are built again.
+- **Evidence** (outside the repository): `map02-package4-green-20261225/`.
+
+## Release C: MAP-02 Package 4, visual prototype (2026-12-25)
+
+**State:** decisions A to D recorded, prototype and P1 to P5 approved by the owner on 2026-12-25; no production code changed in this step. The contract and P1 to P5 are in the map decision contract, "MAP-02 Package 4".
+
+- **Shown:** 13 views, each in light and dark: plan, hover, selected rack, tracked shelf, selected dock, several selected, layout issues, shapes beside their isometric objects, the Floor Planning map without names, with hover and with "Show labels", and two views at 1024x768.
+- **Checked in the browser, in the prototype only:** every footprint keeps its proportions and no shape leaves it; no names overlap; no text below 11 px (10 px on the plan); no button below 24x24 px. The measured text pairs are at least 4.5:1, and outlines, marks and icons at least 3:1, in both themes.
+- **Limits.** The editor is a drawing with sample data, not the product. The map views use the real Floor Planning map with a changed naming rule. The Overview map, keyboard focus, search and the remembered choice were not shown. The panel for several selected locations is simplified.
+- **Before implementation:** failing tests are still missing for "Show labels" (off at first, remembered) and for "Shelves" in the number field, its hint and the refusal message.
+- **Evidence** (outside the repository): `map02-package4-prototype-20261225/`.
+
+## Release C: MAP-02 Package 4, premium plan, names and inspector, RED (2026-12-25)
+
+**State:** contract reconciled, regression tests written and run, nothing implemented. MEDIUM risk. Local evidence only (`SAME_SESSION_VERIFY`), not in CI. The contract is in the map decision contract, "MAP-02 Package 4".
+
+| Suite | New tests failing | New tests passing | Existing tests |
+|---|---|---|---|
+| `CanvasEditor.premium-map02` (new) | 23 | 4 | none |
+| `OverviewFT2Page.stock-inspection` | 3 | 1 | all 60 pass |
+
+The five new passes protect behaviour and prove no gap.
+
+| Missing today | Rules |
+|---|---|
+| All eight tested component types are the same rectangle; names of 8 px that never hide and have no accessible name | 10.1, 10.2, 10.4 |
+| Palette rows have nine coloured surfaces; palette and inspector text of 8 to 10 px | 10.2, 10.9 |
+| Old terms, the type said twice, technical explanations, "Parent:", an orange mark for active | 10.10 to 10.15 |
+| A legend of all twelve internal types; a "Tree" row with every aisle | 10.5 |
+| Overview and Floor Planning name every location that has room | 10.6 |
+
+- **Existing tests that the contract replaces.** Not edited: 9 in `CanvasEditor.rackLevels-mi-d13-closure` (section name, texts, "Assign level"), and one each in `floorSettings`, `workspace-map02` ("Parent:"), `locationLifecycle` ("Parent:", "Role") and `componentPalette` ("Role"). Two of the nine only check that something is absent, so they would keep passing without proving anything. Map tests that expect names are known only after implementation.
+- **Only a browser can show:** contrast, 24x24 px targets, the grid, both themes, the look, and that the path leaves the camera still.
+- **Limit.** Most new tests stop at the first missing element, so their later assertions have not run.
+- **Evidence** (outside the repository): `map02-package4-red-20261225/`.
+
+## Release C: MAP-02 Package 3, workspace and guidance, GREEN (2026-12-25)
+
+**State: certified locally by the owner, visual acceptance included (2026-12-25).** MEDIUM risk. Local evidence only (`SAME_SESSION_VERIFY`), nothing committed. CI is still required, as part of the integrated Release C gate.
+
+| Check | Result |
+|---|---|
+| Floor Planning and neighbouring UI suites | 1251 of 1251 pass: 1238 in the full run, then the 13 corrected tests in a rerun of their three suites (89 of 89) on unchanged production code |
+| Dismissal of the first-location spotlight, real route, disposable database | 2 of 2 pass: remembered for that person only, and refused without sign-in |
+| `TSC_ERROR_COUNT` | floor-planning 0, backend 0, web 19 (baseline) against fresh floor-planning declarations. `TARGET_ERROR_COUNT` 0 |
+| Browser, 1440x900, 1382x747 and 1024x768 | Selecting, clearing and collapsing move the camera by exactly 0. A real resize refits the plan. No spotlight covers its target, the new location or the Levels field |
+
+| Plan share of the window (width) | 1440x900 | 1382x747 | 1024x768 |
+|---|---|---|---|
+| Nothing selected, palette open / collapsed | 87.8% / 96.1% | 87.3% / 95.9% | starts collapsed, 94.5% |
+| Free beside the inspector, palette open / collapsed | 66.9% / 75.3% | 65.6% / 74.2% | 65.2% collapsed |
+| Height | 88.2% | 85.8% | 86.2% |
+
+At 1382x747 the last width is 0.8 points under the 75% set for 1440x900, because the panel widths are fixed.
+
+**The 13 superseded tests are corrected** (owner's instruction, 2026-12-25). Production code did not change. Seven deliberate breaks of the protected rules were each caught by these tests.
+
+| Tests | Now proves |
+|---|---|
+| 9 in `CanvasEditor.s2c` | Escape restores the saved value and never retries a refused save. "Remove from floor" clears X and Y together, and the old position cannot return. A blank field changes nothing |
+| 1 in `CanvasEditor.floorSettings` | The inspector shows no rotation value (09.3) |
+| 3 in `CanvasEditor.marqueeSelection` | The same selection rules, with pointer positions read from the plan as drawn instead of fixed pixels |
+
+**Lost with "Reset draft":** abandoning a save that is still pending. The fields are locked until the server answers; then they show the saved value, or the previous one with the reason. Clearing only the width, depth or levels is gone too (04.3).
+
+- **Inactive parent.** Multiply names the inactive parent and blocks the copy, also when the parent is further up or copied along, because the server refuses all three.
+- **Setup spotlight.** It stays until the server confirms readiness (GH-1183). Only then does the first-location spotlight appear, so there is one at a time.
+- **Room for the inspector** is reserved in the first view only when the canvas is at least 1100 px wide. On a smaller screen the inspector can cover part of the floor and can be collapsed.
+- **Release reconciliation, unrelated:** the committed `tests/integration/auth/register-no-auth-side-effects.test.ts` has a syntax error (39,4: TS1005, a closing brace is missing). It stops a type check of all tests. Not corrected here.
+- **Accepted limitations:** 74.2% instead of 75% of the width at 1382x747, the inspector over part of the floor at 1024x768, and the two abilities lost with "Reset draft" and the Clear buttons.
+- **Outstanding:** CI with Release C.
+- **Evidence** (outside the repository): `map02-package3-green-20261225/`.
+
+## Release C: MAP-02 Package 3, workspace and guidance, RED (2026-12-25)
+
+**State:** regression tests written and run; nothing implemented. MEDIUM risk. Local evidence only (`SAME_SESSION_VERIFY`), not in CI. The implementation awaits the owner.
+
+| Suite | New tests failing | New tests passing | Existing tests |
+|---|---|---|---|
+| `CanvasEditor.workspace-map02` (new) | 34 | 3 | none |
+| `CanvasEditor.floorSettings` | 1 | 0 | 24 of 24 pass |
+| `AppLayout.warehouseFocus` | 3 | 2 | 20 of 20 pass |
+
+The five new passes protect behaviour and prove no gap.
+
+| Contract | Missing or wrong today |
+|---|---|
+| M08 workspace | Edit layout keeps the top bar and side menu; the palette cannot collapse; the inspector takes 288 px from the plan |
+| 04.2 camera | Selecting a location moves the plan, and in a fitted view the refit moves it too |
+| M04 inspector | No summary without a selection; five clear and reset actions instead of "Remove from floor"; it cannot collapse |
+| M09 parity | The plan shows no dock side and no "Auto"; it shows a level mark on stations and a rotation value; Edit layout forgets the selection of the map |
+| M11 guidance | No definition, status or Help link per component; no "Required" on the setup spotlight; no first-location spotlight |
+| Floor settings | "Saved" is a faded accent button, not neutral grey |
+| Package 2 findings | An inactive parent is not mentioned; five refusals show an internal code; a new rack shows the old aisle as its parent |
+
+- **Limit.** Most new tests stop at the first missing element, so their later assertions have not run.
+- **Not covered by a RED test:** remembering the dismissal of the first-location spotlight (11.16). Its name must join the server's list of allowed spotlights; the test needs the real route and a disposable database. Pixel shares (08.2), covering (11.12, 11.17) and looks need a browser.
+- **Live states (09.5 to 09.14):** the existing suites were not run again.
+- **For the owner:** the test "GH1192: uses the canonical Tier-1 token" still requires the faded accent style on the disabled button, which the grey "Saved" replaces.
+- **Evidence** (outside the repository): `map02-package3-red-20261225/`.
+
+## Release C: OPS-UX-01 Operations workspace, implemented locally (2026-12-26)
+
+The owner ratified Concept B and approved the Ship filter, the "New count" button and the five-card fallback. The contract and acceptance criteria are in the [WMS webapp workflow playbook](../../../playbooks/wms_webapp_workflow_playbook.md), "OPS-UX-01". Uncommitted, not released, not certified. All evidence is `SAME_SESSION_VERIFY`.
+
+- **RED to GREEN:** all 42 failing tests pass with their assertions unchanged; the 4 guards still pass. One fixture lacked a mock export and was completed.
+- **Affected suites:** the first run of 224 frontend suites failed in 16. Those 16 were corrected for superseded labels and layout, or, in five Console suites, for the entitlement the Console now reads. The strip suite was retired; Ops Console suites hold the equivalents.
+- **Final run:** 86 suites, 1,058 tests, 0 failures. `modules/wms` builds. `TSC_ERROR_COUNT`: backend 0, frontend 19 (none in changed files). `TARGET_ERROR_COUNT`: 0.
+- **Setup dismissal:** not a gap. Unresolved opening counts stay listed and counted after dismissal; three guard cases were added.
+- **Reorder wording:** technical alert text now says what to do ("Reorder needed", "Incoming stock ready to receive"). Understandable terms stay. A stored alert keeps its old text until a synchronization evaluates its product, which rewrites that row in place (integration test).
+- **Browser, isolated page with test data:** no page scroll at 1440x900, 1366x768 and 1280x720; light and dark; busy-day paging; filter and focus kept across a refresh; 200% zoom and 390px scroll down only. Fixed there: faint amber text, small opening-count buttons, a two-row header.
+- **Final presentation (owner, same day):** compact opening count card with details on request, blue for work in progress, red only for a real failure, "Ready to scan", Packed orders as a button. RED was 17 failures; now GREEN, with the consent guard passing throughout. Checked in both themes, at 1280x720 and 390px, with focus returning to the card.
+- **Alert and activation integration:** 18 tests in 3 suites, in an isolated copy. The first run failed one test that still expected the old card text; corrected and rerun, 6 of 6. The other 12 passed first time.
+- **Count journey (owner, same day, with the scope addendum):** one window for details, choosing bins, open bins, review and the Shopify update; New count uses the same bin picker beside its map; count review and ongoing counts use the same messages. Contract: "Count journey" in the playbook. RED was 18 of 18 failures. GREEN: 67 suites, 779 tests, then 43 suites, 333 tests (three repeated after a type fix), 0 failures. Older suites reach the same protections through the new window. `shared`, `problem-center` and `wms` build; `TSC_ERROR_COUNT` 19, `TARGET_ERROR_COUNT` 0. No backend, permission, schema or consent rule changed.
+- **Count journey in the browser, isolated page with test data:** 60, 120 and 500 bins and 60 products. No scroll in any direction at 1280x720, 1366x768 and 1440x900; at 390px and at the 200% zoom size only vertical. Light and dark. A refused bin, pending state, Back, Escape and focus return checked. Fixed there: cut-off bin codes and product names on a phone, a second main button in the details.
+- **Count journey, remaining:** task screens for an ongoing count keep the shared Receive and Pick session buttons and dialogs; count review and New count keep the MUI text field and select, which have no shared equivalent. The browser gaps listed here earlier are closed below.
+- **Runtime (owner approved one rebuild and restart, 2026-12-26):** `l2ctl.sh stop local`, `build`, `start local`. Freshness PASS at 13:41 UTC, and PASS again after the last correction, fingerprint `549a07e6`. No migration ran.
+- **Seen live, signed in as the acceptance admin** (4 bins in the opening count, 12 never counted; dark and light at 1280x720, dark at 390px): details, Count missing bins, Count again, Bins still open, New count. No scroll on desktop. Back returns focus to the button that opened the step; Escape returns it to the card or to New count; Tab stays in the window; arrow keys and End move through the bins.
+- **Refusal and retry on the live page, start requests answered in the browser** so the preserved acceptance count was not changed: 11 of 12 ready, the refused bin named, a retry asks for the same 12 bins, "Leave out" leaves 11. The server was not exercised by this.
+- **Isolated page, test data:** next batch (50 counted, 70 left, next 50 selected), count review in both themes and at 390px, an ongoing count in both themes and at 390px, the blue progress bar. Update Shopify cannot be pressed until the box is ticked, then sends one approval with the comparison token.
+- **Corrected in this pass:** the window opened by New count is titled "New count" (Free Scan still opens "Reconcile inventory"); an ongoing count shows whole product names on a phone. 62 and 178 tests pass in the suites concerned; `TSC_ERROR_COUNT` 19, `TARGET_ERROR_COUNT` 0.
+- **Real server, disposable shop (2026-12-26, `SAME_SESSION_VERIFY`):** current backend source, its own database, Shopify simulated with every write refused. Results read from saved records:
+  - Start: 2 count tasks (A-01, A-02), assigned to the owner. Counting: A-01 saved 7, A-02 saved empty.
+  - Partial start: C-01 and C-03 ready, C-02 refused by name because another worker had it. A retry kept 10 tasks, no duplicates. "Leave out C-02" opened the other two.
+  - Next batch: after C-01 (3) and C-03 (empty) the window returned with C-04 selected. A six-bin batch then ran through, reusing the four tasks already started.
+  - Correction: A-01 counted again as 5. Stock 7 to 5, movements 7, -7, 5; the first task still records 7.
+  - Consent: the update without acceptance is refused, 409 `OPENING_CUTOVER_ACCEPTANCE_REQUIRED`. 0 generations, 0 Shopify writes.
+- **Defect found there and fixed:** starting bins could move the opening card to another column, which closed the window and hid the refusal. The card now keeps its column until the window closes. Regression test RED (1 failed, 14 passed), then GREEN (15 passed); repeated on the real server.
+- **Bins still open** now names the bin ("Bin B-03"), seen live. The reassignment rule is unchanged: a count assigned to someone who has not started it still has no action there.
+- **The three gaps of that run, closed on the real server (2026-12-26, second disposable run, `SAME_SESSION_VERIFY`).** Two shops: A on Core with a counted opening, B on Growth with settled stock. Shopify simulated, every write refused.
+  - `OPENING_CUTOVER_INTERNAL`: fixture failure, not a product defect or regression. The simulated Shopify did not return the `X-Shopify-API-Version` header, which the server requires before it compares. With the header the comparison works; the product code was not changed for this.
+  - Comparison: mug Shopify 11, counted 7, change -4; bowl 5, 5, 0. After Shopify changed to 9 and then 12, the page showed -2 and -5.
+  - Outdated approval, with acceptance given: refused, 409 `OPENING_CUTOVER_PREFLIGHT`, when Shopify changed, when the old token was reused after a refresh, and when no token was sent. On the page the refusal is shown, the numbers refresh, the box is cleared and the button locks.
+  - Writes: 0 generations and 0 Shopify writes after every refusal. Counted stock unchanged (mug 7, bowl 5).
+  - New count: created on the page for P-01 (task `CNT-2-0001`, expected 10), counted 8, difference -2, status `manual_review`, stock still 10. Accepting it was refused, 409 `RECOUNT_AGGREGATE_UNVERIFIED`: the RC04 safeguard, because no earlier matching count proved the stock unlabelled.
+  - Reconciliation: P-02 counted 4 of 4 (committed, no movement), then 3. Reviewed on the page as shrinkage. Stock stayed 4 until "Apply corrections", then 3, with one `reconciliation_correction` of -1 and status `committed`. Its Shopify update was held (`held_no_baseline`, `NO_CONVERGED_CUTOVER`).
+- **Regression on the final source:** 109 affected Operations suites, 1,242 tests, 0 failures, one process. No source or test file changed in this run. Runtime freshness PASS, fingerprint `db314975`.
+- **Core New count: decided and implemented (PLAN-ACCESS-01 Package A, below).** It could not list bins with stock because `/floor-planning/grid/occupancy` required Growth. It now requires Core.
+- **Certification: not certified.** The independent review and Release C certification are outstanding.
+
+## Release C: PLAN-ACCESS-01, final commercial contract ratified (owner, 2026-12-26)
+
+The owner ratified the final commercial matrix, N1 to N4, E1 to E4 and the safeguards. The contract is in the [billing playbook](../../../playbooks/monetization_billing_playbook.md), "PLAN-ACCESS-01 — Final commercial contract". HIGH risk.
+
+**Effect on Package A (below):** its "view only on Basic" rule is replaced. Basic edits its own map; Multiply, group editing and bin history are Core. Its other results stand.
+
+| Package | Content | State |
+|---|---|---|
+| A2 | Floor Planning editing on Basic, new Core capability | Implemented locally |
+| B1 | Plan values, floor module access, exact plan end, shared access resolver | Implemented locally |
+| B2 | Two order fields, 50 places, one usage event | Implemented locally |
+| B3 | Returns, purchasing, carrier and address access | Implemented locally |
+| B4 | Team rule after a downgrade | Implemented locally, focused verification passed |
+| B5 | Charge protections, Shopify payment and cancellation | Implemented locally, focused verification passed |
+| B6 | Billing layout, pricing, emails, Help | Implemented locally, focused verification passed |
+
+**B1 to B5 ship together. Nothing in between is deployable.**
+
+### A2 and B1, implemented locally (2026-12-26)
+
+Uncommitted, not released, not certified. All evidence is `SAME_SESSION_VERIFY`. The independent review (REVIEW-01) is outstanding.
+
+- **A2:** Basic draws, edits, moves, labels and deletes one location at a time, and reads bin stock. Multiply, group moves, group deletes and bin history need the new Core capability `warehouse.floor_advanced`, on the server and in the page. The view-only page is removed. Geometry, hierarchy and stock safeguards are unchanged.
+- **B1:** Basic's allowance is 50 with no overage rate. `resolveAccountStanding()` ends access at the exact confirmed time for a trial, a cancelled plan and an unpaid Shopify period. Unconfirmed renewals and Stripe payment problems keep access. Paid prices, allowances and rates are unchanged.
+- **Existing Basic shops:** modules are derived from the plan on each read, so they get Floor Planning with no data update and no migration.
+- **Order admission** stayed closed on Basic until B2 (below).
+- **RED:** contract 26 of 39 failed, page 6 of 12, real routes and database 10 of 17. The rest are controls.
+- **Real routes and database, isolated copy, fresh migrated databases:** 30 suites. 29 pass, including the new account-standing suite and all Floor Planning suites.
+  - The one failure is older than this work: `wms-display-commercial-access-gh1219`, test F. It fakes a failure in `resolveTierForShop`, which that route does not use at `b446b9870` either. Left unchanged.
+  - Nine suites had assertions updated for the new contract. `trial-expiry-commercial-state-freshness` also had an old fixture source corrected.
+- **Contract suites:** 28 affected suites, 701 tests pass.
+- **Frontend suites:** 40 of 122 selected suites ran, 645 tests, 0 failures: billing, plan access and the map editor. **Not run: 82 suites**, among them 7 floor-planning, 41 warehouse, 8 overview and 7 products.
+- **Types:** `TSC_ERROR_COUNT` backend 0 (runner build), frontend 19 (the known baseline); `TARGET_ERROR_COUNT` 0.
+- **Known limits until later packages:**
+  - B3, B4: work that is open when a plan ends stops at that moment. Before, it could continue until the worker ran, up to 6 hours.
+  - B5: Shopify's cancellation at the end of a cycle was not recorded. Resolved in B5 (below).
+  - B6: Billing can show the stored plan until the worker runs. Pricing, emails and Help still place Floor Planning on Core and do not mention 50 orders. Resolved in B6 (below).
+
+### B2, implemented locally (2026-12-26)
+
+Uncommitted, not released, not certified. All evidence is `SAME_SESSION_VERIFY`. The independent review (REVIEW-01) is outstanding: this changes metering, inventory release and a migration. Rules are in the billing playbook, "The 50 orders (B2)".
+
+- **Migration 0293** adds `orders.admitted_plan` and `orders.admitted_at`: both empty or both filled, no backfill, and an index for Basic orders. 0293 was the next free number across all worktrees and Git refs on 2026-12-26; check again before merging.
+- **Admission** (`orderAdmission.service.ts`) runs inside `releaseBatch()` under the existing release lock, so manual and automatic release share it. An order without a place is not batched, reserved or blocked.
+- **Places** return when an unstarted batch is cancelled, or an order is cancelled before its first pack scan. They stay after a Shopify edit, a direct Shopify fulfillment, or a cancellation after packing began.
+- **Metering:** the refusal at packing is removed. An order started on Basic is recorded once and uses no paid allowance after an upgrade. Paid allowances, rates, periods and event format are unchanged.
+- **Automatic release** now needs the plan in force to include `warehouse.operations`, and a ready Shopify connection.
+- **Access:** `warehouse.operations` and `orders.core` are open on Basic, with the `order-nexus`, `fulfillment` and `wms` modules.
+- **RED:** 27 of 27 new database tests failed before the change. Most failed on the missing fields or missing worker entry point; the metering tests failed on behaviour (refusal at packing, wrong charge).
+- **Results, fresh disposable database, final source:**
+  - B2 suites: admission 33/33 and migration 0293 1/1 (26 before the six erasure tests and the cancellation retry test). They cover 49/50/51, concurrent and partial release, month change, cancellation, retries, plan changes, trial expiry and automatic release.
+  - 29 contract and UI suites: 964/964. Order Flow: 7/7. Backend build: 0 type errors. Frontend: 19 type errors, the known baseline, none in changed files.
+  - CI contracts after registration: 6 suites, 273/273. `problem-bin-registration` I2A now expects exactly 400 `PROBLEM_BIN_INVALID_OPERATION`: Basic reaches the route and the empty request is refused.
+  - Affected integration suites were run in groups. Tests that expected Basic to be refused Operations were updated to the approved rule.
+- **Still failing, not changed:**
+  - Same failure recorded on deployed main: `cancellation-unwind-pick-concurrency-r0-1` PS2, `pack-commercial-b1-claim-race` G2, `release-regression-completion` R14.
+  - `wms-display-commercial-access-gh1219` F: known, see A2 and B1. Its other tests pass, so Basic is still refused analytics.
+  - `pack-shortage-start-security-replay-001` (17), `pack-cycle-authority-guard.concurrency` (8) and `pack-generic-entry-01` test 4: their fixture sends a short pick without the product scan that #1359 requires.
+  - `release-v2-expectation-capacity-1145a` (2): its Shopify mock has no `pageInfo`, so it stops before any release.
+  - Contract `marketing-p1-accuracy`: expects "free Starter tier" in the Terms page, which was already edited before B2. B2 did not touch it.
+- **G1 reconciled (2026-12-26):** `pack-order-session-c1-gates` now follows the ratified cutoff (warehouse contract, 2026-12-07; #1346). 6/6.
+  - G1, cancelled after Pack opens and before the first item scan: every earlier refusal is kept.
+  - G1b, cancelled after the first scan: only the holder finishes the parcel, it is metered once, and the order stays cancelled.
+  - The Shopify writeback, shipping and label code is unchanged by B2. The suites for it were not rerun.
+- **Not run on the final source:** the full contract project (stopped at 75 seconds) and about 31 affected pack, pick and label integration suites.
+- **Frontend suites still not run: the 82 from A2 and B1.** They are kept for the consolidated run on the final source. B2 ran only the navigation, access and Order Flow suites it touched.
+- **Known limits:**
+  - Sender addresses needed Core until B3 (below).
+  - B4: work rules for members above the seat limit after a downgrade.
+  - B6: Billing on Basic shows processed orders of 50, not places left. Order Flow shows places only after a release. Pricing, emails and Help do not mention 50 orders. Billing, pricing, emails and Help are resolved in B6 (below); Order Flow is unchanged.
+  - The usage period still rotates on the stored plan, so a trial that has ended keeps its period until the worker runs. No charge results.
+  - **Personal data erasure at the same time as admission** (2026-12-26, real overlap proven by lock waits, 6 tests):
+    - Customer erasure waits for a release in progress, and a release waits for an erasure in progress. The place stays and the personal data goes.
+    - Shop erasure waits for a release in progress and removes it with the shop. Nothing can start afterwards.
+    - **Carried forward, not release-blocking:** erasure locks the customer and then the orders; a write to an order locks in the reverse order. If they meet exactly, PostgreSQL stops one side (`40P01`).
+      The stopped side is rolled back whole, and one retry completes both. Release already had this on `b446b9870` (barcode update).
+      Batch and order cancellation are newly exposed, because B2 returns the place on `orders`. The fix belongs in the erasure function, so it needs privacy approval.
+    - **A Shopify cancellation is not lost** (tested with the real worker step and a real `40P01`):
+      - The cancellation is a stored event. Its effects and the worker's position commit together, so a stopped attempt leaves both unchanged and the event next in line.
+      - The next attempt cancels the order, releases the stock once and returns the place. A second notice changes nothing, and the database refuses to move the position back.
+      - The supervisor restarts the worker after 5 seconds, without a limit (code and existing unit test, not timed here). Events of all shops wait during that pause.
+      - A merchant's batch cancellation is different: it returns an error with nothing changed, and the merchant tries again.
+  - CI: both new database suites run in "Run warehouse execution integrity regressions" (`regression-floor-execution`), in its existing third command. No job or step was added. GitHub CI has not run.
+
+### B3, implemented locally (2026-12-26)
+
+Uncommitted, not released, not certified. All evidence is `SAME_SESSION_VERIFY`; the independent review (REVIEW-01) is outstanding. Rules are in the billing playbook, "The 50 orders (B2)", Access. No migration.
+
+- **Every plan:** purchase orders, receiving, stowing; return scan, inspection, restock, decision and completion; sender addresses, carrier tracking setup and the problems of an order. None of it uses one of the 50 places.
+- **Unchanged:** Core for the return overview, return settings and warehouse analytics. Growth for sourcing, reorder requests, forecasting, live maps, return analysis and the Problem Center tools. All role checks, custody, stock, carrier payment and Shopify authorization code.
+- **Supplier performance:** the figures came with the supplier and purchase order lists, which were Growth. The server now sends them empty below Growth.
+- **Navigation:** on Basic, Returns opens the items page, because the overview needs Core.
+- **RED:** contract 12 of 35 failed. Real routes 5 of 6 failed: four on the plan refusal; the return test failed on its own fixture, so its only valid RED is the contract rows.
+- **Real routes, isolated copy, fresh migrated database:** the new journey suite passes 6/6, on Basic with 50 orders used and on Core. Final group: 21 suites, 407 of 410.
+  - The three failures predate B3; code and tests are the same at `b446b9870`. `returned-undelivered-contract` (2) omits `external_order_name` from its field list; corrected in the reconciliation below. `returns-schema-drift-01` (1) counts migration 0186 as a second repair.
+  - The runner exits with `CLEANUP_FAILURE_STAGE=inventory` after the tests, although it dropped its own database. Same stage as recorded earlier in this ledger; cause not investigated here.
+- **Contract suites:** 12, including the six for CI selection. **Frontend:** 57 affected suites; the two that failed used Core as their refused plan. They were corrected and pass (31/31).
+- **Types:** backend 0 (runner build). Frontend 20 in this worktree, 19 with the current `commercial-policy` build; none in files B3 changed.
+- **Tests that expected the old plan rule** were updated to the approved rule. No plan refuses purchasing now, so the receive-jobs refusal test makes the refusal itself, and the shop-isolation test watches sourcing instead.
+- **CI:** the journey suite is registered in `regression-floor-execution`. GitHub CI has not run.
+- **Carried forward to the consolidated run on final source:** the 82 frontend suites from A2 and B1, less those run here; the full contract project; about 31 pack, pick and label integration suites; the failing suites listed under B2; browser acceptance on a rebuilt runtime.
+- **Known limits:**
+  - B4 (team rule), B5 (charge protections) and B6 (Billing, pricing, emails, Help) were not started at this point. See their sections below.
+- **Reconciliation of two reported gaps (2026-12-26, `SAME_SESSION_VERIFY`).** Both were real defects, older than B3 and reachable on every plan.
+  - **Returns scanned before a refund were stranded.** Inspecting an item as damaged or unsellable sets the job to wait for the owner. Such a job cannot be completed, and the owner's list only showed items linked to a refund. A later refund did not help an item it did not cover.
+    - Authority: inspection asks for the decision (returns blueprint), and the decision route already accepted these items. The list now uses the same link. The amount is 0 without a refund. No refund is created, and stock, refund linking and the decision rules are unchanged.
+  - **Phone Stow reports.** Correction of the earlier note: reports were not lost. The Stow route records the task and the owner's alert on every plan. The phone then sent a second report to the Growth route.
+    - Below Growth, "Report problem" showed an error for a saved report, so a retry saved it again. On Growth it made a second task. Three more requests were incomplete, always refused, and hidden.
+    - The phone now relies on the server's record, as Pick does. `POST /problem-center` stays Growth. A refused Stow report is shown.
+  - **RED:** returns 3 of 3, phone 3 of 4 (the fourth is a control). **GREEN:** real routes and database: journeys 7/7 and return decisions 12/12 on final source; five neighbouring suites (refund amounts and linking, expected returns, returned parcels, problem resolution) pass. Phone: 6/6 with the Pick report suite, 0 type errors. Returns pages: 21/21.
+  - **Limit:** needs a new phone app build to reach operators. Not checked on a device.
+
+### B4, team seats and continuity (2026-12-26)
+
+Uncommitted Release C work on `feat/release-c` at `b446b9870`. Evidence class `SAME_SESSION_VERIFY`. N2 preserves memberships, roles and work in hand. Starting new work or assigning it to someone requires a work seat. A first claim on an eligible downstream task can continue work the same member started before losing their seat. The owner always has one. The owner’s choices take priority, then the oldest active memberships by creation time and ID. The effective plan and eligible extra seats determine capacity.
+
+- `GET /members` reports `has_seat`. Owner-only `PUT /members/seats` replaces the selection atomically. The subscription row serializes choices and plan changes against work starts. A prior assignment alone gives no right to start. Existing claim, device, permission and custody rules still apply.
+- Migration 0294 adds nullable `shop_memberships.seat_selected_at` and `stow_tasks.return_job_id` without backfill. The second field distinguishes two returns of the same order. Claimed stows can resume by claimant. New return restocks use the exact source job. Older unclaimed return restocks without a source link need a seated worker. Before 0294, return intake recorded neither the source job nor the order on those tasks. A matching SKU or prior assignment alone cannot establish ownership.
+- Prior RED ran 18 cases. Seventeen exposed missing seat behaviour. The first count claim omitted `claim_generation` and received 409 `RECOUNT_OPERATION_IDENTITY_REQUIRED`. The resumed source already supplied explicit null for the first claim. The earlier runner dropped its test database but failed the inventory check.
+- Isolated TEST-10 runs used a sanitized copy and a read-only dependency source with matching lockfile. The first run passed 19/19. After adding dispatch, return provenance and seat-choice overlap coverage, 20/21 passed. The new direct-return fixture sent an invalid reason and received 400 before the seat check. Corrected it to `carrier_error` with the same refusal and post-state assertions.
+- Final run passed **21/21** in two suites, exit 0. `team-seats-plan-access-01.test.ts` passed 20/20 and `membership-seat-selection-0294.migration.test.ts` passed 1/1. Backend and migration compilation had zero errors. TSC_ERROR_COUNT=0 and TARGET_ERROR_COUNT=0 for those builds. The final run reused the matching build. All 25 relevant source and test files matched the isolated copy.
+- PostgreSQL confirmed blocking in both claim/downgrade directions, pack opening during downgrade and a claim during seat selection. The tests also covered simultaneous owner selections, exact trial expiry, phone ownership, returns, stow, counts, pick and pack. The migration test ran DOWN and UP with active and revoked memberships and an open pick, then compared rows and nullable column definitions. The fresh database passed restricted runtime checks. `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved` confirmed removal. The isolated containers, networks and volumes were removed. The shared GH-1396 runner was preserved.
+- Remaining before certification include independent HIGH-risk review, release migration rehearsal and consolidated verification. The focused run did not exercise a full receiving journey, a physical device or the Team UI. Seat selection is exposed through the API. The two suites ran by exact path locally and are outside the current CI regression selection. B5 and B6 were pending at this point.
+
+**Downstream claim verification (2026-12-26, SAME_SESSION_VERIFY).** The receiver closed the receipt on Growth. The stow was pending, unclaimed, linked to the exact receive line and had a destination before the change to Basic. Both operators then had no seat. The other operator received 403 `WORK_SEAT_REQUIRED` with the row unchanged. The original receiver made the first claim and completed stow. Stock rose by exactly three units across receipt and stow. The existing policy passed this boundary without a production change. TEST-10 passed 28/28, exit 0, including 20 team cases and eight foundational workflow cases. Backend and migration compilation, fresh migration, restricted runtime and cleanup passed. This is separate from the 21-case migration run above.
+
+**Neighbour suites (2026-12-26, SAME_SESSION_VERIFY).** The earlier B4 runs did not include the older suites that claim work. Running 19 of them: 12 suites passed, 7 failed. Cause: their test shops had no plan, or were on Core with more than three members, so B4 correctly refused their workers.
+
+- Fixtures updated to the approved rule, assertions unchanged: `stow-assignment-claim-contract`, `free-stow.rc02`, `free-stow-concurrency.rc02` (Growth plan) and `stow-receive-lineage-contract` (Growth plan and missing memberships) now pass.
+- `pack-order-session-b2-1` and `pack-order-session-service-b2-1` got paid extra seats. Their seat refusals are gone, but 5 cases still fail: S17, S17b-1, S17b-2 (an overlapping cancellation leaves the order `packing`), S24c and V17 (the invoice print job stays `printing`). `pack-commercial-b1-claim-race` G2 fails like S17. **Cause not established.** Another session ran a second integration run on the laptop at the same time.
+- `pack-parcel-s1` fails at its first pick with 409. This matches the seat refusal in the pack session suites; its response body was not read and its fixture is not changed.
+- `receive-claim-ownership-1111` and `dispatch-s5` pass. The run was stopped at the time limit before its other suites.
+- `opening-inventory-cutover-routes.contract` now expects the seat check on starting an opening count: 7/7.
+- `recount-reassignment` (3) fails as already recorded on deployed main; not B4.
+- `commercial-route-enforcement.contract` PUR-C4 still expects no purchasing on Core. B3 changed that rule; the test is not updated.
+- **Open:** about 130 integration files touch work that B4 now checks. Most have not been run since B4. Expect more fixtures with too few seats. Run them before CI or certification.
+
+**B4 carried into existing verification gates**
+
+- **Release C consolidated frontend and browser acceptance on the rebuilt runtime.** Team must show who has a seat. Verify the owner can move a seat, the choice survives reload, an over-limit choice leaves the selection intact and an admin cannot change it. Check that the displaced member retains their role and work. Seat selection was added to Team in B6 (below); this browser check remains open.
+- **Release C consolidated receiving verification.** Include the B4 case in `foundational-workflows-plan-access-01.test.ts` alongside the existing receiving journey. Verify the same receiver can first claim a pending stow linked to their earlier receipt after a downgrade, another unseated worker is refused without mutation, and stock increases once. Repeat on the rebuilt runtime with a receipt open at downgrade through close and stow.
+- **Release D physical acceptance.** Carry the B4 phone case into GH-1392 on both devices. Keep physical label printing and scanning in GH-1396. The API and simulated phone checks do not close either physical gate.
+
+### B5, payment standing and charge protections (2026-12-26)
+
+Uncommitted Release C work on `feat/release-c` at `b446b9870`. Evidence class `SAME_SESSION_VERIFY`, with simulated provider responses. The owner stopped that session after verification and before this entry; the entry was written in the B6 session from its report and test output. No test was repeated.
+
+- **Payment standing.** Shopify's scheduled cancellation and trial deadline are recorded. A missing Partner response field fails reconciliation. An explicit null keeps an existing Shopify paid plan until its known end. Stripe reads the retrieved subscription for cancellation and payment failure, so an old failed invoice cannot overwrite a recovery.
+- **Renewal and usage.** The grace worker rechecks standing under the subscription lock. The first pack after a known cycle end opens a provisional period and keeps the earlier counters; the matching renewal reuses that period. A Stripe trial conversion starts one paid allowance, also on replay.
+- **Charge protection.** Packs on a trial or an unconfirmed renewal record usage and no additional-order charge. Delivery needs an explicit UTC `BILLING_OVERAGE_CHARGE_START_AT`, the same cutoff recorded at packing, and an open cycle. Events recorded while delivery is deferred have no cutoff and cannot be charged later. **D4 stays deferred.**
+- **RED:** eight lifecycle failures, one dispatcher failure and later one Stripe trial-conversion failure. The first implementation run passed 130 of 135. Corrected: a paid packing fixture that inherited trial status, provider ownership across a Shopify reconnect, and a trial expiry that commits before the purchase is reconciled. Assertions stayed intact.
+- **Final results:** TEST-10 integration 136/136 in 12 suites, with fresh migration, restricted runtime and `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`. Contracts 86/86 in five suites, on the full checkout; four of them had failed in the sanitized copy, which leaves out frontend and marketing files. Backend and migration compilation: 0 errors. All 17 touched files matched the isolated copy.
+- **Outstanding:** the independent HIGH-risk review (REVIEW-01) and consolidated Release C acceptance. Live charging and duplicate prevention at the provider are not verified.
+
+### B6, Billing, seats, pricing and Help (2026-12-26)
+
+Uncommitted Release C work on `feat/release-c` at `b446b9870`. Evidence class `SAME_SESSION_VERIFY`. No provider call, no charge, no migration.
+
+- **Billing** has two tabs, Overview and Plans. Overview shows the plan and its standing, dates, usage and charges, with one action for the state: fix payment, reconnect Shopify or see a higher plan. Basic shows orders started of 50, orders left and the UTC reset date. Admins read only.
+- **Same rule as access.** `GET /billing/subscription` returns `standing` from `readAccountStanding`. `GET /billing/usage` uses the effective plan and adds `order_admission` (Basic only) and `team`. Billing no longer shows an ended plan until the worker runs.
+- **Team** shows who has a work seat. The owner chooses seats through `PUT /members/seats`; admins cannot.
+- **Pricing, FAQ, trial emails, trial notices and Help** state the final contract: Basic has 50 orders a month and edits its own floor map.
+- **D4 was deferred at this point** (superseded the same day; see "Release C: D4 overage billing required before submission"). Billing then said that additional orders are counted and not currently charged.
+- **Provider routing.** Plan changes go only through `POST /billing/manage` to Shopify. The four Stripe purchase routes answer 409 `SHOPIFY_BILLING_REQUIRED` for Shopify and Stripe shops, and the subscription is unchanged. Direct signup keeps the database default `stripe` until Shopify connects; Shopify signup records `shopify`.
+- **Legacy Stripe shops that reconnect Shopify (no such paying shop exists; see the targeted closure below).** Reconnect always moves billing to Shopify (ratified, P0-B3, and pinned by test A in `shopify-oauth-commercial-reconciliation.test.ts`). A paying Stripe shop without a Shopify plan then lands on Basic, and this code does not cancel its Stripe subscription. This conflicts with preserving legacy Stripe subscriptions. Not changed. Billing and Help tell these shops to contact support first.
+- **RED:** contract 5 of 38 failed; the two new page suites 21 of 23. The new database suite has no RED run, because it was written after the code.
+- **Real routes and database (TEST-10):** three suites, 50 tests pass. The first run passed 41 of 50. All nine failures were in the new suite's fixture, which inserted a lifecycle row per user where the table allows one per shop. The fixture was corrected, no assertion changed, and that suite passed 9/9. `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`.
+- **Pages:** 14 suites, 205 tests pass. Two older Billing suites were updated for the new layout.
+- **Contracts:** 36 suites, 847 pass, 2 fail. Neither failure comes from B6 and both were left unchanged here and corrected in the targeted closure (below): `marketing-p1-accuracy` (Terms wording, known since B2) and PUR-C4 in `commercial-route-enforcement`, which still expects purchasing to be refused on Core although B3 opened it on every plan.
+- **Types:** `TSC_ERROR_COUNT` backend 0 (runner build), frontend 19 (the known baseline); `TARGET_ERROR_COUNT` 0.
+- **Layout:** the real Billing component was measured in Chromium with mocked data in a frame of the settings window's size: 12 account states, owner and admin, both tabs. No scrolling at 1280×720 or 1440×900. **At 375×812 it scrolls:** Overview by up to 96 px in some states, Plans by 484 to 608 px. No sideways scrolling or cut-off text at any size.
+- **Not built from the prototype:** the "Work to finish" tiles, the in-progress count, the trial start date and the savings tip (D4).
+- **Outstanding:** the independent HIGH-risk review (REVIEW-01); browser acceptance of Billing and Team on a rebuilt runtime; the consolidated Release C run. CI registration was completed in the targeted closure (below).
+
+### B6 targeted closure (2026-12-26)
+
+Uncommitted, `SAME_SESSION_VERIFY`. No deployment, provider call, migration or production write.
+
+- **Claims corrected.** Pricing now says that Basic uses a place when an order is released for picking, and that paid plans count an order when packing is complete. The FAQ no longer makes the floor plan depend on the plan. The Free Scan menu no longer says "Core required" for work that every plan has. Two older playbook sections (GH-1222, GH-1223) now point to the final contract. Terms, comparison pages, Help, trial emails, usage alerts and Billing already matched. The wording on additional orders was unchanged here; D4 replaced it later the same day.
+- **Stale assertions corrected to the ratified matrix:** `marketing-p1-accuracy` (Basic, not Starter) and PUR-C4 (purchasing on every plan, Sourcing Growth and Scale, checked on all four plans).
+- **CI:** `billing-overview-plan-access-01.test.ts` is registered in `regression-floor-execution`, beside the other PLAN-ACCESS-01 suites. GitHub CI has not run. Four suites named here as outside CI were registered later ("F3 and F4 housekeeping").
+- **Prototype omissions:** none is mandatory. The contract requires two tabs and read-only admins (E3). "Work to finish", the in-progress count and the trial start date are not in it, and the savings tip belongs to D4. Not built.
+- **Legacy Stripe shops: not material.** Production, read-only as `sf_app`, 2026-12-26: no shop has a Stripe subscription or a Stripe customer. Two carry the `stripe` label: one on Basic, one on Growth, active, with no period end. Nobody can be billed twice or lose paid access on reconnect. The second would move to Basic if it reconnected without a Shopify plan. The Stripe account itself was not queried. No code change. Repeat this check only if a Stripe subscription is ever recorded.
+- **One privacy escalation notice in production was not justified.** The erasure it reported had succeeded: the code sent "privacy request escalated" for every
+  `ESCALATED` row, and a successful erasure rests in that status until its external checks are closed.
+  - **Correction:** a successful or already recorded erasure sends one notice titled "LaSyncro privacy erasure completed", with the follow-up if any. Real failures still escalate. Status, erasure, retries and certified evidence are unchanged. Until this is released, production still uses the old title.
+  - The external checks of that case stay with the owner. Its identifiers and dates are kept out of this public file.
+- **Tests:** contracts 438/438 in 20 affected suites, Free Scan pages 77/77 in 8, privacy erasure and notice 13/13 in two TEST-10 suites with `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`. Backend and migration compilation 0 errors. The notice change has no separate RED run; a production notice is the evidence of the old behaviour.
+
+### Outstanding for REVIEW-01 and Release C certification (PLAN-ACCESS-01, consolidated 2026-12-26)
+
+This list replaces the separate "outstanding" notes under A2 and B1 to B6.
+
+| Gate | What must be checked |
+|---|---|
+| Independent HIGH-risk review (**done 2026-12-26, no material defects; accepted by the owner**) | A2 and B1 to B6 together, plus this closure. Focus: access end and standing (B1), order places under concurrent release and migration 0293 (B2), returns, purchasing and Stow reports (B3), seats, downgrade races and migration 0294 (B4), usage periods, charge cutoff and Shopify cancellation (B5), what Billing reports (B6), the privacy notice wording |
+| Release migration rehearsal | 0293 and 0294 passed on PostgreSQL 17.2 (2026-12-26, consolidated verification below). Recheck the numbers at merge; no production-size lock timing |
+| Consolidated run on final source | The 82 frontend suites from A2 and B1 less those run since, the full contract project, about 31 pack, pick and label suites, the failing suites listed under B2, the receiving journey with a receipt open at downgrade |
+| CI | GitHub CI on the release revision (the suites once listed as outside CI are registered; see "F3 and F4 housekeeping") |
+| Browser, on a rebuilt runtime (needs owner approval) | Billing in each standing, Team seat choice as owner and admin, Free Scan on Basic, Billing on a phone (it scrolls at 375x812) |
+| Phones | B4 case and Stow reports on both devices (GH-1392); labels (GH-1396) |
+| Not verifiable locally | Live charging and duplicate prevention at the provider. D4 is implemented locally and not activated |
+
+## Release C: PLAN-ACCESS-01 Package A, implemented locally (2026-12-26)
+
+The owner ratified A1 to A9: Floor Planning from Core, an established map read-only on Basic, live work on the map from Growth. The contract is in the [billing playbook](../../../playbooks/monetization_billing_playbook.md), "PLAN-ACCESS-01 Package A". Uncommitted, not released, not certified. All evidence is `SAME_SESSION_VERIFY`.
+
+- **Policy:** `warehouse.floor_map` (all plans), `warehouse.floor_planning` (Core), `warehouse.live_map` (Growth). The private Growth checks on geometry are removed. No price, schema, role, plan identifier or Shopify handle changed.
+- **RED:** 11 of 14 contract tests and 5 of 7 page tests failed before the change; the rest are controls.
+- **Real routes and database, isolated copy:** 6 of 6.
+  - Core draws, resizes, multiplies, moves and reloads the same floor; reads bin stock; creates a New count for that bin.
+  - Basic reads its own map only, as geometry. Ten writes and five reads are refused, 403 `COMMERCIAL_ACCESS_DENIED`, and every location row is unchanged. Editing returns with Core.
+  - Growth and Scale keep editing, stock, indicators and live activity. A Core operator reads the map and cannot manage it.
+- **Existing integration suites:** 5 suites, 89 tests, 0 failures. Two were updated for the new contract: Core is allowed on the layout and in location search; Basic is the refused plan.
+- **Affected frontend suites:** 81 suites, 1,141 tests, 0 failures, in serial groups on one worker.
+- **Contract suites:** 27 affected suites, 682 tests, 0 failures. The one full contract run (13 failed, 1,973 passed) came before the last corrections; a second full run did not finish in the time limit. `gh1131-b-node-runner` failed once in the first (`kill EPERM`) and passed when run again.
+- **Types:** against current package source, `TSC_ERROR_COUNT` backend 0, frontend 19 (the known baseline); `TARGET_ERROR_COUNT` 0. In this worktree the backend shows 2 and the frontend 20 until `commercial-policy` and `floor-planning` are rebuilt.
+- **`require-capability.test.ts`: pre-existing, not a Package A regression (2026-12-26, `SAME_SESSION_VERIFY`).** Baseline `b446b9870` and Package A ran one after the other on one fresh disposable database: 291 of 291 migrations, restricted role, packages built from this source, database dropped afterwards.
+
+  | Plan of shop 1 | Baseline failed | Package A failed | Rows for that plan, Package A |
+  |---|---|---|---|
+  | No shop | 40 of 40 | 50 of 50 | none |
+  | Basic | 32 of 40 | 36 of 50 | 9 of 9 pass |
+  | Core | 27 of 40 | 28 of 50 | 9 of 9 pass |
+  | Growth or Scale | 15 of 40 | 16 of 50 | 9 of 9 pass |
+
+  - The 16 failures: 14 also fail on the baseline; 2 are new `warehouse.live_map` rows with the same cause. The baseline's 15th is the retired rule that refused Core.
+  - Cause: the test puts the plan in the token and creates no shop. The middleware has read the plan from the database since `b21e8e9a5` (2026-10-26).
+  - One of the 14, the role test, sends no shop at all. The capability check then stops with `SHOP_CONTEXT_REQUIRED` (500) before the role check; access is not granted. The role refusal itself is proven in the Package A database suite (Core operator, 403 `ACTION_FORBIDDEN`).
+  - Materiality: low. For the plan the shop really has, every row passes on both revisions. The gap was in the test, which CI does not select. Reconciled below.
+  - The first run, which reported the 16, used the local environment's database without a preflight. It is not evidence.
+- **Legacy test reconciled (owner, 2026-12-26):** the file moved to `tests/integration/entitlements/require-capability.test.ts`, on a real shop and a disposable database. No production code changed. Final run: 41 tests, 0 failures, through the canonical launcher in an isolated copy: migrated from empty, packages built from this source, database dropped. The first run failed 1 of 41: the small test app did not set the tenant the way sign-in does.
+
+  | Old case (50) | Now |
+  |---|---|
+  | 36 plan decisions (9 capabilities, 4 plans) | Kept. The saved plan decides, and the token claims a wrong plan |
+  | Denial body with `requiredTier` | Kept, on every refusal instead of one |
+  | 9 "Scale is never refused" | Retired as duplicates of the Scale rows above |
+  | 2 "the plan check ignores the role" | Kept |
+  | Operator write refused for the role | Kept, now exactly `ACTION_FORBIDDEN`, with the owner allowed as control |
+  | Plan follows the token, without a database | Replaced by its opposite: a plan change applies to the next request with the same token |
+  | (new) | Below the plan, even the owner is refused, for the plan |
+
+  - Why not deleted: `representative-route-commercial-gate.test.ts` counts every answer except a commercial 403 as allowed, also a 500. The moved file accepts only an exact 200 or an exact 403.
+  - CI scope is unchanged: CI selected neither the old file nor the new one.
+- **Also from Core, because they share the capability:** locations in Global Search, the batch-detail map and variant placement.
+- **Names and claims:** "Basic" in the app, emails, pricing, FAQ, terms, comparisons and Help. No page claims several warehouses. The Overview preview no longer shows invented stock.
+- **Outstanding:** browser check on the acceptance runtime (its build predates this change; rebuild needs owner approval), the independent review (REVIEW-01), Release C certification.
+
+## GH-1391: unit-record workshop ratified (owner, 2026-12-24)
+
+The owner ratified workshop revision 3: decisions D1 to D6, the regression contract, migration 0293 and a separate cancellation recovery (GH-1399). The
+contract is in the recount playbook, "Unit records after a direct Shopify fulfilment". Nothing is implemented.
+
+**Safeguards and milestones: recorded.** The owner supplied the exact wording of the three binding safeguards and the M1–M2 split the same day; both are in that section.
+M1 and M2 are certified together within Release C. GH-1399 stays a separate pre-launch blocker.
+
+## Release B: closing reconciliation (2026-12-24)
+
+Documentation only; no test, build or production write. **Release B is certified and deployed.** What still keeps its housekeeping open is listed below.
+
+| Subject | State | Evidence |
+|---|---|---|
+| Certification | Passed on `b446b9870` | Run 51656554454, success on that SHA |
+| Deployment | Complete on both Machines, 0285 to 0292 applied | Run 51660573544, success on that SHA; `main` has not moved since |
+| Independent review | Complete, no blocking defect; phone screens not read in full | "Release B: independent review" |
+| GH-1024 paid draft and fulfilment | Both acceptances passed on #1001 | The GH-1024 sections |
+| AMD-1 recovery | Passed on #1001 | "Release B: certification, deployment and AMD-1 acceptance" |
+
+**Outstanding:**
+
+| Obligation | Owner issue | When |
+|---|---|---|
+| Unit records after a direct Shopify fulfilment | GH-1391 | Release C; before the first external merchant |
+| Returned items after a cancelled fulfilment | GH-1399 | Before the first external merchant; needs its own design |
+| Disposition of the missing `orders/create` recovery | GH-1024 | Owner decision; the issue stays open until then |
+| Repair or waiver of stored numeric rows, #1011 last, then acceptance on a new order | GH-1387 | Owner authorization |
+| Closure of the other Release B issues | GH-1388, GH-1396 | See "Issue closure" below |
+| D4 monitoring | Owner | Running since deployment; no check recorded yet |
+| Physical smartphone acceptance (iPhone with Safari, Android with Chrome) | GH-1392 | Release D, not waived; before the first external merchant. Include B4 on both devices using new test orders. Activate an existing pick, downgrade, finish it on the phone and verify that a fresh claim is refused and the device lock still holds. |
+
+**Preserve #1011**, and #1001 with `PICK-04` as evidence.
+
+**Issue closure** (agent assessment from existing evidence; only GH-1234 was closed):
+
+| Issue | Assessment |
+|---|---|
+| GH-1234 | **Closed by owner decision 2026-12-24.** Its three open items are done: independent review, GitHub CI and release. Its suite is in the step "Run warehouse execution integrity regressions", which passed in run 51656554454. Follow-ups are in GH-1235 and GH-1335 |
+| GH-1388 | **Not eligible.** Order #1001 shows the right total and paid status. An edit, refund and partial payment are not proven in production; that acceptance runs with GH-1387 on a new order. Recovery of older orders needs authorization or a waiver |
+| GH-1396 | **Owner decision.** The code is released, browser acceptance was accepted and Help was updated. Physical printing and scanning are deferred to Release D. GH-1099 is closed, so closing GH-1396 would leave no open issue for it |
+| GH-1387, GH-1024, GH-1391, GH-1392 | Not eligible: open work above |
+
+**Help.** Merging to `main` publishes Help.
+
+| Article | Disposition |
+|---|---|
+| `resolve-warehouse-exceptions.mdx` | Corrected locally: it said a problem always closes once its bins are counted. Returned items after a cancelled fulfilment are the exception |
+| `troubleshoot-barcode-scanning.mdx` | No change: it says not to expect camera scanning in Pick. Correct it after physical smartphone acceptance |
+| Pick and count articles | No change until GH-1391 is released; then describe "Count this bin" |
+
+**Baseline.** Release C work is on `feat/release-c`, created from `b446b9870` with the pending changes carried over, uncommitted. `feat/release-b` is kept.
+
+### `RELEASE-OPT-01`: Release B optimization assessment
+
+From recorded GitHub run data, one run each. Nothing here is approved or implemented. Runner time is not billed cost; billing was not checked.
+
+| Minutes (elapsed / runner / longest job) | Release A | Release B | Release B run |
+|---|---|---|---|
+| Certification | 17.9 / 78.8 / 17.2 | 21.7 / 91.6 / 20.9 | 51656554454 |
+| PR security, passing run | 15.2 / 64.7 / 14.3 | 22.0 / 74.8 / 20.5 | 51652677456 |
+| PR UI, passing run | 16.7 / 16.6 / 16.6 | 14.5 / 14.4 / 14.4 | 51652677299 |
+| Main push security | 17.5 / 63.1 / 15.2 (transition) | **1.0 / 0.7 / 0.3** | 51656551572 |
+| Main push UI | 0.3 / 0.2 / 0.2 | 0.5 / 0.3 / 0.3 | 51656551568 |
+| Fly deployment | 12.4 / 12.0 / 11.6 | 12.8 / 12.6 / 12.3 | 51660573544 |
+| Merge to deployed, with owner wait | 34.8 | 40.5 | PR 1397 |
+
+The workloads differ: Release B added integration suites. This is not a like-for-like benchmark.
+
+| Area | Finding |
+|---|---|
+| Execution time | The slowest certification job is now `regression-fulfilment` (20.9 min), not UI (18.3). Its merchant stress step alone takes 11.4 |
+| Cost | About 284 runner-minutes over the eight runs. The failed first PR attempt used 90 of them |
+| Redundancy | Main-push evidence reuse is now measured in the steady state, which GH-1347 still listed as open. It works |
+| Reliability | 1 of 2 PR attempts failed, on two suites that shared a database. No product defect. It delayed the green PR by about 37 minutes |
+| Automation | Seven changed integration suites are still outside CI ("Release B: independent review and counted Stow CI registration") |
+| Security | `main` still has no branch protection. The release gate refuses an uncertified commit, but nothing blocks a merge |
+| Observability | Nothing alerts on the two D4 conditions; the check is manual |
+| Scalability | No new measurement. GH-1398 owns it, after launch |
+
+**Opportunities (proposals; savings are estimates):**
+
+| # | Change | Now | Expected | Effort | Confidence | Owner issue |
+|---|---|---|---|---|---|---|
+| 1 | Move the LSU compatibility step (4.8 min) from `regression-fulfilment` to `regression-receiving` | 21.7 min certification | About 2.5 min less; UI becomes the slowest job again | Small | Medium | GH-1347 |
+| 2 | Contract test that refuses two suites sharing a database in one step | 90 runner-minutes and about 37 min lost once | Avoids that failure type | Small to medium | Medium | GH-1347 |
+| 3 | Run the migration checks closer to the database. 169 of 222 s went to checksum sync (51) and the RLS gate (118), through the proxy | 3.7 min | Up to 2 min less | Medium; touches privileged credentials | Low | GH-1347 |
+| 4 | Branch protection on `main` | None | Blocks a merge without green checks | Small | High | GH-1347 |
+
+**Recommendation:** none before submission. The owner deferred CI/CD work until after launch unless a material release blocker needs it, and none of these is one. They
+wait with Milestone B. The assessment is also posted on GH-1347.
+
+## Release C: D4 overage billing required before submission (owner, 2026-12-26)
+
+**Owner decision.** Overage billing is mandatory before Shopify submission. This replaces the conditional deferral (2026-12-23, confirmed 2026-12-24) and every
+later "D4 stays deferred". Basic's hard limit, the free trial, uninterrupted work, the paid rates and the protection against retroactive charges stay as ratified
+in PLAN-ACCESS-01. Not authorized yet: implementation, activation, any live charge.
+
+**Audit** (read-only, `SOURCE_FINDING` at `b446b9870` plus uncommitted Release C work; no test run). HIGH risk.
+
+- **Exists:** metering at packing, one durable outbox row per charged order, atomic claim with backoff, Shopify and Stripe delivery, and the B5 safeguards.
+- **Missing:** production runs `server.js`, which never starts billing delivery (`bootstrap/workers.ts:36`). `BILLING_OVERAGE_CHARGE_START_AT` is not set in the
+  repository; without it, orders are recorded as not chargeable.
+- **Missing proof:** no behavioral test of the Shopify request, and `billing-overage-outbox-dispatcher.retry` is not registered in CI.
+- **Shopify documentation, read 2026-12-26:** billing idempotency keys are enforced permanently; an event outside the open cycle is not billed; HTTP 202 is
+  acceptance only, and the billing result is shown only in the Dev Dashboard logs.
+
+**Proposal (agent; not ratified)**
+
+1. Start a billing-only loop in the server process, with the same drained stop as the Shopify sync loop. Never start the combined dispatcher there: it would also
+   mark historical generic events as published.
+2. Restore the merchant wording listed in "Release B: overage statements audit".
+3. Set the charging start once, no earlier than the moment the new wording is live. Changing it later makes undelivered events permanently unchargeable.
+4. Ship with B1 to B5, after the independent review. Then one separately authorized live event, confirmed in the Dev Dashboard.
+
+## Release C: consolidated housekeeping from REVIEW-01 (2026-12-26)
+
+Record only, `SOURCE_FINDING` on uncommitted Release C work. No test was run. Neither item is done. Both belong to consolidated housekeeping, before certification.
+
+- **F3, CI coverage.** This corrects the "four suites still outside CI" count above. Matched against the workflow patterns and `db-regression-targets.json`, these
+  ten suites carry the main proof for account standing, seats, Shopify cancellation and charge protection, and CI does not run them:
+  - New or moved: `entitlements/account-standing-plan-access-01`, `entitlements/team-seats-plan-access-01`, `entitlements/require-capability`,
+    `floor-planning/plan-access-01`, `migrations/membership-seat-selection-0294.migration`.
+  - Changed by this work and never registered: `billing/shopify-app-pricing-reconciliation`, `billing/stripe-payment-state-access-w1`,
+    `billing/stripe-subscription-freshness-w1`, `workers/billing-overage-outbox-dispatcher.retry`, `wms/shipped-order-commercial-enforcement`.
+  - Proposal, not ratified: register all ten. **Superseded 2026-12-26:** registered, see "Release C: F3 and F4 housekeeping".
+- **F4, unrecorded test deletion.** (**Reconciled 2026-12-26**, see "Release C: F3 and F4 housekeeping"; OPS-UX-01 and its playbook had recorded the retirement, CI had not.) `tests/unit/ui/wms/WmsOperationsPage.needs-attention.test.tsx` is deleted in this worktree and no entry explains it. The Needs
+  attention strip it tested is no longer on the Operations page. To do: map its assertions to their replacements, or record why each is obsolete.
+
+## Release C: F1 and F2 corrected locally (2026-12-26)
+
+Owner-approved Package 1. Uncommitted, not deployed, no provider call. `SAME_SESSION_VERIFY`: the independent high-risk review is still outstanding. D4 delivery is unchanged.
+
+- **F1, trial to paid.** A Shopify trial is stored as `active` without a trial end or a paid cycle, so access continues when Shopify converts it. The trial worker runs
+  every 5 minutes instead of every 6 hours and asks Shopify before it records the end of a LaSyncro trial. A purchased plan is applied. If Shopify cannot answer, nothing
+  is recorded or announced; access still ends at the exact time.
+- **F2, confirmed loss.** An explicit empty answer with no known future end moves the shop to Basic. A known future end is honoured. Errors and incomplete answers change
+  nothing. An uninstall with paid time left is recorded as `canceled`, so access ends at the period end and the uninstall worker can record it.
+- **Charging guard.** Packing records an overage only inside a paid cycle whose start and end are both known. Usage is always recorded.
+- **Superseded assertions.** The B5 assertion that a Shopify trial is stored as `trialing`; reinstall assertions that Basic has no warehouse module (now: no Growth-only
+  module). Metering fixtures (B1, B2, commercial enforcement) gained the paid cycle a paid plan has; their assertions are unchanged. The GH-1226 R2 race now models a
+  purchase made just after the worker asked Shopify.
+- **Evidence.** The 12 RED tests pass. 21 affected integration suites: 325 tests pass on disposable databases. 7 contract and unit suites: 87 pass. 2 worker suites,
+  including the new 5-minute interval test: 71 pass. Backend typecheck: `TSC_ERROR_COUNT=0`.
+- **F3, additions.** These suites cover this change and are also outside CI; not registered yet: `billing/shopify-trial-expiry-purchase-race-gh1226`,
+  `billing/subscription-transition-precondition-gh1226`, `billing/shopify-oauth-commercial-reconciliation`, `billing/stripe-invoice-period-fi002`,
+  `billing/commercial-surface-api`, `entitlements/trial-expiry-commercial-state-freshness` and the unit suite `workers/trial-expiry-interval-plan-access-01`.
+  With the ten above, F3 now lists seventeen.
+
+## Release C: D4 regression contract, RED (2026-12-26)
+
+Tests only. No production code, provider call or commit. `SAME_SESSION_VERIFY` on uncommitted work at `b446b9870`, after F1/F2. R1 to R6 come from the D4 audit; the
+numbering of R7 to R10 is an agent proposal, because no earlier record defines them.
+
+**Plan-change overcharge (`SOURCE_FINDING`, reproduced locally).** Shopify applies a higher plan at once and starts a new cycle. LaSyncro can learn of it as late as the
+6-hour sweep. Until then packing uses the old allowance, and Shopify would bill that order in the new cycle although the new plan includes it. The delivery code sends it today.
+
+| ID | Contract | Today |
+|---|---|---|
+| R1 | The server starts one billing-only loop and drains it on stop; `WORKER_RUNTIME=true` adds none | RED; the second part passes |
+| R2 | The first order above the allowance records one unit with its plan, shop, cycle start and cycle end | RED: cycle start missing. Limits of all three plans pass |
+| R3 | Overlapping dispatchers send once | Passes |
+| R4 | Shopify request: 202, 401, 429, 5xx, timeout | Passes, 8 tests |
+| R5 | Never sent: Basic, trial, no or another charging start, closed cycle | Passes for trial, Basic and charging start; closed cycle has no test of its own |
+| R6 | Seven merchant texts say that additional orders are charged | RED, 7 |
+| R7 | Sent only if Shopify reports the same plan and the same cycle start | RED, 3; the matching case passes |
+| R8 | No answer from Shopify: nothing is sent and the event stays queued. More units at Shopify than LaSyncro sent: stop and tell the operator | RED, 2 |
+| R9 | Refused rows do not delay a valid one | RED (same test as the R1 loop) |
+| R10 | A plan that ended at Shopify is not charged | RED |
+
+**Results.** Unit and contract: 9 RED. Integration on a fresh database: 7 RED, 41 pass (48 in three suites), `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`.
+
+**Minimal reconciliation (proposal).** Before sending, read `activeSubscription`, which `fetchShopifyBillingState` already does. The answer must be newer than the order.
+If plan and cycle start match, the order belongs to that cycle; if the merchant upgrades after the answer, Shopify documents that it refuses the older timestamp. One answer
+covers every earlier order of that shop. Compare `items.usage.quantity` with the units sent in the cycle. Shopify documents that figure for tiered prices only, so its presence
+for our meter must be confirmed in the live check.
+
+**Migration 0295: not necessary.** The cycle start goes into the existing JSON payload. Refused rows are handled by draining the queue in each pass; the claim, retry and
+publish functions of 0157 stay as they are. Reconsider if refused rows grow into the thousands.
+
+**Open:** Stripe has no plan-change check (R7 covers Shopify). A provider success followed by a failed save has no test of its own. The retry suite and the new R4 suite are not
+in CI (F3). Existing screen tests pin the old wording and change with R6.
+
+## Release C: D4 implemented locally (2026-12-26)
+
+Owner-approved R1 to R10 plus: Shopify-only delivery, closed-cycle and post-delivery failure tests, isolated and visible refusals. HIGH risk, uncommitted, not deployed.
+No live charge, provider call, activation date or migration. `SAME_SESSION_VERIFY`: the independent high-risk review is still outstanding.
+
+- **Delivery.** The server runs one billing-only loop, every 30 seconds. It handles every due event once per pass and drains on stop. Without
+  `BILLING_OVERAGE_CHARGE_START_AT` it does nothing.
+- **Shopify check.** Before sending, Shopify must report the plan and cycle start recorded at packing, in an answer newer than the order. One answer per shop and pass
+  covers all its earlier orders. The Partner request now stops after 10 seconds. If Shopify cannot answer, nothing is sent and the event stays queued.
+- **Usage check.** If Shopify reports more units than LaSyncro has attempted in the cycle, delivery for that shop stops. A unit whose answer was lost is counted as attempted.
+- **Refusals are final:** `BILLING_OVERAGE_OUTSIDE_CHARGE_WINDOW`, `BILLING_OVERAGE_PLAN_OR_CYCLE_CHANGED`, `BILLING_OVERAGE_STRIPE_DELIVERY_DISABLED`. The event stays
+  unpublished with the reason in `last_error`. It is claimed again at most every 5 minutes, without a provider call and without delaying valid events.
+- **Operator visibility is the server log and `last_error`.** Labels: `[BILLING_OVERAGE_REFUSED]` (once per event), `[BILLING_OVERAGE_DELIVERY_FAILED]`,
+  `[BILLING_OVERAGE_ACCEPTED_NOT_RECORDED]`, `[BILLING_OVERAGE_PROVIDER_USAGE_MISMATCH]`. No alarm is connected to them.
+- **Accepted by Shopify, not saved here.** The event is retried with the same key, which Shopify documents as never billed twice.
+- **Wording.** All seven texts now say that additional orders are charged. Signed-in screens and alerts say so only for a Shopify plan in a paid cycle (`overage_charged` on
+  `/billing/usage`); trials and older Stripe subscriptions read that nothing is added to the bill. Public pages and Help describe Shopify billing.
+- **API 2026-07.** Endpoints and fields match Shopify's documentation, read 2026-12-26. Not proven: the type and presence of `items.usage.quantity` for our meter. When it is
+  absent, the usage check is skipped and the plan and cycle check still applies.
+
+**Changed assertions, all because the approved contract changed:** the loop test uses Shopify events instead of Stripe ones; three screen suites expect the new wording. The
+missing-Shopify-ID retry test gained a plan answer in its setup; its assertions are unchanged.
+
+**Evidence.** All 16 RED tests pass. Six tests added for the extra conditions failed first: two integration, and four unit tests that failed because the loop did not exist. Closed cycle and "accepted but not recorded is
+not a mismatch" already passed.
+
+- Integration, disposable databases: 11 affected suites pass on their latest run, including retry, metering, enforcement, admission, reinstall, reconciliation and the
+  billing API. Cleanup: `zero_orphans_baseline_preserved` on every run.
+- Unit and contract, final source: 61 suites, 1,537 tests. Billing and top-bar screens: 213 tests (one fixture corrected and its suite rerun, 19/19).
+- `TSC_ERROR_COUNT=0` backend; 19 frontend, equal to the baseline. `TARGET_ERROR_COUNT=0`.
+
+**Failures outside D4.** (**Corrected 2026-12-26**, see "Release C: F3 and F4 housekeeping": 33 of the 39 are caused by the Release C seat rule, not pre-existing.) A broader packing run failed in five suites (39 cases). Four are recorded above under "Neighbour suites": `pack-order-session-b2-1`,
+`pack-order-session-service-b2-1`, `pack-commercial-b1-claim-race` G2 and `pack-parcel-s1`. New to the record: `pack-lock-order-p1-dl`, 16 of 19 cases. Its batch is still
+`pending` at the first pick (`PICK_BATCH_NOT_PICKING`), before any packing or billing. A refused claim for lack of a seat is likely, not proven. None was changed. They were not
+rerun without D4, so "unrelated" rests on the earlier record and the failure point.
+
+**Test isolation finding (existing, not fixed).** `lifecycle/gh1068-t3b-durable-sync-dispatch` leaves the shared `orders_projection` cursor at its maximum. One case of
+`wms/order-admission-plan-access-01` failed when both ran on one database, and passes without it. CI already runs them in separate targets; keep it so.
+
+**F3, additions** (registered 2026-12-26, see "Release C: F3 and F4 housekeeping"). `tests/unit/backend/billing/shopify-app-events-delivery-d4.test.ts`. F3 now lists eighteen. Changed by D4 and already
+listed: `workers/billing-overage-outbox-dispatcher.retry`, `wms/shipped-order-commercial-enforcement`, `billing/commercial-surface-api`.
+
+**Before activation.** (1) Independent review. (2) Release the wording and set the charging start together: until the date is set, the texts announce a charge that is not made.
+(3) One separately authorized live event, confirmed in the Dev Dashboard, including whether Shopify reports usage for our meter.
+
+## Release C: F3 and F4 housekeeping (2026-12-26)
+
+Local, uncommitted. No production code changed. `SAME_SESSION_VERIFY`. GitHub CI has not run on this work.
+
+**F3: all 18 suites are registered in existing steps; no job or step was added.** Each new command gets its own disposable database.
+
+| Step | Added |
+|---|---|
+| Run warehouse execution integrity regressions | One integration command: account standing, team seats, require-capability, trial-expiry freshness, floor-planning plan access, migration 0294. Unit: `trial-expiry-interval-plan-access-01` |
+| Run SMB merchant stress regressions | One integration command: eight billing suites, `shipped-order-commercial-enforcement`, `billing-overage-outbox-dispatcher.retry`. Unit: `shopify-app-events-delivery-d4` |
+
+- **No duplicates:** none of the 18 was in the workflow or the registry before. `gh1068-t3b-durable-sync-dispatch`, which parks the shared projection cursor, stays in its own job.
+- **Evidence:** each group ran as one command on a fresh database: 84/84 and 105/105, cleanup OK. Unit 9/9. CI contracts 97/97. `UNOWNED=0`, `MULTI_OWNED=0`.
+
+**F4: `WmsOperationsPage.needs-attention` coverage.** The strip was removed by OPS-UX-01 (Concept B). The deletion had no entry in `frontendRetirements`, which makes the CI test
+selection fail with `FRONTEND_COVERAGE_REMOVED`. The entry is added and the retired count in `ci-efficiency-1360` goes from 32 to 33.
+
+| Deleted assertion | Now |
+|---|---|
+| Eligible alerts, backend order, full count | `ops-console-model`, `ops-console-surface` (cap of five) |
+| Alert route | `ops-console-surface`, `ops-console-now-v1-alert-deep-link` |
+| Loading or failed inbox is never an all-clear | `ops-console-surface`, "deliberate states" |
+| One inbox reader, no second poll | `ops-console-surface`, top-nav consolidation |
+| History content and empty state | `ops-console-history-v1-contract` |
+| No alert controls or writes on Operations; scanner stays | `WmsOperationsPage.workspace-opsux01` |
+| Limit of three rows, "more" control, strip window, Escape, absence for operators | Obsolete: the strip is gone. The page shows no alerts (tested as owner) |
+
+Mapped by reading the tests; those suites were not rerun here. F4 also listed one deletion only: `tests/unit/backend/middleware/require-capability.test.ts` is deleted too. Its
+replacement is the integration suite registered above.
+
+**The 39 packing failures** (settled 2026-12-26, see "Release C: the 39 packing failures corrected")
+
+| Cases | Baseline evidence | Classification |
+|---|---|---|
+| `pack-lock-order-p1-dl` 16, `pack-parcel-s1` 17 | Both passed (37/37) in CI on `b446b9870`, run 51656554454 | **Not pre-existing.** The B4 seat rule refuses the test's worker: 33 responses, all 403 `WORK_SEAT_REQUIRED`. The shops are on Core without enough seats |
+| `pack-commercial-b1-claim-race` G2, 1 | Recorded as the same failure on main (`5dc58dd85`) | Pre-existing by that record; not rerun |
+| `pack-order-session-service-b2-1` V17, `pack-order-session-b2-1` S24c, 2 | Baseline source: the invoice route writes only `printing`; the tests expect `printed`. V17 is GH-1395 | Baseline source explains both; baseline not run |
+| `pack-order-session-b2-1` S17, S17b-1, S17b-2, 3 | None. They resemble G2 | **Unproven** |
+
+- **Blocks CI:** the first two suites run in "Run Ship Operations S1 parcel runtime", so CI fails until their fixtures get seats, as was done for the pack session suites. Not
+  changed here: the fixture correction was not part of this brief.
+- **Still needed:** run the three session and claim-race suites on `b446b9870` to settle the last six.
+
+**Help.** Reviewed against these findings: no text changed. The billing page already describes D4 charges, so it must be released together with the charging start.
+
+**D4 obligations unchanged:** independent high-risk review; wording and charging start released together; one separately authorized live event, confirmed in the Dev Dashboard,
+including whether Shopify reports usage for our meter; no alarm is connected to the billing log labels.
+
+## Release C: the 39 packing failures corrected (2026-12-26)
+
+Test files only; no production code changed. Uncommitted. `SAME_SESSION_VERIFY`.
+
+- **Seat fixtures, 33 cases.** `pack-lock-order-p1-dl` and `pack-parcel-s1` got `extra_seats: 10`, as the pack session suites have. Assertions unchanged. 37/37 pass.
+- **The other six, baseline run.** The three suites were run on `b446b9870` in a separate copy: the same six cases fail there (6 failed, 58 passed). They predate Release C.
+- **Cause: obsolete assertions, no regression found.**
+  - S17, S17b-1, S17b-2 and G2 expected a cancelled order to leave packing after its first Pack scan. The amendment of 2026-12-07 in
+    `wms_end_to_end_decision_contract.md` says packing continues and the cancellation is recorded separately. They now assert exactly that.
+  - S24c and V17 expected the invoice job to become `printed`. By F-03B a generated PDF does not prove a print; the route sets `printing`. This answers the test part of GH-1395.
+- **Invariants kept.** New case S17b-3 keeps the original contract where it still applies: a cancellation before the first Pack scan refuses the takeover and leaves the session
+  untouched. S17b-2 now proves by error code that the replaced packer is refused, and that only the new holder's scan is added.
+- **Result.** Five suites, 102/102, on disposable databases (37 and 65 in two runs; only test files changed between them). `zero_orphans_baseline_preserved`.
+
+## Release C: consolidated verification (2026-12-26)
+
+Tests, CI registration and documentation only; no production code changed. Uncommitted. `SAME_SESSION_VERIFY`. Stopped by the time limit; see what is open.
+
+- **Migrations 0293 and 0294, PostgreSQL 17.2, disposable:** fresh install to 0292 and a database restored from a dump at 0292 both take them; repeat runs change nothing; the
+  two schemas match once PostgreSQL's cast formatting is normalized. 20,000 existing synthetic orders stay unchanged. Rollback and reapply pass. No production data; lock time not measured.
+- **CI registration:** `pack-commercial-b1-claim-race`, `pack-order-session-b2-1` and `pack-order-session-service-b2-1` join "Run Ship Operations S1 parcel runtime".
+- **GH-1395:** both questions are answered in this source. Eligible for closure after merge with green CI, not before.
+- **Contract project:** 118 of 119 suites, 2,061 tests passed. The one failure counted commands of a CI target that has since gained one; the test now reads the number from the registry.
+- **Integration batch 1 (pack, pick, label, shipping, release):** 44 suites; 365 passed, 30 failed, 18 skipped. 29 failures are obsolete fixtures; one is R14 below.
+- **Obsolete fixtures corrected:** a short pick with found units needs a product scan (GH #1359); the Shopify mock needs `pageInfo`; a write-off needs an owner or admin;
+  recount writes need an operation identity. `pick-exception-allocation-1049` also proves that an unscanned report writes nothing.
+- **Open finding, R14_CONCURRENT (`release-regression-completion`), left failing.** Two releases compete for the same stock. Expected: the loser gets 409 and its order stays free
+  of constraints. Actual: 201 with no batch, and the order is marked Out of Stock. The response shows no overselling; the test stops before its own stock checks. By source reading,
+  the shop-wide release lock (#1305, 2026-11-24) causes it and is unchanged by Release C; baseline not run. The suite is not in CI. Needs an owner decision.
+- **Return-linked stow erasure:** passes. New case in `shopify-privacy-lifecycle-1076`: linked tasks, claimed or not, are erased with their returns; another shop is unchanged.
+- **Rerun after correction, passing:** `pack-shortage-start-security-replay-001`, `pack-generic-entry-01`, `pick-exception-allocation-1049`, `release-v2-expectation-capacity-1145a`.
+  Also passing: `dispatch-s5`, `returns-cascade-parcel-s7`.
+- **`pack-cycle-authority-guard.concurrency`, not passing, unclassified:** with its fixture corrected it hung; sessions waited on the #1305 location lock and on each other's
+  open test transactions. Stopped, no result. Test design or product cause not established.
+- **`recount-reassignment`:** corrected to send current requests, not run. Its failed case leaves a transaction open and blocks later suites in the same database.
+- **Not run:** frontend suites; `problem-center-access`; the remaining stow, receive, recount, returns and supplier suites; the receiving journey with a receipt open at downgrade.
+
+## Release C: R14 and cycle guard classified, not closed (2026-12-27)
+
+Read-only for product and tests; this entry is the only change. Uncommitted. `SAME_SESSION_VERIFY`. Run in a separate copy, one suite at a time, on disposable databases; all dropped.
+Baseline `b446b9870` was compared by source, not run.
+
+- **R14_CONCURRENT:** reproduced, 12 of 13 pass. The loser gets 201, no batch, one newly blocked order. `releaseBatch` takes the shop-wide 1305 lock first, on baseline too
+  (#1305, 2026-11-24), so the loser reads stock after the winner commits and the old 409 path is not reached in this race.
+- **R14 stock:** with only the 409 and no-constraint assertions replaced in the copy, the other stock checks pass: one batch, no partial hold or allocation, no overselling, nothing negative.
+- **R14 retry: not proven.** The response says Out of Stock, but the saved constraint is `customer / incomplete_address`; no inventory constraint was saved. After the winner's batch
+  was cancelled and its 24 units released, the loser was still refused as "Address Issue". Likely fixture: the suite
+  seeds no address and no `order_revenue_units`, the rows the stock evaluator reads. Not confirmed with a complete order. The Out of Stock contract needs that proof first.
+- **`pack-cycle-authority-guard.concurrency`:** likely obsolete test expectations. `httpResolveProblemTask` takes the 1305 lock before the task and order locks; Release C does not
+  change that. Samples show requests waiting on 1305 where the test expects a task or order lock, so its helper fails and leaves its own transaction open. The holders were idle in
+  the test, not waiting on each other: no deadlock seen. The run was cut at 60 s, so there are no per-case results and a product defect is not ruled out.
+
+## Release C: R14 and cycle guard corrected; blocked-order recovery compared (2026-12-27)
+
+Test files and this ledger only; no production code changed. Uncommitted. `SAME_SESSION_VERIFY`. Two suites, one at a time, on disposable databases; all dropped. This closes the two
+open items of the entry above.
+
+- **`release-regression-completion`: 13/13.** The order fixture now has a shipping address and its revenue unit, for every case in the suite. R14_CONCURRENT expects the Out of Stock
+  result instead of the 409. It proves the saved reason (`inventory / oversell`), no overselling, a refused retry while stock is short, exact stock return, and a successful release
+  after the canonical re-check. The test calls that re-check directly; it does not run a receipt.
+- **`pack-cycle-authority-guard.concurrency`: 9/9, 30 s limit per case.** 4a and 4b now expect the request to wait on the 1305 lock. 3b keeps the `NOWAIT` proof with an emulated task
+  holder. New case 3c runs both real paths: the resolution commits once and the generic request changes nothing. A failed case now rolls back its open transactions: with one
+  failure forced in a copy, the later cases passed and the run ended normally. No product defect found here.
+- **Types:** no type error in the changed code. Only unresolved `api-src` import paths, which unchanged files report too. The full test type check stops at an existing syntax error in
+  `tests/integration/auth/register-no-auth-side-effects.test.ts`, unchanged since 2026-08-06.
+
+**Blocked-order recovery against the newly ratified contract** (owner, 2026-12-27). By source reading, except where marked. Nothing was changed.
+
+| Contract | Existing behavior | Result |
+|---|---|---|
+| Automatic re-evaluation when stock becomes available | Closing a receipt and confirming a stow re-check the affected orders. **Cancelling a batch does not: shown at runtime in R14, all units came back and the order stayed Out of Stock.** No re-check was found in recount, free stow, order-cancellation unwind or Problem Center stock returns; no scheduled sweep was found | **Discrepancy** |
+| Cumulative eligibility by priority | Each order is compared alone with all available stock, so several orders can be cleared for the same units. Stock is shared out by priority only at release, where the losers are blocked again | **Discrepancy** |
+| Automatic return to the Order Pool | The pool lists every order without an active block, so a cleared order returns by itself | Meets it, once re-evaluated |
+| No automatic batch release | Re-evaluation releases nothing. A separate worker releases batches for shops that turn on `auto_release_enabled` (off by default), and would include recovered orders | **Owner decision:** whether the opt-in worker is allowed |
+
+- **Also stale:** `shopify_submission_playbook.md` still gives 409 for two competing releases; `OrdersModule.md` says receiving never re-evaluates blocked orders.
+
+## Release C: blocked-order recovery audit and proposed correction (2026-12-27)
+
+AUDIT only: source reading plus the R14 evidence above; no test was run, no production or test file changed. The correction is a **proposal**, not an approved design.
+
+**Ratified contract (owner, 2026-12-27).** (1) Re-evaluate affected blocked orders when stock returns. (2) Eligibility is cumulative, in the existing order priority, and never counts stock
+twice. (3) Fully eligible orders return to the Order Pool. (4) Other blocking reasons stay. (5) Opt-in auto-release is unchanged. (6) Recovery never releases a batch.
+
+**Where stock comes back** ("shop job" = `shop_snapshot_jobs`, written in the same transaction as the stock change; today it only refreshes the snapshot, alerts and brief)
+
+| Path | Re-check today | Shop job today |
+|---|---|---|
+| Receipt closed; stow confirmed, including recovery stow | Yes, each order alone | Yes |
+| Opening stock cutover | Yes, each order alone; runs in `repeatable read` | Not found |
+| Batch cancelled (shown at runtime in R14) | **No** | Yes |
+| Recount, free stow, Problem Center quarantine credit and unit resolution | **No** | Yes |
+| Order cancelled or edited before picking; Shopify fulfilment that frees reserved units | Only the order in the event, not those waiting | Yes, through the order event |
+| Problem Bin registration settled to a location; stock review closed | **No** | **No** |
+
+**Priority authority.** `releaseBatch` and the Order Pool each write the same order: priority flag, SLA state, oldest order, order ID. Release also owns the eligibility rules.
+
+**Defects that shape the correction**
+1. `evaluateInventoryConstraint` compares one order with all available stock. Any later order event would therefore clear a block that a cumulative check had kept.
+2. The shop job is deleted without checking `scheduled_at`. A stock change committed while the job runs can lose its job. This is harmless for a snapshot, not for recovery.
+
+**Proposed correction: one function, existing job, no worker, table, migration or dependency**
+1. **`recoverBlockedOrders(trx, shopId)`**, replacing the loop in `revalidateOrdersForReceivedVariants`. It takes the 1305 lock, reads pickable stock once (`readReleaseCapacity`), and
+   subtracts the demand of orders already in the pool. It then walks the blocked orders in priority. An order clears only if all its variants fit; its units are then taken from the rest.
+   It writes through `projectOrderConstraints` and never calls `releaseBatch`.
+2. **Orders with another reason** (address, intake, pending Shopify edit) are left as they are and hold no stock. Resolving that reason must schedule the shop job; confirm this for
+   the address path.
+3. **Evaluator:** still blocks at once and clears at once when no demand remains. Otherwise it leaves an existing stock block for the function, the only place that clears one.
+4. **Triggers:** receipt and stow call it directly, as now, and keep their existing check that blocks a pool order whose own stock is gone. Every other path uses the shop job, as its
+   first step, in its own transaction. Its failure keeps the job for retry but does not stop the snapshot. Add the missing enqueue to the three paths without one; the cutover cannot
+   call the function directly because the 1305 lock needs `read committed`.
+5. **Shop job:** delete only if `scheduled_at` is unchanged since it was read, compared in SQL at full precision.
+6. **Priority:** move the order and eligibility rules into one shared definition used by release, pool and recovery.
+
+**Assessment**
+- **Concurrency:** release, receipt, stow and recount already take 1305, so recovery cannot run between a release's check and its reservation. Batch and order cancellation do not take
+  it. They lock orders first, while release takes 1305 first; taking 1305 late there could deadlock. The job avoids this because it starts after they commit. Release still
+  re-checks stock under row locks, so a stale clear cannot oversell.
+- **Transactions:** the job commits or rolls back with the stock change. Recovery is repeatable: a second run changes nothing.
+- **Tenants:** one shop per transaction with tenant context and forced RLS. `order_constraints` has no `shop_id`, so queries join `orders` on it.
+- **Inventory:** recovery only reads stock. It writes no movement, reservation or `inventory_truth` row.
+- **Cost and delay:** a fixed number of reads per run; writes only for orders that change. A job is due 2 s after the last enqueue and polled every 2 s; steady enqueues postpone it.
+
+**Regression contract (integration, real routes and dispatcher; RED first)**
+1. Cancel a batch, run the job: the waiting order is back in the pool; no batch and no new reservation exists. The R14 test drops its direct re-check call.
+2. Stock 10, blocked demands 6, 6, 4 in priority: the first and third clear, the second stays. Change the priority flag: the outcome follows it.
+3. A pool order's demand is subtracted first; that order is never blocked by the job.
+4. An order needing two variants clears only when both fit, and takes nothing otherwise.
+5. Address plus stock block: both stay and hold no stock; after the address is fixed, the order recovers.
+6. An unrelated event on an order kept back by priority does not clear it.
+7. One case per path in the table, including the three without a job.
+8. Concurrency, with real overlap: recovery against release; an enqueue during a running job is not lost; order cancellation against release does not deadlock.
+9. Another shop is unchanged. Stock, movements and allocations are identical before and after recovery. A second run writes nothing.
+10. Auto-release off: no batch. On: the worker behaves as before.
+
+**Affected neighbours.** `shop-snapshot-job-dispatcher` (lifecycle, processing), `enqueue-shop-snapshot-job`, `receive-close-enqueue`, `stow-inventory-credit-enqueue`,
+`recount-enqueue-ordering`, `opening-balance-physical-capacity-1145a`, `eligibility-reservation-parity-1145d`, `inventory-decision-contract`, `address-customer-decision-contract`,
+`inventory-outcome-attribution`, `release-v2-expectation-capacity-1145a`, `release-regression-completion`, and the auto-release suites.
+
+**Owner decision needed.** (**Decided 2026-12-27:** pool orders keep their place; see "Release C: blocked-order recovery contract ratified, RED", which also corrects this proposal.) Pool orders keep their place (proposed): a higher-priority blocked order can wait behind a lower-priority order that is already ready. The alternative,
+strict priority, would move ready orders back to Out of Stock when stock returns.
+
+**Risk:** HIGH proposed (inventory eligibility and concurrency), so independent review applies. **Not established:** the first-sync stock rebuild and `historicalCanonicalRepair` were not
+traced; path behavior other than batch cancellation is by source only.
+
+## Release C: blocked-order recovery contract ratified, RED (2026-12-27)
+
+**State: RED. Nothing is implemented.** Uncommitted on `feat/release-c` at `b446b9870`; evidence class `SAME_SESSION_VERIFY`. Builds on the audit above.
+
+**Ratified by the owner (2026-12-27)**
+1. **Continuity first:** orders already in the Order Pool keep their place. Blocked orders share what is left, in the existing priority.
+2. Eligibility of blocked orders is cumulative; stock is never counted twice.
+3. Other blocking reasons stay. Fully eligible orders return to the Order Pool automatically.
+4. Opt-in auto-release is unchanged, and recovery never releases a batch.
+5. **Being eligible is not a reservation.** Stock is reserved only at release, which checks it again.
+
+**Open audit questions, settled** (`SOURCE_FINDING` unless a RED case is named)
+- **First Shopify sync** rebuilds stock and schedules no shop job: add the enqueue. The **historical repair** service does not write `inventory_truth`, so it restores nothing.
+- **Batch cancelled:** its order returns to the pool and keeps its stock, so usually nobody else gains. Stock becomes free when an order is cancelled, or leaves the pool for another reason.
+- **Address fixed:** the correction event re-checks the order and schedules the shop job. No new trigger is needed.
+- **Undelivered return sent again (reship):** both paths clear the block and schedule no shop job. An order also short of stock would stay blocked. Add the enqueue.
+- **Intake problem:** no code resolves one today, so there is nothing to recover from. These orders stay out and hold no stock.
+- **Pending Shopify edit:** this corrects the audit. It is not a stored block and the pool shows such orders, so recovery treats them normally. Release already refuses them.
+- **Job rescheduling:** each enqueue moves `scheduled_at` to now, and a job is due 2 s after it, so steady activity postpones it without limit (RED 9). A change made during a run is
+  lost (RED 8).
+- **Proposed for both, without a migration:** a repeated enqueue adds 1 ms to the stored `scheduled_at`. The due time stays, and the value still changes, so the job is deleted only if it
+  is unchanged. Three places write the job directly (`projection.engine`, `processDomainEvent`, `resolve_operational_block`) and must use the shared helper.
+- **Lock order:** recovery takes the 1305 lock, then the candidate `orders` rows in ID order, as release does, then writes the blocks. It must not hold the job row meanwhile. The
+  row locks prevent a deadlock with an order event that writes the same order's blocks. Batch and order cancellation must not take 1305 after their order locks.
+- **Error handling:** the current loop catches a database error and continues, but PostgreSQL has then already aborted the transaction. Recovery must fail as a whole and keep the job.
+
+**RED evidence.** New suite `tests/integration/wms/blocked-order-recovery.test.ts`, run twice in an isolated copy. The first run was invalid for most cases: the install's demo orders were
+in the pool. The fixture was corrected, no expectation changed. Second run: **9 failed, 3 passed**, each failure at the assertion for its defect.
+
+| # | RED case | Today |
+|---|---|---|
+| 1 | Order cancelled before picking: the waiting order returns; nothing is reserved, moved or released | Stays Out of Stock with all units free |
+| 2 | Stock review closed: the shop job is scheduled | No job |
+| 3 | Two blocked orders, stock for one | Both return |
+| 4 | Flagged order first; a smaller order uses the rest | All three return |
+| 5 | A pool order keeps its place ahead of an older blocked one | Both are in the pool |
+| 6 | An address change does not let a waiting order skip the queue | Its stock block clears |
+| 7 | An operational hold without a target stays | It is cleared |
+| 8 | A change made while the job runs gets its own run | One run; the change is lost |
+| 9 | Constant activity cannot hold the job back | No run in 9 s |
+
+Guards that pass today and must keep passing: a cancelled batch's order keeps its stock; an address problem stays; an undelivered return stays. For case 7 no production writer of such a
+hold was found, so its merchant impact is not shown.
+
+**Still to add with the implementation** (contract, not yet RED)
+- Order needing two variants; tenant isolation; second run writes nothing; auto-release on and off.
+- Real overlap: recovery against release, and against an order event on the same order.
+- One case for each remaining path: Problem Bin registration settled, opening cutover, first sync, recount, free stow, reship.
+
+**Existing test that conflicts with the contract.** The last part of `R14_CONCURRENT` cancels the winning batch and expects the other order to become eligible. With continuity first, the
+winner is back in the pool and keeps the stock. That part must cancel the winning *order* instead. Not changed; its over-reservation assertions stay valid.
+
+**CI:** the suite is not registered, because it is RED. Register it with the implementation. **Next:** implementation needs the owner's authorization. HIGH risk: independent review applies.
+
+## Release C: INV-EXCEPTION-01 scheduled (owner, 2026-12-27)
+
+- **Order of work:** PLAN-ACCESS-01, then the INV-EXCEPTION-01 workshop and execution, then MAP-05. All within Release C.
+- **Language requirement (approved by the owner):** wording must be friendly to small and medium-sized merchants. It applies to the workshop and the execution, together with the plain-language
+  rules in `copy_content_strategy.md` and `product_design_principles.md`.
+- **State:** not started. Its scope is not recorded in the repository and is to be set in the workshop, except the item below.
+- **Mobile Order Pool layout correction (assigned here by the owner, 2026-12-27; not implemented).** At 375x812 the Order pool list in Order Flow shows less than one row at a time and scrolls inside a
+  small box. The layout is to be corrected so that orders can be read and chosen on a phone; the solution is set in the workshop. Evidence: `B-order-flow-mobile.jpg` in
+  `~/.lasyncro/l2-acceptance/evidence/pa01-browser-2026-12-27/` (local).
+
+## Release C: blocked-order recovery implemented (2026-12-27)
+
+**State:** implemented, uncommitted. Self-checked only (`SAME_SESSION_VERIFY`). HIGH risk: the separate independent review is outstanding, so this is not ready for certification.
+
+**What was built** (rules: "Recovery when stock returns" in `Constraint_System_Blueprint.md`)
+- `blockedOrderRecovery.service.ts` shares returned stock among blocked orders. Pool orders come first, then pool priority; an order returns only if all of it fits.
+- `orderPoolRankingSql` is the one priority rule for the Order Pool, release and recovery.
+- It runs first in the existing shop job, and directly when stock is received or stowed. No new worker, table, migration or dependency.
+- Paths that now schedule the job: stock review closed, Problem Bin registration settled, missing-pick settlement, first sync, opening cutover, reship.
+- A repeated request no longer postpones the job, and a change made during a run gets its own run.
+- An event on a waiting order no longer lifts its stock block. Recovery never releases a batch; automatic release is unchanged.
+- **Not built, corrects this session's earlier plan:** a trigger when a location becomes pickable. A location holding stock cannot change zone (HTTP 409), so there is nothing to recover.
+
+**RED before correction.** The extended suite ran against the earlier build with an empty recovery stub: 16 failed, 6 passed. The nine recorded cases failed again. New genuine RED: a second run
+rewrote blocks and returned both orders; reship scheduled no job. The three overlap cases and the tenant-refusal check failed there because of the stub or a fixture error, so they are not RED evidence.
+
+**Correction cycles (2 of 3)**
+1. An incomplete address that was never recorded let an order into the pool. Recovery now checks the address before returning an order.
+2. `inventory-outcome-attribution` OUTCOME-INV-04 failed: an order held for its address kept its stock block after stock arrived. The code was corrected, not the test. Its stock block now
+   goes when the stock left after all waiting orders covers it; it still holds no stock.
+
+**R14 corrected.** `R14_CONCURRENT` now cancels the winning order, not its batch, then releases the other order for exactly its own demand. The over-reservation assertions are unchanged.
+
+**Verification** (isolated copy, one shard at a time)
+
+| Suite | Result |
+|---|---|
+| `blocked-order-recovery` (real overlap, tenant isolation, unchanged stock included) | 22/22 |
+| `release-regression-completion` (R14), `inventory-outcome-attribution`, `address-customer-decision-contract`, `inventory-decision-contract` | Pass |
+| `release-v2-expectation-capacity-1145a`, `release-readiness`, `returned-undelivered-contract` | Pass |
+| `order-admission-plan-access-01`, `eligibility-reservation-parity-1145d`, stow, receive and enqueue contracts | 43/43 |
+| `shop-snapshot-job-dispatcher` processing contract, alone | 1/1; it failed when run after other suites on one database, where their jobs were picked up first |
+| Ranking and enqueue contracts; backend typecheck | 40/40; 0 errors |
+
+**Failing, not caused by recovery**
+- `opening-balance-physical-capacity-1145a` (4) and `recount-enqueue-ordering` (1): already recorded above as failing on main.
+- `problem-bin-registration` I2A: expects 400, receives 403.
+- `problem-bin-registration-concurrency` C6 (1): the assigned-stow case, already recorded above as failing on main.
+- `opening-inventory-cutover-final-convergence` (64): its test user has no seat under the new seat rule, so it stops in its setup. With a subscription added to the fixture in the isolated
+  copy only, the whole suite passes, E04-R05a (stale block cleared after opening stock) included. **The suite in the repository still needs that fixture correction.**
+
+**CI registry: complete.** `blocked-order-recovery.test.ts` is in both file lists and the command pattern of `db-regression-targets.json`, and in the certification pattern of
+`ci-security.yml`. `ci-efficiency-1347` 13/13 and `ci-efficiency-1360` 35/35 pass.
+
+**Known limits**
+- A new order that fits the raw stock still enters the pool directly, even while older orders wait. Release checks stock again.
+- First sync, missing-pick settlement and Problem Bin settlement are proven to schedule the job by source contract, not by a full run through recovery.
+
+**Documentation reconciled:** `Constraint_System_Blueprint.md`, `OrdersModule.md`, `shopify_submission_playbook.md` (R14 now 201, not 409), `demand-velocity-reorder-playbook.md`.
+**Language rule:** `product_design_principles.md` v1.4 adds SMB-LANGUAGE-01. The owner approved the requirement; the exact wording is the agent's and needs the owner's confirmation.
+
+## Release C: PLAN-ACCESS-01 independent recovery review (2026-12-27)
+
+**Recommendation: withhold certification.** HIGH, INDEPENDENT_DELTA, SOURCE_FINDING on the uncommitted recovery changes, feat/release-c at b446b9870. Review started 11:02 CET, Codex GPT-6, session reasoning setting, one review window, 15 min target / 25 min hard limit. No separate issue found by PLAN-ACCESS-01 search. Reused the preceding entry's reported runs, inspected source and assertions independently, no new runtime run or CI claim.
+
+**Certification blockers and proposed correction scope**
+
+1. **Continuity at entry.** With one pickable unit, one ready order and one older waiting order, a new one-unit order passes the single-order check in inventoryConstraintEvaluator. keepWaitingForStock only protects existing blocks. The pool now shows two ready orders for one unit. Recovery deducts both and cannot correct this. Release rechecks under locks, so this is an eligibility defect, not evidence of physical over-reservation. Apply the same cumulative decision to new or newly eligible demand, including an increase or a lifted hold. Preserve existing pool demand first and rank competing entrants together. Serialize the decision with recovery and release without taking 1305 after order locks. Exercise actual order events, concurrent entrants and an older waiter, then verify pool, release and physical stock. Keep monthly order places separate.
+2. **Job progress.** enqueueShopSnapshotJob advances the due timestamp itself. At 1,000 requests per second the timestamp advances as fast as the clock, so a fresh job may never become due. The 400 ms test cannot detect this. The dispatcher selects the oldest 20 serially. Twenty persistent failures can exclude the next shop indefinitely. A single recovery waits on locks and reads the whole pool, then writes per order with no local bound. Preserve the original due time independently of the change token, keep conditional deletion, bound lock waits and work per turn, and give failed shops a fair retry. Preserve cumulative demand and priority across any continuation. Prove burst handling, progress past failures, rollback and retry after a recovery write fails, and a change during execution.
+3. **Required evidence.** Correct the checked-in opening-cutover fixture with a valid seat and rerun E04-R05a and its suite. The reported isolated subscription fix does not clear the registered failure. Resolve the I2A 403 and prove that a seated Basic operator reaches the expected 400, preserving the access checks. Prove the separate auto-release worker skips disabled shops and processes enabled ones after recovery. The existing enabled test only proves recovery itself makes no batch.
+
+**Supported by source.** blockedOrderRecovery deducts ready demand, uses the shared flag/SLA/age/ID ranking and consumes all variants together only on success. Other holds remain, with stock checked against the final remainder. Tenant context, shop filters, the 1305 lock and ordered candidate locks protect ordinary recovery. Receipt and stow use savepoints and NOWAIT with a queued retry. Opening convergence uses repeatable read and enqueues a recheck. Cancellation schedules through projection or the batch controller. Recovery writes constraints only. The dispatcher retains failed jobs and compares the full timestamp when deleting. The 22 cases cover real overlap, tenant isolation, stock invariants, repeat runs and holds. R14 now cancels the order. Both registry lists and the registry and ci-security command patterns include the suite.
+
+**Non-blocking follow-up.** The named restoration paths have source wiring. First sync, missing-pick settlement and Problem Bin settlement still have enqueue evidence only. Add end-to-end coverage when those paths change. Isolate the dispatcher processing fixture from older jobs. For SMB-LANGUAGE-01 the requirement is approved and the exact text awaits owner confirmation. Proposed replacement for the last bullet: “Ready means the order can go back into the Order Pool. Stock is only set aside when you release the order.” Prefer “In the Order Pool” for membership and “Waiting for a Shopify update” where release is blocked. Pool membership alone does not guarantee release. Use “Out of Stock” only for zero stock and “Not enough stock” for a shortfall.
+
+**Baseline or fixture defects.** Prior ledger evidence attributes opening-balance physical capacity (4), recount enqueue ordering (1) and assigned-stow C6 (1) to baseline. No new attribution from this review. The 64 opening convergence failures share setup. I2A changes the tier to Starter before a seat-gated write. Its 403 cause remains unproven. Keep the existing assertions. Recheck only affected cases after correction and independently review the changed behaviour.
+
+## Release C: PLAN-ACCESS-01 independent review corrections (2026-12-27)
+
+**State:** the three blockers of the review above are corrected, uncommitted. Self-checked only (`SAME_SESSION_VERIFY`). HIGH risk: the independent delta review is outstanding, so this is not ready for certification. No schema change, new worker or dependency.
+
+**1. Entering the pool** (rules: "Recovery when stock returns" in `Constraint_System_Blueprint.md`)
+- A new order, an order that needs more units and an order whose last other block was lifted now compete by the same rule as recovery: pool demand first, then older waiting orders that fit, then this order. Units an order already had a place for stay its own.
+- `missingStockForEntry` decides; order events use it through `evaluateOrderConstraints`. `enterPoolOrWait` covers changes outside events: Shopify edits, historical repair, operational holds, reship.
+- Entry is serialized by a new per-shop advisory lock (1306), always taken after 1305 and the order locks. Batch and order cancellation take it before they return orders. Release is unchanged and still checks stock under row locks.
+
+**2. Job progress**
+- A repeated request keeps the due time; the row version (`xmin`) is the change marker, and only an unchanged version is deleted.
+- Starting a job moves it 30 s ahead, so failed shops retry behind the others. In recovery: lock wait 5 s, statement 15 s, 200 changed orders per run, continued in the next. The dispatcher leaves a shop after 60 s and never runs the same shop twice at once.
+
+**3. Evidence corrections**
+- *Cutover:* the checked-in fixture now has a subscription, so its operator has a seat.
+- *I2A:* Basic has no member seats (`PLAN_LIMITS.starter.seatLimit` is 0), so only the owner can start work. The review expected a seated Basic operator to reach the 400; that cannot exist. The test now proves the operator gets 403 `WORK_SEAT_REQUIRED` and the **owner** gets the unchanged 400 `PROBLEM_BIN_INVALID_OPERATION`.
+- *Automatic release:* the real worker loop makes no batch in three rounds while the setting is off, and one batch once it is on.
+
+**RED on the code before these corrections** (12 failed, 110 passed): eleven finding cases, each on its own assertion, plus I2A. New order beside a pool order; new order passing an older one; fixed address; reship; two concurrent entrants; an edit adding a unit; 1,000 requests moving the due time (two suites); 20 failing shops; a locked and a stuck shop. The case for handling a long queue in turns failed because that option did not exist, so it proves a missing feature, not a wrong result. The rollback and automatic-release cases passed already: they are contracts, not RED.
+
+**Correction cycles (1 of 3).** E04-R05a failed on the first corrected build: an order found to have an incomplete address was held, but its stock block was left for the next run. The code was corrected, not the test: it is now checked in the same run.
+
+**Verification** (isolated copy, one shard at a time)
+
+| Suite | Result |
+|---|---|
+| `blocked-order-recovery`, `enqueue-shop-snapshot-job`, `order-amendment-follow-up`, `release-regression-completion`, `order-admission-plan-access-01` | 97/97 |
+| `problem-bin-registration` (I2A), batch-cancel concurrency, reservation release, outcome attribution, address and inventory decisions, returned-undelivered | Pass |
+| `opening-inventory-cutover-final-convergence`, before the cycle 1 correction | All pass except E04-R05a |
+| After the cycle 1 correction: `blocked-order-recovery` 34/34; E04-R05a alone (the other 64 cutover cases were not repeated) | Pass |
+| CI contracts (release rc3, impact selection, efficiency 1347 and 1360), ranking, enqueue and worker contracts | 196/196 |
+| Dispatcher and event-backlog unit tests; backend typecheck | Pass; 0 errors |
+
+**Test changes to review**
+- `enqueue-shop-snapshot-job` case 3 asserted that a repeated request refreshes the due time. The brief requires the opposite, so the assertion was replaced.
+- The ranking contract now points at `readPool`, where the shared ranking moved. The event-backlog unit mock gained `fn.now`.
+
+**Not verified**
+- The dispatcher processing contract was not rerun alone, and the suites in the second row were not rerun after the cycle 1 correction.
+- Entry after a historical repair has typecheck evidence only.
+- The 60 s limit frees the dispatcher; it does not cancel the shop's work. The snapshot, alert and brief steps have no statement limit of their own.
+- The opening cutover shares stock in its own repeatable-read transaction without the entry lock. The shop job checks again afterwards, but recovery never removes an order already in the pool; release would find the shortage.
+
+**Open for the owner:** the proposed replacement for the last SMB-LANGUAGE-01 bullet (see the review above) is not applied.
+
+## Release C: PLAN-ACCESS-01 final targeted re-verification (2026-12-27)
+
+**State:** SAME_SESSION_VERIFY on the final revision (HEAD b446b9870 plus WIP), 11:51:45 CET, targeted-verification budget 5/8 min. No product or test file changed. The independent delta review is still outstanding.
+
+**What the cycle 1 correction reaches.** Only `shareStockAmongBlockedOrders` changed. Its callers are the shop job, receive/stow and the opening cutover. The I2A, reservation, cancellation, order-edit, order-admission, release-regression, address, inventory-decision and returned-undelivered suites do not call it, or only through the paths rerun here, so their earlier results are reused (EVIDENCE-REUSE-01).
+
+| Run on the final code | Result |
+|---|---|
+| `shop-snapshot-job-dispatcher.processing.contract`, alone | 1/1 |
+| Cutover final convergence, outcome attribution, receive-close and stow enqueue contracts, in one run | PASS opening-inventory-cutover-final-convergence.service.test.ts (144.932 s); PASS inventory-outcome-attribution.test.ts; PASS zz-cutover-probe.test.ts (18.077 s); PASS stow-inventory-credit-enqueue.contract.test.ts; PASS receive-close-enqueue.contract.test.ts |
+| Ranking, enqueue wiring, worker architecture, CI efficiency 1347 and 1360 contracts | 97/97 |
+
+**Limitation 1: the 60 s dispatcher limit does not cancel the work** (SOURCE_FINDING)
+- *Recovery contract holds.* Recovery is its own transaction, committed before the later steps; each lock wait ends after 5 s and each statement after 15 s. A late run cannot undo it, and the same process never runs one shop twice at once. If a second worker or a restart does, lock 1305 serializes recovery and the other steps are upserts.
+- *Not met: per-shop execution is bounded only as seen by the dispatcher.* Snapshot, alerts and brief have no lock or statement limit. While such a run is stuck, that shop's next recovery is skipped; receive and stow still recover directly. It ends when the blocking transaction ends.
+- *Fairness has a ceiling.* Each stuck run keeps one of the 20 pool connections. About 20 shops stuck at the same moment would stop the dispatcher and everything else in that process. This needs simultaneous long lock waits in many shops.
+- *Materiality (proposal):* no wrong stock decision. It is an incomplete answer to "bound per-shop execution" and should be decided before certification. Smallest option: the same two limits on the three later steps.
+
+**Limitation 2: the opening cutover shares stock without the entry lock**
+- Scratch-only overlap probes (not in the repository), raw results:
+  - `entrant ranks behind: pool ["waiter"]`
+  - `entrant ranks behind: pool after job ["waiter"]`
+  - `entrant ranks behind: release {"status":201,"orders":1,"blocked":0}`
+  - `entrant ranks behind: pool after release []`
+  - `entrant ranks behind: lowest available 0`
+  - `entrant ranks ahead: pool ["entrant","waiter"]`
+  - `entrant ranks ahead: pool after job ["entrant","waiter"]`
+  - `entrant ranks ahead: release {"status":201,"orders":1,"blocked":1}`
+  - `entrant ranks ahead: pool after release []`
+  - `entrant ranks ahead: lowest available 0`
+  - `enqueue in cutover snapshot "40001"`
+- A snapshot conflict (SQLSTATE 40001) rolls the whole final transaction back and returns the retryable `stale_claim`, so it cannot leave a partial result (source).
+- The window is the final transaction only, and an order must enter during it.
+- **Not run:** the other 13 files of the registered cutover job. Their fixtures contain no subscription, so the seat rule that broke this suite's setup may affect them too. Unproven.
+- **Finding: the eligibility rule can be broken here.** An order that enters during that transaction and ranks ahead of a waiting order gets in, and so does the waiting order: the pool shows two orders for the same stock, and the shop job does not correct it. A lower-ranked entrant is refused correctly.
+- *Materiality (proposal):* a real but narrow gap in cumulative eligibility, not in stock. Release took one order, blocked the other and never went below zero available.
+
+**Status: INTERRUPTED** at the time limit: 13 registered cutover files outstanding. The isolated containers `sf-rc1-d968728bbe0b-*` are kept for that run.
+
+## Release C: PLAN-ACCESS-01 final correction and verification (2026-12-27)
+
+**State:** both limitations of the entry above are corrected, uncommitted. SAME_SESSION_VERIFY, started 12:01:00 CET, budget 20/30 min. HIGH risk: the independent delta review is outstanding, so this is not ready for certification. No schema change, new worker or dependency. Source parity with the isolated copy was checked by content (3,019 files) before the first run, and each later run started from a fresh copy of this tree.
+
+**1. Dispatcher.** The time limit now ends the work instead of leaving it.
+- Every transaction of a shop's run (recovery, snapshot, first-time backfill, alerts, brief, finishing the job) starts with a 5 s lock limit, a 15 s statement limit and a name of its own. When 60 s are over the dispatcher cancels that name in PostgreSQL until the run has rolled back; only then does the next shop start.
+- A started job is leased for 90 s, longer than any run, so two workers do not overlap on one shop. A failed shop retries 30 s later, behind the others.
+- If a cancelled run still does not end (a dead connection), the dispatcher moves on after 5 more seconds and does not start that shop again in the same process.
+
+**2. Opening cutover.** The final repeatable-read transaction no longer shares stock. It commits the completion marker and the shop job together; right after that the normal recovery runs under the usual locks (1305, orders, 1306). If that fails, the job does the work. The unlocked path is gone.
+
+**RED on the previous code** (3 failed, 2 passed)
+- A stuck shop's statement was still waiting in the database after the dispatcher had moved on (real row lock on its last step).
+- Six slow shops ran at the same time instead of one.
+- E04-R05c: the real convergence, held just before its commit, and a real hold being lifted let two orders into the pool for the same stock. The case with a lower-ranked order passed already and is a guard.
+
+**3. Cutover files.** As checked in, the 13 outstanding files gave 250 failed, 59 passed; every failure traced to `ASSIGNEE_SEAT_REQUIRED` in the setup. Ten fixtures now have a Core subscription. Two of those shops (`opening-inventory-cutover.service`, `modern-route`) are billed through Shopify by their own tests, so the first version of the fixture, billed through Stripe, was refused in 12 cases by the provider-ownership rule; the fixture was corrected, not the rule. No assertion in these files was changed.
+
+**Verification on the final code** (isolated copy, one shard at a time)
+
+| Suite | Result |
+|---|---|
+| `blocked-order-recovery` and `opening-inventory-cutover-final-convergence` (E04-R05a and E04-R05c included) | 103/103 |
+| The other 14 registered cutover files | 12 of them green in one run (299 cases in that run passed); `opening-inventory-cutover.service` 26/26 and `modern-route` 11/11 after the fixture correction below |
+| `shop-snapshot-job-dispatcher.processing.contract`, alone | 1/1 |
+| Alert suites and `ops-console-waiting-v1` (their entry function gained a parameter) | 33/33 |
+| CI contracts (release rc3, impact selection, efficiency 1347 and 1360), ranking, enqueue wiring, worker and cutover source contracts | 228/228 |
+| Backend typecheck | 0 errors |
+
+**Test changes to review**
+- The enqueue-wiring contract looked for the removed stock-sharing call; it now looks right after the completion marker.
+- The dispatcher processing contract pinned the exact arguments of the snapshot and alert steps. It failed (1) because both now also receive the time-limit hook; it now requires that hook.
+- The "locked or stuck" dispatcher case uses a 3 s limit instead of 7 s, because the dispatcher now waits up to 5 s more for a run it cannot end. Its assertions are unchanged.
+
+**Build parity:** the compiled code used in the last run contains the cancel and the post-commit recovery, and no stock sharing in the cutover.
+
+**Limits**
+- A shop whose snapshot, alert or brief statement always needs more than 15 s would fail and retry instead of finishing. Recovery commits first and is not affected. Not measured on a large shop.
+- The cancel is proven for one database and role without a connection pooler in between.
+- Reused, not rerun: the order, reservation, cancellation, order-edit, return and I2A suites; the recovery and entry rules they use are unchanged.
+
+## Release C: PLAN-ACCESS-01 independent delta certification review (2026-12-27)
+
+**Recommendation: withhold recovery certification.** HIGH, INDEPENDENT_DELTA, feat/release-c at b446b9870 plus WIP. Codex GPT-6, session reasoning setting, one review window, started 12:20 CET, 15/25 min target/hard limit. Source review, reused reported isolated runs, targeted read-only production metadata and local in-memory checks. No comprehensive rerun.
+
+**Remaining blockers**
+
+1. **A failed claim can shorten another worker's lease.** In shopSnapshotJob.dispatcher.ts the due predicate guards claimJob, but the catch at lines 192–200 calls retryLater even when the claim failed. Its update filters only by shop. A second worker can select the same due row, time out waiting for the claim, then overwrite the first worker's live lease. In-memory control-flow probe using the transpiled dispatcher, two separate module instances, simulated claim timeout and pending recovery: A claimed at 0, due 90. B failed at 5, moved due to 35, then claimed at 37, due 127. Two recovery calls were active. This is a simulated interleaving, not a production incident. 1305 still serializes stock decisions. A 90-second deadline also cannot prove exclusivity after a run outlives the grace period. The current cancellation loop awaits the cancel query itself before checking grace again.
+   **Scope:** never reschedule an unclaimed job. Fence retry, completion and deletion to the current owner independently of enqueue changes. Prevent overlap after lease expiry while work is still live, and bound the cancellation request itself. Prove with two workers on one disposable DB, including failed claim, re-enqueue, delayed cancellation, expired ownership and stale finish. Preserve prompt retry and progress for other shops.
+2. **Large-shop recovery can fail before the 200-write limit.** The full blocked-ID lock query, combined demand query and variant lookup expand lists into individual bind parameters. Local Knex generated $65536 for 65,536 IDs. The installed pg-protocol serializer encoded both counts as zero at 65,536, versus 65,535 at 65,535. The shop filter consumes another parameter. No production volume claim. A stable oversized queue cannot advance by retrying the same query. The 15-second statement and 60-second run limits can likewise roll back a whole recovery turn repeatedly. Downstream timeout after recovery preserves that committed turn. The three-order test with a one-write cap proves continuation, not large-shop progress.
+   **Scope:** use bounded or set-based candidate, demand and variant reads, preserving the global ranking and cumulative totals. Prove progress across the bind boundary and under time limits, including a healthy sibling and a retry. Record the supported envelope if a limit is intentional.
+
+**Accepted delta evidence.** The event path captures prior demand, retains existing units, deducts other ready demand and fitting higher-ranked waiters, and serializes competing entry with 1306. The prior entry, amendment, hold, release, cancellation, I2A and auto-release evidence applies to unchanged paths. Historical repair remains source-only. Cutover now commits the marker and enqueue together under repeatable read. The separate post-commit transaction uses normal recovery locks and leaves the durable job on failure. E04-R05a and both E04-R05c rankings are covered. The real dispatcher tests observe the blocked brief statement ending before the healthy shop completes, one slow query at a time, and exact rollback after an injected second-write failure followed by retry. The ordinary claim, unchanged due time on enqueue and xmin conditional finish are supported.
+
+**Production topology.** Fly metadata showed one PostgreSQL 17.2 primary. Restricted runtime endpoint synchroflow-db.flycast:5432 reached server port 5433 through the Fly service. Two read-only sf_app transactions confirmed the peer saw the unique transaction-local application name and exact PID on the same primary. Both rolled back. This verifies the actual route for cancellation lookup, including the intervening connection layer. No production cancellation or application data access. The first peer query had a quoting error (42703), corrected on retry. Actual cancellation evidence is from the isolated suite.
+
+**Cutover reconciliation.** The opening-inventory-cutover registry contains 15 files. Earlier 13 outstanding excluded final convergence and stow-inventory-credit-enqueue, both already passed at ledger line 8190. Latest 14 means every file except final convergence, including the repeated stow contract. Reported final coverage is 1 + 12 + 2 = 15. The 299 cases include the repeated contract, with 26 and 11 separately green after provider correction. The 103 count combines recovery and final convergence. The ten new Core fixtures use Shopify for service and modern-route, Stripe for the others. I2A correctly proves Basic operator 403 WORK_SEAT_REQUIRED and owner 400 PROBLEM_BIN_INVALID_OPERATION. No seat or provider blocker remains. Reuse these results and limit further verification to the affected corrections.
+
+## Release C: PLAN-ACCESS-01 lease ownership and bounded recovery (2026-12-27)
+
+**State:** both blockers of the review above are corrected in source, uncommitted. SAME_SESSION_VERIFY, started 12:26 CET, TIME-ECONOMY-01 implementation budget 20/30 min. HIGH risk: an independent delta review is outstanding. No schema change, new worker process type or dependency.
+
+**1. Job ownership** (`shopSnapshotJob.dispatcher.ts`)
+- The due time a claim writes is the proof of ownership. Requests keep it; every claim writes a new one. Finish, retry and delete match on it, so a worker that lost or never had the job changes nothing. `xmin` still only answers "did something change meanwhile".
+- Every transaction of a run holds advisory lock 1307 (shared) and checks ownership first. A claim must get 1307 for itself, without waiting. While an expired run still has an open transaction, a claim only moves the due time 30 s on, so the shop does not block the front of the list.
+- The cancel request is no longer waited for, so it cannot hold up the grace period. A run's transaction that stays idle for 30 s (a frozen worker) is ended by PostgreSQL.
+
+**2. Bounded recovery reads** (`blockedOrderRecovery.service.ts`)
+- Blocked orders are locked by one set-based statement in ID order. Demand, stock and current blocks are read in pages of 5,000, also when a single order enters the pool. No statement names more than one page of IDs.
+- A turn ends after 200 changed orders or a third of the run's time (20 s), never before its first change, and commits. The next turn starts from the top of the ranking.
+
+**RED on the previous code** (all in `blocked-order-recovery.test.ts`; the second worker is the built dispatcher in its own process)
+- A worker whose claim timed out shortened the other worker's lease.
+- With an expired run frozen inside its transaction, the second worker started the same shop.
+- A stale run that completed, and one that failed, each rewrote the new owner's due time.
+- A queue of four slow orders was rolled back every time and never advanced.
+- 66,001 blocked orders: the first turn returned none. The old run left no error in its log. A separate probe with the same ID-list queries passed at 65,000 IDs and failed at 66,001: `PROBE lock 66001: 08P01 len=517097 ...65998, $65999, $66000, $66001, $66002) order by "lasyncro_order_id" asc for update - bind message has 466 parame`; `PROBE demand 66001: 08P01 len=517853 ...65998, $65999, $66000, $66001) group by "lasyncro_order_id", "lasyncro_variant_id" - bind message has 465 para`.
+- The first versions of the two queue tests failed for fixture reasons (temporary table not allowed; delay outside the database) and are not counted.
+
+**Verification on the final code** (isolated copy, one shard at a time)
+
+| Suite | Result |
+|---|---|
+| `blocked-order-recovery` | 42 cases green over two runs: 41 in the full file, and the 66,001-order case alone after its fixture was corrected |
+| Final convergence, only E04-R05a and E04-R05c | 3/3 |
+| `order-amendment-follow-up`, enqueue contract, `release-regression-completion`, `order-admission-plan-access-01` | all pass |
+| `shop-snapshot-job-dispatcher.processing.contract`, alone | 1/1 |
+| CI contracts (release rc3, impact selection, efficiency 1347 and 1360), ranking, stock-protection contracts | 200/200 |
+| Dispatcher lifecycle unit test | 5/5 |
+| Backend typecheck | 0 errors |
+
+**Registry:** the two-worker tests load the built dispatcher dynamically, which made the CI selector fall back to the full suite. The load is declared under `dynamicLoads`.
+
+**Limits**
+- One turn still ranks the whole pool in one statement and locks all blocked orders of the shop. Shown for 66,001 blocked orders of one product: two turns (200, then 50 returned), with a healthy shop finishing in between and a new order entering that pool checked correctly. Larger queues and many products per order were not measured.
+- While a frozen worker holds its transaction, its shop waits up to 30 s for PostgreSQL to end it. That timeout itself was not exercised.
+- Reused, not rerun: the other cutover files, and the reservation, cancellation, return and I2A suites.
+
+## Release C: PLAN-ACCESS-01 final independent delta review (2026-12-27)
+
+**Recommendation: certify the blocked-order recovery corrections.** HIGH, INDEPENDENT_DELTA, feat/release-c at b446b9870 plus uncommitted changes. Original reviewer, high thinking, existing window, started 12:56 CET, 15/25 min target/hard limit. No demonstrated release blocker remains in the two reviewed corrections. This recommendation covers recovery only.
+
+**Ownership.** The claim locks the due row and tries exclusive 1307. A failed claim has no token for retry. A busy expired run is deferred without starting another worker. Each work transaction takes shared 1307 and checks the exact lease before work. A stale worker between transactions cannot resume after takeover. Completion locks and rechecks the owned row, and retry also matches the lease. Enqueue preserves that lease while xmin detects new work. Cancellation no longer blocks the grace timer. Reused the two-process failed-claim, frozen-transaction and stale success/failure tests. The 30 s idle timeout is configured but its expiry was not exercised.
+
+**Progress.** Set-based ordered locking removes the oversized ID list. Demand, variant capacity and active blocks use 5,000-ID pages. Ready demand is deducted before capacity is added once per variant. Each turn starts from the same global ranking and accounts for earlier returns as ready demand. Reused the 66,001-blocked-order result (200 then 50, healthy sibling between turns, subsequent entrant blocked) and the slow-write and multi-product cases. A targeted in-memory check of the actual transpiled recovery function with simulated reads and clock crossed both page boundaries. Three eligible orders returned in rank order over three turns, then a zero-write pass completed. A separate 5,001-waiter, two-variant-per-order case with no changes completed after 48.1 simulated seconds. Initial probe fixtures needed correction for stale target sets and missing capacity. These checks establish control flow, not database timing.
+
+**Non-blocking limits.** The 20 s threshold applies after the first change. An unchanged scan can continue to the dispatcher's 60 s deadline. A 15 s statement timeout or repeated expiry before the first change can still restart a scan from the beginning. Whole-shop ranking and locks remain sensitive to contention and data shape. The measured queue crossed the previous protocol failure and progressed. No repeatable timeout on the tested workload was shown. Retain this limit in the certification record, particularly for many distinct variants. No arbitrary volume increase is warranted.
+
+**Evidence and CI.** Reused the preceding isolated runs, 41 cases plus the corrected 66,001 case alone, 42 distinct cases. Reused the three affected convergence cases, amendment, enqueue, release, admission and dispatcher processing passes, 200 contracts, five lifecycle tests and backend typecheck. The real worker imports the built dispatcher. CI builds it and dynamicLoads names its source. The local impact-selection dependency map resolved dispatcher, backfill, recovery and auto-release with zero unresolved sites for this suite. No comprehensive regression rerun or new CI result claimed.
+
+## Release C: PLAN-ACCESS-01 consolidated closure verification (2026-12-27)
+
+HEAD `b446b9870` plus WIP. `SAME_SESSION_VERIFY`. Started 13:36:48 CET, 10/15 min. No production code changed; one test fixture corrected. The certified recovery, lease and cutover contracts were not reopened.
+The brief names Claude Sonnet; the session ran on Claude Opus 5.6.
+
+**Completed**
+
+| Gate | Evidence |
+|---|---|
+| Independent review of PLAN-ACCESS-01 and of the recovery corrections | Reused: both sections above; accepted by the owner |
+| Migrations 0293 and 0294, CI registration, packing fixtures, R14 and cycle guard | Reused: sections of 2026-12-26 and 2026-12-27 above |
+| Contracts that read Help | 6 suites, 82/82, after the Help change below |
+| Seat, plan and warehouse regressions | 23 suites on the final source, one disposable database: 22 pass, 416 tests, among them seats, plan rules, floor map, `problem-center-access` and a receipt open at a downgrade through close and stow. The 23rd is the fixture below. Follow-up run: 11 of 12 suites pass, `locked-action-runtime-gh1242`, `barcode-execution-invariant-1085`, `phone-handover-1392`, `problem-center-v2-projection-s4-5-i5`, `receive-barcode-readiness-1085`, `receive-held-custody-close-s4-4b`, `receive-held-grouped-custody-s4-4c`, `receive-held-recovery-stow-s4-5-i3`, `receive-held-resolution-s4-5-i2`, `receive-line-recount-s8c5`, `stow-placements-read-contract`; failed: `opening-inventory-replay-lifecycle-s4a`; not run: none |
+
+**Help reconciled.** `understand-order-flow.mdx` and `release-orders-into-batches.mdx` now say that orders waiting only for stock return to the pool by themselves, in which order, and that stock is
+reserved at release. Seats, plan limits, Basic and Billing pages already match the contract. Not changed: `troubleshoot-barcode-scanning.mdx` (waits for phone acceptance) and the last bullet of
+SMB-LANGUAGE-01 (waits for the owner's wording).
+
+**Live acceptance: BLOCKED, nothing accepted.** `l2ctl.sh verify` at 13:38 CET (12:37 UTC) reports the backend source newer than its build, `SHARED_BUILD_STALE` (modules/wms, one file),
+`MIGRATION_MISMATCH` (291 applied, 293 in this worktree: 0293 and 0294 missing) and `BACKEND_PROCESS_STALE`. Nothing was built, migrated or restarted. Data below was read in read-only transactions.
+
+*Prepare, each with the owner's approval*
+1. Back up `synchroflow_l2_acceptance`; apply 0293 and 0294 with the acceptance PG values set explicitly, never with the root `.env`.
+2. `npm --workspace ./modules/wms run build`; `l2ctl.sh stop local`, `build`, `start local`.
+3. `l2ctl.sh verify` must print PASS. Record its fingerprint. Repeat after every correction.
+
+*Steps on eligible data*
+
+| # | Shop and user | Do | Expect |
+|---|---|---|---|
+| 1 | Shop 2, owner. #1001 needs one The 3p Fulfilled Snowboard and one The Complete Snowboard (variant `cb388c91`); #1003 needs one of that same variant. No free stock for either. Both Out of Stock | Order Flow, Blocked orders | #1001 and #1003 are listed as Out of Stock |
+| 2 | Same | Receive and stow 1 unit of variant `cb388c91`. The shop has no supplier yet: create one and a purchase order first | #1003 returns to the Order pool by itself. #1001 stays blocked. No batch is created |
+| 3 | Same | Receive and stow 1 more of `cb388c91` and 1 of The 3p Fulfilled Snowboard | #1001 returns. #1003 keeps its place |
+| 4 | Same | Release #1003, then cancel its batch before picking | The order is back in the pool and its unit is free again |
+| 5 | Same. #1007 and #1008 have no address and no stock | Look at both after step 3 | Still blocked, for the address too |
+| 6 | Shop 1, owner (user 1) and admin (user 2), Growth trial until 2026-12-30 15:57 UTC | Settings, Billing: Overview and Plans, desktop and 375x812 | Trial with that end. The owner can choose a plan, the admin only reads |
+| 7 | Shop 1 after 2026-12-30 15:57 UTC, no plan chosen | Billing; then Team as owner | Basic, 50 orders. Team shows the admin as "Finishing work"; role and membership unchanged |
+| 8 | Shop 1, same state, as admin | Start new work, for example claim a stow; then Free Scan and one location edit as owner | The admin is refused with the seat message and nothing changes. The owner can do both |
+| 9 | Shop 1: have the admin open a receipt before the trial ends | After the end: finish, close, stow as admin | The admin can finish it. Stock rises once |
+
+*No eligible data yet.* Moving a seat, reload, choosing too many and the admin's read-only view need a shop with at least one seat and more members than seats, for example Core with four members besides
+the owner. Shops 1 to 4 have one, none, none and none. Payment problem, Cancelled and Not confirmed also have no shop. The owner must approve how to create them.
+
+**Fixture corrected.** `stow-placements-read-contract`: 18 cases failed, all with `WORK_SEAT_REQUIRED`, because its shop had no plan and so no seat for its operator (B4). It now gets the same Growth
+row as the other stow suites; its later duplicate insert is removed; assertions unchanged. It is in the CI registry, so CI would have failed. The other follow-up suites were chosen because they are
+registered, use an operator or admin and have no plan row.
+
+**Outstanding**
+
+| Gate | State |
+|---|---|
+| Frontend | **Open.** 36 of 331 suites reached by changes since 2026-12-26 13:30 were run, 328 tests, 0 failures. The full project has 521. The frontend type check was not rerun; its last result is the baseline of 19 |
+| Seat fixtures in CI | **Failing:** `opening-inventory-replay-lifecycle-s4a`. 6 cases; its output names the seat refusal, so the same fixture gap is likely. Not corrected and not rerun: no time left. It is registered, so CI will fail on it. Suites outside the scan (it reads names and text only) can still have the same gap; GitHub CI decides |
+| Other warehouse suites | The remaining receive, stow, recount, returns and supplier suites that did not change |
+| Contract project | Passed on 2026-12-26 with one corrected suite; not repeated in full on the final source |
+| GitHub CI on the release revision | Not run. Needs the owner's commit and push |
+| Live browser acceptance | Blocked as above |
+| Owner wording for SMB-LANGUAGE-01 | Open |
+| Release D: phones (GH-1392), labels (GH-1396). D4 activation: one authorized live event. MAP-PERF-03 before production certification | Unchanged |
+
+No release-blocking product defect was found in what was run. Release C is not certified by this entry.
+
+## Release C: PLAN-ACCESS-01 local acceptance preparation (2026-12-27)
+
+HEAD `b446b9870` plus WIP. `SAME_SESSION_VERIFY`. Claude Opus 5.6, started 13:56 CET, default implementation budget 20/30 min. No production code changed. Recovery was not reopened.
+This entry closes the fixture, runtime, test-data and wording rows of the section above. **Live acceptance is ready to start; nothing is accepted yet.**
+
+**1. Replay fixture corrected.** `opening-inventory-replay-lifecycle-s4a`: its shop had no plan, so its operator had no work seat (B4). It now gets the same Growth row as the other suites; assertions unchanged. TEST-10 in an
+isolated copy: 6/6, exit 0, `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`. The 6 failures were taken from the entry above, not run again. The copy's containers, volumes and network were removed; the GH-1396 runner was not touched.
+
+**2. Acceptance database and runtime**
+
+| Item | Evidence |
+|---|---|
+| Backup, runtime stopped | `~/.lasyncro/l2-acceptance/pre-0293-20261227-140145-quiescent.dump`, SHA-256 `5e4135d07edc6b49fb2c145e1ea0eadfd39dd4daf3704497cd451ecb4835043c`, 213 data sections listed; not test-restored |
+| Migrations 0293 and 0294 | Applied to `127.0.0.1:55432/synchroflow_l2_acceptance`, all values set explicitly. Ledger and checksums 291 to 293. The normal development database was not changed |
+| Data of shops 1 to 4 | Orders, members, subscriptions, stock movement totals and stow tasks equal before and after, also after the restart and the new shops. New columns empty |
+| Builds | `modules/wms`, the acceptance backend and the migration build; backend, frontend and bridge restarted |
+| `l2ctl.sh verify` | **PASS**, 14:07 CET (13:07:36 UTC). Fingerprint `1409e2b006defdd134158b7995f78e8b72fd90074bb501dcd9448c6075420848`, 293 migrations. File `2026-12-27T13-07-36-940Z-live-pass.json` |
+
+**3. Separate test shops.** Made with the app's own sign-up, member and plan-change paths. No store connection, no email, no provider call. Three direct steps: the test members' passwords, the
+finished start phase (without it the app shows only the welcome page) and the plan dates. Logins are in `~/.lasyncro/l2-acceptance/pa01-acceptance-logins.json` (mode 600); the script is beside it.
+
+| Shop | State | Seen on screen |
+|---|---|---|
+| 5, Seat check | Core, 3 seats, 4 members: admin Alex, operators Olga, Omar, Oskar | "4 of 3, plus the owner"; Team offers "Choose seats". Oskar has no seat (API) |
+| 6, Payment check | Core, payment failed, access until 2027-01-16; admin Paula | "Payment problem", "Payment due" |
+| 7, Cancelled check | Core, cancelled, ends 2027-01-16 | "Cancelled", "Next charge: None" |
+| 8, Unconfirmed check | Core, last period ended 2026-12-25 | "Not confirmed" |
+
+**4. Wording.** The owner approved "Ready to release. Stock is checked and set aside when released." It replaces the last bullet of SMB-LANGUAGE-01 in `product_design_principles.md`. No screen text was changed: that rule corrects a screen when it is next changed.
+
+**Finding, not corrected (needs a decision).** Billing for shop 8 says "Additional processed orders are charged at $0.08 each". Packing charges nothing after the last confirmed period
+(`packOrderMetering.service.ts`, `withinCycle`), but `overage_charged` in `billing.controller.ts` only checks that both dates exist. The merchant is told about a charge that is not made. No wrong charge.
+
+**Browser acceptance.** Run `l2ctl.sh verify` first and cite its PASS. Address `http://localhost:5174`. Shop 1: normal login. Shop 2: `l2ctl.sh oauth lasyncro-launch-acceptance-v03.myshopify.com`. Shops 5 to 8: the login file. Sign out between users.
+
+| # | Shop and user | Do | Expect |
+|---|---|---|---|
+| A1 | 5, owner | `/team`, Choose seats: choose Alex, Olga and Oskar, not Omar. Save, reload | Oskar "Has a seat", Omar "Finishing work", also after reload. Roles unchanged |
+| A2 | 5, owner | Choose seats: try to choose all four | Save is not possible; the earlier choice stays |
+| A3 | 5, admin Alex | `/team`, then `/settings/billing` | No "Choose seats". Billing can only be read |
+| A4 | 6, 7 and 8, owner; also 6 as Paula | `/settings/billing`, both tabs, desktop and 375x812 | The states in the table above. Paula can only read. "Connect Shopify" is shown instead of the "Fix payment" and "Manage billing" buttons, because these shops have no store |
+| B1 | 2, owner | `/orders/flow` | #1001 and #1003 are blocked as Out of Stock |
+| B2 | 2, owner | Create a supplier and a purchase order for 1 The Complete Snowboard, Sunset (no SKU or barcode). Receive and stow it in PICK-01 | #1003 returns to the Order pool by itself. #1001 stays blocked. No batch is made |
+| B3 | 2, owner | Receive and stow 1 more Sunset and 1 The 3p Fulfilled Snowboard (`sku-hosted-1`) | #1001 returns. #1003 stays in the pool |
+| B4 | 2, owner | Release #1003, then cancel its batch before picking | #1003 is back in the pool and its unit is free |
+| B5 | 2, owner | Look at #1007 and #1008 | Still blocked: address and stock |
+| C1 | 1, owner, then admin | `/settings/billing`, desktop and 375x812 | Trial until 2026-12-30 16:57 CET. The owner can choose a plan, the admin only reads |
+| C2 | 1, **before 2026-12-30 16:57 CET** | Owner: create a supplier and two purchase orders. Admin: start receiving the first and leave it open. Do not start the second | One receipt open in the admin's name |
+| C3 | 1, owner, after that time, no plan chosen | Billing, then `/team` | Basic, 50 orders. Admin "Finishing work", role unchanged |
+| C4 | 1, admin | Start receiving the second order | Refused with the seat message; nothing changes |
+| C5 | 1, admin | Finish, close and stow the first receipt | Works. Stock rises once |
+| C6 | 1, owner | One Free Scan and one location edit | Both work |
+
+B2 to B4 and C2 to C6 change the data of the acceptance shops, and these are connected to Shopify test stores: stock may be sent there. That is the owner's step. The A steps touch only the separate shops.
+
+**Remaining gates**
+
+| Gate | State |
+|---|---|
+| Live browser acceptance | Ready to run, steps above. C3 to C6 only after 2026-12-30 16:57 CET |
+| "Fix payment" and "Manage billing" buttons | No data: they need a shop with a connected store in that state |
+| Billing sentence for an unconfirmed period | Decision needed, see the finding |
+| Frontend | Open, unchanged: 36 of 331 affected suites run; type check not repeated (baseline 19) |
+| Other seat fixtures and warehouse suites; contract project on the final source | Open, unchanged; GitHub CI decides |
+| GitHub CI on the release revision | Not run. Needs the owner's commit and push |
+| Release D, D4 activation, MAP-PERF-03 | Unchanged |
+
+Release C is not certified by this entry.
+
+## Release C: PLAN-ACCESS-01 browser acceptance blockers removed (2026-12-27)
+
+HEAD `b446b9870` plus WIP. `SAME_SESSION_VERIFY`. Claude Opus 5.6, started 14:10 CET, default implementation budget 20/30 min. Recovery and the replay fixture were not reopened.
+This entry replaces the B and C steps, the finding and the "Billing sentence" gate of the section above. **B and C no longer use the shops that are connected to Shopify, and C no longer waits for 2026-12-30.** Nothing is accepted yet.
+
+**1. Billing sentence for an unconfirmed period, corrected.** Packing charges an additional order only inside the last confirmed paid period. Billing only checked that both dates exist. Both now use one rule, `isWithinPaidCycle` in
+`packOrderMetering.service.ts`, with database time. The usage response adds `overage_paused_since`, the end of the last confirmed period while its renewal is not confirmed.
+
+| Place | Before | Now |
+|---|---|---|
+| Billing, Charges, and the usage panel in the top bar | "Additional processed orders are charged at $0.08 each." | "Additional orders packed after Dec 25, 2026 are not charged until your new payment period is confirmed." |
+| Additional orders already counted | "$0.08 each" | "Not confirmed": some may belong to the confirmed period |
+| "Resets" in the top bar | A date in the past | Not shown |
+
+What is charged did not change. The wording is a proposal for the owner to accept in A4.
+
+| Check | Result |
+|---|---|
+| `commercial-surface-api`, before the server change (TEST-10, isolated copy) | 2 new cases fail, 8 pass |
+| Same suite and `shipped-order-commercial-enforcement`, after | 25/25, exit 0, `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved` |
+| Billing and top bar screens | 2 new cases failed before; 72/72 after |
+| 4 contract suites that read this code | 57/57 |
+| On screen, shop 8 | New sentence shown, seen at one desktop size |
+
+Not run: the other pack suites (the rule was moved, not changed), the frontend type check, any broad suite.
+
+**2. Runtime.** Backend rebuilt and restarted. `l2ctl.sh verify`: **PASS**, 14:24 CET (13:24:17 UTC), fingerprint `bae6ad971915f7ee1a9ce17ea80a05f209a5c1e06b7e4107c1c3e88dbf5f16a1`, 293 migrations, file `2026-12-27T13-24-17-124Z-live-pass.json`.
+
+**3. Separate shops for B and C**
+
+| Shop | State |
+|---|---|
+| 13, Blocked orders check | Owner and admin Bea. Growth trial until 2027-01-10. #1001 needs a Sunset and a Hosted Snowboard, #1003 a Sunset, #1007 a Sunset and has no address. No stock. PO-1001 (1 Sunset) and PO-1002 (1 Sunset, 1 Hosted) have arrived |
+| 14, Trial end check | Owner and admin Tim. Tim started receiving PO-1001 during the trial. The trial end was then set 20 seconds ahead through `transitionShopSubscription` and passed. The normal trial worker recorded Basic. PO-1002 has arrived and is not started |
+| 9 to 12 | Rehearsal copies, already used. Not for acceptance |
+
+Logins: `~/.lasyncro/l2-acceptance/pa01-acceptance-bc-owner.json` (mode 600); script `pa01-acceptance-bc.mjs` beside it. Sign-up, members, locations, suppliers, purchase orders and the receipt use the app's routes; products and
+orders use its import code with local data. Direct steps: the admins' passwords, the finished start phase, and a store record, because a purchase order needs one.
+
+**Why nothing can reach Shopify.** The store record has no credential, the warehouse has no Shopify location, and the trial is not billed by Shopify. In the rehearsals each stow tried to send its stock and stopped inside LaSyncro
+(`No Shopify location mapping`), before any request. No fulfilment or stock write is queued for the new shops. Automatic release needs a ready connection, so it does not run. Do not press the red "Shopify" button, "Connect Shopify" or a plan button: they lead to Shopify.
+
+**Rehearsed.** By API on shops 11 and 12: B1 to B4, C3 to C5 and the location edit of C6, all with the results below. On screen: Billing after the trial, a full receipt and a stow with the keyboard only, and C4. Not rehearsed: Free Scan in C6, and 375x812.
+Shops 1 to 8: orders, members, subscriptions, stock, purchase orders and locations identical before and after.
+
+**Finding, not corrected: C4 fails on its message.** The admin is refused and nothing changes, but Purchasing shows the code `WORK_SEAT_REQUIRED` instead of a sentence. The server sends a sentence in `message`;
+`SuppliersPortalModuleFT2.tsx:1366` shows `error`. Other screens were not checked for the same fault. It needs a decision and a correction before C4 can be accepted.
+
+**Browser acceptance.** Run `l2ctl.sh verify` first and cite its PASS. Address `http://localhost:5174`. Sign out between users. A1 to A4 stay as in the section above, with one addition to A4: shop 8 shows the new sentence.
+
+*Receive:* `/suppliers-portal`, open the PO, "Receive myself", "Start receiving". Per product type 1 and "Confirm count". "Review and finish", "Confirm and continue", "Product code is in place" per product (no printing), today's date, "Close receive".
+*Stow:* `/warehouse/operations`, "Start stow", "Claim & start stowing". Type `PICK-01` and Enter, the product code shown on screen (LSP-...) and Enter, then 1 and Enter. Use `PICK-02` for Hosted Snowboard. Ignore "Opening count".
+
+| # | Shop and user | Do | Expect |
+|---|---|---|---|
+| B1 | 13, owner | `/orders/flow` | #1001, #1003 and #1007 are blocked. The Order pool is empty |
+| B2 | 13, owner | Receive PO-1001, look at Order Flow, then stow | #1003 is in the pool as soon as the receipt is closed, and stays there after the stow. #1001 stays blocked. No batch is made |
+| B3 | 13, owner | Receive and stow PO-1002 | #1001 returns too. #1003 stays in the pool |
+| B4 | 13, owner | Select only #1003 and release it. Cancel its batch before picking | The pool shows #1001 while the batch exists, then both. Two Sunset and one Hosted free again |
+| B5 | 13, owner | Look at #1007 | Still blocked, for its address |
+| C1 | 13, owner, then admin Bea | `/settings/billing`, both tabs, desktop and 375x812. Only look | Trial until 2027-01-10. The admin can only read |
+| C2 | - | Already done in shop 14 | Tim's receipt for PO-1001 is open |
+| C3 | 14, owner | Close the "trial has ended" message. Billing, then `/team` | Basic, 50 orders. Tim "Finishing work", still admin |
+| C4 | 14, admin Tim | Open PO-1002, "Receive myself" | Refused, PO-1002 stays "Not assigned". Known fault: a code instead of a sentence |
+| C5 | 14, admin Tim | `/warehouse/operations`: finish, close and stow the receipt of PO-1001 | Works. Sunset stock is 1, once |
+| C6 | 14, owner | After C5: Free Scan of the Sunset product code; move PICK-02 in Floor Planning and save | Both work |
+
+**Remaining gates**
+
+| Gate | State |
+|---|---|
+| Live browser acceptance | Ready: A1 to A4, B1 to B5, C1, C3, C5, C6. C4 waits for the finding |
+| Seat refusal text in Purchasing | Open, decision needed |
+| "Fix payment" and "Manage billing" buttons | No data: they need a connected store in that state |
+| Frontend | Open: affected suites beyond those named in these sections, and the type check (baseline 19) |
+| Other seat fixtures and warehouse suites; contract project on the final source | Open; GitHub CI decides |
+| GitHub CI on the release revision | Not run. Needs the owner's commit and push |
+| Release D, D4 activation, MAP-PERF-03 | Unchanged |
+
+Release C is not certified by this entry.
+
+## Release C: PLAN-ACCESS-01 seat refusal text corrected (2026-12-27)
+
+HEAD `b446b9870` plus WIP. `SAME_SESSION_VERIFY`. Claude Opus 5.6, started 14:36 CET, default implementation budget 20/30 min.
+This entry closes the finding "C4 fails on its message" and the gate "Seat refusal text in Purchasing" of the section above. **C4 is ready for the owner.** Who may start work did not change. Nothing is accepted yet.
+
+**Cause.** The server sent the code in `error` and the sentence in `message`. Purchasing shows `error`, as other screens do.
+
+| Where | Correction |
+|---|---|
+| Server, every seat refusal (`workSeat.service.ts`) | `error` is now the existing sentence. `code`, `message` and the status did not change. Every screen that shows `error` as it is, also on mobile, now gets the sentence |
+| Receive: start | Shows the sentence. It said "Please retry" / "Please try again" |
+| Stow: bin and item scans | Shows the sentence. It said that the bin or scan was wrong |
+| Free Scan movement | Shows the sentence. It said that the person has no permission |
+| Purchasing: assign to a person without a seat (409) | Shows the sentence, and another person can be chosen at once. It was treated as a changed PO and asked for a reload |
+
+Pack already showed the sentence. Counting, Pick, Problem Center, Returns and Order Flow were checked by reading the code only: they show `error`. Mobile was not run.
+
+| Check | Result |
+|---|---|
+| `team-seats-plan-access-01` before the change (TEST-10, isolated copy) | 1 failed (`WORK_SEAT_REQUIRED` in `error`), 19 passed |
+| Same suite, `foundational-workflows-plan-access-01` and `problem-bin-registration`, after | 99/99, exit 0, `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved` |
+| 6 Purchasing, Receive, Stow and Free Scan screen suites | 4 new cases failed before; 164/164 after |
+| Choose seats screen; plan refusal contract | 6/6; 2/2 |
+| On screen, rehearsal shop 12, admin, "Receive myself" on PO-1003 | The sentence is shown and the PO stays "Not assigned". Receipts, purchase orders and movements of shops 11 to 14 identical before and after |
+
+Not run: the frontend type check, mobile suites, any broad suite. The Purchasing 403 case passed before the change too, because the fault was in the server answer; the server test proves that part.
+
+**Billing wording: not changed, owner input needed.** The brief asks for the approved concise wording, but no approved text for an unconfirmed period was found in this repository or in issue 1065. The app still shows the sentence proposed in the section above.
+
+**Runtime.** Backend, `modules/wms` and `modules/suppliers-portal` rebuilt, runtime restarted. `l2ctl.sh verify`: **PASS**, 14:46 CET (13:46:22 UTC), fingerprint `43f814af706ef214fd18768477ac79069ece7e34883a0d0b196c44750324b918`, 293 migrations, file `2026-12-27T13-46-22-789Z-live-pass.json`.
+Shops 1 to 8 identical before and after. Shops 13 and 14 were not opened.
+
+**C4 now expects:** refused with "You can finish work you have started, but the plan has no seat for you to start new work. Ask the shop owner.", and PO-1002 stays "Not assigned". All other steps and gates stay as in the section above.
+
+Release C is not certified by this entry.
+
+## Release C: PLAN-ACCESS-01 owner-ratified wording applied (2026-12-27)
+
+HEAD `b446b9870` plus WIP. `SAME_SESSION_VERIFY`. Claude Opus 5.6, started 14:50 CET, default implementation budget 20/30 min.
+The owner ratified both sentences on 2026-12-27. They replace the earlier texts in the two sections above, also in steps A4 and C4, and close the open billing wording. Who may start work, and what is counted or charged, did not change.
+
+| Situation | Ratified wording | Where |
+|---|---|---|
+| A member without a work seat starts new work | "You need a work seat to start new work. You can finish work already started." | `workSeat.service.ts`; every screen that shows the refusal |
+| A paid period ended and its renewal is not confirmed | "No additional order charges while renewal is unconfirmed." | `BillingSettings.tsx` (Charges) and `TopnavbarContent.tsx` (usage panel) |
+
+The billing sentence no longer gives the date from which orders are not charged. "Not confirmed" beside orders already counted did not change.
+
+| Check | Result |
+|---|---|
+| 6 screen suites that quote a sentence | 145/145, exit 0 |
+| `team-seats-plan-access-01` (TEST-10, isolated copy) | 20/20, exit 0, `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved` |
+| Runtime | Backend rebuilt and restarted. `l2ctl.sh verify`: **PASS**, 14:54 CET (13:54:37 UTC), fingerprint `31a12391ffb8bd84219591181e591972feb19db57f99a472b12607c09f59a1ef`, 293 migrations, file `2026-12-27T13-54-37-055Z-live-pass.json` |
+| New sentences in the running app | Present in the backend build and in both served screen files. Not viewed in a browser |
+| Acceptance shops | Checked data of shops 1 to 8, and receipts, purchase orders and movements of shops 11 to 14, identical before and after |
+
+Only assertions and test data that quote the two sentences changed. No broad suite was run. The owner's browser acceptance and the other gates stay open. Release C is not certified by this entry.
+
+## Release C: PLAN-ACCESS-01 browser acceptance A1–A4, B1–B5, C1, C3–C6 (2026-12-27)
+
+Class: `SAME_SESSION_VERIFY`. Run by an agent in the actual browser on the local acceptance shops, 14:58 to 15:15 CET. No source change, commit, push or deployment. This is not the owner's sign-off and not an independent review.
+
+**Runtime.** `l2ctl.sh verify` PASS before (`2026-12-27T13-58-02-051Z-live-pass.json`) and after (`2026-12-27T14-13-45-211Z-live-pass.json`), same fingerprint `31a12391ffb8bd84219591181e591972feb19db57f99a472b12607c09f59a1ef`.
+
+| # | Verdict | Seen on screen | Stored state |
+|---|---|---|---|
+| A1 | PASS | Owner chose Alex, Olga and Oskar. After a reload Oskar has a seat, Omar is "Finishing work", roles unchanged | Seat choice stored for those three only |
+| A2 | PASS | "4 of 3 seats chosen", Save disabled | Unchanged |
+| A3 | PASS | Admin has no seat, role, revoke or plan actions, and is told to contact the owner | Unchanged |
+| A4 | PASS | Shop 6 "Payment problem" (owner and admin), shop 7 "Cancelled" with no next charge, shop 8 "Not confirmed" with the ratified charge sentence. Both tabs, desktop and 375x812 | Unchanged |
+| B1 | PASS | #1001, #1003 and #1007 blocked, pool empty | No stock |
+| B2 | PASS | #1003 in the pool when the receipt closed and after the stow. #1001 blocked, no batch | +1 Sunset, moved to PICK-01 |
+| B3 | PASS | #1001 returned, #1003 stayed | 2 Sunset in PICK-01, 1 Hosted in PICK-02 |
+| B4 | PASS | #1003 released alone, pool showed #1001. After the cancel both were back | 1 Sunset reserved, then released. 2 and 1 free, no allocation left |
+| B5 | PASS | #1007 still blocked for its address. Also shows "Out of Stock": the two older orders need both Sunset units | Unchanged |
+| C1 | PASS | Trial until 2027-01-10. Admin read-only. Both tabs, both sizes | Unchanged |
+| C3 | PASS | Trial message closed. Basic, 50 orders. Tim "Finishing work", still admin | Unchanged |
+| C4 | PASS | Refused with "You need a work seat to start new work. You can finish work already started." Both sizes. PO-1002 stays "Not assigned" | Unchanged after the desktop attempt; no job for PO-1002 at the end |
+| C5 | PASS | Tim resumed, closed and stowed the started receipt without a seat | Sunset 1, once, in PICK-01 |
+| C6 | PASS | Free Scan ("Scan Info") shows 1 on hand in PICK-01. PICK-02 moved and still moved after a reload | PICK-02 from (5,2) to (5,4) |
+
+**Stock integrity.** Shop 13: 3 units received, 3 on hand, 0 reserved. Shop 14: 1 received, 1 on hand. The four `sale` movements in shop 13 came with the prepared orders, before this run. Shops 1 to 8 have the same snapshot as before; that snapshot does not include the seat choice, which A1 changed in shop 5. Shops 11 and 12 are unchanged.
+
+**Provider activity.** None found. The provider counters of shops 13 and 14 stayed 0. The four stows each logged `SHOPIFY_INV_SYNC_FAILED` "No Shopify location mapping", which stops before any request. No Shopify, Stripe or carrier address and no server error in the backend log for the run. "Connect Shopify" and plan buttons were not pressed.
+
+**Observations, not failures.** Not changed in this run. The first and third are corrected in the next section; the second is assigned to INV-EXCEPTION-01.
+- 375x812: the close button of Settings overlaps "Add Member" in Team (slightly also at 1280x800) and the notice in Billing when scrolled.
+- 375x812: the Order pool list in Order Flow shows less than one row at a time, so it needs scrolling inside a small box.
+- Overview shows "Upgrade to Growth" to admins, although only the owner manages the plan.
+
+**Limits.** 375x812 was simulated and covers Billing, Team (C3), Order Flow, the C4 refusal and the Floor Planning view. Receive, stow, Free Scan and the layout edit ran at 1280x800. Codes were typed, not scanned. No label was printed.
+
+**Evidence.** `~/.lasyncro/l2-acceptance/evidence/pa01-browser-2026-12-27/` (local, not in the repository): 39 screenshots named by scenario, and `state/` with the database state before and after and the backend log of the run.
+
+**Remaining human verification**
+
+| Check | Where |
+|---|---|
+| Owner accepts these results | **Done:** accepted by the owner on 2026-12-27, 14/14 |
+| "Fix payment", "Manage billing" and plan change with a connected Shopify test store | Owner, connected store |
+| Receive, stow and the seat rule on a real iPhone and Android phone | GH-1392 |
+| Printing and scanning a physical label | GH-1396 |
+
+## Release C: PLAN-ACCESS-01 UX correction and closure (2026-12-27)
+
+HEAD `b446b9870` plus WIP. `SAME_SESSION_VERIFY`. Claude Opus 5.6, started 15:16 CET, default budget for a bounded correction 10/15 min. Frontend only: no backend, entitlement or billing change.
+The owner accepted the 14/14 browser scenarios on 2026-12-27.
+
+**Corrections**
+
+| Finding | Cause | Now |
+|---|---|---|
+| The close button of Settings covered "Add Member" and Billing notices | It floated over the scrolling page | It has its own bar above the page, so nothing can move under it. Applies to every Settings and Team page (`SettingsModalShell.tsx`) |
+| Admins were offered an upgrade | The shared upgrade prompt, the Overview map teaser and "Upgrade plan" in the account menu ignored the role | Only the owner gets plan buttons, links and that menu item. Others read which plan has the feature and "Contact your shop owner to change the plan or payment.", the sentence Billing already uses (`UpgradePrompt.tsx`, `LiveMapTeaser.tsx`, `OverviewFT2Page.tsx`, `SidenavContent.tsx`) |
+
+The owner's texts and buttons did not change. Admins can still open Billing from Settings and read it.
+
+| Check | Result |
+|---|---|
+| New `owner-only-plan-actions-plan-access-01`: owner, admin and operator on five prompts | 15/15. Written after the correction, so there is no RED run |
+| 29 affected screen suites, one worker | 449/449, exit 0 |
+| 6 related contract suites | 128/128, exit 0 |
+| Frontend type check | `TSC_ERROR_COUNT=19` (the baseline), `TARGET_ERROR_COUNT=0` |
+| Browser, shop 14, owner and admin | Team and Billing at 1280x800 (Billing as admin only) and 375x812, Billing also scrolled: no overlap. Overview, account menu and a locked page: plan actions for the owner only |
+| Runtime | `l2ctl.sh verify`: **PASS**, 15:22 CET (14:22:35 UTC), fingerprint `010750a5181d836a725aca60d7f0332b4eff695f3016834adcfceb59c4c4ef5b`, file `2026-12-27T14-22-35-223Z-live-pass.json` |
+
+**First run failed: 447/449.** Two cases of `overview-live-map-commercial-access` failed. The cause was the new test file: it replaced a real module with a `virtual` mock, which changed how the next suite in
+the same worker found that module. The failure was reproduced by running the new file first. Without the flag both suites pass in that order. No existing assertion changed; `upgrade-prompt-decision` now names the owner as its user.
+
+**Help.** Reviewed, no change: the billing page already says that only the owner changes the plan and that admins can read Billing.
+
+**Limits.** 375x812 was simulated. The upgrade dialog and the module dialog were checked for admins by test, not on screen. No acceptance-shop data was changed on purpose; only sign-in and sign-out.
+
+**Evidence.** `~/.lasyncro/l2-acceptance/evidence/pa01-ux-2026-12-27/` (local): 12 screenshots, and the five source files as they were before this correction.
+
+**Closure of PLAN-ACCESS-01.** The correction and local browser acceptance are complete. No finding of the browser acceptance is open in this item. Next in the order of work: the INV-EXCEPTION-01 workshop.
+It is not released, and Release C is not certified by this entry.
+
+| Remaining gate | State |
+|---|---|
+| "Fix payment", "Manage billing" and plan change with a connected Shopify test store | Release D |
+| Real iPhone and Android phone: receive, stow and the seat rule | Release D, GH-1392 |
+| Printing and scanning a physical label | Release D, GH-1396 |
+| Release C: suites not run on the final source, GitHub CI on the release revision, certification | Open, as recorded in the sections above. Needs the owner's commit and push |
+| D4 activation, MAP-PERF-03 | Unchanged |
+
+## Release C: INV-EXCEPTION-01 contract (owner-ratified, recorded 2026-12-27)
+
+Direction C and the INV-01 to INV-04 contract are ratified by the owner. The text below is the contract as prepared in the earlier session, sections 2 to 11; it was not in the repository before.
+Post-launch, recorded only: customer-facing order resolution, meaning what the shop offers its customer when an order cannot be filled.
+
+```text
+2. DATA CONTRACT
+
+ One server calculation supplies the order, item panel, Stock list and
+ PO lines. It extends the existing inventory assist and purchasing
+ evidence services; no second calculation is added.
+
+ Figure          Definition                               Authority
+ Available       Sum of positive available stock in       readReleaseCapacity
+                 active pick bins and warehouse root
+ Below zero      Negative recorded stock, by location.    inventory_truth
+                 Shown apart; never lowers Available      on-hand
+ Needed          Remaining need of orders not yet         ordersForPool +
+                 released, blocked or not                 effective demand
+ Short           Needed minus Available, never below 0    calculated
+ In Problem Bin  Units physically held there with an      Problem Center
+                 open case that can return to stock       custody records
+ Arrived         Pending quantity on arrived POs          committed inbound
+ On the way      Pending quantity on ordered, confirmed,  committed inbound
+                 in-production or part-received POs
+ Draft           Draft PO quantity                        getDraftPoQty
+ Planned         Queued reorder requests (Growth)         getPendingQueueQty
+ To order        Short - Arrived - On the way - Draft     calculated
+                 - Planned, never below 0
+
+ Rules
+ D1 Problem Bin units never enter Available and never reduce To order.
+    They are a possibility to check first.
+ D2 Each held unit or remaining lot counts once. Missing, written-off,
+    discarded and resolved units count as 0. Units already in a recovery
+    stow task show as "to put away", not as Problem Bin stock.
+ D3 If presence in the bin is not proven, show no quantity, only
+    "Check Problem Bin".
+ D4 Draft and Planned are never called incoming and never get an expected
+    date.
+ D5 An unknown figure is "unknown", never 0. No Order quantity is offered
+    while Needed is unknown.
+ D6 Reading changes nothing: no block, stock, PO, count or case.
+
+ Delivery dates
+ E1 The only source is the PO's expected_delivery_date.
+ E2 It may be entered by the merchant or derived from supplier lead time,
+    and the record does not say which. [4] So the wording is "Expected
+    3 Jan", never "Arrives" or "Confirmed for".
+ E3 One line: "10 expected 3 Jan". Several POs: earliest date, "+1 more".
+ E4 Past date: "Expected 3 Jan, overdue". None: "10 on the way, no date".
+ E5 The date belongs to the whole PO. After a part delivery, a past date
+    reads "5 still to come, date not updated".
+ E6 It is a calendar date and never shifts with the time zone.
+
+
+3. INTERACTION CONTRACT
+
+ Counting and replenishment are two separate lines. Neither replaces the
+ other.
+
+ Stock record (is the number right?)
+  1 Count open              Open count
+  2 Count awaiting review   Review count (owner/admin)
+  3 Below zero              Count, shown as a warning
+  4 Otherwise               Count, as a quiet secondary action
+
+ Getting stock (first match wins)
+  1 Short is 0              None. If an order still waits: "Older orders
+                            come first" or "Waiting for stock"
+  2 Arrived                 Receive
+  3 In Problem Bin          Check Problem Bin
+  4 On the way covers it    Expected date; Open PO if overdue or no date
+  5 Draft covers the rest   Open draft
+    Planned covers it       Open plan (Growth)
+  6 To order above 0        Order N
+ An item on "Low" with no order waiting offers Order after rows 2 to 5.
+
+ I1 When a row 2 or 3 opportunity, an open count or a below-zero record
+    exists, Order N stays available as the second action, never the main
+    one. The merchant is never blocked from ordering.
+ I2 If units are still short after the main action, say so:
+    "Still short 5".
+ I3 The list row shows one main button. The panel shows both lines.
+ I4 The same facts give the same main action everywhere.
+ I5 The server checks again when an action runs. A stale screen gets a
+    plain message and fresh figures.
+
+ Item panel (replaces workshop wireframe 4.3)
+ +----------------------------------------------------+
+ | < Order #1042                                 [x]   |
+ | Wool sweater, M                       SKU SW-M-01   |
+ |----------------------------------------------------|
+ | Not enough stock: 8 short                           |
+ | Available 0       Needed 8       On the way 0       |
+ |                                                    |
+ | In Problem Bin   3, may be usable                   |
+ | Draft            None                               |
+ | Waiting orders   #1042 needs 6, #1047 needs 1, +1   |
+ |                                                    |
+ | [ Order 8 ]              [ Check Problem Bin ]      |
+ |----------------------------------------------------|
+ | Stock record                                        |
+ | Below zero: -2 in A-03                  [ Count ]   |
+ +----------------------------------------------------+
+
+
+4. ROLES AND RECOVERY PATHS
+
+ Action              Owner/admin   Operator
+ See stock figures   yes           yes, without PO number, supplier, cost
+                                   or draft
+ Start/review count  yes           no; may count an open one
+ Order, Open draft   yes           no
+ Receive             from the PO   from an open receiving task
+ Check Problem Bin   yes           only with Problem Center access
+ Write off, discard  yes           no
+ Stow                yes           yes
+ The server leaves out what a role may not see; hiding a button is not
+ enough. An action the role cannot take is not shown.
+
+ If this happens               The merchant gets
+ Count refused                 The reason, and a link to the open count or
+                               case that caused it
+ Item has no recorded stock    "Where did you find it?" with a bin choice
+ PO save unclear               Form kept; unchanged retry makes one PO
+ PO changed or cancelled       Fresh figures and a new next step
+ Problem Bin unit not usable   Case closed as today; next step moves on
+ Figures cannot load           "Stock could not be loaded." [Try again]
+ Stock back, still waiting     "Older orders come first" or "Waiting for
+                               stock"
+
+
+5. PLAN BOUNDARIES
+
+ No capability changes. Existing capabilities decide.
+
+ Every plan      Stock (Needs action, On the way, Low by the fixed rule),
+                 item panel, waiting orders, Count, Order, drafts, expected
+                 dates, Receive, Stow, open Problem Bin cases
+ Core and up     Export
+ Growth, Scale   Forecast, days left and suggested quantity
+                 (demand.forecasting); supplier comparison, planned orders
+                 and minimum build-up (purchasing.sourcing); Map
+                 (inventory.live_map); creating a Problem Center case and
+                 finding a replacement (warehouse.problem_center)
+ Scale           Capacity only
+
+ B1 Below Growth the server omits premium fields. No locked button appears
+    in the shortage flow.
+ B2 No foundational action leads to a plan wall.
+ B3 After a downgrade, existing drafts, POs, cases and counts stay usable.
+
+
+6. WORDING (SMB-LANGUAGE-01)
+
+ Available              not Free
+ Below zero             not Phantom, Negative, Oversold
+ Not enough stock       for a shortfall; Out of Stock only for zero
+ In Problem Bin, may be usable     not Quarantined, Recoverable custody
+ On the way / Arrived   ordered purchases only
+ Draft, not ordered yet            never "incoming"
+ Expected 3 Jan         not ETA, Due, Committed inbound
+ Order 8 / Count / Receive / To put away (Stow)
+ No "reserved" for an order that is only back in the Order Pool.
+
+
+7. DELIVERY BOUNDARIES
+
+ INV-01 No dead ends (launch minimum)
+   In    Shared figures (section 2) and next-step rule (section 3) on the
+         order. Order opens the prefilled PO. Count for items with recorded
+         stock. Links to the exact PO and to the Problem Bin case. The
+         low-stock alert opens the item in Items. Wording on these screens.
+   Out   Item panel, Stock list, navigation.
+ INV-02 Item panel
+   In    Single-item read. The panel opened from orders, Items, POs and
+         alerts. Count for an item found in a bin. Role-based content.
+   Out   Navigation, new list.
+ INV-03 Stock
+   In    Paged list read, the three views, search, filters, all states,
+         Stock as the Inventory landing, Map moved.
+   Out   Removing Replenishment or Sourcing.
+ INV-04 Purchase orders
+   In    Waiting orders on a PO, planned orders and minimum build-up,
+         supplier comparison in the panel, Sourcing moved to the shared
+         figures. Then retire Intelligence, Replenishment and Sourcing,
+         with redirects.
+   Out   Changes to supplier ranking, forecast or minimum-order rules.
+
+ Never in scope: rules for stock, setting stock aside, recovery, receiving,
+ stow, count review, Problem Center outcomes or PO lifecycle; plan
+ capabilities; migrations; Shopify writes. If a slice needs one: STOP.
+
+ POST-LAUNCH, recorded only: customer-facing order resolution, meaning what
+ the shop offers its customer when an order cannot be filled. No design,
+ data or placeholder in INV-01 to INV-04.
+
+
+8. DEPENDENCY: PLAN-ACCESS-01
+
+ - Corrections are still running. INV-01 starts when its shared files have
+   settled, and re-checks them first.
+ - INV work reads ordersForPool and effective demand. It does not edit
+   them, the inventory constraint evaluator or blocked-order recovery.
+ - "Your order is back in the Order Pool" messages ship only after recovery
+   is certified. Until then: "Waiting for stock".
+
+
+9. REGRESSION ASSERTIONS
+
+ Layers: U unit, PG real PostgreSQL integration, API route integration,
+ UI frontend test, C contract test, B live browser.
+
+ INV-01
+ T1  Released order's units are not counted in Needed or To order.
+     The example in 1a gives To order 3.                           PG
+ T2  Picked but unshipped units are not needed again.              PG
+ T3  A bin at -2 and another at +5 gives Available 5, Below zero -2. PG
+ T4  Problem Bin units leave Available and To order unchanged.     PG
+ T5  One held unit seen by two records counts once; a missing,
+     written-off or resolved unit counts 0.                        PG
+ T6  Draft and Planned lower To order but never appear as On the way
+     and carry no date.                                            PG
+ T7  Every row and tie in section 3 gives the stated main action;
+     Order is second whenever I1 applies.                          U
+ T8  A newer order behind older ones is not told to recheck or count. PG
+ T9  Dates: none, future, today, overdue, several POs, part-received;
+     no day shift west or east of UTC.                             U + UI
+ T10 Basic and Core: Order opens the filled PO form, and Save draft
+     works without retyping.                                       UI + B
+ T11 Double click or unchanged retry creates one PO.    reuse GH-1262 suite
+ T12 Count covers that item only and opens.                        API + UI
+ T13 A solo owner can count and approve; a difference changes stock
+     only after approval.                                          API
+ T14 The low-stock alert reaches no plan wall on any plan.         UI
+ T15 Loading the figures changes no row.                           PG
+ T16 Another shop's stock, POs and cases never influence a figure. PG
+
+ INV-02
+ T17 Order and panel return the same figures and action.           API
+ T18 Operator response has no PO, supplier, cost or draft field;
+     Problem Bin follows Problem Center access.                    API
+ T19 An item with no recorded stock can be counted in a chosen bin;
+     each refusal has its own plain message.                       API + UI
+ T20 Basic and Core responses omit premium fields.                 API
+ T21 Closing returns to the same place; windows never stack.       UI + B
+
+ INV-03
+ T22 List, panel and order agree for the same items.               PG
+ T23 Search finds an item on a later page. View counts are server
+     totals; no row repeats or disappears between pages.           API
+ T24 First use, all clear, no match, loading, error and partial
+     states; unknown is never 0.                                   UI + B
+ T25 390, 879, 880 and 1440px, light and dark, no page scroll,
+     44px touch targets.                                           B
+
+ INV-04
+ T26 Waiting orders on a PO use the same Needed, including orders
+     edited in Shopify.                                            PG
+ T27 Old addresses redirect with item and order.                   C + UI
+ T28 Growth keeps every Sourcing, Replenishment and Map function;
+     lower plans gain none of them.                                API + B
+ T29 A downgrade leaves existing drafts, POs and cases usable.     API
+
+ Existing tests whose meaning changes. Approval authorises only these:
+ - INV-TREAT-01-06 (told to recheck stock): replaced by T8.
+ - INV-TREAT-01-02, 03, 04: extended for Problem Bin, separate Arrived and
+   the corrected Needed. 01-05, 07 to 10, F1 and F2 must stay as they are;
+   a conflict is reported, not edited.
+ - items-navigation and replenishment-navigation contracts, and the
+   Sourcing worklist and targeted contracts: only in the slice that moves
+   that screen.
+
+ Neighbours to run: PO create, recount review, Problem Center access and
+ resolution, blocked-order recovery, foundational workflows by plan, alert
+ deep links. Exact files are named in each slice brief.
+ Not planned: a full plan-by-role-by-state matrix, or new end-to-end
+ suites. Section 9 covers the named risks.
+
+
+10. LARGE-CATALOGUE ACCEPTANCE (INV-03, REPEATED FOR INV-04)
+
+ Proposed limits. I found no existing standard for this in the repository.
+ Test shop: 10,000 active items, 5,000 open orders, 500 open POs, 30,000
+ stock rows, 200 Problem Bin cases, plus a second shop.
+
+ P1 At most 50 rows a page; the browser never receives the catalogue.
+ P2 The number of database queries is the same for 1 row and 50 rows, and
+    for 100 and 10,000 items.
+ P3 Filtering, sorting and counting happen in the database.
+ P4 Server time, 95th percentile over 50 warm requests: list and search
+    800 ms, item panel 300 ms, order figures 300 ms.
+ P5 The order page is no slower than before by more than 100 ms.
+ P6 No write lock is taken; release and receiving are not held up.
+ P1 to P3 are permanent tests. P4 to P6 are recorded evidence, because
+ timings on a shared runner are unreliable. If an index is needed: STOP,
+ since that is a migration.
+
+
+11. TIER, REVIEW AND START CHECKS
+
+ Proposed tier: HIGH. The figures drive purchases and counts, and purchase
+ data is restricted by role.
+ Review: one separate independent review of the finished set before
+ certification, covering figures, roles and shop isolation. Each slice
+ still gets its own targeted checks and a live browser pass.
+
+ Settle first, inside the slice that needs it:
+ S1 INV-01  How stock at the warehouse root is counted. The count service
+            has no special handling for it. If it cannot be counted, Count
+            must say so.
+ S2 INV-01  Whether the web Problem Center opens on Basic and Core, as the
+            server allows.
+ S3 INV-01  Which date decides "overdue": reuse the PO list's rule.
+ S4 INV-02  Which stock screens operators can open today.
+
+ Done means: all assertions of the slice pass, neighbours pass, the browser
+ pass is recorded, and Help and playbooks match the screens.
+```
+
+## Release C: INV-01 implemented, verification incomplete (2026-12-27)
+
+HEAD `b446b9870` plus WIP, uncommitted. `SAME_SESSION_VERIFY`. Claude Opus 5.6, started 15:25 CET, default budget 20/30 min; stopped at the hard limit. Proposed tier HIGH: the independent review is outstanding.
+No migration, no change to stock, recovery, entitlement or purchase-order rules.
+
+**What changed**
+
+| Defect | Now |
+|---|---|
+| Released orders were counted as needed after their stock was already set aside, so the shortage was too high | Needed counts only orders that are not released, against the same availability that release uses (`stockSupply.service.ts`) |
+| Problem Bin, deliveries, drafts and planned purchases were not separated | Separate figures. Order N leaves out what has arrived, is on the way, in a draft or planned. Problem Bin stock never counts as available |
+| "Source this item" ended at a plan wall below Growth | Order Detail offers the Problem Bin record, Receive, Open draft, Count, or Order N with item and quantity filled in (`stockNextStep.ts`, `StockShortage.tsx`) |
+| The purchase-order link lost its item when plan access loaded late | The request is kept until the form has read it (`SuppliersPortalPage.tsx`) |
+| Low-stock alerts led to Replenishment, which needs Growth | The alert list and the Morning Brief open Items, filtered to low stock, on every plan (`lowStockAlertAction.ts`) |
+| An order waiting behind older ones was told to recheck stock | "It is waiting its turn", with no action |
+
+**Evidence**
+
+| Check | Result |
+|---|---|
+| RED, integration, before any product change | 17 of 17 new cases failed. Defects shown directly: T1 (3 expected, 8 received), T2 (2, 6), T3, T8. The others failed because the figures did not exist |
+| RED, T14 | The first run was invalid (403 from the test shop). Repeated before the alert change: no destination on all four plans |
+| RED, screens | Order Detail 10 of 18 on the old path; late plan access 1 of 2; Problem Center link 1 of 2. A first order-screen RED was invalid (incomplete test data) and was repeated |
+| GREEN, integration | T1 to T6, T8, T14, T15, T16 and operator role pass. INV-TREAT, alert transport and Morning Brief suites pass (44 of 46 in that run) |
+| **T12 and T13, integration** | **Not proven.** The test shop had no warehouse settings row, so starting a count returned 500. The test is corrected but was not run again. S1 (counting stock at the warehouse root) stays open with it |
+| Neighbours, integration | 7 suites pass: blocked-order recovery, release regression, PO create (T11, GH-1262), recount review, Problem Center access and resolution, foundational workflows by plan. That launch: 170 of 172, the 2 failures are T12 and T13 |
+| T7 rules; INV-01 screens (T8 to T10, T12, low-stock filter, Problem Center link); replenishment navigation | 21/21; 23/23; 9/9 |
+| Affected screen suites, one worker | 554 of 558. The 4 failures also occur with the committed versions of both pages: `role-composition-gh1222` (1), `products-catalog-variant-modal` (3) |
+| Frontend type check | `TSC_ERROR_COUNT=19` (the baseline), `TARGET_ERROR_COUNT=0` |
+| Backend type check | 0 errors, before the alert change. The later integration build compiled the final backend source |
+
+**Browser acceptance: blocked.** `l2ctl.sh verify` at 15:45 CET: `BACKEND_BUILD_STALE`, 8 backend files newer than the running build, file `2026-12-27T14-45-45-858Z-live-blocked.json`. Rebuild and restart were not authorized. Still to see live: T10 and T14 on Basic and Core.
+
+**Conflicts and limits for the owner**
+- INV-TREAT-01-06 was replaced as authorized. INV-TREAT-01-09 fixes the exact purchasing fields, so owners below Growth still receive two planning counts in the response (contract B1). They are not shown.
+- The low-stock alert covers the whole shop and names no item, so it opens the filtered list and not one item.
+- Contract: a part-received order is "On the way". The purchase-order list shows it under Arrived.
+- The old fixed Replenishment links remain in the code because existing tests require them; the server's destination overrides them. The first-use screen (Aha) still links to Replenishment.
+- Sourcing keeps its own demand figure until INV-04.
+- The new integration suite is not registered for CI; that file was outside this brief.
+- The mobile Order Pool layout correction assigned to INV-EXCEPTION-01 is not in the ratified INV-01 scope and is not done.
+
+## Release C: INV-01 verification completed (2026-12-27)
+
+HEAD `b446b9870` plus WIP, uncommitted. `SAME_SESSION_VERIFY`. Claude Opus 5.6, started 15:55 CET. Proposed tier HIGH: **the independent review is outstanding, so INV-01 is not certified.** This entry replaces the open points of the entry above; no migration, provider or production change.
+
+**T1 to T16**
+
+| ID | Result | Evidence |
+|---|---|---|
+| T1 to T6, T8, T15, T16 | PASS | Real PostgreSQL, `inventory-shortage-next-step-inv01`, 21/21 at 16:01 |
+| T7 | PASS | Unit, `stock-next-step-inv01`, 23/23 |
+| T9 | PASS | Unit and screen tests (previous entry) |
+| T10 | PASS | Screen tests. Browser, Basic and Core: "Order 5" opened the form with Sunset Snowboard and 5; only the supplier was chosen; saved as draft PO-1001. The order then showed "5 in draft, not ordered yet" and "Open draft" instead of "Order 5" |
+| T11 | PASS, reused | GH-1262 suite (previous entry) |
+| T12 | PASS after a correction | API 21/21. Browser, Basic and Core: Count made one count for that item and its one location, and opened it. While open, the order shows "Open count" and offers no second count |
+| T13 | PASS | API, at a bin and at the warehouse root: stock changes only after approval |
+| T14 | PASS at its layer | Alert destination on four plans, integration. Browser, Basic and Core: Items opens filtered to low stock with no plan wall. **The alert itself was not seen live**, see below |
+
+**Corrected in this run**
+
+| Defect | Now |
+|---|---|
+| **Count led nowhere on Basic.** The server made the count, but the screens still required Core, so Operations did not list or open it. PLAN-ACCESS-01 gives counts to every plan | `'wms.recount': 'starter'` in `usePlanEntitlement.ts`. RED: Basic failed, the three paid plans passed. GREEN: 44 suites, 481/481. Found only in the browser. The same rule also opens counts in Free Scan, the count review rows and the map on Basic |
+| The first-use stock signal carried a Replenishment link below Growth | `firstUseStockDestination`: Items, filtered to low stock when every counted item is low. RED: Basic and Core failed; Growth and Scale passed before the change |
+| "oversell" was shown to the merchant under "Out of Stock" | Removed. RED 1 of 19, then 68/68 in the order screens |
+
+**Correction to the entry above:** the first-use screen never showed that Replenishment link. Its only button is "Set up your warehouse". The wrong destination was only in the server response.
+
+**T12 and T13 fixtures.** The first reruns failed on the test's own setup: an invented claim number (409 `RECOUNT_STALE_CLAIM_GENERATION`) and a missing earlier matching count (409 `RECOUNT_AGGREGATE_UNVERIFIED`). The test now follows the real path: a first count that matches, then a second that finds the difference. No assertion was weakened. Three first-use REDs were invalid for setup reasons and were repeated.
+
+**Open points closed**
+- **S1:** stock at the warehouse root can be counted and approved like a bin.
+- **S2:** the web Problem Center opens on Core (browser). On Basic it was not opened in this run; its server access is covered by the neighbour suite above.
+
+**CI registration.** Both backend suites run in "Run warehouse execution integrity regressions" (`warehouse-execution-integrity`, job `regression-floor-execution`), in `db-regression-targets.json` and `ci-security.yml`. `--listTests` with the exact workflow patterns selects the integration suite (15 files) and the unit suite (6 files). CI contracts: 282/282, repeated in part after the last change with the plan policy contract, 190/190. The screen tests are in folders that existing frontend groups own. The whole CI group was not run, and nothing has run on GitHub.
+
+**Runtime.** Rebuilt and restarted. `l2ctl.sh verify` PASS after every correction; the last at 16:13 CET, fingerprint `75a5af87`, file `2026-12-27T15-13-36-694Z-live-pass.json`. Frontend `TSC_ERROR_COUNT=19` (baseline), `TARGET_ERROR_COUNT=0`. Screenshots are local in `~/.lasyncro/l2-acceptance/evidence/inv01-browser-2026-12-27/`. Test shops 16 (Basic) and 17 (Core); their starting stock was inserted by script, not received through the app.
+
+**Findings, not changed**
+- **Nothing creates the low-stock alert any more.** `aggregateStockReorderAlerts` has no caller, and the Stock Protection run closes old `low_stock_reorder` rows. Stock Protection alerts are written on Basic and Core but have no action there and are not shown. So a merchant below Growth gets no low-stock alert, only "N orders out of stock". Whether they should is an owner decision; proposed for INV-02 with the item-level alert.
+- **Approving a counted difference** on unlabelled stock needs an earlier matching count at that bin, with no movement since. Otherwise the merchant is sent to Problem Center. This is the existing RC04 safeguard. It also applies to stock found where none was recorded, so INV-02 T19 must account for it.
+- INV-TREAT-01 integration cases run in CI only when their name matches `STOCK-SUPPLY-01`. This gap existed before.
+
+**Deferred, in ratified scope**
+
+| Scope | Item |
+|---|---|
+| INV-02 | Low-stock alert that names and opens one item; item panel |
+| INV-02 | Count for an item with no recorded stock, in a chosen bin (T19) |
+| INV-02 | Owners below Growth still receive two planning counts in the response, fixed by INV-TREAT-01-09; not shown |
+| INV-04 | Sourcing still uses its own demand figure |
+| INV-04 | The purchase-order list shows a part-received order under Arrived; the contract says On the way |
+| INV-04 | Retire the fixed Replenishment links that existing tests still require |
+| INV-EXCEPTION-01 | Mobile Order Pool layout at 375x812. Not in INV-01 and not done. No slice names it; proposed: INV-03, owner to confirm |
+
+## Release C: INV-02 item panel implemented (2026-12-27)
+
+HEAD `b446b9870` plus WIP, uncommitted. `SAME_SESSION_VERIFY`. Claude Opus 5.6, started 16:18 CET. Proposed tier HIGH: **the independent review is outstanding, so INV-02 is not certified.** No migration, no plan capability and no rule for stock, recovery, receiving, count review or purchase-order lifecycle was changed.
+
+**What changed.** One item window shows stock, waiting orders and the next step. Orders, Items, purchase order lines and the Ops Console open the same window. It reads `GET /api/v1/modules/products/items/:variantId/stock`, which uses the same figures and the same rule as the order (`readStockPositions`, `stockNextStep`).
+
+| Assertion | Evidence | Result |
+|---|---|---|
+| T17 same figures and action in order and panel | Integration; browser on Core | PASS |
+| T18 operator gets no purchase order, supplier, cost or draft field; Problem Bin follows access | Integration; live API as a Core operator; UI test | PASS for the response. No web screen opens the panel for an operator (S4) |
+| T19 item with no recorded stock is counted in a chosen bin; each refusal has its own message | Integration; UI test; browser on Core (count CNT-17-0002 started for PICK-02) | PASS. Refusals not opened in the browser |
+| T20 Basic and Core get no premium field | Integration; live API on Basic and Core | PASS |
+| T21 closing returns to the same place, one window at a time | UI test; browser on Core: order and Back, Items with filter, scroll and focus kept, purchase order line | PASS. The alert row was not opened in the browser |
+
+**Counts.** INV-01 and INV-02 integration file 36/36. Alert transport and synchronisation suites pass. Rule unit tests 32/32. New screen suite 11/11. Neighbouring screens that host the window 707/707. Navigation and alert contracts 15/15. Backend type errors 0; frontend 19 (the known baseline), 0 in changed files. Runtime check PASS, fingerprint `83c9f477…`.
+
+**RED.** First integration run: 13 failures, of which 7 valid (T17 twice, T18, T19 count, T19 refusals, alerts on Basic and Core) and 6 invalid because of incomplete fixtures. The alert cases for Growth and Scale already passed before the change. A second dead end was found by test: Order pressed in the panel while the purchase order page was already open changed the address but opened no form. Two tests failed before that correction and pass after it.
+
+**Existing tests touched.** Five screen suites got a stub for the new stock read; no assertion changed. In `items-screen-architecture` and `products-catalog-variant-modal`, 8 tests fail. The same 8 fail with the original window file.
+
+**Counting an item with no recorded stock.** It uses the existing count of one bin, so everything in that bin is counted and the screen says so. The approval safeguard is unchanged: a first count of a found item cannot be approved on its own (`RECOUNT_AGGREGATE_UNVERIFIED`); it needs a matching second count or Problem Center.
+
+**Low-stock alert.** The retired `low_stock_reorder` producer stays retired. On Basic and Core, a Stock Protection alert for an item with recorded stock and 3 or fewer available now reads "Low on stock" and opens the item. The pinned `action: null` and `treatment` are unchanged. An item that Stock Protection has not flagged still gets no alert.
+
+**S4, which stock screens operators can open today: none on the web.** Signed in as a Core operator, Items, Orders, Alerts and Purchase orders all return to Warehouse Operations (`ProtectedRoute`, `isOperatorAdmitted`). The server itself answers 200 for Items, Orders, Alerts and Counts, and 403 for Suppliers and Purchase orders. So the operator version of the panel is correct and safe, but no web screen opens it for an operator today. Admitting operators to a stock screen is an owner decision and was not changed.
+
+**Local test data.** One operator was added to local shop 17, and one count (CNT-17-0002) was started there. No provider call.
+
+| Assigned to | Open item |
+|---|---|
+| Owner decision | Whether operators may open a stock screen on the web (S4) |
+| Owner decision | Low-stock alert on Basic and Core for items Stock Protection has not flagged |
+| INV-04 | The Items low-stock filter uses `available_quantity`; the panel uses pickable stock |
+| INV-04 | Sourcing demand figure, part-received orders under Arrived, fixed Replenishment links (unchanged from INV-01) |
+| INV-02 limit | Owners below Growth still receive two planning counts in the order response, fixed by INV-TREAT-01-09; not shown |
+| INV-EXCEPTION-01 | Mobile Order Pool layout; still proposed for INV-03, owner to confirm |
+
+## Release C: INV-02 clarifications completed (2026-12-27)
+
+HEAD `b446b9870` plus WIP, uncommitted. `SAME_SESSION_VERIFY`. Claude Opus 5.6, started 16:50 CET. Proposed tier HIGH: **the independent review is outstanding, so INV-02 is not certified.** No migration, inventory rule, approval rule or access change.
+
+**Owner decisions recorded.**
+- Basic and Core get low-stock alerts for every low item, not only the ones Stock Protection flagged. This replaces "An item that Stock Protection has not flagged still gets no alert" in the section above.
+- Operators stay in Warehouse on the web (S4). Nothing was changed.
+- The mobile Order Pool layout and the outstanding browser checks belong to INV-03.
+
+**Low-stock alert.** The scheduled alert run (`aggregateAlertsForShop`) again writes the shop's one `low_stock_reorder` row, now only for plans without Sourcing. It covers active items with recorded stock and 3 or fewer available, read from the same figure as the Items low-stock filter. One low item is named and opened; several open the filtered list. A run refreshes the same row, keeps a snooze, and closes the row when nothing is low or the shop moves to Growth. The alert list leaves out a Stock Protection row for an item the alert already covers. Audience is `owner`, because operators cannot open Items. Growth and Scale are unchanged.
+
+**The Slice 6 cutover.** `stock-protection-slice6-cutover-architecture` pins that the aggregator does not call `aggregateStockReorderAlerts`. That dormant function was replaced by a plan-gated one with another name, so the contract test passes unchanged. Its header still says the aggregator stops owning `low_stock_reorder`; after this decision that holds for Growth and Scale only. The reviewer should confirm this reading.
+
+**Count for an item with no recorded stock.** The count service accepts a found item only with a count of its whole bin; a count of that item alone is refused. The button now says **Count bin**, the start button **Start bin count**, and the text names the bin: "This counts every item in PICK-02, not only this one. Stock changes only after the count is approved." **Count** stays the name for one item with recorded stock.
+
+| Check | Result |
+|---|---|
+| RED, integration | 3 valid failures: Basic, Core, and the operator case. Growth, Scale and the whole-bin rule already passed before the change |
+| RED, screens | 2 valid failures (Count bin wording) |
+| GREEN, INV-01 and INV-02 integration file | 42/42 |
+| GREEN, other alert integration suites | 6 of 6 suites pass |
+| Contracts; panel, order, alert link and console screens | 15/15; 365/365 |
+| Type errors | Backend 0; frontend 19 (baseline), 0 in changed files |
+| Runtime check | PASS after the last code change, fingerprint `eec5157c…` |
+| Live, Basic and Core owners and a Core operator | One alert per owner, one row after repeated runs, none for the operator |
+| Browser, Basic owner | Ops Console alert opens the item in place; Count bin shown |
+
+One failure in the first GREEN run was a fixture error (the operator case used the owner's user) and was corrected in the test. The browser check showed the console cutting off the alert title, so it now starts with "Low stock:".
+
+**Assigned to INV-03 (owner, 2026-12-27).**
+
+| Item | Detail |
+|---|---|
+| Mobile Order Pool | Layout at 375x812. No longer "proposed" |
+| Browser check | Messages shown when a count is refused |
+| Browser check | Item panel at phone width |
+| Browser check | Low-stock alert for several items, opening the filtered list |
+
+The INV-04 items in the section above are unchanged. The alert now uses the Items filter's figure, so the difference with the panel's pickable stock applies to it too.
+
+## Release C: INV-03 Stock audit and regression contract (2026-12-27)
+
+**AUDIT | SAME_SESSION_VERIFY | source, existing tests and saved browser image.** `SynchroFlow-launch-readiness`, `feat/release-c`, `b446b9870` plus existing WIP including INV-02 and this ledger. Local origin/main ahead by 0 commits, no unmerged paths. Audit only. No application, test or runtime changes. The contract below inherits INV-EXCEPTION-01 §§2–11 and the owner decisions immediately above. Proposed HIGH, required because a wrong quantity can drive a purchase or count and a wrong response can disclose another shop's or an operator-restricted purchase data. No separate Shopify App Review blocker established. T22–T25 and P1–P6 are pending execution.
+
+### What the current code does
+
+- **Landing and navigation.** `runtime/navBootstrap.ts` and `LifecycleRouteHost.tsx` put Intelligence at /inventory, Items at /inventory/items, Replenishment at /inventory/replenishment and Sourcing at /suppliers-portal/sourcing. `ProductsFT2Page` starts snapshot and operator-summary hooks above its child routes. `useProductsCatalog` fetches /api/v1/modules/products/items and `ProductsCatalogPage` filters locally. The products router has a catalog read and an individual /items/:variantId/stock read, no paged Stock workspace. Reusing the catalog payload would send the whole list and count only what the client has.
+- **Map already moved.** Overview map contract W1 and modules UX playbook supersede the separate dashboard maps. Commit `29cfb7d3e` removed the Inventory map acquisition and rendering. The comment in `ProductsFT2Page` still describes the former arrangement. `OverviewFT2Page` uses `overview.live_map`. Verify the consolidated destination and access, including geometry and occupancy requests. Preserve Floor Planning and task maps. The INV plan table names `inventory.live_map`, a distinct Growth capability. Confirm that “Map moved” means access to the existing Overview map before changing navigation or acquisition.
+- **Shared facts.** `inventoryTreatmentAssist.service.ts` and `itemStock.service.ts` already call `stockSupply.service.ts#readStockPositions` with variant sets. It uses unlocked release capacity, unreleased demand, PO lines, queued requests, custody and count evidence, then `stockNextStep.ts#resolveStockNextStep`. `readStockRecords` separately selects open/review/count/count-in-bin. `readItemStock` also fetches waiting orders and sometimes bin choices. Calling it once per row would multiply queries. The batch reader currently scans PO lines, negatives and queued quantities per variant. Bound enrichment to the page and group once by variant where needed.
+- **Parity boundary.** With an order ID the reader computes need ahead. Without one it checks recorded active stock for idle Low. The panel only forwards an order ID for positive matching demand. Compare the same viewer, variant and order context. An older-order explanation may differ on an unscoped list. Preserve the order context when opening from an order. Test the idle branch separately. A missing aggregate in a successful complete read can mean zero. A failed or incomplete read must never become zero or an actionable quantity.
+- **Low has two inputs.** `ProductsCatalogPage.isLowStock` and `lowStockAlertAction.readLowStockItems` use recorded availability. Items coalesces null to 0. The panel uses pickable capacity. A recorded quantity above 3 outside eligible pick locations can therefore give different membership. Keep the owner-approved alert and Items destination together. Use the shared pickable figure for Stock positions. The Items reconciliation belongs to INV-04. Record the difference explicitly in the fixture and settle Stock Low membership before implementation.
+- **Phone evidence.** The saved `pa01-browser-2026-12-27/B-order-flow-mobile.jpg` shows #1001 clipped below the controls and a horizontal scrollbar. In `OrderFlowPage.tsx` the bounded board stacks lanes in one column below lg. The Pool header and rows each require at least 466px including gaps and padding. The remaining height goes to a flex scroller. The screenshot establishes the visual symptom. Selection and release behaviour still need interaction proof.
+
+### Proposed implementation boundary
+
+Add one authenticated, tenant-scoped products list read alongside the item read, using `inventory.core`, `withTenant` and `stockViewerOf`. Extend the existing shared service with reusable set-based query inputs for membership, totals and ordering. Use the same evidence for the page and the action resolver. A page-sized batch supplies row details. A separate client formula, a second inventory service, per-row requests and a catalogue download would all permit divergence. Keep shop and viewer scope through every join and aggregate. Verify consistency between counts and rows under the chosen read boundary.
+
+Make Stock the Inventory landing. Keep Intelligence reachable until INV-04, including its summaries and export. Scope its hooks to its own route. Preserve Items, costs, data quality, catalog redirects, Replenishment, Sourcing, alert destinations, query strings, hashes, direct entry and Back. Reuse the item window, `ItemStockSection`, `StockShortage` wording and action handlers, shared controls and existing focus restoration. One permitted primary action per row. The panel retains both lines, secondary ordering and stale-action recovery. Keep search, filters, page, scroll and focus on return.
+
+All four plans get the three views and foundational workflows. Basic maps to starter in tests. Core and above retain `exports.core`. Growth and Scale retain `demand.forecasting`, `purchasing.sourcing` and the existing map gates. Scale alone gets Capacity. Keep the S4 Warehouse-only web operator boundary. Test direct responses separately for owner/admin and operator. Omit restricted data server-side, including PO identifiers, supplier, cost and draft for operators, and planning fields below Growth. Apply Problem Center access independently. Preserve existing records after downgrade. The two legacy order planning counts pinned by INV-TREAT-01-09 remain an inherited limitation. Do not copy them into Stock or relax that assertion.
+
+For the phone board, evaluate a single visible lane with a lane switcher and compact reflowed Pool rows against a stacked layout. A single lane gives the list room while retaining access to Blocked and Fulfillment. Preserve desktop board containment, filters, sort, search, pagination, selection across pages, deselection outside the filtered set, row inspection distinct from checkbox selection, release scope, limits and pending guards. No change to eligibility, ranking or release.
+
+**WORKSHOP_DECISION=RUN_COMBINED.** The remaining decisions affect both query semantics and what the merchant can act on. Settle the precise Needs action, On the way and Low predicates, overlap, filter/count scope, default ordering, Intelligence address and Map entry, and approve the Stock and mobile wireframes. Compare the options against the product design principles for first use, safe recovery, keyboard and touch access, and one clear scroll owner. The playbook measures workspace width for pane changes. T25 explicitly requires no page scroll, including narrow widths. Use a bounded Stock workspace with accessible internal scrolling. Record viewport and measured workspace separately. These proposals require owner approval before implementation.
+
+### Regression contract and evidence to collect
+
+| ID | Required proof |
+|---|---|
+| T22 PG | Extend `inventory-shortage-next-step-inv01.test.ts` using real tenant fixtures. Compare the same variant's shared figures, dates, record step, main and secondary actions and residual shortage across list, panel and order. Exercise blocked and unreleased demand, released exclusion, positive and negative locations, custody, arrivals, partial receipts, draft and planned supply, open counts and older orders. Compare contextual waiting separately. Assert no writes and no second-shop influence. |
+| T23 API | Real authenticated routes through createApp and supertest. Search for a later-page item by SKU and name before paging. Check all three server totals against fixture truth, including empty results and filter changes. Traverse 51 and 101 matching rows with tied sort values, a stable variant ID tie-break and a short last page. Compare the ordered IDs with the complete expected set for a fixed dataset. Check page-size enforcement, tenant isolation, role redaction and all four tiers. Reset to page one on search/filter changes. |
+| T24 UI + browser | Distinguish first use, established all-clear, no search match, loading, failure with retry and partial data. Preserve known facts and context. Unknown stays unknown, with no fabricated zero or order quantity. Exercise stale responses after a filter change, retry, opening the existing panel, a single window and return to the same row. |
+| T25 browser | Check 390, 879, 880 and 1440px in light and dark. Record workspace width and sidenav state. Check both sides of the measured breakpoint, document overflow at most 1px, reachable rows and controls, 44px touch targets, focus and no clipped content. Record visual and interaction results separately. |
+| Mobile Pool browser | Recheck 375×812 against the saved image with blocked and ready orders. Read a complete row, inspect and return, select and deselect, search, switch pages and verify the intended release set. Check the two-lane case and desktop regression. |
+| INV-02 browser carryover | Use the existing panel suite and T19 fixtures. Exercise reachable count refusals, plain reasons, permitted Warehouse/Problem Center links, refresh and retry. Record unreachable states separately. Check phone panel fit, Count bin, whole-bin warning, action reachability, close and focus. On Basic/Core open a several-item alert through the real action to /inventory/items?filter=low-stock, verify membership and return. Check single-item and multi-item destinations in Ops Console and Alerts, including the legacy fallback in `alertDeepLink.ts`. |
+
+**Scalability.** Use the disposable PostgreSQL harness, restricted application role and a second shop. Seed 10,000 active items, 5,000 open orders, 500 open POs, 30,000 stock rows and 200 Problem Bin cases. Permanent P1–P3 checks must prove at most 50 rows per response, no catalogue transfer, equal query counts for 1 versus 50 rows and 100 versus 10,000 items under like conditions, and database filtering, ordering and counts before pagination. Inspect executed SQL and plans for fan-out and full-result materialization. Record P4–P6 separately. Measure server p95 over 50 warm requests per list, search, panel and order-figures path against 800/800/300/300 ms. Compare order page time with the same baseline fixture, maximum regression 100 ms. Check locks and overlapping release and receiving for blocking. Stop if an index or migration is required.
+
+**Regression neighbours.** Reuse the INV-01/02 integration file, `inventory-treatment-assist-contract`, `stock-next-step-inv01`, `item-stock-panel-inv02`, `products-low-stock-filter-inv01`, Items and Replenishment navigation contracts, consolidated map access and OrderFlowPage filtered-selection, pool-row-inspection, batch-detail and plan-limit tests. Include the §9 PO create, recount review, Problem Center, recovery, foundational plan and alert-link neighbours in the implementation brief. Preserve pinned assertions and the recorded eight baseline failures for comparison. Change navigation expectations only for a moved surface. Keep INV-04 retirements and redirects, supplier and forecasting rules, lifecycle changes, migrations and provider writes outside this slice.
+
+**Handoff.** No new execution evidence for the pending checks. Reuse the recorded INV-02 results within their scope. Before live acceptance verify the runtime fingerprint again. Reconcile Help and playbooks with verified behaviour. The separate independent review of the finished set remains outstanding before certification. Next step is the bounded workshop and owner approval of the remaining decisions. GitHub search surfaced no dedicated INV-03 issue. The ledger is the checkpoint.
+
+## Release C: INV-03 execution and MOBILE-UX-01 workshop (2026-12-27)
+
+Owner ratified INV-03, shared availability, known Low at 3 or fewer, Stock and Purchasing consolidation, tier boundaries and received stock eligibility. Started 17:14 CET, Codex GPT-6, default implementation budget 20/30 minutes, HIGH. Existing WIP at b446b9870. RED → IMPLEMENT → VERIFY, directly affected paths only.
+
+**Workshop.** The phone board currently gives three lanes a share of the same height. A taller stacked board would require scrolling through unrelated tasks. Use a single visible lane with a labelled switcher, Pool first, reflowed rows, and one scroll owner. Keep desktop lanes, selection and release scope. Use the same principles for Stock, with a searchable page, one row action and the existing item panel. Preserve focus and selections through interruptions. The responsive standard lives in product_design_principles.md. Other gaps for later assessment: the Items table and its bulk controls at phone width, and the item window's additional catalog fetch. No wider mobile redesign.
+
+**Execution interpretation.** Stock lands at /inventory, Intelligence remains at /inventory/intelligence, Items and Replenishment retain their addresses. Purchasing keeps Open POs, Suppliers and Sourcing together. Overview remains the sole dashboard map. Views may overlap. Needs action covers shortages, negative records and pending counts. On the way covers pending ordered delivery. Low requires recorded stock and known release capacity at most 3. Search applies before totals and paging. Stable title, variant and ID order. Received units at warehouse root remain eligible before stow. No change to reservation or inventory writers.
+
+**RED and implementation.** New T22/T23 returned 404, with 42 inherited assertions passing. The workspace module was absent, the old navigation led to Intelligence and unknown availability entered Low. The Stock route now uses shared release-capacity eligibility, demand, pending deliveries, count records and the existing next-step resolver. The page read filters, counts and sorts in PostgreSQL and enriches only the requested variants. Items and low-stock alerts use the same release-capacity rows. Stock opens the existing panel without downloading the catalogue. The phone board now switches lanes and reflows Pool rows. The UX playbook and Inventory blueprint document the routes.
+
+**Corrections.** The T24 fixture initially reselected the current view and retained an unused response. It now starts on All and resets its transport between tests. Intelligence route mocks follow the moved screen. The Items aggregation fixture lacked active pick locations and now supplies both, preserving the original assertion. T23 used overlapping SKU prefixes and now uses fixed-width identifiers. The first large test timed out while combining setup and 100 requests. The permanent assertions and timing sample run separately on the same fixture.
+
+**Browser blocker.** The required freshness check returned BACKEND_BUILD_STALE for six edited files, fingerprint c0f196c1 at 17:23 CET. Evidence: `2026-12-27T16-23-31-221Z-live-blocked.json` in the local acceptance evidence directory. The running backend and frontend predate this execution. Their owner must refresh the local runtime and verify it before T24/T25, the 375×812 Pool journey and the INV-02 refusal, panel and multi-item alert journeys. No live result claimed.
+
+**Harness.** The disposable runs dropped their own databases. The launcher reported `CLEANUP_FAILURE_STAGE=inventory` and exited 1. Read-only inspection after RED showed the baseline database and one other disposable database, `synchroflow_test_1utt_35xlvzkg44_f7a72175766a`. No cleanup of other fixtures was attempted.
+
+### INV-03 verification status — BLOCKED
+
+SAME_SESSION_VERIFY, 17:41 CET. Focused frontend and contract suites 124/124 across 17 suites. Frontend TSC_ERROR_COUNT=19, TARGET_ERROR_COUNT=0. The isolated backend build succeeded. Final restricted PostgreSQL run: 50 passed, 2 failed across the shortage and Items files. T22, T23, tier and operator checks and P1–P3 passed. The full fixture exercised 10,000 variants, 5,000 orders, 500 open POs, 30,000 stock rows and 200 open cases with unverified bin presence. The 1- and 50-row reads at 100 and 10,000 items used 35 queries each. SQL observation showed bounded paging, search and counts and no explicit row-lock clause. No concurrent release/receiving proof.
+
+**P4 failed.** Both separate 50-request tests exceeded 90 seconds. The list emitted a route p95 of 2,098 ms after the timeout against the 800 ms ceiling. This is diagnostic evidence of a performance problem. Search produced no completed p95. The test timeout allowed the list requests to overlap the subsequent search sample, so the timing run is invalid for acceptance. Panel and order timings, P5 and concurrent P6 are outstanding. Profile the repeated set-based reads before making a further change. Stop for owner review if a migration is needed. The last database was dropped and the baseline and pre-existing disposable database were confirmed by name.
+
+**Remaining work.** Resolve the performance failure, complete the timing and concurrency evidence, refresh the local runtime under its owner's control and perform the outstanding browser journeys. Reconcile Help after browser verification. The separate independent review remains outstanding. The new workspace and its test are untracked alongside existing WIP. No staging, commit, deployment, migration or provider write. The work is not certified.
+
+## Release C: INV-03 Stock performance correction (2026-12-27)
+
+HEAD `b446b9870` plus WIP, uncommitted. `SAME_SESSION_VERIFY`, evidence class `SIMULATED_TEST`. Claude Opus 5.6, 17:43 to 18:05 CET, default implementation budget 20/30 minutes, HIGH. This replaces the P4 result and the open P4 to P6 items in the section above. **P1 to P6 now pass locally. INV-03 is not certified:** the browser checks and the independent review are outstanding.
+
+**Cause.** Two queries took 5.3 of the 5.4 seconds of a list request: the view totals and the page, each building the same set.
+- PostgreSQL expected 333 items and got 10,000, so it compared every item with every release-capacity total (about 50 million comparisons), once per query.
+- The rule for orders amended in Shopify made the estimated cost high enough to trigger JIT compilation, about 0.8 seconds per query under EXPLAIN.
+
+**Correction.** `readStockPage` in `stockSupply.service.ts` now puts every fact in one set grouped by item, and reads the totals and the page from it in one statement. Only amended orders use the amended rule; the rest use its existing plain branch, now named `UNAMENDED_ORDER_DEMAND_SQL`. No index, migration, writer, route or response change.
+
+**Timings.** 10,000 items, 5,000 orders, 500 POs, 30,000 stock rows, 200 cases, restricted role, one request at a time, 50 warm requests per path, p95 in ms.
+
+| Path | Limit | Before | After |
+|---|---|---|---|
+| Stock list | 800 | about 5,300 (8 requests, slowest 5,320) | 103; 219 before table statistics exist |
+| Stock search | 800 | not completed | 106; 215 before table statistics exist |
+| Item panel | 300 | not measured | 27 |
+| Order with shortage figures | 300 | 26 at HEAD | 48 |
+| P5, order page against HEAD | +100 | | +22 |
+
+The 219 and 215 come from the permanent P4 tests on the final code. The other figures come from a temporary timing file on a held copy of the same fixture; it is not in the repository. The list and search figures of 103 and 106 were taken before a last change to how the page part of the statement is written. The first order timings were discarded, because the scale orders had no stock blocker and the shortage figures were not computed.
+
+**Checks.**
+
+| Check | Result |
+|---|---|
+| INV-01 to INV-03 integration file, final code | 49/49 |
+| `inventory-treatment-assist-contract` | Passed, before a final line-break change in the page SQL that it does not use |
+| Old and new read on a mixed 10,000-item set, 4 views, with and without search | 8 of 8 identical, including rows, order, totals and last page |
+| Shared demand rule | Changed only by naming its plain branch |
+| P6, permanent test | With a Stock read held open, the real batch release and receive close both complete; the read holds only `AccessShareLock`. With a reservation holding its row locks, Stock answers from committed figures |
+| Received but not stowed | Counted as available in the P6 test: 10, less 2 released, plus 5 received, gives 13 |
+| Queries per page | 34 (was 35), the same for 1 and 50 rows, and for 100 and 10,000 items |
+| Backend type errors | 0 |
+
+Earlier frontend, contract, tier, operator and shop isolation results are reused where not rerun in the 49.
+
+**Test corrections.** The scale test checked the Problem Bin state of the first row only. Rows sort by random ID and 200 of the 500 incoming items have a case, so it failed about 60% of the time. It now checks every row against whether that item has a case. The P6 fixture needed the shop's warehouse settings row, and the amended-order fixture needed its revision time. New tests: P6, and last page, empty shop and amended order.
+
+**Remaining risks.**
+- **Items list right after a bulk load.** Four requests to the unpaged Items list did not finish in 60 seconds on the freshly loaded shop. With table statistics it took 179 ms against 151 to 175 at HEAD. HEAD was not measured without statistics, so this is not attributed to INV-03. A first large import could meet it until PostgreSQL analyses the tables. Not changed: outside this brief.
+- Many amended orders for one item were not timed. That branch still does a lookup per line.
+- Timings are from one laptop, one request at a time. Production is not measured.
+
+**Resources.** A separate harness was used because the worktree's runner hosts the live GH-1396 acceptance process. That process and its database were confirmed present afterwards. Every database this run created was dropped. The acceptance data was not touched.
+
+**Next.** The owner of the local runtime refreshes it (it was stale at 17:23 and now predates this change too), then T24, T25, the 375×812 Pool journey and the INV-02 browser checks. After that, Help and the independent review.
+
+## Release C: INV-03 and INV-02 browser acceptance (2026-12-27)
+
+HEAD `b446b9870` plus WIP, uncommitted. `SAME_SESSION_VERIFY`, evidence class `SIMULATED_TEST`: headless Chromium against the local acceptance runtime. Claude Opus 5.6, 18:19 to 18:36 CET, default implementation budget 20/30 minutes (the brief named none). **T24, T25, the 375×812 Pool journey and the INV-02 carryover ran, with the limits and findings below. INV-03 and INV-02 are not certified:** Milad's product review, the findings and the independent review are outstanding.
+
+**Runtime.** Backend rebuilt; backend, frontend and bridge restarted. `l2ctl.sh verify` PASS (live) at 18:20:26 before the checks and 18:34:55 after them, fingerprint `b0797664…`, branch `feat/release-c`, 293 migrations, newest `0294`. Evidence: `2026-12-27T17-20-26-069Z-live-pass.json` and `2026-12-27T17-34-55-305Z-live-pass.json`. No product code or test was changed.
+
+**Screenshots.** `~/.lasyncro/l2-acceptance/evidence/inv03-browser-2026-12-27/`, prefixes `T24-`, `T25-`, `POOL-`, `INV02-`.
+
+**T24, behaviour**
+
+| Check | Result |
+|---|---|
+| Views on Basic, 60 items | PASS. Needs action 2, On the way 1, Low 3, All 60 (50 + 10 on two pages, no repeats) |
+| Figures and actions | PASS. Short item: Available 1, Needed 5, Order 4, and the order form opens with the item and 4. Below-zero item shows the bin and Count. Incoming shows 6 and the date |
+| Search | PASS. Finds an item from page 2, resets the page, counts follow the search |
+| First use, all clear, no match | PASS. "No items yet.", "Nothing needs attention.", "No matching items." |
+| Loading, failure and Try again, partial, late response | PASS with delayed or altered responses. Unknown figures say "Unknown", never 0, and offer no action. View counts are hidden until known |
+| Item panel | PASS. One window; closing returns focus to the same row and keeps the view and page |
+| Plans | PASS for Stock on Basic, Core, Growth and Scale. Replenishment, Sourcing and the Overview map are offered as an upgrade on Basic and open on Growth. An operator is sent to Warehouse |
+
+**T25, layout.** Interaction and visual results are separate. Sidenav open at 879, 880 and 1440; hidden behind the menu at 390.
+
+| Width | Workspace | Interaction, light and dark | Visual |
+|---|---|---|---|
+| 390 | 390 | PASS | PASS, light and dark viewed |
+| 879 / 880 | 699 / 700 | PASS | PASS at 879 light and 880 dark |
+| 1440 | 1260 | PASS | PASS, light and dark viewed |
+
+Interaction PASS means: no page overflow, last row and pager reachable, no clipped text, and every control in the Stock workspace at least 44 px. The item panel is not included; see finding 2.
+
+**Order Pool at 375×812** (30 ready, 1 blocked). PASS: a full row is readable; an order opens and closes back to its row; select, deselect and page change keep the right count; search narrows the list and drops hidden selections (rule D4); all three lanes open without overflow. Releasing two chosen orders sent exactly those two. The database then held one batch with those two orders, one unit reserved for each, and 28 left in the pool. At 1440 the three columns are intact; the lane switcher ends at 1200. The two-lane case was not reached, because each shop checked had a blocked order.
+
+**INV-02 carryover**
+
+| Check | Result |
+|---|---|
+| Real refusal | PASS. Bin retired while the panel was open: "This bin is no longer in use. Choose another bin." After the bin was restored, the retry started the count |
+| Other refusal wording and links | PASS for 8 further codes and the unknown case, with simulated responses. Not reached for real |
+| Panel at 390 | PASS for fit, Count bin, whole-bin warning, close and focus |
+| Low-stock alert, several items | PASS on Basic. "3 items low on stock" opens `/inventory/items?filter=low-stock` with exactly those 3 items; Back returns |
+| Low-stock alert, one item | PASS on Core. Opens that item's panel over the current page |
+| Alerts page | Low-stock alerts were not in this page's recent list in either shop, so only the Ops Console path was checked |
+
+**Findings, none changed**
+
+1. **"Waiting for stock" on orders that have enough stock.** Items with 10 available and 1 needed show it while their order is ready to release. It follows the ratified rule for an order that still waits when nothing is short, but it contradicts the figures beside it. In this shop it covered most of the All view. Owner decision.
+2. **Panel buttons under 44 px on a phone.** "Start bin count" and "Cancel" are 37 px high; T25 asks for 44.
+3. **Older low-stock alerts without a saved destination.** They fall back to "Reorder now", which on Basic opens the Growth upgrade page. Checked by removing the destination from the response; no such stored alert was looked for.
+4. **Minor, Pool on a phone.** Rows read "1 SKUs" and "1 units", and those figures do not line up with their column headings.
+
+**Not verified.** Capacity on Scale: `/warehouse/analytics` showed no text naming it on Growth or Scale, so the plan difference was not confirmed on screen. *(Superseded by the next section: Capacity is a set of plan limits, not a screen.)* Earlier tier test results are reused. Real devices were not used.
+
+**Acceptance data.** The 17 existing shops match the snapshot taken after the restart. The restart itself ran the scheduled alert job at 18:20:13, which refreshed some of their alerts. No existing shop had enough items for paging or was on Scale, so this run added shops 18 to 21, which the brief did not ask for, with `inv03-acceptance.mjs` and stock rows written directly to the database. Shop 18 is an unfinished first attempt. Checks in shops 19 and 21 left one released batch, four open counts and three extra units of one item. These shops remain. No provider was called; the browser blocked every request outside localhost. GH-1396's containers were not touched and are running.
+
+**Next.** Milad decides finding 1 and whether 2 to 4 are fixed now. Then Help and the independent review.
+
+## Release C: INV-03 corrections and closing checks (2026-12-27)
+
+HEAD `b446b9870` plus WIP, uncommitted. `SAME_SESSION_VERIFY`, evidence class `SIMULATED_TEST` (disposable PostgreSQL and headless Chromium on localhost). Claude Opus 5.6, 18:38 to 19:06 CET, default implementation budget 20/30 minutes (the brief named none). **The four corrections Milad ratified are implemented and verified locally. INV-03 is not certified:** the independent review (REVIEW-01), Milad's product review and release are outstanding.
+
+**Corrections**
+
+| # | Before | Now |
+|---|---|---|
+| 1. Stock status | "Waiting for stock" whenever nothing was short but an order waited | "Ready to release" when stock covers every waiting order and all can be released. "Enough stock for waiting orders" when something else holds one back. "Waiting for stock" only when the item is short. "Older orders come first" is unchanged |
+| 2. Touch | Panel buttons 37 px high | At least 44 px under `(pointer: coarse)`: all panel buttons, the bin field and its icons. Mouse size unchanged (37 px) |
+| 3. Low-stock alert without a destination | "Reorder now", the Growth upgrade page on Basic | Stock: "See low stock" (`/inventory?view=low`), or "Open item" when the alert names one. Alerts with a destination keep it. `stockout_risk` is unchanged |
+| 4. Pool on a phone | "1 SKUs", "1 units", figures away from their headings | Headings and rows share one column template. The words are now for screen readers only, singular or plural |
+
+**Rule behind 1.** `releasableOrder` in `orderPoolEligibility.ts`: fulfilment pending or processing, a usable line, no intake exception, no active block, no pending Shopify change. These are the conditions batch release applies. The unread Shopify update rule keeps one definition, now also readable once per shop, because the webhook table has no index for a check per order. The two English labels are the agent's wording, following the ratified "Ready to release" copy rule; Milad has not reviewed them.
+
+**RED, then GREEN**
+
+| Check | RED | GREEN |
+|---|---|---|
+| T26, new: status against the real Pool, then blocked, unread Shopify change, no fulfilment status, short | Pool lists the order, status said `waiting_for_stock` | PASS |
+| T8, covered order still blocked | `waiting_for_stock` | `stock_covers_orders` |
+| Unit, UI and contract tests of the four corrections | 9 failed | 18 files, 393/393 |
+| Stock list / search p95, P4 (budget 800 ms) | | 231 / 238 ms alone, 368 / 234 ms while another suite ran (was 219 / 215). A first version took 420 ms and was narrowed to items with enough stock |
+| Type errors | | Backend 0. Frontend 19, the known baseline, none in changed files |
+
+The 44 px rule has no automated test, because jsdom does not apply pointer media queries. It was measured in the browser before (37 px, previous section) and after.
+
+**Integration, disposable harness, final code**
+
+| File | Result |
+|---|---|
+| INV-01 to INV-03 | 50/50 |
+| `release-readiness` | 7/7 |
+| `order-update-receipt-recovery` | 9/9 |
+| `blocked-order-recovery` | 42/42 |
+
+The first three runs ended with exit code 1 after their tests passed. The harness refuses to finish while another test database exists: one was left by a run the agent stopped, wrongly taking the five-minute recovery suite for a stall, and the final Stock run overlapped that suite. The leftover database was dropped. The recovery run finished cleanly with exit 0. The overlap also broke the one-shard rule for about 75 seconds.
+
+**Test changes.** Five assertions enforced the behaviour Milad replaced and were updated: the "nothing short" next step, T8, the low-stock fallback in the alert, Ops Console and navigation tests, and the Morning Brief link. The Pool test fixture used a field name the page does not read.
+
+**Runtime.** Backend rebuilt and restarted. `l2ctl.sh verify` PASS (live) at 18:53:48, fingerprint `d89ad6b1…`, `feat/release-c`, 293 migrations, newest `0294`; evidence `2026-12-27T17-53-48-737Z-live-pass.json`. PASS again at 19:00:47 after the browser checks, same fingerprint; no product code changed after that.
+
+**Browser.** Screenshots in `~/.lasyncro/l2-acceptance/evidence/inv03-close-2026-12-27/`.
+
+| Check | Result |
+|---|---|
+| Status, Basic, 390 | PASS. 28 items say "Ready to release"; the Pool holds 28 orders. None says "Waiting for stock" |
+| Panel and count form, 390 touch | PASS. Every control at least 44 px, also in the refusal, which was simulated. No overflow |
+| Alert without a destination, 390 | PASS. Basic opens Stock on Low with its 3 items; Core opens the named item. No upgrade page. The destination was removed from the response |
+| Alert with a destination, Basic | PASS. Still opens Items, low stock |
+| Pool, Growth, 375 | PASS. Each figure starts under its heading, no overflow, every control at least 44 px |
+| Pool without blocked orders | PASS. Two lanes, Order Pool and Fulfillment; selecting an order offers "Release 1 order"; no overflow at 375 or 1440. The empty blocked list was simulated: no acceptance shop has ready orders and no blocked one |
+| Growth against Scale | PASS. Same menus under Orders, Inventory, Warehouse, Returns and Purchasing. Billing shows 0 of 7,500 processed orders on Growth and 0 of 20,000 on Scale |
+
+Visual PASS, light only: Stock and the count form at 390, the Pool at 375, and the two-lane Pool at 1440 were viewed. The other screenshots were not reviewed by eye.
+
+**Capacity, corrected.** Capacity is the higher `PLAN_LIMITS` of Scale (seats 25 against 10, processed orders 20,000 against 7,500, locations 10 against 3, history 730 days against 365), as ratified. It is not a page. The previous section looked for a screen that does not exist.
+
+**Alerts page.** `/alerts` lists notifications of four fixed conditions, and low stock is not one of them. Low-stock alerts are in the Ops Console, which opens from the Alerts page, and that path was tested. Adding low stock to the page would be new scope; owner decision. Help now says where these alerts are.
+
+**Documentation.** Updated: Help on alerts and on reserved and available stock, the modules UX playbook, and the onboarding playbook's alert mappings. No change needed in the stock protection playbook or the Order Flow article.
+
+**Acceptance data.** No shop was added and no order, count or stock was changed: the only writes were sign-ins and one count request answered by the browser simulation. The restart runs the scheduled alert job, which can refresh alerts. No provider was called. GH-1396's containers were not touched.
+
+**Remaining.** Independent review and Milad's product review of the wording. Real devices were not used.
+
+## Release C: INV-03 closed, INV-04 audit and regression contract (2026-12-27)
+
+HEAD `b446b9870` plus WIP, uncommitted. Claude Opus 5.6, started 19:08 CET. Default budgets: bounded correction 10/15 minutes, audit 5/10 minutes. No INV-04 code, test, migration or runtime change was made.
+
+### INV-03 wording, closed
+
+Milad approved the three labels: **Ready to release**, **Stock available**, **Waiting for stock**. "Stock available" replaces "Enough stock for waiting orders" on the screen, in Help and in the UX playbook. The rule, the internal value `stock_covers_orders` and the other two labels are unchanged. This closes the open wording review in the section above.
+
+| Check (`SAME_SESSION_VERIFY`, `SIMULATED_TEST`) | Result |
+|---|---|
+| RED, `stock-shortage-inv01` with the approved label | 1 failed (this label only), 22 passed |
+| GREEN, the four affected screen suites, one worker | 55/55 |
+| Old label in screens, Help, playbooks and tests | None left |
+| `l2ctl.sh verify`, after the change | PASS (live) at 19:09, fingerprint `0ad45934…`, evidence `2026-12-27T18-09-11-040Z-live-pass.json` |
+| Running frontend | Serves the three approved labels and not the old one. The screen itself was not opened again |
+
+INV-03 has no open correction. It is **not certified**: the one independent review of the finished INV-EXCEPTION-01 set (contract section 11) is outstanding.
+
+### INV-04 audit
+
+`AUDIT`, source and existing tests only. The findings are read from code; none was reproduced by a run.
+
+**Figures**
+
+| # | Finding | Where |
+|---|---|---|
+| F1 | **Sourcing counts released orders as still needed**, although their stock has already left Available. With 5 in stock, 5 released and 3 waiting, Stock says 3 short and Sourcing would say 8. This is the defect T1 removed from the order. It can cause over-buying | `getVariantOpenDemandQty`; worklist query in `sourcingRecommendations.controller.ts` |
+| F2 | **Sourcing disagrees with itself for orders edited in Shopify.** The single-item total follows the edited order. The worklist and the list of blocking orders still use the original quantity | Same file |
+| F3 | Sourcing subtracts arrived and on-the-way units together and calls both "inbound". The shared figures keep them apart | `getCommittedInboundQty` |
+| F4 | **The forecast's suggested quantity has the same double count as F1**, and also uses original quantities. Beside Order N it would show a contradiction. The contract puts forecast rules out of scope: owner decision 2 | `demandIntelligence.service.ts:373`, `:726` |
+| F5 | Purchase order lines carry no waiting orders. `readItemStock` has them, for one item at a time; one call per line would multiply queries | `httpGetPoLineItems`, `itemStock.service.ts` |
+| F6 | A part-received order is listed under Arrived. The shared figures and the contract say On the way | `poListGroupOf` |
+| F7 | The Sourcing worklist filters and pages in memory after reading the whole catalogue. Replenishment sends every item to the browser. Neither meets P1 and P3 | Worklist and `demand` endpoints |
+
+**What each retiring screen does that no other screen does.** Everything here must survive. Destinations are proposals.
+
+| Screen | Unique function | Proposed home |
+|---|---|---|
+| Intelligence (every plan) | Shop totals: on hand, available, reserved, not received, below zero, no pick location. It also has the only products Export button on an Inventory page (Core and up); the top bar exports products too | Stock: a summary line and Export |
+| Replenishment (Growth) | Demand rate and confidence, days left, lead time, suggested quantity, state, and filters for at risk and missing planning data | Stock, forecast fields and filter, Growth only |
+| Sourcing, one item (Growth) | Ranked suppliers with their record and minimum, planning reason, blocking orders, Assign supplier, Add to planned order, Order now | Item panel, supplier comparison |
+| Sourcing, whole shop (Growth) | Needs supplier, Needs purchase, In purchasing, Covered, Plan ahead; search, filters, five sort orders; items never ordered | Stock filters, Growth only |
+| Sourcing, planned orders (Growth) | Planned units per supplier against the minimum, checks for missing SKU and lead time, confirmed order below the minimum, remove a line, turn into a draft | Purchase orders, group "Planned" |
+| Sourcing, preferences (Growth) | List and remove supplier preferences | Suppliers |
+
+Also keep: the "treatment shown" and originating order that Sourcing records when a purchase starts from an order (`treatmentKey`, `orderId`), used for outcome attribution.
+The map needs no move. It is on Overview since the map consolidation (`overview.live_map`, Growth).
+Stock protection settings have an API but no screen, so nothing is lost there.
+
+**Links that must change with the retirement:** the order's supplier link and Open plan; `stockout_risk` and `reorder_warning` alerts; Stock Protection "Reorder now" and "Finish reorder"; Morning Brief `stockout_risk`; the first-use signal on Growth; the Replenishment row link; `/inventory/data-quality`, which now leads to Intelligence; `/demand/*`. Mobile uses the module name, not the address, so the names `demand` and `suppliers-portal` stay.
+
+**Plans.** The server already enforces the ratified boundaries and INV-04 needs no capability change. Purchase orders, suppliers and receiving: `purchasing.core`, every plan. Sourcing, preferences and planned orders: `purchasing.sourcing`, Growth and up. Forecast: `demand.forecasting`, Growth and up. Export: Core and up. Moving functions onto Stock and the item panel, which every plan has, makes the field rule decisive: the server must leave Growth fields out (B1), not only the screen. Purchase order writes keep their role and seat checks.
+
+### T26 to T29, final coverage
+
+The INV-03 test titled "T26: stock status follows release eligibility" is not the contract's T26. Its title changes to T22 in the first INV-04 change; its assertions stay.
+
+| ID | Must prove | Reused | To add |
+|---|---|---|---|
+| **T26** PG | Per purchase order line: the waiting orders and Needed equal those of the item panel, oldest first. An order edited in Shopify needs only what is left; a removed line is gone. Released, fulfilled and cancelled orders do not count; blocked ones do. The same item on two lines is not counted twice. A line with no linked item says unknown, never 0. Sourcing (one item and list) returns the same Needed, Available and Short as Stock, with 5 in stock, 5 released and 3 needed giving 3. No writes, no second-shop influence, the same query count for 1 and 50 lines | T1, T2, T15, T16, T17 fixtures; `STOCK-SUPPLY-01` F1, F2 | New cases in `inventory-shortage-next-step-inv01`; a released and an edited order in both Sourcing suites, which have neither today |
+| **T27** C + UI | Each old address lands on the new home on all four plans, keeps `variantId`, `orderId`, `treatmentKey`, `filter` and the hash, opens the item when one is named, and never ends at an upgrade page. Back does not loop. No code still produces a retired address: alerts, brief, first use, order, menu, tabs | `replenishment-routing`, `items-navigation`, `replenishment-navigation`, `alert-deep-link-stock-protection` | A table of old and new addresses by plan |
+| **T28** API + B | Growth and Scale can do every function in the table above from its new home. Basic and Core are refused at each Sourcing, preference, planned-order and forecast endpoint, get none of their fields on Stock, the panel or purchase orders, and see no locked button. An operator gets none of it. Planned orders: minimum met, not met, confirmed below the minimum, missing SKU, missing lead time | T18, T20; `representative-route-commercial-gate`; `foundational-workflows-plan-access-01`, which already refuses the Sourcing, preference and planned-order reads, adding and converting on Basic and Core; `po-create-gh1262-s1` | Refusal of preference changes, removing a planned order and the stock protection endpoints; new field names in T20; one browser pass each on Growth and Core |
+| **T29** API | Growth to Core and to Basic: a draft made from planned orders can be opened, edited, ordered and received; an open count and an open case can be finished; stock rises once. Planned orders are neither changed nor counted in Order N, and are there again after an upgrade | `foundational-workflows-plan-access-01` (buy, receive, stow; stow after a downgrade) | A downgrade case that starts from planned orders |
+
+P1 to P3 are repeated for every new list, and P4 to P6 recorded (contract section 10).
+
+**Existing tests that may change, only with the screen they cover** (contract section 9): `items-navigation`, `replenishment-navigation`, `sourcing-worklist-contract`, `sourcing-targeted-contract`. These also pin the current behaviour and are **not** on that list, so they need approval with the brief: `replenishment-routing`, `replenishment-screen`, `alert-deep-link-stock-protection` (C), the Sourcing suites in `tests/unit/ui/suppliers-portal`, the Sourcing upgrade suites in `tests/unit/ui/commercial-access`, and `split-view-wsux01-s4` if part-received orders move.
+
+### INV-04 implementation scope (proposal)
+
+Tier HIGH: the figures drive purchases, and purchase data is restricted by role.
+
+1. **Figures.** Sourcing reads Needed, Available, Arrived, On the way, Draft and Planned from `stockSupply.service.ts`. Supplier ranking is unchanged. Closes F1 to F3.
+2. **Purchase orders.** Waiting orders per line, from one shared read for all lines. Part-received orders under On the way.
+3. **New homes.** Supplier comparison in the item panel; planned orders on Purchase orders; preferences on Suppliers; forecast, summary and Export on Stock.
+4. **Retire last.** Remove Intelligence, Replenishment and Sourcing from the menu, add redirects, change the links listed above, then update Help and playbooks.
+
+Steps 1 and 2 need no new screen and can start on approval. Steps 3 and 4 need the workshop below. No old screen goes before its replacement passes T28.
+
+**Safeguards that stay as they are:** one purchase order per retry, the supplier lock and all-or-nothing claim when planned orders become a draft, server-side validation of the originating order, append-only stock, and read-only figures.
+**Out of scope:** supplier ranking, forecast and minimum-order rules, purchase order lifecycle, receiving, capabilities, migrations, provider writes. STOP if one is needed.
+
+**Decisions for Milad**
+
+| # | Decision | Recommendation |
+|---|---|---|
+| 1 | Wireframes for step 3. The repository holds none for these screens. `WORKSHOP_DECISION=RUN_FRONTEND` | One short workshop before step 3 |
+| 2 | F4: correct the open-order part of the suggested quantity. The contract excludes forecast rules | Allow it: use the shared Needed only, leave the forecast itself unchanged |
+| 3 | Planned orders after a downgrade. B3 names drafts, orders, cases and counts, not planned orders | Keep them untouched and hidden; Order N ignores them; they return after an upgrade |
+| 4 | Part-received orders. The contract says On the way; the ratified purchase order steps keep Arrived current until everything is received | Move the list group only. Steps, receive action and labels stay |
+| 5 | F7: the forecast is calculated in memory for the whole shop, so filtering by days left cannot run in the database (P3) without changing it | Send 50 rows a page and record this as an exception to P3 |
+
+## Release C: INV-04A implemented locally (2026-12-27)
+
+HEAD `b446b9870` plus WIP, uncommitted. `SAME_SESSION_VERIFY`, evidence class `SIMULATED_TEST`. Claude Opus 5.6, started 19:13 CET, default implementation budget 20/30 minutes, HIGH. Scope: steps 1 and 2 of the INV-04 proposal. Milad's brief ratified decision 2 (forecast: open orders only) and decision 4 (part-received orders: list group only). **Not certified:** the independent review and the browser check are outstanding.
+
+**What changed**
+
+| Area | Change |
+|---|---|
+| Shared demand | The rule for waiting orders now lives in `effectiveOrderDemand.ts`, with one read for totals and one for the orders behind them. Stock, the order, the item panel, Sourcing, the forecast and purchase order lines use it. `getVariantOpenDemandQty` is removed |
+| Sourcing (F1, F2) | One item, the worklist and the blocking orders use that read. Released orders no longer count; an order edited in Shopify needs only what is left. Blocking orders are now oldest first. A released order is no longer accepted as the originating order. Response fields, categories and supplier ranking are unchanged |
+| Forecast (F4) | Only the open-order part of the suggested quantity changed. Demand rate, coverage, inbound and urgency are unchanged. Stock Protection keeps its old rule for which items it watches, so an item whose only orders are released is still watched |
+| Purchase order lines (F5) | `line-items` returns `waiting_orders`: units needed, number of orders, and the two oldest orders. A line without a linked item returns null and says unknown. Shown on open purchase orders, on every plan |
+| Purchase order list (F6) | Part-received orders are under On the way. The row shows received and to come; each line shows what is to come. Steps, assignment, filters by receiver and receive actions stay as they were |
+
+"To come" uses the scheduled remaining quantity, so rejected or missing units are not promised again.
+
+**Checks**
+
+| Check | Result |
+|---|---|
+| RED, integration | 10 new cases failed on the missing behaviour (for example Sourcing 8 instead of 3) |
+| RED, purchase order screen | 5 failed, 66 passed |
+| GREEN, `inventory-shortage-next-step-inv01` and `foundational-workflows-plan-access-01` | All passed, including T26 on all four plans, no writes, shop isolation and operator refusal |
+| T29, part | A draft made from planned orders on Growth is opened, ordered, received and stowed after a downgrade to Core and to Basic; stock rises once |
+| `inventory-treatment-assist-contract`, `stock-protection-eligibility`, `problem-bin-visibility-recount-b-s1` | All passed |
+| Purchasing screens and item panel | 371/371 |
+| Related contract tests | 177/177 |
+| Type errors | Backend 0. Frontend 19, the known baseline, none in Purchasing |
+
+**Performance**, at 10,000 items and 5,000 waiting orders, slowest request:
+
+| Read | Before | After |
+|---|---|---|
+| Purchase order with 50 lines (20 requests) | 42 ms, without waiting orders | 56 ms, with them |
+| Sourcing worklist (5 requests) | 908 ms | 736 ms |
+
+A purchase order makes the same number of queries for 1 and 50 lines. Stock stays inside its 800 ms limit (p95 286 ms list, 368 ms search) at 35 queries per page, the same count as before this change. The worklist still reads the whole catalogue in memory (F7).
+
+**Three suites fail before and after this change, with the same tests:** `sourcing-targeted-contract` (21), `sourcing-worklist-contract` (3) and `stock-protection-monitoring-evidence` (3). They were already on the list of suites failing on main. The likely cause is now known: the first puts its shop on Core, which Sourcing refuses, and the others use sales dates that have left the sales window. Temporary copies with a Growth plan and current dates pass completely on this code; the repository files were not changed.
+
+**Test changes:** the INV-03 test is renamed from T26 to T22, assertions unchanged. In `split-view-wsux01-s4` only group membership and the two header counts changed. The released and edited order cases cover both Sourcing endpoints from the INV-01 file instead of being added to the two failing suites.
+
+**Still open**
+- F3: Sourcing still adds arrived and on-the-way units into one inbound figure. The brief covered demand only; it belongs with step 3.
+- Runtime: the running app does not have this change. `l2ctl.sh verify` blocks on the stale Purchasing build. Building and restarting were not authorized, so nothing was checked in a browser.
+- The two-line rule for list rows holds, but the longer part-received row has not been seen at narrow widths.
+- Repairing the three dated suites needs approval, because it changes a fixture's plan.
+- Steps 3 and 4, and decisions 1, 3 and 5.
+
+## Release C: INV-04B navigation consolidation, UX proposal and regression contract (2026-12-27)
+
+HEAD `b446b9870` plus WIP. Claude Opus 5.6, started 19:31 CET. `WORKSHOP_DECISION=RUN_FRONTEND`, tier HIGH. **Ratified by Milad on 2026-12-27, all six decisions with their conditions** (see "Owner ratification" below; prepared as a proposal). Read from source; nothing was run, and no code or test was changed. Covers steps 3 and 4 of the INV-04 scope and the rest of F3.
+
+**Problem.** A merchant who is short of an item can meet the same item on Stock, Replenishment and Sourcing, with different words and different buttons. Planned orders sit inside Sourcing, away from the purchase orders they become.
+
+### Navigation
+
+| Menu | Pages | Address |
+|---|---|---|
+| Inventory | **Stock**, **Items** | `/inventory`, `/inventory/items` |
+| Purchasing | **Purchase orders** (now "Open POs"), **Suppliers** | `/suppliers-portal`, `/suppliers-portal/suppliers` |
+
+Addresses, API paths and module names stay. The four pages are on every plan, so the menu is the same on every plan.
+
+### Where every function goes
+
+| Today | Function | New home | Plan |
+|---|---|---|---|
+| Intelligence | On hand, Available, Reserved; not received, below zero ("Phantom"), no pick location | Stock, **Totals** (closed until opened) | All |
+| Intelligence | Export products | Stock, **Export** | Core and up |
+| Replenishment | Sales rate, confidence, days left, lead time, suggested quantity | Stock row (days left); item panel (all of it) | Growth and up |
+| Replenishment | At risk: Critical, Reorder soon | Stock, view **Reorder soon** | Growth and up |
+| Replenishment | Data needed, No recent demand, Healthy | Stock, **Filter** | Growth and up |
+| Sourcing list | Needs purchase; In purchasing | Stock, **Needs action**. The row already says Order, Open draft or Open plan | All; plans on Growth |
+| Sourcing list | Covered inbound | Stock, **On the way** | All |
+| Sourcing list | Plan ahead | Stock, **Reorder soon** | Growth and up |
+| Sourcing list | Needs supplier, supplier readiness, purchasing stage | Stock, **Filter** | Growth and up |
+| Sourcing list | Search; five sort orders | Stock search; **Sort** | Search all; Sort Growth and up |
+| Sourcing item | Needed, Available, inbound, short, waiting orders, "you came from order" | Item panel, Stock part (already there) | All |
+| Sourcing item | Ranked suppliers: on time, fill, lead time, minimum, preferred | Item panel, **Suppliers** | Growth and up |
+| Sourcing item | Quantity with its reason; Assign supplier; Add to queue; Prepare PO | Item panel, **Suppliers** | Growth and up |
+| Sourcing queue | Units per supplier against the minimum; missing SKU or lead time; confirm below minimum; make a draft | Purchase orders, group **Planned** | Growth and up |
+| Supplier settings | List and remove supplier preferences | Suppliers, **Preferred for** | Growth and up |
+| Order link | Originating order and treatment shown, kept for outcome attribution | Item panel opened from the order | Growth and up |
+
+**Corrections to the INV-04 audit**
+- "Items never ordered" is not visible today. Its list sits behind an early return and is never drawn, although the request is still sent. The "No supplier" filter covers the need; the unused list and request go.
+- Removing one planned item has an API but no button. See decision 4.
+- The visible preference list names the scope and supplier, not the item, and the removed row stays until reload. "Preferred for" needs the item's name in the existing response.
+
+### Stock, desktop (Growth)
+
+```text
+ Stock                                          [Totals v]  [Export]
+ [Search item or SKU            ]               [Filter v]  [Sort v]
+ (Needs action 12) (Reorder soon 7) (On the way 9) (Low 4) (All 830)
+ ---------------------------------------------------------------------
+ Wool sweater, M      Available 0 · Needed 8 · 8 short    [ Order 8 ]
+ SW-M-01              No supplier yet
+ ---------------------------------------------------------------------
+ Linen shirt, S       Available 2 · Needed 6 · 4 short    [ Receive ]
+ LS-S-02              10 arrived
+ ---------------------------------------------------------------------
+ Canvas bag           Available 14 · Needed 0             [ Order 30 ]
+ CB-01                About 6 days left
+ ---------------------------------------------------------------------
+ [Previous]                 Page 1 of 3                       [Next]
+
+ Totals, opened:
+ On hand 1,240 · Available 1,100 · Reserved 140
+ Not received 12 items · Below zero 2 · No pick location 4
+```
+
+Basic and Core: the same page without Reorder soon, Filter, Sort, days left and supplier text. Basic has no Export here.
+
+### Stock, phone
+
+```text
+ +------------------------------+
+ | Stock            [Totals v]  |
+ | [Search item or SKU       ]  |
+ | [Filter v]        [Sort v]   |
+ | (Needs action 12)            |
+ | (Reorder soon 7) (On the way)|
+ | (Low 4) (All 830)            |
+ |------------------------------|
+ | Wool sweater, M              |
+ | SW-M-01                      |
+ | Available 0 · Needed 8       |
+ | 8 short · No supplier yet    |
+ | [         Order 8         ]  |
+ |------------------------------|
+ | [Previous]  1 of 3   [Next]  |
+ +------------------------------+
+```
+
+Export moves into the Totals menu on a phone.
+
+### Item panel (Growth). Opens in place from Stock, Items, orders, purchase orders and alerts
+
+```text
+ DESKTOP
+ +-----------------------------------------------------------+
+ | < Order #1042                                        [x]  |
+ | Wool sweater, M                                 SW-M-01   |
+ |-----------------------------------------------------------|
+ | Not enough stock: 8 short                                 |
+ | Available 0     Needed 8     Arrived 0     On the way 0   |
+ | Waiting orders: #1042 needs 6, #1047 needs 1, +1          |
+ | About 0 days left · sells 1.2 a day (high confidence)     |
+ |-----------------------------------------------------------|
+ | Suppliers                                                 |
+ | (o) Nordic Knit   Preferred · on time 96% · 7 days        |
+ |                   60 more to reach their minimum of 100   |
+ | ( ) Baltic Wool   on time 88% · 12 days                   |
+ | Quantity [ 8 ]    8 for waiting orders                    |
+ | [ Order 8 ]  [ Add to plan ]            Assign supplier   |
+ |-----------------------------------------------------------|
+ | Stock record                                  [ Count ]   |
+ +-----------------------------------------------------------+
+
+ PHONE: same order, one column
+ | Suppliers                    |
+ | (o) Nordic Knit   Preferred  |
+ |     on time 96% · 7 days     |
+ |     60 more to reach 100     |
+ | ( ) Baltic Wool              |
+ | Quantity [ 8 ]               |
+ | [         Order 8         ]  |
+ | [       Add to plan       ]  |
+ | Assign supplier              |
+```
+
+- Basic and Core see today's panel: Order N, no Suppliers part, no days left.
+- The Suppliers part appears only when a purchase is the next step or the second action. When stock has arrived, is on the way, drafted or planned, the panel keeps Receive, the expected date, Open draft or Open plan.
+- No supplier: the part says "No supplier yet" with Assign supplier. Order N still works.
+- Lead time missing: "Set a delivery time for Nordic Knit to get a suggestion", linking to that supplier.
+- If suppliers fail to load, the stock part and Order N still work.
+
+### Purchase orders, group Planned (Growth)
+
+```text
+ DESKTOP (list 372px | detail)
+ +------------------------+----------------------------------+
+ | [Search] [Filter][Sort]| Planned: Nordic Knit             |
+ | (Open 14) (Closed 52)  | Not ordered yet                  |
+ | ARRIVED                | 40 of 100 units (minimum)        |
+ |  Baltic Wool  PO-1012  | [########------------]           |
+ | ON THE WAY             |                                  |
+ |  Nordic Knit  PO-1009  | Wool sweater, M  SW-M-01      8  |
+ |  6 received · 4 to come| Wool scarf       SC-01       32  |
+ | DRAFTS                 |                                  |
+ |  Oslo Bags    PO-1015  | 60 more to reach the minimum     |
+ | PLANNED                |                [ Create draft ]  |
+ | >Nordic Knit  40 of 100|                                  |
+ +------------------------+----------------------------------+
+
+ PHONE: list, then detail
+ | PLANNED                  |    | < Back to purchase orders |
+ | Nordic Knit              | -> | Planned: Nordic Knit      |
+ | 40 of 100 · 2 items      |    | 40 of 100 units (minimum) |
+ +--------------------------+    | [      Create draft     ] |
+```
+
+- Below the minimum: the existing question "Order below minimum?". Missing SKU or lead time: button off, reason shown, link to fix it.
+- Create draft opens the new draft at once. Today the merchant is told to go and look for it.
+- Planned is its own group, last, and is not counted in "Open (14)". It never shows a date.
+- Basic and Core: no Planned group and no request for it.
+
+### Suppliers, "Preferred for" (Growth)
+
+```text
+ Purchasing terms    Minimum 100 units · Lead time 7 days
+ Preferred for       Wool sweater, M      First choice    [Remove]
+                     All "Scarves"        Backup          [Remove]
+```
+
+Hidden on Basic and Core. On a phone, Remove sits under the item name.
+
+### Main tasks
+
+| Task | Today | Proposed |
+|---|---|---|
+| Buy a short item from the list | Sourcing, Review, Prepare PO | Stock, Order N |
+| Compare suppliers first | Sourcing, Review, Prepare PO | Stock, open item, Order N |
+| Buy for a blocked order | Leaves the order for Sourcing | Panel over the order, then back |
+| Turn a plan into an order | Convert, then find the draft in Open POs | Create draft opens it |
+
+### Wording
+
+Order (not Prepare PO, Source); Add to plan, Planned (not queue, pooling, accumulator); minimum (not MOQ); About 6 days left (not Cover); Reorder soon (not At risk); First choice / Backup; Below zero (not Phantom); No recent sales (not No velocity).
+
+### Old addresses
+
+All redirects replace the history entry, keep unknown parameters and the hash, and never end at an upgrade page.
+
+| Old address | Growth and Scale | Basic and Core |
+|---|---|---|
+| `/inventory/intelligence`, `/inventory/data-quality` | `/inventory` | Same |
+| `/inventory/replenishment`, `/demand/*` | `/inventory?view=reorder` | `/inventory?view=low` |
+| Same with `?filter=critical` | `/inventory?view=reorder&filter=critical` | `/inventory?view=low` |
+| `/suppliers-portal/sourcing` | `/inventory?view=needs` | Same |
+| Same with `?variantId=X` (and `orderId`, `treatmentKey`) | `/inventory?variant=X`, keeping both | Same; panel without Suppliers |
+| `/inventory/catalog`, `/costs` | `/inventory/items`, as today | Same |
+
+`/inventory?view=reorder` typed on Basic or Core shows Low, without an error.
+
+**Links changed at the source, not left to redirects:** alerts `stockout_risk`, `reorder_warning`; Stock Protection Reorder now and Finish reorder (both to `/inventory?variant=X`); Morning Brief `stockout_risk`; first-use signal; order supplier link and Open plan (`/suppliers-portal?plan=<item>`, which selects that item's planned order); menu, tabs and upgrade texts. Mobile routes by module name and is unaffected.
+
+### Inbound consistency (F3)
+
+`getCommittedInboundQty` and the shared stock figures use the same five statuses and the same pending quantity, so the total is already equal. Only the split is lost: Sourcing shows arrived and on the way as one "Inbound" number. The Sourcing responses add `arrived` and `on_the_way` from the shared figures; `committed_inbound` stays as their sum, so ranking and still-to-buy do not change. Every screen then shows Arrived and On the way apart. The forecast's own "reliable inbound" rule stays (out of scope).
+
+### Test fixture corrections (requested in this brief)
+
+Test data only. No assertion, screen or rule changes, and each suite must fail before and pass after for the reason below.
+
+| Suite | Correction | Why |
+|---|---|---|
+| `sourcing-targeted-contract` (21 failing) | Shop plan `core` to `growth`; dates relative to today | Sourcing is Growth; the sign-in token already says Growth |
+| `sourcing-worklist-contract` (3) | Fixed September 2026 dates become relative, keeping their spacing | They left the sales window |
+| `stock-protection-monitoring-evidence` (3) | Fixed April to September 2026 dates become relative, keeping their spacing | Same |
+
+Evidence: temporary copies with these corrections passed on the INV-04A code. The refusal of Core stays proven by T28.
+
+### Component reuse
+
+`StockWorkspace`, `StockActions`, `ItemStockSection`, `VariantDetailModalHost`/`EntityDetailModal`, `AssignSupplierDialog`, `CreatePoDialog`, the Purchase orders list and detail pattern, Suppliers detail, `ExportDrawer`, `FilterChipGroup`, `DecisionConfirmationModal`, `CommercialGate`. New: a Suppliers part for the panel and a Planned detail, both made from existing Sourcing code. No new endpoint is needed: existing ones gain fields or optional parameters. `sourcing-worklist` stays in the API, unused by the screens, until it is removed separately.
+
+### Scale
+
+50 rows a page, server totals, same query count for 1 and 50 rows. Supplier data loads for one opened item only. **Exception to P3:** days left is calculated in memory for the whole shop, so Reorder soon, its filters and "Runs out first" filter on the server but not in the database. The browser still receives 50 rows; Replenishment sends the whole catalogue today. The forecast runs only when a Growth shop uses them, and for the 50 shown rows' days left; the time is recorded against the 800 ms limit. If it misses, STOP and report.
+
+### Options considered
+
+| Option | For | Against |
+|---|---|---|
+| **A. Functions move into the four pages (recommended)** | One place per question; one button rule | Stock gains a view and two menus on Growth |
+| B. Keep one "Reorder" page for Growth | Less change to Stock | Same item on two pages again; plan-specific menu |
+| C. Only rename and link the old pages | Cheapest | Keeps the duplicate figures and buttons |
+
+FLOW-05 questions: next action is one button per row; no new step for any task above; unfinished purchases reopen from the same button; Help changes with the screens. Expected gain is qualitative; no merchant test was done.
+
+### Final regression contract
+
+T1 to T26 stay as recorded. Layers as in the INV-EXCEPTION-01 contract.
+
+| ID | Must prove | Layer |
+|---|---|---|
+| **T27** | Every row of the address table on all four plans: destination, kept parameters and hash, item opened, no upgrade page, Back does not loop. No code produces a retired address | C + UI |
+| **T28** | Growth and Scale: every function in the table works from its new home. Basic and Core: refused at each Sourcing, preference (including change), planned-order (including remove) and forecast endpoint; no such field in Stock, the panel or purchase orders; no locked button; no such request sent. Forecast fields follow `demand.forecasting` and supplier fields `purchasing.sourcing`, each on its own. Operators get none | API + UI + B |
+| **T29** | After Growth to Core and to Basic: drafts, orders, counts and cases can be finished; stock rises once. Planned orders are unchanged, hidden, ignored by Order N, and return after an upgrade | API |
+| **T30** | For one item with arrived, part-received, draft and planned units, Stock, panel, order, PO line and both Sourcing responses give the same Arrived and On the way; their sum equals `committed_inbound`; ranking and still-to-buy are unchanged | PG |
+| **T31** | Panel: ranked order as today; the edited quantity reaches the PO form and the plan; the originating order and treatment are recorded; assigning refreshes the part; a supplier failure leaves Order N working; no part when stock already covers the need | UI + API |
+| **T32** | Planned: minimum met, not met, confirmed below; missing SKU; missing lead time; a retry makes one draft; the new draft opens; not counted as open or on the way | API + UI |
+| **T33** | Stock: Reorder soon, each filter and sort give the same items as Replenishment and Sourcing do for the same data; totals match Intelligence; unknown is never 0; P1 and P2 hold; time recorded at 10,000 items | PG + API |
+| **T34** | 390, 879, 880 and 1440px, light and dark: no page scroll sideways, 44px targets, first use, empty, error, long names | B |
+
+**Tests whose meaning changes. Approval of this section authorises only these, each with the screen it covers:** `items-navigation`, `replenishment-navigation`, `replenishment-routing`, `replenishment-screen`, `nav-surface-parity` (Sourcing and Demand rows), the four `purchasing-*sourcing*` commercial-access suites, `capability-presentation-owner`, `SourcingTargetedMode`, `SourcingTargetedActions`, `SourcingWorklist`, `OrderDetailModalBody.inventory-sourcing`, `stock-shortage-inv01` (Open plan address), `alert-deep-link-stock-protection` (C), `alert-action-resolver`, `morning-brief-stock-protection` and other suites that name a retired address (addresses only). Behaviour in a removed screen's suite moves to its new home before the old suite is deleted. Everything else must pass unchanged.
+
+### Implementation scope, after approval
+
+1. **INV-04B-1, data.** Fixture corrections first, then T30, then the added fields and Stock parameters with their plan checks.
+2. **INV-04B-2, new homes.** Stock, item panel, Planned, Preferred for. Old screens still work.
+3. **INV-04B-3, retirement.** Menu, redirects, links, unused code, Help and playbooks. Only after T28 passes on the new homes.
+
+Each is one run of 20 to 30 minutes, then one browser pass and the outstanding independent review.
+**Out of scope:** ranking, forecast and minimum rules, purchase order steps, receiving, plan capabilities, migrations, Shopify writes, native app. STOP if one is needed.
+
+### Decisions for Milad
+
+| # | Decision | Recommendation |
+|---|---|---|
+| 1 | The layouts, wording and address table above | Approve |
+| 2 | Main button below a supplier's minimum. Sourcing makes "Add to queue" the main one; the ratified rule I4 says the same facts give the same main button everywhere | Order N stays first, Add to plan beside it with the missing units shown |
+| 3 | Basic and Core now see locked Sourcing and Replenishment in the menu, which advertise Growth. They disappear | Accept; B1 and B2 already exclude locked steps from this flow. Plans and billing are unchanged |
+| 4 | A Remove button for one planned item. The API exists, the button does not, so it counts as new | Add it in INV-04B-2; without it a mistaken plan can only be turned into a draft |
+| 5 | Planned orders after a downgrade: kept, hidden, back after an upgrade (INV-04 decision 3) | Approve |
+| 6 | The exception to P3 for days left (INV-04 decision 5) | Approve |
+
+**Owner ratification (Milad, 2026-12-27, recorded in the B1/B2 correction).** All six are ratified as recommended, with these conditions:
+
+| # | Ratified | Condition |
+|---|---|---|
+| 1 | Layouts, wording and address table | Canonical navigation, the same on all four plans: **Inventory** has Stock (`/inventory`) and Items (`/inventory/items`); **Purchasing** has Purchase orders (`/suppliers-portal`) and Suppliers (`/suppliers-portal/suppliers`). Retired addresses only redirect, keep their parameters and hash, and never end at an upgrade page. When stock has arrived, is on the way, drafted or planned, the panel keeps Receive, the expected date, Open draft or Open plan |
+| 2 | Order N stays the main button below a supplier's minimum | Add to plan stands beside it and the missing units are shown. The same facts give the same main button everywhere (I4) |
+| 3 | Locked Sourcing and Replenishment leave the Basic and Core menu | Plans, capabilities and billing are unchanged |
+| 4 | Remove for one planned item | Uses the existing API; it removes that planned item only |
+| 5 | Planned orders after a downgrade | Kept unchanged, hidden, ignored by Order N, and back after an upgrade |
+| 6 | Exception to P3 for days left | Only for the forecast views, their filters and sorts, on Growth and up. The browser still receives at most 50 rows, and the time is recorded against 800 ms. If it misses: STOP and report |
+
+The list of tests whose meaning may change, in the regression contract above, is ratified with decision 1. Out of scope stays as written.
+
+## Release C: INV-04B implemented locally (2026-12-27)
+
+HEAD `b446b9870` plus WIP. Claude Opus 5.6, started 19:38 CET. The three planned runs (data, new homes, retirement) were done in one session. Tier HIGH: these are the author's own checks (`SAME_SESSION_VERIFY`, `SIMULATED_TEST`); **the separate independent review of INV-04A and INV-04B is outstanding, so nothing here is certified.** No migration, commit, push or deployment.
+
+### What changed
+
+| Part | Result |
+|---|---|
+| Menu | Stock, Items; Purchase orders, Suppliers. The same on all four plans |
+| Stock | Reorder soon, Filter, Sort, days left (Growth and up); Totals; Export (Core and up) |
+| Item panel | Forecast; Suppliers: ranked suppliers, quantity, Order N, Add to plan, Assign supplier |
+| Purchase orders | Group Planned: progress to the minimum, Remove, Create draft, which opens the draft |
+| Suppliers | Preferred for, with item names and Remove |
+| Old addresses | One redirect file, `legacyStockAddress.tsx`. No other code names a retired address |
+| API | No endpoint added or removed. Stock and the item gained fields and optional parameters; the Sourcing responses gained `arrived` and `on_the_way`, and `committed_inbound` stays their sum. `sourcing-worklist` stays for compatibility without a screen |
+| Rights | Read on the server for each request: `demand.forecasting` for forecast, `purchasing.sourcing` plus owner or admin for suppliers and plans, each on its own. Without them the fields are absent and nothing is requested |
+
+### Verification
+
+| Check | Result |
+|---|---|
+| RED on the old code | 9 failed, 57 passed, each for the missing behaviour. **T29 already passed before the change** (recorded, not altered) |
+| GREEN, `inventory-shortage-next-step-inv01` (T28 to T33) | 66 of 66, isolated copy |
+| Other affected integration suites (11) | 232 of 232, including the three corrected fixture suites |
+| 10,000 items, slowest of the measured requests | Final run: Needs action 407 ms; Reorder soon 536; Needs action by priority 639; Critical, soonest first 511. Highest in any run 683. Limit 800. Stock list p95 263 ms |
+| New UI suite `stock-buying-inv04b` (T27, T28, T31 to T33) | 59 of 59 |
+| Types | `TSC_ERROR_COUNT` backend 0, frontend 19 (unchanged baseline); `TARGET_ERROR_COUNT` 0 |
+| Runtime freshness | PASS before the browser check, fingerprint `57d5d54f9c0f…`; after it only Help and this ledger changed |
+
+**Browser (INV-04A and INV-04B together), two new local test shops, 22 (Core) and 23 (Growth).** Shop 23 was used on Growth, then Core, then Growth. Seen at 390, 879, 880 and 1440px, dark and light: the four pages; redirects from Replenishment, Sourcing and Demand with parameters and hash kept; Reorder soon, Filter, Sort, Totals; ranked suppliers; Order; Add to plan; Planned; below-minimum question; the draft opening; assigning and removing a first choice; empty search; a long item name; a blocked order showing Open draft; a part-received order as "6 received · 4 to come"; waiting orders on a draft line. On Core: no forecast, supplier or plan text, no such request, Order 4 back; on Growth again the plan was unchanged. No page scrolled sideways.
+Not seen in the browser, only in tests: Basic and Scale, an operator, load errors, Remove for a planned item, Export download.
+
+**Found and corrected during this work:** the new draft's address was overwritten when a plan was used up; plan rights were read outside the page's access gate, which broke three Purchasing suites; the empty Purchase orders state disappeared without planning rights; New PO was 37px high; the draft note said "MOQ".
+
+### Deviations
+
+1. `po-create-gh1262-s1` was opened from the retired Sourcing address, so its setup now opens Order N's address. Its assertions are unchanged. It was not named in the approved list.
+2. The locked-menu behaviour of two old Sourcing suites is kept, on a neutral test menu item.
+3. "Back to POs", and "MOQ" and "Open POs" in Suppliers, keep their old words: suites outside the approved list check them.
+4. The "No supplier" filter counts a preferred supplier as a supplier; the old Sourcing list did not. Stock lists physical products only.
+5. `ProductsModuleFT2` (with `useProductsFt2Snapshot`, `useProductsFt2Adapter`) is unused by the app but kept, because the suites below still test it.
+
+### Open: suites outside the approved list that check a retired screen or word
+
+14 suites, 43 failing cases, left unchanged for Milad to decide. In the final run of the affected UI and contract suites (1,481 cases) nothing else failed.
+- Retired Intelligence page: `ProductsFT2Page.fallbacks`, `.inventory-state-wiring`, `.map-inspection-wiring`, `.ops-console-wiring`, `.dateRange.presetAuthority`, `inventory-live-map-commercial-access`, `overview-map-consolidation`.
+- Retired Demand and Sourcing menu or route: `commercial-access-policy`, `commercial-inventory-products-access`, `commercial-route-enforcement`, `orders-navigation-2k`.
+- Old label or address: `ops-console-surface` (2 cases), `OrderDetailModal.redesign-1053` (2), `SuppliersPortalModuleFT2.split-view-wsux01-s4` (1, "Open POs" heading).
+
+`items-screen-architecture` and `products-catalog-variant-modal` have the same 8 failures as before INV-04.
+
+### Observations, not changed
+
+- Totals counts an item as below zero only when its whole stock is; Stock also warns when one place is. Shop 23 shows 0 in Totals beside a row with -2 in one bin. Same rule as the old Intelligence figure.
+- The forecast counts shipped units, so an item with a waiting order and no shipments says "No recent sales". Existing rule.
+
+**Next:** Milad's decision on the open suites, then the separate independent review, then INV-04 can be closed.
+
+## Release C: INV-04B closure checks (2026-12-27)
+
+`feat/release-c` at `b446b9870` plus WIP. Owner-approved bounded correction, HIGH, Codex, SAME_SESSION_VERIFY. The latest implementation entry above remains the record of the original run. Local regression reconciliation is complete. Live acceptance, the affected PostgreSQL assertion and independent integrated review remain open.
+
+**SIMULATED_TEST.** The targeted reproduction reached all 16 named suites, with 43 obsolete failures and nine failures across the two baseline files. Eight shared a missing ActionButton export in the UI mock. The ninth was specific to the new Data Quality redirect into Stock without a QueryClient. Restoring the shared button and providing the query context preserved the existing inspection, cost, labeling and URL assertions.
+
+- Nine frontend suites, 346/346. The two Items suites, Ops Console, order footer and the four affected supplier and purchase-order suites. Alert targets carry the variant and the order footer retains its order ID. The split-view heading, mobile Back action, filters, counts and supplier form use Purchase orders and Minimum order.
+- Seven suites, 145/145. Commercial policy, Inventory access, route enforcement, Orders navigation, Overview map ownership, Stock preset and the retired-address contract. Forecast and sourcing decisions now follow their gated controls. The four-plan menu and redirect checks remain active.
+- Six suites, 75/75 after correcting the two map mocks to retain the real shared modal. Stock totals preserve known, unknown and zero quantities, retry and independent loading states. The shell keeps its own controls, Overview owns the dashboard map and Stock exports products. A final targeted rerun of map-inspection-wiring passed 2/2 with the real drawer. The simulated CSV response reached the products download link, with the expected filename and URL cleanup. This verifies the handoff in jsdom. Retired snapshot and module-prop tests give way to the live Stock contract. The empty-shop and explicit-zero distinction for hasInventoryTruth remains covered by inventory-state-read-model. Stock buying adds a no-minimum case alongside the met, below, confirmed, SKU and lead-time cases.
+
+**SOURCE_FINDING.** The conversion route retains authentication, FT2, purchasing.sourcing, supplier write and work-seat checks. It locks the supplier and reads the shop's pending lines in the tenant transaction. The minimum applies to the combined quantity. No minimum or a total at or above it passes. A lower total requires an explicit override and records both quantities. Missing lead time or SKU still returns 422 even on override. The API message now uses merchant language. The GH-1262 S1 R7-02 assertion checks the actual note, including 5 of 50 units. The standard runner hosts GH-1396. No isolated runner was available for fresh PostgreSQL proof. The previous T32 result is historical evidence for the unchanged gates.
+
+A separate finding for owner disposition is that clearing a saved minimum in Edit supplier sends undefined, which the update controller treats as omitted. The saved minimum remains. This needs a persistence decision outside the wording scope. Help now describes leaving the field blank for a new supplier.
+
+**Verification boundary.** Frontend TSC_ERROR_COUNT=19, backend TSC_ERROR_COUNT=0, TARGET_ERROR_COUNT=0. The freshness gate stopped live browser work with BACKEND_BUILD_STALE and SHARED_BUILD_STALE for the two changed supplier files. Evidence is `~/.lasyncro/l2-acceptance/evidence/runtime-freshness/2026-12-27T19-45-19-417Z-live-blocked.json`, fingerprint `796bbcc73de0e6619bd8cf90eebff4adcf42a1d4af6b27e4dea95b16db12c1ee`. The earlier browser record covers Core and Growth. Basic, Scale, operator visibility, failed reads, planned-item removal, actual export download and the revised labels still need browser proof. The approved scope preserves the runtime and acceptance data.
+
+**75% reassessment (11m 15s of 15m).** Preserve the results and finish documentation and WIP checks. The local runtime restart and separate database runner remain outside this correction. Next, run the affected note and minimum checks in isolation, verify runtime freshness before the outstanding browser checks, then complete independent review. No deployment, staging or acceptance data mutation. The scoped diff check passed. Preflight and final content hashes matched for unrelated WIP.
+
+## Release C: INV-04B supplier minimum and acceptance follow-up (2026-12-27)
+
+`feat/release-c` at `b446b9870` plus WIP. Codex, HIGH, SAME_SESSION_VERIFY, SIMULATED_TEST. Bounded correction with a 15-minute hard limit. The earlier 566 cases were reused.
+
+**Supplier minimum.** RED reproduced the omitted `moq` key in the serialized edit request with lead time 7. GREEN passed the same test and the numeric edit neighbour (2/2). Clearing a stored value now sends `moq: null`. A blank new-supplier field still omits the key. The existing tenant-scoped PATCH clears the column. Help explains the edit action.
+
+**Isolated PostgreSQL.** Only the two selected cases in `po-create-gh1262-s1` ran. Both passed. The new test preserved 50 units when the field was omitted, rejected a five-unit conversion without confirmation, then cleared the minimum and retained seven days of lead time. A new draft succeeded without an override or note. S1-R7-02 verified the exact note `Below the supplier minimum: 5 of 50 units` for the confirmed override. The disposable harness migrated from empty, verified restricted runtime access, passed RLS checks, dropped its database and reported `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved` and exit 0.
+
+The standard GH-1396 runner was kept separate. An internal subnet was allocated after Docker exhausted the default pools. The sanitized copy used a read-only dependency source, a two-case selector and Node 20 library declarations for the two TypeScript projects after TS2550 on Sendcloud Array.at. The first library correction targeted the migration project, while the error was in the backend compile. All 819 original emitted backend JavaScript hashes matched after correction. Migration source hashes matched. The checkout compiler settings and application sources in the isolated copy were preserved.
+
+**Local browser.** The supplier module and L2 backend rebuilt and the local services restarted. Live freshness PASS at 2026-12-27 19:54:14 UTC, 293 migrations, fingerprint `cbb3dedc5bdae83a0354e140e9a86e694deac5e4955cb974e8c9123254257d96`, evidence `~/.lasyncro/l2-acceptance/evidence/runtime-freshness/2026-12-27T19-54-14-864Z-live-pass.json`.
+
+Chromium verified Basic low-stock fallback with no forecast, export, plans or gated requests. Scale showed Reorder soon, Filter, Sort and Export, downloaded a 2,514-byte products CSV and showed the supplier labels. An operator was redirected to Warehouse from Stock and Purchasing without planning requests. Growth recovered from a Stock 503. The Growth shop had no pending plan, so the first planned-row wait timed out. A two-line browser-only response then proved the targeted DELETE, the remaining eight units and the updated 12-unit gap. The mobile Back to purchase orders control returned to the list. The intercepted supplier PATCH sent null and retained lead time. Reload confirmed the original minimum remained in the acceptance shop. Both mutation requests were intercepted.
+
+Additional Chromium checks recovered from 503 responses for Totals, Suppliers and Planned. The supplier failure kept Order available. The first selector sought an item-only permission in the list. Reorder soon supplied the orderable item, and touch emulation exercised the coarse-pointer sizing rule. At 390px the Suppliers and Planned retries measured 44px and document width matched the viewport. The earlier mouse-pointer run did not meet the touch-only size assertion.
+
+**75% reassessment (11m 15s).** The selected checks passed. The isolated containers, volumes and network were removed, with the original GH-1396 services still active. The scoped diff check passed. All 548 unrelated WIP file hashes matched. The supplier and L2 backend builds passed. The prior frontend baseline of 19 is retained, with zero errors on the touched build surfaces. The browser mutation proofs are simulated and the minimum persistence proof uses real disposable PostgreSQL. Independent integrated review remains outstanding.
+
+## Release C: INV-EXCEPTION-01 independent integrated review (2026-12-27)
+
+`INDEPENDENT_INTEGRATED` (REVIEW-ROUTE-01), HIGH. Claude Opus 5.6 in a separate session that implemented none of this work, started 21:03 CET, budget 15/25 minutes. Scope: INV-01 to INV-04B on `feat/release-c`, `b446b9870` plus WIP. Only this ledger was changed.
+
+**Recommendation: DO NOT CERTIFY YET.** One purchasing defect (B1) and one missing owner record (B2) stand in the way. The stock figures, shop isolation, roles, plan limits and downgrade rights passed review. After B1 is corrected, an `INDEPENDENT_DELTA` review of the next-step rule is enough. Certification remains Milad's decision.
+
+### Blockers
+
+**B1. On Growth and Scale, Stock can tell the merchant to order more while a delivery is waiting to be received.**
+- **Cause.** The forecast quantity subtracts only `ordered`, `confirmed` and `in_production` purchases (`RELIABLE_INBOUND_PO_STATUSES`). Arrived (`shipped`) and part-received purchases are left out. `withSuggestion` in `stockNextStep.ts` puts that quantity on the main button and states that it already counts what is on the way. For these two statuses it does not.
+- **Effect.** The merchant can buy the same need twice. The row does show the arrived or expected units as text.
+- **Contract.** Section 3 puts Receive and the expected date before Order for a low item, and I1 keeps Order from being the main action when stock has arrived. The INV-04B panel text says the same, also for drafts and plans.
+- **Origin.** The forecast figure is older than this work. Making it the main button is new in INV-04B. Basic and Core are not affected.
+
+| Case, forecast suggests 30 | Result of the rule | Contract |
+|---|---|---|
+| More than 3 left, 100 arrived | Main: Order 30. No Receive | Receive |
+| Stock covers waiting orders, 100 arrived | Main: Order 30. No Receive | Receive |
+| Low, 40 still to come on a part-received order | Main: Order 30 | Expected date first |
+| Low, 100 arrived | Main: Receive. Second: Order 30, which ignores the 100 | Order of buttons is right, quantity is not |
+| More than 3 left, 30 in draft | No button | Open draft |
+
+Evidence: the real `resolveStockNextStep` was executed with these facts (`SIMULATED_TEST`); the status list and the quantity formula are `SOURCE_FINDING`. Not reproduced through the API or a browser. No existing test combines a suggestion with arrived or part-received stock.
+
+**Owner decision for the correction:** changing the order of the buttons is inside the contract. Subtracting arrived and part-received units from the suggested quantity touches the forecast rule, which the contract excludes. Reviewer's proposal: do both, and subtract only for the button, leaving the forecast unchanged.
+
+**B2. Approval of the INV-04B proposal is not recorded.** The proposal is marked "not approved" and lists six decisions. The implementation entry follows them but records no approval. They include the exception to P3, hiding planned orders after a downgrade, removing the locked menu items, and the list of tests that may change. Milad confirms, or names what differs.
+
+### Review by area
+
+| Area | Result | Basis |
+|---|---|---|
+| Inventory authority | PASS | Available comes from `readReleaseCapacity`, the read that release and reservation use. Negative bins, Problem Bin stock, drafts and plans stay out of it. Reads write nothing; counts still need approval |
+| Needed | PASS | One rule in `effectiveOrderDemand.ts` for the order, panel, Stock, Sourcing, forecast and purchase order lines. Released orders are excluded; edited orders need only what is left |
+| Purchasing integrity | **FAIL, B1** | Otherwise sound: To order subtracts arrived, on the way, draft and planned. Conversion locks the supplier, takes all lines or none, and has an overlap test. The minimum needs a confirmed override; missing lead time or SKU always refuses |
+| Shop isolation | PASS | Every new read runs in `withTenant` with a shop condition; T16, T23 and T26 cover a second shop |
+| Roles | PASS | The server leaves out purchase order, supplier, draft, plan and forecast fields for operators |
+| Plans | PASS | Route checks and field checks both use the shop's current plan, not the one in the sign-in token. A failed plan lookup refuses access |
+| Downgrade | PASS | T29: drafts are finished, stock rises once, plans are kept, hidden, ignored, and return |
+| Navigation | PASS | One redirect file; no other code produces a retired address; parameters and hash are kept |
+| Scale | PASS with limits | 50 rows a page, database paging, constant query count. See the limits below |
+
+### Evidence reconciled
+
+- **Same source.** `l2ctl.sh verify` PASS (live) at 21:05 CET with fingerprint `cbb3dedc…`, identical to the last acceptance run. Evidence `2026-12-27T20-05-03-452Z-live-pass.json`.
+- **Rerun here:** eight suites for the next step, Stock, panel, buying, order shortage and navigation, 148/148 (`SIMULATED_TEST`).
+- **Reused, not rerun:** PostgreSQL 66/66 and 232/232, and the later two-case run. The only backend change recorded after the first two is supplier-minimum wording, which that later run covers.
+- **Evidence class.** Everything is `SIMULATED_TEST` or `SOURCE_FINDING`. There is no `PRODUCTION_ACCEPTANCE`. Error states, planned-item removal and the supplier-minimum save were shown in the browser with altered or intercepted responses. The minimum save and planned-item removal also have real PostgreSQL proof.
+- **Test migration.** The deleted Sourcing and Replenishment suites are on the proposal's list, and their behaviour is covered in `stock-buying-inv04b` and T28 to T33. That list depends on B2.
+- **Database migrations.** INV-EXCEPTION-01 adds none. `0293` and `0294` in this worktree belong to other Release C work and were not reviewed here.
+
+### Limits and residual risks
+
+| Item | Weight |
+|---|---|
+| INV-04 browser results exist as text only. No INV-04 screenshots were found beside those of INV-01 and INV-03, only the test-shop setup script and its data: `EVIDENCE_NOT_PERSISTED` | Repeat the affected views with the B1 check and keep the images |
+| Contract section 10 asks for the timings again for INV-04. The Growth views have a slowest measured request (at most 683 ms) but no p95 over 50 requests; item panel and order timings were not repeated after the forecast and supplier parts were added | Measure before release |
+| Forecast views calculate the whole shop in memory. Timed on one laptop, one request at a time | Accepted only if B2 confirms the P3 exception |
+| The item panel response lists every waiting order for the item, although the screen shows two | Low; grows with the backlog |
+| The unpaged Items list did not finish in 60 seconds right after a bulk load, before table statistics existed. Cause not attributed to this work | Watch at a first large import |
+| Owners below Growth still receive two planning counts in the order response, not shown. This differs from B1 of the contract and is fixed in place by INV-TREAT-01-09 | Known, owner may accept |
+| Totals counts an item as below zero only when its whole stock is; the Stock row also warns for one bin | Known, wording |
+| Real phones, GitHub CI on the release revision, production | Release gates, still open. New source and test files are untracked and must be named at staging |
+
+**Next.** Milad decides the B1 quantity question and confirms B2. Then one bounded correction, starting with failing tests for the five cases above, one browser check on Growth with an arrived delivery, and the delta review. `WORKFLOW_DOC_UPDATE_REQUIRED: NO`.
+
+**Status: COMPLETE** (review). INV-EXCEPTION-01 is not certified.
+
+## Release C: INV-04B review blockers B1 and B2 corrected (2026-12-27)
+
+HEAD `b446b9870` plus WIP. Claude Opus 5.6, started 21:11 CET, default implementation budget 20/30 minutes, HIGH. `SAME_SESSION_VERIFY`, evidence class `SIMULATED_TEST`. No migration, commit, push or deployment. **Not certified: the `INDEPENDENT_DELTA` review of the next-step rule is outstanding.**
+
+**B2, closed.** Milad ratified all six INV-04B decisions with their conditions and the canonical navigation. Recorded under "Decisions for Milad" in the INV-04B proposal, which is no longer marked as not approved. This also settles the P3 exception and the list of tests that may change.
+
+**B1, corrected.** `stockNextStep.ts`, `stockSupply.service.ts`, `ItemStockSection.tsx`, `ItemSuppliersSection.tsx`.
+
+- **Order of steps.** With a suggestion, an item now follows the contract also when more than 3 are left: Receive, Check Problem Bin, expected date when it covers the need, Open draft or Open plan, then Order N. Order N stays the second button beside Receive only for what is still missing.
+- **Quantity, for the button only.** Arrived units and what is still to come on a part-received order are taken off. Ordered, confirmed and in-production purchases are not taken off again, because the forecast already does. A part-received order that comes after the period the suggestion covers is not taken off, the same window the forecast uses. The forecast calculation, `forecast.suggested` in the API and the Demand response are unchanged.
+- **Panel text.** For an item to reorder now, "N suggested" is the button's quantity, and is left out when nothing more is needed. Before, it could say 30 beside a smaller order.
+
+| Check | Result |
+|---|---|
+| RED, unchanged code | Rule: 13 cases failed. Panel: 1. PostgreSQL through the API: Order 14 as main button with 100 arrived; low item, Receive plus Order 17 with 100 arrived |
+| GREEN, rule and buying UI | 111/111 |
+| GREEN, PostgreSQL, `inventory-shortage-next-step-inv01` complete | 68/68, exit 0, `TEST_DB_CLEANUP_OK`. New case: 13 purchase states, list and panel equal, forecast unchanged |
+| Directly affected neighbours | 13 suites, 163/163: Stock, item panel, order shortage, redirects, navigation contract, Help and plan contracts |
+| Types | `TSC_ERROR_COUNT` backend 0, frontend 19 (unchanged baseline); `TARGET_ERROR_COUNT` 0 |
+| Runtime freshness | PASS (live) before the browser check, fingerprint `60cd7b22a580…`, `2026-12-27T20-22-31-326Z-live-pass.json` |
+| Browser, Growth shop 23, 1440px light and 390px dark | 44/44: Receive for 100 arrived; Receive with Order 6 for 3 arrived of 9; expected date for part-received; Open draft; Receive and Open draft open the right purchase order; no write while browsing; no sideways scroll |
+
+**Growth timings (contract section 10, P4).** 10,000 items, 30,000 stock rows, 5,000 open orders, 200 cases, 3,000 items with sales, 4,500 purchase orders, restricted role, one request at a time, 50 warm requests a path, ms. Now a permanent test that records the figures.
+
+| Path | p50 | p95 | Slowest | Limit |
+|---|---|---|---|---|
+| Needs action | 291 | 635 | 987 | 800 |
+| Search | 302 | 381 | 393 | 800 |
+| Reorder soon | 524 | 676 | 777 | 800 |
+| Needs action by priority | 485 | 724 | 749 | 800 |
+| Critical, soonest first | 450 | 563 | 756 | 800 |
+| Item panel | 103 | 120 | 132 | 300 |
+| Order | 96 | 103 | 117 | 300 |
+
+Every p95 is inside its limit. Needs action by priority has the least room (76 ms), and one Needs action request took 987 ms. The earlier Growth figures came from a catalogue without sales, where Reorder soon was empty; this run fills 50 rows. The approved exception to P3 stands.
+
+**Evidence** in `~/.lasyncro/l2-acceptance/evidence/inv04b-b1-20261227`: images, `results.json` and the test logs. This replaces the missing INV-04 images for the affected views only.
+
+**Authorised by Milad in this session:** rebuild and restart of the local L2 backend, and test sales and purchases for Boards 10 to 13 in shop 23 (`inv04b-b1-acceptance.mjs`, additive). PostgreSQL ran in a separate, now removed, isolated copy; the GH-1396 runner and API stayed up. Inventory authority, purchase steps and capabilities are unchanged.
+
+**Limits.** Open plan and Check Problem Bin with a suggestion are proven by tests, not in the browser. Low-stock alerts still use the forecast's own quantity (older rule, outside this scope). Playbook and Help are updated.
+
+**Next:** the `INDEPENDENT_DELTA` review, then Milad's certification decision. `WORKFLOW_DOC_UPDATE_REQUIRED: NO`.
+
+## Release C: INV-EXCEPTION-01 delta review of B1 and B2 (2026-12-27)
+
+`INDEPENDENT_DELTA` (REVIEW-ROUTE-01), HIGH. Claude Opus 5.6 in a separate session that implemented none of this work, started 21:28 CET, default budget 15/25 minutes. Scope: only the B1 and B2 corrections against the integrated review above. Only this ledger was changed; no test, build or browser run was repeated.
+
+**Recommendation: CERTIFY INV-EXCEPTION-01 (local scope), once Milad confirms the two owner decisions under B2.** No code correction is required. Certification is Milad's decision and does not authorise release.
+
+| Check | Result | Basis |
+|---|---|---|
+| Order of steps | PASS | `withSuggestion` in `stockNextStep.ts`: Receive, Check Problem Bin, expected date when it covers the need, Open draft or Open plan, then Order N. All five failing cases of the integrated review now give the contract's answer |
+| Inbound deductions | PASS | Two separate status sets: the forecast takes off ordered, confirmed and in production; the button takes off arrived and part-received. No purchase is taken off twice or left out. Both use the same pending quantity and the same period; no date counts as inside it |
+| Forecast preserved | PASS | `demandIntelligence.service.ts` has not changed since the integrated review. The PostgreSQL case asserts that the Demand quantity stays the same with arrived, part-received, drafted and planned stock |
+| Draft and plan | PASS | A started draft or plan is opened and no Order is offered, also beside Receive. Plans are read only with Growth access and purchase rights, so they stay ignored after a downgrade |
+| Approval (B2) | RECORDED, confirm | See below |
+
+**B2.** The proposal is no longer marked as not approved, and lists all six decisions with conditions. Two points rest only on an agent's entry: the ratification itself, and Milad's answer to the B1 quantity question (take arrived and part-received units off for the button only). The correction applies that answer but does not record who gave it. One sentence from Milad settles both.
+
+### Low-stock alert quantity: not a material purchasing risk
+
+The correction entry says low-stock alerts still use the forecast's own quantity. **In the current source no live alert shows a quantity to buy** (`SOURCE_FINDING`):
+
+- The only code that writes one, `emitStockoutAlerts`, has no caller. The Stock Protection cutover removed its callers, and a contract test checks the main ones.
+- Growth and Scale get Stock Protection alerts, whose text has no quantity. "Reorder now" opens the item panel, where the corrected button applies. With an arrived or part-received order the alert says to receive, not to reorder.
+- Basic and Core get the count of low items and what is available, without reorder advice.
+- Old rows of the retired types are closed at the next full alert run. Whether any shop still has one was not checked in a database.
+
+### Evidence reused
+
+- **Same source.** `l2ctl.sh verify` PASS (live) at 21:29 CET, fingerprint `60cd7b22a580…`, identical to the B1 browser run (`2026-12-27T20-29-25-360Z-live-pass.json`). Since the integrated review only the four named source files, three test files, one Help article, one playbook and this ledger changed.
+- **Read from the saved logs:** RED 14 unit cases and 1 PostgreSQL case; GREEN 111/111, 163/163 and 68/68 with exit 0 and database cleanup; browser 44/44. Two of the saved images were opened and agree with the results.
+- **Timings** are the recorded ones: every p95 is inside its limit. Not measured again.
+- Everything is `SIMULATED_TEST` or `SOURCE_FINDING`. There is no `PRODUCTION_ACCEPTANCE`.
+
+### Residual risks, none blocking
+
+| Risk | Weight |
+|---|---|
+| The panel's "N suggested" line is corrected only for an item to reorder now that is not short. For a short item, or one not yet due, it still shows the forecast's figure, which ignores arrived and part-received stock. The button and the filled-in quantity are right, but the merchant can read a higher number and type it (`SOURCE_FINDING`, `forecastLines` in `ItemStockSection.tsx`) | Low. Small wording fix, suggested as a follow-up |
+| A draft or plan smaller than the need hides Order N until it is finished. This can lead to buying too little, not twice | Low, follows the ratified rule |
+| Units still to come on a part-received order without a date, or past it, keep counting. The merchant ends this by receiving again and recording them as missing | Low |
+| With a part-received order the alert says to receive even when the panel says Order for the rest | Low, older Stock Protection rule |
+| `emitStockoutAlerts` is unused and would bring the uncorrected quantity back if it were called again | Low, remove at a suitable moment |
+| Open plan and Check Problem Bin with a suggestion have test proof only, no browser proof | Low |
+| Needs action by priority has 76 ms left to its limit; one Needs action request took 987 ms | Watch |
+| Other limits of the integrated review, GitHub CI on the release revision, real phones, production | Unchanged, release gates |
+
+`WORKFLOW_DOC_UPDATE_REQUIRED: NO`. **Status: COMPLETE** (review). INV-EXCEPTION-01 is not certified until Milad decides.
+
+## Owner decision on INV-EXCEPTION-01 and Releases C and D (2026-12-27)
+
+Milad approves local certification of INV-EXCEPTION-01, including the six ratified decisions and B1 and B2. Deduct arrived and part-received units from the Order button and its prefilled quantity only. Keep the forecast unchanged. Basis is the integrated review and independent delta immediately above, including the residual risks and simulated evidence at `60cd7b22a580…`.
+
+Release C retains the completed local work, including MAP-01 and MAP-02, plan access, inventory and purchasing. **Superseded in part (owner, 2026-12-27):** the MAP-PERF-03 correction moves to Release C, see [MAP-PERF-03: correction](#map-perf-03-correction-and-verification-2026-12-27). Release D owns MAP-05, then MAP-PERF-03 correction and final performance verification, smartphone execution GH-1392, physical labels GH-1396, D4 activation and remaining L2–L4. This supersedes earlier scheduling, including the order at PLAN-ACCESS-01. Keep the existing first-merchant and submission prerequisites. Keep D4 charging and its effective wording together in D.
+
+The 500-rack regression is material for large-plan editing. The December 26 production hold still applies pending correction and verification or an explicit owner decision on a bounded exception (**both given later on 2026-12-27**, see [MAP-PERF-03: independent review](#map-perf-03-independent-review-and-live-acceptance-2026-12-27)). The scheduling decision grants no production exception. Release C certification remains open.
+
+WORKFLOW_DOC_UPDATE_REQUIRED: NO
+
+## Release C: dormant D4, CI coverage and C/D execution order (2026-12-27)
+
+Codex, same session, bounded correction. Start 20:48:30 UTC, target 10 minutes, reassessment 20:59:45, hard stop 21:03:30. Branch `feat/release-c`, base `b446b9870`. High risk for billing. SAME_SESSION_VERIFY, simulated tests and source findings. No provider call, activation, staging, commit, push or deployment.
+
+**RED.** Six suites, 14 failures and 142 passes. Seven disclosure surfaces, two alert cases, three UI cases and two CI checks. The registry had 33 retirements and the purchasing filter selected zero INV-TREAT-01 cases.
+
+**IMPLEMENT.** The cutoff stays unset. Additional orders are counted, but not charged. Delivery, usage and packing alerts share the UTC activation rule. A dormant paid Shopify cycle reports false and a zero estimate. Renewal pause remains separate. Metering and event recording continue. Future estimates use current-period Shopify events with the same activation identity, tier and cycle, bounded by the recorded charge window and excluding final refusals. The five INV-04B retirements now reference the buying, access and inventory replacements. The paired workflow and registry select STOCK-SUPPLY-01 and INV-TREAT-01.
+
+**VERIFY.** Billing, worker and account-standing checks passed 136/136. UI and CI checks passed 193/193. Both runs include the same 12-case commercial continuity contract. Corrected the millisecond cutoff parser, the case 06 title matcher and the banner contract's match on the renewal field name. No production acceptance. Logs under `/private/tmp/lasyncro-c-` with suffixes `red.log`, `billing-green.log`, `ui-ci-green.log` and `integration.log`.
+
+**Integration.** The first isolated build hit the existing Sendcloud Array.at TS2550 at line 243. The second used ES2022 library declarations in the disposable copy only. The canonical harness used a separate network, isolated database and read-only dependency cache, with a test-name filter. All 21 selected cases passed across four suites, including the ten inventory treatments, purchasing evidence, dormant billing and renewal. The 52 cases outside the filter were not selected. The harness uses Jest forceExit. TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved. The isolated containers, volumes and network were removed. The active-cutoff estimate query still needs a dedicated mixed-window integration case before activation. Evidence is in `/private/tmp/lasyncro-c-integration2.log`.
+
+**75% reassessment** at 20:59:47 UTC. The build and database preflight passed. Remaining scope was the running tests, cleanup, ledger and candidate verification. No additional feature work.
+
+**Execution order.** C retains locally certified MAP-01/02, PLAN-ACCESS-01 and INV-EXCEPTION-01. Complete this D4 and CI correction, then GH-1391 M1 and M2 together with an independent review and a new migration number. Order admission already uses 0293 and membership seat selection uses 0294. Reconcile the candidate, verify final source and run exact-revision CI under separate authority. Production certification remains held for the 500-rack regression unless corrected and verified or explicitly excepted by the owner.
+
+**Superseded in part (owner, 2026-12-27):** the revised decision this paragraph asks for was given, see [MAP-PERF-03: correction](#map-perf-03-correction-and-verification-2026-12-27). D retains MAP-05, then MAP-PERF-03 correction and final verification under the December 27 decision. The proposed earlier correction is technically feasible on MAP-02. It requires a revised owner decision and final verification after MAP-05. D also retains GH-1392 phones, GH-1396 physical labels, connected-store checks, D4 activation with effective wording and the remaining L2–L4 work. The first-merchant and submission prerequisites still apply, including GH-1399, phone acceptance and the independent D4 review and authorized live event before submission.
+
+The refreshed candidate lists 558 paths and separates eight governance, runtime and evidence paths. The index is empty. The protected GH-1396 runner remained in service. No acceptance database was used. WORKFLOW_DOC_UPDATE_REQUIRED: NO
+
+## MAP-PERF-03: correction and verification (2026-12-27)
+
+**State: corrected locally, reviewed and accepted, see [MAP-PERF-03: independent review](#map-perf-03-independent-review-and-live-acceptance-2026-12-27).** Branch `feat/release-c`, base `b446b9870`. Start 22:02:18 CET, reassessment 22:24:48, hard stop 22:32:18. `SAME_SESSION_VERIFY`, `SIMULATED_TEST`. No MAP-05 work, server change, staging, commit or deployment.
+
+**Sequencing (owner, revised release split, 2026-12-27).** The MAP-PERF-03 correction belongs to Release C and is done before MAP-05. MAP-05 stays in Release D. This replaces "MAP-05, then MAP-PERF-03 correction" in the two December 27 entries above and the deferral of December 26. Recorded from the owner's brief for this correction; no separate text of the split was found in this repository or in GH-1391, GH-1398 and GH-1399. Kept from the earlier entry: performance is verified again after MAP-05.
+
+**What changed.** Four source files in `modules/floor-planning`, one new test file. No server, stored data, geometry rule or inventory code.
+
+| Audited cause | Correction |
+|---|---|
+| 1. Names compared with every rack | `planNames()` looks only at what stands near a place, and runs again only when the floor, zoom or selection changes |
+| 2. Editor rendered twice per change | The "Stock location" row reports only a different element |
+| 3. Address index rebuilt per location | One index per floor, for hover previews and labels |
+| 4. Every shape rebuilt on every step | One component per location, drawn again only when something about it changes. The hidden focus ring exists only on the focused location |
+
+Drawing the beams and posts of a rack as two paths (part of proposal 4) was built, measured and left out. It made zoom about 13% faster and changed the edges of racks by up to 18 of 255 levels.
+
+**RED, then GREEN.** `CanvasEditor.scale-mapPerf03.test.tsx` counts work, not time: names and addresses cost about the same per rack at 120 and 500, and pan, select and drag redraw only what changes. 6 of 6 fail on the original source (16.5 and 16.6 times the work for 4.2 times the racks), 6 of 6 pass now. After the first RED two mistakes in the new test were corrected (it counted a legend sample, and it demanded a redraw on select); the corrected test was run against the original source again and fails 6 of 6.
+
+**Measured** against the approved bundle from before MAP-02, with the audit's stub server and the MAP-PERF-02 probes. Median ms, two rounds, order reversed in the second. "Final" is the final source, one run at each size.
+
+| Measure | 120 before | 120 MAP-02 | 120 final | 500 before | 500 MAP-02 | 500 final |
+|---|---|---|---|---|---|---|
+| Pan | 16.7 / 16.7 | 16.8 / 16.8 | 16.8 | 16.7 / 16.7 | 77.9 / 73.5 | 16.8 |
+| Drag | 9.8 / 14.8 | 16.3 / 16.0 | 16.6 | 14.2 / 12.3 | 70.7 / 69.1 | 20.0 |
+| Resize | 16.6 / 16.6 | 16.7 / 16.6 | 16.7 | 16.6 / 16.6 | 66.7 / 66.1 | 16.7 |
+| Select | 20.4 / 19.3 | 22.6 / 21.5 | 21.5 | 20.5 / 21.2 | 66.9 / 66.6 | 25.0 |
+| Group drag | 16.7 / 16.7 | 15.7 / 15.5 | 17.7 | 16.3 / 16.5 | 79.0 / 79.4 | 30.5 |
+| Save one | 28.8 / 29.4 | 46.5 / 46.4 | 21.6 | 66.1 / 67.3 | 239 / 238 | 46.5 |
+| Zoom | 17.1 / 16.6 | 21.1 / 21.0 | 18.1 | 42.3 / 44.0 | 166 / 175 | 98.7 |
+| First render | 37.3 / 35.6 | 55.8 / 56.0 | 42.6 | 122 / 119 | 335 / 338 | 187 |
+
+- **At 500:** pan and resize equal the baseline, saving is faster, drag and select are within about 8 ms. Group drag is about two frames instead of one.
+- **Not at the baseline:** zoom takes 2.3 times and first render 1.6 times as long as before MAP-02 (was 4 and 2.8 times). A trace shows one style pass at about 14 µs per element, over 3,928 elements in the experiment with fewer elements against 1,653 before. Going further means drawing less per rack, which changes the ratified drawing.
+- **At 120:** pan, drag, resize, select, group drag and zoom are within about 2 ms of the higher baseline round; first render is about 5 ms slower.
+
+**Nothing else moved.** The original and the corrected bundle were driven with the same real mouse and keyboard steps at 120 and 500, in 34 states: hover, select, drag, resize, keyboard, nudge, group, zoom, pan, reset; with inactive, upright and overlapping racks, stations and an aisle.
+- Position, size, name, label, focus, visible focus ring, inspector text and saved requests are identical in every state.
+- Pixels: 22 states exact. Eleven differ by at most 2 of 255 levels, one by 14 pixels of up to 48 levels, at one corner of a selection outline. The largest area (1,714 pixels) also differs between two runs of the original.
+- `planNames()` gives the same result on 1,500 random layouts, 72,546 names.
+- These comparisons ran just before the last edit, which only changed how the palette row reports itself. The tests and the final timings ran after it.
+
+**Regressions on the final source.** All floor-planning UI suites and the plan-access neighbour: 641 of 641 in 37 suites, one worker. `TSC_ERROR_COUNT=0`, `TARGET_ERROR_COUNT=0`. The first full run found one failure: the GH-1177 contract on how the palette row anchors guidance. The test was right and is unchanged; the correction was moved. ESLint has no configuration in this repository and did not run.
+
+**Limits.** Scripted input against a stub server, headless Chromium, no live runtime or real floor; `l2ctl.sh verify` was not run, so the acceptance runtime does not yet hold this source. The MAP-PERF-02 benchmark with the real server was not repeated.
+
+**Open.** Owner: accept zoom and first render at 500 as they are, or order a lighter rack drawing. Until then the production hold of December 26 stays. **Answered on 2026-12-27:** accepted, hold revised, see [MAP-PERF-03: independent review](#map-perf-03-independent-review-and-live-acceptance-2026-12-27). Then Milad's look at the editor, the integrated Release C CI, and performance once more after MAP-05.
+
+**Evidence** (outside the repository): `map-perf-03-correction-20261227/`. The Release C allowlist is refreshed: 559 candidate paths and eight separate ones; the index is empty. Help: no change, nothing a merchant does is different. WORKFLOW_DOC_UPDATE_REQUIRED: NO
+
+## MAP-PERF-03: independent review and live acceptance (2026-12-27)
+
+**State: no defect found; certification recommended, Milad decides.** Branch `feat/release-c`, base `b446b9870`. Start 22:31 CET, budget 15 minutes, hard stop 22:56. Route `INDEPENDENT_DELTA`: a separate session that did not write the correction. `SOURCE_FINDING` and `SIMULATED_TEST`; no production evidence. No source or test was changed; nothing was staged, committed, pushed or deployed.
+
+**Owner decision (2026-12-27, from the owner's brief).** The remaining performance differences are accepted as measured in the correction above, and the production hold of December 26 is revised: the 500-rack regression no longer blocks Release C production certification. No further optimization. At 500 racks, before MAP-02 against now: zoom 42 to 44 against 99 ms, first render 119 to 122 against 187 ms, group drag 16 to 17 against 31 ms. Kept: performance is verified again after MAP-05 (Release D).
+
+**Review against the audit.** Causes 1 to 3 are corrected as proposed. Cause 4 is corrected by drawing each location only when it changes; the lighter rack drawing was left out, which is the accepted remainder.
+- **Memoization.** Each location is compared on every property it gets, and the place of its name by value. Pointer and keyboard actions run through a reference renewed on every render, so a location that was not redrawn still acts on current values. The names are worked out again when the floor, a move or size in progress, the selection, the zoom, the copies of Multiply or the side of a selected name changes; the one switched-off dependency warning is covered by those.
+- **Name placement.** An own generator, other than the one used for the correction: 2,500 layouts, 46,401 names, none different from the original, with selections, blocked places and 3 to 200 pixels per metre.
+- **"Stock location" row.** It no longer reports itself as gone. That is safe because the row stays in place when the palette is collapsed.
+- **Regression contract.** It counts work, not time, and failed 6 of 6 on the original source. The measured bundle holds the last edit.
+
+**Live acceptance.** The runtime was out of date (five backend files, four floor-planning files). It was rebuilt and restarted. Freshness PASS at 22:36:23 CET and again after the checks: `feat/release-c` at `b446b9870`, fingerprint `c19bda7f7ec6fa026f4de03dcbc65162bd9ab6045a4ae76472d18d81053c17a3`, migration 0294, evidence `2026-12-27T21-36-23-265Z-live-pass.json`. Headless Chromium on `localhost:5174`, signed in to shop 23, 15 of 15 checks in each of three layouts: its own, the 33 locations of shop 1, and 500 racks with an aisle, an inactive and an overlapping rack.
+- Checked: select, drag, resize, a failed save that returns the location, keyboard focus, arrow keys, Enter, group selection and group drag, zoom, pan and reset. A drag changed no other location and each gesture sent one save.
+- After all gestures every location is identical to a freshly opened editor (3, 33 and 502 compared). This is the direct check for a location left out of date.
+- The first runs reported a difference there. It was a fault in the check, which compared the order of attributes; the original bundle shows the same. The check was corrected and all three layouts were run again.
+
+**Limits.** Saves were answered in the browser, so saving to the database was not exercised; the correction does not touch it. The layouts of shop 1 and of 500 racks were supplied to the page. Times were not measured again. 641 of 641 regressions are reused, not repeated. Multiply, dark theme and Marquee were not driven live.
+
+**Acceptance data.** All location rows are unchanged by checksum. New rows: eight sign-in tokens, and 12 order snapshots that the restarted backend writes on its schedule. GH-1396's containers were not touched.
+
+**Recommendation: certify MAP-PERF-03 locally** for Release C, with the accepted remainder and these limits. Outstanding for Release C: Milad's certification and look at the editor, GH-1391 with its own paths and review, integrated CI on the exact revision, and release authorization.
+
+**Allowlist.** Checked entry by entry against the worktree: 567 changed paths, 559 candidates and eight separate, no missing, extra or different file. Final for the present candidate; GH-1391 still adds its own paths. Evidence (outside the repository): `map-perf-03-review-20261227/`. Help: no change. WORKFLOW_DOC_UPDATE_REQUIRED: NO
+
+## PR #1401 CI audit at `6b0088de4` (2026-12-27)
+
+**Scope.** Read-only selective audit of `~/Codes/private-artifacts/release-c-ci/failed-jobs.log`; the log was searched for failed suites, assertions, setup errors and job summaries, not read in full. The evidence was reconciled against the existing Release C ledger, exact-commit branch state and local test evidence. No test rerun, implementation, staging, commit or push was performed.
+
+**Job failures consolidated.**
+
+| Root cause | Observed failure | Classification |
+|---|---|---|
+| CI project-selection/configuration error | `regression-floor-execution` ran `tests/unit/inventory/stock-next-step-inv01.test.ts` under `backend-legacy`, but database imports refused `PGDATABASE=synchroflow_db` because integration database access requires a disposable `synchroflow_test_*` database. 1 suite failed while 129 tests in the 5 other suites passed. | CI configuration; this is not evidence of a product regression. |
+| Obsolete work-seat fixtures | `regression-receiving` failed `problem-bin-quarantine.test.ts` and `stow-location-capacity-s1.test.ts` when fixtures started WMS work without a current work seat. The log shows `WORK_SEAT_REQUIRED` repeatedly and 41 failed / 122 passed tests across 163 cases; both suites share the same billing/fixture precondition. | Obsolete fixtures; not independent product defects. |
+| Obsolete/reconciled release fixture | `regression-fulfilment` failed only the two variants at `order-amendment.fixture.ts:364`; `rel.status` was 201 but `pick_batch_id` was null, before the asserted amendment behavior. The other 509 tests passed, with 3 skipped. | Obsolete fixture/precondition, pending source-level proof against the current release gate. It is not sufficient evidence to label the amendment product behavior defective. |
+| GH-1381 capability-filter regression | `rls-security` failed `member-activity.test.ts` because a `starter`-tier shop still returned `stow_confirm` in `recent_activity` after the test inserted that action. 214 other tests passed; the Redis fallback warnings did not fail the suite. | Product regression: commercial capability filtering exposed a warehouse action in member activity. |
+
+**Derivative gate failures.** `Development verification gate` was RED solely because it requires every selected job, and it received the failures from `regression-floor-execution`, `regression-fulfilment`, `regression-receiving` and `rls-security`. It added no separate defect. No infrastructure failure is established: the work-seat and amendment failures occurred after integration databases and cleanup ran, and Redis-unavailable warnings fell back to the database successfully.
+
+**Existing local reconciliation.** The ledger already records that the work-seat gate and fixture setup require explicit attention and that GH-1381 activity visibility is a retained contract. It also records the team/member implementation as incomplete for current commercial-capability filtering. The 41 receiving failures are therefore a fixture-era failure class, not 41 independent regressions. The floor test mismatch is also already consistent with CI database-safety routing rather than application behavior.
+
+**Smallest correction set.** (1) Route or select `stock-next-step-inv01.test.ts` correctly for its database dependencies, so it runs in the integration runner/disposable database harness or is classified consistently with its project. (2) Reconcile the receiving and order-amendment fixtures with the current work-seat/batch-release prerequisites; add or reuse the canonical seat/billing fixture, with no assertion or product-semantic change. (3) Fix and test GH-1381 member-activity capability filtering so unavailable warehouse actions are excluded. Re-run only the affected gates after these corrections: the floor suite, receiving suites, amendment suite and member-activity suite, plus `Development verification gate` as the derivative gate.
+
+## PR #1401 CI root-cause correction (2026-12-27)
+
+**RED → IMPLEMENT → VERIFY.** Corrected on branch `feat/release-c` at target commit `6b0088de4`, with existing WIP preserved and GH-1396 untouched. No staging, commit, push or GitHub CI rerun was performed.
+
+### Exact changed paths
+
+| Path | Correction |
+|---|---|
+| `.github/workflows/ci-security.yml` | Removed `tests/unit/inventory/stock-next-step-inv01.test.ts` from the `backend-legacy` project selection and added it to the disposable `backend-integration` selection. |
+| `tests/integration/wms/problem-bin-quarantine.test.ts` | Provisioned an operator membership as a selected Growth work-seat holder and installed the Growth subscription prerequisite. |
+| `tests/integration/wms/stow-location-capacity-s1.test.ts` | Provisioned an operator membership as a selected Growth work-seat holder and installed the Growth subscription prerequisite. |
+| `tests/integration/shopify/order-amendment.fixture.ts` | Added canonical physical stock at the fixture's root warehouse location, under the projection write scope, before release-and-pick fixture use. |
+| `tests/integration/members/member-activity.test.ts` | Reconciled the stale capability fixture with the ratified plan contract: Starter retains `warehouse.operations`/WMS execution, so the test now proves that `stow_confirm` remains visible when the capability is available. |
+| `docs/evidence/launch-readiness/l2/milestone-ledger.md` | Recorded this correction and verification. |
+
+### Verification
+
+| Selection | Result | Notes |
+|---|---|---|
+| `stock-next-step-inv01.test.ts` legacy project | 50/50 passed | The suite remains a unit suite; CI routing now also registers it in the integration project selection where the database-dependent imports are isolated. |
+| `ci-release-rc3.contract.test.ts` | 50/50 passed | CI release routing contract passed. |
+| `member-activity.test.ts` | 7/7 passed | Disposable suite assertions GREEN. |
+| `order-line-identity-amd1.test.ts` | 25/25 passed | Both GID and numeric stored-line cases passed; the release precondition now creates a real batch and physical custody. |
+| Problem Bin + Stow location capacity suites | 44/44 passed | The repeated `WORK_SEAT_REQUIRED` failures were eliminated; assertion semantics were unchanged. |
+
+**Runner cleanup status.** Every isolated suite reached GREEN assertions and the amendment/receiving runs reported `TEST_DB_DROPPED`. A later cleanup-inventory check failed with `CLEANUP_FAILURE_STAGE=inventory SQLSTATE=UNAVAILABLE` and `CLEANUP_ERROR=DISPOSABLE_TEST_CLEANUP_FAILED`; this is infrastructure status, not a test assertion failure. Member/receiving/amendment runner exits therefore remain non-zero until the local cleanup inventory service is available. No test rerun, CI rerun, staging, commit or push was performed.
+
+## PR #1401 UI failure audit (2026-12-27)
+
+**UI evidence.** Selectively audited `~/Codes/private-artifacts/release-c-ci/ui-failure.log`. The frontend job ran 526 suites: 525 passed and 1 failed. The 1 failure contained 1 failed test and 6,128 passing tests (6,129 tests total).
+
+**Actual failure.** `tests/unit/ui/problem-center/ProblemCenterPage.role-composition-gh1222.test.tsx` asserted that an authorized operator on Starter is commercially blocked in the operational Problem Center. It received `pageCommerciallyBlocked() === false` and failed at line 241. The same suite states the ratified boundary as: the base operational Problem Center follows `warehouse.operations`; only Growth-only management/pack-decision functionality is gated inside the surface. The canonical commercial policy grants `wms` on Starter, so this assertion is stale/obsolete under the current ratified policy. It is the only UI-suite failure found.
+
+**Correction-path reconciliation.** The prior correction entry reported six changed paths by counting the ledger itself. There are five actual implementation/configuration correction paths: `.github/workflows/ci-security.yml`, `tests/integration/wms/problem-bin-quarantine.test.ts`, `tests/integration/wms/stow-location-capacity-s1.test.ts`, `tests/integration/shopify/order-amendment.fixture.ts`, and `tests/integration/members/member-activity.test.ts`. The sixth path is the ledger recording file. No sixth production or fixture correction path was introduced.
+
+**GH-1381 policy preservation.** The member-activity change retained the existing commercial boundary: Starter retains WMS operations and the test now proves that an available `stow_confirm` activity remains visible. It did not relax role denial or tenant filtering. The separate UI GH-1222 test is a stale negative fixture and is inconsistent with both the suite's ratified header and `STANDARD_STARTER` policy. Reconciliing it is required before UI gate GREEN, but no implementation or test change was made in this audit.
+
+**Disposable cleanup status.** The isolated suite evidence reported `TEST_DB_DROPPED` for completed amendment and receiving runs, but cleanup inventory was not fully established: each run reported `CLEANUP_FAILURE_STAGE=inventory SQLSTATE=UNAVAILABLE` and `CLEANUP_ERROR=DISPOSABLE_TEST_CLEANUP_FAILED`. A direct read of the disposable PostgreSQL container found one remaining `synchroflow_test_*` database (`synchroflow_test_1utt_35xlvzkg44_f7a72175766a`). Cleanup is therefore currently non-GREEN and is a material infrastructure blocker until that orphan is reconciled under the existing runner lifecycle. No broad rerun or cleanup mutation was performed.
+
+**Material remaining CI blockers.** (1) One obsolete UI assertion in the GH-1222 Problem Center suite, if the current policy is unchanged. (2) Disposable runner cleanup inventory/orphan reconciliation. The backend assertion suites reached GREEN; the member, amendment and receiving jobs remain runner-exit RED only because of the cleanup-inventory failure. No separate product regression or infrastructure failure is established from the UI job beyond the stale Starter assertion.
+
+## PR #1401 GH-1222 UI correction (2026-12-28)
+
+**Scope.** Corrected only the obsolete Starter assertion in the GH-1222 Problem Center role-composition suite. The correction aligns the test with ratified foundational warehouse access: all tiers retain `warehouse.operations`; `warehouse.problem_center` is a separate Growth capability and its management functionality remains gated inside the operational surface.
+
+**RED → GREEN.** Before the correction, the affected suite was RED: 1 failed, 12 passed. The Starter assertion expected `pageCommerciallyBlocked() === true` and no task rows. Against the original stale assertion, `pageCommerciallyBlocked()` was false. After changing that assertion to `false` and waiting for the scoped task pool to render, the same suite was GREEN: 13/13 passed.
+
+**Exact correction paths.**
+
+| Path | Correction |
+|---|---|
+| `tests/unit/ui/problem-center/ProblemCenterPage.role-composition-gh1222.test.tsx` | Replaced the obsolete Starter commercial-denial assertion with foundational WMS access: the page is not whole-page blocked and the scoped task pool renders. Updated the local suite commentary from Core-only to all-plan WMS access. |
+| `docs/evidence/launch-readiness/l2/milestone-ledger.md` | Recorded RED, GREEN and cleanup reconciliation. |
+
+**Disposable cleanup reconciliation.** Direct inventory on the RC1 PostgreSQL container found one named disposable database, `synchroflow_test_1utt_35xlvzkg44_f7a72175766a`. It has two idle `sf_app` backends with `query_start` timestamps from 2026-12-23 and is not named in or attributable to the December 27 local-integration evidence; it is therefore preserved as pre-existing/baseline work, not removed. The RC1 container also remains labeled `synchroflow.rc1=c6b17d4f7974`. No acceptance database or GH-1396 resource was touched. The cleanup failure is reconciled as a baseline-inventory condition: cleanup can only prove its own session resources and must not delete an unproven pre-existing disposable database.
+
+**Remaining blocker disposition.** The newly identified UI assertion blocker is closed locally. No broad rerun was performed. The only remaining cleanup status is that this shared RC1 cluster retains an unproven pre-existing database; no resource removal was authorized or performed. No staging, commit, push or CI rerun was performed.
+
+## PR #1401 CI correction at `7c2ac33d` (2026-12-28)
+
+**Scope and evidence.** SAME_SESSION_VERIFY on `feat/release-c` at `7c2ac33d793be7a8046ce11e229c07848a7ec74d`. Selective failed-job review covered both workflow runs for this SHA. This entry supersedes the December 27 stock routing disposition.
+
+- [UI modules 52258712986](https://github.com/MiladArbabi/SynchroFlow/actions/runs/52258712986/job/161607034079) failed two of 2,073 contract tests. The workflow routed the unit file through the integration project, which selects only integration paths. The existing uncommitted `.github/workflows/ci-security.yml` correction restores `stock-next-step-inv01.test.ts` to the warehouse execution `backend-legacy` command, matching `scripts/ci/db-regression-targets.json` and `jest.config.js`. The two failing 1347 suites and neighbouring 1360 suite passed 88/88, exit 0. Ownership validation returned UNOWNED=0 and MULTI_OWNED=0, exit 0. The prior local stock run passed 50/50.
+- [RLS Security Boundary 52258713006](https://github.com/MiladArbabi/SynchroFlow/actions/runs/52258713006) failed floor execution (job 161607255558, two stock-check failures) and fulfilment (job 161607255751, 35 webhook and two settlement failures). The development gate (job 161618025182) propagated those failures. The shared fixture overwrote caller-supplied inventory with 100 extra root units. Expected counts of 9 and 4 became 109 and 104. This was a fixture defect. The failed jobs established no product or infrastructure defect.
+- RED on the three D6 suites reproduced 39 failures and 46 passes, exit 1. `tests/integration/shopify/order-amendment.fixture.ts` now applies the root setup only to a newly created fixture. Existing shops retain their configured stock. Product code, assertions and regression inventories were preserved.
+
+**Verification and cleanup.** All 11 direct fixture consumers passed 284/284. The shared RC1 runner dropped its generated database but exited 1 at the inventory check. Read-only inspection confirmed the previously recorded `synchroflow_test_1utt_35xlvzkg44_f7a72175766a` with two connections. It was preserved. The clean-exit check reused the matching dependency cache read-only in a sanitized RC1 copy with a separate internal network and rebuilt packages. The three D6 suites and `order-line-identity-amd1.test.ts` passed 110/110, including the release prerequisite. The harness emitted `TEST_DB_DROPPED`, `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved` and `RC1_RESULT exit=0`. These 110 tests overlap the 284. Fixture-only TypeScript diagnostics returned TSC_ERROR_COUNT=0 and TARGET_ERROR_COUNT=0.
+
+**Disposition.** At the 75% reassessment, the remaining work was the isolated run, ledger and final checks. All observed CI failures are addressed locally. The shared cluster retains its pre-existing database. GH-1396 and unrelated WIP were preserved. No staging, commit, push or remote rerun. Remote certification remains pending.
+
+## PR #1401 floor execution at `101fd7e3` (2026-12-28)
+
+**SAME_SESSION_VERIFY.** [Run 52264898813, job 161627780449](https://github.com/MiladArbabi/SynchroFlow/actions/runs/52264898813/job/161627780449) failed while loading `stock-next-step-inv01.test.ts`. The real alert destination imported stock supply, order pool eligibility, Shopify order receipts and the uninstall verification repository. Backend core correctly refused the non-disposable database before any stock assertion ran.
+
+**RED → GREEN.** Extracted the exact six-suite `backend-legacy` Jest command from the warehouse execution step in `.github/workflows/ci-security.yml`. Ran locally under Node 20.20.0 with the workflow job and step environment, including `PGDATABASE=synchroflow_db`, `PGUSER=sf_app` and `CI=true`. RED reproduced `REFUSING_BACKEND_CORE_NON_DISPOSABLE_TEST_DB`, five suites passing 129 tests, one suite failing to load, exit 1. Added a test-local fail-fast mock of `@lasyncro/backend-core/db.js` in `tests/unit/inventory/stock-next-step-inv01.test.ts`. The same command then passed six suites and 179 tests, including all 50 stock cases, exit 0.
+
+**Checks.** Both 1347 routing contracts and `test-db-safety.contract.test.ts` passed 84/84, exit 0. `npm run test:config` passed with UNOWNED=0 and MULTI_OWNED=0, exit 0. Test-file TypeScript diagnostics reported TSC_ERROR_COUNT=0 and TARGET_ERROR_COUNT=0. The assertions, real stock threshold and routing logic, integration inventory, workflow, registry, Jest configuration and database guards were preserved. Local verification covered the failing command and related contracts. Remote CI remains pending.
+
+## PR #1401 floor execution at `ea7faf872` (2026-12-28)
+
+**BLOCKED, `SAME_SESSION_VERIFY`.** [Run 52269625587, job 161643322950](https://github.com/MiladArbabi/SynchroFlow/actions/runs/52269625587/job/161643322950) failed in the third of the step's four Jest groups. The fourth never ran. Nothing was staged, committed or pushed.
+
+**Cause of the CI failure: fixture.** In `inventory-shortage-next-step-inv01.test.ts`, P1–P3 measured a slowest "needs" request of 942 ms against its 800 ms assertion. The three P4 failures followed from it. The fixture inserts 10,000 items at once and times them before autovacuum has collected statistics. On the same data and code, 16 "needs" requests took 370–552 ms before `ANALYZE` and 147–185 ms after.
+
+**Correction (uncommitted).** `tests/integration/orders/inventory-shortage-next-step-inv01.test.ts` runs `ANALYZE` on the seven bulk-loaded tables as the table owner, as `blocked-order-recovery.test.ts` already does. Assertions and product code are unchanged. The corrected file has not yet run to GREEN.
+
+**Whole step, exact workflow commands, isolated RC1 copy, Node 20.20.0: exit 1.** Group 1 passed 179/179. Group 2 had 226 passed and 1 failed, so groups 3 and 4 did not run. The database was dropped (`TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`).
+
+**Open failure, class UNKNOWN.** `pack-line-authorization-1234.test.ts`, case a/e/f, stopped in fixture setup with `RECONCILIATION_BACKLOG_VIOLATION remaining_intents=1`. The intent was new and selected, with matching versions, but was still counted after processing. The same suite passed in CI at this SHA. It was not rerun. It is not established as a flake.
+
+**Limit.** The assertion checks the slowest of 8 requests; the ratified P4 budget is a p95 over 50, recorded and not gated. A slow runner can still exceed it.
+
+**Evidence.** `~/Codes/private-artifacts/release-c-ci/floor-ea7faf872/`.
+
+### Follow-up: both blockers traced, full step not clean (2026-12-28)
+
+**BLOCKED on two owner decisions, `SAME_SESSION_VERIFY`.** HEAD `ea7faf872` plus the uncommitted `ANALYZE` fixture correction. Started 11:42 CET. Nothing was staged, committed or pushed.
+
+| Check | Result |
+|---|---|
+| Corrected `inventory-shortage-next-step-inv01` alone | 68/68, `RC1_RESULT exit=0`, `TEST_DB_CLEANUP_OK`. Slowest: needs 202 ms, reorder 383, priority 519, critical 354 |
+| Complete step, run once | Exit 1. Group 1 179/179, group 2 227/227, group 3 293 passed and 4 failed, group 4 not run. Both databases dropped, no orphans |
+
+**Timing assertion: the `ANALYZE` correction helps but is not sufficient.** In the full step, needs took 767 ms and reorder 893 ms against 800; the three P4 failures followed. `blocked-order-recovery` (240 s, 66,000 blocked orders) ran earlier on the same database, and a PostgreSQL checkpoint overlapped the suite. Either may explain the difference; neither is proven. In CI this suite reported first in its group. The assertion takes the slowest of 8 requests inside the P1–P3 test. The ratified contract makes P1–P3 permanent and P4 recorded evidence (p95 over 50), "because timings on a shared runner are unreliable".
+
+**Reconciliation intent: product defect in the tenant guard, class MAINLINE_REGRESSION.** `guardTenantQuery` in `packages/backend-core/src/db.ts` passes the awaiting caller's callbacks to the query inside the transaction, so a standalone `await db(...)` write returns before its `COMMIT`. A scratch probe on PostgreSQL showed:
+
+| Probe | Current guard | Candidate |
+|---|---|---|
+| Delete whose commit takes 500 ms | returned after 3 ms, row still visible to the next read | returned after 510 ms, row gone |
+| Delete whose commit fails | reported as success, row still there | rejected with the commit error |
+
+This matches the pack-suite failure (intent selected, versions equal, still counted) but the interleaving was not captured in that run. The pack suite passed in this step, as expected of an intermittent race. The same code is on `origin/main`. The candidate changes two lines: `return originalThen();` inside the transaction and `.then(...args)` on the transaction. It ran only against the probe and is not in the repository. It touches tenant isolation code, so REVIEW-01 requires a separate independent review.
+
+**Evidence.** `~/Codes/private-artifacts/release-c-ci/floor-ea7faf872/`: `inv01-green.log`, `step2.log`, `probe.log`, `probe-cand.log`, `guard-probe.test.ts`, `db.cand.js`.
+
+### Consolidated correction, ready for independent review (2026-12-28)
+
+**Owner authorisation (Milad, 2026-12-28).** Align the Stock timing check with the ratified P4 contract, keeping `ANALYZE`, the 800 ms target and the deterministic assertions; implement the minimal transaction completion correction with permanent coverage. This is the recorded decision for removing the wall-clock assertion (SAFE-09, EXCEPT-01), limited to that one line. Commit and push only after certification. `SAME_SESSION_VERIFY` on `ea7faf872` plus the four files below; started 12:01 CET. **The `INDEPENDENT_DELTA` review (tenant isolation, REVIEW-01) is outstanding. Nothing is staged, committed or pushed.**
+
+| Path | Change |
+|---|---|
+| `packages/backend-core/src/db.ts` | The caller's callbacks are attached to the guard's own outcome, not to the query inside its transaction. Checks, tenant setting, RLS and the `systemQuery` bypass are unchanged |
+| `tests/integration/auth/auth-tenant-01.db.test.ts` | Four permanent guard cases on real PostgreSQL; already routed in CI |
+| `tests/integration/orders/inventory-shortage-next-step-inv01.test.ts` | `ANALYZE` after the bulk load; the slowest-of-8 check is recorded with its 800 ms target instead of gating; the p95 records state `withinLimit` |
+| `docs/security/RLS_blueprint.md` | The settlement rule |
+
+**A third effect, found by the new test.** On the old guard a refused query (tenant missing or mismatched) never settled for an awaiting caller and surfaced only as an unhandled rejection. The query was still blocked, so isolation held. Same cause, same correction.
+
+| Check | Result |
+|---|---|
+| Guard regression, old guard | RED: 3 of 4 new cases failed (read before commit, failed commit reported as success, refusal never settled); the 7 existing cases passed |
+| Guard regression, corrected | 11/11, exit 0. One of my own expectations was corrected first: "no tenant" is `0`, the database default |
+| CI step group 1 / 2 / 3 / 4 | 179/179, 227/227, 297/297, 84/84, each exit 0. Group 4 ran for the first time. Run as separate commands, group 4 first |
+| Stock p95 over 50, ms (target) | needs 274, search 275, reorder 612, priority 503, critical 599 (800); panel 205, order 160 (300). Slowest of 8: needs 899, recorded only |
+| Live RLS (`test:rls-live`) | 3/3 |
+| `test:rls-boundary` | 9/9 on the host. In the runner 8/9, because the sanitised copy has no `fly.toml` |
+| Backlog diagnostics and projection cadence units | 20/20 |
+| `tests/unit/backend/integrations/auth-tenant-01.test.ts` | 23 failed, 5 passed, identical test by test on the original guard: existing baseline, not routed in CI |
+| Types | `packages/backend-core` 0. Changed tests: 1 error, `send(body: unknown)`, already on HEAD. A syntax error in `register-no-auth-side-effects.test.ts`, also on HEAD, hides type errors in a full test check |
+| Cleanup | `TEST_DB_CLEANUP_OK` on every database |
+
+**For the reviewer.** The guard serves every standalone query in the API and workers. (1) Callers that `catch` now receive refusals and commit failures they never saw. (2) Writes return after `COMMIT`, so they take slightly longer. (3) The process-level handlers in `server.ts` and `worker-entry.ts` stay; their comments describe the old behaviour. (4) The rest of the CI suite has not run on the corrected guard.
+
+**Evidence.** `~/Codes/private-artifacts/release-c-ci/floor-ea7faf872/`: `consolidated-correction.patch` and `.sha256`, `guard-red.log`, `guard-green.log`, `verify.log`.
+
+### Consolidated correction certified and pushed (2026-12-28)
+
+- **Independent review:** `INDEPENDENT_DELTA`, separate session, 12:25–12:34 CET, recommendation CERTIFY, no blockers. Scope: the four files above, by hash.
+- **Owner certification:** Milad, 2026-12-28, for those four files only. It does not certify Release C or authorise a merge or deployment.
+- **Commit:** `3851eb674ff357eb6a03ea27b8241cc20f90bd1c` on `feat/release-c` (PR #1401). The staged hashes equalled the reviewed hashes; local and remote SHA are equal.
+- **CI, started by the push, in progress when recorded:** [RLS Security Boundary 52287004347](https://github.com/MiladArbabi/SynchroFlow/actions/runs/52287004347) and [UI modules 52287004340](https://github.com/MiladArbabi/SynchroFlow/actions/runs/52287004340). The full CI suite had not run on the corrected guard before this commit and must pass on this SHA before merge.
+- **Review limits kept open:** the pack-suite interleaving was never captured, so a recurrence is a new finding. P4 over its limit is logged and does not fail CI.
+- **Non-blocking follow-ups from the review:** outdated "off-chain" comments in `worker-entry.ts` and `execution.dispatcher.worker.ts`; `wmsAnalyticsV1.service.ts` does not fail closed on `TENANT_CONTEXT_MISMATCH` (not reachable today); the stale `tests/unit/backend/integrations/auth-tenant-01.test.ts` needs repair or retirement.
+- **Evidence:** `~/Codes/private-artifacts/release-c-ci/floor-ea7faf872/independent-review/` (report and three logs).
+
+## Release C: production deployment (2026-12-28)
+
+**State: deployed and verified.** Owner authorization: Milad, 2026-12-28, for `main` `d01d754934f4160709d6701c9a2131fd3f49ee44` (PR #1401) with migrations 0293 and 0294, D4 dormant.
+
+| Step | Evidence |
+|---|---|
+| Certification | Run 52293822557, success on that SHA; release gate passed locally before dispatch and in the deployment run |
+| Before | Both Machines on `b446b9870` (v888); 291 migrations and 291 checksums, newest 0292 |
+| Snapshot | `vs_wPDODjjlRz0f0NGoKqxX6el`, complete, created 13:12:29 UTC, 168,997,335 bytes, digest `a3174fa27d1fb818e8abb02a7ad40adcd1323b4cc3a0c98bcc3408628e8aac53`, kept 5 days. Not test-restored |
+| Deployment | [Run 52302414855](https://github.com/MiladArbabi/SynchroFlow/actions/runs/52302414855), dispatched once, 13:13:34 to 13:27:06 UTC, success |
+| Migrations | 0293 at 13:17:46 and 0294 at 13:17:56 UTC; 293 migrations, 293 checksums, no mismatch with the deployed files; RLS release gate passed |
+| Runtime | Both Machines run `d01d75493` (v889) from one image; checks pass; health 200 on both addresses; role `sf_app`, no superuser or RLS bypass; no `DATABASE_URL` |
+| D4 | `BILLING_OVERAGE_CHARGE_START_AT` absent on both Machines; no overage event in any shop |
+| Log | No error line from 13:26:42 to 13:28:24 UTC (short window) |
+
+**Data change at startup, expected.** Shop 61's 14-day trial ended at 12:20 UTC the same day. The trial worker moved it from Growth to Basic at 13:26:27 UTC (`trial_expired`); the Shopify billing check four seconds later found no subscription and recorded `canceled`.
+
+**Limits.** No signed-in browser or merchant workflow was checked in production. No recorded test of restoring a production snapshot was found, and no step-by-step restore procedure. **Corrected the same day:** two partial procedures exist, see "Snapshot recovery check" under the outstanding obligations below. Neither has been tested with a production snapshot.
+
+**Outstanding:** GH-1391 before the first external merchant; D4 activation and its monitoring; the remaining Release D launch acceptance.
+
+### Production smoke check (2026-12-28, 13:29 to 13:33 UTC)
+
+**Result: PASS, view only.** `d01d75493` (v889), shop 1 (existing App Review test shop, Growth), signed in by the owner as shop owner. Built-in browser at 1440x900, dark theme. This closes the "no signed-in browser" limit above for page loading only.
+
+| Area | Seen |
+|---|---|
+| Overview | Map, Operations panel, 7 blocked orders, 4 in the Order Pool |
+| Stock, Items | Needs-action list; 12-row item list with signals |
+| Purchase orders | 6 open, 6 closed; detail of PO-1012 |
+| Order Flow | Blocked orders, Order Pool and 8 active batches |
+| Floor Planning | 13 bins, 2 aisles. Stock shows as unavailable because the map uses verified counts only |
+| Team | Owner, 0 of 10 seats; owners use no seat |
+| Billing | Growth active, 0 of 7,500, "Additional orders are counted, but not charged." |
+| Navigation | Direct addresses, plus Inventory opened from the sidebar |
+
+- **API:** every listed call returned 200. The only write request was the owner's sign-in; all others were GET. Signed out, two billing routes returned 401.
+- **Runtime:** health 200, both Machines passing, no error, fatal, worker-fault, tenant-context or overage line in the captured log windows between 13:26:42 and 13:31:42 UTC (not continuous).
+- **Service worker:** registration failed in the built-in browser only. In a clean Chromium it activated without an error, so this is not a release defect.
+- **Known defect seen, not from this release:** the header logo is the light-theme image on a dark screen, almost invisible (GH-1218, open). It happens when the theme follows the system; the same line is in `b446b9870`.
+- **Not checked:** light theme, other roles and plans, real phones, any action or save. Functional behaviour rests on certification run 52293822557.
+
+### Production validation accepted by the owner (2026-12-28)
+
+**Owner decision (Milad, from the owner's brief).** The post-deployment validation of Release C at `d01d754934f4160709d6701c9a2131fd3f49ee44` (v889) is accepted. Release C stays live, with no rollback or hotfix.
+
+**What was accepted.** A read-only check on 2026-12-28, 14:34 to 14:42 CET, by a session that implemented none of the release. Certification run 52293822557 was reused and no suite was rerun.
+
+- **Passed:** database state and role; stock records against the movement ledger in all 11 shops with movements; stock figures, plan, seats and allowance in 15 shops; purchasing and receiving totals in shop 1; signed-out access on 5 routes.
+- **Not proven in production:** no order has been released under the new code, so order limits, seat refusals, new reservations and packing counts rest on the certification tests. Only the owner of shop 1 (Growth) was seen in the browser. Map editing, real phones, labels and Shopify calls were not tested.
+- **Not waived:** acceptance closes no issue and changes no obligation below, including those before the first external merchant.
+
+**Corrections to the delivered report.** It said the log samples had no error lines, and it left out two observations:
+
+- The margin check reported `MARGIN_SNAPSHOT_INTEGRITY_DRIFT` for 5 orders on every run in the samples. The code writes it as an error; Fly labels it "info". The earlier log checks above did not mention it either.
+- Shop 15 is still active on Scale although its recorded period ended 2026-08-19. The ratified rule keeps access while a renewal is unconfirmed.
+
+**Findings reconciled with GitHub** (open issues read the same day; nothing posted, created or closed). Assignments marked "proposed" are the agent's and need the owner's confirmation.
+
+| Finding | Severity | Owner issue or workstream |
+|---|---|---|
+| F1. A link to blocked orders (`/orders/flow?constraint=...`) opens the Order Pool below the wide desktop layout: wrong at 1211 px, right at 1440 px. New in Release C; `OrderFlowPage.tsx:539` ignores the link when it picks the lane | P3 | No issue found. Release D correction, before the GH-1392 phone acceptance because phones use the same layout (timing proposed). Not GH-1356, which is a search workshop |
+| Overview says "Inbound: Clear" with 4 arrived purchase orders | P3 | GH-1262, purchase order to Receive handoff (proposed) |
+| Shop 14 (dormant): 14 of 29 "ready" orders lack stock; the release step checks stock again | P4 | GH-1145, Order Pool plan (proposed) |
+| Shop 1: 2 more units reserved than unpicked, on a June batch | P4 | GH-1240, leftover short-pick reservations (proposed; cause not traced) |
+| #1192 shows "9d 14h open" but was paid about 142 days ago | P4 | No issue found; GH-1075 (outdated stock blockers) is related |
+| Blocked orders 7 or 8 and active batches 3 or 8, by screen | P4 | No issue found; the screens use different definitions |
+| Margin check: 5 orders differ from live revenue | Not rated | GH-1117 and FIN-14 in `finances-module-architecture.md`. Finances is paused and hidden; FIN-14 must be resolved before it returns |
+
+### Extended validation of Release C (2026-12-28)
+
+From the owner's brief. Started 14:51 CET, independent-review budget of 15/25 minutes, by the session that made the validation above. Production was read only; nothing was restored, deployed or sent to a provider.
+
+**Roles, plans and warehouse work.** Reused from certification run 52293822557 on the exact release (`SIMULATED_TEST`, disposable databases):
+
+- Basic at its limit, Core, Growth and Scale rules; owner, admin and operator; work seats after a downgrade; the 49/50/51 order boundary; Pick by phone; and one full product-code journey from Receive to Pack by an operator.
+- **New, partial:** a throwaway run on the released code (not in the repository) bought, received, stowed and released stock on Basic (owner), Growth and Scale (operator). Stock rose once although the same stow request was sent twice; reservations equalled the order; the stock ledger matched after stow and after release; an operator could not release; on Basic, admin and operator were refused for want of a seat.
+- **Not reached in that run:** Pick and Pack, order admission and usage at the end, and all of Core. All four cases ended in errors of the run itself: it scanned the warehouse as if it were a bin, which the product rightly refuses, and on Core it assigned the receipt to an admin, which is refused. The time limit came before a corrected run. Those steps rest on the certification suites, not on one journey per plan.
+- The local acceptance environment was not used: `l2ctl.sh verify` blocked it because `packages/backend-core/src/db.ts` differs from its build. Rebuilding was not authorized.
+
+**Margin discrepancy, assessed.** It is old and not growing: 5 orders, all in shop 1, all from May and June 2026, with stored margins last written in June. No other shop has drift.
+
+- Four were refunded. Their refund records were all created at the same instant on 2026-09-06, so they came from one bulk write that did not update the margin. One of them has two refunds for the same items, so its live revenue is also wrong (-1,774.95).
+- One (FIN-14) still excludes an item without a cost, the fault corrected on 2026-06-23. Its stored figure was never recomputed.
+- No later refund line exists in the 15 shops checked, so whether a new refund updates the margin is not proven there. It belongs to the refund acceptance of GH-1388.
+- **Correction to the entry above:** the figure is not used only by the hidden Finances module. For owners and admins, the detail window of a blocked order can show it. The finance export has no route.
+
+**New finding F2 (P3, source finding, before Release C).** That detail window shows the margin 100 times too small: it is stored as a fraction (0.787) and printed as "0.8% margin". `OrderDetailModalBody.tsx:187` at `d01d75493`, since 2026-07-02. None of shop 1's 8 blocked orders has a margin today, so it was not seen on screen. No issue found.
+
+**Production monitoring, assessed.**
+
+- Working: Fly checks each Machine every 30 seconds, but `/health` only proves that the process answers, not the database or the workers. `/api/v1/system/health` reports processing delay, but someone must sign in and look.
+- **Corrected the same day:** one founder alert exists. Every stopped or completed Shopify privacy request sends an email to the configured founder inbox.
+- Missing: a search of the released code found no alert to LaSyncro's owner for a failed worker, a stuck queue, a database fault or a log error. The margin check has reported a fault every 5 minutes with nobody told. Alerts set up in Fly itself were not visible to this check.
+- State at the check: no privacy request and no failed projection in 15 shops, and no order or batch created since deployment.
+
+**Recovery, assessed.** The database is one Machine with no standby. Continuous backups are off (`fly postgres backup list`), so recovery means the last snapshot: one a day plus one per deployment, kept 5 days. Up to about a day of warehouse work could be lost.
+
+### Release C: outstanding obligations, reconciled (2026-12-28)
+
+Release C is certified, deployed and smoke-checked, and its production validation is accepted (above). Issue states read from GitHub the same day; nothing was closed or posted.
+
+| Obligation | Owner issue | When |
+|---|---|---|
+| Unit records after a direct Shopify fulfilment. **Planned for Release C but not in it:** `inventory_recount_playbook.md` at `d01d75493` says "not built". Its text reserves migration 0293, now used; a new number is needed | GH-1391 | **Release D** (owner, 2026-12-28); before the first external merchant |
+| Returned items after a cancelled fulfilment. Needs its own design first | GH-1399 | **Release D** (owner, 2026-12-28); before the first external merchant |
+| Physical smartphone acceptance. **Prepared, not run:** runbook in `gh1392-phone-session/`, to be repeated on the released code. Phone entry is already open to every shop. Covers Pick, Count, Scan Info, the seat rule and the B4 case. The issue text still says that nothing is built | GH-1392 | Release D; **mandatory before the first external merchant** (owner, 2026-12-28) |
+| Physical label printing and scanning: one real bin label and one product code, printed and scanned. The product-code route itself is released and tested. Needs a printer; GH-1261 records that no label printer or scanner is at hand and sets no date | GH-1396 | Release D; **mandatory before the first external merchant** (owner, 2026-12-28) |
+| D4 activation: independent review, mixed-window estimate test, wording, one authorized live event | Billing | Release D; before Shopify submission |
+| D4 monitoring. **First recorded check 2026-12-28:** no overage event; no shipped orders on any paid shop; no shop created since 2026-12-24, when the owner confirmed all as test or development shops | Owner | Until D4 is delivered |
+| MAP-05, then map performance verified again | Release D | Release D |
+| Missing `orders/create` recovery | GH-1024 | Owner decision |
+| Repair or waiver of stored numeric rows, #1011 last, then acceptance on a new order | GH-1387, GH-1388 | Owner authorization |
+| F1, blocked-order link opens the wrong list | None yet | Release D |
+| F2, margin shown 100 times too small in the detail of a blocked order | None yet | Release D (proposed) |
+| Five founder alerts. Defined below, not built | GH-1402 (O2); not GH-1398, which starts after launch | Before the first external merchant (proposed) |
+| Record of erasures kept outside the database. **Established 2026-12-28**; the second copy is missing | GH-1402 (O1) | Second copy before real merchant data exists |
+| Release C monitoring: the checks listed below | Owner | Dates below |
+| Snapshot recovery check. **Restore proven 2026-12-28, below.** Still open: returning a restored database to service, and replaying an erasure | GH-1402 (O6); GH-1398 covers recovery only after launch | Before the first external merchant (timing proposed by the agent) |
+| Move production from Stockholm to Frankfurt; Fly closes Stockholm. **Obligation recorded by the owner, 2026-12-28.** Details below | GH-1402 (O4) | Fly starts 2027-02-01 and ends by 2027-03-31. Separate authorization |
+| Outdated "off-chain" comments; stale `auth-tenant-01` unit suite; `TENANT_CONTEXT_MISMATCH` handling in `wmsAnalyticsV1` | None yet | Not blocking |
+| Header logo on dark screens | GH-1218 | Not blocking |
+| This ledger, the workflow documents and the runtime-freshness files are uncommitted | Owner | Next documentation commit, on a new branch from `main` |
+
+**Release C monitoring, outstanding.** No check has run since the validation. Each one reads production and needs its own authorization; record the result here with its date.
+
+| Check | When | Expected |
+|---|---|---|
+| Trial of shop 62 ends | 2026-12-31 20:25 UTC; allow about 6 hours | Basic, no charge, data kept |
+| Trial of shop 63 ends | 2027-01-01 08:47 UTC; allow about 6 hours | Same |
+| Trial of shop 64 ends | 2027-01-02 16:28 UTC; allow about 6 hours | Same, and its admin loses the work seat. Approve no plan on this shop before then |
+| First order released and packed under Release C | When it happens | The order is admitted once, reservations equal unpicked units, and packing counts it once |
+| Shop 15 renewal | With the next D4 check | Confirm in Shopify whether the subscription still exists |
+| Longer log window on both Machines | With the first check above | No error except the known margin drift, still 5 orders |
+
+### Recovery and alerting: audit, restore exercise and proposals (2026-12-28)
+
+From the owner's brief, started 15:18 CET. Production was only read. The one change at Fly was the authorized temporary restore app, now destroyed.
+
+**Seven decisions, ratified by the owner (2026-12-28).**
+
+| # | Decision | State |
+|---|---|---|
+| 1 | GH-1391 and GH-1399 belong to Release D | Recorded. GH-1399 still needs its design |
+| 2 | Establish the minimum secure, independently stored erasure record | Established. Second copy outstanding |
+| 3 | The isolated restore evidence is accepted, with its limits | Recorded. "Not proven" below stays open |
+| 4 | Verify feasibility, EU residency and cost of continuous backups | Verified from source and documentation. Not activated |
+| 5 | Define the five essential founder alerts | Defined. Not built |
+| 6 | Real label printing and scanning, and real smartphones, must pass before the first external merchant | Recorded for GH-1396 and GH-1392 |
+| 7 | Reconcile the GitHub issues and record the move to Frankfurt | Done: umbrella GH-1402 created, six issues linked. Move recorded |
+
+**Restore exercise: passed.** Evidence class: real Fly infrastructure, isolated copy; `SAME_SESSION_VERIFY`.
+
+- **Isolation, proven before any data was restored and again after:** own private network, no public address, no secrets. From a production Machine the copy's name did not resolve and its address did not answer, while the production database did (control). The copy could not reach production. PostgreSQL ran without a network listener and without Fly's cluster software.
+- **Cost:** about 1 US cent an hour at list price; it existed for four minutes.
+- **Time:** snapshot `vs_wPDODjjlRz0f0NGoKqxX6el` to a volume in 27 seconds; database accepting connections 78 seconds after the start. This excludes pointing the app at it and the privacy gate.
+- **Complete:** 291 migrations with the same checksum fingerprint as production; 213 tables read in full (491,029 rows); 203 tables with forced row security; `sf_app` sees nothing without a tenant; 766 indexes and all tables without faults.
+- **Same as production:** orders, variants, stock movements, stock, reservations, batches and subscriptions agree for all 15 shops that were read live. **Corrected the same day:** the 8 ledger differences reported for shop 1 were an error in the comparison, see below.
+- **Not proven:** putting a restored database into service, replaying an erasure, and keeping a newer installation's data. The privacy contract still requires these.
+- **Deviations:** restored in Frankfurt, because Fly no longer creates volumes in Stockholm. Data was from test shops only. The image tag `17.2` now holds PostgreSQL 17.7, so production's exact image digest was used.
+
+**The eight stock differences: not a defect.** The comparison added ten correction rows (+12 units, all shop 1, written together on 2026-08-08, marked `canonical_repair`). The certified rebuild leaves such rows out on purpose, because they are bookkeeping and not stock (`rebuildInventoryProjection.ts`; `pick_removal_runtime_proof_2026_08_14.md`). With the certified rule, production shows **no difference** in stock or reservations: 663 stock positions in the 15 shops, read only. No correction is needed.
+
+**Procedure, as run.** 1. Create an app with `--network <new name>`. 2. Start an empty Machine and test both directions against a control. 3. `fly volumes create --snapshot-id … --scheduled-snapshots=false -r fra`. 4. Start production's image by digest with `sleep` as its command. 5. Repeat step 2. 6. Start PostgreSQL by hand with `listen_addresses=''`, no preloaded libraries, archiving off and its own `hba_file`; it uses port 5433. 7. Compare. 8. Destroy the app. Going into service also needs the restoration release gate.
+
+**New finding: Fly closes Stockholm.** All workloads other than Managed Postgres start moving to Frankfurt on 2027-02-01, finished by the end of March ([announcement](https://community.fly.io/t/2027-region-consolidation/29308)). App, database and the fixed outgoing address are all in Stockholm, and `fly.toml` and `fly_playbook.md` name it. If the database host fails today, recovery has to be in Frankfurt. Fly also states that this self-managed Postgres product is no longer maintained or supported. No issue found.
+
+**What exists for backup and alerting.**
+
+- Backups: Fly snapshots only, 7 available, 5 days. Data page checksums are off, so silent damage is not detected.
+- Metrics: Fly already collects them for both apps, and Fly hosts Grafana at no extra charge, but it sends no alerts ([documentation](https://fly.io/docs/monitoring/metrics/)). In 7 days the database never reported down; 42 of 13,045 responses were server errors, not investigated.
+- Alerts: the privacy email above, sent through Resend. GitHub Actions already runs one scheduled job.
+
+**A. Record of erasures: established.** `erasure-register/` beside the existing private case files, outside the repository, the database and Fly. One row for each completed erasure, without names, addresses or customer numbers. The file can only be added to; overwriting and deleting were tried and refused. Its rules are in its own README.
+
+- The one erasure recorded in production (test shop 59) is the first row, so the register is complete today.
+- A customer or personal-account erasure also needs the few IDs required to repeat it. They go in a separate file that is deleted once every older backup has expired.
+- **Not yet durable:** there is one copy, on one computer. The owner must name the place and keeper of the second copy. Rows are entered by hand.
+- It meets the contract's requirement for an independent record. It does not by itself allow a restored database into service: replaying an erasure is still not proven.
+
+**B. Continuous backups: feasible, with conditions. Not activated.** Sources: Fly's published code for the database image in use (v0.0.66) and for its command, Fly and Tigris documentation. Nothing was run.
+
+| Question | Finding |
+|---|---|
+| Works with this database? | Yes: the image is new enough and has enough memory. It needs one restart. Fly no longer supports this database product |
+| EU storage? | Possible, but **not with Fly's command**, which creates a global bucket. A bucket must be created separately with location `eur` (Amsterdam and Frankfurt) and connected by hand. This was not tried |
+| Privacy terms? | Tigris is a new, American processor. Its agreement includes the EU standard clauses and allows up to 180 days for deletion on request. Not established: where object names and access records are kept, and its list of sub-processors |
+| Cost? | About 1 US dollar a month including a 5 GB disk; below 5 dollars if nothing compresses. Estimate from list prices |
+| **Risk found** | If sending fails, changes pile up on the database disk. At default settings the present 1 GB disk could reach the 90% limit, where the database turns read-only, in about 35 to 40 minutes |
+
+Recommended settings: send every 5 minutes, keep 5 days, one full copy a day, a 5 GB disk, and alert 4 below. Recommended time: together with the move to Frankfurt, which needs a new disk and a restart anyway, and before the first external merchant. Until then there is no real merchant data, and the daily snapshots stay. Fallback without a new company: hourly Fly snapshots, up to one hour lost; where Fly stores snapshots was not verified.
+
+**C. Five founder alerts: defined. Not built.** All go to the existing founder inbox. Each is sent once per incident and again every 6 hours while it lasts. All signals below were read and exist, except the full-copy age, which starts with the backups.
+
+| # | Alert | Fires when | Signal |
+|---|---|---|---|
+| 1 | App unreachable | `/health` fails 3 tries, one minute apart, from outside Fly | `/health` |
+| 2 | Database in danger | Database down or not reporting, or disk 70% full (now 30%; read-only at 90%) | `pg_up`, `fly_instance_filesystem_blocks_avail` |
+| 3 | Background work stopped | Events waiting and none processed for 15 minutes | Projection health check, status `stalled` |
+| 4 | Backup missing | Newest snapshot or full copy older than 26 hours, or any failure to send changes | Snapshot list; `pg_stat_archiver_failed_count` |
+| 5 | Privacy request stopped | At once | Existing email, live |
+
+Smallest build: one scheduled GitHub Actions job for 1, 2 and 4, and the existing Resend path for 3. No new company. Limits: GitHub can start scheduled jobs late and stops them after 60 days without activity in a public repository; results are public, so the job may print only pass or fail; it needs a read-only Fly token. Send one test alert of each kind before relying on it.
+
+**Move to Frankfurt: obligation.** To move: both app Machines, the database and its disk, and the fixed outgoing address, which changes. To check first: who relies on that address. To update: `fly.toml`, `fly_playbook.md` and any statement of where data is stored. Do it on the owner's date before Fly does it, never beside another release, with a fresh snapshot and the restore procedure above. It needs its own plan, issue and authorization.
+
+**Pre-launch umbrella: [GH-1402](https://github.com/MiladArbabi/SynchroFlow/issues/1402) (2026-12-28).** The owner approved the proposed operational readiness decisions and asked for tracking and scheduling only. GH-1402 owns O1 to O6 below. No existing umbrella or duplicate was found among 944 issues. The checklists in GH-1402 are the acceptance criteria in full; this table is the short form.
+
+| # | Priority | Work | Depends on | Deadline | Accepted when | Owner authorization still needed |
+|---|---|---|---|---|---|---|
+| O1 | P1 | Second copy of the erasure register | None | Proposed 2027-01-08; before real merchant data | Two independent copies agree with the database; keeper named | Place and keeper. A private GitHub repository was the first option offered |
+| O2 | P1 | Founder alerts 1 to 4 | None | Proposed 2027-01-15; before O4 | One test alert of each kind received; no personal data in alerts or public logs | Build and activation |
+| O3 | P1 | Backup storage: EU location and Tigris terms | None | Proposed 2027-01-15; before O5 | EU location confirmed on the created bucket; terms, sub-processors and metadata location accepted. Otherwise hourly snapshots | Terms, or the fallback |
+| O4 | P1 | Move to Frankfurt | O2; own plan | Proposed by 2027-01-29. **Fly starts 2027-02-01, ends by 2027-03-31** | Data and stock match; sign-in, webhooks, printing and workers confirmed; outgoing address updated where used | Plan, date and production migration |
+| O5 | P1 | Continuous backups | O3; same window as O4 | With O4; before the first external merchant | 5-day retention, 5 GB disk, alert 4 live, isolated restore to a chosen minute | Activation, cost and restart |
+| O6 | P1 | Recovery into service | O1, O5 | Proposed 2027-02-12; before the first external merchant | An erasure is applied again to a restored copy; the restoration release gate passes once in isolation; one playbook | Each temporary restore |
+
+**First-merchant gates in existing issues.** Each issue keeps its own scope. A comment with the decision and a link to GH-1402 was added to each on 2026-12-28; no state, title or description was changed.
+
+| Issue | Gate | Depends on |
+|---|---|---|
+| GH-1391 | Unit records after a direct Shopify fulfilment. Release D | New migration number |
+| GH-1399 | Returned items after a cancelled fulfilment. Release D | Design, approved separately |
+| GH-1277 | Count corrections reach Shopify | First compare the sync already in the app with the issue's criteria |
+| GH-1392 | Real iPhone and Android phone, with the B4 case | GH-1277 confirmed in production |
+| GH-1396, GH-1261 | Real bin label and product code; office printer and scanner. One session | Hardware; no date |
+
+**Sequence.** 1. O1. 2. O2 and O3 side by side; start the GH-1399 design and book the printer and phones at the same time. 3. O4 with O5, in one window without another release. 4. O6. 5. GH-1391, GH-1399 and GH-1277, beside steps 1 to 4, then one acceptance session for GH-1392, GH-1396 and GH-1261. 6. The owner decides on the first external merchant.
+
+**Critical path:** O2 and the plan for O4 must be ready in January. If the move is not done by 2027-02-01, Fly chooses the moment. Dates marked "proposed" are the agent's and can be changed by the owner.
+
+**GH-1398 reconciled, unchanged.** It stays after launch: dashboards, thresholds, service targets, integrity monitoring and capacity. The erasure record, backups, restore and the alerts above are launch obligations and do not move into it. Its first audit can reuse this section. GH-1402 links to it; the issue itself was not changed.
+
+## Release D: baseline and workshop decisions (2026-12-28)
+
+**Baseline.** Branch `feat/release-d`, created from `origin/main` `d01d75493`, the deployed Release C commit. Same worktree; its tree is identical to `feat/release-c`. The eight uncommitted Release C documentation and runtime-freshness files were carried over byte for byte (SHA-256 compared before and after the switch). GH-1396 was not touched: its container, its running acceptance process and the L2 acceptance environment were left as they were. Nothing is staged, committed or pushed.
+
+**Decisions, ratified by the owner on 2026-12-28.** The owner's refinements, supplied the same day, are final. Where they differ from the workshop proposal, the last column says what they replace.
+
+| # | Ratified decision | Status | Replaces from the workshop |
+|---|---|---|---|
+| D1 | Configurable rack access geometry; no assumed universal 1.2 m clearance | Not started | The 1.2 m default for new racks |
+| D2 | Reliable supplier lineage only; unknown otherwise. Distinguish refunds from physical returns. Correct the On time and Defects metrics | Implemented below, uncertified | Nothing; refunds against physical returns is new |
+| D3 | One Suppliers workspace with ratings and preserved permissions | Not started | Nothing |
+| D4 | Compact Ops Console grouping; no global renaming without approval | Not started | The menu names Floor Plan and Problems: not approved |
+| D5 | Contextual station navigation; assess Outbound as the Ship destination | Not started | Ship opening Order Flow: open until Outbound is assessed |
+| D6 | Count first for unknown stock. No suggested purchase quantity derived from unknown stock. Manual purchasing remains available | Implemented below, uncertified | Order as second button with a quantity |
+
+Workshop details the refinements do not mention remain proposals. For D1 these are the front, rear or both sides, "Not set" for existing racks and the pulse on the current stop only; for D3 the redirect and the removed Returns menu item; for D4 the group order; for D5 the stage filter.
+
+**Retained requirements the workshop had omitted, ratified by the owner on 2026-12-28.** In the owner's words; none is started.
+
+- All Spotlight sequences and automatic Shopify location save handoff.
+- Approved single/multi-level rack geometry.
+- Eye/eye-off map legends.
+- Overview Operational Pulse spacing.
+- Remove redundant Warehouse Needs Attention content.
+- Theme-correct desktop and mobile sidebar logos.
+- Canonical Stock filters, sorting and responsive layout.
+- One initial Opening Count claim, preserving backend ownership.
+- Release C F1 blocked-order deep-link correction (F1 in the Release C tables above).
+
+**Workshop rules (proposed by the agent; the ratified decisions and requirements above take precedence).**
+
+- **Spotlights:** one shared presenter; one at a time, after the saved answer has loaded; advance on saved state; X only; shown once. Keep the compact vertical spotlight in the Floor Plan editor, with guidance for each component. Remove the duplicate in Counting and `po_send_flow`; replace the word "wave"; correct "Got it" in the UX playbook.
+- **Ops Console:** To do, Seen, "Nothing needs your attention.", "Nothing resolved yet."; empty groups hidden; the total includes collapsed rows.
+- **Map:** racks, bins, signs and dock arrows unchanged; the access strip is neither stock nor a click target; warn, but allow saving; an outline when motion is reduced; station totals say "whole warehouse"; Receive claims no quantity without a recorded location; a button only where the viewer can open its destination.
+- **Map defects to correct with MAP-05:** `dock_face` missing from the grid; rack level "not mapped" in `BatchDetailModalBody.tsx`, reuse `isLocationOnMap`; light map on a dark display; R4; the leftover 10-unit assumption; repeat the 500-rack performance check.
+- **Suppliers:** every rate shows its counts; "Not enough data", never 0%; no score or verdict; evidence behind each figure; On time, Fill and Defects on every plan; `DecisionConfirmationModal` for deleting.
+- **Opening Count:** one name everywhere; "location" wording; a compact scan step; a counted zero shows 0; Shopify figures are reference only; the logo follows the theme (GH-1218).
+
+**Issues, as reconciled in the workshop. None was changed on GitHub.** Correct in Release D: GH-1167, GH-1218, GH-1154, GH-1200. Probably delivered, confirm and then close: GH-1080, GH-1155, GH-1157, GH-1162, GH-1163, GH-1187, GH-1318. Superseded: GH-1248. Related: GH-988. Other Release D and pre-merchant obligations stay as listed in the Release C table above.
+
+### Release D: supplier attribution and unknown stock (2026-12-28)
+
+**State: implemented and tested, uncommitted. NOT certified.** Tier HIGH (inventory truth): the independent review (REVIEW-01) is outstanding. This first part was read-only: no migration, no writer and no stock figure changed.
+
+**Gaps against the ratified refinements (D6 quantity, D2 refunds): closed the same day**, see [the correction](#release-d-ratified-d2-and-d6-corrections-2026-12-28) below. The text and figures in this section describe the first implementation.
+
+**D2, supplier attribution.** `returns.correlation.controller.ts` joined refunds to deliveries by item only, so each return was charged in full to every supplier and delivery of that item. It now follows the refund to its order line, the confirmed pick, the units scanned at picking, their delivery and its supplier. The supplier is "unknown", without a rate, unless the whole line was scanned and every unit came from one supplier. Units picked by quantity, unverified identities and lines with a unit swapped at packing stay unknown. The same response gains `suppliers`: totals over everything accepted from a supplier. The web page and the phone app use those totals. Plan and permission gates are unchanged.
+
+**D6, unknown stock.** An item without a stock record was shown as 0 with Order first. Until the opening count is done, the server now marks it `uncounted`; Stock, the item panel and the order show "Not counted yet", Count opens Warehouse Operations, and Order stays second. The rule ends when every bin is counted, or when the count is accepted or sent to Shopify. After that, and for shops that never had an opening count, the INV-02 rule "no recorded stock never puts Count first" applies unchanged.
+
+| Check (evidence class SIMULATED_TEST) | Before | After |
+|---|---|---|
+| Returns, real route, PostgreSQL | 7 of 8 failed | 8 of 8 passed |
+| Uncounted stock, real routes, PostgreSQL | 4 of 7 failed; the other 3 guard unchanged behaviour | see next row |
+| Full stock suite, then returns again, final code | | 75 passed, 75 total; 8 passed, 8 total |
+| Plan-access gate suite, PostgreSQL | | 63 passed |
+| Next-step rule | 2 failed | 56 passed |
+| Screens, 7 suites | 5 failed (one of them a wrong label in the test) | 126 passed |
+| CI routing and returns contracts | | 278 passed |
+| Types | | backend 0; web 19 (baseline 19, 0 in changed files); phone 0 |
+
+**Corrections during the work.** The first stock tests failed for a wrong reason (wrong block, missing `label`); they were corrected and the before run repeated. The full suite then showed that the new lookup made the number of queries vary with the page; it became one query that always runs.
+
+**Limits.** No browser, phone or live acceptance. The phone view has no automated test. Most past returns will read "Supplier unknown" where units were not scanned one by one, which includes the GH-1396 product-code route. On time and the defect rate were corrected afterwards, see below.
+
+### Release D: ratified D2 and D6 corrections (2026-12-28)
+
+**State: implemented and tested, uncommitted. NOT certified.** Tier HIGH. The independent review (REVIEW-01) is outstanding; its package is [release-d-d2-d6-review-package.md](release-d-d2-d6-review-package.md), which holds the scope, evidence, limits and questions in full.
+
+**Metric definitions, decided by the owner on 2026-12-28.**
+
+| Figure | Definition |
+|---|---|
+| On time | Complete purchase orders only (status `received`), judged by the last delivery date. Orders without both dates are left out. None left: unknown |
+| Defects | Defective units divided by all delivered units (accepted, rejected and held). Resolved defects count |
+| Returned | Units the returns desk received back from customers. Undelivered parcels do not count |
+| Old stored figures | Recalculated once by migration 0295. It runs in production only with the owner's release approval |
+
+**Changed.** Returned and refunded units are now separate figures on web and phone, from one response; a refund alone gives no return rate. On time and Defects follow the definitions above, also in the stock-protection evidence. Uncounted items get no suggested or prefilled quantity in Stock, the item, the order, supplier advice or stock alerts; Count stays first and Order stays available. After the opening count nothing changes.
+
+| Check (SIMULATED_TEST, `SAME_SESSION_VERIFY`) | Before | After |
+|---|---|---|
+| Returns and supplier performance, PostgreSQL | 22 of 24 failed | 24 of 24 passed |
+| Uncounted stock, PostgreSQL | 3 of 10 failed | full stock suite 78 of 78 passed |
+| Next-step rule | 7 of 59 failed | passed |
+| Web screens | 3 of 122 failed | passed |
+| Phone returns view (first automated test) | 2 of 2 failed | 2 of 2 passed |
+| 17 affected database suites: receiving, sourcing, stock protection, plan and role gates | | 284 of 286 at first; the 2 expected the old defect formula, were corrected to the ratified one, and pass |
+| CI routing, plan-access and stock-protection contracts | | 992 passed |
+| Types | | backend 0; web 19 (baseline 19, 0 in changed files); phone 0 |
+
+**Found and corrected during verification.** The supplier query of the first Release D implementation slowed with the square of the returns: at 20,000 returns it did not finish in two minutes. It is now one grouped pass: 0.11 s at 2,000 and 0.8 s at 20,000 returns, with identical supplier figures at 2,000.
+
+**Open:** independent review; migration 0295 on the development database, which `npm run dev` will report as MISSING until the owner migrates it; no browser, phone or live acceptance.
+
+### Release D: REVIEW-01 resolution (2026-12-28)
+
+**State: corrected and tested, uncommitted. NOT certified.** Independent delta review outstanding. S1 (refunds counted as returns) is corrected. B1 and S2 are withdrawn: uncounted items have no forecast, so the review was wrong. Migration 0295 carries deployment conditions D-LOCK, D-RECON and D-DATA. Scope, dispositions and raw evidence: [release-d-review-01](release-d-review-01/README.md).
+
+### Release D: D2/D6 reconciliation (2026-12-28)
+
+**State: corrected and tested, uncommitted. NOT certified.** Average delivery days is ratified (owner brief). Unknown supplier performance no longer ranks last; desk returns without a refund now count as returned; the phone no longer calls uncounted stock healthy. UX-01–UX-20 is recorded [below](#release-d-ux-correction-register-ux-01ux-20-owner-approved-2026-12-28). The 60-second migration limit awaits owner approval. Package: [release-d-consolidated-review.md](release-d-consolidated-review.md).
+
+### Release D: UX correction register, UX-01–UX-20 (owner-approved, 2026-12-28)
+
+D4 status (2026-12-28): UX-02, UX-03 and UX-05 implemented and UX-01 in part, uncommitted and not certified; see **Release D: D4 implemented except map completion** below.
+
+**Documentation only. No entry is started.** Approval records what to correct; it is not evidence that a correction exists. The last column links entries already in this ledger.
+
+| ID | Correction | Reconciles with |
+|---|---|---|
+| UX-01 | Seamless sequence across all existing onboarding spotlights | Retained requirement (Spotlights); workshop Spotlight rules |
+| UX-02 | Shopify location save closes settings and guides the user to warehouse setup | Retained requirement (location save handoff) |
+| UX-03 | Compact, grouped Ops Console notifications and clearer terminology | D4: no global renaming without approval |
+| UX-04 | One opening count claim, Review and Confirm, then Next Location | Retained requirement (one claim, backend ownership preserved) |
+| UX-05 | Remove redundant Warehouse Operations Needs Attention content | Retained requirement |
+| UX-06 | Theme-correct desktop and mobile sidebar logos | Retained requirement; GH-1218 |
+| UX-07 | Single-level rack surfaces and correct multi-level supports | Retained requirement (rack geometry); MAP-05 |
+| UX-08 | Shared isometric geometry across all warehouse workflows | MAP-05 workshop scope (shared isometric rendering) |
+| UX-09 | Eye/eye-off map legend visibility controls | Retained requirement |
+| UX-10 | Compact Overview Operational Pulse layout | Retained requirement |
+| UX-11 | Canonical Stock filters, sorting and responsive layout | Retained requirement |
+| UX-12 | One Suppliers workspace incorporating reliable ratings | D3 (permissions preserved); figures follow D2 |
+| UX-13 | Correct narrow-screen blocked-order deep links | Release C F1 |
+| UX-14 | Configurable rack access geometry, no assumed 1.2 m clearance | D1; MAP-05 access space |
+| UX-15 | Packing geometry and contextual Receive, Pack and Ship behaviour | MAP-05; D5 (station navigation) |
+| UX-16 | Unified Overview and Floor Planning map entitlements | **Changes PLAN-ACCESS-01**, see below |
+| PULSE-UX-01 | Order Flow composition: three existing workspaces, central Order Pool, compact blocked-order groups and active-batch cards, premium tiles without redundancy, no permanent spotlight obstruction | Approved by the owner 2026-12-29; not implemented. Rule: `docs/blueprints/OrderPool.md` |
+| UX-17 | Correct alignment and distribution behaviour and control states | MAP-02 alignment rules 03.x; observations below |
+| UX-18 | Predictable aisle, linked-location and mixed-zone selection | MAP-02 selection; observations below |
+| UX-19 | Context-specific controls using the same map behaviour | UX-08 |
+| UX-20 | Consistent stock summaries under partial inventory verification | D6; "a counted zero shows 0" |
+
+**Entitlement clarification (owner).** Core keeps access to the actual isometric map in both Overview and Floor Planning. Advanced operational intelligence is gated to Growth and Scale, with contextual upgrade teasers. Starter's existing rights are audited before any change is proposed.
+
+- **Difference from the ratified contract.** PLAN-ACCESS-01 (2026-12-26, billing playbook) keeps the Overview, Inventory and Orders live maps at Growth and higher. For the Overview map and Core, this clarification is newer and governs. Nothing was said about the Inventory and Orders live maps. The playbook is updated when UX-16 is implemented.
+- **Starting point for the Starter audit, from the contract, not verified in code here:** Starter (`starter`, Basic) holds `warehouse.floor_map` and `warehouse.floor_planning`, which includes the Floor Planning isometric map; not `warehouse.floor_advanced` or `warehouse.live_map`.
+- **To define before implementation:** which layers and figures count as advanced operational intelligence.
+
+**Alignment observations (owner, new; not reproduced).**
+
+- Four selected packing stations have problematic alignment controls (UX-17).
+- Five aisles with 20 linked stock locations refuse alignment (UX-17, UX-18).
+- A correction preserves parent-child geometry without moving anything twice.
+- Earlier evidence does not cover these: on 2026-12-26 four Pack stations aligned left in the browser, and linked aisle groups were verified in tests only, because the shop had none and the editor had no control to link a location to an aisle.
+
+**MAP-05 reconciliation.** The ratified concept (map decision contract, 2026-12-25) stands: access space at a rack's front, rear or both; inherited through Multiply; shared corridors; contextual pulsing; audit before implementation; certified MAP-02 geometry and Multiply rules unchanged. UX-14 adds no assumed clearance, as D1 does. Sizes, defaults, storage, validation and pulse timing stay undecided. The workshop's map rules stay proposals where the owner did not ratify them, and the listed map defects are still corrected with MAP-05. UX-07, UX-08, UX-09, UX-15 and UX-19 extend beyond the access-space concept.
+
+#### Commercial journey: audit and proposals for UX-16 (2026-12-28)
+
+**Proposals by the agent; the owner has approved none.** Read-only code audit of the working tree on `feat/release-d` at `d01d75493`; no browser, test or database was used. Prices, limits and PLAN-ACCESS-01 stay as ratified. No new feature is proposed.
+
+**Value per plan, from what the plans already contain**
+
+| Plan | Merchant value | What leads to the next plan |
+|---|---|---|
+| Growth trial, 14 days | Everything in Growth, no charge | A dated, plain statement of what changes on Basic |
+| Basic | Run the stockroom, up to 50 orders a month | 50 orders reached; first team member |
+| Core | More orders with a small team; Multiply, returns overview, analytics, exports | Fourth team member; wanting live work, forecasts or sourcing |
+| Growth | See work as it happens and plan what to buy | Eleventh team member; volume; history beyond 365 days |
+| Scale | The same tools for more orders and a larger team | None |
+
+**Capacity.** Only two limits stop anything: Basic's 50 orders, at release, and team members. Above the included volume, Core, Growth and Scale continue and additional orders are not charged, so volume alone gives little reason to move up. That is the ratified state until D4 charging is activated; it is recorded here, not reopened.
+
+**Starter audit (asked for under UX-16).** The server already gives Basic the map: `GET /floor-planning/grid` (`warehouse.floor_map`) and `/grid/occupancy` (`warehouse.floor_planning`) are on every plan, and Floor Planning shows Basic the isometric map with stock per bin. Overview hides the same map from Basic and Core behind a blurred sample, because the page uses `overview.live_map` for the whole map. The split therefore needs no new capability.
+
+**Proposals**
+
+| ID | Proposal | Belongs to |
+|---|---|---|
+| CJ-01 | One rule for both maps. *Where things are* (floor, locations, stock, empty, discrepancies) is not gated by Growth. *What is happening now* (current work, station counts, problems and progress on the map, picks per bin) is Growth and Scale | UX-16 |
+| CJ-02 | Below Growth, Overview shows the real map. The gated layers become one quiet legend row, "Live work: Growth", in both maps. It opens the upgrade prompt. This replaces the blurred full-size sample | UX-16, UX-09 |
+| CJ-03 | Blocked orders, problems and tasks stay complete in their lists on every plan. Only their live display on the map is gated | UX-16 |
+| CJ-04 | One upgrade prompt: what it does, the plan, the price, one button. Shown only after the merchant selects a gated item or reaches a limit; never during picking, packing, receiving or counting. Admins read whom to ask, as now | UX-16 |
+| CJ-05 | Upgrade buttons open Billing on **Plans**, not Overview, without reloading the app | UX-16 |
+| CJ-06 | During the trial, Billing lists what changes on Basic: live work, forecasting, sourcing and ratings, Multiply, returns overview, analytics, exports, 30 days of history, owner only. The existing 7, 3 and 1 day reminders lead there | Trial end |
+| CJ-07 | The existing trial-end message says the same in two short lists, "You keep" and "Not on Basic", with **Compare plans** and **Stay on Basic**. Once per trial, never over warehouse work | Trial end |
+| CJ-08 | At 50 orders, the release result in Order Flow also gives the reset date and, for the owner, a link to Plans. Billing already does both | Capacity |
+| CJ-09 | On Basic, Returns opens Items, which it includes, not the locked Returns overview | UX-16 |
+
+**Contradictions to correct**
+
+- **Two prices for one plan.** The upgrade prompt uses the shop's stored currency, Billing always USD. A shop that registered directly with a British browser language can read "£133.99" in the prompt and "$249" in Billing. New purchases are USD only.
+- **A gap at trial end.** Access ends at the exact time, but the sidebar card and the trial-end message wait for the worker's record. In between, the card disappears and nothing explains Basic. The entitlement answer already carries `accountStanding`; both should read it. A paid plan that ended has no message either, only "Your plan, Review billing".
+- **Counting offered as Core.** Counts are on every plan, but `FreeScanExecutionProvider.tsx` can open "Reconcile inventory" as a Core upgrade while the plan is still loading. The same prompt in `WmsOperationsPage.tsx` can no longer be opened.
+- **Wrong promise.** Every locked page says the upgrade unlocks "the full intelligence suite", also when the plan is Core.
+- **Wrong biller.** `AddSeatsModal` appears only for shops not billed by Shopify, and offers "Review Shopify billing".
+
+**Obsolete or redundant, proposed for removal**
+
+- Not used by any page: `TrialCountdownBanner` (still names cash flow and LTV), `TrialCountdownChip`, `ShippedOrderCapBanner`, `ModuleAccessGate` with `PaywallSurface`, and `sendTrialReminderEmail` and `sendTrialExpiryEmail`.
+- `PlanGate`: used only by pages without a route.
+- `inventory.live_map` and `orders.live_map`: no screen uses them, so the open question about the Inventory and Orders live maps has no visible effect. `/orders-live-activity` has no caller in the web or mobile app.
+- `PLAN_FEATURES` in `usePlanEntitlement.ts`: a second plan table that disagrees with the policy, for example the alerts inbox at Core.
+- Billing playbook sections 1 and 1.1 still list the plan levels from before PLAN-ACCESS-01.
+
+Several contract and UI tests pin these names and today's Overview gate. They change with UX-16, under its own approved test plan.
+
+**Preserved.** Every foundational workflow on Basic, N1 to N4 and E1 to E4, finishing started work after a plan change, seat choice, all stored data, and server enforcement. No plan gate touches stock, movements or who may change them.
+
+**Owner decisions**
+
+| ID | Question | Recommendation |
+|---|---|---|
+| CD-1 | Does Basic also get the real Overview map, with stock but without live work? | Yes. It already has the same map and stock in Floor Planning |
+| CD-2 | Is CJ-01 the line for "advanced operational intelligence"? | Yes, with CJ-03 so that no plan loses sight of a problem |
+| CD-3 | Replace the blurred sample with the legend row (CJ-02)? | Yes. A real map with one gated row shows the value better and takes no space |
+| CD-4 | Approve the trial-end content (CJ-06, CJ-07)? | Yes, wording to be approved with the wireframe |
+| CD-5 | Remove the obsolete surfaces and the two unused capabilities in Release D? | Yes, together with UX-16 |
+
+**Risk and next step.** HIGH, because entitlements change (RISK-TIER-01). After the decisions: wireframe of the Overview map, prompt and trial-end message, owner approval, then implementation with the playbook, Help and pricing page.
+
+### Release D: return intake and Stow integrity (2026-12-28)
+
+**State: corrected, uncommitted. NOT certified.** Tier HIGH; independent delta review outstanding. Both intake paths are limited to what the order shipped and take a line in once; return Stow writes stock, movements, units and task progress together or not at all; refund and restock rates compare like with like. Open: whether return Stow may still use units waiting after receiving. New deployment conditions D-INTAKE and D-FLOW. Package: [release-d-delta-review.md](release-d-delta-review.md).
+
+### Release D: D2/D6 remaining blockers (2026-12-28)
+
+**State: corrected, uncommitted. NOT certified.** A refund arriving after a receipt no longer takes it in again; return Stow leaves units awaiting receiving putaway alone; supplier figures count only when every compared supplier has them; a refused return scan says why. Supersedes the open question in the previous entry. Open for the owner: the ranking trade-off, and order-and-item matching for early receipts. Package: [release-d-delta-review.md](release-d-delta-review.md).
+
+### Release D: D2 and D6 certified by the owner (2026-12-28)
+
+**State: CERTIFIED by the owner, including Round 4 (shortfall tasks follow receipt quantities). Uncommitted; not committed, pushed or deployed.** Evidence: [release-d-delta-review.md](release-d-delta-review.md) and [release-d-review-01](release-d-review-01/README.md), hashes in `delta-fingerprint.sha256`. Exact-SHA certification remains a release gate.
+
+Deployment conditions stay outstanding, all recorded in [deployment-conditions.md](release-d-review-01/deployment-conditions.md): D-LOCK (the 60-second migration limit awaits owner approval), D-RECON, D-DATA, D-API, D-INTAKE, D-FLOW. Open product points stay as recorded: ranking when one compared supplier lacks a figure; early receipts matched by order and item.
+
+### Release D: D3 implemented, awaiting independent review (2026-12-28)
+
+**State: implemented, not certified, uncommitted.** Built to the audit's recommendations as ratified by the owner: [release-d-d3-implementation.md](release-d-d3-implementation.md), audit [release-d-d3-audit.md](release-d-d3-audit.md). The redirect and removal of the Returns menu item are now ratified.
+
+### Release D: UX compliance register (UX-CONSISTENCY-01, 2026-12-28)
+
+References: `/orders/outbound` and `/warehouse/problem-center` (owner rule, 2026-12-28: mirror them across the app); `/inventory/items` only for what they do not show. Evidence class: screenshots of this worktree's web app on a mock API (mostly empty data) and a source count of components; not a full audit. Each row stays in its existing workstream; only Suppliers was changed.
+
+The UX-CONSISTENCY-01 required checks apply to D3 acceptance and to every remaining Release D UX workstream (UX-01–UX-20, D1, D4, D5), including rows not listed here.
+
+| Surface | Observed | Workstream | State |
+|---|---|---|---|
+| Purchasing > Suppliers | Own filter/sort menus, buttons, dialog, type scale and row style | D3 / UX-12 | Recomposed, visual acceptance pending: [release-d-d3-ux.md](release-d-d3-ux.md) |
+| `/inventory` (Stock) | No shared-kit component; own view tabs, Filter and Sort menus, MUI buttons and field; title 22px. Rows not observed (no sample stock) | UX-11 (filters, sorting, responsive layout); UX-20 / D6 | Open |
+| `/orders/flow` | Only the shared detail modal; own pill toggles instead of `FilterChipGroup`; rows not observed (empty) | D5 (Ship destination); UX-13 | Open |
+| `/warehouse/operations` | No shared-kit component; MUI `Button` and `Alert`. Screen **not observed**: it failed on the sample data | UX-05; D5 | Open |
+| All three, and the references | No shared search input; page titles differ (26px Outbound, 24px Problem Center, 22px Items and Stock) | No existing workstream: owner to choose the title size | Open |
+| Problem Center, references | `StatusPill` and `MetricGrid` now exist in the shared kit; Problem Center still uses its private facts grid and state chip | Adopt when that screen is next changed | Open |
+| Outbound at 375px (reference) | Filter chips and search run past the edge, table columns are cut off | No existing workstream: owner to assign | Open |
+| Problem Center at 375px (reference) | Filter chips cut at the edge; row name and reason truncated | No existing workstream: owner to assign | Open |
+| App header at 375px and below | Breadcrumb and global search text cut | This UX compliance register; nearest planned shell item is UX-06 (logos, GH-1218), which does not cover it: owner to confirm | Open, not part of D3 |
+
+### Release D: D3 certified and D4 decisions (2026-12-28)
+
+**D3: CERTIFIED by the owner, 2026-12-28** (stated in the D4 brief). Uncommitted; not pushed or deployed. Evidence: [release-d-d3-implementation.md](release-d-d3-implementation.md) and [release-d-d3-ux.md](release-d-d3-ux.md), whose stated limits stand. Exact-SHA certification remains a release gate.
+
+**D4 decisions, ratified by the owner on 2026-12-28.**
+
+- **Ops Console:** equivalent notifications group into compact expandable rows; severity order and individual actions stay; concise merchant wording and action CTAs; capped or incomplete counts are never shown as complete; permissions, acknowledgement and resolution unchanged; no parallel notification system. For the 50-alert limit: reuse existing metadata, otherwise say coverage is incomplete; keep the cap; no new bulk queries or backend redesign.
+- **Guided onboarding:** one setup progress indicator, beneath the Overview map; a saved Shopify location closes Settings and returns to Overview with Ops Console closed; either entry point continues setup; one contextual spotlight at a time on the existing CTA; progression from saved state, resuming after reload.
+- **Map completion:** adding the first location must not advance to Opening Count; editing is not interrupted; advance only after explicit, verified completion.
+- **Warehouse Operations:** remove redundant attention counts; keep task lists, stage totals and availability explanations.
+
+### Release D: D4 implemented except map completion (2026-12-28)
+
+**State: implemented and tested, uncommitted. NOT certified.** `SAME_SESSION_VERIFY`; independent review outstanding.
+
+**Changed (UX register).** UX-03: equivalent alerts (same type and severity) group into one expandable row; CTAs are Resolve, Open task, Check orders, Review; "Seen" replaces "acked"; new empty states. The alerts response gains `meta.capped` (no extra query), because rows are filtered after the limit; counts then read "N+" with a notice. UX-02: a saved location returns to Overview, console closed, from either entry point; the old Ops Console map coach and pulsing close button are removed. UX-01, in part: one coach on **Set up warehouse**, key `overview_setup_map`; the other sequences are unchanged. UX-05: the header no longer repeats the attention count and stage tiles say "Needs attention" without a number. Menu names, inventory authority and setup completion are unchanged.
+
+**Open decision: map completion.** `wms.zonesConfigured` is true from the first active Pick or Storage bin. **Done editing** only leaves the editor and saves nothing, so it cannot establish completion. Smallest decision: whether to save an explicit per-shop "map finished" marker, set by a confirming action, and require it before Opening Count. Until decided, the first location still unlocks Count, as before.
+
+**Evidence.** RED 13 failed, 222 passed; broad affected run 2,884 of 3,011, the 127 failures being mocks and assertions for replaced behaviour; after updating them the failing suites passed (console 327 of 327; console, Overview and continuity 464 of 466, then 190 of 190 for the last two). Web `tsc` 19 errors (baseline 19), backend 0. Browser: own dev server and mock API with sample data, not the acceptance runtime; screenshots in [release-d-d4-ux](release-d-d4-ux/). Not verified: real API and database (including `meta.capped` and the new spotlight key), physical phone, system theme, light-phone onboarding, keyboard and contrast, Help text, independent review.
+
+**Finding outside D4.** `tests/contract/commercial-route-enforcement.contract.test.ts` fails 2 of its PUR-C4 cases: they expect the earlier `/suppliers` source text, and `SuppliersPortalPage.tsx` now passes supplier performance into that view (D3 work, not edited in D4). It will fail CI until the owner decides whether the contract is updated. The gate itself appears unchanged; that is not otherwise verified.
+
+### Release D: OPS-GUIDANCE-01 and remaining D4 corrections (2026-12-28)
+
+**OPS-GUIDANCE-01, ratified by the owner 2026-12-28.** Ops Console is the central operational guidance surface. To do, Waiting, Setup and History reflect existing authoritative operational and setup state. Overview keeps the one visual setup progress indicator beneath the map. Spotlights point at existing actions; tasks are executed in the operational workspaces. No duplicate tasks, workflow engines, completion models or competing prompts.
+
+**Map completion decision (closes the open decision above).** Done editing exits editing and certifies nothing. The first location must not advance the spotlight. Existing eligibility is kept; once map readiness holds, the merchant continues editing or uses **Start opening count**. Later map edits do not restart completed onboarding. No new persistent state or migration.
+
+**State: implemented, uncommitted, NOT certified.** `SAME_SESSION_VERIFY`; independent review outstanding.
+
+- The "Ready to count opening stock" coach and its client handoff are removed. The `map-count-handoff-seen` endpoint and flag are unused by the web app and left in place.
+- The console section formerly labelled `NOW` reads `TO DO`, following OPS-GUIDANCE-01. Internal names are unchanged.
+- The two PUR-C4 contracts now expect D3 supplier performance on the suppliers view, and also assert that planning handlers stay out of the basic view.
+- Integration (disposable database, migrated from empty, dropped afterwards): the alerts API reports `capped` false at 49 and true at 50 and 51; saved spotlight and setup state survive a new sign-in; the first location creates no count task; after the cutover marker is set, removing the only bin leaves opening reconciliation complete. 26 of 27 passed. The failure is an older GH-1160 case (inactive warehouse): its fixture update is now refused with `LOCATION_PARENT_IN_USE` from migration 0251. Not changed here.
+- Frontend: automatic-coach contracts were RED (3 of 4 new cases), then GREEN; console and Overview suites 439 of 441, the two being assertions for the removed coach, then 212 of 212 across the affected suites; commercial-route contract 31 of 31; web `tsc` 19 errors, as before.
+- Browser (own dev server, sample data, not the acceptance runtime), in [release-d-d4-ux](release-d-d4-ux/): mapped state shows Start opening count and TO DO with no coach, dark desktop and light phone, no horizontal overflow.
+- Not verified: the cutover itself (its marker was set directly by the fixture), a live merchant runtime, physical phone, keyboard and contrast, Help text.
+
+### Release D: D4-A notification privacy and routing (2026-12-28)
+
+**Decision D4-A, ratified by the owner** (brief of 2026-12-28): findings B5 and B6 of the Ops Console guidance coverage audit only. That audit was reported in chat and was not saved in the repository.
+
+**State: implemented, uncommitted, NOT certified.** `SAME_SESSION_VERIFY`; independent review outstanding (privacy, REVIEW-01).
+
+- **B6.** Direct push (`notificationDispatch.service.ts`) now reaches only current, non-revoked members of the shop, for targeted and role recipients alike. Role selection is unchanged. Subscriptions of revoked members are kept, not delivered to.
+- **B5.** Every direct warehouse and billing push names its web destination in `url`, which the service worker opens. Destinations are in `notificationDestinations.ts`: pick pushes open that batch's pick brief; pack hand-over and ready-to-pack open that batch's Pack list; pick/pack exceptions and pack decisions open Problems; ready-to-ship and shipment-arrived open Operations. Claiming, taking over and deciding stay explicit. No second dispatcher; the preference path is unchanged.
+- **RED then GREEN.** Destinations contract: 6 of 6 failed (the worker opened `/`), then passed. Recipients, real restricted role and RLS: 3 of 3 failed (a revoked member was sent to), then passed. Providers were replaced; nothing was sent.
+- **Neighbours.** Six integration suites in one disposable run: 89 passed, 15 skipped (retired cases carry `it.skip`), 0 failed. Contracts 32 of 32, warehouse deep-link UI 27 of 27, backend `tsc` clean.
+- **Not verified.** A click on a real push in a browser or phone, delivery by a real provider, signed-out click-through.
+
+**D4 fixture failure, for separate baseline reconciliation (not changed).** `tests/integration/onboarding/first-entry-readiness.test.ts`, GH-1160 `mapping requires an opening-eligible stock bin`, the `warehouseActive: false` row: the fixture's warehouse update is refused with `LOCATION_PARENT_IN_USE` (migration 0251). 16 of 17 pass, reproduced 2026-12-28.
+
+**Observed, not changed (owner calls).**
+- Direct pushes ignore notification preferences and quiet hours; no warehouse condition exists to hold a preference.
+- Direct pushes set no `tag`, so in the browser each replaces the last one.
+- Role pushes to operators include members without a work seat.
+- A mobile tap needs `screen` and a task id, which no warehouse push sends.
+
+### Release D: D4-A certified (2026-12-28)
+
+**D4-A: CERTIFIED by the owner, 2026-12-28** (stated in the D4-B brief). Uncommitted; not pushed or deployed. Exact-SHA certification remains a release gate. The certification does not close:
+
+- **Notification policy:** direct pushes ignore preferences and quiet hours, set no `tag` (each replaces the last), and reach operators without a work seat.
+- **Real-device acceptance:** a click on a real push in a desktop or phone browser, delivery by a real provider, signed-out click-through, and the mobile tap that opens no task.
+
+## Release D: D4-B operational alert lifecycle (2026-12-28)
+
+Scope: OPS-GUIDANCE-01 B1, B2, B3. Implemented and self-verified (`SAME_SESSION_VERIFY`); **not certified**, not committed or deployed.
+
+**Mechanism.** `services/alerts/operationalAlertLifecycle.ts` retires an active alert when its canonical record is no longer outstanding. It runs inside the tenant transaction on `GET /alerts`, the shipping Problems list, the alert aggregator and Problem Center resolve (replacing the blanket per-batch/job deactivation). It retires only; acknowledgement and dismissal are not read. No schema, frontend, dispatcher or inventory change. Existing stale rows retire on first read.
+
+| Alert | Stays while |
+|---|---|
+| Pick / pack exception | the batch has an unresolved exception of that stage whose Problem tasks are not all `resolved`, or (pack) a pending pack decision |
+| Stow / receive exception | that task and type, or that job and variant, has an unsettled obligation |
+| Released / ready to pack / ready to ship | batch `pending` / `pick_complete` / has an order `packed` or `partially_shipped` |
+| Writeback uncertain, stale, queued, resend | the attempt is still open |
+| Writeback skipped, shipment mismatch | Shopify does not record every ordered unit fulfilled; one mismatch row per order, reopened if it returns |
+| Carrier unknown status | no later recognised event was applied |
+| Carrier return | the return job for that parcel is not `complete` |
+
+**Judgement calls for owner review.** A recount handoff (`transfer_to_recount`) closes the Problem Center alert: the obligation moves to the count task while the pick exception stays unresolved.
+
+**Limits.** A receive or pick exception with no Problem task and no resolving path keeps its alert (receive evidence is immutable; only a Recount supersedes it). An already-active unknown-status alert from before this change clears only on the next recognised event. A released notice is not re-raised if its batch returns to `pending`. Other `shopify_fulfillment` anomaly types, stalled-carrier behaviour and failed writebacks are unchanged. Alert rows are locked during retirement; no concurrency test was run. No browser or device acceptance.
+
+**Evidence** (raw extracts in `release-d-d4b/`): `tests/integration/alerts/operational-alert-lifecycle-d4b.test.ts` — 7/7 fail on pre-change sources (`red-baseline.txt`), 7/7 pass (`green.txt`). Mocked Problem Center unit suites 47/47; affected contracts incl. D4-A 81/81; backend `tsc` clean. Neighbouring integration suites including D4-A: 22/22, 341 passed, 3 skipped, 0 failed (`neighbours.txt`).
+
+**Independent review outstanding:** alert visibility affects inventory and fulfillment exceptions; an independent review is required before certification.
+
+## OPS-GUIDANCE-01 refinement for D4-C (owner-ratified 2026-12-28)
+
+D4-C will present consolidated obligations by canonical resolution workspace, including a single Problem Center summary where appropriate. Recorded only: D4-C presentation was not implemented during the D4-B review corrections.
+
+## Release D: D4-B independent-review corrections (2026-12-28)
+
+`SAME_SESSION_VERIFY`; **not certified**, not committed or deployed. Supersedes the recount-handoff judgement call and the row-locking limit in the D4-B entry above.
+
+1. **Recount handoff.** `transfer_to_recount` is refused (409 `recount_does_not_cover_variant`) unless the new count holds a line for the affected variant and bin; the task stays open. The alert also stays for any handoff whose named count lacks that line. Problem Center shows `Transferred to count` (awaiting) until the count is `committed`, then `Closed by count`; `investigating` and resolved stay distinct. The projection adds `transfer_count_status`; no schema change.
+2. **Shared source exception.** A pick, pack or receive alert stays while any linked task is open, even if the exception is marked resolved. One accepted D4-B step changed to match: it had expected the alert to close with an open second task.
+3. **Inbox reconciliation.** Nothing settled: no lock, no write. Otherwise only settled rows are locked (`SKIP LOCKED`) and records re-read before update.
+4. **Returned-to-pending batches.** No code path returns a batch to `pending` (only batch creation writes it), so no lifecycle regression and no change.
+
+**Limits.** A reader concurrent with an uncommitted retirement may see that alert once more. Cancelling a count after its handoff would not reopen the alert; no writer that cancels a count was found in the backend source. An uncovered shortage now has no Problem Center closure until its bin holds counted stock for the product: **owner decision**.
+
+**Evidence** (`release-d-d4b/`): before the fix 6/9 database tests and 5/6 History tests failed (`review-red.txt`, `review-history-red.txt`; the other three database tests characterise behaviour that already held). After: 15/15 integration suites including both D4-B files and D4-A, 197 passed, 3 skipped (`review-green.txt`); Problem Center UI 264/264 with one worker (`review-ui.txt`). Independent re-review outstanding.
+
+## Release D: D4-B canonical identity and verified resolution (2026-12-28)
+
+**Owner decision (ratified, supersedes the earlier exclusive-claim requirement for Problem Center).** No mandatory claim mechanism: no claim page, claim requirement, release or reassignment workflow. Operators open a problem or scan a product, inspect, work and confirm the outcome. Existing meaningful assignments, authenticated accountability, permissions and work-seat restrictions stay. Concurrency safety is enforced at the resolution boundary.
+
+`SAME_SESSION_VERIFY`; **not certified**, not committed or deployed.
+
+1. **Identity.** A Pick exception is one identity under either task link; creation reuses it. Tasks of one verified Pick or Receive exception are one listing (`source_exception_key`), each obligation keeping its task, LSU, evidence and actions. Unlinked incidents stay separate; no records changed. Queue counts now count listings.
+2. **Resolution.** Investigation and recount handoff return `resolved: false` (handoff adds `transferred_to_count`).
+3. **Recount.** One rule (`services/wms/recountHandoff.ts`) for alerts and History: the count id the server wrote, same tenant, not cancelled, a line for the variant and reserved bin, and an order cancelled in both status records.
+
+**Not changed.** Pack and Receive lock order and permissions; no migration, claim workflow or repair. Generic resolution cannot close a Pick exception (policy), so no sibling guard was added there.
+
+**Evidence** (`release-d-d4b/identity-*.txt`): RED before the fix for duplicate creation, listing key, listing consolidation, investigation and transfer responses and invalid recount associations. GREEN: identity suite 10/10, neighbouring integration suites, Problem Center UI 268/268, backend `tsc` clean, frontend 19 (baseline). **Harness:** integration runs exit 1 only at `CLEANUP_FAILURE_STAGE=inventory` (this run's database is dropped; another `synchroflow_test_*` database is present and was not touched). **Outstanding:** live L2 acceptance (runtime stale), independent review.
+
+## Release D: D4-B review blockers (2026-12-28)
+
+`SAME_SESSION_VERIFY`; **not certified**, not committed or deployed.
+
+1. **Frontend identity.** `useProblemCenter` dropped `source_exception_key`, so the grouped listing never appeared on the real page. Preserved now; proven through `ProblemCenterPage`.
+2. **Canonical creation.** `POST /wms/problem-center` added a second task, label and print job for an already linked Pick exception. Both creators now lock the exception row and read either link (`findPickExceptionTask`); a replay returns 200 with no side effects, and a new linked task carries both links, as Pack closure requires. Receive units unchanged. No migration or repair; existing duplicates are left as they are and listed once.
+
+Evidence: `release-d-d4b/blockers-*.txt`. Integration runs still exit 1 only at the harness inventory cleanup check.
+
+**Pre-deployment conditions (not executed):**
+- Read-only reconciliation of historically inactive alerts.
+- Fresh L2 acceptance after migration 0295 and a runtime refresh.
+
+## Release D: D4-C consolidated guidance (2026-12-29)
+
+`SAME_SESSION_VERIFY`; **not certified**, not committed or deployed. Independent review outstanding.
+
+1. **One Problem Center notification.** The Ops Console counts outstanding cases from the Problem Center's own queue builder and reads (`useProblemCaseSummary`), not task or alert rows. A failed pack-decision or shipping read, or a shipping kind at its limit of 100, shows "At least N". With no access, nothing loaded or no listed case, the alerts stay as before.
+2. **B4 coverage.** Added to To do: reconciliation conflicts, resend authorization, Shopify items added after packing began, unresolved order changes, and the five fulfilment anomaly alerts. Order obligations open that order in the console. A pending commercial record shows in Waiting.
+3. **Lifecycle.** A reconciliation conflict alert now retires once its Problem Center task is resolved (with no task, once the conflict is `resolved`; dismissed does not count).
+4. **Capped inbox.** "N+" is now "at least N". Updated assertions: the capped labels and the ratified actionable set (22 to 31).
+5. **Privacy requests and connection loss.** Guidance existed (inbox notice and Settings tab; sidebar badge) but not in To do. Added one owner row for requests in `REVIEW_REQUIRED` or `ESCALATED`, and one owner/admin row for a connection only the merchant can restore (`useAccountObligationRows`). `FAILED` requests retry automatically and are not listed. Nothing in the product was found that completes a `REVIEW_REQUIRED` request, so that row may stay.
+
+**Gaps for the owner.**
+- No screen offers **Authorize resend**; the API action exists. The notification reaches Problem Center, which offers only check and acknowledge.
+- "Items added after packing began" and four fulfilment anomalies have no resolution record, so their alerts do not retire.
+- Ops Console History still covers only its two Decision Engine treatments; resolved Problem Center cases appear in Problem Center.
+- An alert with no Problem Center case is folded into the summary whenever other cases exist.
+
+**Evidence** (`release-d-d4c/`): `red.txt` (16/16 failed against stubs), `green.txt`, `green-console.txt` (333/333), `green-neighbours.txt` (98/98), `green-contracts.txt` (40/40), `red-integration.txt`, `green-integration.txt`, backend `tsc` 0, web `tsc` 19 as before. Final run with the account rows: `red-account.txt` (3/3 failed), `green-final.txt` (441/441), `green-wider.txt` (247/247), web `tsc` 19. Screenshots, taken before the account rows, come from a temporary harness (real console and hooks, replaced transport and session), since removed; not a live runtime, and phone dark was not captured.
+
+## Release D: D4-C remaining gaps (2026-12-29)
+
+`SAME_SESSION_VERIFY`; **not certified**, not committed or deployed. Supersedes the "Gaps for the owner" above where they differ.
+
+1. **Resend authorization.** The audited `authorize_resend` action had no screen. Problem Center now offers it, with confirmation and a note, only while the resend alert is active; Shopify evidence is re-read before anything is sent.
+2. **Aggregate matching.** An alert is folded into "N problems to resolve" only when its own batch, task, receive line or order is among the listed cases; others stay. The projection adds `source_exception_id` and `pick_batch_id`.
+3. **History.** One row counts Problem Center cases resolved in the last 7 days and opens the resolved list (`?status=resolved`). Investigating and uncommitted transfers are not counted.
+4. **No closure changed.** No record shows completion for the items below; nothing was invented.
+
+**Owner decisions.**
+- Items added after packing began: no resolution record. Smallest decision: may an owner/admin record "reviewed in Shopify" (audited, with a note), or does another record close it?
+- Fulfilment anomalies `line_unmapped`, `line_identity_missing`, `backfill_partial`, `zero_after_cancellation`, `status_unsupported`: does later Shopify evidence showing every ordered unit fulfilled close them (the existing mismatch rule)?
+- Customer data requests stay `REVIEW_REQUIRED`: export download is not completion and no completion action exists. What marks one answered?
+
+**Evidence** (`release-d-d4c/gaps/`): frontend RED 4/4 failed, integration RED 2/2 failed; GREEN integration 14/14 (new file and `dispatch-s5`), ops-console / Problem Center / shipping 639/639 (47 suites); backend `tsc` 0, web `tsc` 19 (same errors as before). The authorized-resend click itself was not exercised end to end; no browser or live runtime check.
+
+## Release D: D4-C final bounded corrections (2026-12-29)
+
+`SAME_SESSION_VERIFY`; **not certified**, independent review outstanding, not committed or deployed.
+Evidence: `release-d-d4c/final/`.
+
+**Fulfilment anomalies.** A new anomaly waits in Ops Console Waiting ("Checking with Shopify") for 30 minutes
+before it is To do. **The window is a proposal, not ratified.** `unmapped` closes only when the same
+fulfillment later maps completely. `identity_missing`, `backfill_partial`, `zero_after_cancellation` and
+`status_unsupported` close only when the per-line ledger covers every unit and custody or removal movements
+show it left; the order's fulfilled status is not enough. `backfill_partial` is no longer a To do (the
+merchant cannot complete it); it stays in the alert inbox. No new Problem Center cases.
+
+**Privacy.** To do lists only a data request whose review export the owner can still download. A downloaded
+review whose window has ended becomes `ESCALATED / EXTERNAL_ERASURE_OUTSTANDING`, which the certified
+founder command accepts; completion still needs its evidence. No migration. This supersedes the earlier
+statement that no completion action exists. Known limits: the code is named for erasure; requests already
+`REVIEW_WINDOW_EXPIRED` are not repaired (founder re-open statement applies); a review never downloaded
+still cannot complete.
+
+**Order-change contract (ratified; tracking only, nothing implemented).**
+- Covers: order pool, pre-release, released/unclaimed, picking, pick complete, pre-pack, packing,
+  packed/unshipped, partially shipped, fully shipped.
+- Before packing: update the existing order. Packed but unshipped: adjust the existing parcel through the
+  authorized workflow. Already shipped: added items go in a separate parcel under the same order.
+- Preserve completed work, inventory truth and physical custody.
+- Separate workstream to audit: additions, removals, quantity reductions, cancellations.
+- Related issues: GH-1387 (AMD-1, line identity) and GH-1388 (AMD-2, totals refresh) are prerequisites,
+  not this contract. GH-1335 (Pack shortage/hold recovery) is adjacent. No open issue found by title search
+  owns the lifecycle contract. One consolidated issue is drafted in
+  `release-d-d4c/final/order-change-issue-draft.md`; **not filed**.
+
+**Results.** RED: frontend 2/2 failed; integration 3 new behaviour tests failed, 27 passed (includes the
+status-alone guard, which holds before and after). GREEN: integration 35/35 (`035` hardening, privacy
+completion, D4-C lifecycle); ops-console and deep-link 341/341; backend `tsc` 0; web `tsc` 19 (baseline
+count). Fingerprints: `final/source-fingerprints.txt`. Updated to the new contract: the D4-C account and
+consolidation tests and the actionable-type list in the console model test. No browser or live check.
+
+## Release D: D4-C independent-review blocker corrections (2026-12-29)
+
+`SAME_SESSION_VERIFY` of the corrections; **not certified**, re-review outstanding, not committed or deployed.
+No review report file was found in the repository; the owner's brief was used as the findings.
+Evidence: `release-d-d4c/review-blockers/`. Supersedes the "D4-C final bounded corrections" entry where they differ.
+
+- **B1.** Closure sums `lineFulfillmentRemovals` (split fulfilments count). An empty line list no longer closes
+  `unmapped`. An order with imported (backfill) history closes only on LaSyncro's own shipment.
+- **B2.** The 30-minute delay is removed; no anomaly is held in Waiting. Groups read "fulfillment alerts".
+- **B3.** Downloading a data-request review hands it to the founder at once
+  (`ESCALATED / EXTERNAL_ERASURE_OUTSTANDING`); completion still requires the evidenced command. Settings shows
+  "With LaSyncro support", keeps the download while its window is open, and counts only owner actions.
+- **Blocked:** founder re-opening of an expired, never-downloaded data request. The only supported re-open
+  (`requeue-exhausted-redaction.sql`) takes erasure topics with three transient codes. Not extended. Settings
+  says "Download expired. Contact support."
+- **Packing in progress (ratified; tracking only):** preserve completed work, pause completion of the affected
+  order, add the extra picking requirement. The full lifecycle contract is tracked in GH-1403.
+- **Found while verifying:** the line-evidence types were missing from `LIFECYCLE_TYPES` (from the previous
+  correction), so they closed only when another lifecycle alert was active. Fixed.
+- **Results:** integration 60/60 (`033`, `035`); RED 3 failed before the fix (the split case failed in a
+  `035` placement whose stock was not confirmed; it was moved into `033` S8, where it failed until the fix).
+  The imported-history test passed before the fix and is GREEN-only evidence. Frontend RED 1 failed; GREEN
+  429/429; backend `tsc` 0; web `tsc` 19. The D4-C lifecycle suites were not rerun after the last fix.
+
+## Release D: D4-C privacy automation, Stage 1 (2026-12-29)
+
+`SAME_SESSION_VERIFY`; **not certified**, independent review outstanding (privacy, REVIEW-01); not committed or
+deployed. No migration. Evidence: `release-d-d4c/stage1/`. Contract: "Data-request automation" in the Shopify
+privacy decision contract, which also records Stage 2. Supersedes the 24-hour window behaviour in the D4-C
+entries above.
+
+- Data requests no longer expire by time (24-hour window and 48-hour deadline escalation removed for this topic
+  only). `deadline_at` is kept; an open overdue request sends the founder one email. **Limit:** the reminder
+  fires at the deadline, not before it.
+- Download is owner-only, on demand, `no-store`; refused after completion, in other states, or after shop
+  erasure. Shop erasure now ends such a request `PRIVACY_DATA_ERASED`.
+- To do and Settings list the same merchant obligation (not yet downloaded). The expired state, its "Request
+  help" button and the unused client call are removed, with the four UI tests of that button.
+- **Open recovery requirement:** `ESCALATED` data requests with `REVIEW_WINDOW_EXPIRED` or
+  `PRIVACY_DEADLINE_EXCEEDED` have no supported recovery path; they were not reopened or rewritten.
+
+## Release D: D4-C privacy automation, Stage 2 Milestone A (2026-12-29)
+
+`SAME_SESSION_VERIFY`; **not certified**, independent review outstanding (privacy, REVIEW-01); not committed or
+deployed. No migration. Evidence: `release-d-d4c/stage2a/`. Contract: "Stage 2, Milestone A" in the Shopify
+privacy decision contract.
+
+- Existing exporter only: missing customer fields (G1), carrier ledger and tracking payloads (G2), notes with
+  other people's contact details masked (G3), refusal after customer erasure (G5). Unknown fields are withheld
+  and listed by name.
+- RED 4 of 13 (the four new cases); GREEN 129/129 in the M1, D03, completion and historical suites on a fresh
+  disposable database; backend `tsc` 0.
+- **Not covered by a test:** refund-line notes and label resolution/void reasons with data; an erasure committing
+  during a download. **Not proven:** real carrier payload contents.
+- **Outstanding:** Milestone B (below) and the separate customer-erasure coverage correction.
+
+## Release D: D4-C privacy automation, Stage 2 Milestone B (2026-12-29)
+
+`SAME_SESSION_VERIFY`; **not certified**, independent review outstanding (privacy, REVIEW-01); not committed or
+deployed. Migration 0296 (additive) has run only on disposable databases. Evidence: `release-d-d4c/stage2b/`.
+Contract: "Stage 2, Milestone B" in the Shopify privacy decision contract.
+
+- E-mail-only identity, one obligation per Shopify data request, receipt confirmation of one exact export, one
+  restricted completion function, and refusal of any other completion by the runtime role. Owner reminder at
+  48 hours, founder at day 21. Settings: Download data, Confirm receipt, History.
+- **Automatic completion is not active.** No verified application-log evidence exists, so the standing coverage
+  record is empty and every confirmed request escalates to the founder.
+- RED: 12 of 25 M1 cases failed on the unchanged source (the new ones). First GREEN run 169/172; corrected: a
+  trigger's dependency on a column that 0266's rollback drops, and two mistakes in new tests. Final 172/172 in
+  the seven privacy suites, including 0296 down/up and the certified erasure suites. The day-21 case was added
+  after RED.
+- UI 78/78 (new cases RED against the committed screen); privacy and 0220 contracts 35/35; static RLS gates
+  pass; backend `tsc` 0; frontend `tsc` 19, none in changed files. Screen checked with fake data on desktop and
+  phone, light and dark.
+- **Not covered:** live acceptance, the full app shell, a production-size e-mail lookup, 0296 on a populated
+  database, and confirmation with a valid carrier-label record.
+- **Outstanding:** log and label evidence, a recovery path for unresolved identities, and the separate
+  customer-erasure coverage correction.
+
+## Release D: D4-C privacy automation, Stage 2 Milestone C (2026-12-29)
+
+`SAME_SESSION_VERIFY`; **not certified**, independent review outstanding (privacy, REVIEW-01); not committed or
+deployed. Scope set by the owner's Milestone C execution brief of 2026-12-29: the customer-erasure coverage
+correction that Milestones A and B left outstanding. Migration 0297 (additive, authorized by that brief) has run
+only on disposable databases. Contract: "Stage 2, Milestone C" in the Shopify privacy decision contract.
+Fingerprints: `release-d-d4c/stage2c/`; raw results are in restricted evidence.
+
+- Customer erasure now covers stored carrier events and operator notes on the customer's orders, and accepts an
+  e-mail-only request when it names exactly one customer. Shared carrier records go to review, unchanged.
+- RED: 5 of 31 M1 cases failed on the unchanged source (the new ones), each on the omission itself.
+- GREEN: 226/226 on the first run, in the seven privacy suites (including certified whole-shop, historical and
+  completion coverage, and 0297 down/up) and two neighbouring Pack and order-admission suites.
+- Privacy and 0220 contracts 35/35; static RLS gates pass; backend and migration `tsc` 0.
+- **Not covered:** live acceptance, 0297 on a populated database, erasure at production size.
+- **Outstanding:** independent review; enforcing the shared-record review at founder completion; everything
+  Milestone B lists except this correction. Data erased before 0297 is not revisited, as the brief requires.
+
+## Release D: D4-C privacy automation, certification blockers B1 and B2 (2026-12-29)
+
+`SAME_SESSION_VERIFY`; **not certified**, independent re-review outstanding (privacy, REVIEW-01); not committed or
+deployed. Scope set by the owner's brief of 2026-12-29 on the consolidated independent review. No migration.
+Contract: "Milestone A" (Notes, Recipients, Withheld content) and "Identity exceptions: founder recovery" in the
+Shopify privacy decision contract. Fingerprints: `release-d-d4c/blockers/`; raw results are in restricted evidence.
+
+- **B1.** The merchant file no longer assumes that a recipient is the purchaser. Recipient details without the
+  purchaser's full name, and all free text, are withheld and counted by source. The founder command reads them
+  for restricted review. This replaces Milestone A's masked notes (G3).
+- **B2.** The existing founder command verifies one stopped identity for a data request or a customer erasure, with
+  authorization and verification references and an audit entry. Contradicted, unknown or unproven identities stay
+  stopped. Both workflows run through to completion in tests, with completion requirements unchanged.
+- RED: 6 of 35 M1 cases failed on the unchanged source: four new cases and the two amended ones (G1, G3).
+- GREEN: 50/50 on the first run in the M1, whole-shop erasure and completion suites. Privacy and 0220 contracts
+  36/36; RLS boundary 9/9; backend `tsc` 0. The other accepted suites were not rerun.
+- Test changes: fixtures now give the purchaser a full name, and Milestone A's note assertions (G1, G3) follow the
+  new rule.
+- **Conditions:** routine automatic completion stays off until coverage is verified. The founder reviews shared
+  parcels by hand before completing such an erasure; automated enforcement is deferred by the owner.
+- **Not covered:** live acceptance and real carrier payloads. The identity audit entry is in the operator audit
+  log, which the runtime role can write; the completion audit is owner-only and immutable.
+
+## Release D: D4-C final certification reconciliation (2026-12-29)
+
+**D4-C disposition — privacy certified and frozen.** The targeted fulfilment-alert source review found no
+remaining blocker. Overall D4-C certification awaited the owner's decision on the alerts; it was given, see
+[D4-C closed locally](#release-d-d4-c-closed-locally-2026-12-29). The earlier entries retain
+the history of the corrections. GH-1403 remains separate. Deployment is pending.
+
+**Privacy — accepted, frozen.** Reuse the consolidated review and its B1/B2 delta. Stage 1 passed 116 integration
+and 392 UI tests. Milestones A, B and C passed 129, 172 and 226 integration tests respectively. The final delta
+passed 50 integration and 36 contract tests. All seven final source and five restricted evidence hashes matched
+[the manifest](release-d-d4c/blockers/source-fingerprints.txt). The [summary](release-d-d4c/blockers/results.txt)
+records 9/9 RLS passes. The restricted bundle lacks a separate delta RLS log, so that count is summary evidence.
+
+- B1 withholds unverified recipient details and free text from the owner file while preserving purchaser data.
+  The restricted founder command retrieves withheld content in a new private file.
+- B2 requires authorization, verified identity and a shop-scoped match. The founder records the decision and
+  reopens the original request atomically. Export and erasure retain their normal completion safeguards.
+  The operator audit log is writable by the runtime role. The completion audit is separately protected.
+- Freeze this scope at the final fingerprints. Reopen only an affected material change or evidence that
+  invalidates the decision.
+
+**Fulfilment alerts — targeted source verification.** The [correction evidence](release-d-d4c/review-blockers/) recorded
+same-session verification. This targeted source review found no remaining blocker. Both backend
+implementations, both console implementations and the 033 test match the correction manifest. The 035 and
+console test files have later privacy edits. The 035 hash matches Stage 1 and the console test hash matches
+Milestone B. The alert assertions were checked directly. Reuse the final 60/60 integration and 429/429 frontend
+runs for the alert behaviour at that revision. The D4-C lifecycle suites were not rerun after the last fix.
+
+- Unmapped alerts require a nonempty, fully mapped update for the same fulfilment at or after the alert time.
+  All four line-evidence types enter lifecycle processing. Every positive line needs full ledger coverage
+  plus warehouse shipment or sufficient summed removals, including split removals. Imported history requires
+  warehouse shipment. Fulfilled status alone is insufficient.
+- Actionable anomalies appear immediately in To do and the group counts alerts. Partial backfill stays in
+  the inbox. The earlier proposed Waiting delay is superseded.
+
+**Readiness and deployment.** Keep routine automatic completion disabled pending verified log and applicable
+carrier-label coverage. Verify founder access, restricted case storage and secure final delivery. Require
+documented manual shared-parcel review before completion. Handle legacy expired requests individually.
+Retain the read-only reconciliation of historically inactive alerts and fresh L2 acceptance after 0295 and
+runtime refresh. Verify target migration compatibility for 0296/0297 and deployed mandatory webhook subscriptions.
+Live acceptance and real carrier payloads remain outside the retained evidence. Release checks and explicit
+owner authorization for production migrations and deployment still apply.
+
+## Release D: D4-C closed locally (2026-12-29)
+
+**D4-C is certified and closed locally.** The owner accepted the fulfilment-alert certification (recorded from the
+owner's brief of 2026-12-29). Privacy was already certified and frozen. Basis for the alerts: the targeted source
+review and the reused 60/60 integration and 429/429 frontend runs above. This repository holds no separate
+independent review record for the alerts, and nothing was rerun for this entry.
+
+**Still open, unchanged:** every condition under "Readiness and deployment" in the entry above, GH-1403, integrated
+CI, and the owner's authorization for production migrations and deployment. The work is uncommitted. Reopen D4-C only
+for a material change to its files or evidence that invalidates the decision.
+
+## Release D: MAP-05 Package 1, map corrections (2026-12-29)
+
+Status: **independently certified** (recorded from the owner's brief of 2026-12-29), uncommitted. **Signed-in acceptance is
+outstanding.** [Evidence](release-d-map05-p1/README.md).
+
+- **G5, dock openings.** The warehouse grid and the display feed now return the saved opening, and the grid-to-map
+  conversion keeps it. This covers Pick, Stow, Count, phone and the warehouse display. "None" and Auto stay distinct.
+  The phone's barcode restriction is unchanged.
+- **G6, rack shelves in batch details.** A shelf of a placed rack counts as mapped and highlights its rack. A shelf of an
+  unplaced rack still reads "not mapped".
+- **G7, display theme.** The display's map always uses the dark scheme, like the page around it.
+- **R5, assumed capacity.** The 10-units-per-level assumption, its colour scale and its legend are removed. No production
+  caller passed quantities to it. `occupancyPresentation="neutral"` is still accepted, without effect, because three
+  pages pass it.
+- **R4, card over the selected location: not reproduced as a mirrored-view defect, no change.** 144 selections had no
+  overlap. With a tall card on a zoomed 760 x 420 map, 11 of 48 verified selections overlapped, in both views, where no free
+  position existed. *Corrected 2026-12-29: this said 96; the retained measurements cover 48.*
+
+**Tests.** Frontend RED 14 failed, then 464/464 in 39 suites. API RED 1 failed, then 31/31 on a disposable database. The
+first API run failed on the new test's own setup and is retained. Typecheck: web 19 (the same 19), backend 0.
+
+**Retired tests (TEST-05).** Assertions of the removed colour scale, in the occupancy-presentation, occupancy-knowledge
+and digital-twin suites. They protected a scale based on a capacity nobody records. New tests assert that quantity never
+changes the drawing. The operational-state and selection guarantees in those suites are kept.
+
+**Not done:** Packages 2 to 6 and the five owner decisions from the audit.
+
+## Release D: MAP-05 Package 2, contextual warehouse editor (2026-12-29)
+
+**Requirements ratified by the owner** (brief of 2026-12-29), recorded before any code. The state of each is in the table
+at the end of this section. Excluded: station destinations, entitlement changes, access-clearance storage.
+
+| ID | Requirement |
+|---|---|
+| P2-1a | Click and marquee selection keep their behaviour |
+| P2-1b | After a marquee that catches several types: a compact filter with All and only the caught types, with counts |
+| P2-1c | The filter changes the selection, never positions. All restores the caught selection. One type shows no filter |
+| P2-2a | Rack-to-aisle links are easy to find and make. Ambiguous links are never inferred or saved silently |
+| P2-2b | Selecting or moving an aisle moves its linked racks once and keeps their relative positions |
+| P2-2c | A rack can still be selected and moved on its own |
+| P2-2d | Identities, barcode validity and stock truth are preserved. If linking changes canonical addresses, a safe approach comes first. No migration or identity redesign without owner authorization |
+| P2-3a | The six existing controls and the alignment architecture are reused; mixed selections and linked groups behave correctly |
+| P2-3b | Rows, columns and sizes are preserved. Enabled and disabled states are correct; reasons on hover, focus and press |
+| P2-3c | The staggered four-Pack-station case is reproduced in the real editor before it is corrected |
+| P2-4a | Horizontal and vertical gap inputs in metres, edge to edge, for racks, aisle groups and stations |
+| P2-4b | They show the measured or mixed gap, assume no default, preview live and work by keyboard |
+| P2-4c | Placement and overlap limits hold; the existing save and revert are reused |
+| P2-5a | Unexpected snapping into empty space is reproduced and corrected; the grab point stays under the pointer |
+| P2-5b | Grid on: configured snapping. Grid off: free valid placement |
+| P2-5c | No unexpected relocation or double movement; invalid placement is shown clearly |
+| P2-5d | Escape or a failed save restores positions; one save per completed adjustment |
+| P2-6a | The existing Selection panel and shared components are reused: compact, non-blocking, no backdrop, only relevant controls |
+| P2-6b | It does not cover the selection or the preview, and no space is reserved while it is inactive |
+| P2-6c | The canvas is as large as possible and the warehouse optically centred; chosen zoom, pan and orientation stay |
+| P2-6d | Desktop, tablet and phone; no horizontal overflow |
+
+**State on 2026-12-29: implemented locally (P2-2a in slice 3), uncommitted, not independently reviewed.** Signed-in check and owner
+visual acceptance are outstanding. Evidence: [release-d-map05-p2](release-d-map05-p2/README.md).
+
+| ID | State |
+|---|---|
+| P2-1a to 1c | Done |
+| P2-2a | Built in slice 3 as spatial grouping, separate from the operational parent, so the readable address does not change |
+| P2-2b, 2c | Done where group editing is available. Without it (basic plan) an aisle still moves alone; entitlements were excluded |
+| P2-2d | Done: only positions are saved, no migration, no server change |
+| P2-3a to 3c | Done. Staggered rows that share nothing with another row now count as rows |
+| P2-4a to 4c | Done |
+| P2-5a to 5d | Done. Slice 2 narrowed how far a location may be moved: the small snap distance (S2-3c) |
+| P2-6a to 6d | Done; tested in the editor on its own, not in the signed-in page |
+
+**Implementation choices, not owner decisions:** the first piece of a row keeps its place when a gap is set; a drop without room goes
+back to its start; the panel moves to the left, or on a phone to the top, when it would cover the selection; a group can be dragged past other locations.
+
+### Slice 2: spatial grouping and drag refinement (2026-12-29)
+
+Rules S2-1a to S2-3d and the proposed storage: decision contract, "MAP-05 Package 2, slice 2". Evidence: [release-d-map05-p2s2](release-d-map05-p2s2/README.md).
+
+| Rules | State |
+|---|---|
+| S2-1a to 1c, S2-2a | Storage ratified by the owner on 2026-12-29; built in slice 3 |
+| S2-2b, 2c | Done for racks whose operational parent is the aisle (slice 1). Free groups: slice 3 |
+| S2-3a | Done in slice 1 |
+| S2-3b to 3d | Done locally, uncommitted, not independently reviewed |
+
+Saving and reloading a group, stocked racks and unchanged identities: see slice 3. Signed-in check and owner visual acceptance are outstanding.
+
+### Slice 3: spatial grouping (2026-12-29)
+
+Rules S3-1 to S3-5: decision contract, "Storage for S2-1". Evidence: [release-d-map05-p2s3](release-d-map05-p2s3/README.md).
+
+| Rules | State |
+|---|---|
+| S3-1 to S3-4 | Done locally. Seven database suites, 134 tests: save and reload, stocked racks, unchanged identities, parents, addresses and stock, refusals across shops and warehouses, plan limit, deleting and copying an aisle, migration forward and back |
+| S3-5 | Done locally. 683 floor-planning editor and page tests; real editor on desktop and phone, light and dark. Typechecks: web 19 errors (baseline) and none in floor planning, backend 0 |
+
+**Risk tier HIGH: a migration. Independent review is outstanding; nothing here is certified.** Migration 0298 has run only in throwaway databases.
+Open before release: the independent review, the production PostgreSQL version, a signed-in check and owner visual acceptance. Local development
+databases need 0298 before `npm run dev` starts, because its parity check reports it as MISSING.
+
+### Slice 3, certification corrections (2026-12-29)
+
+Independent review of slice 3 named three blockers. Evidence: [release-d-map05-p2c1](release-d-map05-p2c1/README.md).
+
+| Finding | State |
+|---|---|
+| B1 Rollback of 0298 could drop a group that was being saved | Corrected; two tests with two PostgreSQL connections |
+| B2 Alignment and gaps kept the values of the old group | Corrected; same result as a freshly opened editor |
+| B3 The panel could cover a location during a drag or gap preview | Corrected; no measurable extra cost with 200 linked racks |
+| Evidence gaps: aisle recreated, open work and reservation, operator refused | Closed through the real API |
+
+29 database tests, 150 editor tests, web typecheck 19 (baseline) after rebuilding the two modules. The owner ratified the deletion rule and the three named states.
+**Ready for independent delta certification; not certified.** Still open: that review, the production PostgreSQL version, a signed-in check, owner visual acceptance.
+
+## Release D: MAP-05 Package 2 certification and Package 3 (2026-12-29)
+
+**Package 2:** the owner records independent certification under decision contract v1.25. Implementation frozen; the 20 files of the P2 C1
+fingerprint list are unchanged. Remaining release gates: production PostgreSQL version, signed-in check, owner visual acceptance.
+
+**Package 3, station destinations (P3-1 to P3-6):** implemented locally, uncommitted, not independently certified. No migration.
+Open: browser and visual evidence (acceptance runtime stale), and the owner's decision on cancelled orders counted by a station.
+Evidence: [release-d-map05-p3](release-d-map05-p3/README.md).
+
+**Package 3 final corrections (P3-7, P3-8, contract v1.27):** implemented locally, uncommitted, **ready for independent certification**, not certified.
+Cancelled-order counting is decided (P3-7). Outstanding: signed-in visual acceptance, deferred to Package 6.
+**Package 4 requirement:** agent entitlement verification, then human acceptance, across all four plans.
+**GH-1403:** Intelligent Dispatch Protection consolidated into the existing issue; tracking only, no new issue.
+
+## Release D: P3 certification and cancellation warning correction (2026-12-29)
+
+**Package 3:** the owner records independent certification at decision contract v1.27. Signed-in acceptance and visual acceptance stay open.
+**Cancellation warning (shipping contract A3):** implemented locally, uncommitted, awaiting independent delta review. Packed orders, bulk handover
+and Outbound only; the GH-1403 lifecycle is not implemented. Evidence: [release-d-cancel-warning](release-d-cancel-warning/README.md).
+
+## Release D: cancellation warning certified, Package 4 shared map access (2026-12-29)
+
+**Cancellation warning:** the owner records independent certification of the bounded correction. It and Package 3 with its corrections are frozen.
+**GH-1403:** scope clarified in the issue and in shipping contract A3, documentation only. The issue stays open and is not implemented.
+
+**Package 4 (P4-1 to P4-6, map contract v1.29):** implemented locally, uncommitted, **not independently certified**. Basic and Core now get the real
+Overview map; live activity stays Growth and above. No price, limit, role, migration or server gate changed.
+Open: independent review, a signed-in check (acceptance runtime stale), and owner commercial and visual acceptance in Package 6.
+Evidence and acceptance checklist: [release-d-map05-p4](release-d-map05-p4/README.md).
+
+## Release D: Package 4 certified, UNIFIED-MAP-01 (2026-12-29)
+
+**Package 4:** the owner records independent certification at map contract v1.29. Signed-in, commercial and visual acceptance stay open.
+
+**UNIFIED-MAP-01 (U-1 to U-8, map contract v1.30):** reversible prototype, implemented locally, uncommitted, **not independently certified**.
+Overview is the one merchant-facing map, with inspector, filter, print window and direct editing. The Floor Planning menu entry is hidden; its
+page, route and entitlement stay. No migration, API, price, limit or permission changed.
+Open: independent review, owner visual and hands-on acceptance, a signed-in check (acceptance runtime stale), Help texts.
+Evidence, amendments and rollback: [release-d-unified-map-01](release-d-unified-map-01/README.md).
+
+## Release D: canonical warehouse address, slice 1 (2026-12-29)
+
+**Decisions (CA-1 to CA-12, map contract v1.31):** one address on the map, the label, in the barcode and when typed. Migration 0299 is authorized for
+the label slice only and is not written. Reactivation goes to the closest valid place, addresses on a last label stay reserved, and 0.25 mm is a provisional minimum bar width.
+
+**Slice 1, resolution and scanning (CA-3 to CA-8):** implemented locally, uncommitted, **ready for independent review, not certified**. The full address
+resolves to the internal code in every warehouse flow; ambiguous values and address collisions are refused. Supersedes MI-D25 in part.
+No migration, label, permission or phone route changed.
+Open: independent review, a signed-in and phone check, existing collisions in real shops, slices 2 to 4.
+Evidence: [release-d-canonical-address-s1](release-d-canonical-address-s1/README.md).
+
+**Slice 1 certification corrections (2026-12-29):** the independent review found two blockers in Count. B1, web: the scanned value is kept and sent exactly
+as it is. B2, phone: the server's list decides alone, by exact match. Both corrected locally, uncommitted, **awaiting independent delta certification**.
+No server code, permission, phone route, label or migration changed.
+
+**Slice 1 correction C2 (2026-12-29):** web Count no longer removes spaces before the lookup, so a malformed value confirms no bin (CA-4). Corrected locally,
+uncommitted, **awaiting independent delta certification**. Phone Count needs no further correction.
+**Integrated acceptance gate, open:** frontend and backend from the same source version, because phone Count relies on the server's `location_scans`.
+
+**Slice 1 certification (2026-12-29):** the owner records independent certification of slice 1 with corrections B1, B2 and C2. The implementation is frozen;
+all 30 fingerprints matched before slice 2 began. The matched-version gate and the signed-in and phone checks stay open.
+
+**Slice 2, label generation and label state (CA-1, CA-2, CA-9 to CA-11; map contract v1.32):** implemented locally, uncommitted, **ready for independent review,
+not certified**. Printed address, barcode and preview are the same; one label and a sheet record address and date alike, or nothing. Migration 0299 is written
+and tested on disposable databases only. Dymo 1×2.125 is refused for nearly every address at the provisional 0.25 mm.
+Open: independent review, physical print-and-scan, paired runtime acceptance, Help article, slices 3 and 4.
+Evidence: [release-d-canonical-address-s2](release-d-canonical-address-s2/README.md).
+
+**Slice 2 certification (2026-12-29):** the owner records independent certification of slice 2. The implementation is frozen; all 22 fingerprints matched
+before slice 3 began. Physical print-and-scan and paired runtime acceptance stay open.
+
+**Slice 3, location lifecycle and maps (CA-12, M1 to M8; map contract v1.33):** implemented locally, uncommitted, **ready for independent review, not certified**.
+An inactive location is on no map and takes no space. It returns to its saved place, else the closest free place, else unplaced, and the merchant is told which.
+Several locations change together or not at all (Core and above). A parent names what is inside before it is deactivated or removed. No migration or new permission.
+Open: independent review, a signed-in check on a paired runtime, Help article, slice 4.
+Evidence: [release-d-canonical-address-s3](release-d-canonical-address-s3/README.md).
+
+**Slice 3 correction C1, closest valid place (M3, 2026-12-29):** the independent review found that a returning location could move up to 0.05 m too far, or stay
+unplaced although it fitted, because the search did not use the overlap rule's own 0.05 m. Corrected in the one shared calculation; the overlap rule is unchanged.
+Implemented locally, uncommitted, **awaiting independent delta certification**. No lifecycle, address, label or migration change.
+
+**Slice 3 certification (2026-12-29):** the owner records independent certification of slice 3 with correction C1. The implementation is frozen; all 30 fingerprints
+matched before slice 4 began. A signed-in check on a paired runtime stays open.
+
+**Slice 4, Locations & labels (W1 to W4; map contract v1.34):** implemented locally, uncommitted, **ready for independent review, not certified**. The print window
+is now one window with every location, its full address and three separate states; what can be done with it; and the sheet preview. A new parent shows each old and
+new address first and then offers exactly those labels. The format check also answers for the single label. No migration, permission, plan or menu entry changed.
+Open: independent review, a signed-in check on a paired runtime, physical print-and-scan, owner visual acceptance.
+Evidence: [release-d-canonical-address-s4](release-d-canonical-address-s4/README.md).
+
+**Slice 4 correction C1, bulk selection (2026-12-29):** the independent review found that selecting all shown locations also selected matches after the first 200 rows.
+Now only drawn, matching rows are selected. Selected locations that are not shown are always counted, and a bulk change that includes them asks first.
+Implemented locally, uncommitted, **awaiting independent delta certification**. No server, plan, migration or label change.
+
+**Slice 4 certification (2026-12-29):** the owner records independent certification of slice 4 with correction C1. Slices 1 to 4 are frozen; all 24 slice 4
+fingerprints matched before the MAP-05 rack access space audit began. A signed-in check on a paired runtime, physical print-and-scan and owner visual acceptance stay open.
+
+**MAP-05 Package 5, rack access space and operational visualization (P5-1 to P5-12; map contract v1.35):** implemented and verified locally, uncommitted, **not independently certified**.
+A merchant can set the space wanted in front of and behind a rack. It turns with the rack, is copied by Multiply, is drawn as one area where racks share it, and warns when
+it is not free; it never refuses or moves anything. Work is shown by a strong edge that fades inward; yellow and red edges pulse gently. Migration 0300 (two optional columns) ran on
+disposable databases only. No permission, plan or signal changed.
+Open: independent review, a signed-in check on a paired runtime, owner visual acceptance.
+Evidence: [release-d-map05-p5](release-d-map05-p5/README.md).
+
+**MAP-05 Package 5, visual refinement (P5-13 to P5-16; map contract v1.36):** implemented and verified locally, uncommitted, **not independently certified**.
+Quiet aisle lines until inspected, one line where outlines meet, a still line on racks whose work is hidden, movement on Overview only, and access space beside the dimensions. The certified
+Tab order of MAP-02 C4 is replaced on purpose. At 500 racks with access space on all of them the plan opens in 170 ms
+(was 226, accepted on 2026-12-27: 187). Type errors: 19, the baseline.
+Open: independent delta certification, a signed-in check on a paired runtime, owner visual acceptance.
+Evidence: [release-d-map05-p5](release-d-map05-p5/README.md), `c1.patch` and `c1.txt`.
+
+**MAP-05 Package 5, correction C2 (P5-6, P5-14, P5-16; map contract v1.36):** corrected and verified locally, uncommitted, **not independently certified**.
+The three blockers of the independent review: the share of access space in sight now follows what is drawn, warnings count everything that reaches into access space from 1 mm, and "Moves with"
+comes after Shelves and before the actions. Placement tolerance, storage and the migration are unchanged. 500 racks with work and access space first paint in about 132 ms (123 ms before this correction); frames unchanged.
+Open: independent delta certification, a signed-in check on a paired runtime, owner visual acceptance.
+Evidence: [release-d-map05-p5](release-d-map05-p5/README.md), `c2.patch` and `c2.txt`.
+
+**MAP-05 Package 5, R19 simplified (P5-14; map contract v1.37, ratified by the owner):** implemented and verified locally, uncommitted, **not independently certified**.
+The numerical visibility limit is gone. Work of a rack has a still line whenever anything may be drawn over a part of its access space, or more urgent work has a part of the same floor. 108 cases compared
+with the drawing: none missed, one rack with a line it does not need. The other rules of the package, storage and the migration are unchanged. Speed at 500 racks is not worse.
+Open: independent delta certification, a signed-in check on a paired runtime, owner visual acceptance.
+Evidence: [release-d-map05-p5](release-d-map05-p5/README.md), `r19.patch` and `r19.txt`.
+
+**MAP-05 Package 5 (P5-A) certification (2026-12-29):** the owner records P5-A as certified under map contract v1.37 and freezes its scope (P5-1 to P5-16).
+This replaces "not independently certified" in the four Package 5 entries above. A signed-in check on a paired runtime, owner visual acceptance and release stay open. GH-1396 and earlier certified work are unchanged.
+
+**MAP-05 P5-B, unified warehouse intelligence: regression contract locked (2026-12-29; map contract v1.38). Not implemented, no tests run.**
+The owner ratified S1 to S4; new consolidated Ops Console obligations and cross-workflow information are Growth and Scale only, lower-plan workflows and safeguards unchanged. Sequence: S1 map figures (failing tests first: stow population, awaiting pack), S2 actions, S3 Console rows, S4 Problem Center information, then B7, B10, Help and acceptance.
+Deferred: open receiving jobs on Overview, automatic recovery or re-promise, prediction. GH-1403 stays open and owns all new cancellation guidance and dispatch protection. Basis: same-session code audit at `d01d75493`; contract and figures: decision contract, "MAP-05 P5-B".
+
+**MAP-05 P5-B dispatch visualization amendment (2026-12-29; map contract v1.39). Not implemented.** S5 added: affected batch and parcel groupings pulse in the Awaiting pickup panel (CV-1 to CV-6, B7). No physical location of a parcel or batch is recorded, so no map pallet: GH-1403, with partial cancellations.
+
+**MAP-05 P5-B, S1 to S3 and the dispatch groupings (2026-12-29; map contract v1.40):** implemented and verified locally, uncommitted, **not independently certified**. S4 is not started.
+Map figures now count what the lists offer: open stow tasks with the units still to place, stow without a location, and units picked but not packed. Location figures lead to the existing pages. Cancelled orders awaiting pickup are listed by batch and recorded parcel; no zone, station or location changes.
+The Ops Console has one row for stow and one for return decisions. All of it is Growth and Scale; lower plans request and show nothing new. No migration, table or write path.
+Selection refinement is assigned to P6; its content is still to be given by the owner. Order changes, partial cancellation and map pallets stay with GH-1403.
+Open: independent certification, a signed-in check on a paired runtime, owner visual acceptance. Evidence: [release-d-map05-p5b](release-d-map05-p5b/README.md).
+
+**MAP-05 P5-B correction C1 (2026-12-30; map contract v1.41):** both certification blockers corrected and verified locally, uncommitted, **returned for independent delta certification**.
+B7d, CV-3: the signal of a partly departed cancelled order no longer depends on the count of whole orders, and opens the Outbound list that holds it. B3, B6: Inbound, Warehouse Operations and the Ops Console read one stow list in one shape and state the same units still to place.
+No migration, write path or S4 work. A signed-in check, Help and owner visual acceptance stay open. Evidence: [release-d-map05-p5b, C1](release-d-map05-p5b/README.md#correction-c1-2026-12-30).
+
+**MAP-05 P5-B S1 to S3 with C1, certification (2026-12-30):** the owner records them as independently certified; 28 fingerprints matched. This replaces "not independently certified" in the P5-B entries above. P5-A and Canonical Address S1 to S4 are also certified.
+
+**MAP-05 P5-B S4, recoverable units beside blocked orders (2026-12-30; map contract v1.42):** implemented and verified locally, uncommitted, **returned for independent certification**.
+The blocked orders on the Overview map now name, per item, the units in Problem Center that the server would accept for `re_stow`, as "not yet available", next to the unchanged shortage, with a way to Problem Center. The figure and the action share one eligibility. Growth and Scale, with Problem Center access.
+Nothing is recovered, reserved, released or promised. No migration, table or write path. A signed-in check and owner visual acceptance stay open. Evidence: [release-d-map05-p5b, S4](release-d-map05-p5b/README.md#s4-recoverable-units-2026-12-30).
+
+**MAP-05 P5-B S4 correction C1 (2026-12-30; map contract v1.42):** the B8 certification blocker is corrected and verified locally, uncommitted, **returned for independent delta certification**.
+After a refusal, a failed read brought the earlier figures and the action back. Now both stay hidden until an authorized read succeeds, also after a change of plan, person or shop. Client only; the server read and the eligibility are unchanged. Evidence: [release-d-map05-p5b, S4 C1](release-d-map05-p5b/README.md#s4-correction-c1-2026-12-30).
+
+**MAP-05 P5-B S4 with C1, certification (2026-12-30, map contract v1.42):** the owner records independent certification of S4 including the B8 refusal correction. All 40 fingerprints matched against the [current manifest](release-d-map05-p5b/fingerprints.sha256) on `feat/release-d` at `d01d75493` plus uncommitted work. This supersedes both pending S4 dispositions above. P5-A (v1.37) and P5-B (v1.42, S1 to S4 and dispatch groupings with both corrections) are frozen.
+Evidence: [S4 and C1](release-d-map05-p5b/README.md#s4-correction-c1-2026-12-30). Signed-in paired runtime, owner visual acceptance, Help and release remain open. The over-100 case and speed at high case volume lack database proof. P6 remains separate.
+
+**Overview selection runtime error (2026-12-29): stale build, no source defect.** `modules/floor-planning/dist` predated the source and `./inspection` lacked the `LocationsWorkspace` export that Overview imports. `modules/shared` and `modules/floor-planning` rebuilt; no source changed; the module Vite serves now has the export.
+Signed-in selection check **not done**: runtime freshness BLOCKED (backend build stale, 293 of 299 migrations applied, backend process stale; evidence `~/.lasyncro/l2-acceptance/evidence/runtime-freshness/`). The acceptance database, processes and GH-1396 were not touched.
+
+**MAP-05 P6-A, bench, selection and search destination (2026-12-30; map contract v1.43):** implemented and verified locally, uncommitted, **returned for independent certification and the owner's acceptance of the drawing**.
+Pack is an open bench with flat cartons at the rear, and a label printer and a screen at the two front ends. Racks end in a flat top shelf. Cartons and stock bins are cardboard brown in both themes. A selected location keeps its colours and the rest steps back; its outline is gone and keyboard focus has its own ring. A location found by Global Search opens Overview with that location selected; Floor Planning links keep working.
+Four older suites had assertions on the outline or the earlier dimming, and one on the search destination; each was replaced by the new rule. No migration, API, permission, plan or stored footprint changed. CPT, Pulse and Inventory were not touched; GH-1396 is unchanged.
+Open: independent certification, a signed-in check on a rebuilt runtime, Help. Evidence: [release-d-map05-p6a](release-d-map05-p6a/README.md).
+
+**MAP-05 P6-A correction C1 (2026-12-30; map contract v1.44):** certification findings on P6-4 and P6-6 corrected locally, uncommitted, **returned for independent delta certification**.
+The red mark of a problem keeps its full strength on a rack or level that is faded for a selection, search or filter. Global Search shows the exact level on its rack, also where a filter hid it. A location that is inactive or not placed opens its details on Overview with its placement stated; the redirect to Floor Planning is gone. The light value of `--space-azure` changed from #1FA8FF (2.1:1 on the map floor) to #0B84D8; this token also colours work in progress in Warehouse Operations and the opening count.
+No migration, API, permission, geometry or camera rule changed. Evidence: [c1](release-d-map05-p6a/c1/README.md).
+
+**MAP-05 P6-A correction C2 (2026-12-30; map contract v1.45):** C1 checked against the certified Canonical Address S3 (CA-12, M2) and corrected locally, uncommitted, **returned for independent delta certification**.
+Inactive locations were already drawn on neither map. Two C1 defects around them are corrected: the inspector said "its place is kept on the map", and a search link to a location that is not drawn switched hidden layers and racks on again. Inspection, exact level, red marks and camera are as before. The other users of the blue token were checked by contrast: no material regression.
+No migration, API, permission, geometry, camera or colour changed; GH-1396 was not touched. Evidence: [c2](release-d-map05-p6a/c2/README.md).
+
+**MAP-05 P6-A correction C3 (2026-12-30; map contract v1.46):** the two remaining certification blockers, P6-6 and P6-4, corrected locally, uncommitted, **returned for independent delta certification**.
+A level whose parent is a shelf was never drawn, because every shelf was drawn as flat floor space, and the search link switched on the wrong layer. A shelf with levels in use now stands like a rack, and the link shows the layer of the parent. The fitted view was measured on what the filters left, so showing a rack moved the camera; it is now measured on the whole layout.
+137 affected suites, 1882 passed. No migration, API, permission, stored geometry or colour changed; GH-1396 was not touched. Evidence: [c3](release-d-map05-p6a/c3/README.md).
+
+**MAP-05 P6-A with C1 to C3, certification (2026-12-30):** the owner records it as independently certified; all 60 fingerprints matched against the [manifest](release-d-map05-p6a/fingerprints.sha256). This replaces the pending dispositions of P6-A, C1, C2 and C3 above. P5-A, P5-B, P6-A and Canonical Address S1 to S4 are frozen. A signed-in check on a rebuilt runtime stays open.
+
+**MAP-05 P6-B, carrier cutoff, UPH and Operations Pulse (2026-12-30; map contract v1.47, PB-1 to PB-8):** implemented and verified locally, uncommitted, **returned for independent certification**.
+Carrier Settings could not read or save the cutoff, because its address was not mounted on the server. It now has its own address, for owners and admins from Core. Overview, Warehouse Analytics and the Floor Display read the cutoff and today's shipped orders from the same source. Required UPH and on-track claims are withdrawn. Pick progress compares units with units.
+No migration, stored column, plan boundary or certified population changed; GH-1396 was not touched. Open: independent certification and a signed-in check on a rebuilt runtime. Evidence: [release-d-map05-p6b](release-d-map05-p6b/README.md).
+
+**MAP-05 P6-B correction C1 (2026-12-30; map contract v1.48):** the independent review's blockers on PB-2, PB-6 and PB-7 corrected locally under the owner's decisions, uncommitted, **returned for independent delta certification**. Verified in a second session after the first stopped at its time limit; no product code changed in the second.
+One cutoff and shop-day calculation, exact across clock changes, now also serves Order Detail. A timezone that cannot be read gives unknown figures and no failed query on Overview, Warehouse Analytics, the display and Order Detail. The display counts packed orders only. Warehouse Analytics shows LaSyncro departures beside the all-channel figure. Refused figures stay hidden until a read succeeds.
+No migration, permission, plan boundary or certified population changed; GH-1396 was not touched. Evidence: [c1](release-d-map05-p6b/c1/README.md).
+
+**MAP-05 P6-B correction C2, one shop timezone (2026-12-30; map contract v1.49, TZ-1 to TZ-6): BLOCKED**, uncommitted.
+The shared resolver, shop-day moments on every surface, the setting, the To do row and migration 0301 are written; interface and contract suites pass, apart from five older failures in `commercial-readiness-gh1209`. The migration runner refuses 0301, because the reconnect security guard admits no structural change of `shops` without a contract review. No server suite has run on the final source.
+Next: the owner's decision on a pinned exception for `shops.timezone`, then the server suites. The code must not ship without 0301. GH-1396 was not touched. Evidence: [c2](release-d-map05-p6b/c2/README.md).
+
+**MAP-05 P6-B correction C2, continued (2026-12-30; map contract v1.49):** the owner ratified that 0301 may remove NOT NULL and the UTC default from `shops.timezone` only. Complete locally, uncommitted, **returned for independent security and delta certification**. This replaces the BLOCKED entry above.
+The reconnect security guard has a second named exception that admits exactly those catalog values for 0301 and refuses everything else. T1 to T7 and the neighbouring server suites pass. Five further server cases and five of the side navigation fail the same way without C2. Web types stay at the baseline of 19.
+0301 goes before the code at release. GH-1396 was not touched. Evidence: [c2](release-d-map05-p6b/c2/README.md).
+
+**MAP-05 P6-B correction C3, revenue and timezone (2026-12-30; map contract v1.50, TZ-5):** the two revenue findings of the independent review corrected locally, uncommitted, **returned for independent delta certification**.
+Overview adds up the sales between moments of the Shop Clock instead of reading the stored daily rows, and those rows take their days from the Shop Clock. 7 server cases failed before; 184 in 9 suites pass after. No migration; 0301 and its security exception were not touched, nor was GH-1396.
+For the consolidated release regression, not part of C3: the outdated entitlement mock (`wms-display-commercial-access-gh1219` F), the catalog privilege regression (`catalog-lifecycle-gh1262` M1a to M1c) and the superseded side navigation assertions (`commercial-readiness-gh1209`). Evidence: [c3](release-d-map05-p6b/c3/README.md).
+
+**MAP-05 P6-B correction C4, revenue arithmetic (2026-12-30; map contract v1.51, TZ-5):** the two arithmetic findings of the independent review of C3 corrected locally, uncommitted, **returned for independent certification**.
+A day's revenue is rounded after it is added up and the difference is that of the rounded days; a sale with several risk snapshots counts once, by its current one. 6 cases failed before; 131 in 5 suites pass after. No migration; 0301, its security exception and GH-1396 were not touched. Evidence: [c4](release-d-map05-p6b/c4/README.md).
+
+**MAP-05 P6-B certification and freeze (2026-12-30, map contract v1.51):** the owner records independent certification through C4, superseding the pending P6-B and C1 to C4 dispositions above. PB-1 to PB-8 and TZ-1 to TZ-6 are frozen. The review covered the Shop Clock architecture, rounding after daily aggregation, the difference between rounded days and counting each sale once using its current risk snapshot. Migration 0301 retains its security certification for the pinned shops.timezone exception.
+
+[C4 evidence](release-d-map05-p6b/c4/README.md) records 131 of 131 integration tests passing across five suites. All three [fingerprints](release-d-map05-p6b/c4/fingerprints.sha256) were independently verified and matched again on feat/release-d at d01d75493 with uncommitted work. The [launcher log](release-d-map05-p6b/c4/green.txt) records exit 1 during cleanup after the tests passed.
+
+Consolidated acceptance remains open for stale daily projection rows, test launcher cleanup, measured performance, reviewer demo revenue, signed-in acceptance on the rebuilt runtime and production migration compatibility. Migration 0301 precedes the code at release.
+
+**MAP-05 P6-C regression contract (2026-12-30; map contract v1.52, C1 to C5):** documentation only, uncommitted. Owner decisions and P6C-C1-1 to P6C-C5-3 recorded with reuse, boundaries, RED/GREEN and browser acceptance. No product code, test or run. P6-B stays frozen. Open: the P6-C audit findings are not in the repository; which surface reuses the Stock controls; browser delivery of the two chords is unverified. Next: owner review, then RED. See the [regression contract](../../../blueprints/overview-isometric-map-regression-contract.md).
+
+**MAP-05 P6-C implementation (2026-12-30; map contract v1.52, C1 to C5):** implemented locally, uncommitted, **returned for independent delta certification**. 295 of 298 targeted tests; the 3 failures reproduce with the previous hook. Typecheck 25 against 19 recorded, none in patched files, extra six untraced. Open: Overview, suppliers-portal and floor-planning suites not finished, browser delivery of the chords, signed-in acceptance, Stock control consumer. [Evidence](release-d-map05-p6c/README.md).
+
+**MAP-05 P6-C correction C1 (2026-12-30; map contract v1.52):** uncommitted, **returned for independent certification**. Typecheck 25, identical to the pre-P6-C contents. C5: `FilterSortControls` shared by Stock and the Suppliers order list. Coverage for coach progression, chord bindings, focus and tooltips. T32 failed once and passed alone. Open: browser acceptance; other Suppliers, Overview and floor-planning suites not run. [Evidence](release-d-map05-p6c/c1/README.md).
+
+## MAP-05 implementation freeze (2026-12-31, CI-RECON-01)
+
+**P6-C independently certified through correction C1. Freeze P1–P6.** The independent read-only review on feat/release-d at d01d75493 with WIP covered P6C-C1-1 through P6C-C5-3 under v1.52. This supersedes the pending P6-C dispositions above. Prior certifications and their evidence carry forward. Reopen only a proven affected delta.
+
+**SOURCE_FINDING.** All 15 [original](release-d-map05-p6c/fingerprints.sha256) and 23 [correction](release-d-map05-p6c/c1/fingerprints.sha256) fingerprints matched. The two patches reversed and replayed byte for byte. The correction added eight paths and superseded no original source or test file. The 25 pre- and post-P6-C diagnostics match by file, line and code, with zero in the changed files. The historical 19-to-25 difference remains for CI reconciliation.
+
+**SIMULATED_TEST.** The [first run](release-d-map05-p6c/green.txt) passed 295/298. Three countCompletionExit failures reproduced with the previous hook. The [correction](release-d-map05-p6c/c1/green.txt) passed 304/308. Sidenav passed 28/28 after the role reset. Suppliers T32 failed once in combination and passed in isolation with both versions, 23/23 each. Neighbouring Overview, Suppliers and floor-planning suites remain outstanding.
+
+**Consolidated acceptance remains open.** Verify the rebuilt paired runtime before signed-in checks. Retain the [browser matrix](../../../blueprints/overview-isometric-map-regression-contract.md), including contextual navigation, coach progression and dismissal, logo first paint, responsive grid and both menus. Record physical shortcut delivery and bookmark conflicts by browser and OS. Keep approved chords. Repeat map performance measurement after MAP-05. Retain stale projection, reviewer demo revenue, launcher cleanup, migration compatibility and production acceptance obligations. Migration 0301 precedes the code. GH-1396 physical printing and scanning remain separate.
+
+## CI-R1: GH-1262 M1 reproduction (2026-12-31)
+
+**BLOCKED at the time limit. M1a to M1c reproduced; nothing corrected.** feat/release-d at d01d75493 with WIP, isolated sanitized copy with its own containers and database. 61 of 64 passed, 3 failed. The database was dropped, `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`, and this run's containers, volumes and network were removed. [Evidence](release-d-ci-r1/red.txt).
+
+- **M1a:** historical assertion. The test expects 0218 at the end of the migration ledger; later migrations from 0219 follow it.
+- **M1b:** the 0217 `assertSecurityPostconditions` rejects the current chain. Cause not established. To check: the privacy trigger pin that 0266 adds.
+- **M1c:** expected policy commands `a,r,w`, received `a,d,r,r,w`. From source, not proved at runtime: 0266 adds tenant-scoped erasure select and delete policies for `sf_privacy_executor` (SAFE-02-PRIVACY-1076). The later M1c assertions (roles, `sf_app` privileges, function grant, tenant isolation) did not run.
+- **Disposition:** no security defect established and none ruled out. Next: find the M1b cause, correct M1a and M1c without weakening them, assert the privacy executor's exact grants, rerun the suite.
+
+## CI-R1: GH-1262 M1a to M1c resolved (2026-12-31)
+
+**COMPLETE locally, uncommitted.** Supersedes the BLOCKED entry above. feat/release-d at d01d75493 with WIP. Only `catalog-lifecycle-gh1262.test.ts` changed; no migration, permission or product code. `TARGETED_INTEGRATION`, `SAME_SESSION_VERIFY`: 64 of 64, runner exit 0, `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`, this run's containers, volumes and network removed. [Green](release-d-ci-r1/green.txt), [fingerprints](release-d-ci-r1/fingerprints.sha256).
+
+- **M1a (obsolete expectation):** migrations from 0219 follow the tail. The test now requires 0212, 0215, 0216, 0217 and 0218 contiguous and in order, with the 0214 absence and checksums unchanged.
+- **M1b (obsolete expectation):** 0217 raises `RECONNECT_ROLE_OWNERSHIP_OR_MEMBERSHIP_INVALID` because 0220 adds a state-bound finalizer owned by the reconnect owner beside the original. The test pins that rejection and those two functions as all either reconnect role owns, and requires the current 0277 postconditions (0220, 0266 privacy fence, 0277) to pass.
+- **M1c (obsolete expectation):** the two extra policies are the GH-1076 erasure select and delete for `sf_privacy_executor`, tenant-bound, matching the M3 executor privileges in the privacy decision contract. Added: exact policy set; executor is NOLOGIN, no superuser or RLS bypass, no memberships, DELETE plus `shop_id` SELECT only; discovery function granted to `sf_app` only; own-tenant and foreign-tenant reads for `sf_app` and the executor. All earlier M1c assertions are unchanged and ran.
+- **Disposition:** no security discrepancy found in the M1 scope. The other regressions listed for consolidated acceptance remain open.
+
+## CI-R2: obsolete expectations and test fixtures (2026-12-31)
+
+**COMPLETE locally, uncommitted.** feat/release-d at d01d75493 with WIP. Eight test files changed; no product code, migration or permission. CI-R1 reused, not rerun. `SIMULATED_TEST` and `TARGETED_INTEGRATION`, `SAME_SESSION_VERIFY`: six host suites 115/115 exit 0; three integration suites 42/42, runner exit 0, `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`, this run's containers, volumes and network removed. [Before](release-d-ci-r2/red.txt), [final](release-d-ci-r2/green.txt), [patch](release-d-ci-r2/ci-r2.patch), [fingerprints](release-d-ci-r2/fingerprints.sha256).
+
+- **GH-1219 F:** the simulated failure now hits `resolveEffectiveAccessForShop`, used by the active capability resolver, and both calls are asserted. 503, no-payload and no-write assertions unchanged.
+- **GH-1209:** UNIFIED-MAP-01 hides the Floor Planning menu entry. Sidenav rows no longer expect it and its absence is asserted per plan; plan behaviour stays proven on the tab, now for Basic as well as Core.
+- **GH-1222 write-off:** the host's read-only bin lookup is answered for the exact scan. Exactly one lookup and one write, the write on the registration route. The integration role-boundary suite passed unchanged (control).
+- **Pick location:** the fake transaction gained `orWhereIn` and `orderBy`; canonical addresses resolve to none for fixtures without address parts.
+- **Loss authority:** the mock now provides `resolveStoredLocationScan`.
+- **First entry:** the inactive-warehouse case deactivates bin, root, then warehouse, and asserts the database refuses the old order (`LOCATION_PARENT_IN_USE`).
+- **countCompletionExit:** the bin scan is answered for the two real codes only.
+- **Suppliers T32:** returns correlation now has the `data` and `suppliers` arrays. The earlier single failure did not reproduce before the change.
+- **Disposition:** no product defect found. The CI-RECON-01 findings document is not in the repository; the brief's list was used. Independent certification is consolidated after CI-R3.
+
+## CI-R3: frontend TypeScript diagnostics (2026-12-31)
+
+**COMPLETE locally, uncommitted.** feat/release-d at d01d75493 with WIP. CI-R1 and CI-R2 reused, not rerun. Frontend diagnostics 25 to 0: the six stale-declaration ones disappeared on rebuilding floor-planning and overview from current source, the other 19 are corrected. Production build exit 0; 25 affected suites, 299 of 299. `SAME_SESSION_VERIFY`. No `any` cast, suppression, compiler setting or dependency change; no migration. Evidence: [before](release-d-ci-r3/typecheck-before.txt), [after](release-d-ci-r3/typecheck-after.txt), [verification](release-d-ci-r3/verification.txt), [patch](release-d-ci-r3/ci-r3.patch), [fingerprints](release-d-ci-r3/fingerprints.sha256).
+
+- **One runtime correction (product defect):** `Ft1ChecklistShell` and `Ft1OnboardingGate` passed one object as the event name to `emit`, so neither sent a `ui.intent` event. Both now call `emit('ui.intent', payload)`, as `checklistIntentAdapter` does. The `Ft1ChecklistShell` assertion that pinned the object form was corrected.
+- **Same behavior:** `palette.dark` is not a palette key, so the existing fallback colours are now written directly; the Finances tooltip formats only string or number labels; the Stow fallback resolves `undefined`.
+- **Types only:** virtual module, session generation and MUI augmentations (`apps/frontend/types/`); SimpleBar props omit the clashing `color` and `ref`; the Cash Flow summary carries `runway_days` and `comparison`, which the server already sends.
+- **Limits:** `@mui/x-tree-view` is not installed, so the existing tree-item override has a local minimal type. Not checked in a browser. **Next:** one combined independent certification of CI-R1 to CI-R3.
+
+## Release D: freeze and release closure audit (2026-12-31)
+
+**Owner direction.** Close and deploy Release D before the remaining pre-launch obligations, which move to Release E. MAP-05 P1 to P6 and CI-R1 to CI-R3 are independently certified; this records the combined CI certification and supersedes "not yet certified" in the CI-R entries above. Release D implementation is frozen; reopen only for a proven affected delta.
+
+**Result: BLOCKED**, on one certification record and on release gates. No further product implementation was identified. Evidence class: source and record reconciliation at `d01d75493` with WIP, read only; no tests, build, database or provider call by this audit.
+
+**Blocker.** No certification is recorded for the first D4 corrections ("D4 implemented except map completion" and the OPS-GUIDANCE-01 corrections) or for D4-B (operational alert lifecycle). Their entries say "not certified". D4-A and D4-C are certified. Needed: the owner's attestation of an existing review, or one independent review of those files.
+
+**WIP.** 419 uncommitted code paths outside `docs/`: 337 match a recorded fingerprint, 2 changed after their only manifest (`ProductsOperatorFacts.service.ts`, Help `use-sourcing-and-reorder-signals.mdx`) and 80 appear in no manifest, tests included. The last two groups need attribution in the same review; a missing manifest entry does not show that a file is uncertified. No unrelated product change was identified by name; content was not reviewed. The candidate is staged by explicit allowlist; anything left out stays in the worktree. Nothing is stashed, reset or deleted. GH-1396 is untouched.
+
+**Required before deployment.**
+
+1. Close the blocker above.
+2. Paired runtime: back up the acceptance database, apply 0295 to 0301, rebuild, restart, `l2ctl.sh verify` PASS (now BLOCKED: 293 of 300 applied, backend process stale). Keep the GH-1396 session safe.
+3. One signed-in pass: role and plan matrix, the retained MAP-05 browser matrix, chords and bookmark conflicts per browser and OS, map performance, phone views against the new server, owner visual acceptance including UNIFIED-MAP-01 (accept or roll back).
+4. Before staging: privacy review of the untracked evidence (public repository); `git diff --check` reports trailing whitespace.
+5. Pull request and exact-SHA CI on `main`: comprehensive certification, clean-runner build and cutover verification where the release gate requires it. Suites not run locally are covered here.
+6. Check whether merging publishes the marketing Help before the application deploys.
+7. Production, read only: D-LOCK (owner approves or changes the 60-second limit; it now covers seven migrations), D-DATA, D-INTAKE, D-FLOW; fresh snapshot; webhook subscriptions; D4-C founder access and storage; routine automatic privacy completion stays disabled.
+8. Migration compatibility: confirm the deployed Release C code runs on schema 0295 to 0301 between migration and deploy, and if the deploy fails. Source reading only so far: 0301 sets some `shops.timezone` to NULL, which the deployed code reads in Outbound periods and CSV dates. 0295 was the only migration with a recorded lock validation.
+9. Owner-authorized dispatch, revision and health check, smoke check, D-RECON, stale daily revenue rows and reviewer demo revenue. Any correction is a separate authorized mutation.
+
+**Transferred to Release E.** GH-1391, GH-1399 (both earlier assigned to D), GH-1277, GH-1392, GH-1396 and GH-1261, GH-1403, D4 charging activation (cutoff stays unset), GH-1402 O1 to O6, UX-04, UX-09, UX-10, UX-13, the remainder of UX-01 and PULSE-UX-01 (no implementation record found; not checked in code), Help not affected by D, and test launcher cleanup. None is a code dependency of the D candidate by the records read; first-merchant and submission prerequisites keep their force. O4 (Frankfurt, Fly starts 2027-02-01) is never run beside a release, so D ships before it.
+
+WORKFLOW_DOC_UPDATE_REQUIRED: NO
+
+## Release D: D4 and D4-B independent review and candidate allowlist (2026-12-31)
+
+**Result: CERTIFY recommended for the first D4 corrections (with OPS-GUIDANCE-01) and D4-B.** Awaiting the owner's acceptance (CERT-01). Route `INDEPENDENT_DELTA` by a read-only session that implemented none of it, at `d01d75493` with WIP. No earlier independent certification was found in `docs/`. This replaces the blocker in the freeze entry above once accepted.
+
+**Reviewed.** `SOURCE_FINDING`: the alert retirement rules and their locking, recount handoff cover, one-task-per-Pick-exception identity, the Problem Center resolve path, the alerts `capped` flag, the spotlight key and row grouping. `SIMULATED_TEST` on current source: 7 suites, 52 of 52; the three D4-B database suites in an isolated copy with its own containers, 30 of 30, `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`; containers, volumes and network removed; GH-1396 runner untouched. No blocking defect found.
+
+**Limits.** Onboarding progression and Warehouse Operations presentation were not re-derived. No browser, concurrency or load check. Alert retirement runs inside the `GET /alerts` transaction, so a fault there fails the read. Grouped capped counts read "At least N", not the "N+" recorded earlier. Still open from D4-B: an uncovered shortage has no Problem Center closure until its bin holds counted stock (owner: accept, or Release E).
+
+**Attribution.** All 82 unmatched paths belong to D2/D6, D3, D4, D4-A, D4-B or D4-C by evidence mention, marker or diff, except three runtime-freshness files. The 2 files changed after their manifest belong to D2/D6.
+
+**Candidate.** [release-d-candidate-allowlist.txt](release-d-candidate-allowlist.txt). Excluded and kept in the worktree: the three RUNTIME-FRESHNESS-01 files, carried from Release C and not Release D product. Nothing was staged, stashed or deleted.
+
+**Evidence privacy.** Pattern scan of the untracked files found no credential, key, live token or personal email; shop domains are generated fixtures. The one term match is an existing public migration's rollback echoed in a test log. Local home-directory paths appear. Screenshots and the full text of the logs were not read.
+
+**CI coverage, a release gate.** None of the 23 new integration suites is matched by a pattern in `db-regression-targets.json` or `ci-security.yml`, D4-B's included. This corrects gate 5 above: exact-SHA CI does not cover them. Before release, register them (a CI change needing authorization) or the owner accepts local evidence by name.
+
+## Release D: consolidated acceptance (2026-12-31)
+
+**Owner ratification.** D4 and D4-B certification accepted. Existing shortage safeguards are preserved; other shortage-resolution routes move to Release E. Attribution and allowlist accepted. Backup and migration of the acceptance database authorized. Production migration and deployment are not.
+
+**CI registration.** The 23 new integration suites are now in three existing steps of `ci-security.yml` and `db-regression-targets.json`, and the frontend group `onboarding`, also missing, is registered. No new job or workflow. CI routing contracts 361 of 361 (5 failed on the missing group first). The 23 suites pass in an isolated copy, 314 of 314. `SIMULATED_TEST`; exact-SHA CI has not run.
+
+**Acceptance database.** Local runtime stopped (GH-1396 uses its own database and runner and was not touched). Backup `~/.lasyncro/l2-acceptance/pre-0295-20261231-112849.dump`; restored into a scratch database with identical row counts (213 tables, 15,926 rows). Migrations 0295 to 0301 rehearsed on that copy, then applied: 293 to 300 migrations, run 4.4 s wall including runner start, exclusive locks held about 1.7 s. 0296 0.39 s, 0297 0.29, 0298 0.26, 0299 0.24, 0300 0.21, 0301 0.21; 0295 has no separate timing. One transaction: `shops`, `shopify_app_installations`, `shopify_admin_credentials` and `integrations` stay locked until commit; `suppliers`, `purchase_orders`, `receive_*`, `warehouse_locations` and `shopify_privacy_requests` are also locked. 204 of 214 tables keep forced row security. Row count rose by the 14 ledger rows only. No concurrent load, small data: not a production duration.
+
+**Restore finding (not caused by D).** `pg_restore` of this dump drops the database connect grants and the explicit `PUBLIC` grant on `privacy_erasure_active(text)`; the privacy postcondition then refuses any later migration until both are re-applied. Volume snapshots are not affected. Belongs to GH-1402 O6 (Release E).
+
+**Release C on the new schema.** `d01d75493` code with 0295 to 0301 and the current migration guard: 22 suites, 335 of 341 tests, 18 suites pass. Five failures are the old 1305 drift simulation, which drops a constraint that 0298 now depends on (updated in D); one is the obsolete first-entry expectation D already corrects. Two suites (Outbound CSV export, warehouse analytics) did not run: the isolated copy lacks a web file they import. No Release C runtime failure was seen. Not covered: the deployed image, concurrent old and new traffic, and those two areas.
+
+**Timezone effect.** 0301 cleared `shops.timezone` on 20 of 23 acceptance shops. Until a timezone is stored, Release C can show empty week or month Outbound views and blank export dates (source reading), and D shows those figures as unknown.
+
+**Runtime.** Packages and backend rebuilt, runtime restarted: `runtime-freshness PASS (live)`, `feat/release-d` @ `d01d75493`, 218 uncommitted source files, fingerprint `98d6c117…`, 300 migrations (`2026-12-31T10-43-13-719Z-live-pass.json`).
+
+**Signed-in acceptance: partial, BLOCKED on time.** Synthetic test shops, same source, served same-origin on port 5184 because port 5174 points the web app at a tunnel that was not running. Same-session observation, not owner acceptance.
+
+| Item | Result |
+|---|---|
+| Sign-in, Overview | Starter and Scale owners pass |
+| Plan and role (API) | Analytics 200 for Core owner/admin and Scale owner; 403 for Starter owner and Core operator; Outbound and alerts 200 for all six logins. Growth not checked |
+| Shortcuts | Cmd+Shift+O opens Ops Console; Escape did not close it; Cmd+Shift+B collapses the side menu. Real browser bookmark conflicts not testable in this pane |
+| 375 px | Overview, no sideways page scroll; map clips the Order Pool at the right edge and the legend covers part of the map (owner to judge) |
+| Not run | MAP-05 behaviour, contextual navigation, saved-state onboarding, light theme, 1211 px constraint links and filters, map performance baseline, reviewer demo revenue and stale projections, owner visual acceptance |
+
+## Release D: consolidated acceptance, continuation (2026-12-31)
+
+Reuses the entry above; no migration, build or broad test rerun. Same-session observation on synthetic test shops, not owner acceptance. Recovery procedure: D-RESTORE in [deployment conditions](release-d-review-01/deployment-conditions.md). This corrects "drops the database connect grants" above: effective access is unchanged by a restore; the explicit grant entries are lost.
+
+| Item | Result |
+|---|---|
+| Growth and roles | Owners of four Growth shops and one Growth admin: Outbound, alerts, analytics 200. No Growth operator login exists; the operator boundary was checked on Core |
+| Shortcuts | Cmd+Shift+O opens and closes Ops Console (Escape does not close it); Cmd+Shift+B collapses and restores the menu. Bookmark conflicts in a real browser not tested |
+| MAP-05 | Order Pool 30 and 1 blocked order on the map match Order Flow; unknown shipped figure shown as Unknown. Legend filters and editing not exercised |
+| Contextual navigation | Blocked-order card opens Order Flow on the blocked lane |
+| Saved state | Theme and next-step state survive reload. Coach dismissal not exercised |
+| Light theme, layouts | Overview at 1211, 768 and 375 px: no sideways page scroll |
+| Revenue rows (local, shops 1 to 3) | No non-zero daily row on a day without orders. Reviewer demo revenue in production stays a release smoke check |
+| Map performance | Not measured: no reusable harness in the repository |
+
+**For owner review, nothing changed.** [375 px map clipping](release-d-acceptance/overview-375-light-map-clipping.jpg): Order Pool is cut at the right edge. [Order Flow at 1211 px](release-d-acceptance/order-flow-1211-light-metric-cards.jpg): metric cards are squeezed into two narrow columns and amounts break mid-number.
+
+**Frontend connection: not restored.** The tunnel behind port 5174 starts, but the ngrok account has reached its monthly request limit and answers 403. The tunnel was stopped again. For visual review, a temporary same-origin frontend runs on http://localhost:5184.
+
+**Release C, remaining two paths: PASS.** Outbound CSV export and warehouse analytics on schema 0301, 50 of 50, `TEST_DB_CLEANUP_OK=zero_orphans_baseline_preserved`. In the scratch copy the two type-only web files they import were placed where the isolated runner can read them. With the run above, Release C has no runtime failure in the 22 suites; the six failures remain the two already explained.
+
+**Result: BLOCKED.** Open: the port 5174 connection (ngrok limit), owner visual acceptance, map performance, coach dismissal and legend filters, real browser bookmark conflicts, and the release smoke checks.
+
+## Release D: native local runtime and layout inspection (2026-12-31)
+
+**Local connection restored.** `~/.lasyncro/l2-acceptance/frontend.env`: `VITE_API_URL` now `http://localhost:5174` (previous file kept as `frontend.env.pre-native-20261231`; restore it to use the tunnel again). Runtime restarted, `runtime-freshness PASS (live)`, sign-in works at http://localhost:5174. No Shopify callback or production setting changed. This supersedes the port 5184 frontend and the "not restored" note above.
+
+**Order Flow metric numbers at 1211 px: defect, correction not applied.** The header column (`OrderFlowPage.tsx:775`, a bare `Box` in a flex row) shrinks to 137 px because `MetricGrid` sizes by its container. Smallest correction: `<Box sx={{ flex: 1, minWidth: 0 }}>`. Tried in the browser only: 975 px, three columns, 125 px high instead of 378.
+
+**Map at 375 px: no correction recommended.** Overview fits the physical floor first by design (`fitPhysicalFloorFirst`), so the Order Pool, which stands outside the floor, is cut at the edge; its count is repeated in the chip below. The map contract has no rule for this case, and reaching the pool by panning was not tried. If the owner wants it in view: include station bounds in the fit on narrow canvases (shared renderer, floor drawn smaller, map checks again).
+
+**Other checks.** Legend filter hides and restores its frames. Coach dismissal survives reload. All three D-RESTORE statements rehearsed.
+
+**Map performance, existing evidence.** [P6-A](release-d-map05-p6a/performance.txt), 500 racks: first render 243 ms before and after. Its corrections C1 and C3 later changed the renderer (32 and 56 lines) and were not measured.
+
+## Release D: Order Flow metric correction and phone map check (2026-12-31)
+
+**Correction applied, uncommitted.** [One line](release-d-acceptance/order-flow-header-flex.patch) in `OrderFlowPage.tsx`: the header column takes the free width. [Fingerprint](release-d-acceptance/fingerprints.sha256). Runtime freshness PASS (live), `dc6ebd96…`.
+
+| Width | Metric grid | Values | Page sideways scroll |
+|---|---|---|---|
+| [375](release-d-acceptance/order-flow-375-after.jpg) | 2 columns | one line each | none |
+| [768](release-d-acceptance/order-flow-768-after.jpg) | 3 columns | one line each | none |
+| [1211](release-d-acceptance/order-flow-1211-after.jpg) | 3 columns | one line each | none |
+| [1440](release-d-acceptance/order-flow-1440-after.jpg) | 3 columns | one line each | none |
+
+The four Order Flow test files pass, 16 of 16 (`SIMULATED_TEST`, exact files, one worker).
+
+**Phone map, 375 px.** At the fitted view the map does not pan, by design: dragging does nothing. After one zoom-in step, a mouse drag [brings the whole Order Pool into view](release-d-acceptance/overview-375-zoomed-panned-order-pool.jpg). Without panning, the "Order Pool · 30 ready" chip opens its order list and the Order Flow link. This supersedes "panning was not tried" above.
+
+**Finding, not corrected: no finger panning (`SOURCE_FINDING`).** `IsometricCanvas.tsx` handles only mouse events for panning and has no touch or pointer handlers, in `d01d75493` as well, so not introduced by Release D. On a real phone a finger drag is expected to scroll the page, not move the map; zoom buttons and the chips still work. Not tried on a touch device.
+
+## MAP-05 final owner acceptance correction (2026-12-31)
+
+SAME_SESSION_VERIFY; owner visual acceptance pending. Frontend only: compact setup toolbar, bordered map footer, "Warehouse" header, shorter search placeholder, tighter legend. Overview suites 13/13, 225/225 ; TypeScript 0 errors (run before the last search-width change); runtime freshness PASS (fingerprint `abc13831a706`); signed in at localhost:5174 with the synthetic Scale account. Browser checks showed the out-of-sequence state only; the completed state is covered by test, not seen live. Shopify location name deferred (see the decision contract). Delta: `release-d-acceptance/map05-final-correction.patch`. Not staged, committed or deployed.
+
+## MAP-05 final acceptance correction C2 (2026-12-31) — INCOMPLETE at the hard stop
+
+Implemented: Overview setup toolbar and empty-floor step strip removed; Ops Console is the step list (one orange CTA, clickable To do rows with chevron, no clipping, no "Setup complete" line); map legend top-left with explanations only; layer switches, Show labels and plan offer moved into Filter. TypeScript 0 errors (before the last legend gating edit). Outstanding: at least 7 failing tests (commercial-access legend/offer expectations and one partial-floor test); no both-theme or four-width check of C2; Ops Console not opened in the browser; map contracts and allowlist not updated for C2. Chip semantics correction not started. Shared and floor-planning modules were rebuilt. Not staged, committed or deployed. Do not freeze MAP-05.
+
+### C2 update (2026-12-31), replaces the INCOMPLETE state above
+
+SAME_SESSION_VERIFY. Ops Console rows and short labels done; failing tests fixed (64 suites: 920/921, then the one stale assertion fixed and its suite 165/165); TypeScript 0 errors; Console seen at 375, 1024 and 1440px in dark, no clipped labels. Not done: light theme, 768px, 1211px two-column view for C2; chip semantics. Also amended: UX-COMPLIANCE-01 in the engineering workflow, agent guidelines and UX playbook. Delta: `release-d-acceptance/map05-c2.patch`. Not staged, committed or deployed.
+
+Runtime freshness for C2: BLOCKED (BACKEND_PROCESS_STALE, fingerprint `f012a0851a36`) after the shared module rebuild; restart needed before live acceptance.
+
+## Final closure attempt (2026-12-31) — NOT CLOSED
+
+Chips and legend toggles implemented; runtime restarted, freshness PASS (fingerprint `a3e88f88050e`); TypeScript 0 errors. Affected tests 896/921, **25 failing**, not fixed (at least some expect the old no-chip-at-zero behaviour; not all triaged). Signed in: 375/768/1024/1211/1440px without page overflow; light and dark not both checked at every width. Ops Console body measured wider than the panel (635 vs 340px, hidden) and not diagnosed. Not certified; do not freeze MAP-05.
+
+## Shelf count persistence (2026-12-31)
+
+Reproduced: a typed count was lost when clicking empty canvas. Fixed in CanvasEditor with Save, Revert and save-on-leave. Signed in (shop 21): canvas, Done editing and Save persisted after reload; closing the inspector saved the typed number; Revert restored it. Five CanvasEditor suites 196/196; no new test added. Freshness PASS `fc4111aeaba4`. SAME_SESSION_VERIFY. The 25 Overview failures and the Ops Console overflow remain open.
+
+## Station geometry (2026-12-31)
+
+The owner moved the three refinements from the Release E roadmap into Release D, and they are implemented: cardboard cartons for stock marks, a full-width rear sheet rack on packing (5.5–10% overhang), two supply bins on returns. Renderer only. IsometricCanvas suites 258/258. Two assertions changed: the stock mark is now a closed carton, and the new parts are asserted. Signed in: seen in light and dark at 1211px; the Stock recorded toggle removes the cartons and leaves sheets and bins. About 37 ms per zoom step (two frames), no before figure. Freshness PASS `112e7254f271`. SAME_SESSION_VERIFY. Nothing from them remains on the Release E roadmap.
+
+## Stock layer independence (2026-12-31)
+
+Blocker confirmed: the hidden layer withheld all stock data from the renderer, so single-shelf locations lost their shelving and discrepancy marks and entry disappeared. Fixed in `IsometricCanvas`, `OverviewFT2Page`, `mapInventoryStates`; multi-shelf drawing not rewritten. Tests red before the fix, then: new renderer file and all IsometricCanvas suites pass; stock-inspection keeps 4 failures that expect no chip at zero (superseded chip behaviour, not yet updated). Departures file not rerun. Signed in: 339 shapes, camera, chips and unknown count identical on and off; 1 symbol to 0. Freshness PASS `0d6ed6d03ea5`. SAME_SESSION_VERIFY; not certified.
+
+## MAP-05 final closure (2026-12-31) — NOT CERTIFIED
+
+Done: superseded chip and departure assertions replaced; Console overflow fixed at source (`width: 1` meant 100%; body now 340/340px at 1024 and 1211); pinned card previews discrepancies first and "+ X more"; invalid shelf count reported, with five new tests. Affected run 1692/1700; the 8 failures (3 superseded card assertions, 5 new tests using the wrong selector) corrected and their three suites rerun 46/46; the full selection not rerun after that. TypeScript 0; builds pass; freshness PASS `e7050799e6e4`. Signed in, light and dark at 375/768/1440 (dark also 1024, light also 1211 seen): no page overflow, legend clear of zoom, three chips, two toggles. Setup: only the Shopify location destination exercised (opens /settings/warehouse); map is complete and count has no action in this account.
+
+Outstanding: hover card not verified in the browser, and hover previews, corner card and inspector-less canvases may still scroll; no before/after renderer performance comparison; first-entry auto-open not isolated; dark 1211 not rechecked. SAME_SESSION_VERIFY only; independent certification and owner acceptance required.
+
+## MAP-05 final verification (2026-12-31) — NOT CERTIFIED, returned for independent certification
+
+Changed since the closure entry: hover previews no longer scroll; ratified inventory state words with the owner's exceptions; operational chips and the cancelled-pickup chip moved from the map canvas into the map footer (`OverviewMapChips`); header status no longer clipped at 768px; singular "1 unit". The shared renderer and camera were not changed for the chip move.
+
+Checks (SAME_SESSION_VERIFY): affected selection 1899/1899 in 124 suites; frontend TypeScript 0 errors; shared and floor-planning builds pass; runtime freshness PASS, fingerprint `d5e10fb91df8d065a65f636b699d3fd4175fd551c9d66726d8792fd853d15090`. Superseded assertions were replaced, none weakened to hide a fault.
+
+Browser, synthetic trial owner on localhost: footer one 44px row at 1440 (as before), 82px at 1024 and 768, 158px at 375, no clipping, sideways scroll or canvas overlap; chip list opens above its chip and closes with Escape; hover preview 93px of 93px in both themes at 1024.
+
+Renderer: server-render proxy, HEAD against working tree, median of 11 over three rounds. 120 racks 12-14 ms both; 500 racks 63-64 ms against 65-67 ms; markup +4-5%. This is not the earlier production-build browser baseline, whose harness is not in the repository.
+
+Not verified: first-entry auto-open; counting destinations; "No recent activity" row (not reachable on Overview); station and cancelled-pickup chips on screen with those states (unit tests only); at 375px the Order Pool label touches the canvas's right edge, and whether this predates the change was not established. Delta: `release-d-acceptance/map05-final-verification.patch` and `.sha256` (cumulative against HEAD for the listed files).
+
+## MAP-05 Order Pool removed from the map (2026-12-31) — NOT CERTIFIED
+
+Change: `OverviewFT2Page` no longer passes the pool station to the map or reserves its floor space. Renderer, camera, geometry and data reads unchanged.
+
+Checks (SAME_SESSION_VERIFY): Overview and plan-access selection 485/485 in 41 suites; frontend TypeScript 0 errors; runtime freshness PASS, fingerprint `be6f5e8f45098766cd8c3dd094d47aaef81199090f5e66e1477431b3102a715e`. No full affected rerun at this stage, by owner direction; the last full result (1899/1899) predates this change.
+
+Browser, synthetic trial owner: no pool object, label or badge on the map at 1024 and 1440; chip present.
+
+Optical centering: NOT MET. At 1024 the fixtures have 406px on the left and 44px on the right of the canvas; at 1440, 470px and 24px. Cause confirmed by a temporary, reverted change: with no station space held, the same fixtures are centred and much larger. The space is held for the two outbound stations at zero. Owner decision needed; nothing changed for it. The delta and fingerprint files of the previous entry are regenerated to include this change.
+
+## MAP-05 no stage geometry on the map (2026-12-31) — NOT CERTIFIED
+
+Owner decision on the centering finding above. `OverviewFT2Page` passes the map no station and holds no station space; station cards, badges and states are no longer derived. The Awaiting pickup count, formerly read from its object, is a footer chip. Shared renderer and physical geometry unchanged.
+
+Tests: station assertions moved to footer chips; badge and station-state tests removed with the objects they described; one case added for an identical camera at zero and positive counts. Overview and plan-access selection 484/484 in 41 suites; frontend TypeScript 0 errors; runtime freshness PASS, fingerprint `af37f722322a6865b97581a6ae2850f093979e6a6b1f5e6f7da6d8e367995c26`. No full affected rerun since the 1899 result, which predates the two station changes.
+
+Browser, synthetic trial owner: centered, margins left/right 78/76 at 1024, 136/133 at 1440, 10/9 at 375; top/bottom 16/21, 143/147, 90/92. No station drawn. Stability across counts is shown by the test only; no live data was changed. SAME_SESSION_VERIFY.
+
+## MAP-05 consolidated certification (2026-12-31) — WITHHOLD
+
+Route: **not independent.** The session that reviewed also implemented the post-freeze changes, so this is `SAME_SESSION_VERIFY` and cannot satisfy REVIEW-01. Candidate: `feat/release-d` @ `d01d75493` with WIP, nothing staged, `map05-final-verification.sha256` 0 mismatches, runtime freshness PASS `af37f722…995c26`. Reused: P1 to P6 (through P6-C C1) and CI-R1 to CI-R3. Reviewed delta: 19 frontend, shared and floor-planning product files; no backend file changed after the freeze. No code changed by this review.
+
+**Material findings.**
+1. *Semantic accuracy.* The Awaiting pickup chip joins two different populations. `packedNotShipped` counts whole orders; the cancelled total also counts partly departed ones. "1 awaiting pickup · 2 cancelled" is the current tested output, and with one partly departed cancellation "1 awaiting pickup · 1 cancelled" reads as if the waiting order were cancelled. Introduced by the stage-geometry change; wording not owner-ratified.
+2. *Keyboard access.* An open chip's list is attached to the end of the page. Tab from the chip goes to the next chip, not into the list, and the chip has no `aria-expanded`. Seen in the browser. Introduced by the footer-chip change.
+
+**Other findings.** Awaiting pickup says nothing, not "Unavailable", when live activity has never been read. A location without a stock record carries no "last loaded" after a failed refresh. `overview-live-map-playbook.md` still describes stations on the map.
+
+**Regression, whole frontend project, once:** 6620/6628, 563/568 suites. All MAP-05 selections pass. One rerun of the five failing files: 104/106. `ShopSettingsWarehousePage.onboarding-continuity` and `ProblemBinPresenceFlow` passed (first failure preserved; cause not established). Two repeat, outside the MAP-05 delta: `items-screen-architecture` GH-1208 (its `@lasyncro/shared/ui` mock has no `FilterSortControls`, which the uncommitted `StockWorkspace` now imports) and `stock-buying-inv04b` T32 (cause not established). These block a green release, not MAP-05 by themselves.
+
+**Targeted checks.** 768px light: even margins, no sideways scroll. Dark and light, 375/768/1024/1440 as recorded above.
+
+**Limits.** Not verified: first-entry auto-open, counting destinations, "No recent activity" (unreachable on Overview), cancelled-pickup chip in a browser, operator role on screen, touch devices, production-build browser performance (server-render proxy only), camera stability on live data (test only).
+
+**To certify:** correct findings 1 and 2, then an independent review by a session that implemented none of it.
+
+## MAP-05 certification findings corrected (2026-12-31) — NOT CERTIFIED
+
+Brief: the two material and three minor findings above, and triage of the two repeating failures. `SAME_SESSION_VERIFY`.
+
+- Pickup chips split: whole orders awaiting pickup, and cancelled orders (partly departed included), each with its own words.
+- Chip lists: `aria-expanded`, list directly after its chip in tab order, Escape returns focus. Not modal. A modal popover was tried first and rejected: it hid the legend and map while open and four layer tests failed.
+- Never-read live activity: "Awaiting pickup · Unavailable". Location without a record after a failed refresh: "Last loaded".
+- Playbook and map contract updated to the footer chips.
+
+**Triage.** Both repeating failures were obsolete test set-up, not product defects. `items-screen-architecture` mocked `@lasyncro/shared/ui` without `FilterSortControls`, which Stock now uses; the real component is now supplied. `stock-buying-inv04b` answered the returns-correlation read with `{}`; the API always returns both lists and the Suppliers view now reads it; the fixture now answers in that shape. No assertion changed in either.
+
+**Checks.** Overview, plan-access, viewport and the two triaged suites 597/597 (44 suites). TypeScript 0. Runtime freshness PASS `cdcd27ab…7ba08`. Browser, synthetic Growth owner, 1024: Enter opens, Tab reaches "Open order flow →", Escape returns focus to the chip, further Tab leaves for the next chip; 375: list above its chip, inside the screen. Changed assertions: `p5b` cancelled-order cases now use the separate chip.
+
+**Limits.** The two pickup chips have no data in the local shop: component tests only. Screen reader not tried. No full regression (not requested); the two first-run failures that passed on rerun remain unexplained. Independent certification and owner visual acceptance pending.
+
+## MAP-05 independent review (2026-12-31) — WITHHOLD
+
+Fresh read-only reviewer session that implemented none of the work. It reports: fingerprint 0 mismatches; Overview, plan-access, renderer and triaged suites 847/847; floor planning and Ops Console 1100/1100; TypeScript 0; runtime freshness PASS `cdcd27ab…7ba08`; chip keyboard path resolved (browser at 1024, list position at 375).
+
+**Material.** The two pickup chips count the same orders twice. `packedNotShipped` (`AWAITING_HANDOVER_SQL`) does not exclude cancelled orders, and the cancelled list is that predicate and cancelled, plus partly shipped ones (B7a keeps a cancelled packed order in awaiting pickup). One cancelled packed order shows as "1 awaiting pickup" and "1 cancelled awaiting pickup". The implementing session confirmed this in the source. The "separate populations" statements in the map contract's "Certification findings corrected", playbook §5 and a `p5b` test comment are wrong: only partly shipped orders are separate. Needs an owner wording decision; the split also replaced the recorded "N awaiting pickup · M cancelled" wording without one.
+
+**Minor.** Playbook §5 wrongly excepts the Blocked chip from `overview.live_map`, and §6 still describes outbound blocks; the location inspector shows no "last loaded" after a failed stock refresh; a zero read followed by a failed refresh drops the Awaiting pickup chip without a stale marker; "Shipped today · Set timezone" carries `aria-expanded` but navigates.
+
+**Limits.** Pickup chips, Unavailable and last-loaded states not seen in a browser; light theme, 768, 1440, other roles, touch and screen reader not checked by this review; no backend or integration run. Owner visual acceptance pending. No code changed.
+
+## MAP-05 pickup counts and review findings corrected (2026-12-31) — NOT CERTIFIED
+
+Brief: establish pickup counts from the server, test the four populations, show the overlap only where authoritative, resolve the four minor findings of the independent review. `SAME_SESSION_VERIFY`.
+
+**Server semantics.** `packedNotShipped` counts whole packed orders, cancelled included. `cancelledAwaitingPickup.total` = cancelled whole orders plus partly dispatched ones with a parcel still here; `cancelledPartlyDeparted` counts the latter; the unique order-to-batch key rules out duplicate rows. New integration case D15 covers ordinary, fully packed cancellation, fully departed, partly dispatched and mixed, and checks the figures against the Outbound list: `dispatch-s5` 16/16 in isolated disposable containers (first run failed on a mistyped field name in the new test).
+
+**Wording.** One pickup chip: "N awaiting pickup · M of them cancelled · K more cancelled, partly dispatched". The overlap is counted only when the server gives K and M ≤ N; otherwise "check cancelled orders". The two counts come from separate statements, hence that guard. No backend code changed.
+
+**Minor findings.** Playbook corrected (Blocked needs the live map; no outbound blocks); inspector says "Stock · last loaded" after a failed refresh; a zero that could not be refreshed stays with "last loaded"; the missing-timezone chip carries no expanded state. Map contract corrected.
+
+**Checks.** Overview, plan access, viewport and floor planning 1281/1281 (84 suites); TypeScript 0; runtime freshness PASS `faa682d8…8f8b`. Test changes: split-chip assertions replaced by the one-chip words; one fixture now carries `cancelledPartlyDeparted`, as the server does.
+
+**Limits.** No browser check this round; no pickup data locally. No full regression. Independent re-review and owner visual acceptance pending.
+
+## MAP-05 independent re-review (2026-12-31) — CERTIFY (corrections)
+
+Fresh read-only reviewer that implemented none of the work, limited by the owner to the corrections for the independent WITHHOLD above. That review covered the wider scope; its one material and four minor findings are now resolved, with no new material defect. Reviewer's own checks: fingerprint 0 mismatches, `p5b` 28/28, `departures-p6b-c2` 6/6, freshness PASS `faa682d8…8f8b`; retained: `dispatch-s5` 16/16 (`release-d-acceptance/map05-d15-dispatch-s5.txt`), 1281/1281, TypeScript 0.
+
+**Residual, not blocking.** The two pickup figures come from separate statements, so a change between them could briefly overstate the overlap (inferred, not reproduced). The map contract has two overlapping "last loaded" bullets.
+
+**Limits.** No browser check of the pickup wording, cancelled list, last-loaded or unavailable states; screen reader, touch and operator role on screen not checked; no full regression since the corrections; the two first-run failures that passed on rerun are unexplained (release matter). **Owner visual acceptance pending.** Nothing staged or committed.
+
+## UX-UNIFICATION-01 implemented (2026-12-31) — browser acceptance BLOCKED, not certified
+
+- Scope: shared Pulse (`Pulse.tsx`, static neutral `MetricGrid`) for Overview, Outbound, Items, Stock, Inbound and Returns; Order Flow corrections U2; shared list search, footer and chips; Overview setup rows; Outbound search beside the period chips; Stock in Outbound's list layout. Sources: UX-CONSISTENCY-01, UX-COMPLIANCE-01, modules UX playbook "Pulse containers", OrderPool.md. Nothing staged, committed or deployed. No new API.
+- Owner corrections applied in order: neutral values, static tiles and no hover movement supersede D1's tile colours; the Stock totals exclusion is superseded by "Inventory state".
+- Behaviour changes to note: Stock reads the operator summary with the page (previously only on opening "Totals"); beside the Ops Console the Stock totals are withdrawn with the rail; unit cost shows the recorded amount with no currency.
+- Targeted tests: products and Outbound 222 run, 1 assertion then corrected; contract 83/83. TSC_ERROR_COUNT=0. Full frontend result: see below.
+- Runtime: `l2ctl.sh verify` BLOCKED, BACKEND_PROCESS_STALE (evidence `~/.lasyncro/l2-acceptance/evidence/runtime-freshness/2026-12-31T16-00-42-065Z-live-blocked.json`). Stack not restarted. Browser layouts, both themes and visible row counts: NOT VERIFIED.
+- Release assessment, recorded separately: Order Flow revenue is formatted as USD across mixed currencies; the blocked list is capped at 100 with no total.
+
+## UX-UNIFICATION-01 follow-ups (2026-12-31) — not certified
+
+- Order Pool is the sorting and filtering reference (`ListSort`); Items "Upload items"; Stock Export, Filter and Sort controls retired; Stock next step uses the shared action row; table density `TABLE_DENSITY` from the Items ledger. All recorded in UX-COMPLIANCE-01 or the modules UX playbook.
+- Retired with the Stock menus: sorts "Oldest order first" and "Runs out first"; filters Running out, Supplier and Purchasing (a linked filter still applies and shows as a removable chip).
+- Overview overflow: the action row's hidden label was sized `width: 1, height: 1` (100% in MUI) with no positioned parent. Fixed in `Pulse.tsx` with a regression test. Same pattern remains, unchanged, in ProblemCenterModuleFT2, ExecutionStageRail and PackSessionPage.
+- Measured with sample data on a temporary local page (removed; not live acceptance): rows 46.5px in both Stock and Items (50.5px on touch), header 36.25/36.5px. Overview at 1440x900: no overflow, map and Pulse 141-876/877, footer visible, both themes and sidebar states. At 1280x800 the Pulse is taller than the window and the page scrolls 112-141px (49px without setup rows); map and Pulse stay aligned.
+- Live browser acceptance: still BLOCKED (BACKEND_PROCESS_STALE). Stack not restarted.
+
+## UX-COMPLIANCE-02 — regression results and browser audit (2026-12-31) — register proposed, not ratified, not certified
+
+- Full run, once: frontend 568/573 suites, 6667/6676 tests; contract 121/123 suites, 2180/2182 tests.
+- Triage: no confirmed functional defect. One test stand-in gap (`TABLE_DENSITY`); the other failures were assertions overtaken by approved changes (Stock action name, retired Totals and Export, Inbound Pulse layout, plan offer in Filter).
+- After the corrections: the five frontend suites 36/36, contract 2182/2182. Full frontend suite not rerun.
+- Added PROGRESS-01 and SHARED-CONSUMER-01. Reconciled stale Stock wording in the modules and export playbooks.
+- Runtime freshness PASS after an authorized local restart (fingerprint fe8effe4, backend and frontend).
+- Audit: 15 signed-in routes on one Scale account at 1440x900, 1280x800, 1440x720, 1024x820 and 390x844 (dark, expanded; Inbound at 1280x800 and 390x844 only); light and expanded at 1440x900; light and compact at 1280x800; five signed-out routes for overflow. No page-level overflow measured.
+- Open for ratification: Outbound table clipped at 390; five page gutters and uneven bottom space; page titles not headings, four sizes; four card radii; Floor planning inner horizontal scroll; Inbound "Awaiting stow" lost "not yet in a pickable bin"; Ops Console rows move on hover; shared list controls not adopted in some modules; reference choice for density and gutters.
+- Not tested: dark and compact; 1440x720, 1024x820 and 390 outside dark and expanded; execution sessions, dialogs, item panel, settings, Ops Console open; Finances, cash flow and account addresses redirect to Overview for this account; tables without rows (Outbound, Returns).
+
+## UX-COMPLIANCE-02 — register items 1-10 implemented (2026-12-31) — not certified
+
+- Ratified by the owner: foundations (Outbound frame, Items density, Order Flow sorting, Overview Pulse, Ops Console actions, 26px h1).
+- Shared source `ui/pageFrame.ts`; governance reconciled in UX-CONSISTENCY-01 and UX-COMPLIANCE-01; guard `page-frame.ux-compliance.contract.test.ts`. AGENTS.md is a pointer only and was not changed.
+- Seven-size matrix: no ratified list found in the docs; the one written into UX-COMPLIANCE-01 awaits confirmation.
+- Verification: contract 124/124 suites, 2198/2198 (before the last radius edits). Runtime freshness PASS after restart (fingerprint b588b146), before the last Overview, radius and Ops Console test edits.
+- Browser: 14 routes, seven sizes, dark and expanded: no page overflow, 40px gutters from 769px up (16px at 390), h1 26px. Light and compact at 1280x800 and 1440x900, light and expanded at 1440x900: same. Overview 1280x800 expanded: no inner scroll (was 17px).
+- Outbound populated rows were checked with sample rows held in the browser only (the account has none): nothing clipped at 390.
+- Remaining: item 10 (shared list controls) not implemented; Floor planning bin-activity labels still exceed the window at 1024; Outbound stacked rows show "—" without a label; Returns empty card radius 8px; dark and compact and other sizes in non-default combinations untested; execution screens, dialogs, item panel, settings, Ops Console open untested.
+- Final (18:36): the 119 frontend test files that directly import a changed component pass (one assertion about the Ops Console press override corrected); contract 124/124, 2198/2198; runtime freshness PASS (fingerprint 898ced0d). The full frontend suite was not run. The last card-radius edits (Analytics, Suppliers, Items) were not re-measured in the browser.
+
+## UX-COMPLIANCE-02 — final correction (2026-12-31) — awaiting owner visual acceptance and independent certification, NOT CERTIFIED
+
+`SAME_SESSION_VERIFY`. Candidate: `feat/release-d` @ `d01d75493` with WIP, nothing staged; manifest `release-d-acceptance/ux-compliance-02-candidate.sha256`.
+
+**Changed.**
+- Item 10: the three Suppliers searches, the Problem Center search and LSU label history use `ListSearchField`; label history also uses `ListPagination`. `ListSearchField` gained an optional `placeholder`.
+- Floor planning 1024: cause was the closed bin log drawer laying out its content past the window (clipped, still focusable). A closed drawer now renders nothing; it no longer animates its content while closing.
+- Outbound phone rows: an empty carrier or live status says which it is. Returns empty card uses `CARD_RADIUS`.
+- Governance: UX-CONSISTENCY-01 lists shared search and footer; UX-COMPLIANCE-01 holds the ten-size matrix and pass criteria (from the owner brief, supersedes the seven-size list); playbook §6 hand-made footer sample removed; product design principles list both components.
+- Tests: two added (closed drawer, stacked labels); "Next" button name and `textbox` → `searchbox` lookups updated.
+
+**Not adopted, by design.** Member activity pager (no total), Shopify privacy request pager (MUI `Pagination`, left as is — open), packed-order and member-activity search fields inside dialogs (open), scan and picker fields, settings search.
+
+**Checks.** Frontend suites importing a changed screen or control: 1671/1676, the five failures being the `searchbox` role; the three affected suites then 110/110. Contract 124/124, 2198/2198. Frontend TypeScript 0. Generated artifacts PASS. No full frontend run. Runtime freshness PASS `755e516e…84ff`, after an owner-authorized restart of local L2; changed module packages were rebuilt.
+
+**Viewport matrix, this round** (synthetic local accounts, dark). Suppliers, purchase orders, Problem Center, Floor planning, Outbound, Returns, Items, Analytics at 1024×820, 768×1024, 1920×1080, 1440×720, 1280×720, 390×844, 375×667: no sideways scroll, nothing past the window, no inner horizontal scroll, `h1` 26px (vertical document overflow 0). Floor planning also 1024×768, labels on and off. Radius 14px read at 1440×900 (purchase orders, suppliers, returns empty, items) and analytics. Outbound labels: with a sample row held in the browser only, shown at 390, hidden at 1280×800. Light: Suppliers at 375 only. 1440×900 and 1280×800 otherwise rest on the previous round.
+
+**Not verified.** Light and compact combinations of the changed controls beyond the above; 1440×900 and 1280×800 sweep after these edits; Ops Console open; execution sessions, dialogs (including label history and PO product-line search), item panel, settings; populated Problem Center and Returns; touch devices; screen reader; other roles.
+
+**Observed, not changed.** Phone Outbound still shows the column headings as a wrapped line. `/suppliers-portal/purchase-orders` (not a linked address) renders a blank page. MAP-05 certified files have changed since that certification through the UX milestones (`map05-final-verification.sha256` mismatches), so independent certification should cover them.
+
+## UX-COMPLIANCE-02 — certification corrections (2026-12-31) — live verification BLOCKED, NOT CERTIFIED
+
+**Independent review (same candidate, before these edits): WITHHOLD.** At 375×667 Order Flow showed no order rows and Floor planning's zoom buttons could not be tapped. Candidate manifest matched, runtime PASS `755e516e…84ff`, contract 2198/2198, full frontend 6677/6677 (574 suites).
+
+**Corrected** (`SAME_SESSION_VERIFY`; `feat/release-d` @ `d01d75493` with WIP, nothing staged; no backend or dependency change).
+- Mobile scroll rule (owner-ratified 2026-12-31), applied below `lg` to Order Flow and Floor planning (inspector and floor summary included): no window-height bound, no inner list scroller. From `lg` unchanged. Floor map is 420px tall below `lg`; camera buttons are at least 44px high on touch (shared canvas, so also Overview's map).
+- A full blocked-order read (100 rows) shows `N+` for the count, held revenue and group counts and says the figures are minimums; a full read with nothing to show is `—`. Source is unchanged.
+- Overview: the footer chip reads `Shipped today · Unavailable` and no longer links to settings; the Pulse row is the one setup action. Ops Console unchanged.
+- Stock sorting: NOT restored. The stock request takes a sort key only; each key has one fixed server direction, so both directions need a backend change.
+- Governance: the rule and four usability criteria (list visibility, unobstructed controls, touch targets, action accessibility) in UX-CONSISTENCY-01 / UX-COMPLIANCE-01, MOBILE-UX-01 and the playbook. "Mobile = below `lg`" is the implementer's reading and awaits the owner.
+
+**Checks.** Phone tests failed 7/9 before the fix and pass after. Contract 124/124, 2201/2201. Affected frontend consumers 143 suites, 1835/1835. Frontend TypeScript 0. No full frontend run (6677/6677 reused for unchanged behaviour).
+
+**Blocked.** `l2ctl.sh verify`: SHARED_BUILD_STALE (`modules/shared`: IsometricCanvas; `modules/floor-planning`: LocationInspector, FloorPlanningModuleFT2). Rebuild and restart are not authorized for this round, so no browser check at 375×667, 390×844 or desktop was made, and nothing here is visually verified.
+
+**Outstanding.** Live checks, then independent delta re-review. Other workspaces were not audited against the new mobile scroll rule; Floor planning's 2D editor is still window-bound.
+
+### UX-COMPLIANCE-02 corrections — live checks (2026-12-31) — ready for independent delta certification, NOT CERTIFIED
+
+Supersedes the "Blocked" paragraph above. Owner authorized the rebuild and restart. Runtime PASS `f56e38f0…707b`, data preserved. Order Flow, Floor planning and Overview checked at 375×667, 390×844, 1024×768 and 1440×900: phone and tablet pages scroll naturally, order rows are visible and selectable, map controls are uncovered and zoom works, desktop board stays bounded. Open for the certifier: on phones the Zoom out button covers the centre of one bin at the first map view; several touch targets remain under 44px. Details and limits: `release-d-acceptance/ux-compliance-02-corrections-browser.md`. No source change since the checks above.
+
+## UX-COMPLIANCE-02 — final blocker correction (2026-12-31) — returned for independent delta certification, NOT CERTIFIED
+
+`SAME_SESSION_VERIFY`; `feat/release-d` @ `d01d75493` with WIP, nothing staged; no backend, dependency or database change.
+- Phone map controls no longer cover bins: the shared canvas takes `cameraHost`; Floor planning and Overview pass their toolbar below `lg`. Desktop unchanged. PACK-01 selects by its centre at 375×667 and 390×844.
+- MAP-05 contract reconciled: a missing timezone reads "Shipped today · Unavailable" without a shortcut; the Pulse row is the setup action.
+- Checks: canvas and Overview suites 47/47 (600/600); Floor planning and new camera-host suites among a 14-suite run, 159/159; contract 2200/2201 on the full run, the one failure (runtime-freshness regressions) passing when rerun alone (1 failure in 2 runs, cause not investigated); shared and floor-planning builds pass; frontend TypeScript 0; generated artifacts PASS; runtime freshness PASS `d7787c4e…daa7`. No full frontend run.
+- Deferred: smaller touch-target refinements. Details: `release-d-acceptance/ux-compliance-02-corrections-browser.md`.
+
+## UX-COMPLIANCE-02 — camera Reset correction (2026-12-31) — returned for independent delta certification, NOT CERTIFIED
+
+`SAME_SESSION_VERIFY`; `feat/release-d` @ `d01d75493` with WIP, nothing staged; no backend, dependency or database change.
+- **Root cause.** Reset and zoom already returned to the fitted view. The canvas drew an unfitted default camera (`translate(420,120)`, zoom 0.9) until its first `ResizeObserver` report, and Reset did nothing in that interval (size still zero). This explains the earlier 55→83px PACK-01 reading, taken before that report. It predates the toolbar move.
+- **Correction.** The shared canvas measures its box in a layout effect on mount, so the first painted view is the fitted one (N1, N4).
+- **Regression test.** `IsometricCanvas.first-view.n4.render.test.tsx`: failed without the correction (`translate(420,120)` against the fitted camera), passes with it.
+- **Checks.** Canvas, Overview and Floor planning suites 61/61 (727/727); map, frame and runtime-freshness contract suites 7/7 (83/83), no freshness failure this time, so the earlier one remains undiagnosed; frontend TypeScript 0; runtime freshness PASS `d48fd8c0…c3d7` after a local restart, data preserved.
+- **Live (headless Chromium, synthetic Growth owner).** Floor planning and Overview at 375×667, 390×844, 1440×900: camera identical at load, after immediate Reset, after zoom in→out and after zoom in→Reset; PACK-01 selects; no sideways scroll. At 1440×900 the first view is at the largest zoom, so zoom in does nothing (N3).
+- Not checked: light theme, other sizes, real touch hardware.
+
+## Release D: final certification, freeze and pre-staging housekeeping (2026-12-31)
+
+**Owner-ratified (2026-12-31 pre-staging brief).** Frontend UX is certified and frozen; reopen only for a proven affected delta. This supersedes the "NOT CERTIFIED" and "returned for independent delta certification" states of the UX-UNIFICATION-01 and UX-COMPLIANCE-02 entries above. Recorded on the owner's statement: no separate certifier report for the last UX corrections is in the repository.
+
+**Performance finding, preserved.** 500-rack benchmark 250 ms to 273 ms. Not investigated.
+
+**Credential-like matches.** The earlier review flagged five files (slice-2.patch, slice-4.patch, p5.patch, c2.patch, 10-migration-validation.test.ts.txt). Reviewed with values withheld: environment or variable references, `token: string` annotations and a word-only placeholder `password_hash` in test fixtures. No credential found. All five are also left out of the candidate.
+
+**Evidence.** 600 raw evidence files (270 images, the rest logs, patches and harnesses) are excluded from the candidate. They stay in this worktree, with hash-verified private copies under `release-d-closure-20261231/excluded-evidence/`. Markdown records and `.sha256` manifests are kept; links from them to excluded files will not resolve in the repository.
+
+**Deferrals.** GH-1391, 1399, 1277, 1392, 1396, 1261, 1403 and 1402 (O1 to O6) are transferred to Release E as recorded in the consolidated acceptance entry. All eight were open on GitHub, with no milestone, when read for this entry. GitHub was not changed. D4 charging activation and the UX and Pulse remainders stay deferred as recorded there.
+
+**Candidate.** [Allowlist](release-d-candidate-allowlist.txt) and [fingerprints](release-d-candidate.sha256) (the deleted `ReturnsSuppliersPage.tsx` is listed without a hash). The three RUNTIME-FRESHNESS-01 files stay excluded. Paths added since the earlier allowlist match the UX-COMPLIANCE-02 manifest, apart from one Help page and two UX records. Staging, commit, push, pull request, exact-SHA CI, production migration and deployment are not done and are not authorized here.
+
+## Release D: owner-ratified closure decisions (2026-12-31)
+
+1. **Final independent verdict: CERTIFY.** Ratified by the owner for the frozen Release D frontend. It supersedes the pending certification states above and the earlier note that no certifier report is in the repository as a condition of staging. Source: the owner's closure brief; the reviewer's report text is not copied into the repository.
+2. **Excluded evidence.** [Index](release-d-excluded-evidence.md) of the 600 excluded files with their hashes and private-archive location. All archived copies were verified against the worktree originals. Earlier records keep their links unchanged; the index resolves them.
+3. **Performance.** The 500-rack difference, 250 ms to 273 ms, is accepted. Optimization is deferred until after launch.
+
+The allowlist and fingerprints were refreshed after these edits. No tests, audits or product changes. Nothing staged or committed.

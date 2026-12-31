@@ -406,10 +406,10 @@ There is no migration, renaming, redistribution or new stored field.
 
 | ID | Guarantee | Regression |
 |---|---|---|
-| MI-D22 | There is one formatter, `@lasyncro/shared` `contracts/location-address.ts`. Segments come only from explicit parent links; the warehouse root is excluded. An already-prefixed segment is never repeated. Case and structure are preserved, and flat locations keep their own code. Missing parents and cycles are handled safely. New child-position suggestions use the canonical `<parent address>-B-NN`, skip used codes and barcodes, and stay editable. The Stow `describeLocationPath` and CanvasEditor `suggestPositionCode` walkers are replaced by this formatter. | `tests/unit/services/location-address.mi-d22` (8); `CanvasEditor.childPositions` |
+| MI-D22 | There is one formatter, `@lasyncro/shared` `contracts/location-address.ts`. Segments come only from explicit parent links; the warehouse root is excluded. An already-prefixed segment is never repeated. Case and structure are preserved, and flat locations keep their own code. Missing parents and cycles are handled safely. New child-position suggestions use the canonical `<parent address>-B-NN`, skip used codes and barcodes (since CA-5 also used addresses), and stay editable. The Stow `describeLocationPath` and CanvasEditor `suggestPositionCode` walkers are replaced by this formatter. | `tests/unit/services/location-address.mi-d22` (8); `CanvasEditor.childPositions` |
 | MI-D23 | The full address is shown where operational precision matters: Floor Planning inspection header, the Pick Location step, Stow directions (`Address …`) and search results. The Pick heading, scan fields and "Scan …/Placing into …" prompts keep the scannable code. Compact map labels keep the short code. | `FloorPlanningModuleFT2.address-mi-d23` (4); `PickSessionPage.location-truth-01` MI-D23; `StowSessionPage.map-ux-stow-ux-01` |
-| MI-D24 | Labels (single bin, lane placard, every sheet format) print the full address. The barcode still encodes `barcode ?? location_code`. A separate `SCAN <identity>` line appears only when the address is not one of the location's identities. If the address cannot fit, the label falls back to the legacy code caption, never clipping. | `location-address-labels-mi-d24` (single, zebra-4x6, avery-5160, override); `barcode-print` (GH1305 overrides); `warehouseLabelPdf.geometry` |
-| MI-D25 | Existing labels and identities still resolve exactly. A generated address never resolves, and is never presented as scannable. Flat and merchant-prefixed locations print exactly one caption, as before. | `location-address-labels-mi-d24` resolver and flat cases; `location-identity-1305` |
+| MI-D24 | **Superseded in part by CA-1, CA-2 and CA-11 (2026-12-29):** the barcode encodes the printed address, there is no SCAN line, and bars under 0.25 mm refuse the format. Was: Labels (single bin, lane placard, every sheet format) print the full address. The barcode still encodes `barcode ?? location_code`. A separate `SCAN <identity>` line appears only when the address is not one of the location's identities. If the address cannot fit, the label falls back to the legacy code caption, never clipping. | `location-address-labels-mi-d24` (single, zebra-4x6, avery-5160, override); `barcode-print` (GH1305 overrides); `warehouseLabelPdf.geometry` |
+| MI-D25 | Existing labels and identities still resolve exactly. **Superseded in part by CA-3 (2026-12-29):** the full address now resolves to the internal code; it was "a generated address never resolves". Labels encode it since slice 2. Flat and merchant-prefixed locations print exactly one caption, as before. | `location-address-labels-mi-d24` resolver and flat cases; `location-identity-1305` |
 | MI-D26 | Configuration, inspection, search, labels, Pick and Stow all use the same formatter. The backend reads ancestors with one bounded, tenant-scoped recursive query (`loadLocationAddresses`). | the suites above; `global-search-categories-mi-d27` |
 
 - **Retired assertions (superseded by MI-D22/D23):**
@@ -641,7 +641,7 @@ No backend defect found; `allowRackLevelAssignment` and the structural-parent sa
 |---|---|---|---|
 | C01–C02 | Global Search never shows results for a query other than the one typed: while the debounce catches up, the previous category/query result is withheld (loading). Runtime freshness: `@lasyncro/shared` and `@lasyncro/floor-planning` resolve to `dist`; browser observations before a rebuild are stale behaviour, not source defects. Location search already includes filtered locations and addressable levels. | `useGlobalSearch` | `useGlobalSearch.mi-d27.test.tsx` (stale result) |
 | C03 | Cmd/Ctrl+K toggles Global Search open and closed (close clears, unfocuses and returns focus); scanner ownership and modal guards unchanged. | `OpsConsole` / `GlobalSearch` `closeRequest` | `ops-console-surface.test.tsx` "Ctrl+K toggles" |
-| C04 | One label layout for single bin, lane placard, tiled sheets, thermal and preview: barcode first; full address beneath, left-aligned with the first barcode bar (bwip-js quiet zone 8 px excluded); separate SCAN line beneath when the address is not scannable. Payload, barcode rectangles, label dimensions and the shared fit planners (format compatibility) unchanged; each label's raster is generated once. Placard text may extend to a 20 pt right page margin so the long-title capacity stays 515 pt. Preview: no text inside the barcode, zero margin, left-aligned address/SCAN. | `warehouseLabelPdf.service` `planUnderBarcode`; `PrintPreviewPanel` | `warehouse-label-layout-c04.test.ts`, `PrintPreviewPanel.layout-c04.test.tsx`, MI-D24 closure, geometry, `barcode-print.test.ts` (PostgreSQL) |
+| C04 | **SCAN line retired by CA-2 (2026-12-29); order, alignment and dimensions stay.** One label layout for single bin, lane placard, tiled sheets, thermal and preview: barcode first; full address beneath, left-aligned with the first barcode bar (bwip-js quiet zone 8 px excluded); separate SCAN line beneath when the address is not scannable. Payload, barcode rectangles, label dimensions and the shared fit planners (format compatibility) unchanged; each label's raster is generated once. Placard text may extend to a 20 pt right page margin so the long-title capacity stays 515 pt. Preview: no text inside the barcode, zero margin, left-aligned address/SCAN. | `warehouseLabelPdf.service` `planUnderBarcode`; `PrintPreviewPanel` | `warehouse-label-layout-c04.test.ts`, `PrintPreviewPanel.layout-c04.test.tsx`, MI-D24 closure, geometry, `barcode-print.test.ts` (PostgreSQL) |
 | C05–C06 | Product search lives in one map toolbar (`role=toolbar` "Map tools", 44 px) in all four perspectives; Needs attention stays default; a meaningful query (≥ 2 chars) activates Stock; clearing stays in Stock; manually switching perspective clears the search. Styling matches the Floor Planning search box. Task execution maps unchanged. | `OverviewFT2Page` | `OverviewFT2Page.stock-inspection` (UX-C05–C06; two MI-D08 cases retargeted) |
 | C07–C08 | The Operations panel fills the map row height with four equal groups in priority order: Needs action (blocked · value, past SLA · value, never summed; Clear), Fulfillment (ready to release, active batches, stages), Inbound, Inventory integrity. Same data and permission-safe routes; independent of perspective. | `OverviewModuleFT2` `OperationsPulse` | `OverviewModuleFT2.ov-v1-operations-pulse` (UX-C07–C08; group names/order retargeted) |
 | C09 | One plain-language notice (`role=status` "Map data") and one Refresh replace the per-source technical lines and Retry buttons on Overview and Floor Planning. Outdated / unavailable / updating stay distinct; healthy shows nothing; Refresh retries failed sources only. | `contracts/data-refresh.ts` `describeDataRefresh` | `data-refresh-notice-c09.test.ts`, `OverviewFT2Page.operationalPresentation-wiring`, `FloorPlanningPage.spatialWorkspace` (copy retargeted) |
@@ -709,3 +709,78 @@ Authorized release scope: 295 files.
 Comprehensive exact-SHA certification remains mandatory.
 Production migration and deployment require separate authorization.
 CERT-02 LIVE_BROWSER remains outstanding.
+
+## MAP-05 P6-B C2 — one shop timezone (2026-12-30; TZ-1 to TZ-6)
+
+| ID | Must stay true | Where |
+|---|---|---|
+| T1 | Install, reconnect and reinstall store a readable timezone or none; a merchant's own choice is kept | `shop-timezone-ingestion-p6b-c2` |
+| T2 | Settings accepts UTC, rewrites older names, refuses abbreviations and offsets | `shop-timezone-p6b-c2` (contract, server), `ops-console-timezone-p6b-c2` |
+| T3 | Postgres accepts every name on offer, with the same wall time in January and July | `shop-timezone-p6b-c2` (server) |
+| T4 | Midnight, 23 and 25 hour days, weeks and months agree on every surface | `shop-timezone-p6b-c2` (contract, server), `outbound-read-model.contract` |
+| T5 | A missing or invalid timezone gives unknown, no error, and stops no work; a period export says why it is refused | `shop-timezone-p6b-c2` (server), `OverviewFT2Page.departures-p6b-c2`, `OrdersOutboundPage.filter-model` |
+| T6 | One To do row, owners and admins only, on every plan, gone after saving, no polling | `ops-console-timezone-p6b-c2` |
+| SEC | The reconnect security guard admits only NOT NULL and the UTC default leaving `shops.timezone`, only for 0301, and refuses everything else | `gh979-0220-security-evolution.contract` |
+| T7 | Migration 0301 on rows with data, and its guarded way back; a change of timezone counts each sale once | `shop-timezone-p6b-c2` (server) |
+| C3-1 | After install, reconnect, reinstall or a change in Settings, Overview's revenue belongs to the timezone at once, also for reads that overlap the change; unknown without one; never another shop's | `revenue-consistency-p6b-c3` |
+| C3-2 | Overview and the stored daily rows put each sale on the day that the Shop Clock gives, also on days of 23 and 25 hours and with older names; days have no gap or overlap | `revenue-consistency-p6b-c3`, `shop-day-start-p6b-c3` (contract) |
+| C4-R1 | A day's revenue is rounded after it is added up, never per sale, and the difference is that of the rounded amounts | `business-pulse-revenue-semantics` OV-REV-07 |
+| C4-R2 | A sale with several risk snapshots counts once in Overview and in the daily rows; the current snapshot decides whether it is at risk | `business-pulse-revenue-semantics` OV-REV-08 |
+
+## MAP-05 P6-C — final frontend corrections (2026-12-30; map contract v1.52, C1 to C5)
+
+Status: proposed invariants for the owner's C1 to C5. Implemented locally on 2026-12-30 and independently certified through correction C1. MAP-05 implementation is frozen. The milestone ledger records signed-in results and the remaining acceptance checks. See the [milestone ledger](../evidence/launch-readiness/l2/milestone-ledger.md) for outstanding obligations. Results, readings and limits are in the [P6-C evidence](../evidence/launch-readiness/l2/release-d-map05-p6c/README.md). The RED column is the state before the change. UI = `apps/frontend/src`; tests = `tests/unit/ui`. "Source" is what reading the code shows today, not a test result.
+
+| ID | Must stay true | RED before the change (source) |
+|---|---|---|
+| P6C-C1-1 | `?constraint=<valid>` alone opens Blocked, also when data arrives later, with that group open | RED: `OrderFlowPage.tsx:546` reads only `lane=blocked` |
+| P6C-C1-2 | A change of the URL on the same page moves the workspace and group; a later manual switch is kept | RED for workspace: lane is set once; group follows (`:482`) |
+| P6C-C1-3 | No blocked work: Order Pool, no empty Blocked tab, no error. Empty named group: first group with work. Invalid constraint: as without one | guard (`:483`, `:547`) |
+| P6C-C2-1 | No coach while onboarding flags load or when they cannot be read; a dismissed coach never shows | RED: `isDismissed` is false while loading; `OrderFlowPage`, `WmsOperationsPage` (`:1719-1724`), `SuppliersPortalPage` (`:345-348`) pass it without `isLoading` |
+| P6C-C2-2 | At most one eligible coach after reload, dismissal and progression | to be shown by test per surface |
+| P6C-C3-1 | Light, dark and system (both OS values) show the matching logo, on first paint, reload and change, desktop and mobile | RED for system with a dark OS: `TopnavbarContent.tsx:119` tests `mode`, not the resolved mode as `ThemeToggle.tsx:85` does |
+| P6C-C4-1 | Both chords open and close through the existing handlers (`TOGGLE_OPS_CONSOLE`; `AppLayout/index.tsx:235`; mobile drawer where the Sidenav is one), only where the control itself is allowed | RED: no such binding |
+| P6C-C4-2 | Nothing happens in a text field or editable area, under a scanner owner, with a modal open, or on `event.repeat`; the wrong platform modifier and extra Alt do nothing | RED with C4-1 |
+| P6C-C4-3 | Cmd/Ctrl+K behaves as before; closing returns focus as the buttons do | guard |
+| P6C-C4-4 | Tooltips show the platform's keys; none on touch-only devices; no permanent header label | RED: no hint |
+| P6C-C5-1 | One metric grid in Order Flow (`MetricGrid` of `@lasyncro/shared/ui`), each total once | RED to be confirmed: header summary (`OrderFlowPage.tsx:780`) and metric rows (`:1312-1313`); the grid is not used there |
+| P6C-C5-2 | Stock headings, tabs, search and linked filter chips preserve URL state, page reset, plan gates and responsive layout. See the 2026-12-31 Stock rule in the modules UX playbook | guard: `stock-workspace-inv03` |
+| P6C-C5-3 | Counted 0 and not counted stay different | guard: `stock-workspace-inv03` |
+
+**Reuse.** `useSpotlight` and the guard in `MapSetupCoach` (`OverviewFT2Page.tsx:74-75`); `useColorScheme` with `ThemeToggle`'s resolved mode and `public/logo.png`, `logo-dark.png`; the Cmd+K handler in `OpsConsole.tsx` (~1930) with `isMacPlatform` and `useGlobalSearchSuspended`; MUI `Tooltip` as used in `OpsConsole.tsx`; `MetricGrid`, `FilterChipGroup`.
+
+**Implementation boundary (proposed).** Under UI: `pages/ft2-pages/{OrderFlowPage,WmsOperationsPage,SuppliersPortalPage}.tsx`, `hooks/useSpotlight.ts`, `layouts/AppLayout/{index,TopnavbarContent}.tsx`, `components/OpsConsole/OpsConsole.tsx`, `pages/products/StockWorkspace.tsx`; `modules/shared/src/ui` only to extract or extend an existing control. New tests only beside the existing ones. Anything else needs the owner.
+
+**RED then GREEN.** Write the tests first, run them by exact path, one worker; RED rows must fail for the stated reason and guard rows pass; the same files must pass after the change. New: `orders/OrderFlowPage.constraint-route-p6c`, `onboarding/saved-state-coach-p6c`, `layouts/theme-logo-p6c`, `layouts/global-shortcuts-p6c`, `orders/OrderFlowPage.metrics-p6c`. Reused: `orders/OrderFlowPage.order-limit-plan-access-01`, `ops-console/ops-console-global-search`, `ops-console/useGlobalSearch.mi-d27`, `layouts/theme-control-placement-1158`, `layouts/SidenavContent.ov-v1-theme-ownership`, `lifecycle/TopnavbarContent.*`, `products/stock-workspace-inv03`. No broad rerun.
+
+**Signed-in browser acceptance (one pass, after `l2ctl.sh verify` PASS).** At 375 px, 1211 px and desktop: (1) open a constraint link cold, then from an alert on the same page, then switch workspace; (2) reload and progress each of the three surfaces, dismiss, reload; (3) light, dark, system with the OS in each, hard reload; (4) press both chords with a physical keyboard, open and close, in a field, in a modal, while scanning, held down; then Cmd/Ctrl+K; check focus and tooltips, and a touch device; (5) Order Flow totals, and Stock linked filters, sortable headings, URL, paging, a Core and a paid shop, zero against not counted.
+
+**Browser limit, unverified.** Both chords are also browser bookmark shortcuts. Record per supported browser and OS whether the page receives them. Synthetic events do not certify this. A kept chord is reported to the owner, not replaced.
+
+**Open.** (a) The recorded P6-C audit findings are not in this repository; the rows above come from the owner's brief and source reading. (b) C5: Stock's filter and sort are inline menus in `StockWorkspace.tsx`, not yet a shared component, and the surface that should reuse them is not named. (c) `AuthLogo.tsx` always shows the white logo; treated as outside C3 unless the owner says otherwise.
+
+**P6-C correction C1 (2026-12-30).** Open item (b) was closed by `FilterSortControls`. The 2026-12-31 Stock decision supersedes its use on Stock. The Suppliers order list retains its controls. Results and remaining limits: [correction evidence](../evidence/launch-readiness/l2/release-d-map05-p6c/c1/README.md).
+
+## MAP-05 final owner acceptance correction (2026-12-31)
+
+- `OverviewFT2Page.ops-console-wiring`: active/complete/pending states including out-of-sequence completion; only the active step is a button; no button without a destination; destinations unchanged; one coach; toolbar absent when all three are complete or first entry is over.
+- Layout, checked in the browser (jsdom cannot): step height 34px (44px phone), toolbar 49px (59px phone), footer 44px (56px phone); no horizontal overflow or clipped step label at 375, 768, 1211 and 1440px in light and dark; map and Operations panel share top and bottom at 1211px.
+
+## MAP-05 acceptance correction C2 (2026-12-31)
+
+- Overview, Ops Console, commercial-access, activation hook and map canvas suites cover: no Overview setup toolbar; one row-level control per actionable setup step, none for pending or completed; title-only first-entry rows; layer independence and camera stability through the Filter controls; legend entries per visible layer; plan offer and gates.
+
+## Station geometry refinements (2026-12-31)
+
+- A stock mark is a closed carton (front and lid, no open back), inside its shelf, without text.
+- Packing: at least 12 sheets along the rear; returns: a mailers bin and a tools bin, with no stock mark or sheet (`IsometricCanvas.final-refinement-map01`, `visual-semantics-map01`).
+
+## Stock layer independence (2026-12-31)
+
+- With the symbols hidden, 1, 2 and 3+ shelf locations and stations are drawn with identical shapes and fills (`IsometricCanvas.stock-layer-independence`).
+- All eight layer combinations keep the discrepancy mark and entry (`OverviewFT2Page.stock-inspection`, VC20).
+
+## Shelf count and Console labels (2026-12-31)
+
+- An invalid shelf count left behind is not saved and is reported; a refused save after the inspector closed is reported (`CanvasEditor.rackLevels-mi-d13-closure`).
+- Screen-reader-only text uses `'1px'`, never `1`, which the style system reads as 100%.

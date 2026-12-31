@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import knexFactory from 'knex';
+import knexFactory, { type Knex } from 'knex';
 import db, { setTenantContext, systemTransaction, withTenant } from '@lasyncro/backend-core/db.js';
 import { createTenantShop } from '@lasyncro/backend-core/services/pre-tenant.service.js';
 import { down as rollbackCompletionMigration } from '../../../apps/backend/migrations/20261223120000_0267_shopify_privacy_completion';
@@ -209,4 +209,86 @@ it('rejects runtime and cross-tenant completion; requires evidence; audits once 
     expect(command.stdout).toContain('PRIVACY_COMPLETION=ALREADY_COMPLETED');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   await expect(rollbackCompletionMigration(admin)).rejects.toThrow(/PRIVACY_COMPLETION_AUDIT_IRREVERSIBLE/);
+});
+
+it('0296 rolls back and forward without touching existing requests, and refuses to drop confirmation evidence', async () => {
+  const migration = await import('../../../apps/backend/migrations/20270120120000_0296_privacy_receipt_confirmation');
+  const shopId = await systemTransaction(async trx => {
+    const id = await createTenantShop(trx, `privacy-0296-${crypto.randomBytes(5).toString('hex')}`);
+    await setTenantContext(trx, id);
+    return id;
+  });
+  const [{ id }] = await withTenant(shopId, trx => trx('shopify_privacy_requests').insert({ shop_id: shopId,
+    shop_domain: 'updown.test.invalid', event_id: crypto.randomUUID(), topic: 'customers/data_request',
+    status: 'REVIEW_REQUIRED', customer_numeric_id: '42' }).returning('id'));
+  const read = () => withTenant(shopId, trx => trx('shopify_privacy_requests').where({ id }).first());
+  const before = await read();
+  // Other suites share this database, so their evidence is set aside inside a transaction that is always rolled back.
+  await expect(admin.transaction(async trx => {
+    await trx('shopify_privacy_standing_coverage').del();
+    await trx('shopify_privacy_requests').whereNotNull('receipt_confirmed_at').update({ receipt_confirmed_at: null, receipt_confirmed_by: null });
+    await migration.down(trx);
+    expect(await trx.schema.hasColumn('shopify_privacy_requests', 'export_sha256')).toBe(false);
+    expect(await trx.schema.hasTable('shopify_privacy_standing_coverage')).toBe(false);
+    await migration.up(trx);
+    expect(await trx('shopify_privacy_requests').where({ id }).first()).toEqual(before);
+    throw new Error('UP_DOWN_UP_ROLLBACK');
+  })).rejects.toThrow('UP_DOWN_UP_ROLLBACK');
+  const { rows: [authority] } = await admin.raw(`SELECT p.prosecdef AS definer, pg_get_userbyid(p.proowner) AS owner,
+    has_function_privilege('sf_app', p.oid, 'EXECUTE') AS app, has_function_privilege('sf_privacy_executor', p.oid, 'EXECUTE') AS executor,
+    EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0) AS public_execute
+    FROM pg_proc p WHERE p.oid = 'public.confirm_shopify_privacy_export(integer,uuid,integer,text)'::regprocedure`);
+  expect(authority).toEqual({ definer: true, owner: process.env.PGMIGRATION_USER, app: true, executor: false, public_execute: false });
+  await expect(admin.transaction(async trx => {
+    await trx('shopify_privacy_requests').where({ id }).update({ receipt_confirmed_at: new Date() });
+    await migration.down(trx);
+  })).rejects.toThrow(/PRIVACY_CONFIRMATION_IRREVERSIBLE/);
+  expect(await read()).toEqual(before);
+});
+
+it('0297 adds one bounded helper, rolls back and forward exactly, and keeps unreviewed shared records', async () => {
+  const migration = await import('../../../apps/backend/migrations/20270121120000_0297_customer_erasure_coverage');
+  const executor = async (q: Knex) => (await q.raw(`SELECT prosrc, pg_get_userbyid(proowner) AS owner, proacl::text AS acl FROM pg_proc
+    WHERE oid = 'public.execute_shopify_customer_redaction(uuid)'::regprocedure`)).rows[0];
+  const shipped = await executor(admin);
+  await expect(admin.transaction(async trx => {
+    await trx('shopify_privacy_requests').whereNotNull('erasure_review_event_ids').update({ erasure_review_event_ids: null });
+    await migration.down(trx);
+    const certified = await executor(trx);
+    expect(certified.prosrc).not.toContain('privacy_clear_customer_notes');
+    expect(shipped.prosrc.replace(/\/\* CUSTOMER_COVERAGE_0297_BEGIN \*\/[\s\S]*?\/\* CUSTOMER_COVERAGE_0297_END \*\/\s*/, '')).toBe(certified.prosrc);
+    expect(await trx.schema.hasColumn('shopify_privacy_requests', 'erasure_review_event_ids')).toBe(false);
+    await migration.up(trx);
+    expect(await executor(trx)).toEqual(shipped);
+    throw new Error('UP_DOWN_UP_ROLLBACK');
+  })).rejects.toThrow('UP_DOWN_UP_ROLLBACK');
+
+  const { rows: [authority] } = await admin.raw(`SELECT p.prosecdef AS definer, pg_get_userbyid(p.proowner) AS owner,
+    has_function_privilege('sf_app', p.oid, 'EXECUTE') AS app, has_function_privilege('sf_privacy_executor', p.oid, 'EXECUTE') AS executor,
+    EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0) AS public_execute
+    FROM pg_proc p WHERE p.oid = 'public.privacy_clear_customer_notes(integer,uuid,character,integer[])'::regprocedure`);
+  expect(authority).toEqual({ definer: true, owner: process.env.PGMIGRATION_USER, app: false, executor: true, public_execute: false });
+
+  const shopId = await systemTransaction(async trx => {
+    const id = await createTenantShop(trx, `privacy-0297-${crypto.randomBytes(5).toString('hex')}`);
+    await setTenantContext(trx, id);
+    return id;
+  });
+  const [{ id }] = await withTenant(shopId, trx => trx('shopify_privacy_requests').insert({ shop_id: shopId,
+    shop_domain: 'clear.test.invalid', event_id: crypto.randomUUID(), topic: 'customers/redact',
+    status: 'PENDING', customer_numeric_id: '42' }).returning('id'));
+  const hash = (customer: string) => crypto.createHash('sha256').update(`${shopId}:${customer}`).digest('hex');
+  const call = 'SELECT public.privacy_clear_customer_notes(?, ?::uuid, ?, NULL)';
+  await expect(withTenant(shopId, trx => trx.raw(call, [shopId, id, hash('42')]))).rejects.toThrow(/permission denied/);
+  // Even its owner is refused outside the request's own shop and customer.
+  for (const [tenant, customer] of [[shopId + 1, '42'], [shopId, '43']] as Array<[number, string]>) {
+    await expect(admin.transaction(async trx => {
+      await trx.raw("SELECT set_config('app.current_tenant', ?, true)", [String(tenant)]);
+      await trx.raw(call, [shopId, id, hash(customer)]);
+    })).rejects.toThrow(/PRIVACY_CLEAR_SCOPE/);
+  }
+  await expect(admin.transaction(async trx => {
+    await trx('shopify_privacy_requests').where({ id }).update({ erasure_review_event_ids: [1] });
+    await migration.down(trx);
+  })).rejects.toThrow(/PRIVACY_ERASURE_REVIEW_IRREVERSIBLE/);
 });

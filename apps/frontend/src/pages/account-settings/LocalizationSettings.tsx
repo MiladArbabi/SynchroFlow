@@ -14,7 +14,8 @@ import {
 import { Globe } from 'lucide-react';
 import { useEntitlements } from 'contexts/EntitlementsContext';
 import { updateCurrencyPreference } from 'api/members';
-import { getShopTimezone, updateShopTimezone } from 'api/shopSettings';
+import { useQueryClient } from '@tanstack/react-query';
+import { getShopTimezoneChoices, updateShopTimezone, type ShopTimezone } from 'api/shopSettings';
 import { useAuth } from 'contexts/AuthContext';
 import {
   SettingsCard,
@@ -57,26 +58,24 @@ const LocalizationSettings: React.FC = () => {
   // when scheduled reports fire and how daily cut-off times are read.
   const [timezone, setTimezone] = useState<string | null>(null);
   const [tzSelected, setTzSelected] = useState<string>('');
-  const [tzDetected, setTzDetected] = useState<string>('');
+  const [tzDevice, setTzDevice] = useState<string | null>(null);
+  const [tzOptions, setTzOptions] = useState<string[]>([]);
+  const [tzStatus, setTzStatus] = useState<ShopTimezone['timezone_status'] | null>(null);
+  const queryClient = useQueryClient();
   const [tzLoading, setTzLoading] = useState(true);
   const [tzSaving, setTzSaving] = useState(false);
   const [tzSuccess, setTzSuccess] = useState(false);
   const [tzError, setTzError] = useState<string | null>(null);
 
-  // Built from the runtime's own IANA data rather than a hardcoded list —
-  // zones get added and renamed, and a stale list would omit real warehouses.
-  const TIMEZONES = React.useMemo<string[]>(() => {
-    const supported = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] })
-      .supportedValuesOf;
-    return supported ? supported('timeZone') : ['UTC'];
-  }, []);
-
+  // The names come from the server, which decides what is a timezone; a browser may list older names.
   useEffect(() => {
-    getShopTimezone()
+    getShopTimezoneChoices()
       .then((tz) => {
         setTimezone(tz.timezone);
-        setTzSelected(tz.timezone);
-        setTzDetected(tz.detected_default);
+        setTzSelected(tz.timezone ?? '');
+        setTzStatus(tz.timezone_status);
+        setTzOptions(tz.options);
+        setTzDevice(tz.device_timezone);
       })
       .catch(() => setTzError('Could not load the shop timezone.'))
       .finally(() => setTzLoading(false));
@@ -88,7 +87,10 @@ const LocalizationSettings: React.FC = () => {
     try {
       const saved = await updateShopTimezone(tzSelected);
       setTimezone(saved.timezone);
+      setTzStatus(saved.timezone_status);
       setTzSuccess(true);
+      // Everything read in the earlier timezone is read again: the To do row, today's figures, periods and the cutoff.
+      void queryClient.invalidateQueries();
     } catch {
       setTzError('Failed to save timezone. Please try again.');
     } finally {
@@ -179,17 +181,26 @@ const LocalizationSettings: React.FC = () => {
       <SettingsCard
         icon={<Globe size={16} />}
         title="Shop Timezone"
-        description="Used for daily cut-off times and scheduled reports. Set this to your warehouse's local timezone, which may differ from where your storefront is registered."
+        description="Used for the carrier cutoff, today's figures, order periods, exports and scheduled reports. Set this to your warehouse's local timezone, which may differ from where your storefront is registered."
       >
         {tzLoading ? (
           <CircularProgress size={18} />
         ) : (
           <>
+            {(tzStatus === 'missing' || tzStatus === 'invalid') && (
+              <Alert severity="warning" sx={{ mb: 1.5 }}>
+                Your timezone is not set. Until you choose one, the carrier cutoff and figures for today, this week and this month are not shown. Warehouse work is not affected.
+              </Alert>
+            )}
             <Box>
               <SectionLabel>Timezone</SectionLabel>
               <FormControl size="small" sx={{ width: 320 }}>
                 <Select
                   value={tzSelected}
+                  displayEmpty
+                  inputProps={{ 'aria-label': 'Shop timezone' }}
+                  SelectDisplayProps={{ 'aria-label': 'Shop timezone' }}
+                  renderValue={(value) => value || 'Choose a timezone'}
                   onChange={(e: SelectChangeEvent) => {
                     setTzSelected(e.target.value);
                     setTzSuccess(false);
@@ -198,19 +209,19 @@ const LocalizationSettings: React.FC = () => {
                   sx={{ fontSize: 13 }}
                   MenuProps={{ PaperProps: { sx: { maxHeight: 360 } } }}
                 >
-                  {TIMEZONES.map((tz) => (
+                  {tzOptions.map((tz) => (
                     <MenuItem key={tz} value={tz} sx={{ fontSize: 13 }}>
                       {tz}
                     </MenuItem>
                   ))}
                 </Select>
               </FormControl>
-              {tzDetected && tzDetected !== tzSelected && (
+              {tzDevice && tzDevice !== tzSelected && (
                 <Typography sx={{ fontSize: 12, mt: 1 }}>
-                  Your device is in {tzDetected}.{' '}
+                  Your device is in {tzDevice}.{' '}
                   <Box
                     component="button"
-                    onClick={() => { setTzSelected(tzDetected); setTzSuccess(false); }}
+                    onClick={() => { setTzSelected(tzDevice); setTzSuccess(false); }}
                     sx={{ fontSize: 12, background: 'none', border: 'none', p: 0, cursor: 'pointer', color: 'primary.main', textDecoration: 'underline' }}
                   >
                     Use this
@@ -230,7 +241,7 @@ const LocalizationSettings: React.FC = () => {
               </Alert>
             )}
 
-            <SaveButton dirty={tzSelected !== timezone} saving={tzSaving} onSave={handleTzSave} />
+            <SaveButton dirty={tzSelected !== '' && tzSelected !== timezone} saving={tzSaving} onSave={handleTzSave} />
           </>
         )}
       </SettingsCard>

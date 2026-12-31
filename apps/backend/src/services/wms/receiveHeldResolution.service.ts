@@ -93,6 +93,91 @@ export type ResolveReceiveHeldTaskResult =
       device_event_id: string;
     };
 
+interface ReceiveHeldUnit {
+  status: string;
+  held_placed_at: Date | string | null;
+  current_location_code: string | null;
+  receive_job_line_id: string | null;
+  lasyncro_variant_id: string;
+}
+
+interface ReceiveHeldTask {
+  problem_task_id: string;
+  lasyncro_unit_id: string;
+  lasyncro_variant_id: string;
+  exception_type: string;
+  source_exception_id: string | null;
+  problem_bin_location: string | null;
+}
+
+/**
+ * The one definition of a recoverable held unit: custody, classification and
+ * closed Receive. Reads only; the caller holds the locks when it will write.
+ */
+async function evaluateReceiveHeldEligibility(
+  trx: Knex.Transaction, shopId: number, task: ReceiveHeldTask, unit: ReceiveHeldUnit | undefined
+): Promise<{ refusal: string } | { custodyLocation: string }> {
+  if (!unit) return { refusal: 'unit_not_found' };
+  if (unit.status !== 'held') return { refusal: 'unit_not_held' };
+  if (!unit.held_placed_at || !unit.current_location_code) return { refusal: 'unit_not_in_custody' };
+  if (unit.lasyncro_variant_id !== task.lasyncro_variant_id) return { refusal: 'unit_task_mismatch' };
+  if (!(RECOVERABLE_HELD_EXCEPTION_TYPES as readonly string[]).includes(task.exception_type)) {
+    return { refusal: 'classification_not_recoverable' };
+  }
+
+  const custody = await trx('receive_held_custody_events')
+    .where({ shop_id: shopId, lasyncro_unit_id: task.lasyncro_unit_id, problem_task_id: task.problem_task_id })
+    .first('location_code');
+  if (
+    !custody ||
+    custody.location_code !== unit.current_location_code ||
+    task.problem_bin_location !== custody.location_code
+  ) {
+    return { refusal: 'custody_not_verified' };
+  }
+
+  const evidence = await trx('receive_exceptions')
+    .where({ shop_id: shopId, receive_exception_id: task.source_exception_id })
+    .first('disposition', 'exception_type', 'receive_job_line_id');
+  if (
+    !evidence ||
+    evidence.disposition !== 'recoverable_held' ||
+    !(RECOVERABLE_HELD_EXCEPTION_TYPES as readonly string[]).includes(evidence.exception_type) ||
+    evidence.receive_job_line_id !== unit.receive_job_line_id
+  ) {
+    return { refusal: 'evidence_not_recoverable' };
+  }
+
+  const job = await trx('receive_job_lines as l')
+    .join('receive_jobs as j', function joinJob() {
+      this.on('j.receive_job_id', '=', 'l.receive_job_id').andOn('j.shop_id', '=', 'l.shop_id');
+    })
+    .where({ 'l.shop_id': shopId, 'l.receive_job_line_id': unit.receive_job_line_id })
+    .first('j.status');
+  if (job?.status !== 'closed') return { refusal: 'receive_not_closed' };
+  return { custodyLocation: custody.location_code };
+}
+
+/**
+ * MAP-05 P5-B S4: would a new `re_stow` of this open task be accepted now? The
+ * same checks as resolveReceiveHeldTask, without locks, for a read-only figure.
+ * A task with a live recovery Stow is already a stow obligation, so: no.
+ */
+export async function isReceiveHeldTaskRestowable(trx: Knex.Transaction, shopId: number, task: ReceiveHeldTask): Promise<boolean> {
+  const decided = await trx('receive_held_recovery_events')
+    .where({ shop_id: shopId, problem_task_id: task.problem_task_id }).first('outcome');
+  if (decided) return false;
+  const liveStow = await trx('stow_tasks')
+    .where({ shop_id: shopId, trigger: 'receive_recovery', source_task_id: task.problem_task_id })
+    .whereNot('status', 'cancelled').first('stow_task_id');
+  if (liveStow) return false;
+  const unit = await trx('inventory_units')
+    .where({ shop_id: shopId, lasyncro_unit_id: task.lasyncro_unit_id })
+    .first('status', 'held_placed_at', 'current_location_code', 'receive_job_line_id', 'lasyncro_variant_id');
+  if ('refusal' in await evaluateReceiveHeldEligibility(trx, shopId, task, unit)) return false;
+  return (await evaluateRecoverySyncEligibility(trx, shopId, { variantId: task.lasyncro_variant_id })).available;
+}
+
 export async function resolveReceiveHeldTask(
   trx: Knex.Transaction,
   input: ResolveReceiveHeldTaskInput
@@ -174,44 +259,9 @@ export async function resolveReceiveHeldTask(
   }
 
   // ── Revalidate eligibility under the locks ──────────────────────────────
-  if (!unit) throw notEligible('unit_not_found');
-  if (unit.status !== 'held') throw notEligible('unit_not_held');
-  if (!unit.held_placed_at || !unit.current_location_code) throw notEligible('unit_not_in_custody');
-  if (unit.lasyncro_variant_id !== task.lasyncro_variant_id) throw notEligible('unit_task_mismatch');
-  if (!(RECOVERABLE_HELD_EXCEPTION_TYPES as readonly string[]).includes(task.exception_type)) {
-    throw notEligible('classification_not_recoverable');
-  }
-
-  const custody = await trx('receive_held_custody_events')
-    .where({ shop_id: shopId, lasyncro_unit_id: lsu, problem_task_id: taskId })
-    .first('location_code');
-  if (
-    !custody ||
-    custody.location_code !== unit.current_location_code ||
-    task.problem_bin_location !== custody.location_code
-  ) {
-    throw notEligible('custody_not_verified');
-  }
-
-  const evidence = await trx('receive_exceptions')
-    .where({ shop_id: shopId, receive_exception_id: task.source_exception_id })
-    .first('disposition', 'exception_type', 'receive_job_line_id');
-  if (
-    !evidence ||
-    evidence.disposition !== 'recoverable_held' ||
-    !(RECOVERABLE_HELD_EXCEPTION_TYPES as readonly string[]).includes(evidence.exception_type) ||
-    evidence.receive_job_line_id !== unit.receive_job_line_id
-  ) {
-    throw notEligible('evidence_not_recoverable');
-  }
-
-  const job = await trx('receive_job_lines as l')
-    .join('receive_jobs as j', function joinJob() {
-      this.on('j.receive_job_id', '=', 'l.receive_job_id').andOn('j.shop_id', '=', 'l.shop_id');
-    })
-    .where({ 'l.shop_id': shopId, 'l.receive_job_line_id': unit.receive_job_line_id })
-    .first('j.status');
-  if (job?.status !== 'closed') throw notEligible('receive_not_closed');
+  const eligibility = await evaluateReceiveHeldEligibility(trx, shopId, { ...task, problem_task_id: taskId, lasyncro_unit_id: lsu }, unit);
+  if ('refusal' in eligibility) throw notEligible(eligibility.refusal);
+  const custody = { location_code: eligibility.custodyLocation };
 
   // ── Apply ───────────────────────────────────────────────────────────────
   if (action === 're_stow') {

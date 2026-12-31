@@ -37,7 +37,10 @@ jest.mock('../../../../apps/backend/src/services/wms/stowLocationCapacity.servic
 });
 jest.mock('../../../../apps/backend/src/services/wms/locationIdentity.service', () => {
   class LocationIdentityAmbiguousError extends Error {}
-  return { resolveLocationIdentity: jest.fn(async () => ({ location_code: 'PB' })), LocationIdentityAmbiguousError };
+  const resolveLocationIdentity = jest.fn(async (..._args: unknown[]) => ({ location_code: 'PB' }));
+  // Stored proof: the double resolves codes only, so both resolvers give the same answer.
+  const resolveStoredLocationScan = jest.fn((...args: unknown[]) => resolveLocationIdentity(...args));
+  return { resolveLocationIdentity, resolveStoredLocationScan, LocationIdentityAmbiguousError };
 });
 jest.mock('../../../../apps/backend/src/services/inventory/scanActTerminalNoncommitment.service', () => ({
   assertScanActOperationOpen: jest.fn(), assertScanActRecoveryRequest: jest.fn(), recordScanActNoncommitment: jest.fn(),

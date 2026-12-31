@@ -245,6 +245,8 @@ export type CountingSessionPageProps = {
   onResolveBarcode: (
     scannedValue: string
   ) => Promise<{ lasyncro_variant_id: string } | null>;
+  /** The server's answer to which location a scan names; null when none. Other failures reject. */
+  onResolveLocation?: (scannedValue: string) => Promise<{ location_code: string } | null>;
   onRecordCount: (
     taskId: string,
     lineId: string,
@@ -611,6 +613,7 @@ export default function CountingSessionPage({
   onCreateFinding,
   onClaimTask,
   onResolveBarcode,
+  onResolveLocation,
   onSearchProducts,
   onRecordCount,
   onSkipLine,
@@ -1827,14 +1830,39 @@ export default function CountingSessionPage({
     void handleStart();
   }, [loading, task.recount_task_id, task.status, isOpening, recovery, suspended]);
 
-  const handleLocation = () => {
-    if (!recountReady()) return;
+  const handleLocation = async () => {
+    if (submitting || !recountReady()) return;
     if (!activeBin) {
       setError('No location is active. Return to Warehouse and try again.');
       return;
     }
 
-    if (!locationMatches(locationInput, activeBin.location_code)) {
+    // Release D: the server decides what a scan names. It gets the value as it
+    // was scanned, spaces included: another spelling may be another location's.
+    let matches = !onResolveLocation && locationMatches(locationInput, activeBin.location_code);
+    if (onResolveLocation) {
+      const epoch = recountEpoch.current;
+      const current = () => recountMounted.current && recountLatest.current.taskId === task.recount_task_id &&
+        recountLatest.current.generation === task.claim_generation && !recountLatest.current.externallySuspended &&
+        recountEpoch.current === epoch;
+      setSubmitting(true);
+      setError(null);
+      try {
+        const location = await onResolveLocation(locationInput);
+        if (!current()) return;
+        matches = location?.location_code === activeBin.location_code;
+      } catch (failure) {
+        if (!current()) return;
+        setError((failure as { response?: { status?: number } })?.response?.status === 409
+          ? 'This label matches more than one location. Ask a manager to check it.'
+          : 'The bin could not be checked. Try again.');
+        return;
+      } finally {
+        setSubmitting(false);
+      }
+    }
+
+    if (!matches) {
       setError(`Wrong bin. Go to ${activeBin.location_code}.`);
       return;
     }
@@ -3258,7 +3286,7 @@ export default function CountingSessionPage({
           {isLocationPhase && (
             <Box>
               <ScannerField inputRef={locationInputRef} ariaLabel="Scan bin barcode" placeholder="Scan bin barcode"
-                value={locationInput} onChange={value => setLocationInput(value.toUpperCase())}
+                value={locationInput} onChange={setLocationInput}
                 onSubmit={handleLocation} disabled={locked} />
 
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mt: 1.5 }}>

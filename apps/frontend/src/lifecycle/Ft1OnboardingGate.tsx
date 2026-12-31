@@ -27,13 +27,10 @@ export function Ft1OnboardingGate({ moduleId }: Ft1OnboardingGateProps) {
   const { emit } = useUiEvents();
 
   const handleContinue = () => {
-    emit({
-      event: 'ui.intent',
-      payload: {
-        action: 'continue',
-        surface: 'ft1_onboarding_gate',
-        moduleId
-      },
+    emit('ui.intent', {
+      action: 'continue',
+      surface: 'ft1_onboarding_gate',
+      moduleId
     });
   };
 

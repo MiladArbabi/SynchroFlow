@@ -3,6 +3,8 @@
 // Shared primitives for all ShopSettings sub-pages.
 // SettingsCard · SectionLabel · SaveButton
 
+import { createContext, useContext, useEffect, useId, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { Box, Typography, Button } from '@mui/material';
 import { useAppTheme } from '../../hooks/useAppTheme';
 
@@ -17,15 +19,58 @@ export function SectionLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function SettingsCard({
-  icon,
-  title,
-  description,
-  children,
-  onHeaderClick,
-  headerActionLabel,
-  attentionLabel,
-}: {
+/** Inside a SettingsGroup every SettingsCard is a disclosure of that group; one is open at a time. */
+const GroupContext = createContext<{ open: string | null; setOpen: (title: string | null) => void } | null>(null);
+
+/** A titled column of settings (MAP-05 P6-B). On a wide screen it scrolls inside itself, on a narrow one with the page. */
+export function SettingsGroup({ title, description, defaultOpen = null, notice, children }: {
+  title: string; description: string; defaultOpen?: string | null; notice?: React.ReactNode; children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState<string | null>(defaultOpen);
+  const id = useId();
+  return (
+    <Box component="section" aria-labelledby={id} sx={{ minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+      <Box>
+        <Typography id={id} component="h2" sx={{ fontSize: 15, fontWeight: 600, color: 'var(--ink)', lineHeight: 1.3 }}>{title}</Typography>
+        <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', mt: '2px' }}>{description}</Typography>
+      </Box>
+      <Box sx={{ minHeight: 0, display: 'flex', flexDirection: 'column', gap: 1, overflowY: { lg: 'auto' }, '& > *': { flexShrink: 0 } }}>
+        <GroupContext.Provider value={{ open, setOpen }}>{children}</GroupContext.Provider>
+        {notice}
+      </Box>
+    </Box>
+  );
+}
+
+function SettingsDisclosure({ icon, title, description, status, attentionLabel, children }: Omit<SettingsCardProps, 'onHeaderClick' | 'headerActionLabel'>) {
+  const group = useContext(GroupContext)!;
+  const id = useId();
+  const open = group.open === title;
+  const { setOpen } = group;
+  // What stops work opens by itself, once; closing it stays possible.
+  useEffect(() => { if (attentionLabel) setOpen(title); }, [attentionLabel, setOpen, title]);
+  return (
+    <Box sx={{ bgcolor: 'var(--surface)', border: '1px solid var(--rule)', borderRadius: '8px' }}>
+      <Typography component="h3" aria-label={title} sx={{ m: 0 }}>
+        <Box component="button" type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(open ? null : title)}
+          sx={{ width: '100%', minHeight: 48, px: 2, py: 1, display: 'flex', alignItems: 'center', gap: 1.25, border: 0, borderRadius: '8px', bgcolor: 'transparent', color: 'var(--ink)', font: 'inherit', textAlign: 'left', cursor: 'pointer',
+            '&:hover': { bgcolor: 'var(--bg-2)' }, '&:focus-visible': { outline: '2px solid var(--ink)', outlineOffset: -3 } }}>
+          <Box component="span" aria-hidden sx={{ display: 'flex', color: 'var(--ink-3)', flexShrink: 0 }}>{icon}</Box>
+          <Box component="span" sx={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 600, lineHeight: 1.3 }}>{title}</Box>
+          {(attentionLabel ?? status) && <Box component="span" sx={{ fontSize: 12, fontWeight: attentionLabel ? 600 : 400, textAlign: 'right', color: attentionLabel ? 'error.main' : 'var(--ink-3)' }}>{attentionLabel ?? status}</Box>}
+          <Box component="span" aria-hidden sx={{ display: 'flex', color: 'var(--ink-3)', flexShrink: 0, transform: open ? 'rotate(180deg)' : 'none' }}><ChevronDown size={16} /></Box>
+        </Box>
+      </Typography>
+      {/* Stays mounted, so what was typed survives closing. */}
+      <Box id={id} hidden={!open} sx={{ px: 2, pb: 2, borderTop: '1px solid var(--rule)', pt: 1.25 }}>
+        <Typography sx={{ fontSize: 12, color: 'var(--ink-3)', mb: 1.5 }}>{description}</Typography>
+        {children}
+      </Box>
+    </Box>
+  );
+}
+
+interface SettingsCardProps {
   icon: React.ReactNode;
   title: string;
   description: string;
@@ -33,7 +78,23 @@ export function SettingsCard({
   onHeaderClick?: () => void;
   headerActionLabel?: string;
   attentionLabel?: string;
-}) {
+  /** In a SettingsGroup: what is set, readable while the item is closed. */
+  status?: string;
+}
+
+export function SettingsCard(props: SettingsCardProps) {
+  return useContext(GroupContext) ? <SettingsDisclosure {...props} /> : <PlainSettingsCard {...props} />;
+}
+
+function PlainSettingsCard({
+  icon,
+  title,
+  description,
+  children,
+  onHeaderClick,
+  headerActionLabel,
+  attentionLabel,
+}: SettingsCardProps) {
   const pal = useAppTheme();
   const headerContent = (
     <>

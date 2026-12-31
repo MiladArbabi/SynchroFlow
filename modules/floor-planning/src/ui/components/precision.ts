@@ -4,8 +4,9 @@
 // 2D plan. Calculations only, in metres; the editor draws and saves. Whole
 // millimetres keep repeated steps exact. The server has the last word on overlaps.
 
+import { hasAccessSpace } from '@lasyncro/shared';
 import type { WarehouseZone } from '../pages/FloorPlanningModuleFT2.js';
-import { floorOverlap, sameFloorSpace, toMillimetre, zoneRect, type Floor, type FloorRect, type PlacedZone } from './floorSpace.js';
+import { floorOverlap, sameFloorSpace, toMillimetre, zoneRect, zonesOutsideFloor, type Floor, type FloorRect, type PlacedZone } from './floorSpace.js';
 
 export const GRID_SPACINGS = [0.1, 0.25, 0.5, 1] as const;
 export type PrecisionSettings = { showGrid: boolean; gridSpacing: number; snapToGrid: boolean; snapToObjects: boolean };
@@ -85,13 +86,27 @@ export function limitStep(selected: readonly PlacedZone[], zones: readonly Place
   return room === 0 ? 0 : direction * room / 1000;
 }
 
-type LinkedZone = PlacedZone & Pick<WarehouseZone, 'parent_location_code'>;
+type LinkedZone = PlacedZone & Pick<WarehouseZone, 'parent_location_code' | 'layout_group_code'>;
 type Unit = { members: LinkedZone[]; rect: FloorRect };
 export type ArrangePlan = { moves: Moves } | { reason: string };
 
+/** S3-1: what a location moves with on the plan. Its own group decides; without one, its operational parent does. */
+const movesWith = (zone: LinkedZone) => zone.layout_group_code == null ? zone.parent_location_code
+  : zone.layout_group_code === zone.location_code ? null : zone.layout_group_code;
+/** The aisle a location moves with, or null. `inherited` leaves its own group out. */
+export function aisleOf(zone: LinkedZone, byCode: ReadonlyMap<string, LinkedZone>, inherited = false): string | null {
+  const seen = new Set<string>();
+  for (let at: LinkedZone | undefined = zone, next: string | null; at && !seen.has(at.location_code); at = byCode.get(next ?? '')) {
+    if (at.type === 'lane') return at.location_code;
+    seen.add(at.location_code);
+    next = inherited && at === zone ? at.parent_location_code : movesWith(at);
+  }
+  return null;
+}
+
 /**
  * 03.4c: what moves as one piece. A selected aisle or rack takes every location with it that is
- * saved as part of it, selected or not. A location that only stands inside it is not part of it.
+ * saved as part of it or grouped with it, selected or not, and each only once. A location that only stands inside it is not part of it.
  */
 function unitsOf(selected: readonly LinkedZone[], zones: readonly LinkedZone[]): Unit[] {
   const byCode = new Map(zones.map(zone => [zone.location_code, zone])), chosen = new Set(selected.map(zone => zone.location_code));
@@ -100,7 +115,7 @@ function unitsOf(selected: readonly LinkedZone[], zones: readonly LinkedZone[]):
     if (zone.type === 'warehouse' || !zoneRect(zone)) continue;
     let owner: string | null = null;
     const seen = new Set<string>();
-    for (let at: LinkedZone | undefined = zone; at && at.type !== 'warehouse' && !seen.has(at.location_code); at = byCode.get(at.parent_location_code ?? '')) {
+    for (let at: LinkedZone | undefined = zone; at && at.type !== 'warehouse' && !seen.has(at.location_code); at = byCode.get(movesWith(at) ?? '')) {
       seen.add(at.location_code);
       if (chosen.has(at.location_code)) owner = at.location_code;
     }
@@ -122,14 +137,19 @@ const anyPair = (units: readonly Unit[], test: (a: Unit, b: Unit) => boolean) =>
  * half of the narrower one. Null when a piece would fit in two of them: then there is no single answer.
  */
 function linesOf(units: readonly Unit[], axis: 'x' | 'y'): Unit[][] | null {
-  const same = (a: Unit, b: Unit) => a === b || shared(a.rect, b.rect, axis) * 2 > Math.min(mm(a.rect[SIZE[axis]]), mm(b.rect[SIZE[axis]]));
-  const lines: Unit[][] = [];
-  for (const unit of units) {
-    const near = units.filter(other => same(unit, other));
-    if (near.some(a => near.some(b => !same(a, b)))) return null;
-    if (near[0] === unit) lines.push(near);
-  }
-  return lines;
+  const from = units.map(unit => mm(unit.rect[axis])), size = units.map(unit => mm(unit.rect[SIZE[axis]]));
+  const both = (a: number, b: number) => Math.min(from[a] + size[a], from[b] + size[b]) - Math.max(from[a], from[b]);
+  const half = groupedBy(units, (a, b) => both(a, b) * 2 > Math.min(size[a], size[b]));
+  // P2-3: a staggered row shares less than half. It is still one row when its pieces share nothing with any other row.
+  const loose = groupedBy(units, (a, b) => both(a, b) > TOLERANCE_MM);
+  return loose && loose.length > 1 && loose.length < (half?.length ?? Infinity) ? loose : half;
+}
+/** Groups in which every two are alike and that are like nothing outside them; null when there are none. */
+function groupedBy(units: readonly Unit[], alike: (a: number, b: number) => boolean): Unit[][] | null {
+  const all = units.map((_, index) => index), near = all.map(a => all.filter(b => a === b || alike(a, b)));
+  // One group when everyone in it has the same neighbours as its first.
+  if (near.some(list => { const first = near[list[0]]; return first.length !== list.length || list.some((at, index) => at !== first[index]); })) return null;
+  return near.filter((list, index) => list[0] === index).map(list => list.map(index => units[index]));
 }
 
 /**
@@ -202,6 +222,60 @@ export function planArrange(selected: readonly LinkedZone[], zones: readonly Lin
   return { moves };
 }
 
+/** P2-2b: these codes and every placed location that is saved as part of one of them. Standing inside an aisle is not a link. */
+export function withLinked(codes: Iterable<string>, zones: readonly LinkedZone[]): string[] {
+  const chosen = new Set(codes);
+  return [...new Set([...chosen, ...unitsOf(zones.filter(zone => chosen.has(zone.location_code)), zones).flatMap(unit => unit.members.map(zone => zone.location_code))])];
+}
+
+/** P2-4: the lines along which pieces follow each other in one direction, or why there is no single answer. */
+function spacingLines(units: readonly Unit[], axis: 'x' | 'y'): Unit[][] | { reason: string } {
+  if (units.length < 2) return { reason: 'Select two or more groups.' };
+  const columns = linesOf(units, axis), unclear = { reason: 'The rows and columns are not clear. Select one row or one column.' };
+  if (!columns) return unclear;
+  if (columns.length === 1) return { reason: axis === 'x' ? 'These stand one above the other.' : 'These stand side by side.' };
+  const lines = columns.length === units.length ? [[...units]] : linesOf(units, axis === 'x' ? 'y' : 'x');
+  if (!lines || lines.every(line => line.length < 2)) return unclear;
+  return lines.map(line => line.sort((a, b) => mm(a.rect[axis]) - mm(b.rect[axis])));
+}
+
+/** The space between the edges of neighbours, in metres: one number, 'mixed', or why it cannot be given. */
+export function measureGap(selected: readonly LinkedZone[], zones: readonly LinkedZone[], axis: 'x' | 'y'): { gap: number | 'mixed' } | { reason: string } {
+  const lines = spacingLines(unitsOf(selected, zones), axis);
+  if ('reason' in lines) return lines;
+  const gaps = new Set(lines.flatMap(line => line.slice(1).map((unit, index) => mm(unit.rect[axis]) - mm(line[index].rect[axis]) - mm(line[index].rect[SIZE[axis]]))));
+  return { gap: gaps.size === 1 ? [...gaps][0] / 1000 : 'mixed' };
+}
+
+/** The same space between all neighbours. The first of every line stays; linked locations move along. */
+export function planGap(selected: readonly LinkedZone[], zones: readonly LinkedZone[], axis: 'x' | 'y', gap: number, floor: Floor | null): ArrangePlan {
+  const units = unitsOf(selected, zones), lines = spacingLines(units, axis);
+  if ('reason' in lines) return lines;
+  const moves: Moves = new Map(), after: Unit[] = [], before = linesOf(units, axis);
+  for (const line of lines) {
+    let next = mm(line[0].rect[axis]);
+    for (const unit of line) {
+      const by = next - mm(unit.rect[axis]);
+      for (const zone of unit.members) {
+        const rect = zoneRect(zone)!;
+        moves.set(zone.location_code, { x: rect.x, y: rect.y, ...(by ? { [axis]: (mm(rect[axis]) + by) / 1000 } : {}) });
+      }
+      after.push({ members: unit.members, rect: { ...unit.rect, [axis]: next / 1000 } });
+      next += mm(unit.rect[SIZE[axis]]) + mm(gap);
+    }
+  }
+  const names = (lists: Unit[][] | null) => JSON.stringify(lists?.map(list => list.map(unit => unit.members[0].location_code).sort()).sort());
+  if (lines.length > 1 && names(linesOf(after, axis)) !== names(before)) return { reason: `This would break the ${axis === 'x' ? 'columns' : 'rows'}. Select one ${axis === 'x' ? 'row' : 'column'}.` };
+  const moved = zones.filter(zone => moves.has(zone.location_code)).map(zone => { const at = moves.get(zone.location_code)!; return { ...zone, position_x: at.x, position_y: at.y }; });
+  if (floor) {
+    const already = new Set(zonesOutsideFloor(zones, floor));
+    if (zonesOutsideFloor(moved, floor).some(code => !already.has(code))) return { reason: 'There is not enough floor for this gap.' };
+  }
+  const codes = overlapsAfter(moves, zones);
+  if (codes.length) return { reason: `${codes.slice(0, 3).join(', ')}${codes.length > 3 ? ` and ${codes.length - 3} more` : ''} would overlap.` };
+  return { moves };
+}
+
 /** Locations that would overlap, or overlap more than before, after these moves. */
 export function overlapsAfter(moves: Moves, zones: readonly PlacedZone[]): string[] {
   const placed = zones.flatMap(zone => {
@@ -210,12 +284,38 @@ export function overlapsAfter(moves: Moves, zones: readonly PlacedZone[]): strin
   });
   const codes = new Set<string>();
   placed.forEach((a, index) => {
-    for (const b of placed.slice(index + 1)) {
+    for (let next = index + 1; next < placed.length; next += 1) {
+      const b = placed[next];
       if ((!a.moved && !b.moved) || !sameFloorSpace(a.zone.type, b.zone.type)) continue;
-      if (floorOverlap(a.after, b.after) > floorOverlap(a.before, b.before)) codes.add(a.zone.location_code).add(b.zone.location_code);
+      const now = floorOverlap(a.after, b.after);
+      if (now > 0 && now > floorOverlap(a.before, b.before)) codes.add(a.zone.location_code).add(b.zone.location_code);
     }
   });
   return [...codes];
+}
+
+export type Delta = { dx: number; dy: number };
+/**
+ * S2-3: where held locations can stand. `raw` is exactly under the pointer, `target` is after snapping. When the target
+ * overlaps something, the nearest free place against it counts, but only within `limit` metres of the pointer or as far
+ * as snapping itself had moved it. Null when there is none: then the drop has no room. What lies between the start and
+ * the pointer does not matter, and an overlap that was there before may stay or shrink.
+ */
+export function freeDelta(moving: ReadonlyArray<{ type: PlacedZone['type']; rect: FloorRect }>, others: ReadonlyArray<{ type: PlacedZone['type']; rect: FloorRect }>,
+  raw: Delta, target: Delta, limit: number, onFloor: (delta: Delta) => boolean): Delta | null {
+  const reach = { x: Math.max(limit, Math.abs(target.dx - raw.dx)), y: Math.max(limit, Math.abs(target.dy - raw.dy)) };
+  const at = (rect: FloorRect, delta: Delta) => ({ ...rect, x: rect.x + delta.dx, y: rect.y + delta.dy });
+  const pairs = moving.filter(item => item.type === 'bin').flatMap(({ rect }) => {
+    const near = at(rect, raw), wide = { x: near.x - reach.x, y: near.y - reach.y, w: near.w + reach.x * 2, d: near.d + reach.y * 2 };
+    return others.filter(other => other.type === 'bin' && floorOverlap(wide, other.rect) > 0).map(other => ({ rect, other: other.rect, before: floorOverlap(rect, other.rect) }));
+  });
+  const free = (delta: Delta) => onFloor(delta) && pairs.every(({ rect, other, before }) => floorOverlap(at(rect, delta), other) <= before);
+  if (free(target)) return target;
+  const within = (values: number[], from: number, most: number) => [...new Set(values.map(toMillimetre))].filter(value => Math.abs(value - from) <= most + 1e-9);
+  const across = within([target.dx, ...pairs.flatMap(({ rect, other }) => [other.x - rect.w - rect.x, other.x + other.w - rect.x])], raw.dx, reach.x);
+  const down = within([target.dy, ...pairs.flatMap(({ rect, other }) => [other.y - rect.d - rect.y, other.y + other.d - rect.y])], raw.dy, reach.y);
+  const far = (delta: Delta) => Math.hypot(delta.dx - target.dx, delta.dy - target.dy);
+  return across.flatMap(dx => down.map(dy => ({ dx, dy }))).sort((a, b) => far(a) - far(b)).find(free) ?? null;
 }
 
 const NEXT_SIDE = { north: 'east', east: 'south', south: 'west', west: 'north' } as const;
@@ -223,8 +323,9 @@ const NEXT_SIDE = { north: 'east', east: 'south', south: 'west', west: 'north' }
 /**
  * 03.5, 03.6: a quarter turn clockwise around the centre. A half millimetre is
  * always cut off towards zero, so turning back lands on the same position.
+ * P5-2: the front turns with a rack that has access space.
  */
-export function rotateQuarter(zone: PlacedZone & Pick<WarehouseZone, 'dock_face'>) {
+export function rotateQuarter(zone: PlacedZone & Pick<WarehouseZone, 'dock_face' | 'orientation' | 'access_front_m' | 'access_rear_m'>) {
   const rect = zoneRect(zone);
   if (!rect) return null;
   const shift = Math.trunc((mm(rect.w) - mm(rect.d)) / 2);
@@ -232,5 +333,6 @@ export function rotateQuarter(zone: PlacedZone & Pick<WarehouseZone, 'dock_face'
   return {
     position_x: (mm(rect.x) + shift) / 1000, position_y: (mm(rect.y) - shift) / 1000, width: rect.d, depth: rect.w,
     ...(face && face !== 'none' ? { dock_face: NEXT_SIDE[face] } : {}),
+    ...(hasAccessSpace(zone) ? { orientation: (Number(zone.orientation ?? 0) + 90) % 360 } : {}),
   };
 }

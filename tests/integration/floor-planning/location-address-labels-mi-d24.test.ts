@@ -1,11 +1,9 @@
 // SF-UX-ISOMETRIC-MAP-INTEGRITY-001 Package 2 — MI-D23 / MI-D24 / MI-D25 / MI-D26.
 //
-// Printed labels display the full hierarchical address while ENCODING the
-// existing scan identity (barcode override, else location_code). A separate
-// "SCAN <identity>" line appears only when the address is not itself that
-// identity, so a generated address is never presented as scannable. Flat
-// locations print exactly as before. The resolver never accepts a generated
-// address. Search names the same address.
+// Printed labels display the full hierarchical address. Search names the same
+// address. Release D supersedes the rest: the resolver accepts the full address
+// (slice 1), and the barcode encodes exactly what is printed, without a SCAN
+// line and without the override (slice 2, A1 and A2).
 import crypto from 'crypto';
 import request from 'supertest';
 import { PDFPage } from 'pdf-lib';
@@ -86,25 +84,24 @@ async function print(token: string, code: string, batchFormat?: string): Promise
 
 const FORMATS = [undefined, 'zebra-4x6', 'avery-5160'] as const;
 
-describe('MI-D24 — printed labels: full address shown, existing scan identity encoded', () => {
-  it.each(FORMATS)('hierarchical bin (format %s): address + SCAN line, encodes location_code', async (format) => {
+describe('MI-D24 — printed labels: the full address, shown and encoded', () => {
+  it.each(FORMATS)('hierarchical bin (format %s): the address and nothing else', async (format) => {
     const { token } = await fixture();
     const printed = await print(token, 'B-02', format);
-    expect(printed.encoded).toEqual(['B-02']);
-    expect(printed.texts).toContain('A-01-PICK-02-B-02');
-    expect(printed.texts).toContain('SCAN B-02');
+    expect(printed.encoded).toEqual(['A-01-PICK-02-B-02']);
+    expect(printed.texts).toEqual(['A-01-PICK-02-B-02']);
   });
 
-  it('a barcode override stays the encoded identity and is what the SCAN line names', async () => {
+  it('a barcode override is not printed or encoded; it stays stored and scannable', async () => {
     const { shopId, token } = await fixture();
     await withTenant(shopId, (trx) => trx('warehouse_locations')
       .where({ shop_id: shopId, location_code: 'B-02' }).update({ barcode: 'LEGACY-9' }));
     for (const format of FORMATS) {
       const printed = await print(token, 'B-02', format);
-      expect(printed.encoded).toEqual(['LEGACY-9']);
-      expect(printed.texts).toContain('A-01-PICK-02-B-02');
-      expect(printed.texts).toContain('SCAN LEGACY-9');
+      expect(printed.encoded).toEqual(['A-01-PICK-02-B-02']);
+      expect(printed.texts).toEqual(['A-01-PICK-02-B-02']);
     }
+    await withTenant(shopId, async (trx) => expect((await resolveLocationIdentity(trx, shopId, 'LEGACY-9'))?.location_code).toBe('B-02'));
   });
 
   it.each(FORMATS)('flat and already-prefixed locations print exactly one caption, unchanged (format %s)', async (format) => {
@@ -119,11 +116,14 @@ describe('MI-D24 — printed labels: full address shown, existing scan identity 
 });
 
 describe('MI-D25 / MI-D26 — scan resolution and search identity', () => {
-  it('existing identities still resolve; a generated display address never does', async () => {
+  // Superseded by the owner's Release D decision (A3, slice 1): the full address
+  // used to resolve to nothing; it now resolves to the location's internal code.
+  it('existing identities still resolve; the full address resolves to the internal code', async () => {
     const { shopId } = await fixture();
     await withTenant(shopId, async (trx) => {
       expect((await resolveLocationIdentity(trx, shopId, 'B-02'))?.location_code).toBe('B-02');
-      expect(await resolveLocationIdentity(trx, shopId, 'A-01-PICK-02-B-02')).toBeNull();
+      expect((await resolveLocationIdentity(trx, shopId, 'A-01-PICK-02-B-02'))?.location_code).toBe('B-02');
+      expect(await resolveLocationIdentity(trx, shopId, 'PICK-02-B-02')).toBeNull();
       expect((await resolveLocationIdentity(trx, shopId, 'A-01-PICK-02-B-03'))?.location_code).toBe('A-01-PICK-02-B-03');
     });
   });
@@ -202,9 +202,9 @@ describe('MI-D26 final closure — exact displayed address beyond candidate limi
     expect(res.body.results[0]).toEqual(expect.objectContaining({
       type: 'location', id: 'B-02', label: 'A-01-PICK-02-B-02', meta: 'SCAN B-02', match: 'exact' }));
     expect(res.body.results.length).toBeLessThanOrEqual(12);
-    // Discovery only: the displayed address is still not a scan identity.
+    // Release D slice 1 (A3): the address search names is also the one a scan resolves.
     await withTenant(shopId, async (trx) => {
-      expect(await resolveLocationIdentity(trx, shopId, 'A-01-PICK-02-B-02')).toBeNull();
+      expect((await resolveLocationIdentity(trx, shopId, 'A-01-PICK-02-B-02'))?.location_code).toBe('B-02');
     });
   });
 
@@ -217,11 +217,9 @@ describe('MI-D26 final closure — exact displayed address beyond candidate limi
 });
 
 describe('MI-D24 final closure — explicit label-format compatibility', () => {
-  const MID_CHAIN: Array<[string, string]> = [
-    ['ZONE-NORTH', 'ROOT'], ['AISLE-12', 'ZONE-NORTH'], ['RACK-07', 'AISLE-12'],
-    ['SHELF-LEVEL-04', 'RACK-07'], ['POSITION-B', 'SHELF-LEVEL-04'], ['BIN-0001-EXTRA-SEG', 'POSITION-B'],
-  ];
-  const MID = 'ZONE-NORTH-AISLE-12-RACK-07-SHELF-LEVEL-04-POSITION-B-BIN-0001-EXTRA-SEG';
+  // Release D slice 2 (CA-11): the barcode now carries the address, so a shorter chain already exceeds Avery 5160.
+  const MID_CHAIN: Array<[string, string]> = [['AISLE-12', 'ROOT'], ['BIN-0001-EXTRA-SEG', 'AISLE-12']];
+  const MID = 'AISLE-12-BIN-0001-EXTRA-SEG';
   const HUGE_CHAIN: Array<[string, string]> = [
     ['WAREHOUSE-HALL-A', 'BIN-0001-EXTRA-SEG'], ['SUB-POSITION-LEVEL-99', 'WAREHOUSE-HALL-A'],
     ['FINAL-BIN-SLOT-0001-OVERFLOW', 'SUB-POSITION-LEVEL-99'],
@@ -273,12 +271,12 @@ describe('MI-D24 final closure — explicit label-format compatibility', () => {
     expect(await printState()).toEqual(before);
   });
 
-  it('a compatible alternative prints the full address and encodes the unchanged identity', async () => {
+  it('a compatible alternative prints and encodes the full address', async () => {
     const { shopId, token } = await fixture();
     await addLocations(shopId, MID_CHAIN);
     const printed = await print(token, 'BIN-0001-EXTRA-SEG', 'avery-5163');
-    expect(printed.encoded).toEqual(['BIN-0001-EXTRA-SEG']);
-    expect(printed.texts).toEqual([MID, 'SCAN BIN-0001-EXTRA-SEG']);
+    expect(printed.encoded).toEqual([MID]);
+    expect(printed.texts).toEqual([MID]);
   });
 
   it('single print of an address too long for the label is rejected and does not record a print', async () => {

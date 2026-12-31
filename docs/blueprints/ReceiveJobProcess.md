@@ -160,8 +160,8 @@ To enable full inventory tracking, use the variant autocomplete when creating PO
 3. **Delivery date recorded** — `actual_delivery_date` written to PO
 4. **Cost backfill** — `variants.unit_cost` updated from PO line `unit_cost_cents`
    (only fills zero-placeholder, never overwrites real cost)
-5. **Supplier rating recomputed** — `on_time_rate`, `fill_rate`, `avg_delivery_days`, `total_pos`
-6. **Supplier defect rate recomputed** — from `receive_exceptions` (defect type only)
+5. **Supplier rating recomputed** — `on_time_rate` and `avg_delivery_days` (complete purchase orders with both dates only; null without one), `fill_rate`, `total_pos`
+6. **Supplier defect rate recomputed** — defective units (`receive_exceptions`, defect type only, resolved or not) over all delivered units (accepted, rejected and held) of finished lines
 
 For variant-linked lines only (steps 7–10 skipped for unlinked lines):
 

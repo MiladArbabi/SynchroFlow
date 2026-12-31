@@ -8,6 +8,7 @@ import { Knex } from 'knex';
 import { randomUUID } from 'crypto';
 import { v5 as uuidv5 } from 'uuid';
 import { dispatchNotification } from '../notifications/notificationDispatch.service.js';
+import { WMS_PUSH_DESTINATION } from '../notifications/notificationDestinations.js';
 import { fireBatchReleasedAlert } from './wmsAlerts.service.js';
 import { reserveBatchInventory } from './batchReservation.service.js';
 import {
@@ -863,7 +864,8 @@ let allLineItems = await trx('order_line_items')
     payload: {
       title: 'New batch ready to pick',
       body: `Batch ${pickBatchId.slice(0, 8).toUpperCase()} released — ${runningLineItems} line items. Claim it to start picking.`,
-      data: { route: '/wms', batchId: pickBatchId },
+      url: WMS_PUSH_DESTINATION.pickBatch(pickBatchId),
+      data: { batchId: pickBatchId },
     },
     ...(assignedOperatorId
         ? { targetUserIds: [assignedOperatorId] }

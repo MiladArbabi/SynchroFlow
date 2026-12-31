@@ -1,3 +1,5 @@
+import { floorOverlap, isInsideStorage, zoneRect, type FloorLocation, type FloorRect } from '@lasyncro/shared';
+
 /** Geometry is validated only when written; historic rows are never normalized. */
 export class GeometryValidationError extends Error {
   readonly statusCode = 400;
@@ -37,7 +39,7 @@ export function validateGeometry(input: Geometry, current: Geometry = {}): void 
     // converted; request values above always require native numbers.
     pair.forEach((value, index) => metres(coordinates[index], value === null ? null : Number(value), 99999.999, false));
   }
-  for (const field of ['width', 'depth']) {
+  for (const field of ['width', 'depth', 'access_front_m', 'access_rear_m']) {
     if (input[field] !== undefined) metres(field, input[field], 999.999, true);
   }
   if (input.orientation !== undefined && ![0, 90, 180, 270].includes(input.orientation as number)) {
@@ -105,6 +107,8 @@ export type BoundaryLocation = {
   position_y: unknown;
   width: unknown;
   depth: unknown;
+  /** An inactive location takes no space (CA-12). Unknown counts as active. */
+  active?: boolean;
   /** Type of the explicit parent location, when it has one. */
   parent_type?: string | null;
 };
@@ -128,7 +132,7 @@ export function warehouseBounds(root: Pick<BoundaryLocation, 'position_x' | 'pos
 
 /** Same rule as the shared floorObjects helper: explicit parent links only. */
 export function isNestedAddress(location: Pick<BoundaryLocation, 'type' | 'parent_type'>): boolean {
-  return location.type === 'bin' && (location.parent_type === 'bin' || location.parent_type === 'shelf');
+  return isInsideStorage(location);
 }
 
 /** Independent left, top, right and bottom overflow; display geometry only. */
@@ -175,32 +179,17 @@ export function componentsNewlyExcluded(
 /** One location as it is now (null when new) and as the write would leave it. */
 export type FloorChange = { before: BoundaryLocation | null; after: BoundaryLocation };
 
-type FloorRect = { x: number; y: number; w: number; d: number };
-const OVERLAP_TOLERANCE_MM = 50;
-
-/** Floor taken by a location; null for aisles, shelf areas, nested addresses and unplaced locations. */
+/** Floor taken by a location; null for aisles, shelf areas, nested addresses, inactive and unplaced locations. */
 function occupiedFloor(location: BoundaryLocation | null): FloorRect | null {
-  if (!location || location.type !== 'bin' || isNestedAddress(location)) return null;
-  const x = finiteOrNull(location.position_x);
-  const y = finiteOrNull(location.position_y);
-  if (x === null || y === null) return null;
-  return { x, y, w: finiteOrNull(location.width) ?? NULL_SIZE_COMPONENT_FOOTPRINT.width,
-    d: finiteOrNull(location.depth) ?? NULL_SIZE_COMPONENT_FOOTPRINT.depth };
-}
-
-/** Shared floor area in mm², or 0 when not more than 0.05 m is shared in both directions. */
-function floorOverlap(a: FloorRect | null, b: FloorRect | null): number {
-  if (!a || !b) return 0;
-  const across = Math.round((Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * 1000);
-  const down = Math.round((Math.min(a.y + a.d, b.y + b.d) - Math.max(a.y, b.y)) * 1000);
-  return across > OVERLAP_TOLERANCE_MM && down > OVERLAP_TOLERANCE_MM ? across * down : 0;
+  if (!location || location.type !== 'bin' || location.active === false || isNestedAddress(location)) return null;
+  return zoneRect(location as FloorLocation);
 }
 
 /**
  * MAP-02 05.8 — codes of every location in an overlap that this write would
  * create or enlarge: more than 0.05 m in both directions, sized by shared area.
- * Inactive locations count; the editor mirrors this rule (floorSpace.ts). `others` are the locations in
- * the same warehouse that the write leaves alone. Changed locations are judged
+ * Measured by the calculation the editor uses too (@lasyncro/shared, floor-space.ts). `others` are the
+ * locations in the same warehouse that the write leaves alone. Changed locations are judged
  * against each other's final position, so two of them can swap places.
  */
 export function worsenedOverlaps(changes: FloorChange[], others: BoundaryLocation[]): string[] {

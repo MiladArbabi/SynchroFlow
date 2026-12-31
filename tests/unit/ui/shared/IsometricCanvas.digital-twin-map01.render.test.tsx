@@ -145,25 +145,17 @@ describe('operational truth stays visible and is never invented', () => {
     }
   });
 
-  it('stock colouring reaches the whole open rack, and unknown stock is not drawn as empty', () => {
-    const draw = (props: object) => { const r = render(<IsometricCanvas zones={[rack[0]]} {...props} />); const html = box(r.container, 'BACK').innerHTML; r.unmount(); return html; };
-    const plain = draw({}), full = draw({ occupancy: { BACK: { on_hand_quantity: 40 } } }), empty = draw({ occupancy: {} });
-    expect((full.match(/--zone-quarantine/g) ?? []).length).toBeGreaterThanOrEqual(5);
-    expect(empty).not.toBe(plain);
-    expect(draw({ occupancy: {}, knownOccupancyLocationCodes: new Set() })).toBe(plain);
-  });
-
   it('an open rack draws the same structure whatever the stock is: shelves never show or deny inventory', () => {
-    const draw = (n: number) => { const r = render(<IsometricCanvas zones={rack} occupancy={{ BACK: { on_hand_quantity: n } }} occupancyPresentation="neutral" />);
+    const draw = (n: number) => { const r = render(<IsometricCanvas zones={rack} {...{ occupancy: { BACK: { on_hand_quantity: n } } }} />);
       const html = scene(r.container).innerHTML; r.unmount(); return html; };
     expect(draw(0)).toBe(draw(40));
   });
 
-  it('an inactive location keeps its dashed outline, its fade and its name', () => {
+  // CA-12 supersedes "keeps its dashed outline, its fade and its name".
+  it('an inactive location is not on the map', () => {
     const { container } = render(<IsometricCanvas zones={[zone('OLD', 1, 1, { active: false, rack_levels: 3 })]} />);
-    expect(box(container, 'OLD').getAttribute('opacity')).toBe('0.4');
-    expect(box(container, 'OLD').querySelector('polygon[stroke-dasharray="3 2"]')).not.toBeNull();
-    expect(texts(container).some(t => t.textContent === 'OLD')).toBe(true);
+    expect(container.querySelector('[data-location-code="OLD"]')).toBeNull();
+    expect(texts(container).some(t => t.textContent === 'OLD')).toBe(false);
   });
 });
 

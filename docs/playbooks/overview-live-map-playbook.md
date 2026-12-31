@@ -57,6 +57,8 @@ The current Overview (triage-first signals + Business Pulse rail) solves the *de
 
 ## 2. Locked layout
 
+> Since 2026-12-31 the aprons drawn below no longer exist on the map; order work is in footer chips (§5).
+
 ```ts
 ┌─────────────────────────────────────────────────────────────────────────┐
 │  HEADER: greeting · date · summary line · Export brief                  │
@@ -94,6 +96,8 @@ The current Overview (triage-first signals + Business Pulse rail) solves the *de
 
 Resolved at `OverviewFT2Page` level. The page owns subscription and data-state resolution; `OverviewModuleFT2` remains layout-only and receives rendered `mapContent` and `upgradeTeaser` props.
 
+> **Current rule since 2026-12-29 (map decision contract, MAP-05 Package 4); it replaces what this section says about plans below Growth.** Every plan gets the live-map or teaching-empty branch, gated on `warehouse.floor_planning`. `overview.live_map` gates only live work: stations, activity, problems, counts and their layers. The upgrade teaser branch, its blurred preview and section 3.1 are retired; one line among the layer controls names the offer. While the plan is unknown, every plan sees the same loading state.
+>
 > **Commercial authority superseded 2026-09-05 by `COMMERCIAL-ACCESS-ARCH-01` P0-A3-2** (`monetization_billing_playbook.md` §32 "### P0-A3-2"). The three branches, the layout, and the `hasPlacedFloor` predicate below are all unchanged — **only the commercial half of each condition is.** Wherever a row reads "tier is `growth` or `scale`" or "tier is below `growth`", the live authority is now one canonical capability decision:
 >
 > ```ts
@@ -106,7 +110,7 @@ Resolved at `OverviewFT2Page` level. The page owns subscription and data-state r
 
 | Branch | Condition | Overview renders |
 | --- | --- | --- |
-| **Live map** | tier is `growth` or `scale`, layout request succeeds, and `hasPlacedFloor` | Full `IsometricCanvas` with occupancy, apron stations, and live picker activity |
+| **Live map** | tier is `growth` or `scale`, layout request succeeds, and `hasPlacedFloor` | Full `IsometricCanvas` with occupancy and live picker activity; order work in footer chips (§5) |
 | **Teaching empty** | tier is `growth` or `scale`, layout request succeeds, and `!hasPlacedFloor` | “Build your floor” teaching state with CTA to `/floor-planning` |
 
 > **OV-34 (Aug 2026):** the gate predicate is `hasPlacedFloor` — `zones.some(z => z.position_x != null && z.position_y != null)` — not `zones.length`. Every shop is bootstrapped with `WH-{shopId}-ROOT` (null geometry) at creation, so row count is never 0 and the teaching state was unreachable. The predicate mirrors `IsometricCanvas` `positionedZones` (`IsometricCanvas.tsx:1059` on 2026-12-15) so the gate and the canvas cannot disagree about whether a floor exists. Any future change to one must change the other.
@@ -130,7 +134,7 @@ Locked behaviour:
 - The teaser emits `upgrade_prompt.shown`, `upgrade_prompt.dismissed`, and `upgrade_prompt.clicked` with `surface: 'overview'`.
 - Operators do not receive the billing upgrade prompt.
 
-The live Growth/Scale map currently receives layout zones from `useFloorPlanning()`, occupancy from `useWarehouseGridOccupancy()`, order-pool station data from `useOrderPool()`, and picker activity from `useWmsLiveActivity()`.
+The live Growth/Scale map currently receives layout zones from `useFloorPlanning()`, occupancy from `useWarehouseGridOccupancy()`, order-pool figures from `useOrderPool()`, and picker activity from `useWmsLiveActivity()`.
 
 > **P0-A3-2 (2026-09-05) — two corrections to the locked behaviour above.**
 >
@@ -147,76 +151,33 @@ The live Growth/Scale map currently receives layout zones from `useFloorPlanning
 When the floor is idle (evenings, weekends, no active batches, no pool pressure), the map must not read as broken. Rules:
 
 - Floor renders normally with occupancy overlay (bins still have stock — occupancy is always meaningful).
-- Aprons show `0` counts in a muted style (not hidden — absence of orders is information).
+- A stage with a zero count and nothing to say has no chip (§5).
 - No picker dots visible (v2 feature, so this is the default state at launch).
 - A single ambient line below the canvas: "Floor is clear · No active batches" in `var(--ink-4)` at 11px.
 - No empty-state illustration — the map IS the content; do not replace it.
 
 ---
 
-## 5. Aprons — synthetic station contract
+## 5. Order work is in the footer, not on the map
 
-Aprons are **not** `WarehouseZone` rows. They are a new optional prop on `IsometricCanvas` projected in the same isometric space but not part of the warehouse geometry. Schema remains clean.
+> **Current rule since 2026-12-31** (map decision contract, "No stage of the order work is on the map"). It replaces the earlier apron and station contract. The Overview draws no stage geometry and reserves no space for it; the camera fits the physical warehouse alone.
 
-### 5.1 New prop
+Each stage with something to say has one chip in the map footer. A chip opens a short list above itself, in tab order directly after the chip; Escape closes it.
 
-```typescript
-// Add to IsometricCanvasProps in IsometricCanvas.types.ts
-stations?: SyntheticStation[];
+| Chip | Source | Opens |
+| --- | --- | --- |
+| Blocked | `GET /api/v1/orders/constrained`, each order once; a minimum when the answer is full | Order flow, blocked |
+| Order Pool | `GET /api/v1/wms/order-pool` → `eligible_order_count` | Order flow, pool |
+| Awaiting pickup | `GET /api/v1/wms/live-activity` → `packedNotShipped` and `cancelledAwaitingPickup` | the affected orders when any is cancelled, else Outbound, awaiting handover |
+| Shipped today | same answer → `shippedToday`; without a timezone the chip leads to the setting | Outbound, today |
 
-export interface SyntheticStation {
-  id: string;                          // stable key per stage
-  label: string;                       // 'Blocked' | 'Order Pool' | 'Staged' | 'Shipped Today'
-  side: 'inbound' | 'outbound';        // which rail
-  count: number;                       // OV-40: single quantity, no sub-stack
-  rank: number;                        // OV-40: 1 = nearest the slab, ascending outward
-  tone?: 'accent' | 'critical';        // OV-40: reinforcement only, never the sole signal
-  footprint?: { tw: number; td: number };  // OV-40: form carries state
-  deepLink?: string;                   // click target
-}
-```
+**Pickup counts.** `packedNotShipped` counts whole packed orders, cancelled ones included (B7a). `cancelledAwaitingPickup.total` adds partly dispatched cancellations, and `cancelledPartlyDeparted` says how many those are. The chip therefore says "N awaiting pickup · M of them cancelled · K more cancelled, partly dispatched", with `M = total − K`. If the two answers cannot both be true (`M > N`), or `K` is missing, it says "check cancelled orders" and counts no overlap. Never read and failed: "Awaiting pickup · Unavailable". A failed refresh says "last loaded", also at zero.
 
-### 5.2 Projection
-
-**Rail grammar (OV-40).** Located work appears where it is; unlocated work waits at the threshold. Blocked orders and the release queue are order-scoped with no location, so both ride a rail. Work already on the floor needs no block — the floor *is* the block.
-
-Inbound rides the **right** rail, outbound the **left** (OV-13 — anchored in screen space, not world X; shifting world X alone translates a box diagonally). Placement works in the rotated basis `v = wx − wy` (screen X) and `u = wx + wy` (screen Y): a block is pinned `GUTTER` clear of the slab's outermost `v`, centred on mid-`u`, then inverted back to world coords.
-
-`rank` steps each further block outward along `v` by its own footprint + `RANK_GAP`, so blocks on one rail never overlap at any bar height, zone count, or zoom. Both the base anchor and the step invert under `flipped`. Rank ascends with distance from being worked:
-
-BLOCKED (2) ORDER POOL (1) ║ floor ║ SHIPPED (1) STAGED (2)
-
-
-Zero-count stages are omitted, not drawn empty. Bars are projected polygon volumes (three faces, painter order per `IsometricBox`), not `rect` groups.
-
-**Overview fit contract (2026-08-14).** The physical floor owns the primary viewport. Synthetic apron stations must not shrink the warehouse merely because an unlocated workflow block sits farther from the slab.
-
-Overview therefore opts into `fitPhysicalFloorFirst`:
-
-- physical warehouse geometry determines auto-fit zoom
-- `apronReserveRatio={0.22}` reserves the right side for workflow-rail volume
-- Overview uses `fitPadding={0.88}`
-- other `IsometricCanvas` consumers retain the original whole-layout fit unless they explicitly opt in
-- apron geometry remains part of pan/clamp bounds; this rule changes initial fit ownership, not whether apron work exists
-
-This separation is semantic as well as spatial: the floor represents physical truth; the apron represents work waiting outside or after a physical stage.
-
-### 5.3 Data sources
-
-| Apron field | Source |
-| --- | --- |
-| `inbound.count` | `GET /api/v1/wms/order-pool` → `eligible_order_count` |
-| `blocked.count` | `GET /api/v1/orders/constrained`, each order once, without orders that only a returned parcel holds; a minimum when the answer is full (MAP-01 B3; before: `summary.blocked_count`) |
-| `staged.count` | `GET /api/v1/wms/live-activity` → `packedNotShipped` |
-| `shipped.count` | `GET /api/v1/wms/live-activity` → `shippedToday` |
-
-`pulsingBadge` was specified here but never implemented and is not on the type; row removed rather than left as a phantom contract.
-
-**Floor Planning does not receive `stations` prop.** Only Overview passes it.
+Every chip, Blocked included, needs `overview.live_map`.
 
 ### 5.4 Spatial-signal spine consistency rule
 
-Map badges must derive from the same `alerts` table rows that drive the bell count and the pulse card signals. Do not recompute conditions client-side. Each block derives from one canonical count — `Blocked` from the filtered `/orders/constrained` rows that its list also shows (MAP-01 B3), `Order Pool` from `eligible_order_count` (OV-40: separate blocks, no sub-stack). The pulsing SLA badge derives from `morningBrief.signals` (which reads alerts), not from a direct order query. One fact source → one signal everywhere.
+Chips and map badges derive from the same canonical reads as the lists they open; no condition is recomputed on the client. One fact source → one signal everywhere.
 
 ---
 
@@ -289,13 +250,15 @@ with them (8 tasks vs 132 units on the dev tenant).
 - The client grades on `Math.max(last_scan_at, batch_activity_at)` (OV-153). Both clocks represent legitimate activity, so the newest wins; the earlier `last_scan_at ?? batch_activity_at` let an old immutable position scan override newer batch activity and marked live operators idle. `last_scan_at` is null for packers by design and coerces to 0 in the comparison. A bin where every operator is stale renders its pill in `#D9A23B`; mixed bins stay default. The marker key appends `· N idle`. Stale operators are never hidden — an operator who stopped moving is the case a merchant most needs to see.
 - `pack_scan_log` has no station or location field. Packing activity is therefore phase-level: it anchors to the first active pack zone ordered by `location_code`. No packing position is emitted when the warehouse has no active pack zone. Exact multi-station attribution requires a future station-assignment data model.
 - `activeBatches`: `pick_batches` where `status IN ('picking', 'packing')`, exposing batch progress from `units_picked`, `total_line_items`, `total_units`, and `units_packed`.
-- `stowPressure.by_location`: pending `stow_tasks` grouped by `location_code`; badges use summed units while `pending_count` remains a task count.
+- `stowPressure` (MAP-05 P5-B): exactly the tasks `GET /wms/stow-tasks` offers (`whereStowOffered` in `services/wms/floorPopulations.ts`: `pending` and `in_progress`, without `inbound_stock` tasks that have no receipt line). Units are what is still to place. `by_location` groups them by `location_code`; `unlocated` holds tasks without a location, which belong to no location on the map; `total_units` includes both; `pending_count` remains a task count.
 - `receiveAtDock`: `inventory_units` where `status = 'received'`, grouped by `current_location_code`. Units have no location until they are put away, so an empty answer is not a zero (MAP-01 B2).
-- `awaitingPackUnits`: summed `pick_batches.total_units` where `status = 'pick_complete'`.
+- `awaitingPackUnits` and `packingUnits` (MAP-05 P5-B): units picked and not yet packed in `pick_complete` and `packing` batches, at most what was ordered, for orders still in the batch. Never `pick_batches.total_units`, which is set when the batch is built.
+- `cancelledAwaitingPickup` (MAP-05 P5-B, CV-1 to CV-6): cancelled orders of which something packed has not left, with batch and recorded parcels. It is shown as a notice and a panel only; no station, zone or location changes because of it. `cancelledPartlyDeparted` is how many of them have partly left; those are not in `packedNotShipped`, so the notice also shows when that is 0.
+- `GET /wms/recoverable-shortages` (MAP-05 P5-B S4), a separate read when the blocked orders are open: per item, units in open cases the server would accept for `re_stow`, beside the shortage. Information only; never added to stock or to the count of open problems.
 
 Ready-for-release orders remain authoritative in `GET /api/v1/wms/order-pool`. Packed-not-shipped orders are exposed as `packedNotShipped` on the live-activity response (OV-157), alongside `shippedToday`. Both derive from `order_warehouse_status`, which has no `shop_id` column — tenancy joins through `orders`, and a missing join would leak across tenants. `shipped_at` is monotonic per migration 0088's trigger, so a shipped-today count cannot silently revert.
 
-The two feed **two** outbound blocks (OV-40): `Shipped Today` at rank 1, `Staged` at rank 2 with `tone: 'critical'`. This closed OV-159 — the two-segment bar could not encode independent counts, and the assumption that inbound's were nested turned out to be wrong there too (OV-39): an order is releasable *or* blocked, never both. Both rails now carry one quantity per block.
+Both feed the footer chips of §5 (since 2026-12-31). The earlier two outbound blocks (OV-40) are no longer drawn.
 
 ### 6.3 Poll interval
 
@@ -380,10 +343,10 @@ the occupancy COLOR-SCALE legend (`legendMode`) and is `false` at both Overview
 call sites, so a marker key folded into it would never render on the screen
 that needs it.
 
-**Total (OV-129d).** The key's total is summed from `by_location` units, never
+**Total (OV-129d).** The key's total is summed from `by_location` units and the unlocated units, never
 from `stowPressure.pending_count`. See the warning in §6.1.
 
-**Staleness.** Badges reflect `stow_tasks` with `status = 'pending'` and update
+**Staleness.** Badges reflect the open stow tasks the stow list offers (§6.1) and update
 on the 15s poll. Unlike batch-derived operator markers, they have no recency
 window — a task pending for a week still shows.
 
@@ -502,7 +465,7 @@ cleanup and the following poll.
 
 ### 6.10 Transient hover focus (OV-HOVER-01)
 
-Selection is persistent and orange. Hover is transient and neutral — it answers
+Selection is persistent. On inspection maps it is shown by contrast, without an outline (map contract P6-3); elsewhere it is orange. Hover is transient and neutral — it answers
 "which object am I about to click?" without competing with operational severity.
 
 **Opt-in.** `enableHoverFocus?: boolean` defaults to `false`; only the Overview
@@ -552,7 +515,7 @@ vocabulary — `title`, optional `subtitle`, and `rows` of `{label, value, tone}
 Row wording and tone are merchant-facing product decisions and stay next to the
 OV-40 label rules, not inside a renderer shared with floor-planning.
 
-Props: `locationPulseByCode` (keyed by `location_code`) and `stationPulseById`.
+Props: `locationPulseByCode` (keyed by `location_code`).
 An absent key renders no plate, which is how an object with nothing to say
 stays silent. A physical bin outranks a rail block; only one plate at a time.
 
@@ -568,12 +531,8 @@ now preserved as `LiveBinActivity.lastActivityAt`. No second fetch. The row
 appears only when an operator row produced a clock — absence is silence, never
 "never".
 
-**Synthetic rail** carries `Orders` plus a plain-English `State`, mapped from
-station id in the page (`Needs attention`, `Ready for release`,
-`Packed · awaiting carrier`, `Shipped today`).
-
-**Not shown, deliberately.** No occupancy percentage — capacity is a
-`rack_levels × 10` visual proxy, not merchant truth. No blocked revenue — the
+**Not shown, deliberately.** No occupancy percentage — no capacity is
+recorded. The map's former 10-units-per-level assumption was removed (MAP-05 R5). No blocked revenue — the
 `$180` elsewhere on Overview has no per-rail-stage source. Neither ships until
 its data contract is audited.
 
@@ -589,11 +548,7 @@ Vertical position clamps within the container.
 
 No click, no pinning, no pointer-following in v1.
 
-**Verified.** Bins `A-4 · PICK` and `SHIP-1 · SHIP` rendered the calm
-single-row state against empty occupancy; `BLOCKED` rendered `Orders 3` in
-critical tone with `State Needs attention`, clearing the block after the anchor
-fix. Rail blocks other than Blocked are unreachable at present — they are
-zero-count and omitted by OV-40.
+**Verified.** Bins `A-4 · PICK` and `SHIP-1 · SHIP` rendered the calm single-row state against empty occupancy.
 
 ### 6.12 Dock bay geometry (ZONE-SHAPE-01)
 
@@ -902,3 +857,19 @@ Use shared variant suggestions, amber spatial emphasis and one anchored matching
 Preserve critical status, exact level identity and reduced-motion accessibility.
 Selecting a product opens the canonical inspection modal.
 Keep explanatory copy minimal and inventory semantics truthful.
+
+## Station geometry refinements
+
+Approved 2026-12-31 and implemented (`warehouseStructures.tsx`):
+
+- Returns: two supply bins aligned along one short side.
+- Packing: full-width rear carton holder with thin assorted cartons and a restrained rear overhang.
+- Pick: proportionate brown cardboard stock symbols, independent of physical storage geometry.
+
+## Map hover card (2026-12-31)
+
+The pinned card lists discrepancies first and, where the full inspector is available, shows at most three products (more only when more are discrepancies and there is room), then "+ X more products" and "View all products". Hover previews, the corner card and canvases without the inspector keep their previous behaviour.
+
+## Hover preview check (2026-12-31)
+
+Hover a location with several products using a real pointer. The card has no scrollbar (`scrollHeight <= clientHeight`), totals in one row, discrepancy products listed, the rest counted as "+ X more", and it stays on the map in both themes. A click opens the location inspector.

@@ -155,6 +155,7 @@ export default function ReturnSessionPage({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [scanValue, setScanValue] = useState('');
   const [scanError, setScanError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [reason, setReason] = useState<typeof REASONS[number]['value'] | null>(null);
   const [reasonNotes, setReasonNotes] = useState('');
   const [completeError, setCompleteError] = useState<string | null>(null);
@@ -215,7 +216,9 @@ export default function ReturnSessionPage({
 
   const handleSaveLine = (input: UpdateReturnLineInput) => {
     setLineWrites(count => count + 1);
-    onProcessReturnLine(returnJobId, input).then(refetch).catch(() => {})
+    setSaveError(null);
+    onProcessReturnLine(returnJobId, input).then(refetch)
+      .catch((err: any) => setSaveError(err?.message ?? 'Failed to save line'))
       .finally(() => setLineWrites(count => count - 1));
   };
 
@@ -255,6 +258,7 @@ export default function ReturnSessionPage({
             </Typography>
           </Box>
         )}
+        {saveError && <Alert severity="error" sx={{ mx: 2.5, my: 1, py: 0.5, fontSize: 12 }}>{saveError}</Alert>}
         {lines.map((line) => (
           <LineRow key={line.lasyncro_refund_line_item_id} line={line} onSave={handleSaveLine} />
         ))}

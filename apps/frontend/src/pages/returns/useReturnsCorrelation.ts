@@ -10,14 +10,22 @@ export type CorrelationRow = {
   batch_received_at: string | null;
   supplier_id: number | null;
   supplier_name: string | null;
+  /** Units the returns desk received back from customers. */
   units_returned: number;
+  /** Units refunded, whether or not they came back. Absent on older responses. */
+  units_refunded?: number;
   units_received: number; // quantity_accepted from receive job — batch denominator (A-013)
   return_rate_pct: number | null;
   revenue_lost: number;
 };
 
+/** A supplier with at least one return or refund. `supplier_id` null: the supplier could not be proven. */
+export type SupplierReturns = Pick<CorrelationRow, 'supplier_id' | 'supplier_name' | 'units_returned' | 'units_refunded' | 'units_received' | 'return_rate_pct'>
+  & { sku_count: number };
+
 export type ReturnsCorrelationResponse = {
   data: CorrelationRow[];
+  suppliers?: SupplierReturns[];
 };
 
 /**

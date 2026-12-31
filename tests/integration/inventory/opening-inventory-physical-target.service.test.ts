@@ -456,6 +456,10 @@ async function createShopFixture(
       { shop_id: shopId, user_id: operatorId, role: 'operator' },
     ]);
 
+    // Work seats: the operator needs a plan that has one before starting work.
+    await trx('shop_subscriptions').insert({ shop_id: shopId, tier: 'growth', billing_provider: 'stripe', stripe_customer_id: null })
+      .onConflict('shop_id').merge(['tier']);
+
     await trx('shop_wms_settings').insert({
       shop_id: shopId,
       bootstrap_model: 'reconcile_opening_expectation_v2',

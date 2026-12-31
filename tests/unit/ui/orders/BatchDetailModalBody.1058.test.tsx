@@ -563,6 +563,29 @@ describe('GH-1058 — BatchDetailModalBody', () => {
     expect(screen.getByText('ROOT · not mapped')).toBeInTheDocument();
   });
 
+  it('a shelf of a mapped rack is on the map and highlights its rack; one of an unplaced rack is not (MAP-05 G6)', () => {
+    const zone = (location_code: string, extra: object) => ({ location_code, type: 'bin', parent_location_code: 'ROOT', position_x: null, position_y: null, rack_level: null, ...extra });
+    mockUseFloorPlanning.mockReturnValue({
+      data: { zones: [
+        zone('RACK', { position_x: 1, position_y: 1, rack_levels: 3 }), zone('RACK-L2', { parent_location_code: 'RACK', rack_level: 2 }), zone('RACK-L3', { parent_location_code: 'RACK', rack_level: 3 }),
+        zone('LOOSE', { rack_levels: 3 }), zone('LOOSE-L1', { parent_location_code: 'LOOSE', rack_level: 1 }),
+      ] },
+      isLoading: false, isError: false,
+    });
+    mockUsePickBatchLineItems.mockReturnValue({
+      data: { line_items: ['RACK-L2', 'RACK-L3', 'LOOSE-L1'].map((location_code, i) => (
+        { lasyncro_line_item_id: `line-${i}`, lasyncro_variant_id: `variant-${i}`, lasyncro_order_id: 'order-1058-a', sku: `SKU-${i}`, title: 'Alpha', quantity: 2, location_code })) },
+      isLoading: false, isError: false,
+    });
+
+    renderBody();
+
+    expect(screen.queryByText('RACK-L2 · not mapped')).not.toBeInTheDocument();
+    expect(screen.queryByText('RACK-L3 · not mapped')).not.toBeInTheDocument();
+    expect(screen.getByText('LOOSE-L1 · not mapped')).toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId('isometric-canvas').getAttribute('data-focused-bins')!)).toEqual(['RACK']);
+  });
+
   it('keeps batch detail usable when geometry fails', () => {
     mockUseFloorPlanning.mockReturnValue({
       data: null,

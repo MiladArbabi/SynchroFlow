@@ -18,7 +18,7 @@ searchAliases:
   - "supplier details"
   - "supplier minimum order"
 order: 4
-lastReviewed: "2026-12-27"
+lastReviewed: "2026-12-31"
 relatedArticles:
   - "/help/suppliers/create-a-purchase-order"
   - "/help/suppliers/understand-purchase-order-statuses"
@@ -75,11 +75,17 @@ LaSyncro asks you to confirm the removal.
 
 Removing a supplier hides it from new supplier workflows, but past purchase orders are kept for history.
 
-## Supplier performance fields
+## Supplier performance
 
-Supplier cards can show operational signals such as open purchase orders, received purchase orders, on-time rate, fill rate, and defect rate.
+Open a supplier and look at **Performance**. It shows open and received purchase orders. On Growth and Scale, look there for on-time rate, fill rate, defect rate, average delivery time and return rate. If the return rate is separate, open **Returns → Supplier Ratings**. See [Review supplier return rates](/help/returns/use-supplier-ratings-for-returns).
 
-These values come from purchase-order and receiving history where LaSyncro has enough information to calculate them.
+These values come from purchase-order and receiving history.
+
+- **On-time rate**: of the purchase orders that are fully received, the share whose last delivery came on or before the expected date. Orders without an expected or a delivery date are left out.
+- **Fill rate**: the share of the ordered units that you received.
+- **Defect rate**: of all units delivered to you, the share recorded as defective when you received them. A defect still counts after you resolve it.
+
+A figure shows **Not enough data** until there is enough history for it. On a plan without these figures, the section says which plan includes them.
 
 Use those signals as context when choosing a supplier, not as a replacement for reviewing the current purchase order.
 

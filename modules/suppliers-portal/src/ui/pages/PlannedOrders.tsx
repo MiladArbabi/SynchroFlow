@@ -4,6 +4,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Link, Typography } from '@mui/material';
+import { ActionButton, InlineNotice } from '@lasyncro/shared/ui';
+import { SECTION_HEADING } from './SupplierPerformance.js';
 import type { PreferenceRow, ReorderRequest, SupplierAccumulation } from './SuppliersPortalModuleFT2.js';
 
 const quiet = { fontSize: 12.5, color: 'var(--ink-3)' } as const;
@@ -158,22 +160,21 @@ export function PreferredFor({ supplierId, onFetch, onDelete }: {
     } catch (cause) { setError(message(cause, 'Could not remove it. Try again.')); } finally { setRemoving(null); }
   };
   return (
-    <Box component="section" aria-labelledby="supplier-preferred-heading" sx={{ display: 'grid', gap: 0.5, '& .MuiButton-root': { minHeight: 44, textTransform: 'none' } }}>
-      <Typography id="supplier-preferred-heading" component="h3"
-        sx={{ fontSize: 11, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-3)' }}>Preferred for</Typography>
-      {failed ? <Box role="alert" sx={{ fontSize: 13 }}>Preferences could not be loaded. <Button onClick={() => setAttempt(attempt + 1)}>Try again</Button></Box>
+    <Box component="section" aria-labelledby="supplier-preferred-heading" sx={{ display: 'grid', gap: 0.5 }}>
+      <Box component="h3" id="supplier-preferred-heading" sx={SECTION_HEADING}>Preferred for</Box>
+      {failed ? <InlineNotice tone="error" action={<ActionButton tone="secondary" onClick={() => setAttempt(attempt + 1)}>Try again</ActionButton>}>Preferences could not be loaded.</InlineNotice>
         : rows === null ? <Typography role="status" sx={quiet}>Loading…</Typography>
           : own.length === 0 ? <Typography sx={quiet}>No items. Assign a supplier from an item in Stock.</Typography>
             : own.map((p) => (
               <Box key={p.id} sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                <Typography variant="body2" sx={{ flex: '1 1 160px', minWidth: 0 }}>{preferenceName(p)}</Typography>
-                <Typography variant="body2" color="text.secondary">{p.priority === 2 ? 'Backup' : 'First choice'}</Typography>
-                <Button color="inherit" disabled={removing !== null} aria-label={`Remove ${preferenceName(p)}`} onClick={() => void remove(p.id)}>
+                <Typography sx={{ flex: '1 1 160px', minWidth: 0, fontSize: 13, color: 'var(--ink)' }}>{preferenceName(p)}</Typography>
+                <Typography sx={quiet}>{p.priority === 2 ? 'Backup' : 'First choice'}</Typography>
+                <ActionButton tone="secondary" size="adaptive" disabled={removing !== null} aria-label={`Remove ${preferenceName(p)}`} onClick={() => void remove(p.id)}>
                   {removing === p.id ? 'Removing…' : 'Remove'}
-                </Button>
+                </ActionButton>
               </Box>
             ))}
-      {error && <Alert severity="error">{error}</Alert>}
+      {error && <InlineNotice tone="error">{error}</InlineNotice>}
     </Box>
   );
 }

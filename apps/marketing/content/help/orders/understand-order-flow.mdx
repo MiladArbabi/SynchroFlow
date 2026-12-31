@@ -19,7 +19,7 @@ searchAliases:
   - "release orders"
   - "fulfillment flow"
 order: 1
-lastReviewed: "2026-12-27"
+lastReviewed: "2026-12-31"
 relatedArticles:
   - "/help/orders/release-orders-into-batches"
   - "/help/picking/pick-a-released-batch"
@@ -40,7 +40,7 @@ The current operational sequence is:
 
 LaSyncro checks whether an order can move into warehouse work.
 
-In **Order Flow**, blocked orders appear in the **Blocked orders** column.
+In **Order Flow**, open **Blocked orders**. On a narrow screen, select that lane. A **+** after a figure means it is a minimum because the list has reached its limit.
 
 Blocked orders are grouped by reason, such as inventory, customer, or operational blockers. An order card can also show if another blocker is still present.
 
@@ -56,9 +56,20 @@ LaSyncro then offers the next step for that item:
 - **Delivery:** receive a delivery that has arrived.
 - **Draft purchase order:** finish the draft you already started.
 - **Count:** count this item if the shelf does not match LaSyncro. Stock changes only after the count is approved.
-- **Order:** start a purchase order with the item and quantity filled in. The quantity leaves out units that are already on the way or in a draft.
+- **Order:** start a purchase order. When a quantity is suggested, it leaves out units already on the way or in a draft. If the stock is uncounted, check it and enter the quantity yourself.
 
 Owners and admins can start counts and purchase orders. These steps are available on every plan.
+
+### Units in Problem Center that may help
+
+On Growth and Scale, open **Blocked orders** from the Overview map or its footer. If Problem Center holds units of an item that is short, LaSyncro shows how many, for example **2 units in Problem Center, not yet available**.
+
+- These units are not stock you can pick. The order stays blocked and the shortage does not change.
+- The number is for the item. When several orders are short of it, they share these units.
+- Only units that can be re-stowed are counted. Missing or written-off units are not.
+- If LaSyncro cannot tell, it says **unknown**.
+
+Choose **Open Problem Center** to decide what happens to the units. After **Re-stow**, they become available once they are put away. You need Problem Center access to see this.
 
 ### When stock comes back
 

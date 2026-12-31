@@ -96,6 +96,8 @@ jest.mock('analytics/useUiEvents', () => ({
 // about address-session wiring only.
 jest.mock('runtime/commercialContext', () => ({
   __esModule: true,
+  ...jest.requireActual('../../../../modules/shared/src/ui/Pulse'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/MetricGrid'),
   useCommercialAccess: () => ({
     context: { tier: 'scale', modules: new Set<string>(), flags: new Set<string>() },
     isResolved: true,

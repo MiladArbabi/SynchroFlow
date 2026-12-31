@@ -9,7 +9,7 @@ export function stockQuality(detail: LocationStockDetail): StockQuality {
   if (detail.on_hand_quantity > 0 && detail.available_quantity === 0 && detail.reserved_quantity > 0) return 'Fully reserved';
   return 'Confirmed';
 }
-const units = (n: number) => `${n.toLocaleString()} units`;
+const units = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'unit' : 'units'}`;
 // MI-D09 — shared naming: product + variant, the actual SKU explicitly labelled.
 const variantName = (v: LocationStockVariant) => productStockLabel(v);
 const variantCounts = (v: LocationStockVariant) => `${v.on_hand_quantity} · ${v.available_quantity} · ${v.reserved_quantity}`;
@@ -20,7 +20,9 @@ const stockValues = (d: Pick<LocationStockDetail, 'on_hand_quantity' | 'availabl
 const stockColumns = ['Product', 'On hand', 'Available', 'Reserved'] as const;
 
 /** Signed exact-location records are the only stock source; absence is unknown. */
-export function projectOverviewStock(zones: readonly WarehouseZone[], inspection: Readonly<Record<string, LocationStockDetail>> | undefined, selectedCode: string | null, stale: boolean, productQuery: string | null = null) {
+export function projectOverviewStock(zones: readonly WarehouseZone[], inspection: Readonly<Record<string, LocationStockDetail>> | undefined, selectedCode: string | null, stale: boolean, productQuery: string | null = null, uncounted: ReadonlySet<string> = new Set(), loading = false) {
+  // "Not counted" only where the opening count says so; a missing record alone does not prove it.
+  const absent = (code: string) => uncounted.has(code) ? 'Not counted' : 'No stock record';
   // MI-D08 closure — the Stock search filters the pinned location's item list
   // (never its totals, which stay the location's truth) and orders hover
   // previews matches-first.
@@ -50,11 +52,11 @@ export function projectOverviewStock(zones: readonly WarehouseZone[], inspection
     if (!zone || zone.type !== 'bin' || !mapScope.has(code)) continue;
     const quality = stockQuality(detail);
     inspectable.add(code);
-    presentation[code] = {state: quality === 'Phantom' ? 'critical' : 'neutral', primaryBadge: quality === 'Confirmed' ? null : {label: quality}};
+    presentation[code] = {state: quality === 'Phantom' ? 'critical' : 'neutral', primaryBadge: quality === 'Confirmed' ? null : {label: quality === 'Phantom' ? 'Stock discrepancy' : quality === 'Physically empty' ? '0 units' : quality}};
     pulses[code] = {
       title: zone.zone_type ? `${code} · ${zone.zone_type.toUpperCase()}` : code,
       matches: selectedCode === code && query ? locationProductMatches(detail.variants, query) : undefined,
-      qualification: stale ? 'Last loaded stock quantities' : 'Verified stock quantities',
+      qualification: stale ? 'Last loaded' : undefined,
       preview: [...detail.variants].sort((a, b) => (Number(isMatch(b)) - Number(isMatch(a))) || (Number(b.on_hand_quantity < 0 || b.available_quantity < 0) - Number(a.on_hand_quantity < 0 || a.available_quantity < 0))).slice(0, 3).map(v => ({label: productDisplayName(v), value: units(v.on_hand_quantity), tone: v.on_hand_quantity < 0 || v.available_quantity < 0 ? 'critical' : 'muted'})),
       previewRemainder: Math.max(0, detail.variants.length - 3),
       table: selectedCode === code ? {
@@ -69,7 +71,7 @@ export function projectOverviewStock(zones: readonly WarehouseZone[], inspection
         {label: 'Available', value: units(detail.available_quantity)},
         ...(selectedCode === code ? [
           {label: 'Reserved', value: units(detail.reserved_quantity)},
-          ...(quality === 'Confirmed' ? [] : [quality === 'Phantom' ? {label: 'Stock discrepancy', value: 'Recorded below zero', tone: 'critical' as const} : {label: 'Condition', value: quality, tone: 'muted' as const}]),
+          ...(quality === 'Confirmed' || quality === 'Physically empty' ? [] : [quality === 'Phantom' ? {label: 'Stock discrepancy', value: 'Recorded below zero', tone: 'critical' as const} : {label: 'Condition', value: quality, tone: 'muted' as const}]),
           ...contents(detail.variants).note,
           ...(contents(detail.variants).shown.length ? [{label: 'Product', value: 'On hand · Available · Reserved', tone: 'muted' as const}] : []),
           ...contents(detail.variants).shown.map(v => ({label: variantName(v), value: variantCounts(v), tone: v.on_hand_quantity < 0 || v.available_quantity < 0 ? 'critical' as const : 'muted' as const})),
@@ -94,19 +96,21 @@ export function projectOverviewStock(zones: readonly WarehouseZone[], inspection
       continue;
     }
     const phantom = aggregate.locations.some(row => row.detail && stockQuality(row.detail) === 'Phantom');
-    presentation[zone.location_code] = {state: phantom ? 'critical' : 'neutral', primaryBadge: phantom ? {label: 'Phantom stock'} : null};
+    presentation[zone.location_code] = {state: phantom ? 'critical' : 'neutral', primaryBadge: phantom ? {label: 'Stock discrepancy'} : null};
     pulses[zone.location_code] = {
       title: zone.location_code,
       matches: selectedCode === zone.location_code && query ? locationProductMatches(aggregate.total.variants, query) : undefined,
-      qualification: stale ? 'Last loaded recorded stock' : 'Recorded stock quantities',
+      qualification: stale ? 'Last loaded' : undefined,
       table: selectedCode === zone.location_code ? {
         columns: stockColumns,
         rows: [
-          {label: unknownLocations ? 'Recorded sum (partial)' : 'Total', summary: true, values: aggregate.locations.every(row => !row.detail) ? [null, null, null] as [null, null, null] : stockValues(aggregate.total)},
+          {label: unknownLocations ? 'Recorded sum (partial)' : 'Total', summary: true, values: aggregate.locations.every(row => !row.detail) ? [null, null, null] as [null, null, null] : stockValues(aggregate.total),
+            missing: aggregate.locations.every(row => uncounted.has(row.code)) ? 'Not counted' : 'No stock record'},
           ...aggregate.locations.map(row => ({
             label: row.code,
             isLocation: true,
             values: row.detail ? stockValues(row.detail) : [null, null, null] as [null, null, null],
+            missing: absent(row.code),
             tone: row.detail && stockQuality(row.detail) === 'Phantom' ? 'critical' as const : 'muted' as const,
           })),
           ...contents(aggregate.total.variants).shown.map(v => ({
@@ -116,12 +120,12 @@ export function projectOverviewStock(zones: readonly WarehouseZone[], inspection
         ],
       } : undefined,
       rows: [
-        {label: unknownLocations ? 'Recorded sum (partial)' : 'Total', value: aggregate.locations.every(row => !row.detail) ? 'Unknown' : counts(aggregate.total)},
-        {label: 'Coverage', value: unknownLocations ? `${unknownLocations} ${unknownLocations === 1 ? 'location' : 'locations'} unknown` : 'All locations recorded'},
+        {label: unknownLocations ? 'Recorded sum (partial)' : 'Total', value: aggregate.locations.every(row => !row.detail) ? (aggregate.locations.every(row => uncounted.has(row.code)) ? 'Not counted' : 'No stock record') : counts(aggregate.total)},
+        ...(unknownLocations ? [{label: 'No stock record', value: `${unknownLocations} ${unknownLocations === 1 ? 'location' : 'locations'}`}] : []),
         ...(selectedCode === zone.location_code ? [
           ...aggregate.locations.map(row => ({
             label: row.code,
-            value: row.detail ? counts(row.detail) : 'Stock unknown',
+            value: row.detail ? counts(row.detail) : absent(row.code),
             tone: row.detail && stockQuality(row.detail) === 'Phantom'
               ? 'critical' as const : 'muted' as const,
           })),
@@ -152,11 +156,11 @@ export function projectOverviewStock(zones: readonly WarehouseZone[], inspection
     inspectable.add(code);
     pulses[code] = {
       title: zone.zone_type ? `${code} · ${zone.zone_type.toUpperCase()}` : code,
-      qualification: inspection === undefined ? 'Stock quantities not loaded' : 'No stock recorded here yet',
-      rows: [{label: 'Stock', value: 'Unknown'}],
+      qualification: stale && inspection !== undefined ? 'Last loaded' : undefined,
+      rows: [{label: 'Stock', value: inspection === undefined ? (loading ? 'Loading…' : 'Unavailable') : absent(code)}],
     };
   }
-  const unknownStandaloneLocations = inspection === undefined
+  const unrecorded = inspection === undefined
     ? null
     : zones.filter(zone =>
         zone.type === 'bin' &&
@@ -168,7 +172,9 @@ export function projectOverviewStock(zones: readonly WarehouseZone[], inspection
           parent.location_code === zone.parent_location_code &&
           (parent.type === 'bin' || parent.type === 'shelf')
         )
-      ).length;
+      );
+  const unknownStandaloneLocations = unrecorded?.length ?? null;
+  const uncountedStandaloneLocations = unrecorded?.filter(zone => uncounted.has(zone.location_code)).length ?? 0;
 
-  return {pulses, presentation, inspectable, unknownStandaloneLocations};
+  return {pulses, presentation, inspectable, unknownStandaloneLocations, uncountedStandaloneLocations};
 }

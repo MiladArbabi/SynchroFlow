@@ -58,8 +58,17 @@ jest.mock('pages/floor-planning/useVariantWarehouseBins', () => ({
 }));
 
 jest.mock('@lasyncro/shared/ui', () => ({
+  ...jest.requireActual('../../../../modules/shared/src/ui/Pulse'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListPagination'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListSearchField'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListSort'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/tableDensity'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/FilterChipGroup'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/InlineNotice'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/MetricGrid'),
   ActionButton: jest.requireActual('../../../../modules/shared/src/ui/ActionButton').ActionButton,
   OperationalContextShell: jest.requireActual('../../../../modules/shared/src/ui/OperationalContextShell').OperationalContextShell,
+  FilterSortControls: jest.requireActual('../../../../modules/shared/src/ui/FilterSortControls').FilterSortControls,
   EntityDetailModal: ({ entityId, title, subtitle, onClose, children }: any) =>
     entityId ? (
       <section data-testid="entity-detail-modal" data-entity-id={entityId} aria-label={String(title)}>
@@ -198,6 +207,7 @@ jest.mock('components/ModuleTabBar', () => ({ ModuleTabBar: () => null }));
 jest.mock('components/CommercialGate', () => ({
   CommercialGate: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
+jest.mock('components/CostEntryPanel', () => ({ CsvUploadRow: () => <div>Cost CSV upload</div> }));
 jest.mock('components/ExportDrawer', () => ({ ExportDrawer: () => null }));
 jest.mock('pages/ft2-pages/ProductsCostsPage', () => ({ __esModule: true, default: () => null }));
 jest.mock('pages/ft2-pages/ProductsWmsReadinessPage', () => ({ __esModule: true, default: () => null }));
@@ -289,7 +299,7 @@ describe('GH-1208 operational item ledger contract', () => {
       data: { variants: [missing, positive, unavailable, absent] }, isLoading: false, isSuccess: true,
     });
     renderCatalog('/inventory/catalog');
-    const filter = screen.getByRole('button', { name: /^Missing cost 1$/i });
+    const filter = screen.getByRole('button', { name: /review missing costs/i });
     expect(screen.getByRole('row', { name: /Charcoal \/ M/ })).toHaveTextContent('Missing');
     fireEvent.click(filter);
     expect(screen.getByText('Charcoal / M')).toBeInTheDocument();
@@ -372,7 +382,7 @@ describe('GH-1208 operational item ledger contract', () => {
 
   it('offers missing-cost filtering in Items rather than requiring the retired Costs screen', () => {
     renderCatalog('/inventory/catalog');
-    const filter = screen.queryByRole('button', { name: /missing cost/i })
+    const filter = within(screen.getByRole('group', { name: 'Item filters' })).queryByRole('button', { name: /missing cost/i })
       ?? screen.queryByRole('checkbox', { name: /missing cost/i })
       ?? screen.queryByRole('link', { name: /missing cost/i });
     expect(filter).toBeInTheDocument();
@@ -380,18 +390,13 @@ describe('GH-1208 operational item ledger contract', () => {
     // this RED assertion protects reachability without inventing that data.
   });
 
-  it('exposes cost CSV import after opening the Items Bulk control', async () => {
+  it('opens the cost CSV import from Upload items beside the title', () => {
     renderCatalog('/inventory/catalog');
-    const bulk = screen.queryByRole('button', { name: /bulk/i });
-    expect(bulk).toBeInTheDocument();
-    fireEvent.click(bulk!);
-    await waitFor(() => {
-      const name = /import costs csv|(?:upload|import).*csv/i;
-      const importCosts = screen.queryByRole('menuitem', { name })
-        ?? screen.queryByRole('button', { name })
-        ?? screen.queryByRole('link', { name });
-      expect(importCosts).toBeInTheDocument();
-    });
+    expect(screen.queryByRole('button', { name: /bulk/i })).toBeNull();
+    const upload = screen.getByRole('button', { name: 'Upload items' });
+    expect(upload.parentElement).toContainElement(screen.getByRole('heading', { level: 1, name: 'Items' }));
+    fireEvent.click(upload);
+    expect(screen.getByRole('dialog', { name: 'Import costs CSV' })).toBeInTheDocument();
   });
 });
 
@@ -401,13 +406,13 @@ describe('GH-1208 Items visual correction behavior', () => {
     const { container } = renderCatalog('/inventory/catalog');
     const primary = screen.getByRole('region', { name: 'Items ledger' });
     const primaryTrack = primary.closest('[data-shell-track="primary"]');
-    const railTrack = screen.getByRole('complementary', { name: 'Item state' }).closest('[data-shell-track="rail"]');
+    const railTrack = screen.getByRole('region', { name: 'Item state' }).closest('[data-shell-track="rail"]');
     const shell = container.querySelector('[data-operational-context-shell]');
     expect(primaryTrack?.parentElement).toBe(shell);
     expect(railTrack?.parentElement).toBe(shell);
 
     fireEvent.click(screen.getByRole('button', { name: 'open console' }));
-    expect(screen.queryByRole('complementary', { name: 'Item state' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Item state' })).toBeNull();
     expect(railTrack).toHaveAttribute('data-rail-suppressed', 'true');
     expect(railTrack).toBeEmptyDOMElement();
     expect(container.querySelector('[data-shell-track="rail"]')).toBe(railTrack);
@@ -416,12 +421,12 @@ describe('GH-1208 Items visual correction behavior', () => {
     expect(container.querySelector('[data-operational-context-shell]')).toBe(shell);
 
     fireEvent.click(screen.getByRole('button', { name: 'close console' }));
-    expect(screen.getByRole('complementary', { name: 'Item state' }).closest('[data-shell-track="rail"]')).toBe(railTrack);
+    expect(screen.getByRole('region', { name: 'Item state' }).closest('[data-shell-track="rail"]')).toBe(railTrack);
     expect(railTrack).toHaveAttribute('data-rail-suppressed', 'false');
     expect(screen.getByRole('region', { name: 'Items ledger' })).toBe(primary);
   });
 
-  it('keeps quick-filter selection, page reset and search query semantics, with missing cost reachable through Filters', () => {
+  it('keeps quick-filter selection, page reset and search query semantics, with missing cost reachable through the one filter control', () => {
     mockUseProductsCatalog.mockReturnValue({ data: { variants: [
       { ...variant, scan_identity_issue: true, unit_cost: 0 },
       { ...variant, lasyncro_variant_id: 'unreceived', variant_title: 'Not yet received', has_inventory_record: false, unit_cost: 15 },
@@ -436,8 +441,7 @@ describe('GH-1208 Items visual correction behavior', () => {
     expect(within(quick).getByRole('button', { name: 'Not received' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByText('Charcoal / M')).toBeNull();
     expect(screen.getByText('Not yet received')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Missing cost' }));
+    fireEvent.click(within(quick).getByRole('button', { name: 'Missing cost' }));
     expect(screen.getByText('Charcoal / M')).toBeInTheDocument();
     expect(screen.queryByText('Not yet received')).toBeNull();
     expect(screen.getByTestId('location')).toHaveTextContent('/inventory/catalog?search=merino&filter=missing-cost');
@@ -455,11 +459,11 @@ describe('Owner-ratified financial visibility — operator Items ledger', () => 
     renderCatalog('/inventory/catalog');
     expect(screen.queryByText(/^Unit cost$/i)).toBeNull();
     expect(screen.queryByRole('button', { name: /^Missing cost/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Bulk/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Upload items' })).toBeNull();
     expect(screen.queryByText('Import costs CSV')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
-    expect(screen.queryByRole('menuitem', { name: 'Missing cost' })).toBeNull();
-    expect(screen.getByRole('menuitem', { name: 'Not received' })).toBeInTheDocument();
+    const quick = within(screen.getByRole('group', { name: 'Item filters' }));
+    expect(quick.queryByRole('button', { name: 'Missing cost' })).toBeNull();
+    expect(quick.getByRole('button', { name: 'Not received' })).toBeInTheDocument();
   });
 
   it('keeps operational columns for operators', () => {
@@ -489,5 +493,18 @@ describe('Owner-ratified financial visibility — operator Items ledger', () => 
     mockAuthRole = 'admin';
     renderCatalog('/inventory/catalog');
     expect(screen.queryAllByText(/^Unit cost$/i).length).toBeGreaterThan(0);
+  });
+});
+
+describe('Items column sorting (Order Pool reference)', () => {
+  it('sorts every item, not just the page on screen, and returns to page one', () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ ...variant, lasyncro_variant_id: `v-${i}`, variant_title: `Size ${i}`, on_hand_quantity: 100 - i }));
+    mockUseProductsCatalog.mockReturnValue({ data: { variants: many }, isLoading: false, isSuccess: true });
+    renderCatalog('/inventory/catalog?page=2');
+    fireEvent.click(screen.getByRole('button', { name: 'On hand' }));
+    expect(screen.getByText('Size 11')).toBeInTheDocument();
+    expect(screen.queryByText('Size 0')).toBeNull();
+    expect(screen.getByRole('columnheader', { name: /on hand/i })).toHaveAttribute('aria-sort', 'ascending');
+    expect(screen.queryByRole('button', { name: /^Signal/ })).toBeNull();
   });
 });

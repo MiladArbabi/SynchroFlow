@@ -522,5 +522,7 @@ export async function flagFulfillmentEvidenceAnomaly(
       updated_at: occurredAt,
     })
     .onConflict(['shop_id', 'alert_key'])
-    .ignore();
+    // Replays stay no-ops; a state that was resolved and has returned reopens.
+    .merge({ is_active: true, resolved_at: null, created_at: occurredAt, updated_at: occurredAt })
+    .whereNotNull('alerts.resolved_at');
 }

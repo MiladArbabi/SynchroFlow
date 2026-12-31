@@ -487,6 +487,14 @@ describe('GH-1231 V1 — Pace reporting window and current partial period', () =
     expect(pace).toMatch(/2\s*h\s*30\s*m/i);
     expect(pace).not.toMatch(/on track|at risk|behind|required|ahead/i);
   });
+
+  it('P6-B C1: orders that left from LaSyncro stand beside the all-channel figure, each with its own name', async () => {
+    renderPage();
+    await ready();
+    const figures = within(region('pace')).getByRole('group', { name: 'Today' });
+    expect(figures).toHaveTextContent(/Orders fulfilled today \(all sales channels\)\s*47/);
+    expect(figures).toHaveTextContent(/Orders departed today \(packed in LaSyncro\)\s*40/);
+  });
 });
 
 // ═════════════════════════════════════════════════════════════════════════════

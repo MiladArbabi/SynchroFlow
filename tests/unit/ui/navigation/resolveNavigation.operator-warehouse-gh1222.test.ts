@@ -51,3 +51,17 @@ describe('GH-1222 H — canonical Warehouse nav identity', () => {
     expect(resolvedItemIds('operator')).toContain('warehouse');
   });
 });
+
+describe('UNIFIED-MAP-01: Overview is the warehouse map', () => {
+  const warehouse = (userRole: string) => resolveNavigation({ entitlements: GROWTH_ENTITLEMENTS, lifecyclePhase: 'FT2_READY', userRole, currentTier: 'growth' })
+    .groups.flatMap((g) => g.items).find((i) => i.id === 'warehouse')!.children!.map((c) => c.id);
+
+  it('the menu leaves Floor Planning out for owner and admin, and keeps its other entries', () => {
+    for (const role of ['owner', 'admin']) expect(warehouse(role)).toEqual(['wms-operations', 'wms-analytics', 'product-issues']);
+  });
+
+  it('Floor Planning stays registered with its route and entitlement, so the entry can return', () => {
+    const entry = getNavigation().flatMap((g) => g.items ?? []).find((i) => i.id === 'warehouse')!.children!.find((c) => c.id === 'floor-planning');
+    expect(entry).toMatchObject({ title: 'Floor Planning', path: '/warehouse/floor-planning', capabilityId: 'warehouse.floor_map' });
+  });
+});

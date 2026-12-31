@@ -14,6 +14,7 @@ import type { Knex } from 'knex';
 import type { Request } from 'express';
 import { isActionAllowed } from '../permissions/permissionCache.service.js';
 import { resolveUnitBarcode } from './inventoryUnit.service.js';
+import { matchLocationIdentities } from './locationIdentity.service.js';
 import { getOrderPackEligibility } from './packEligibility.service.js';
 import { presentTotal } from '../shopify/shopifyOrderFinancials.service.js';
 
@@ -141,9 +142,7 @@ export async function matchOrders(trx: Knex.Transaction, shopId: number, scan: s
 
 /** Location code or barcode, enumerated so ambiguous locations coexist with other candidates. */
 export async function matchLocations(trx: Knex.Transaction, shopId: number, scan: string): Promise<string[]> {
-  const rows = await trx('warehouse_locations').where({ shop_id: shopId })
-    .where(function () { this.where('location_code', scan).orWhere('barcode', scan); })
-    .select('location_code').orderBy('location_code');
+  const rows = await matchLocationIdentities(trx, shopId, scan);
   return rows.map((r: { location_code: string }) => r.location_code);
 }
 

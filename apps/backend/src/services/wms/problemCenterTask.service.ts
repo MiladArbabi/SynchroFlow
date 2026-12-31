@@ -63,6 +63,22 @@ export interface CreateProblemCenterTaskResult {
   problem_bin_location: string | null;
 }
 
+/**
+ * D4-B: the task of one Pick exception under either link. The unique index only
+ * covers source_pick_exception_id, so every creator first locks the exception
+ * row; a concurrent creator then reads the committed task.
+ */
+export async function findPickExceptionTask(trx: Knex.Transaction, shopId: number, pickExceptionId: string) {
+  await trx('pick_exceptions').where({ shop_id: shopId, pick_exception_id: pickExceptionId }).forUpdate().first('pick_exception_id');
+  return trx('problem_center_tasks')
+    .where({ shop_id: shopId })
+    .where((link) => link.where({ source_pick_exception_id: pickExceptionId })
+      .orWhere((legacy) => legacy.whereIn('source', ['pick', 'pack'])
+        .where({ source_exception_id: pickExceptionId })))
+    .orderBy('created_at')
+    .first('problem_task_id', 'problem_bin_location', 'notes');
+}
+
 export async function createProblemCenterTask(
   trx: Knex.Transaction,
   input: CreateProblemCenterTaskInput
@@ -95,15 +111,12 @@ export async function createProblemCenterTask(
     throw new Error('PROBLEM_TASK_RECEIVE_UNIT_INVALID');
   }
 
+  // D4-B: one Pick exception is one identity, under either of the two links.
+  const pickExceptionId = sourcePickExceptionId ??
+    (source === 'pick' || source === 'pack' ? sourceExceptionId : null);
+
   const findExisting = async () => {
-    if (sourcePickExceptionId) {
-      return trx('problem_center_tasks')
-        .where({
-          shop_id: shopId,
-          source_pick_exception_id: sourcePickExceptionId,
-        })
-        .first('problem_task_id', 'problem_bin_location');
-    }
+    if (pickExceptionId) return findPickExceptionTask(trx, shopId, pickExceptionId);
 
     if (source === 'reconciliation') {
       return trx('problem_center_tasks')

@@ -3,21 +3,22 @@ import {
   ConnectionErrorModal,
   getShopifyRecovery,
 } from 'components/ConnectionErrorModal';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { Fragment, useContext, useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Chip, CircularProgress, Pagination, Typography } from '@mui/material';
 import { ExternalLink, RefreshCw, Store, Unplug } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { axiosInstance } from 'api/axiosConfig';
 import {
+  confirmShopifyPrivacyReceipt,
   downloadShopifyPrivacyReviewExport,
   getShopifyPrivacyRequests,
-  retryShopifyPrivacyExport,
   type ShopifyPrivacyRequest,
 } from 'api/shopSettings';
 import { AuthContext } from '../../contexts/AuthContext';
 import { getSessionGeneration } from '../../utils/authStore';
 import { SHOPIFY_APP_STORE_URL } from '../../lib/appStoreUrl';
 import { SettingsCard, SettingsPageWrapper, destructiveOutlineSx } from './ShopSettingsShared';
+import { merchantPrivacyRequests } from '../../components/OpsConsole/useAccountObligationRows';
 
 export type ShopifyConnectionState =
   | 'NOT_INSTALLED'
@@ -180,6 +181,7 @@ export default function ShopifyConnectionsSettings() {
   const privacyGeneration = useRef(0);
   const downloadController = useRef<AbortController | null>(null);
   const [privacyDownloadPending, setPrivacyDownloadPending] = useState(false);
+  const [privacyConfirmPending, setPrivacyConfirmPending] = useState(false);
   const [privacyActionError, setPrivacyActionError] = useState<{ requestId: string; message: string } | null>(null);
   const [privacyPage, setPrivacyPage] = useState(1);
   const submitting = useRef(false);
@@ -366,7 +368,9 @@ export default function ShopifyConnectionsSettings() {
   const connection = status ? CONNECTION_COPY[status.connectionState] : null;
   const connectionDetailsOpen = searchParams.get('connection') === 'shopify';
   const privacyTabOpen = connectionDetailsOpen && searchParams.get('tab') === 'privacy';
-  const privacyRequests = privacyQuery.data ?? [];
+  // Open requests first; completed ones follow as history.
+  const privacyRequests = [...(privacyQuery.data ?? [])]
+    .sort((a, b) => Number(a.status === 'COMPLETED') - Number(b.status === 'COMPLETED'));
   const privacyPageSize = 2;
   const privacyPageCount = Math.max(1, Math.ceil(privacyRequests.length / privacyPageSize));
   const selectedPrivacyId = searchParams.get('request');
@@ -376,8 +380,8 @@ export default function ShopifyConnectionsSettings() {
   }, [selectedPrivacyId, selectedPrivacyIndex]);
   const currentPrivacyPage = Math.min(privacyPage, privacyPageCount);
   const visiblePrivacyRequests = privacyRequests.slice((currentPrivacyPage - 1) * privacyPageSize, currentPrivacyPage * privacyPageSize);
-  const outstandingPrivacyRequests = privacyRequests.filter(request =>
-    ['PENDING', 'PROCESSING', 'REVIEW_REQUIRED', 'FAILED', 'ESCALATED'].includes(request.status));
+  // Attention is only what the owner can still do; the rest is shown with its state.
+  const outstandingPrivacyRequests = merchantPrivacyRequests(privacyRequests);
   const attentionLabel = outstandingPrivacyRequests.length
     ? `${outstandingPrivacyRequests.length} privacy request${outstandingPrivacyRequests.length === 1 ? ' needs' : 's need'} attention`
     : undefined;
@@ -398,28 +402,6 @@ export default function ShopifyConnectionsSettings() {
       next.delete('request');
     }
     setSearchParams(next);
-  };
-  const regeneratePrivacyExport = async (requestId: string) => {
-    if (privacyDownloadPending) return;
-    setPrivacyActionError(null);
-    const generation = privacyGeneration.current;
-    const sessionGeneration = getSessionGeneration();
-    const isCurrent = () => privacyGeneration.current === generation
-      && getSessionGeneration() === sessionGeneration;
-    try {
-      await retryShopifyPrivacyExport(requestId);
-      if (!isCurrent()) return;
-      await privacyQuery.refetch();
-    } catch (error: unknown) {
-      if (!isCurrent()) return;
-      const response = (error as { response?: { status?: number } })?.response;
-      setPrivacyActionError({
-        requestId,
-        message: response?.status === 410
-          ? 'Download expired. Contact support for help.'
-          : 'Could not confirm your request. Check its status.',
-      });
-    }
   };
   const downloadPrivacyExport = async (request: ShopifyPrivacyRequest) => {
     if (privacyDownloadPending) return;
@@ -449,7 +431,7 @@ export default function ShopifyConnectionsSettings() {
       setPrivacyActionError({
         requestId: request.id,
         message: statusCode === 410
-          ? 'Download expired.'
+          ? 'This download is no longer available.'
           : 'Could not download. Please try again.',
       });
     } finally {
@@ -457,6 +439,29 @@ export default function ShopifyConnectionsSettings() {
         downloadController.current = null;
         setPrivacyDownloadPending(false);
       }
+    }
+  };
+
+  const confirmPrivacyReceipt = async (request: ShopifyPrivacyRequest) => {
+    if (privacyConfirmPending || !request.export_sha256) return;
+    setPrivacyActionError(null);
+    const generation = privacyGeneration.current;
+    setPrivacyConfirmPending(true);
+    try {
+      await confirmShopifyPrivacyReceipt(request.id, request.export_sha256);
+    } catch (error: unknown) {
+      if (privacyGeneration.current !== generation) return;
+      const response = (error as { response?: { status?: number; data?: { error?: string } } })?.response;
+      setPrivacyActionError({
+        requestId: request.id,
+        message: response?.data?.error === 'EXPORT_CHANGED' || response?.data?.error === 'EXPORT_MISMATCH'
+          ? 'The data has changed. Download it again.'
+          : response?.status === 410 ? 'This request can no longer be confirmed.'
+          : 'Could not confirm. Please try again.',
+      });
+    } finally {
+      setPrivacyConfirmPending(false);
+      if (privacyGeneration.current === generation) await privacyQuery.refetch();
     }
   };
 
@@ -614,26 +619,31 @@ export default function ShopifyConnectionsSettings() {
               {verifiedOwner && !privacyQuery.isLoading && !privacyQuery.isError && privacyRequests.length === 0 && (
                 <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>No privacy requests</Typography>
               )}
-              {verifiedOwner && visiblePrivacyRequests.map(request => {
+              {verifiedOwner && visiblePrivacyRequests.map((request, index) => {
                 const selected = searchParams.get('request') === request.id;
-                const expired = request.status === 'REVIEW_REQUIRED' &&
-                  (!!request.review_available_until
-                    ? new Date(request.review_available_until).getTime() <= Date.now()
-                    : request.error_code === 'REVIEW_WINDOW_EXPIRED');
-                const available = request.status === 'REVIEW_REQUIRED' && !expired;
+                const withFounder = request.topic === 'customers/data_request' && request.status === 'ESCALATED'
+                  && request.error_code === 'EXTERNAL_ERASURE_OUTSTANDING';
+                const open = request.status === 'REVIEW_REQUIRED';
+                const available = open || withFounder;
+                const awaitingReceipt = open && !!request.export_sha256;
                 const processing = request.status === 'PENDING' || request.status === 'PROCESSING';
                 const failure = request.status === 'FAILED';
                 const escalated = request.status === 'ESCALATED';
                 const completed = request.status === 'COMPLETED';
                 const stateLabel = completed ? 'Completed'
+                  : withFounder ? 'With LaSyncro support'
                   : escalated ? 'Support needed'
                   : failure ? 'Failed'
                   : processing ? 'Processing'
-                  : expired ? 'Expired'
-                  : available ? 'Ready for review' : 'Processing';
+                  : awaitingReceipt ? 'Confirm receipt'
+                  : open ? 'Ready to download' : 'Processing';
+                const startsHistory = completed && visiblePrivacyRequests[index - 1]?.status !== 'COMPLETED';
                 return (
+                  <Fragment key={request.id}>
+                  {startsHistory && (
+                    <Typography component="h3" sx={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-2)' }}>History</Typography>
+                  )}
                   <Box
-                    key={request.id}
                     role="group"
                     aria-label={`Privacy request ${request.id}`}
                     sx={{ p: 1.5, border: '0.5px solid var(--rule)', borderRadius: '6px', bgcolor: selected ? 'var(--bg-2)' : 'var(--surface)', display: 'flex', flexDirection: 'column', gap: 1 }}
@@ -654,35 +664,40 @@ export default function ShopifyConnectionsSettings() {
                       </Box>
                       <Chip size="small" label={stateLabel} sx={{ height: 'auto', py: 0.5, bgcolor: 'var(--bg-3)', color: 'var(--ink-2)' }} />
                     </Box>
-                    {available && (
+                    {open && (
                       <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
-                        Review copy only. Contact support before sharing.
-                        Expires {new Date(request.review_available_until!).toLocaleString()}.
+                        {awaitingReceipt ? 'Check that the file opens, then confirm you received it.'
+                          : 'Download the data, then confirm you received it.'}
                       </Typography>
                     )}
-                    {expired && <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>Download expired.</Typography>}
                     {processing && <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>Request in progress.</Typography>}
                     {failure && <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>Request could not be completed.</Typography>}
-                    {escalated && <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>Contact support for help.</Typography>}
+                    {escalated && <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
+                      {withFounder ? 'Your step is done. LaSyncro support completes this request.'
+                        : request.error_code === 'REVIEW_WINDOW_EXPIRED' ? 'Download expired. Contact support.'
+                        : 'Contact support for help.'}
+                    </Typography>}
                     {privacyActionError?.requestId === request.id && <Alert severity="error">{privacyActionError.message}</Alert>}
                     <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-                      {available && (
+                      {awaitingReceipt && (
                         <Button
                           variant="contained"
                           sx={primarySx}
-                          disabled={privacyDownloadPending}
-                          onClick={() => void downloadPrivacyExport(request)}
+                          disabled={privacyConfirmPending || privacyDownloadPending}
+                          onClick={() => void confirmPrivacyReceipt(request)}
                         >
-                          {privacyDownloadPending ? 'Preparing download…' : 'Download for review'}
+                          {privacyConfirmPending ? 'Confirming…' : 'Confirm receipt'}
                         </Button>
                       )}
-                      {expired && (
+                      {available && (
                         <Button
-                          variant="outlined"
-                          sx={primarySx}
-                          onClick={() => void regeneratePrivacyExport(request.id)}
+                          variant={open && !awaitingReceipt ? 'contained' : 'text'}
+                          sx={open && !awaitingReceipt ? primarySx
+                            : { textTransform: 'none', fontSize: 12, color: 'var(--ink-3)', minHeight: 40 }}
+                          disabled={privacyDownloadPending || privacyConfirmPending}
+                          onClick={() => void downloadPrivacyExport(request)}
                         >
-                          Request help
+                          {privacyDownloadPending ? 'Preparing download…' : open && !awaitingReceipt ? 'Download data' : 'Download again'}
                         </Button>
                       )}
                       <Button
@@ -694,6 +709,7 @@ export default function ShopifyConnectionsSettings() {
                       </Button>
                     </Box>
                   </Box>
+                  </Fragment>
                 );
               })}
               {verifiedOwner && privacyPageCount > 1 && (

@@ -25,7 +25,9 @@ export interface NavItem {
    */
   capabilityId?: CapabilityId;
   /** Submodule children — compact mode: hover popover right. Expanded mode: inline accordion. */
-  children?: { id: string; title: string; path: string; requiredTier?: string; capabilityId?: CapabilityId; parentId?: string }[];
+  children?: { id: string; title: string; path: string; requiredTier?: string; capabilityId?: CapabilityId; parentId?: string;
+    /** Left out of the menu; the page, its route, its breadcrumb and its entitlement stay. */
+    hidden?: boolean }[];
   meta?: Record<string, unknown>;
 }
 

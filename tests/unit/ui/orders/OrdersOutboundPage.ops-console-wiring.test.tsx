@@ -31,6 +31,11 @@ jest.mock('@lasyncro/shared/ui', () => {
   const { FilterChipGroup } = jest.requireActual('../../../../modules/shared/src/ui/FilterChipGroup');
   return {
     __esModule: true,
+  ...jest.requireActual('../../../../modules/shared/src/ui/Pulse'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListPagination'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListSearchField'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListSort'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/MetricGrid'),
     OperationalContextShell,
     FilterChipGroup,
     EntityDetailModal: ({ children }: any) => React.createElement(React.Fragment, {}, children),

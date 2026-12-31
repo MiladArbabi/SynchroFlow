@@ -1,8 +1,10 @@
 // apps/frontend/src/layouts/AppLayout/index.tsx
 import React, { ReactNode, useEffect, useState } from "react";
+import { SidenavShortcut } from './SidenavShortcut';
+import { useShortcutTitle } from '../../utils/shellShortcuts';
 import { useLocation, useNavigate } from "react-router-dom";
 import { axiosInstance } from "api/axiosConfig";
-import { Box, Button, Drawer, IconButton, Typography, useMediaQuery } from "@mui/material";
+import { Tooltip, Box, Button, Drawer, IconButton, Typography, useMediaQuery } from "@mui/material";
 import SidenavContent from "./SidenavContent";
 import TopnavbarContent from "./TopnavbarContent";
 import routes from "routes";
@@ -134,6 +136,7 @@ const AppLayout = (props: AppLayoutProps) => {
    */
   const isMobileShell = useMediaQuery(MOBILE_SHELL_QUERY, { noSsr: true });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const sidenavTitle = useShortcutTitle('Toggle sidebar', 'b');
   const showDesktopSidenav = showSidenav && !isMobileShell;
   const showMobileNav = showSidenav && isMobileShell;
 
@@ -224,6 +227,15 @@ const AppLayout = (props: AppLayoutProps) => {
             operator is actively executing a Stow/Receive session
             (WAREHOUSE-FOCUS-SHELL-01A) — presentation only, not an
             authorization boundary. */}
+        {showSidenav && (
+          <SidenavShortcut
+            drawerId={MOBILE_NAV_ID}
+            onToggle={() => isMobileShell
+              ? setMobileNavOpen(prev => !prev)
+              : setSidenavState(prev => prev === 'EXPANDED' ? 'COMPACT' : 'EXPANDED')}
+          />
+        )}
+
         {showTopnav && (
           <Box sx={{ height: "48px", flexShrink: 0, borderBottom: "0.5px solid var(--rule)", zIndex: 1200, display: "flex", alignItems: "center" }}>
             <TopnavbarContent
@@ -324,6 +336,7 @@ const AppLayout = (props: AppLayoutProps) => {
               </Box>
               {/* SIDENAV HANDLEBAR — fixed to right edge, vertically centered
               Toggles EXPANDED ↔ COMPACT. Minimal but always discoverable. */}
+              <Tooltip title={sidenavTitle} placement="right" describeChild>
               <Box
                 onClick={() => setSidenavState(prev => prev === 'EXPANDED' ? 'COMPACT' : 'EXPANDED')}
                 sx={{
@@ -352,6 +365,7 @@ const AppLayout = (props: AppLayoutProps) => {
               >
                 <ChevronLeft size={10} strokeWidth={3} style={{ transform: sidenavState === 'COMPACT' ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
               </Box>
+              </Tooltip>
             </Box>
           )}
 

@@ -64,6 +64,8 @@ jest.mock('analytics/useUiEvents', () => ({
 
 jest.mock('runtime/commercialContext', () => ({
   __esModule: true,
+  ...jest.requireActual('../../../../modules/shared/src/ui/Pulse'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/MetricGrid'),
   useCommercialAccess: () => ({
     context: { tier: 'scale', modules: new Set<string>(), flags: new Set<string>() },
     isResolved: true,
@@ -267,13 +269,10 @@ describe('9: OverviewFT2Page wires the Slice B operational-state projections int
     expect((props.operationalStateByLocation as Record<string, string>)['A-1']).toBeUndefined();
   });
 
-  it('passes operationalStateByStation with an entry per rendered synthetic station id', () => {
+  it('passes no state for a stage, which has no object on the map', () => {
     const props = renderMapContentAndGetIsometricCanvasProps();
-    const byStation = props.operationalStateByStation as Record<string, string>;
-    expect(byStation).toBeDefined();
-    // pool has eligible orders -> active; shipped has shippedToday -> healthy.
-    expect(byStation.pool).toBe('active');
-    expect(byStation.shipped).toBe('healthy');
+    expect(props.operationalStateByStation).toBeUndefined();
+    expect(props.stations).toBeUndefined();
   });
 
   it('does not mutate the projections between derivation and the prop passed to IsometricCanvas', () => {
@@ -281,9 +280,6 @@ describe('9: OverviewFT2Page wires the Slice B operational-state projections int
     // Every value in both records is a member of the shared operational-state vocabulary.
     const vocabulary = ['neutral', 'active', 'healthy', 'stale', 'warning', 'critical'];
     for (const v of Object.values(props.operationalStateByLocation as Record<string, string>)) {
-      expect(vocabulary).toContain(v);
-    }
-    for (const v of Object.values(props.operationalStateByStation as Record<string, string>)) {
       expect(vocabulary).toContain(v);
     }
   });

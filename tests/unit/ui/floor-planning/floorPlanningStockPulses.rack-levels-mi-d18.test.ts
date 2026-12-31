@@ -29,27 +29,27 @@ const row = (pulse: any, label: string) => pulse.rows.find((r: any) => r.label =
 it('a rack with addressable levels aggregates its own and level records once, naming unknown levels', () => {
   const pulses = floorPlanningHoverPulses(ZONES, { RACK: detail(variant('A', 2)), 'RACK-L1': detail(variant('B', 5)) } as any,
     { selectedCode: null, query: null });
-  expect(row(pulses.RACK, 'On hand')).toBe('7');
-  expect(row(pulses.RACK, 'Available')).toBe('7');
-  expect(row(pulses.RACK, 'Shelves')).toBe('2 tracked · 1 unknown');
+  expect(row(pulses.RACK, 'On hand')).toBe('7 units recorded');
+  expect(row(pulses.RACK, 'Available')).toBe('7 units recorded');
+  expect(row(pulses.RACK, 'Shelves')).toBe('2 tracked · 1 without a stock record');
 });
 
 it('each addressable level gets its own exact preview', () => {
   const pulses = floorPlanningHoverPulses(ZONES, { 'RACK-L1': detail(variant('B', 5)) } as any, { selectedCode: null, query: null });
-  expect(row(pulses['RACK-L1'], 'On hand')).toBe('5');
+  expect(row(pulses['RACK-L1'], 'On hand')).toBe('5 units');
   expect(row(pulses['RACK-L1'], 'Shelf')).toBe('1 of 3');
-  expect(row(pulses['RACK-L2'], 'Stock')).toBe('Unknown');
+  expect(row(pulses['RACK-L2'], 'Stock')).toBe('No stock record');
 });
 
 it('with no record anywhere, the rack aggregate stays unknown (not zero)', () => {
   const pulses = floorPlanningHoverPulses(ZONES, { FLAT: detail(variant('C', 1)) } as any, { selectedCode: null, query: null });
-  expect(row(pulses.RACK, 'Stock')).toBe('Unknown');
+  expect(row(pulses.RACK, 'Stock')).toBe('No stock record');
   expect(row(pulses.RACK, 'On hand')).toBeUndefined();
 });
 
 it('racks without addressable levels keep the existing preview unchanged', () => {
   const pulses = floorPlanningHoverPulses(ZONES, { FLAT: detail(variant('C', 1)) } as any, { selectedCode: null, query: null });
-  expect(pulses.FLAT.rows).toEqual([{ label: 'On hand', value: '1' }, { label: 'Available', value: '1' }]);
+  expect(pulses.FLAT.rows).toEqual([{ label: 'On hand', value: '1 unit' }, { label: 'Available', value: '1 unit' }]);
 });
 
 it('parity: the shared rack aggregate equals the Overview parent inspection total', () => {

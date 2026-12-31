@@ -1,0 +1,3 @@
+58db8d9e13245092d1068faa05505554a28b5617bbb08479fd3f787ac9a33834  apps/backend/src/services/overview-ft2/overviewPulse.resolver.ts
+e08c0096ad0ff56362f10ca764897019eb95fe5f9e0cae3090b6e53d1ef3820c  apps/backend/src/projections/orderRevenueDailyProjection.ts
+3b4b583c47709ec245efcbd6060a0dd636d8b4542cd4e2a6da4ea1ef4370cd1c  tests/integration/overview/business-pulse-revenue-semantics.test.ts

@@ -93,6 +93,7 @@ import {
   type OpeningInventoryCutoverView,
   type OpeningCountStartResult,
 } from '../components/OpeningInventoryCutoverCard.js';
+import { PAGE_FRAME, PAGE_TITLE } from '@lasyncro/shared/ui/pageFrame';
 
 /**
  * WMS MODULE — FT2 SURFACE
@@ -458,7 +459,9 @@ export type WmsModuleFT2Props = {
   // of the stow session contract.
   onFetchStowTasks?: () => Promise<WmsStowTask[]>;
   onResolveLocation?: (scannedValue: string) => Promise<{ location_code: string } | null>;
-  onAssignStowLocation?: (taskId: string, locationCode: string) => Promise<void | StowLocationAdvice>;
+  /** Count: as above, but rejects when the server refuses or cannot be reached. */
+  onResolveCountLocation?: (scannedValue: string) => Promise<{ location_code: string } | null>;
+  onAssignStowLocation?: (taskId: string, locationCode: string) => Promise<StowLocationAdvice | undefined>;
   /** GH-1396 — retry-safe counted Stow (pass-through to StowSessionPage). */
   countedStow?: StowQuantityRecovery<WmsStowConfirmResult>;
   // STOW-UX-SCAN-RAIL-01 — canonical current-bin activity trace, task-scoped.
@@ -2304,6 +2307,7 @@ function WmsModuleFT2Inner({
   onQuarantineProblemBin,
   onFetchStowTasks,
   onResolveLocation,
+  onResolveCountLocation,
   onAssignStowLocation,
   countedStow,
   onFetchStowPlacements,
@@ -3832,7 +3836,7 @@ function WmsModuleFT2Inner({
         onFetchTasks={onFetchStowTasks ?? (() => Promise.resolve([]))}
         onResolveLocation={onResolveLocation ?? (() => Promise.resolve(null))}
         onAssignLocation={(taskId, locationCode) =>
-          onAssignStowLocation?.(taskId, locationCode) ?? Promise.resolve()
+          onAssignStowLocation?.(taskId, locationCode) ?? Promise.resolve(undefined)
         }
         onClaimTask={(taskId) =>
           onClaimStowTask?.(taskId) ?? Promise.resolve()
@@ -3878,6 +3882,7 @@ function WmsModuleFT2Inner({
         recountRecovery={recountRecovery}
         onClaimTask={onClaimCountingTask}
         onResolveBarcode={onResolveBarcode}
+        onResolveLocation={onResolveCountLocation}
         onRecordCount={onRecordCountingLine}
         onSkipLine={onSkipCountingLine}
         onCloseTask={onCloseCountingTask}
@@ -4398,9 +4403,8 @@ function WmsModuleFT2Inner({
     })),
   ];
   const inColumn = (column: WorkspaceColumn) => workspaceItems.filter((item) => item.column === column).length;
-  const attentionTotal = inColumn('attention');
+  // D4: the Needs attention column carries that count; it is not repeated here.
   const workspaceSummary =
-    `${attentionTotal} ${attentionTotal === 1 ? 'needs' : 'need'} attention · ` +
     `${inColumn('progress')} in progress · ${inColumn('ready')} ready to start`;
   // Operator shell — Current work (claimed / in progress, resumable by this
   // operator) and Up next (assigned, then available). Ordering is a total
@@ -4475,7 +4479,7 @@ function WmsModuleFT2Inner({
   return (
     <Box
       sx={{
-        p: { xs: '20px 16px', md: '24px' },
+        ...PAGE_FRAME,
         width: '100%',
         maxWidth: 'none',
         // OPS-UX-01: at desktop sizes the management workspace fills the window
@@ -4506,7 +4510,7 @@ function WmsModuleFT2Inner({
         }}
       >
         <Box>
-          <Typography sx={{ fontSize: 26, fontWeight: 700, color: 'var(--ink)', lineHeight: 1.1, letterSpacing: '-0.02em', mb: 0.375 }}>
+          <Typography component="h1" sx={{ ...PAGE_TITLE, mb: 0.375 }}>
             Warehouse
           </Typography>
             <Typography sx={{ fontSize: 14, fontWeight: 300, color: 'var(--ink-3)', mt: 0.75 }}>
@@ -4956,7 +4960,7 @@ function WmsModuleFT2Inner({
           <Typography
             id={managementHeadingId}
             component="h1"
-            sx={{ fontSize: 24, fontWeight: 700, color: 'var(--ink)', lineHeight: 1.1, letterSpacing: '-0.02em' }}
+            sx={PAGE_TITLE}
           >
             Operations
           </Typography>

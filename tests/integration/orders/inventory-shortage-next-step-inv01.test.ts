@@ -6,6 +6,7 @@ import crypto from 'crypto';
 import knexFactory from 'knex';
 import request from 'supertest';
 
+import { evaluateStockProtectionForShop } from 'api-src/services/inventory/stockProtectionMonitoring';
 import { createApp } from 'api-src/bootstrap/express';
 import { evaluateInventoryConstraint } from 'api-src/services/constraints/evaluators/inventoryConstraintEvaluator';
 import { projectOrderConstraints } from 'api-src/projections/orderConstraintProjection';
@@ -1916,6 +1917,143 @@ describe('INV-02 — item panel', () => {
     const list = await stockPage(tokenFor(tenant, tier));
     expect(list.status).toBe(200);
     expect(list.body.rows[0].supply).toEqual(res.body.item.supply);
+  });
+
+  describe('Release D, D6: stock is unknown until the opening count reaches it', () => {
+    async function opening(label: string, settings: object = {}) {
+      const tenant = await createTenant(label);
+      await activate(tenant, 'starter');
+      await addLocations(tenant);
+      await withTenant(tenant.shopId, (trx) => trx('shop_wms_settings').insert({
+        shop_id: tenant.shopId, bootstrap_model: 'reconcile_opening_expectation_v2', ...settings,
+      }).onConflict('shop_id').merge());
+      return { tenant, p: await product(tenant) };
+    }
+    /** One opening task for each bin; a bin outside the list has none. */
+    const openingTasks = (tenant: Tenant, bins: Record<string, string>) => withTenant(tenant.shopId, async (trx) => {
+      const { warehouse_id } = await trx('warehouses').where({ shop_id: tenant.shopId }).first('warehouse_id');
+      for (const [scope_location_code, status] of Object.entries(bins)) {
+        await trx('inventory_recount_tasks').insert({
+          shop_id: tenant.shopId, warehouse_id, purpose: 'opening_inventory', scope: 'location', scope_location_code, status, label: `Opening ${scope_location_code}`,
+        });
+      }
+    });
+
+    it('before the count: unknown, not zero; Count comes first and Order stays possible, on every screen', async () => {
+      const { tenant, p } = await opening('d6-before');
+      const orderId = await shortOrder(tenant, p, 5);
+      const item = await panelItem(tenant, p.variantId);
+      expect(item.supply.uncounted).toBe(true);
+      expect(item.stockRecord).toEqual({ type: 'opening_count', warning: false });
+      expect(item.nextStep).toMatchObject({ main: { type: 'opening_count' }, order: { quantity: null }, stillShort: null });
+      expect(item.supply).not.toHaveProperty('toOrder');
+      expect(item).not.toHaveProperty('countBins');
+      const onOrder = await itemOf(tenant, orderId, p.variantId);
+      expect([onOrder.supply, onOrder.nextStep]).toEqual([item.supply, item.nextStep]);
+      const [row] = (await stockPage(tenant.token)).body.rows;
+      expect([row.supply, row.nextStep]).toEqual([item.supply, item.nextStep]);
+    });
+
+    it('an operator sees that it is not counted, and gets no owner action', async () => {
+      const { tenant, p } = await opening('d6-operator');
+      await shortOrder(tenant, p, 5);
+      const operatorId = await addOperator(tenant);
+      const item = await panelItem(tenant, p.variantId, { token: tokenFor(tenant, 'starter', ['operator'], operatorId) });
+      expect(item.supply.uncounted).toBe(true);
+      expect(item).toMatchObject({ stockRecord: null, nextStep: { main: null, order: null } });
+    });
+
+    it('no order waits: Count first, and buying stays possible without a quantity', async () => {
+      const { tenant, p } = await opening('d6-idle');
+      expect((await panelItem(tenant, p.variantId)).nextStep).toMatchObject({ main: { type: 'opening_count' }, order: { quantity: null } });
+    });
+
+    it.each([['before the count', {}, true], ['once the count was sent to Shopify', { opening_inventory_shopify_synced_at: new Date() }, false]] as const)(
+      '%s, supplier advice and stock alerts follow the same rule', async (_name, settings, unknown) => {
+        const { tenant, p } = await opening('d6-sources', settings);
+        await activate(tenant, 'growth');
+        await shortOrder(tenant, p, 5);
+        const get = async (path: string) => {
+          const res = await request(app).get(`/api/v1/suppliers/${path}`).set('Authorization', `Bearer ${tokenFor(tenant, 'growth')}`);
+          expect([res.status, res.body.error]).toEqual([200, undefined]);
+          return res.body;
+        };
+        const missing = unknown ? null : 5;
+        expect(await get(`sourcing-recommendations/${p.variantId}`)).toMatchObject({
+          open_demand: 5, queue_qty: missing, shortfall: missing, short_now: missing, still_to_source: missing, unplanned: missing, suggested_reorder_qty: null });
+        expect((await get('sourcing-worklist')).items).toEqual([expect.objectContaining({
+          open_demand: 5, short_now: missing, still_to_source: missing, unplanned: missing })]);
+        const [alert] = await withTenant(tenant.shopId, (trx) => evaluateStockProtectionForShop(trx, tenant.shopId, [p.variantId]));
+        expect(alert).toMatchObject({ treatment: unknown ? 'none' : 'reorder_now', suggested_reorder_qty: null });
+      });
+
+    // The forecast plans only items with a stock record, so an uncounted item gets none.
+    it('no quantity and no days left come from uncounted stock: item, list, supplier advice and phone demand', async () => {
+      const { tenant, p } = await opening('d6-forecast');
+      await activate(tenant, 'growth');
+      const token = tokenFor(tenant, 'growth');
+      for (let i = 0; i < 3; i++) {
+        const sold = await seedOrder(tenant.shopId, [{ productId: p.productId, variantId: p.variantId, quantity: 10, fulfilled: 10 }]);
+        await withTenant(tenant.shopId, async (trx) => {
+          await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+          await trx('order_fulfillment_status').where({ lasyncro_order_id: sold })
+            .update({ status: 'fulfilled', fulfilled_at: new Date(Date.now() - 5 * 86_400_000) });
+        });
+      }
+      await shortOrder(tenant, p, 5);
+      const get = async (path: string) => {
+        const res = await request(app).get(`/api/v1/${path}`).set('Authorization', `Bearer ${token}`);
+        expect([res.status, res.body.error]).toEqual([200, undefined]);
+        return res.body;
+      };
+      const item = await panelItem(tenant, p.variantId, { token });
+      expect(item.supply.uncounted).toBe(true);
+      expect(item).not.toHaveProperty('forecast');
+      expect((await stockPage(token)).body.rows[0]).not.toHaveProperty('forecast');
+      expect((await stockPage(token, { view: 'reorder' })).body.rows).toEqual([]);
+
+      expect(await get(`suppliers/sourcing-recommendations/${p.variantId}`))
+        .toMatchObject({ suggested_reorder_qty: null, planning_context: null });
+      expect((await get('suppliers/sourcing-worklist')).items[0]).toMatchObject({ suggested_reorder_qty: null, days_of_stock_remaining: null });
+
+      const demand = await get('modules/demand');
+      expect(demand.variants).toEqual([]);
+      expect(demand.summary).toMatchObject({ critical_reorder_count: 0, stockout_count: 0 });
+    });
+
+    it('a recorded zero is a real zero, and a counted item is not affected by the others', async () => {
+      const { tenant, p } = await opening('d6-zero');
+      const other = await product(tenant);
+      await setStock(tenant.shopId, p.variantId, [{ location: PICK_BIN, available: 0 }]);
+      await shortOrder(tenant, p, 5);
+      const item = await panelItem(tenant, p.variantId);
+      expect(item.supply).toMatchObject({ available: 0, short: 5 });
+      expect(item.supply).not.toHaveProperty('uncounted');
+      expect(item.nextStep.main).toEqual({ type: 'order', quantity: 5 });
+      expect((await panelItem(tenant, other.variantId)).supply.uncounted).toBe(true);
+    });
+
+    it('stays unknown while any bin is open or has no opening task', async () => {
+      const { tenant, p } = await opening('d6-partly');
+      await openingTasks(tenant, { [PICK_BIN]: 'committed' });
+      expect((await panelItem(tenant, p.variantId)).supply.uncounted).toBe(true);
+      await openingTasks(tenant, { [PICK_BIN_2]: 'dispatched' });
+      expect((await panelItem(tenant, p.variantId)).supply.uncounted).toBe(true);
+    });
+
+    it.each([
+      ['every bin is counted', {}, true],
+      ['the count was sent to Shopify', { opening_inventory_shopify_synced_at: new Date() }, false],
+      ['the shop never had an opening count', { bootstrap_model: 'legacy_opening_balance_v1' }, false],
+    ] as const)('once %s, no record means none was found: Order comes first again', async (_name, settings, counted) => {
+      const { tenant, p } = await opening('d6-after', settings);
+      if (counted) await openingTasks(tenant, { [PICK_BIN]: 'committed', [PICK_BIN_2]: 'committed' });
+      await shortOrder(tenant, p, 5);
+      const item = await panelItem(tenant, p.variantId);
+      expect(item.supply).not.toHaveProperty('uncounted');
+      expect(item.stockRecord).toEqual({ type: 'count_in_bin', warning: false });
+      expect(item.nextStep).toMatchObject({ main: { type: 'order', quantity: 5 }, order: null });
+    });
   });
 
   describe('T19: an item with no recorded stock', () => {

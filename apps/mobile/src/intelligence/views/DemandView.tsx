@@ -17,15 +17,16 @@ function DemandView({ data, loading, error, onRetry }: { data: DemandData | null
     <>
       <View style={styles.statusLine}>
         <Text style={styles.statusText}>
-          {data.summary.total_variants_tracked} SKUs monitored
-          {data.summary.critical_reorder_count > 0
-            ? ` · ${data.summary.critical_reorder_count} critical`
-            : data.summary.warning_reorder_count > 0
-            ? ` · ${data.summary.warning_reorder_count} need attention`
-            : ' · all healthy'}
+          {data.summary.total_variants_tracked === 0
+            ? 'No counted stock to monitor yet'
+            : `${data.summary.total_variants_tracked} SKUs monitored${data.summary.critical_reorder_count > 0
+              ? ` · ${data.summary.critical_reorder_count} critical`
+              : data.summary.warning_reorder_count > 0
+              ? ` · ${data.summary.warning_reorder_count} need attention`
+              : ' · all healthy'}`}
         </Text>
       </View>
-      {alertVariants.length === 0 ? (
+      {data.summary.total_variants_tracked === 0 ? null : alertVariants.length === 0 ? (
         <Card style={styles.allClearCard}>
           <Ionicons name="checkmark-circle-outline" size={32} color={colors.success} />
           <Text style={styles.allClearText}>No reorder alerts</Text>

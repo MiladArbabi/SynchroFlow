@@ -19,7 +19,13 @@ jest.mock('hooks/useExchangeRates', () => ({ useExchangeRates: () => ({ rates: {
 jest.mock('components/ModuleTabBar', () => ({ ModuleTabBar: () => null }));
 jest.mock('components/CommercialGate', () => ({ CommercialGate: ({ children }: any) => <>{children}</> }));
 jest.mock('components/ExportDrawer', () => ({ ExportDrawer: () => null }));
-jest.mock('pages/ft2-pages/ProductsCatalogPage', () => ({ __esModule: true, default: () => null }));
+jest.mock('pages/ft2-pages/ProductsCatalogPage', () => ({ __esModule: true,
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListPagination'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListSearchField'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListSort'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/FilterChipGroup'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/InlineNotice'),
+   default: () => null }));
 jest.mock('pages/products/useProductsOperatorSummary', () => ({ useProductsOperatorSummary: () => ({ isSuccess: true, data: {} }) }));
 jest.mock('runtime/commercialContext', () => ({ useCommercialAccess: () => ({ isResolved: true, decide: (id: string) => ({ allowed: id !== 'demand.forecasting' || mockForecast }) }) }));
 

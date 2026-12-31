@@ -119,7 +119,7 @@ release in Order Flow. Backend/platform readiness (`platform / connect-store`,
 The old `Export your first brief` item also remains outside this SETUP contract.
 There are no barcode or picker-invite onboarding milestones.
 
-**Canonical first-entry progression:** Shopify Location → Map warehouse basics
+**Canonical first-entry progression:** Choose Shopify location → Map warehouse
 → Count opening stock. After pre-app Shopify connection and initial sync, choose
 the Shopify Location that this warehouse represents before mapping its physical
 Stock locations. Location mapping comes from canonical
@@ -131,6 +131,8 @@ progression and its completion states, rather than maintain a separate
 hard-coded onboarding progression. The same canonical projection owns Ops
 Console first-entry guidance. Existing location/map/count locks and canonical
 map/count handoff semantics remain intact.
+
+**D4 (2026-12-28, amended 2026-12-31).** Ops Console is the only setup step list. Overview has no setup toolbar. The first-entry rows are Choose Shopify location, Map warehouse and Count opening stock. A saved Shopify Location closes Settings and returns to Overview with Ops Console closed. One coach at a time points at the existing CTA. Under OPS-GUIDANCE-01, map completion still follows `wms.zonesConfigured`. The automatic map-to-count coach is retired, superseding the handoff described above: reaching map readiness raises no spotlight, the merchant may keep editing, and the count action is the intentional step forward. **Done editing** only leaves the editor.
 
 #### Floor settings commitment — 2026-10-04 / #1192
 
@@ -157,7 +159,7 @@ root state remains authoritative.
 is not a Stock location and does not satisfy **Map warehouse basics**. The
 map→count milestone remains:
 
-**One valid active Pick/Storage Stock location → Map warehouse basics complete
+**One valid active Pick/Storage Stock location → saved mapping readiness
 → Count opening stock available.**
 
 This commitment does not change the #1207 mandatory-only SETUP contract or the

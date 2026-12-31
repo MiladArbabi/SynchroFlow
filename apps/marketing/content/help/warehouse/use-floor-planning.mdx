@@ -1,6 +1,6 @@
 ---
 title: "Use Floor Planning"
-description: "Use Floor Planning to view warehouse layout, occupancy, setup, and barcode readiness."
+description: "Use Floor Planning to view warehouse layout, occupancy, setup, and location labels."
 category: "Warehouse"
 audience:
   - "Owner"
@@ -16,9 +16,9 @@ searchAliases:
   - "warehouse map"
   - "map tab"
   - "setup tab"
-  - "barcodes tab"
+  - "locations and labels"
 order: 4
-lastReviewed: "2026-12-26"
+lastReviewed: "2026-12-31"
 relatedArticles:
   - "/help/warehouse/understand-warehouse-locations"
   - "/help/warehouse/create-and-manage-locations"
@@ -30,35 +30,28 @@ relatedArticles:
 
 Floor Planning is where owners and admins review the warehouse layout, manage locations, and check whether locations and products have labels ready for warehouse work.
 
-The page has three main tabs: **Map**, **Setup**, and **Barcodes**.
+## Open the map
 
-## Use the Map tab
+On **Overview**, select a location to see its stock. Use **Filter** to find zones, show or hide layers, or focus on low stock or empty bins. **Clear filters** restores the map. Select **Edit floor map** to change the layout or **Locations & labels** to manage labels.
 
-Use **Map** to inspect the warehouse floor and see where stock is recorded.
+If your menu has **Floor Planning**, open **Map** there. Use the stock views and zone filters to narrow the list. Select **Edit layout** to change the floor.
 
-The map can show:
-
-- how many bins exist;
-- how many bins currently contain stock;
-- four views: **Stock levels**, **Low stock**, **Empty bins** and **Layout**;
-- zone filters such as pick, pack, receiving, shipping, returns, Problem Bin, quarantine, materials, and storage;
-- optional floor/grid and bin layers.
-
-Selecting a bin opens more detail for that bin when bin data is available. Selecting an aisle shows the recorded stock of the locations inside it. A location without a stock record is shown as unknown, not as empty.
+Select a bin or a shelf to see the products and quantities recorded there. On a phone, the details open over the map. Close them to return to the controls.
 
 ### Move around the map
 
-The map opens with the whole floor in view. Use **+** and **−** to zoom, and drag to move the map when you are closer in. Zooming out ends at the whole floor. **Reset** brings you back to it in one step.
+The map opens with the whole floor in view. Use **+** and **−** to zoom. With a mouse, drag to move the map when you are closer in. Zooming out ends at the whole floor. **Reset** brings you back to it in one step.
 
 ### Read the shapes on the map
 
 The map draws each location by its purpose: racks and bins as shelves, packing and returns areas as tables, Materials as a shelving unit with packing supplies, receiving and shipping areas as docks with an arrow for the direction of goods, quarantine areas as cages, and problem bins as wheeled containers.
 
-- **An open picking bin means that stock is recorded.** It is always one bin, whatever the quantity. It does not show how full a location is or which containers you use. Select the location to see the products and numbers.
-- **No picking bin means empty.** The recorded stock is zero.
-- **Thin lines on a shelf mean that it is not confirmed.** The location has no stock record, or its recorded stock is below zero. Unknown is not empty.
-- **Stock recorded on a rack, without a shelf,** is shown as one bin low in the rack. You see this for every rack whose shelves are not tracked. It does not mean that the stock is on that shelf. If shelves are tracked, a small sign with a bin on the front of the rack shows this stock instead.
-- **Location names appear when you need them.** Point at a location, move to it with the keyboard, select it, or search for a product in it. To see names all the time, turn on **Show labels** in the corner of the map. Your browser remembers the choice for this map and the map on **Overview**.
+- **A carton or picking bin** marks recorded stock. One symbol can represent any quantity. Select the location to see what is recorded.
+- **A bare shelf** can indicate zero stock. Check the quantity before treating a location as empty. A hidden layer can also hide the symbol.
+- **Thin lines** indicate an unconfirmed shelf. Check the details for an incomplete count, a missing record or a discrepancy.
+- **Stock recorded on a rack** may belong to the rack itself. If you track shelves, check the rack and the individual shelves separately.
+
+- **Location names appear when you need them.** Point at a location, move to it with the keyboard, select it, or search for a product in it. To see names all the time, turn on **Show labels** in **Filter** or on the map toolbar. Your browser remembers the choice for this map and the map on **Overview**.
 - **Packing, receiving and other stations** look the same when they are empty and when their stock is unknown. Select the station to see which it is.
 - **Selecting a location behind others fades what hides it.** The faded locations return when you clear the selection.
 - **Tracked shelves can be selected separately.** A tracked shelf has its own location code. Point at the rack or select it, then choose a shelf from the list beside it. The map numbers shelves from the bottom: L1, L2 and so on. The selected shelf gets a dark edge, and its name appears above the rack.
@@ -66,38 +59,37 @@ The map draws each location by its purpose: racks and bins as shelves, packing a
 
 ### Read the work colors and the legend
 
-A color shows that something needs to be done at a location. Work for a whole rack or bin is a colored border on the floor around it. Work for a level with its own code colors only that shelf, and work at a station colors its surface. When new work needs someone, its color pulses briefly and then stays still. If your device is set to reduce motion, it does not pulse. The legend in the corner of the map lists only the colors and stock symbols that are on the map now. Select **Legend** to hide or show it; your browser remembers the choice.
+A color shows that something needs to be done at a location. Work for a whole rack or bin is a colored border on the floor around it. Work for a level with its own code colors only that shelf, and work at a station colors its surface. When new work needs someone, its color pulses briefly and then stays still. If your device is set to reduce motion, it does not pulse. The legend explains the colors and symbols in view. On Overview, select a layer in the legend to show or hide it. In Floor Planning, use **Legend** to show or hide the key.
 
 - **Action required** (amber): a count at this location is due or needs a review.
 - **In progress** (light blue): someone is counting this location.
 - **Needs attention** (strong red with a thick edge): the location has an open problem or a stock discrepancy, which means that its recorded stock is below zero.
 
-The legend also explains stock:
+Check the location details to tell these states apart.
 
-- **Stock recorded**: a picking bin stands on the shelf.
-- **Confirmed empty**: the shelf is bare.
-- **Stock unconfirmed**: the shelf is hatched, because there is no complete stock record.
-- **Stock discrepancy**: the recorded stock is below zero.
+- **Not counted** means the opening count still lists the location as uncounted.
+- **No stock record** means there is no recorded quantity. It does not prove that the location is empty.
+- **0 units** means a recorded zero.
+- **Stock discrepancy** means a recorded quantity below zero. Hiding **Stock recorded** leaves this warning visible.
+- **Unavailable** means the figures could not be read. **Last loaded** marks an earlier result.
+
+If your map says **Stock unconfirmed** or **Unknown**, check the location before relying on its quantity. **Confirmed empty** means a recorded zero.
 
 With **Show labels** on, a name appears where there is free space for it. If a location has no name on the map, point at it or select it to see the name.
 
 A location without a color has no known work. If your account cannot open counts, count colors are not shown.
 
-Select a colored location to see the work in the side panel and open it from there. The **Layout** view shows the building only, without stock, colors or legend.
+Select a colored location to see the work in the side panel and open it from there. If your map has a **Layout** view, it shows the building without stock or work colors.
 
-## Use the Setup tab
+## Manage locations
 
-Use **Setup** to manage the locations that make up the warehouse.
+Open **Locations & labels** to find or change a location. Choose **Add location** to open the editor. If you see a **Setup** tab instead, use **Add zone** there.
 
-In list view, you can review locations and filter by type.
-
-Select **Add zone** to create a new warehouse location. You enter a location code, choose the type, optionally assign a parent, and select **Create**.
-
-For the complete location workflow, use **Create and manage warehouse locations**.
+For the complete workflow, see [Create and manage warehouse locations](/help/warehouse/create-and-manage-locations).
 
 ## Edit the layout
 
-Select **Edit layout** to open the floor plan editor. It uses the whole window: the top bar and the side menu return when you select **Done editing**. A location that you selected on the map is still selected in the editor, and the other way round.
+Select **Edit floor map** on Overview or **Edit layout** in Floor Planning. It uses the whole window: the top bar and the side menu return when you select **Done editing**. A location that you selected on the map is still selected in the editor, and the other way round.
 
 - **Add components** from the list on the left. Point at a component, or move to it with the keyboard, to see what it is for, whether setup needs it, and a Help link. Collapse the list to icons when you need more room.
 - **Select a location** to see its details in a panel over the plan. Collapse the panel to see what is behind it. Selecting a location never moves or zooms the plan.
@@ -152,24 +144,21 @@ To copy a location, select it and choose **Multiply**. To copy several together,
 
 If a spatial change is not accepted for another reason, ask an owner or admin to confirm the shop's current plan and access.
 
-## Use the Barcodes tab
+## Use Locations & labels
 
-Use **Barcodes** to review location labels and product barcode readiness.
+When available, **Locations & labels** lists every location under the one it is inside, with its full address. It shows whether each one is active, placed on the floor, and has a label that is up to date.
 
-The tab separates:
+Use it to find a location, activate, deactivate or remove it, change what it is inside, and print labels. Inactive locations are not on the map, so this is where you find them again.
 
-- **Location codes** for bin, shelf, and zone labels;
-- **Product Barcodes** for supplier barcodes and LaSyncro product labels.
-
-Location labels identify warehouse places. Product labels identify product variants.
-
-For product label details, use **Understand product barcodes** and **Print product labels**.
+For the steps, use **Print location labels**. Product labels identify product variants and are printed separately: use **Print product labels**.
 
 ## Who can use Floor Planning
 
 Floor Planning is included in every plan. That covers drawing the floor, precision tools, the map, managing locations, labels, and stock per bin.
 
-**Growth** and **Scale** also show current work on the map, and recent picks and reorder timing for a selected bin.
+If Overview shows the warehouse map, use it to search for products and inspect recorded stock. If it shows a plan offer instead, use **Floor Planning**.
+
+**Growth** and **Scale** also show live work on the Overview map. Select a location for its available details.
 
 **Core** and higher add Multiply, moving or deleting several locations at once, and bin movement history. On **Basic**, you edit one location at a time. Changing plan never deletes your map or locations.
 

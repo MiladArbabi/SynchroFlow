@@ -19,7 +19,7 @@ searchAliases:
   - "unclaimed returns"
   - "return metrics"
 order: 2
-lastReviewed: "2026-08-18"
+lastReviewed: "2026-12-31"
 relatedArticles:
   - "/help/returns/process-returns-in-warehouse"
   - "/help/returns/use-supplier-ratings-for-returns"
@@ -43,9 +43,9 @@ The page can show:
 - **Needs attention**
 - **Returns Pulse**
 - **By Product — ranked by revenue leakage**
-- **By Supplier — return rate per batch** when Supplier Ratings data is available for your plan.
+- **By Supplier — return rate per batch** when supplier return data is available for your plan.
 
-If there are no refunds yet, LaSyncro shows that no returns have been recorded.
+For supplier returns, check **Purchasing → Suppliers → Performance** or **Returns → Supplier Ratings** if that view is available. A receipt can be recorded before a refund.
 
 ## Review Needs attention
 
@@ -90,13 +90,16 @@ Rows can show:
 
 - product;
 - refunds;
-- units;
+- returned units;
+- refunded units;
 - revenue lost;
 - margin lost;
-- return rate;
-- restock rate.
+- refund rate;
+- restock rate, once something was returned.
 
-High return rate can point to a product, sizing, description, quality, or fulfillment issue that deserves review.
+When the table shows **Returned** and **Refunded** separately, **Returned** counts units the returns desk checked in from a customer. A refund alone, or a parcel that could not be delivered, is not counted. **Refunded** counts units you gave money back for, whether or not they came back. **Refund rate** is refunds compared with orders that contain the product.
+
+A high refund rate can point to a product, sizing, description, quality, or fulfillment issue that deserves review.
 
 ## Change Returns Aging settings
 

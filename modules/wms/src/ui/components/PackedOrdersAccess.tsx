@@ -32,6 +32,8 @@ export interface PackedOrderSummary {
   packed_at?: string | null;
   /** S5.4: 'partially_shipped' = some packages already handed to the carrier. */
   dispatch_status?: 'packed' | 'partially_shipped';
+  /** Commercially cancelled. A warning only: a departure that happened is still recorded. */
+  order_cancelled?: boolean;
   /** S5.4: closed packages with their departure (null = still here). */
   parcels?: Array<{ parcel_id: string; sequence: number; departed_at: string | null; departure_source?: 'carrier' | 'operator' | null }>;
 }
@@ -531,12 +533,17 @@ export default function PackedOrdersAccess({
             const items = shown.filter((o) => waiting(o).length > 0)
               .map((o) => ({ lasyncro_order_id: o.lasyncro_order_id, parcel_ids: waiting(o).map((p) => p.parcel_id) }));
             const count = items.reduce((n, i) => n + i.parcel_ids.length, 0);
+            const cancelled = shown.filter((o) => o.order_cancelled && waiting(o).length > 0)
+              .map((o) => orderReference(o.external_order_name, o.external_order_id, o.lasyncro_order_id));
             return (
               <Box data-testid="bulk-handover" sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}>
                 {!bulkConfirm
                   ? <Button size="small" variant="outlined" onClick={() => setBulkConfirm(true)}>{`Carrier collected: hand over ${count} ${count === 1 ? 'package' : 'packages'}`}</Button>
                   : <>
                       <Typography sx={{ fontSize: 12, flex: 1 }}>{`Confirm the carrier collected ${count} ${count === 1 ? 'package' : 'packages'} from ${items.length} ${items.length === 1 ? 'order' : 'orders'} shown?`}</Typography>
+                      {cancelled.length > 0 && (
+                        <Alert severity="warning" sx={{ width: '100%' }}>{`Cancelled: ${cancelled.join(', ')}. Confirm only if the carrier really collected it.`}</Alert>
+                      )}
                       <Button size="small" variant="contained" onClick={() => void handover(items)}>Confirm handover</Button>
                       <Button size="small" onClick={() => setBulkConfirm(false)}>Cancel</Button>
                     </>}
@@ -564,6 +571,9 @@ export default function PackedOrdersAccess({
                           onClick={() => void readLabel(o.lasyncro_order_id)}>Shipping label</Button>
                       )}
                     </Box>
+                    {o.order_cancelled && (
+                      <Alert severity="warning">Order cancelled. Record a handover only if the package really left.</Alert>
+                    )}
                     {renderLabel(o.lasyncro_order_id, label)}
                     {renderHandover(o, label)}
                     {state && <Typography role="status" sx={{ fontSize: 12, color: state === 'failed' ? 'var(--critical-ink)' : 'var(--ink-3)' }}>{ROW_TEXT[state]}</Typography>}

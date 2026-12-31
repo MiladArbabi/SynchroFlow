@@ -6,7 +6,7 @@
 import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react';
 import { Box } from '@mui/material';
 
-export type ActionButtonProps = Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'aria-label' | 'aria-haspopup' | 'id'> & {
+export type ActionButtonProps = Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'aria-label' | 'aria-haspopup' | 'aria-expanded' | 'id'> & {
   tone: 'primary' | 'secondary' | 'destructive';
   /** 'adaptive' is 36px with a mouse on a wide screen, 44px otherwise. */
   size?: 'md' | 'lg' | 'adaptive';

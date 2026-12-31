@@ -44,7 +44,7 @@ function view(shop=1,role='owner',path='/settings/connections?connection=shopify
   const result=render(tree(shop,role));
   return {...result,change:(s:number,r:string)=>result.rerender(tree(s,r))};
 }
-async function start() { fireEvent.click((await screen.findAllByRole('button',{name:'Download for review'}))[0]); await waitFor(()=>expect(signal).toBeDefined()); }
+async function start() { fireEvent.click((await screen.findAllByRole('button',{name:'Download data'}))[0]); await waitFor(()=>expect(signal).toBeDefined()); }
 async function resolve() {await act(async()=>resolveDownload({data:new Blob(['{"complete":false}'])}));}
 
 test('unmount aborts and invalidates a delayed response',async()=>{const v=view();await start();v.unmount();expect(signal.aborted).toBe(true);await resolve();expect(createUrl).not.toHaveBeenCalled();expect(click).not.toHaveBeenCalled();});
@@ -70,9 +70,10 @@ test('privacy list failure presents retry guidance',async()=>{
 
 test('merchant-facing privacy copy is concise and truthful', async () => {
   view();
-  await screen.findAllByRole('button', { name: 'Download for review' });
-  expect(screen.getAllByText('Ready for review')).toHaveLength(2);
-  expect(screen.getAllByText(/^Review copy only\. Contact support before sharing\./)).toHaveLength(2);
+  await screen.findAllByRole('button', { name: 'Download data' });
+  expect(screen.getAllByText('Ready to download')).toHaveLength(2);
+  expect(screen.getAllByText('Download the data, then confirm you received it.')).toHaveLength(2);
+  expect(screen.queryByRole('button', { name: 'Confirm receipt' })).not.toBeInTheDocument();
   expect(screen.queryByText(ids[0])).not.toBeInTheDocument();
   expect(screen.queryByText(ids[1])).not.toBeInTheDocument();
   expect(screen.queryByText('customers/data_request')).not.toBeInTheDocument();
@@ -95,62 +96,39 @@ test('deep-linked download failure displays actionable feedback', async () => {
   expect(await screen.findByText('Could not download. Please try again.')).toBeInTheDocument();
 });
 
-
-async function startExpiredRetry() {
+const sha = 'c'.repeat(64);
+const listing = (requests: unknown[]) => {
   const original = mockGet.getMockImplementation()!;
-  mockGet.mockImplementation((url: string, config: unknown) =>
-    url.endsWith('/privacy-requests')
-      ? Promise.resolve({ data: { requests: rows.map(row => ({
-          ...row, review_available_until: '2020-01-01T00:00:00Z'
-        })) } })
-      : original(url, config)
-  );
+  mockGet.mockImplementation((url: string, config: unknown) => url.endsWith('/privacy-requests')
+    ? Promise.resolve({ data: { requests } }) : original(url, config));
+};
 
-  let rejectRetry!: (reason: unknown) => void;
-  let resolveRetry!: (value: unknown) => void;
-  mockPost.mockImplementation(() => new Promise((resolve, reject) => {
-    resolveRetry = resolve;
-    rejectRetry = reject;
-  }));
-
-  const v = view();
-  fireEvent.click((await screen.findAllByRole('button', { name: 'Request help' }))[0]);
-  await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
-  return { v, rejectRetry, resolveRetry };
-}
-
-test('uninterrupted retry failure displays actionable feedback', async () => {
-  const { rejectRetry } = await startExpiredRetry();
-  await act(async () => rejectRetry(new Error('unavailable')));
-  expect(await screen.findByText('Could not confirm your request. Check its status.')).toBeInTheDocument();
+test('a downloaded request asks for receipt of that file and moves to history when complete', async () => {
+  const downloaded = { ...rows[0], review_downloaded_at: '2026-01-02T00:00:00Z', export_sha256: sha, receipt_confirmed_at: null };
+  listing([downloaded]);
+  mockPost.mockImplementation(() => { listing([{ ...downloaded, status: 'COMPLETED', receipt_confirmed_at: '2026-01-02T00:00:00Z' }]);
+    return Promise.resolve({ data: { status: 'COMPLETED' } }); });
+  view();
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm receipt' }));
+  await waitFor(() => expect(mockPost).toHaveBeenCalledWith(
+    `/api/v1/settings/shop/privacy-requests/${ids[0]}/confirm-receipt`, { exportSha256: sha }));
+  expect(await screen.findByText('History')).toBeInTheDocument();
+  expect(screen.getByText('Completed')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Confirm receipt' })).not.toBeInTheDocument();
 });
 
-test('invalidated retry cannot publish stale feedback after role changes', async () => {
-  const { v, rejectRetry } = await startExpiredRetry();
-  v.change(1, 'admin');
-  v.change(1, 'owner');
-  await act(async () => rejectRetry(new Error('late')));
-  expect(screen.queryByText('Could not confirm your request. Check its status.')).not.toBeInTheDocument();
+test('a changed export asks for a new download', async () => {
+  listing([{ ...rows[0], review_downloaded_at: '2026-01-02T00:00:00Z', export_sha256: sha, receipt_confirmed_at: null }]);
+  mockPost.mockRejectedValue({ response: { status: 409, data: { error: 'EXPORT_CHANGED' } } });
+  view();
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm receipt' }));
+  expect(await screen.findByText('The data has changed. Download it again.')).toBeInTheDocument();
 });
 
-
-function privacyListCalls() {
-  return mockGet.mock.calls.filter(([url]) =>
-    String(url).endsWith('/privacy-requests')
-  ).length;
-}
-
-test('uninterrupted retry success refreshes request status', async () => {
-  const { resolveRetry } = await startExpiredRetry();
-  const before = privacyListCalls();
-  await act(async () => resolveRetry({ data: {} }));
-  await waitFor(() => expect(privacyListCalls()).toBe(before + 1));
-});
-
-test('invalidated retry success cannot trigger a stale refetch', async () => {
-  const { resolveRetry } = await startExpiredRetry();
-  act(() => { advanceSessionGeneration(); });
-  const before = privacyListCalls();
-  await act(async () => resolveRetry({ data: {} }));
-  expect(privacyListCalls()).toBe(before);
+test('a confirmed exception stays with support without another merchant step', async () => {
+  listing([{ ...rows[0], status: 'ESCALATED', error_code: 'EXTERNAL_ERASURE_OUTSTANDING', review_downloaded_at: '2026-01-02T00:00:00Z',
+    export_sha256: sha, receipt_confirmed_at: '2026-01-02T00:00:00Z' }]);
+  view();
+  expect(await screen.findByText('With LaSyncro support')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Confirm receipt' })).not.toBeInTheDocument();
 });

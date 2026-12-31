@@ -11,7 +11,7 @@ import {
 export interface PhysicalPresenceAdapter {
   scope: string;
   session: string;
-  verifyBin(scan: string): Promise<{ location_code: string }>;
+  verifyBin(scan: string): Promise<{ location_code: string; barcode?: string | null }>;
   inspectUnit(unit: string): Promise<{
     previous: string | null;
     active: { registration: string; location: string } | null;
@@ -97,7 +97,9 @@ export default function ProblemBinPresenceFlow({ adapter, onExit, disabled }: {
         await send(pending);
       } else if (mode === 'register' && !bin) {
         const verified = await adapter.verifyBin(scan);
-        setBin({ scan, code: verified.location_code });
+        // The record keeps the scanned code or override; a full address is recorded by its code.
+        const direct = verified.barcode === undefined || scan === verified.location_code || scan === verified.barcode;
+        setBin({ scan: direct ? scan : verified.location_code, code: verified.location_code });
         setValue('');
       } else {
         const proof = await adapter.inspectUnit(scan);

@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { axiosInstance } from 'api/axiosConfig';
 import { shouldRetryAnalyticsQuery } from './analyticsAvailability';
 
+import type { CarrierCutoff } from './analyticsV1Model';
+
 // ─── ZONE 1 — LIVE CAPACITY ───────────────────────────────────
 export type LiveCapacity = {
   pipeline: {
@@ -12,7 +14,8 @@ export type LiveCapacity = {
     ship_ready: number;
     shipped: number;
   };
-  operators_on_shift: number;
+  /** This and the figures of today are null when the shop's timezone cannot be read. */
+  operators_on_shift: number | null;
   active_operators: number;
   cpt_local: string | null;
   hours_to_cpt: number | null;
@@ -20,9 +23,11 @@ export type LiveCapacity = {
   required_uph: number | null;
   standard_uph: number | null;
   on_track: 'green' | 'amber' | 'red' | null;
-  shipped_today: number;
-  shipped_via_wms: number;
-  shipped_via_legacy: number;
+  shipped_today: number | null;
+  shipped_via_wms: number | null;
+  shipped_via_legacy: number | null;
+  awaiting_handover?: number;
+  carrier_cutoff?: CarrierCutoff;
   unfulfilled_orders: number;
 };
 

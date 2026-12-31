@@ -2,7 +2,6 @@
 
 import React from 'react';
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 
 import { renderWithProviders } from 'test-utils';
 import ProductsFT2Page from 'pages/ft2-pages/ProductsFT2Page';
@@ -28,6 +27,6 @@ const mockSummary = jest.fn();
 
 it('Stock totals send the semantic preset without synthesizing dates', async () => {
   renderWithProviders(<ProductsFT2Page />, { routerProps: { initialEntries: ['/'] } });
-  await userEvent.click(await screen.findByRole('button', { name: 'Totals' }));
+  expect(await screen.findByRole('heading', { name: 'Inventory state' })).toBeVisible();
   expect(mockSummary).toHaveBeenCalledWith({ preset: 'past_30_days', from: null, to: null });
 });

@@ -55,6 +55,7 @@ jest.mock('@lasyncro/floor-planning', () => {
 }, { virtual: true });
 
 jest.mock('@lasyncro/shared/ui', () => ({
+  MetricGrid: jest.requireActual('../../../../modules/shared/src/ui/MetricGrid').MetricGrid,
   ModuleErrorBoundary: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   ModuleLoadingSkeleton: () => <div>Loading floor planning</div>,
   WarehouseGrid: () => <div data-testid="warehouse-grid" />,
@@ -112,8 +113,8 @@ jest.mock('pages/floor-planning/useBinStats', () => ({ useBinStats: () => ({ dat
 jest.mock('pages/floor-planning/useZoneManagement', () => {
   const mutation = () => ({ mutateAsync: jest.fn() });
   return {
-    useCreateZone: mutation, useDeleteZone: mutation, useDeleteZones: mutation,
-    useDuplicateZones: mutation, useUpdateZone: mutation, useUpdateZonePositions: mutation,
+    useCreateZone: mutation, useDeleteZone: mutation, useDeleteZones: mutation, useSetZonesActive: mutation,
+    useDuplicateZones: mutation, useUpdateZone: mutation, useUpdateZonePositions: mutation, useUpdateLayoutGroup: mutation,
     useUpdateProductBarcode: mutation, usePrintBarcode: mutation,
     useBatchPrintBarcodes: mutation, usePrintProductBarcode: mutation,
     useBatchPrintProductBarcodes: mutation,
@@ -223,8 +224,8 @@ describe('Floor Planning — canonical spatial workspace (RED contract)', () => 
 it('passes canonical signed occupancy from the page query into the location Inspector', () => {
   renderPage();
   fireEvent.click(screen.getByRole('button', { name: 'Select stock location' }));
-  expect(screen.getByText('-2 units')).toBeVisible();
-  expect(screen.getByText('Negative inventory is recorded here.')).toBeVisible();
+  expect(screen.getAllByText('-2 units')[0]).toBeVisible();
+  expect(screen.getByText('Stock discrepancy', { selector: '[role="status"]' })).toBeVisible();
 });
 
 it('S1 renders nested positions through the actual Floor Planning page and preserves location labels and inspection', () => {
@@ -233,9 +234,9 @@ it('S1 renders nested positions through the actual Floor Planning page and prese
   expect(document.querySelector('[data-location-code="NESTED-POSITIONED"]')).not.toBeInTheDocument();
   expect(document.querySelector('[data-location-code="INDEPENDENT"]')!).toBeInTheDocument();
   expect(screen.getByText('1 location not placed on the floor')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Labels for 5 locations' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Locations & labels' })).toBeVisible();
   fireEvent.click(document.querySelector('[data-location-code="STOCK-RED-01"]')!);
-  expect(screen.getByText('-2 units')).toBeVisible();
+  expect(screen.getAllByText('-2 units recorded')[0]).toBeVisible();
   expect(screen.getByRole('button', { name: /^Edit layout$/i })).toBeVisible();
 });
 
@@ -248,7 +249,7 @@ it('S4 exposes a cached occupancy refresh failure while preserving selection and
   // UX-C09 (ratified): one plain-language notice with one Refresh action.
   expect(screen.getByText('Stock levels may be out of date.')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Select stock location' }));
-  expect(screen.getByText('-2 units')).toBeVisible();
+  expect(screen.getAllByText('-2 units')[0]).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(mockS4OccupancyRetry).toHaveBeenCalledTimes(1);
   expect(mockS4GridRetry).not.toHaveBeenCalled();
