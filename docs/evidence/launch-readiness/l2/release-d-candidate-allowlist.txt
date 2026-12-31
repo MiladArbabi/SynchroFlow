@@ -226,6 +226,7 @@ docs/evidence/launch-readiness/l2/release-d-ci-r1/fingerprints.sha256
 docs/evidence/launch-readiness/l2/release-d-ci-r2/fingerprints.sha256
 docs/evidence/launch-readiness/l2/release-d-ci-r3/fingerprints.sha256
 docs/evidence/launch-readiness/l2/release-d-ci-r4/fingerprints.sha256
+docs/evidence/launch-readiness/l2/release-d-ci-r5/fingerprints.sha256
 docs/evidence/launch-readiness/l2/release-d-consolidated-review.md
 docs/evidence/launch-readiness/l2/release-d-d2-d6-review-package.md
 docs/evidence/launch-readiness/l2/release-d-d3-audit.md
@@ -575,3 +576,4 @@ tests/unit/ui/wms/WmsOperationsPage.workspace-opsux01.test.tsx
 tests/unit/ui/wms/pack-handover-s5.test.tsx
 tests/unit/ui/wms/stow-list-cache.p5b-c1.test.tsx
 tests/unit/ui/wms/unit-label-entry-l2.test.tsx
+tests/integration/wms/shipped-order-commercial-enforcement.test.ts

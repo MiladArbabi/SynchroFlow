@@ -203,7 +203,7 @@ e62a6dc065967ddb02b8439d1805bc1ed36138629ce829832bbcb4acc94208e0  docs/blueprint
 ee2a9d6c34d792ab18a12167ef10e0f27f36d7d41ccd85fe16aa9534111300b8  docs/blueprints/shopify_privacy_decision_contract.md
 5ec99c4ab0882b795be63e9b2141b27f95d8ad393223d305664ff43ed99d13ae  docs/color-pallet/index.md
 9a895ff7708950e50b223967ea2ae1d4e3fd9e6b71d3f2fa0f24e0214830520e  docs/evidence/launch-readiness/l2/local-development-runtime.md
-6bd1b4aeae55bc6f03b9871530ae821e1c3bf0ea752fe846936a1feb86d29c27  docs/evidence/launch-readiness/l2/milestone-ledger.md
+cc8475f476f113161d6674748df57a3e1ac08da9ccc07f22be6913c204d759d7  docs/evidence/launch-readiness/l2/milestone-ledger.md
 e1b5865fd3097e170bf49c60f80e91f027b7cf2d9cbb9032cf4ddaeeff61ba19  docs/evidence/launch-readiness/l2/release-d-acceptance/fingerprints.sha256
 40ed1e3bb9a998357eae191ed935631fbe05fdd0fd3f32b53f5e53536723dd07  docs/evidence/launch-readiness/l2/release-d-acceptance/map05-chips.sha256
 87b828f472db61a3b357439a30d773effc61fa245a646451130f794d80425b15  docs/evidence/launch-readiness/l2/release-d-acceptance/map05-final-closure.sha256
@@ -211,7 +211,7 @@ e1b5865fd3097e170bf49c60f80e91f027b7cf2d9cbb9032cf4ddaeeff61ba19  docs/evidence/
 dc1cc32a91b8c637d5aad9cc6d0a78533650a2a71388b04baec753775df7ef59  docs/evidence/launch-readiness/l2/release-d-acceptance/ux-compliance-02-candidate.sha256
 f09913927054eb262f0bd526802ae4e27a7126113a007d33e1ea578e77538399  docs/evidence/launch-readiness/l2/release-d-acceptance/ux-compliance-02-corrections-browser.md
 0ba59243974e133d7c3f51e4c54643d10fa003bbb057e7fc8c0d3b26e9ff571e  docs/evidence/launch-readiness/l2/release-d-cancel-warning/README.md
-e8cd2bc80353abac681e37aa75050db68e95533189a3efcd65087122c6180ccd  docs/evidence/launch-readiness/l2/release-d-candidate-allowlist.txt
+8f1d19cc52057c4a32d447868ed20a4499b105596ee66677a15c4119e7d30293  docs/evidence/launch-readiness/l2/release-d-candidate-allowlist.txt
 796ff6fc3ecb84baf06052ec6ff0064705fd637669a35ff341a3bfd7a74af368  docs/evidence/launch-readiness/l2/release-d-canonical-address-s1/README.md
 17ed7004221e42d3a511e8dd4330cd9bde664bdfd237f46c21748e77c9068698  docs/evidence/launch-readiness/l2/release-d-canonical-address-s1/fingerprints.sha256
 378830a275ede813d424bbd02487bd2f8494d3358e35225b31db51361d59771c  docs/evidence/launch-readiness/l2/release-d-canonical-address-s2/README.md
@@ -224,6 +224,7 @@ e8cd2bc80353abac681e37aa75050db68e95533189a3efcd65087122c6180ccd  docs/evidence/
 8446063e94ba04f498e96f710f24a768619da596e65881cfb6e97f72be9fa4b4  docs/evidence/launch-readiness/l2/release-d-ci-r2/fingerprints.sha256
 0025edb58ed27706ebef594a9e3bb8e3e25ae5e2c7895d5636ec0db9e2e44fe8  docs/evidence/launch-readiness/l2/release-d-ci-r3/fingerprints.sha256
 e330adbd2c03a89b671e140f66f8eed1508725c8649d2b3e4455333ace2d23a7  docs/evidence/launch-readiness/l2/release-d-ci-r4/fingerprints.sha256
+e9f45e9a8b9496f19b2760cf15f42e02c0c3e40d0778c621771c10054b35acb7  docs/evidence/launch-readiness/l2/release-d-ci-r5/fingerprints.sha256
 b4b177fdf6d2b230d965150281c30568f7c19057f0ca0427411865274ed70102  docs/evidence/launch-readiness/l2/release-d-consolidated-review.md
 879361918754d07cc117a9b54c243c81b25e9c798c7e720da73882cd8fda2a39  docs/evidence/launch-readiness/l2/release-d-d2-d6-review-package.md
 bb69c7220e171079320aea527154c07811745d618a093825682e0d463dc1e0a5  docs/evidence/launch-readiness/l2/release-d-d3-audit.md
@@ -573,3 +574,4 @@ f907de686bc11b34feb4d44eb22dad9fea35f3574c8a90e148feda5ec584adbf  tests/unit/ui/
 ebb593220187dd8be391ac2d71adc38409f4331f2cf5f3ff010c50607f19ad23  tests/unit/ui/wms/pack-handover-s5.test.tsx
 03823f156d10b604bb51750c90e644b9551e66857b23c14efc2134f3d56fa3f8  tests/unit/ui/wms/stow-list-cache.p5b-c1.test.tsx
 6871d40c6488838d7f76a1cdf6659a4dc4f3b19ceafa1f646d2bda7d546f3a96  tests/unit/ui/wms/unit-label-entry-l2.test.tsx
+cc93d4466b010cc2eeab70e1c907b028b789808ae4315e228b589e36f7374f7e  tests/integration/wms/shipped-order-commercial-enforcement.test.ts

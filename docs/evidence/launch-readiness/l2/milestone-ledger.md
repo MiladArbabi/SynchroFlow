@@ -12003,3 +12003,16 @@ test files changed; no product source, migration, workflow or configuration. Evi
   Database configuration validation is unchanged.
 - **Checks.** Suite 035 RED 31/33, GREEN 33/33. The two contract files RED (both fail to load), GREEN 28/28, on
   Node 20.20.0 Linux with no `.env` or `PG*`. Not run: other suites, TypeScript, hosted CI.
+
+## Release D: CI correction CI-R5, PR #1404 (2026-12-31)
+
+`SAME_SESSION_VERIFY`. CI-R4 above was approved, committed and pushed as `3bca0fb7c`. On that SHA `validate-modules`
+and suite 035 passed; run 53043956167 failed one case in `shipped-order-commercial-enforcement` (job 164250182781).
+
+- **Cause.** STALE_CONTRACT (TEST-05). The case expected the billing push destination in `data.route`. D4-A
+  (certified 2026-12-28) moved every direct push destination to `url`, which the service worker opens. Nothing reads
+  `data.route`. One test assertion changed; no product code.
+- **Why it surfaced late.** The "SMB merchant stress" step stops at its first failing command, so its billing group
+  had not run on a Release D SHA while the earlier group failed, and its last group still had not run.
+- **Checks.** Both remaining groups on disposable PostgreSQL: billing 10/10 suites, 107/107; timezone and supplier
+  5/5 suites, 85/85. CI's own result for this correction is pending.

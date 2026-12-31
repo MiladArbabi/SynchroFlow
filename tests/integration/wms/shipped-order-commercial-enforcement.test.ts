@@ -481,8 +481,9 @@ describe('Shipped-order commercial enforcement (MON-REM-01B-2)', () => {
           broadcastToRole: 'owner',
           payload: expect.objectContaining({
             title: 'Processed-order usage reached 75%',
+            // D4-A: the service worker opens `url`; a destination inside `data` is never read.
+            url: '/settings/billing',
             data: expect.objectContaining({
-              route: '/settings/billing',
               alert_type: 'billing_usage_threshold',
             }),
           }),
