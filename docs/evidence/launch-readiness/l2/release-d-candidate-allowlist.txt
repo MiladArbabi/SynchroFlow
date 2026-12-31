@@ -225,6 +225,7 @@ docs/evidence/launch-readiness/l2/release-d-canonical-address-s4/fingerprints.sh
 docs/evidence/launch-readiness/l2/release-d-ci-r1/fingerprints.sha256
 docs/evidence/launch-readiness/l2/release-d-ci-r2/fingerprints.sha256
 docs/evidence/launch-readiness/l2/release-d-ci-r3/fingerprints.sha256
+docs/evidence/launch-readiness/l2/release-d-ci-r4/fingerprints.sha256
 docs/evidence/launch-readiness/l2/release-d-consolidated-review.md
 docs/evidence/launch-readiness/l2/release-d-d2-d6-review-package.md
 docs/evidence/launch-readiness/l2/release-d-d3-audit.md

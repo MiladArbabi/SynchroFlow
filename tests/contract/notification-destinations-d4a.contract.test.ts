@@ -9,6 +9,8 @@ const mockDispatch = jest.fn().mockResolvedValue(undefined);
 jest.mock('api-src/services/notifications/notificationDispatch.service', () => ({
   dispatchNotification: (...args: unknown[]) => mockDispatch(...args),
 }));
+// The producers' modules import the database at load; each case passes its own transaction.
+jest.mock('@lasyncro/backend-core/db.js', () => ({ __esModule: true, default: {}, withTenant: jest.fn() }));
 
 import {
   dispatchBatchReadyToShipNotification,

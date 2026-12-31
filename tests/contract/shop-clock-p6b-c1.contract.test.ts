@@ -1,4 +1,6 @@
 // MAP-05 P6-B C1 (PB-2): one cutoff and one shop day, exact across clock changes; no zone is guessed. Pure functions.
+// Their modules import the database at load; no case reaches it.
+jest.mock('@lasyncro/backend-core/db.js', () => ({ __esModule: true, default: {}, withTenant: jest.fn() }));
 import { readCarrierCutoff, readShopDay, startOfShopDay } from '../../apps/backend/src/services/shop/shopClock.service';
 import { assessSlaTreatment } from '../../apps/backend/src/services/orders/slaTreatmentAssist.service';
 

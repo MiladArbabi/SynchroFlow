@@ -203,7 +203,7 @@ e62a6dc065967ddb02b8439d1805bc1ed36138629ce829832bbcb4acc94208e0  docs/blueprint
 ee2a9d6c34d792ab18a12167ef10e0f27f36d7d41ccd85fe16aa9534111300b8  docs/blueprints/shopify_privacy_decision_contract.md
 5ec99c4ab0882b795be63e9b2141b27f95d8ad393223d305664ff43ed99d13ae  docs/color-pallet/index.md
 9a895ff7708950e50b223967ea2ae1d4e3fd9e6b71d3f2fa0f24e0214830520e  docs/evidence/launch-readiness/l2/local-development-runtime.md
-85ebf30e818f7770c6a1d5fec254cdecf02a8d6f91901e73767916b409a5eea1  docs/evidence/launch-readiness/l2/milestone-ledger.md
+6bd1b4aeae55bc6f03b9871530ae821e1c3bf0ea752fe846936a1feb86d29c27  docs/evidence/launch-readiness/l2/milestone-ledger.md
 e1b5865fd3097e170bf49c60f80e91f027b7cf2d9cbb9032cf4ddaeeff61ba19  docs/evidence/launch-readiness/l2/release-d-acceptance/fingerprints.sha256
 40ed1e3bb9a998357eae191ed935631fbe05fdd0fd3f32b53f5e53536723dd07  docs/evidence/launch-readiness/l2/release-d-acceptance/map05-chips.sha256
 87b828f472db61a3b357439a30d773effc61fa245a646451130f794d80425b15  docs/evidence/launch-readiness/l2/release-d-acceptance/map05-final-closure.sha256
@@ -211,7 +211,7 @@ e1b5865fd3097e170bf49c60f80e91f027b7cf2d9cbb9032cf4ddaeeff61ba19  docs/evidence/
 dc1cc32a91b8c637d5aad9cc6d0a78533650a2a71388b04baec753775df7ef59  docs/evidence/launch-readiness/l2/release-d-acceptance/ux-compliance-02-candidate.sha256
 f09913927054eb262f0bd526802ae4e27a7126113a007d33e1ea578e77538399  docs/evidence/launch-readiness/l2/release-d-acceptance/ux-compliance-02-corrections-browser.md
 0ba59243974e133d7c3f51e4c54643d10fa003bbb057e7fc8c0d3b26e9ff571e  docs/evidence/launch-readiness/l2/release-d-cancel-warning/README.md
-63ef639203e138f1e7b2fe21707a7cd5d4fb0745e6ca1f92f69ce202e988f653  docs/evidence/launch-readiness/l2/release-d-candidate-allowlist.txt
+e8cd2bc80353abac681e37aa75050db68e95533189a3efcd65087122c6180ccd  docs/evidence/launch-readiness/l2/release-d-candidate-allowlist.txt
 796ff6fc3ecb84baf06052ec6ff0064705fd637669a35ff341a3bfd7a74af368  docs/evidence/launch-readiness/l2/release-d-canonical-address-s1/README.md
 17ed7004221e42d3a511e8dd4330cd9bde664bdfd237f46c21748e77c9068698  docs/evidence/launch-readiness/l2/release-d-canonical-address-s1/fingerprints.sha256
 378830a275ede813d424bbd02487bd2f8494d3358e35225b31db51361d59771c  docs/evidence/launch-readiness/l2/release-d-canonical-address-s2/README.md
@@ -223,6 +223,7 @@ f09913927054eb262f0bd526802ae4e27a7126113a007d33e1ea578e77538399  docs/evidence/
 2bb8f0ab9ce6c87bd90fc99700aa56bf916de98c6003be8e199f6ba8e71aa55c  docs/evidence/launch-readiness/l2/release-d-ci-r1/fingerprints.sha256
 8446063e94ba04f498e96f710f24a768619da596e65881cfb6e97f72be9fa4b4  docs/evidence/launch-readiness/l2/release-d-ci-r2/fingerprints.sha256
 0025edb58ed27706ebef594a9e3bb8e3e25ae5e2c7895d5636ec0db9e2e44fe8  docs/evidence/launch-readiness/l2/release-d-ci-r3/fingerprints.sha256
+e330adbd2c03a89b671e140f66f8eed1508725c8649d2b3e4455333ace2d23a7  docs/evidence/launch-readiness/l2/release-d-ci-r4/fingerprints.sha256
 b4b177fdf6d2b230d965150281c30568f7c19057f0ca0427411865274ed70102  docs/evidence/launch-readiness/l2/release-d-consolidated-review.md
 879361918754d07cc117a9b54c243c81b25e9c798c7e720da73882cd8fda2a39  docs/evidence/launch-readiness/l2/release-d-d2-d6-review-package.md
 bb69c7220e171079320aea527154c07811745d618a093825682e0d463dc1e0a5  docs/evidence/launch-readiness/l2/release-d-d3-audit.md
@@ -351,14 +352,14 @@ bd7a8816a6adcd4cc19ec61d980103cedf20d32b4e5d2ffaf5d0801e50b88478  modules/wms/sr
 d726bf69df5a6ef760d1c7b8ec769d22775d626cadbe17b2b7efd58130d3a2a8  scripts/privacy/complete-shopify-privacy.cjs
 64e62096af33efbe15375e5aa09fcbf39cd6010a4cc6f82290fa3f570db4b19c  tests/contract/commercial-route-enforcement.contract.test.ts
 0b97af72761a61060112fbe73fb83560edee1ede5ad6a6370a418c6bb13666c1  tests/contract/gh979-0220-security-evolution.contract.test.ts
-5c23721ecba2e2c65bb924fa6f8e36e3e8db765085089c5393d8841e4d13211b  tests/contract/notification-destinations-d4a.contract.test.ts
+2188d82253a37ce3f40510333a2c5f322d07a895647dc45801dc5ebd13dc1fc5  tests/contract/notification-destinations-d4a.contract.test.ts
 4f075ec1911ca6c168f2c08bf66ee55aac49ccca93335c54f0a3dac62cc57d28  tests/contract/overview-live-map-commercial-access.contract.test.ts
 ded5d9231abd49e2008b924195e1be14244e9619deeaf54dbd628bd9648864eb  tests/contract/overview-map-consolidation.contract.test.ts
 733a37cb32e6e471950155063909dd2d911bc54e52b1c50016adb2488c14f85b  tests/contract/page-frame.ux-compliance.contract.test.ts
 c4bfcf88e8ed9cc66a2bfb1111491f85d9dcd8b7dabe92a8b772d4b6c9956de7  tests/contract/pick-location-truth-01.contract.test.ts
 39a69079393348273ed444a9dc2ed15146b0eaeb34f7df17ab78f8ca2fbad0d8  tests/contract/plan-access-01.contract.test.ts
 176920fb0b258e3b357e79373e217b422f217d0f1ab96567a531bd306678f7a0  tests/contract/returns-commercial-access.contract.test.ts
-0f3d73eb075e7493bb7b37f0c7807519693fa9dbf8f73c1aa9f6a40d9917413e  tests/contract/shop-clock-p6b-c1.contract.test.ts
+ffdee27f5f9fa38641b2b0bc80c35b3c64b6c39237be54f6ab19134d6df5733d  tests/contract/shop-clock-p6b-c1.contract.test.ts
 037f0e9fa9bfeafbfd50a265059ba901cc5c30100a9cfcd9c943268092f4b54d  tests/contract/shop-day-start-p6b-c3.contract.test.ts
 e6039211d68523a66590b93bea6666f0ee702882e37769d984ad5efbddf53c37  tests/contract/shop-timezone-p6b-c2.contract.test.ts
 dea57317acacc9f587be62d6445e23dc094c7a9b90611277aff23bca5e6ccad8  tests/contract/shopify-privacy-completion-command.contract.test.ts
@@ -411,7 +412,7 @@ dbe382b55da5858ee759168fd2074db9ad9bedf41acb64314e04e0d2bf221399  tests/integrat
 23cafdcac028544de5589586c9e6c3df688ed194406731e304844fa32d92e993  tests/integration/wms/receive-held-recovery-stow-s4-5-i3.test.ts
 9922ba98bb2436f9d818d2a96b198f98da21696282ff6fe7125f7af608e3a4bd  tests/integration/wms/receive-held-safety-s4-2.test.ts
 9b41343ba30e298ff8d03c645b95e49007044d1c89c0695dc5b20194b98cbc19  tests/integration/wms/recoverable-shortages.p5b-s4.test.ts
-8bf22a24275cf81f293aedf805c5dc4bda613670dff4d29d3e0c849039564f8a  tests/integration/wms/shipment-integrity-hardening-035.test.ts
+d14ac050f65557412e6cb331a2e2f699d0bd3d71db5f01d9856406ab71216a6d  tests/integration/wms/shipment-integrity-hardening-035.test.ts
 4b7206019391787c8b602df2bfe11cbb85913f9a3469c0a24f6a4255d1ef9093  tests/integration/wms/shopify-fulfillment-line-integrity-033.test.ts
 aaeacedc7bf9871219fcdbcb213c1de47dc8d94277921339f51706ae8bb12c1b  tests/integration/wms/warehouse-intelligence.p5b.test.ts
 04fceb5b99ccecedabd91b089c67e8b64f79bdfa645374d5561d70a39f486593  tests/integration/wms/wms-analytics-v1-gh1231.test.ts

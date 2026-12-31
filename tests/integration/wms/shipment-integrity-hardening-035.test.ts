@@ -1217,8 +1217,10 @@ describe('D4-C — anomaly closure needs evidence for that anomaly', () => {
   });
 });
 
-describe('D4-C — a reviewed data request can reach founder completion', () => {
-  it('a downloaded review is handed to the founder; an untouched one stays with the merchant', async () => {
+// Data-request automation, owner-ratified 2026-12-29: a review never expires, and only the owner's
+// receipt confirmation hands a data request over.
+describe('D4-C — an outstanding data request stays with the merchant', () => {
+  it('a lapsed review window hands over neither a downloaded nor an untouched review', async () => {
     const s = await shop();
     const past = new Date(Date.now() - 60_000);
     const make = (downloaded: Date | null) => withTenant(s.shopId, async (trx) => (await trx('shopify_privacy_requests').insert({
@@ -1230,7 +1232,7 @@ describe('D4-C — a reviewed data request can reach founder completion', () => 
     const untouched = await make(null);
     await runShopifyPrivacyRecoveryCycle();
     const read = (id: string) => withTenant(s.shopId, (trx) => trx('shopify_privacy_requests').where({ id }).first('status', 'error_code'));
-    expect(await read(reviewed)).toEqual({ status: 'ESCALATED', error_code: 'EXTERNAL_ERASURE_OUTSTANDING' });
+    expect(await read(reviewed)).toEqual({ status: 'REVIEW_REQUIRED', error_code: null });
     expect(await read(untouched)).toEqual({ status: 'REVIEW_REQUIRED', error_code: null });
   });
 });
@@ -1272,7 +1274,7 @@ describe('D4-C review blockers — closure evidence', () => {
 });
 
 describe('D4-C review blockers — signed data request to evidenced completion', () => {
-  it('merchant export hands off to the founder, who completes it with evidence', async () => {
+  it('a confirmed export hands off to the founder, who completes it with evidence', async () => {
     const s = await shop();
     const payload = JSON.stringify({ shop_domain: s.shopDomain, customer: { id: 9911 } });
     const eventId = crypto.randomUUID();
@@ -1287,7 +1289,10 @@ describe('D4-C review blockers — signed data request to evidenced completion',
     expect(status).toBe('REVIEW_REQUIRED');
     await request(app).get(`/api/v1/settings/shop/privacy-requests/${id}/review-export`)
       .set(bearer(s.fx.shop.ownerToken)).expect(200);
-    expect(await read()).toMatchObject({ status: 'ESCALATED', error_code: 'EXTERNAL_ERASURE_OUTSTANDING' });
+    await runShopifyPrivacyRecoveryCycle();
+    const downloaded = await read();
+    expect(downloaded).toMatchObject({ status: 'REVIEW_REQUIRED', error_code: null, receipt_confirmed_at: null,
+      review_downloaded_at: expect.any(Date), export_sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
 
     const admin = knexFactory({ client: 'pg', pool: { min: 0, max: 1 }, connection: {
       host: process.env.PGHOST, port: Number(process.env.PGPORT), database: process.env.PGDATABASE,
@@ -1297,9 +1302,18 @@ describe('D4-C review blockers — signed data request to evidenced completion',
       const complete = (evidence: object) => admin.raw(
         'SELECT public.complete_shopify_privacy_request(?, ?::uuid, ?, ?::jsonb) AS outcome',
         [s.shopId, id, 'founder-test', JSON.stringify(evidence)]);
+      const evidence = { historical_application_logs: done('verified_absent'), external_label_files: done('verified_absent'),
+        database_review: done('fulfilled'), full_data_export: done('fulfilled') };
+      // A download alone gives the founder nothing to complete.
+      await expect(complete(evidence)).rejects.toThrow(/PRIVACY_COMPLETION_NOT_ELIGIBLE/);
+      const confirmed = await request(app).post(`/api/v1/settings/shop/privacy-requests/${id}/confirm-receipt`)
+        .set(bearer(s.fx.shop.ownerToken)).send({ exportSha256: downloaded.export_sha256 }).expect(200);
+      // No verified log coverage is recorded here, so the confirmed request is a founder exception.
+      expect(confirmed.body).toEqual({ status: 'ESCALATED' });
+      expect(await read()).toMatchObject({ status: 'ESCALATED', error_code: 'EXTERNAL_ERASURE_OUTSTANDING',
+        exception_reason: 'LOG_COVERAGE_UNVERIFIED', receipt_confirmed_at: expect.any(Date) });
       await expect(complete({})).rejects.toThrow(/PRIVACY_COMPLETION_EVIDENCE/);
-      await complete({ historical_application_logs: done('verified_absent'), external_label_files: done('verified_absent'),
-        database_review: done('fulfilled'), full_data_export: done('fulfilled') });
+      await complete(evidence);
       expect((await read()).status).toBe('COMPLETED');
     } finally { await admin.destroy(); }
   });

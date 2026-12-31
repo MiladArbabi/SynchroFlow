@@ -11984,3 +11984,22 @@ Supersedes the "Blocked" paragraph above. Owner authorized the rebuild and resta
 3. **Performance.** The 500-rack difference, 250 ms to 273 ms, is accepted. Optimization is deferred until after launch.
 
 The allowlist and fingerprints were refreshed after these edits. No tests, audits or product changes. Nothing staged or committed.
+
+## Release D: CI correction CI-R4, PR #1404 (2026-12-31)
+
+`SAME_SESSION_VERIFY`; base `2a6e95ef6`; **awaiting owner approval**, nothing staged, committed or pushed. Three
+test files changed; no product source, migration, workflow or configuration. Evidence: `release-d-ci-r4/`.
+
+- **Fulfilment (run 53037546582).** STALE_CONTRACT (TEST-05). Two D4-C cases in
+  `shipment-integrity-hardening-035` expected the review download or a lapsed window to hand a data request to the
+  founder. The owner-ratified data-request automation (2026-12-29, Stages 1 and 2B) retired both: only the owner's
+  receipt confirmation does. The cases now assert that, and keep founder completion with its evidence checks. Added:
+  founder completion is refused before confirmation.
+- **Why local runs missed it.** The privacy runs did not include this suite, and the earlier note above listing it
+  as "Not in CI" is wrong: the "SMB merchant stress" step selects it with an escaped pattern (`shipment\-integrity`).
+  The failure reproduces locally on the unchanged source, so there is no environment difference.
+- **validate-modules (run 53037546555).** Two new contract suites load modules that import the database, and passed
+  only where `PG*` variables exist. Each now mocks `@lasyncro/backend-core/db.js`, as other contract suites do.
+  Database configuration validation is unchanged.
+- **Checks.** Suite 035 RED 31/33, GREEN 33/33. The two contract files RED (both fail to load), GREEN 28/28, on
+  Node 20.20.0 Linux with no `.env` or `PG*`. Not run: other suites, TypeScript, hosted CI.

@@ -1,0 +1,3 @@
+2188d82253a37ce3f40510333a2c5f322d07a895647dc45801dc5ebd13dc1fc5  tests/contract/notification-destinations-d4a.contract.test.ts
+ffdee27f5f9fa38641b2b0bc80c35b3c64b6c39237be54f6ab19134d6df5733d  tests/contract/shop-clock-p6b-c1.contract.test.ts
+d14ac050f65557412e6cb331a2e2f699d0bd3d71db5f01d9856406ab71216a6d  tests/integration/wms/shipment-integrity-hardening-035.test.ts
